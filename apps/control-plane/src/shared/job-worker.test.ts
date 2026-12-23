@@ -200,6 +200,14 @@ it('expires shared leases to intervention, never back to queued, except an AI pu
   expect(sql).toContain('INSERT INTO audit_events')
   expect(sql).toContain('shared_job.lease_expired')
 })
+it('reports an expired on-demand backup as failed, not as an AI push or a quarantine', async () => {
+  const query=vi.fn(async(_sql:string)=>({rowCount:1,rows:[{id:'j1',control_tenant_id:'t1',state:'failed',operation:'capture'}]}))
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{})
+  expect(await expireSharedLeases({query} as unknown as Pool)).toBe(1)
+  expect(query).toHaveBeenCalledTimes(1)
+  expect(log.mock.calls).toEqual([['[shared-worker] workspace backup %s failed: %s','j1','lease_expired']])
+  log.mockRestore()
+})
 it('rejects corrupted stored job digest before observing or applying effects', async () => {
   const f=fixture();f.row.payload_digest='0'.repeat(64)
   const observe=vi.fn(),applyFenced=vi.fn()

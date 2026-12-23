@@ -632,6 +632,7 @@
         },
         "health": "Health check",
         "backup": "Create backup",
+        "capture": "Back up workspace now",
         "upgrade": "Upgrade installation",
         "restore": "Restore backup",
         "provision": "Set up customer workspace",
@@ -941,6 +942,12 @@
           "lookup": {
             "mailed": "Workspace address mailed to the manager"
           }
+        },
+        "workspace_backup": {
+          "failed": "On-demand workspace backup failed",
+          "finished": "On-demand workspace backup finished",
+          "requested": "On-demand workspace backup requested",
+          "started": "On-demand workspace backup started"
         },
         "lead": {
           "updated": "Lead status or assignee changed"

@@ -88,10 +88,10 @@ describe.skipIf(!url)('platform actors (live PostgreSQL)', () => {
       platform_actors: (capability: string) => pool.query("INSERT INTO platform_actors(id,user_id,capability,granted_by,grant_reason) VALUES($1,$2,$3,'x','Allowed names')", [randomUUID(), user, capability]),
       platform_audit_events: (capability: string) => pool.query("INSERT INTO platform_audit_events(id,actor_user_id,capability,method,route,result) VALUES($1,$2,$3,'POST','names','authorized')", [randomUUID(), user, capability]),
     }
-    expect(PLATFORM_CAPABILITIES).toContain('workspaces.admin_contact.manage')
+    expect(PLATFORM_CAPABILITIES).toEqual(expect.arrayContaining(['workspaces.admin_contact.manage', 'backups.start']))
     for (const [table, insert] of Object.entries(store)) {
       for (const capability of PLATFORM_CAPABILITIES) expect((await insert(capability)).rowCount, `${table} ${capability}`).toBe(1)
-      for (const unknown of ['everything', 'workspaces.admin_contact', 'workspaces.admin_contact.read']) await expect(insert(unknown), `${table} ${unknown}`).rejects.toMatchObject({ code: '23514', constraint: `${table}_capability_check` })
+      for (const unknown of ['everything', 'workspaces.admin_contact', 'workspaces.admin_contact.read', 'backups.restore']) await expect(insert(unknown), `${table} ${unknown}`).rejects.toMatchObject({ code: '23514', constraint: `${table}_capability_check` })
     }
   })
 

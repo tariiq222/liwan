@@ -11,6 +11,7 @@ import type { TenantStorage } from './fenced-adapter.js'
 import { assertRestoreTargetInspectable, assertRestoreTargetUnreserved } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
 import { actorHasCapability, isPlatformJobActor } from '../platform/actors.js'
+import { isTenantRetiring } from '../commercial/tenant-deletion-read.js'
 
 /** Restore enqueues may carry the caller's tenant-database connector so the
  * approved target can be inspected before anything is queued. */
@@ -47,13 +48,27 @@ export async function requireJobAuthority(client: PoolClient, controlTenantId: s
  * The authority to ask for, and for the worker to carry out, a stuck shared job's recovery or abandonment. The host operator
  * (the break-glass CLI, `isHostOperatorIdentity`) holds no vendor grant, so only the tenant is checked for it; a Liwan user
  * (the platform API, `isPlatformJobActor`) must hold `operations.manage` now, read again and pinned in this transaction; every
- * other actor goes through `requireJobAuthority`. Nothing else accepts these two: not enqueueing, onboarding or a restore.
+ * other actor goes through `requireJobAuthority`. Nothing else accepts these two (not `enqueueSharedJob`, onboarding or a restore),
+ * except that a Liwan user may ask for an on-demand backup (`requireCaptureAuthority`).
  */
 export async function requireJobRequestAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
   if (isPlatformJobActor(actor)) {
     if (!Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !await actorHasCapability(client, actor.actorUid, 'operations.manage', true)) throw new Error('shared_job_forbidden')
   } else if (!isHostOperatorIdentity(actor)) return requireJobAuthority(client, controlTenantId, actor)
   await requireOperableTenant(client, controlTenantId)
+}
+/**
+ * The grant behind an on-demand workspace backup (a `capture` job): only a Liwan user of the platform API who holds `backups.start` now,
+ * read again and pinned in this transaction. No vendor account, enrollment or host operator passes.
+ */
+export async function requireCaptureGrant(client: PoolClient, actor: RegistryActor) {
+  if (!isPlatformJobActor(actor) || !Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !await actorHasCapability(client, actor.actorUid, 'backups.start', true)) throw new Error('shared_job_forbidden')
+}
+/** What the worker checks before and all through a `capture` job: the grant, the tenant's operations, and that no deletion has reached it. */
+export async function requireCaptureAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
+  await requireCaptureGrant(client, actor)
+  await requireOperableTenant(client, controlTenantId)
+  if (await isTenantRetiring(client, controlTenantId)) throw new Error('tenant_retiring')
 }
 async function requireOperableTenant(client: PoolClient, controlTenantId: string) {
   const tenant = await client.query("SELECT id FROM tenants WHERE id=$1 AND commercial_mode='saas' AND operations_enabled=true FOR SHARE", [controlTenantId])
@@ -148,6 +163,8 @@ export async function enqueueSharedJob(pool: Pool, controlTenantId: string, acto
     const job = value && typeof value === 'object' && (value as { operation?: unknown }).operation === 'restore'
       ? bindJob(authoritative)
       : bindQueuedRequest(authoritative, target)
+    // An on-demand backup has its own entry, with its own actor and bounds (`requestWorkspaceBackup`).
+    if (job.operation === 'capture') throw new Error('shared_job_forbidden')
     const key = businessKey(job), digest = payloadDigest(job)
     // Serialize enqueue/approval consumption for this tenant, in addition to SQL uniqueness.
     await lockTenantJobs(client, controlTenantId)

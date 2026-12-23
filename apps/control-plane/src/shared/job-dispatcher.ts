@@ -6,10 +6,13 @@ import { releaseSinks } from '../entitlements/providers.js'
 import { blockingJobSql } from './job-store.js'
 import { expireSharedLeases, runSharedJob, type SharedFencedAdapter } from './job-worker.js'
 
+// A queued `capture` is picked whatever its grant, tenant or binding now says: its claim checks them and closes a refused one as failed, so
+// it never waits in the queue for a grant that will not come back.
 export const NEXT_SHARED_JOB_SQL = `SELECT queued.id FROM shared_jobs queued
     JOIN tenants tenant ON tenant.id=queued.control_tenant_id
     JOIN shared_registry_bindings binding ON binding.control_tenant_id=queued.control_tenant_id
-    WHERE queued.state='queued' AND (queued.lease_until IS NULL OR queued.lease_until<=now()) AND tenant.commercial_mode='saas'
+    WHERE queued.state='queued' AND (queued.lease_until IS NULL OR queued.lease_until<=now())
+    AND (queued.payload->>'operation'='capture' OR (tenant.commercial_mode='saas'
     AND tenant.operations_enabled=true AND (binding.enabled=true OR EXISTS (
       SELECT 1 FROM shared_onboardings onboarding WHERE onboarding.control_tenant_id=queued.control_tenant_id
       AND onboarding.job_id=queued.id AND onboarding.job_digest=queued.payload_digest
@@ -28,7 +31,7 @@ export const NEXT_SHARED_JOB_SQL = `SELECT queued.id FROM shared_jobs queued
     AND (${actorHoldsSql('queued.issuer','queued.actor_uid',['vendor.operations.run'])} OR (${commercialProvisionAuthoritySql()}))) OR (queued.payload->>'operation'='reconfigure' AND (queued.payload->'binding'=jsonb_build_object(
       'tenantId',binding.tenant_id,'database',binding.database_name,
       'filestore',binding.filestore,'registryRevision',binding.registry_revision
-    ) OR queued.payload->>'restore'='true'))) AND NOT EXISTS (
+    ) OR queued.payload->>'restore'='true'))))) AND NOT EXISTS (
       SELECT 1 FROM shared_jobs unresolved
       WHERE unresolved.control_tenant_id=queued.control_tenant_id
       AND ${blockingJobSql('unresolved', "queued.payload->'authority'->>'ai_push'='true'")}
@@ -47,7 +50,11 @@ export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapt
   }
   const next = await pool.query(NEXT_SHARED_JOB_SQL)
   if (!next.rows.length) return { state: 'idle' }
-  try { return await runSharedJob(pool, next.rows[0].id, adapter) }
+  try {
+    const result = await runSharedJob(pool, next.rows[0].id, adapter)
+    // A job closed as failed is settled and audited. The loop has no such outcome: it only looks for the next job.
+    return result.state === 'failed' ? { ...result, state: 'contended' } : result
+  }
   catch (error) {
     // A concurrent dispatcher may have claimed the candidate after selection.
     if (error instanceof Error && ['shared_job_not_claimable','shared_reconciliation_required'].includes(error.message)) return { state: 'contended' }

@@ -3,12 +3,14 @@ import type { Config } from '../config.js'
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
-import type { SharedJob } from '@liwan/commercial-contracts/shared'
+import { sharedReceiptSchema, type SharedJob } from '@liwan/commercial-contracts/shared'
+import type { AuditAction } from '@liwan/commercial-contracts'
 import { isTransientDatabaseError, transaction } from '../db.js'
 import { resolveProvisionTarget } from './onboarding.js'
 import { observeTenantNext } from '../commercial/ai-ledger.js'
-import { findBlockingJob, lockTenantJobs, requireJobAuthority, requireJobRequestAuthority } from './job-store.js'
-import { bindJob, businessKey, payloadDigest, reconcileSharedJob, verifiedReceipt } from './provisioning.js'
+import { findBlockingJob, lockTenantJobs, requireCaptureAuthority, requireJobAuthority, requireJobRequestAuthority } from './job-store.js'
+import { resolveRegistryBinding } from './registry-store.js'
+import { assertSameBinding, bindJob, businessKey, payloadDigest, reconcileSharedJob, verifiedReceipt } from './provisioning.js'
 import { commercialRestoreGate, finalizeVerifiedRestore, revalidateCommercialRestorePublication } from './shared-backup.js'
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import { runSubscriptionReconfigure, type SubscriptionAdapter } from './subscription-reconfigure.js'
@@ -21,7 +23,10 @@ export interface SharedFencedAdapter extends SubscriptionAdapter {
   /** An observation that cannot be made is `unknown`; `onFailure` receives why. */
   observe(job: SharedJob, onFailure?: (error: unknown) => void): Promise<unknown>
   applyFenced(input: { job: SharedJob; attemptId: string; fence: number; assertOwned: () => Promise<void> }): Promise<void>
+  /** Captures the workspace now and answers when the copy was taken (an ISO instant). Rejects with the code of what stopped it. */
+  capture?(input: { job: CaptureJob; assertOwned: () => Promise<void> }): Promise<{ capturedAt: string }>
 }
+export type CaptureJob = Extract<SharedJob, { operation: 'capture' }>
 async function requireWorkerAuthority(client: PoolClient, row: Record<string, any>) {
   const actor = { issuer: row.issuer as string, actorUid: Number(row.actor_uid) }
   if (row.payload?.operation !== 'provision' || !actor.issuer.endsWith(':commercial-fulfillment')) {
@@ -49,24 +54,30 @@ function nextSequence(sequence: number): number {
 }
 // Each sweep is one autocommit statement. Leases that expire after its cutoff are picked up by the next sweep.
 export const EXPIRE_SHARED_LEASES_SQL = `WITH expired AS (
-    UPDATE shared_jobs SET state=CASE WHEN payload->'authority'->>'ai_push'='true' THEN 'failed' ELSE 'needs_intervention' END,fence=fence+1,lease_until=NULL
+    UPDATE shared_jobs SET state=CASE WHEN payload->'authority'->>'ai_push'='true' OR payload->>'operation'='capture' THEN 'failed' ELSE 'needs_intervention' END,fence=fence+1,lease_until=NULL,
+      journal=CASE WHEN payload->>'operation'='capture' THEN COALESCE(journal,'{}'::jsonb) || '{"stage":"failed","error_code":"lease_expired"}'::jsonb ELSE journal END
     WHERE state='running' AND lease_until<=now()
-    RETURNING id,control_tenant_id,attempt_id,fence,state
+    RETURNING id,control_tenant_id,attempt_id,fence,state,payload->>'operation' AS operation
   ), audited AS (
     INSERT INTO audit_events(id,actor,action,subject,reason)
     SELECT gen_random_uuid(),'shared-worker','shared_job.lease_expired',id::text,
-      'Lease expired; ' || CASE WHEN state='failed' THEN 'failed AI push' ELSE 'quarantined' END || ' attempt ' || attempt_id::text || ' at fence ' || fence::text
+      'Lease expired; ' || CASE WHEN operation='capture' THEN 'failed workspace backup' WHEN state='failed' THEN 'failed AI push' ELSE 'quarantined' END || ' attempt ' || attempt_id::text || ' at fence ' || fence::text
     FROM expired RETURNING 1
-  ) SELECT id,control_tenant_id,state FROM expired`
+  ), captures AS (
+    INSERT INTO audit_events(id,actor,action,subject,reason)
+    SELECT gen_random_uuid(),'shared-worker','workspace_backup.failed',id::text,'lease_expired' FROM expired WHERE operation='capture' RETURNING 1
+  ) SELECT id,control_tenant_id,state,operation FROM expired`
 
 export async function expireSharedLeases(pool: Pool): Promise<number> {
   // The transition and its audit succeed or roll back together. Preserve the
   // last intent journal so read-only recovery can reconcile a crashed effect.
   // An AI balance push carries no order and is re-sent by the periodic sweep, so an expired one is failed (which blocks
-  // nothing) instead of quarantined; everything else goes to needs_intervention.
+  // nothing) instead of quarantined. So is an on-demand backup: it has nothing to reconcile, and asking again is a new job.
+  // Everything else goes to needs_intervention.
   const result = await pool.query(EXPIRE_SHARED_LEASES_SQL)
-  for (const row of result.rows) if (row.state === 'failed') await observeTenantNext(pool, row.control_tenant_id)
-  for (const row of result.rows) if (row.state === 'failed') console.error('[control-plane] AI balance push %s for tenant %s failed: lease expired; the sweep re-sends', row.id, row.control_tenant_id)
+  for (const row of result.rows) if (row.state === 'failed' && row.operation !== 'capture') await observeTenantNext(pool, row.control_tenant_id)
+  for (const row of result.rows) if (row.operation === 'capture') logCaptureFailure(row.id, 'lease_expired')
+    else if (row.state === 'failed') console.error('[control-plane] AI balance push %s for tenant %s failed: lease expired; the sweep re-sends', row.id, row.control_tenant_id)
     else logQuarantine(row.id, 'lease_expired')
   return result.rows.length
 }
@@ -115,6 +126,95 @@ export async function recoverSharedJob(pool: Pool, id: string, actor: { issuer: 
     await onVerified?.(client)
     return { state:'verified',receipt }
   })
+}
+
+/** What stops an on-demand backup, beside `QUARANTINE_CODES`: the answers of the gate's backup instance, then the worker's own. */
+const CAPTURE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'workspace_held', 'backup_in_progress', 'workspace_not_bound', 'workspace_retired', 'provider_unavailable', 'backup_failed',
+  'backup_unavailable', 'release_in_progress', 'tenant_retiring', 'tenant_binding_unavailable',
+])
+/** The known code of what stopped a backup; any other text is never passed on (`quarantineCode`). */
+function captureCode(error: unknown): string {
+  return error instanceof Error && CAPTURE_ERROR_CODES.has(error.message) ? error.message : quarantineCode(error)
+}
+function logCaptureFailure(id: string, code: string) {
+  console.error('[shared-worker] workspace backup %s failed: %s', id, code)
+}
+async function auditCapture(client: PoolClient, action: Extract<AuditAction, `workspace_backup.${string}`>, id: string, reason: string) {
+  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), 'shared-worker', action, id, reason])
+}
+/** The backup the row asks for, while its person still holds the grant, its tenant is operable and the binding is the one it was made for. */
+async function requireCaptureOwned(client: PoolClient, row: Record<string, any>): Promise<CaptureJob> {
+  const job = bindJob(row.payload)
+  if (job.operation !== 'capture' || row.business_key !== businessKey(job) || row.payload_digest !== payloadDigest(job)) throw new Error('shared_job_identity_corrupt')
+  await requireCaptureAuthority(client, row.control_tenant_id, { issuer: row.issuer, actorUid: Number(row.actor_uid) })
+  const { enabled, ...binding } = await resolveRegistryBinding(client, row.control_tenant_id)
+  if (!enabled) throw new Error('tenant_unavailable')
+  assertSameBinding(job.binding, binding)
+  return job
+}
+/** Closes a backup as failed with its audit row, once: from the queue (`attempt` null) or from the attempt that ran it, whose lease may be over. */
+async function failCapture(pool: Pool, id: string, attempt: { attemptId: string; fence: number } | null, error: unknown) {
+  const code = captureCode(error)
+  const closed = await transaction(pool, async client => {
+    const updated = await client.query(`UPDATE shared_jobs SET state='failed',lease_until=NULL,journal=COALESCE(journal,'{}'::jsonb) || jsonb_build_object('stage','failed','error_code',$2::text)
+      WHERE id=$1 AND ((state='queued' AND $3::uuid IS NULL) OR (state='running' AND attempt_id=$3::uuid AND fence=$4::bigint)) RETURNING id`, [id, code, attempt?.attemptId ?? null, attempt?.fence ?? null])
+    if (updated.rowCount) await auditCapture(client, 'workspace_backup.failed', id, code)
+    return Boolean(updated.rowCount)
+  })
+  if (closed) logCaptureFailure(id, code)
+  return { state: 'failed', reason: code }
+}
+/**
+ * An on-demand backup from its claim to its end. It is never observed, repeated or quarantined: the gate's answer is the outcome, and
+ * whatever stops it ends it as `failed`, so it never holds back the tenant's other jobs. Only a transient database error leaves it as it
+ * is: still queued, or running until the lease sweep closes it. It records nothing in `shared_backups`.
+ */
+async function runCaptureJob(pool: Pool, id: string, adapter: SharedFencedAdapter) {
+  let claim: { job: CaptureJob; attemptId: string; fence: number }
+  try {
+    claim = await transaction(pool, async client => {
+      const found = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND state='queued' FOR UPDATE", [id])
+      if (!found.rowCount) throw new Error('shared_job_not_claimable')
+      const row = found.rows[0]
+      await lockTenantJobs(client, row.control_tenant_id)
+      if (await findBlockingJob(client, row.control_tenant_id, { id, aiPush: false })) throw new Error('shared_reconciliation_required')
+      const job = await requireCaptureOwned(client, row)
+      const attemptId = randomUUID(), fence = Number(row.fence) + 1
+      await client.query("UPDATE shared_jobs SET state='running',attempt_id=$1,fence=$2,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$3", [attemptId, fence, id])
+      await client.query("INSERT INTO shared_job_events(job_id,attempt_id,fence,sequence,stage,evidence) VALUES($1,$2,$3,1,'started','{}')", [id, attemptId, fence])
+      await client.query('UPDATE shared_jobs SET journal=$1 WHERE id=$2', [{ schemaVersion: 1, attemptId, sequence: 1, stage: 'started' }, id])
+      await auditCapture(client, 'workspace_backup.started', id, 'started')
+      return { job, attemptId, fence }
+    })
+  } catch (error) {
+    const contended = error instanceof Error && ['shared_job_not_claimable', 'shared_reconciliation_required'].includes(error.message)
+    if (contended || isTransientDatabaseError(error)) throw error
+    return failCapture(pool, id, null, error)
+  }
+  const { job, attemptId, fence } = claim
+  const owned = <T>(action: (client: PoolClient) => Promise<T>) => transaction(pool, async client => {
+    const current = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() FOR UPDATE", [id, attemptId, fence])
+    if (!current.rowCount) throw new Error('shared_lease_lost')
+    await requireCaptureOwned(client, current.rows[0])
+    return action(client)
+  })
+  const assertOwned = () => owned(async client => {
+    await client.query("UPDATE shared_jobs SET lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1", [id])
+  })
+  try {
+    if (!adapter.capture) throw new Error('backup_unavailable')
+    const { capturedAt } = await adapter.capture({ job, assertOwned })
+    return await owned(async client => {
+      const receipt = sharedReceiptSchema.parse({ schemaVersion: 1, operation: job.operation, binding: job.binding, businessKey: businessKey(job), payloadDigest: payloadDigest(job), attemptId, sequence: 2, status: 'verified' })
+      await client.query("INSERT INTO shared_job_events(job_id,attempt_id,fence,sequence,stage,evidence) VALUES($1,$2,$3,2,'verified',$4)", [id, attemptId, fence, { capturedAt }])
+      await auditCapture(client, 'workspace_backup.finished', id, 'captured')
+      await client.query("UPDATE shared_jobs SET state='verified',lease_until=NULL,receipt=$1,journal=$2 WHERE id=$3", [receipt, { schemaVersion: 1, attemptId, sequence: 2, stage: 'verified', captured_at: capturedAt }, id])
+      return { state: 'verified', receipt }
+    })
+  } catch (error) {
+    return failCapture(pool, id, { attemptId, fence }, error)
+  }
 }
 const MAX_WRITER_RETRIES = 20
 const LEASE_RENEWAL_MS = 15_000
@@ -183,6 +283,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     const result = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND state='queued' AND (lease_until IS NULL OR lease_until<=clock_timestamp()) FOR UPDATE", [id])
     if (!result.rowCount) throw new Error('shared_job_not_claimable')
     const row = result.rows[0]
+    if (row.payload?.operation === 'capture') return 'capture' as const
     await lockTenantJobs(client, row.control_tenant_id)
     if (await findBlockingJob(client, row.control_tenant_id, { id, aiPush: false })) throw new Error('shared_reconciliation_required')
     try { await requireWorkerAuthority(client, row) }
@@ -201,6 +302,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     await client.query("UPDATE shared_jobs SET state='running',attempt_id=$1,fence=$2,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$3", [attemptId,fence,id])
     return { row,job,attemptId,fence }
   })
+  if (claim === 'capture') return runCaptureJob(pool, id, adapter)
   if (!claim) return { state: 'needs_intervention', reason: 'enrollment_authority_invalid' }
   const owned = async <T>(action: (client: PoolClient, row: Record<string, any>) => Promise<T>) => transaction(pool, async client => {
     const current = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() FOR UPDATE", [id,claim.attemptId,claim.fence])

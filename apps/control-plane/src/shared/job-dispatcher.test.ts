@@ -53,6 +53,11 @@ it('expires leases before selecting eligible work and delegates trusted adapter'
   expect(await dispatchSharedOnce(pool,adapter)).toEqual({state:'needs_intervention'})
   expect(runSharedJob).toHaveBeenCalledWith(pool,'job-id',adapter)
 })
+it('hands the loop a job closed as failed as nothing to wait for, not as a result it does not know', async () => {
+  vi.mocked(runSharedJob).mockResolvedValue({state:'failed',reason:'workspace_held'})
+  const pool={query:async()=>({rows:[{id:'job-id'}]})} as unknown as Pool
+  expect(await dispatchSharedOnce(pool,{observe:vi.fn(),applyFenced:vi.fn()})).toEqual({state:'contended',reason:'workspace_held'})
+})
 it('returns idle when no eligible job exists', async () => {
   vi.mocked(runSharedJob).mockClear()
   const pool={query:async()=>({rows:[]})} as unknown as Pool
