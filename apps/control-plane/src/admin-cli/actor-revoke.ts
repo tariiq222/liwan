@@ -1,0 +1,15 @@
+import { listPlatformActors, revokePlatformActor } from '../platform/actors.js'
+import { parseActorArgs } from './platform-actor-args.js'
+import type { CliCommand } from './args.js'
+
+/** `actor-revoke <liwan-user-id> --capability <capability> --reason ...`: ends a Liwan user's grant of a capability; the row stays as history. */
+export const actorRevoke: CliCommand = async ({ pool, out }, args) => {
+  const { userId, capability, reason, operator, dryRun } = parseActorArgs(args)
+  const what = `${capability} for Liwan user ${userId}`
+  const grants = (await listPlatformActors(pool, { user_id: userId })).filter(grant => grant.capability === capability)
+  if (grants.length === 0) throw new Error(`no grant of ${capability} for user ${userId}`)
+  if (!grants.some(grant => grant.revoked_at === null)) { out(`already revoked: ${what}`); return }
+  if (dryRun) { out(`dry run: would revoke ${what}`); return }
+  const revoked = await revokePlatformActor(pool, { user_id: userId, capability, by: operator, reason })
+  out(revoked ? `revoked ${what}` : `already revoked: ${what}`)
+}

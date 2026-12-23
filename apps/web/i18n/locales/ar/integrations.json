@@ -10,7 +10,8 @@
       "moyasar": "ميسّر (Moyasar)",
       "zatca": "هيئة الزكاة والضريبة والجمارك",
       "twilio": "Twilio",
-      "unifonic": "Unifonic"
+      "unifonic": "Unifonic",
+      "turnstile": "Cloudflare Turnstile"
     },
     "use": {
       "inbox": {
@@ -34,6 +35,9 @@
       },
       "unifonic": {
         "messaging": "الرسائل النصية عبر Unifonic"
+      },
+      "crm": {
+        "turnstile": "إدارة العملاء: التحقق من نموذج الموقع"
       }
     },
     "auth": {
@@ -99,10 +103,12 @@
       "labelHint": "اسم يساعدك على تمييز الحساب. اختياري.",
       "appIdHint": "اختياري إذا كان لديك تطبيق خاص عند المزوّد.",
       "externalIdOf": {
-        "unifonic": "اسم التطبيق"
+        "unifonic": "اسم التطبيق",
+        "turnstile": "مفتاح الموقع (Site Key)"
       },
       "externalIdHintOf": {
-        "unifonic": "اسم التطبيق كما سمّيته في لوحة Unifonic، بحروف إنجليزية وأرقام. يميّز هذا الحساب في سجل الرسائل."
+        "unifonic": "اسم التطبيق كما سمّيته في لوحة Unifonic، بحروف إنجليزية وأرقام. يميّز هذا الحساب في سجل الرسائل.",
+        "turnstile": "المفتاح العام لأداة Turnstile كما يظهر في لوحة Cloudflare."
       }
     },
     "attribute": {
@@ -113,7 +119,8 @@
       "app_secret": "المفتاح السري للتطبيق",
       "verify_token": "رمز التحقق من الويب هوك",
       "auth_token": "رمز المصادقة (Auth Token)",
-      "app_sid": "معرّف التطبيق (AppSid)"
+      "app_sid": "معرّف التطبيق (AppSid)",
+      "secret_key": "المفتاح السري (Secret Key)"
     },
     "record": {
       "back": "التكاملات",

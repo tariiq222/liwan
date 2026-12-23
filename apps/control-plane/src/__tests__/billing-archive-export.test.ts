@@ -6,6 +6,7 @@ import { Client, Pool } from 'pg'
 import { runCli } from '../billing-archive/cli.js'
 import { exportArchive } from '../billing-archive/export.js'
 import { hashFile, listFiles } from '../billing-archive/manifest.js'
+import { SCHEMA_VERSION } from '../billing-archive/registry.js'
 import { verifyAgainstLive, verifyArchive } from '../billing-archive/verify.js'
 import { createFixtureDb, hasDatabase, ID, INTENT_REF, RECEIPT_BYTES, SECRETS, TOKEN_BOX, WITHHELD_NAMES, type FixtureDb } from './billing-archive-fixtures.js'
 
@@ -33,7 +34,7 @@ suite('billing archive export', () => {
     expect(result.failures).toEqual([])
     expect(await verifyAgainstLive(dir, fx.readerUrl)).toEqual([])
     expect(manifest.source.label).toBe('test')
-    expect(manifest.source.schema_version).toBe(99)
+    expect(manifest.source.schema_version).toBe(SCHEMA_VERSION)
     expect(manifest.tables.invoices!.archived_rows).toBe(5)
     expect(manifest.totals.receipts).toBe(1)
     // the file layout of the spec
@@ -157,6 +158,68 @@ suite('billing archive export', () => {
     expect(audit.get(ID.auditStep)!.changes.size_bytes.to).toBe(RECEIPT_BYTES.length)
     expect(audit.has(ID.auditOther)).toBe(false)
     expect(manifest.redactions).toEqual(expect.arrayContaining([{ table: 'audit_events', column: 'metadata', key: 'operator_note', count: 1 }, { table: 'commercial_outbox', column: 'payload', key: 'error', count: 1 }]))
+  })
+
+  it('archives who was fed by which source and when, and the packs the billing source credited', async () => {
+    const { dir, manifest } = await exportArchive({ url: fx.readerUrl, out: target() })
+    expect((await lines(dir, 'entitlement_state')).map(r => [r.control_tenant_id, r.source])).toEqual([[ID.tenant, 'billing'], [ID.sourceTenant, 'billing_source']])
+    expect((await lines(dir, 'entitlement_source_switches'))[0]).toMatchObject({ id: ID.sourceSwitch, from_source: 'manual', to_source: 'billing_source', actor: 'cli:fixture' })
+    expect((await lines(dir, 'billing_source_activations')).map(r => [r.id, r.subscription_id, r.valid_until, r.end_cause])).toEqual([[ID.activationAutomatic, '41', null, null], [ID.activationManual, '41', '2026-12-31', 'superseded']])
+    expect((await lines(dir, 'billing_source_pack_credits')).map(r => [r.invoice_id, r.line_no, r.state, r.quantity, r.amount])).toEqual([
+      ['900', 0, 'held', '1', null], ['900', 1, 'unmapped', '1.5', null], ['7781', 0, 'credited', '2', '9007199254740993'], ['7781', 1, 'credited', '1', '10240']])
+    expect(manifest.control_totals.pack_credits).toEqual([
+      { kind: 'ai', state: 'credited', count: 1, amount: '9007199254740993' }, { kind: 'ai', state: 'held', count: 1, amount: '0' },
+      { kind: 'null', state: 'unmapped', count: 1, amount: '0' }, { kind: 'storage', state: 'credited', count: 1, amount: '10240' }])
+    expect((await lines(dir, 'billing_source_issues')).map(r => r.detail)).toEqual([{ code: 'tenant_unreachable' }, { from: '206', to: '208' }])
+    const audit = new Map((await lines(dir, 'audit_events')).map(r => [r.id, r]))
+    expect(audit.get(ID.auditGrant)!.metadata).toEqual({ apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true })
+    expect(audit.get(ID.auditAdopted)!.metadata).toEqual({ subscription_id: '41', from_source: 'manual' })
+    expect(audit.get(ID.auditSuspended)!.metadata).toEqual({ source: 'billing_source' })
+    expect(audit.get(ID.auditActivated)!.metadata).toEqual({ valid_until: '2026-12-31' })
+  })
+
+  it('keeps the billing facts of a Liwan snapshot and strips its portal link, its administrator and its contact data', async () => {
+    const { dir, manifest } = await exportArchive({ url: fx.readerUrl, out: target() })
+    const rows = await lines(dir, 'billing_source_subscriptions')
+    expect(rows.map(r => r.subscription_id)).toEqual(['5', '41'])
+    const versions = (await lines(dir, 'schema_migrations')).map(r => r.version as number)
+    expect(versions).toEqual([...versions].sort((x, y) => x - y))
+    expect(rows[0]).toMatchObject({ status: 'founding', hold: 'unbound', control_tenant_id: null })
+    expect(rows[1]).toMatchObject({ status: 'active', external_ref: 'ref-41', customer_ref: 'customer-7', control_tenant_id: ID.sourceTenant })
+    expect(rows[1]!.snapshot).toEqual({ id: 41, revision: 3, external_ref: 'ref-41', customer: { id: 7, external_ref: 'customer-7' },
+      company_profile: { name: 'Fixture Source Co', legal_name: 'Fixture Source LLC', tax_number: '300000000000003', commercial_registration: '1010000001' },
+      lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null }, { product_code: 'USERS', quantity: 5, free_until: '2027-01-31' }],
+      cycle: 'yearly', status: 'active', founding_ends_on: null, renewal_date: '2027-12-01', covered_until: '2027-11-30', delivery_state: 'delivered', updated_at: '2026-12-22T09:00:00.000Z' })
+    // the delivery the instance was told of, without the workspace host; the usage report is telemetry
+    expect((await lines(dir, 'billing_source_writebacks')).map(r => [r.subscription_id, r.kind, r.body])).toEqual([['41', 'delivery', { state: 'delivered' }]])
+    expect(manifest.tables.billing_source_writebacks!.excluded_rows).toEqual({ usage_report: 1 })
+  })
+
+  it('does not call the release id of another source an unresolved subscription revision, and still follows billing\'s', async () => {
+    const { manifest } = await exportArchive({ url: fx.readerUrl, out: target() })
+    expect(manifest.anomalies).toEqual([])
+    await asOwner("UPDATE entitlement_releases SET source = 'billing' WHERE id = $1", [ID.sourceRelease])
+    try {
+      expect((await exportArchive({ url: fx.readerUrl, out: target() })).manifest.anomalies)
+        .toEqual([{ kind: 'unresolved_reference', table: 'entitlement_releases', column: 'revision_id', count: 1, sample_ids: [ID.sourceRelease] }])
+    } finally { await asOwner("UPDATE entitlement_releases SET source = 'billing_source' WHERE id = $1", [ID.sourceRelease]) }
+  })
+
+  it('compares equal after the workers only touched their bookkeeping, and names a changed subscription and credit by key', async () => {
+    const { dir } = await exportArchive({ url: fx.readerUrl, out: target() })
+    await asOwner("UPDATE billing_source_subscriptions SET evaluated_at = now(), delivery_attempts = 2, delivery_attempts_key = 'other'")
+    await asOwner("UPDATE billing_source_writebacks SET attempts = 1, next_attempt_at = now(), last_error = 'timeout'")
+    expect(await verifyAgainstLive(dir, fx.readerUrl)).toEqual([])
+    await asOwner("UPDATE billing_source_subscriptions SET hold = 'delivery_failed', held_since = now() WHERE subscription_id = 41")
+    await asOwner('UPDATE billing_source_pack_credits SET amount = 20480 WHERE invoice_id = 7781 AND line_no = 1')
+    try {
+      const differences = await verifyAgainstLive(dir, fx.readerUrl)
+      expect(differences).toContain('billing_source_subscriptions: 1 row(s) changed since the archive: 41')
+      expect(differences).toContain('billing_source_pack_credits: 1 row(s) changed since the archive: 7781/1')
+    } finally {
+      await asOwner('UPDATE billing_source_subscriptions SET hold = NULL, held_since = NULL WHERE subscription_id = 41')
+      await asOwner('UPDATE billing_source_pack_credits SET amount = 10240 WHERE invoice_id = 7781 AND line_no = 1')
+    }
   })
 
   it('never reads the card token, not even to say whether it is there, whatever role exports', async () => {

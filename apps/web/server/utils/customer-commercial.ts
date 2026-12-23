@@ -2,9 +2,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { H3Event } from 'h3'
 import { publicHumanCheckSchema, type PublicHumanCheck } from '@liwan/commercial-contracts'
-import { MeSchema } from '@liwan/contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { tenantRequest } from './tenantRequest'
+import { readSessionMe } from './sessionMe'
 import { boundedTenantBody, tenantTransport, withTenantBody } from './tenantTransport'
 import { FIND_WORKSPACE_API, HUMAN_CHECK_API, isProspectRequest, PROSPECT_TENANT, PUBLIC_SITE_API } from './prospectHost'
 import { deriveCustomerCapabilities, type CustomerCommercialCapability } from '../../app/utils/customerCapabilities'
@@ -227,24 +227,15 @@ export async function customerPrincipal(event: H3Event, config: CustomerConfig, 
   const tenant = tenantRequest(event)
   const tenantId = boundTenantId(tenant, config)
   if (!tenantId) fail(503, 'commercial_unavailable', 'Tenant binding is not configured')
-  let me: unknown
-  try {
-    if (tenant || process.env.LIWAN_RELEASE_ROUTES_DIR) {
-      const response = await tenantTransport(event, config.odooUrl ?? '', '/api/v1/me')
-      if (!response.ok) throw Object.assign(new Error('actor_unavailable'), { statusCode: response.status })
-      me = await response.json()
-    } else me = await $fetch(`${config.odooUrl}/api/v1/me`, { headers: { cookie }, redirect: 'error', signal: AbortSignal.timeout(5000) })
-  } catch (cause: unknown) {
-    const error = cause as { statusCode?: number; response?: { status?: number } }
-    const status = Number(error?.statusCode ?? error?.response?.status)
-    if (status === 401 || status === 403) fail(401, 'unauthorized', 'The company session is not valid')
+  const session = await readSessionMe(event, config.odooUrl ?? '', Boolean(tenant))
+  if (!session.me) {
+    if (session.failure === 'unauthorized') fail(401, 'unauthorized', 'The company session is not valid')
     fail(503, 'commercial_unavailable', 'The company session could not be verified temporarily')
   }
-  const parsed = MeSchema.safeParse(me)
-  if (!parsed.success) fail(401, 'unauthorized', 'The company session is not valid')
-  if (write && parsed.data.read_only) fail(403, 'user_read_only', 'This account has read-only access')
-  if (write && needs && ROOT_COMPANY_CAPABILITIES.has(needs) && !parsed.data.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
-  return { actor_id: String(parsed.data.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(parsed.data.capabilities) }
+  const me = session.me
+  if (write && me.read_only) fail(403, 'user_read_only', 'This account has read-only access')
+  if (write && needs && ROOT_COMPANY_CAPABILITIES.has(needs) && !me.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
+  return { actor_id: String(me.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(me.capabilities) }
 }
 
 export async function forwardCustomerRequest(event: H3Event): Promise<unknown> {

@@ -408,7 +408,7 @@ class TestMemoryBudget(unittest.TestCase):
                          (640 * 1024 * 1024, 800 * 1024 * 1024))
 
     def test_a_memory_tight_box_shrinks_workers_instead_of_overcommitting(self):
-        cramped = odoo_sizing.Box('cramped', ocpu=4, memory_gib=22)
+        cramped = odoo_sizing.Box('cramped', ocpu=4, memory_gib=23)
         sizing = odoo_sizing.compute(cramped, odoo_sizing.Assumptions())
         self.assertLessEqual(sizing.workers, 2 * cramped.ocpu + 1)
         self.assertLessEqual(sizing.memory_total_mib, cramped.memory_gib * 1024 - 1024)
@@ -416,7 +416,7 @@ class TestMemoryBudget(unittest.TestCase):
         self.assertIn('workers_memory_cap', sizing.caps_applied)
 
     def test_a_box_that_cannot_serve_every_tenant_says_so_and_keeps_the_most_workers(self):
-        sizing = odoo_sizing.compute(odoo_sizing.Box('mid', ocpu=4, memory_gib=22), odoo_sizing.Assumptions())
+        sizing = odoo_sizing.compute(odoo_sizing.Box('mid', ocpu=4, memory_gib=23), odoo_sizing.Assumptions())
         self.assertLess(sizing.tenants_served, odoo_sizing.DEFAULT_TENANT_CAPACITY)
         self.assertIn('tenants_memory_cap', sizing.caps_applied)
 

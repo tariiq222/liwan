@@ -26,8 +26,9 @@ function archivedWhere(spec: TableSpec): string {
 const reasonCase = (spec: TableSpec) => `CASE ${spec.exclusions!.map(e => `WHEN COALESCE((${e.where}), false) THEN '${e.reason}'`).join(' ')} END`
 const keyExpression = (spec: TableSpec) => `concat_ws('/', ${spec.key.map(k => `${ident(k)}::text`).join(', ')})`
 
+/** Key order on the table's own columns: a bare name would mean the select's text output, which sorts 10 before 9 and by the database's locale. */
 function orderBy(spec: TableSpec): string {
-  return spec.key.map(k => (spec.columns.find(c => c.name === k)!.type === 'text' ? `${ident(k)} COLLATE "C"` : ident(k))).join(', ')
+  return spec.key.map(k => `${ident(spec.name)}.${ident(k)}${spec.columns.find(c => c.name === k)!.type === 'text' ? ' COLLATE "C"' : ''}`).join(', ')
 }
 
 function selectSql(spec: TableSpec): string {
@@ -136,7 +137,7 @@ async function writeReceipt(ctx: Context, row: Record<string, string | null>, de
 async function totalsFromSql(snapshot: Snapshot): Promise<ControlTotals> {
   const grouped = async (name: GroupName, table: string, keyExpressions: Record<string, string> = {}) => {
     const { keys, sums } = GROUPS[name]
-    const select = [...keys.map(k => `${keyExpressions[k] ?? ident(k)}::text AS ${ident(k)}`), 'count(*)::text AS count', ...sums.map(s => `sum(${ident(s)})::text AS ${ident(s)}`)]
+    const select = [...keys.map(k => `${keyExpressions[k] ?? ident(k)}::text AS ${ident(k)}`), 'count(*)::text AS count', ...sums.map(s => `coalesce(sum(${ident(s)}), 0)::text AS ${ident(s)}`)]
     const rows = await snapshot.rows(`SELECT ${select.join(', ')} FROM ${ident(table)} WHERE ${archivedWhere(tableSpec(table))} GROUP BY ${keys.map((_, i) => i + 1).join(', ')}`)
     return groupsFromSql(name, rows)
   }
@@ -148,6 +149,7 @@ async function totalsFromSql(snapshot: Snapshot): Promise<ControlTotals> {
     invoices: await grouped('invoices', 'invoices'), invoice_line_mismatches: mismatches.map(r => r.id!).sort(compareText),
     adjustments: await grouped('adjustments', 'invoice_adjustments'), attempts: await grouped('attempts', 'payment_attempts'), events: await grouped('events', 'payment_events'),
     ai_topups: await grouped('ai_topups', 'ai_topups', { refunded: '(refunded_at IS NOT NULL)' }),
+    pack_credits: await grouped('pack_credits', 'billing_source_pack_credits'),
   }
 }
 
