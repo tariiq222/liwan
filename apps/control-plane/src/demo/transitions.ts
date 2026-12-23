@@ -28,11 +28,18 @@ export async function setReference(client: Db, requestId: string, state: Referen
   await enqueueOutbox(client, { kind: DEMO_REFERENCE_KIND, aggregate_id: requestId, dedupe_key: `${state}:${rows[0].since}`, payload: { request_id: requestId } })
 }
 
-/** The end of a demo is news for its lead only while no newer request of that lead has a state of its own there. */
+/**
+ * The end of a demo is news for its lead unless another request of that lead says something newer than this demo: with a demo made after this
+ * one, or, without a demo, with a state from after this one was made. The age of a form says nothing, because an older form can get the newer
+ * demo. What this demo itself reported later is on the lead now, so only a newer demo that is still running outweighs that.
+ */
 export async function endReference(client: Db, requestId: string): Promise<void> {
   const { rows } = await client.query<{ superseded: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM demo_requests n WHERE n.lead_id = r.lead_id AND n.reference_state IS NOT NULL AND (n.created_at, n.id) > (r.created_at, r.id)) AS superseded
-       FROM demo_requests r WHERE r.id = $1`, [requestId])
+    `SELECT EXISTS (SELECT 1 FROM demo_requests o LEFT JOIN demo_sessions n ON n.request_id = o.id
+              WHERE o.lead_id = r.lead_id AND o.id <> r.id AND o.reference_state IS NOT NULL
+                AND (n.id IS NULL OR n.created_at > s.created_at)
+                AND (n.state IN ('provisioning', 'active') OR o.reference_at > greatest(s.created_at, r.reference_at))) AS superseded
+       FROM demo_requests r JOIN demo_sessions s ON s.request_id = r.id WHERE r.id = $1`, [requestId])
   if (!rows[0]!.superseded) await setReference(client, requestId, 'ended')
 }
 
