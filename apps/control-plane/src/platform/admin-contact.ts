@@ -8,7 +8,7 @@ import { changeAdminLogin, previewAdminLogin } from '../commercial/admin-login.j
 import { resendInvitation } from '../commercial/invitation-http.js'
 import { DEFAULT_INVITATION_TTL_SECONDS } from '../commercial/invitations.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
-import { onSharedRuntime } from '../entitlements/vendor-suspension.js'
+import { onSharedRuntime } from '../entitlements/source.js'
 import { instantOf, recordAnswer, uuidPath } from './read/common.js'
 import type { PlatformRoute } from './routes.js'
 

@@ -6,8 +6,6 @@ import { transaction } from '../db.js'
 import { setVendorSuspension } from './operator-status.js'
 import { onSharedRuntime, type TenantSource } from './source.js'
 
-export { onSharedRuntime }
-
 type Move = 'suspend' | 'resume'
 type SuspensionReason = 'non_payment' | 'vendor'
 export type SuspensionRequest = { tenant_id: string; move: Move; reason: string; actor: string; dry_run?: boolean }
