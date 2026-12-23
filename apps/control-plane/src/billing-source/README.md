@@ -13,8 +13,9 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 
 1. The delivery worker is not source-neutral. `shared/commercial-recovery.ts:12` marks `failed` every queued
    reconfigure job whose target is not a revision of the tenant's billing `subscriptions` row, so it kills this writer's
-   jobs for a handed-over tenant. `shared/subscription-reconfigure.ts:81` reads `subscriptions.applied_revision_id` to
-   decide that an AI push is superseded, so a credited AI pack never reaches such a tenant. Both are edited here.
+   jobs for a handed-over tenant. `shared/subscription-reconfigure.ts` read `subscriptions.applied_revision_id` to
+   decide that an AI push is superseded, so a credited AI pack never reached such a tenant. Both are edited here; the AI
+   push now finds the customer through `customers.tenant_id` (section 9).
 2. Nothing retries a failed delivery of a new source: a failure leaves the job in `needs_intervention`
    (`subscription-reconfigure.ts:155-170`), which blocks the tenant (`job-dispatcher.ts:31-35`); billing retries
    through its own orders (`paid-fulfillment-recovery.ts`), and a `reconfigure` job cannot be abandoned
@@ -494,13 +495,14 @@ that is not a whole number is `refused/quantity_invalid`. Storage: set `credited
 idempotency. An `unmapped` row keeps an `unmapped_code` issue (subject `invoice:<id>:<line>`) and a refusal opens
 `credit_refused`; each closes when its row is credited, held or deleted (a `refused` row is tried again with the others).
 
-AI. The ledger is keyed on the tenant. Delivery of the balance still runs through `commercial/ai-ledger.ts`, which
-finds the tenant through billing's `subscriptions` row (`:63`, `:95`, `:110`) and the `customers` row
-(`subscription-reconfigure.ts:38-40`). Every tenant handed over from `billing` has both, so C2 changes only
-`grantedUnits` (it adds this ledger's total) and line 81 of `subscription-reconfigure.ts`. A tenant without those rows
-(a C6 or manual tenant later) gets `held/customer_missing`, never a credit that cannot be delivered; C6 re-keys those
-three reads on `customers.tenant_id`. With both rows: lock the `customers` row, refuse `over_cap` above
-`AI_UNITS_MAX`, set `credited`, `pushAiEntitlement`.
+AI. The ledger is keyed on the tenant. Delivery of the balance runs through `commercial/ai-ledger.ts` and
+`shared/subscription-reconfigure.ts`, which link a customer and its workspace through `customers.tenant_id` only, so a
+workspace needs no row in billing's `subscriptions`. A tenant no customer owns gets `held/customer_missing`, never a
+credit that cannot be delivered. With the `customers` row: lock it, refuse `over_cap` above `AI_UNITS_MAX`, set
+`credited`, `pushAiEntitlement`. A suspended workspace is credited and pushed like an active one; one being deleted is
+credited and nothing is pushed. The usage collector sweeps the balance of a workspace without a billing subscription, and
+records neither its usage sample nor its lifecycle, so the usage lines of section 8 stay empty for it (who records seat and
+storage usage of such a workspace is undecided).
 
 Gap alarm. The receiver stores `sequence` for every envelope that parsed, whatever its outcome. `findEventGaps` (in the
 runner's `issues` job) reports a missing range between two stored sequences once the later one is older than 25 hours
