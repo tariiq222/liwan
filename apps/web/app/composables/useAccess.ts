@@ -1,5 +1,5 @@
 import { computed } from 'vue'
-import { canReach, personalIdentity } from '@/utils/accessPolicy'
+import { canReach, mayDecide as identityMayDecide, personalIdentity } from '@/utils/accessPolicy'
 
 export function useAccess() {
   const { me } = useMe()
@@ -7,5 +7,7 @@ export function useAccess() {
   const can = (capability: string) => canReach(me.value, capability)
   // The personal pages are served from the home company: their own checks follow the capabilities held there.
   const canPersonal = (capability: string, path?: string) => canReach(personalIdentity(me.value), capability, path)
-  return { can, canPersonal, capabilities }
+  /** For a decision only a capability gates on the page; a record's own flags already say no to the support account. */
+  const mayDecide = computed(() => identityMayDecide(me.value))
+  return { can, canPersonal, capabilities, mayDecide }
 }

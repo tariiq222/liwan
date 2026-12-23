@@ -9,6 +9,12 @@ const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.
 const full = { role: 'admin', capabilities: ['liwan.internal', 'pmo.projects.read', 'pmo.projects.create', 'pmo.tasks.read', 'meetings.read', 'meetings.create', 'hr.employees.read', 'hr.departments.read', 'documents.items.read', 'pmo.settings.manage', 'access.users.read', 'access.roles.read', 'access.audit.read'] }
 
 describe('capability-based navigation', () => {
+  it('hides the leave grant action from a vendor support account that holds the capability', () => {
+    const capabilities = ['hr.leave.read', 'hr.leave.manage']
+    const ids = (role: string) => contextLinksForModule('hr', { role, capabilities }, '/hr/leave').map(link => link.id)
+    expect(ids('admin')).toContain('new-allocation')
+    expect(ids('vendor')).not.toContain('new-allocation')
+  })
   it('has no links before authenticated capabilities arrive', () => {
     expect(useNav(undefined)).toEqual([])
     expect(useNav({ role: 'admin' })).toEqual([])

@@ -257,16 +257,24 @@ class OperationRequest(models.Model):
         """The open reviews the current user may decide, from the current stage on.
 
         Snapshot membership and the stage's own capability are both necessary. A later stage counts
-        only while every stage before it, from the current one, is authorized too.
+        only while every stage before it, from the current one, is authorized too. Vendor support decides none,
+        even when a snapshot taken earlier names it.
         """
         service = self.env['liwan.access.service']
         decidable = self.env['tier.review']
+        if not service._liwan_may_decide():
+            return decidable
         for review in self._tier_eligible_reviews(self.review_ids).sorted('sequence'):
             in_snapshot = 0 < review.sequence <= len(self.stage_snapshot) and self.env.uid in self.stage_snapshot[review.sequence - 1]['reviewer_ids']
             if not (in_snapshot and service._liwan_has_capability(self.env.user, self._operations_stage_capability(review.sequence), record=self)):
                 break
             decidable |= review
         return decidable
+
+    def _compute_can_review(self):
+        super()._compute_can_review()
+        if not self.env['liwan.access.service']._liwan_may_decide():
+            self.can_review = False
 
     def _is_stage_reviewer(self):
         """Whether the current user is a snapshot reviewer of a stage and holds that stage's capability."""
@@ -295,6 +303,7 @@ class OperationRequest(models.Model):
 
     def action_approve(self, revision, comment=''):
         self.ensure_one()
+        self.env['liwan.access.service']._liwan_require_decider()
         require(self.env, feature=self._operations_feature(self.execution_kind))
         try:
             with self.env.cr.savepoint():
@@ -353,9 +362,11 @@ class OperationRequest(models.Model):
         return self
 
     def action_reject(self, revision, comment):
+        self.env['liwan.access.service']._liwan_require_decider()
         return self._negative_decision(revision, comment, 'rejected')
 
     def action_return(self, revision, comment):
+        self.env['liwan.access.service']._liwan_require_decider()
         return self._negative_decision(revision, comment, 'returned')
 
     def action_withdraw(self, revision, comment=''):

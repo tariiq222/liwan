@@ -487,6 +487,7 @@ export const HrSettlementSchema = z.object({
   total: z.number(),
   currency: z.string().length(3),
   state: z.enum(['draft', 'confirmed']),
+  can_confirm: z.boolean(),
 }).strict()
 
 // A draft settlement is saved with its case and the deductions still open; the figures are the server's.

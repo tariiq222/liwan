@@ -49,6 +49,8 @@ export interface AppContextLink {
   exact?: boolean
   /** Path prefix that marks the link active, when it is not the link's own target (a top link that stays lit across its section's sub-list). */
   within?: string
+  /** The link opens a decision of the customer's own people, so the vendor support account does not see it. */
+  decision?: true
 }
 /**
  * One card on a settings page. The sidebar sub-list scrolls to the card (its id is the DOM id and the URL hash), or

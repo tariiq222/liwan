@@ -22,7 +22,7 @@ class TestSupportAccessSwitch(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.service = cls.env['liwan.access.service']
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         cls.support = new_test_user(cls.env, login='switch_support', groups='liwan_core.group_vendor_support')
         cls.admin = new_test_user(cls.env, login='switch_admin', groups='base.group_user')
         cls.service._liwan_replace_assignments(cls.admin, [{
@@ -34,7 +34,7 @@ class TestSupportAccessSwitch(TransactionCase):
         self._switch(True)
 
     def _switch(self, enabled):
-        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write({'support_access_enabled': enabled})
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({'support_access_enabled': enabled})
 
     def _allowlist(self):
         catalog = set(self.service._liwan_capability_map())

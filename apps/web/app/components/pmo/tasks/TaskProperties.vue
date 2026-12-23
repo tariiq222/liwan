@@ -15,6 +15,7 @@ import PrioritySelect from './PrioritySelect.vue'
 import TagPicker from '@/components/shared/form/TagPicker.vue'
 const props = defineProps<{ task: TaskDetail }>()
 const { t } = useI18n()
+const { can } = useAccess()
 const hydrated = useHydrated()
 const { mutate: updateTask } = useUpdateTask()
 const projectId = computed(() => props.task.planning_enabled ? props.task.project?.id ?? null : null)
@@ -27,6 +28,9 @@ const selectedMilestone = computed(() => {
 })
 const milestoneStart = computed(() => props.task.planning_enabled ? selectedMilestone.value?.start_date ?? project.value?.date_start ?? null : null)
 const milestoneDeadline = computed(() => props.task.planning_enabled ? selectedMilestone.value?.deadline ?? project.value?.date_end ?? null : null)
+
+// `can_approve` is about deciding, which vendor support never does; it still corrects what a project manager edits.
+const managesTask = computed(() => props.task.can_approve || can('pmo.tasks.approve'))
 
 function patch(body: Parameters<typeof updateTask>[0]['patch'], resolved?: Parameters<typeof updateTask>[0]['resolved']) {
   if (props.task.can_write) updateTask({ id: props.task.id, patch: body, resolved })
@@ -191,7 +195,7 @@ const facts = computed(() => [
         <span v-else>{{ task.milestone?.name || t('tasks.drawer.noMilestone') }}</span>
       </SharedPropertyRow>
       <SharedPropertyRow v-if="stageName" :label="t('tasks.detail.workflowStage')" :value="stageName" />
-      <SharedPropertyRow v-if="task.can_write && task.can_approve" :label="t('tasks.drawer.allocatedHours')">
+      <SharedPropertyRow v-if="task.can_write && managesTask" :label="t('tasks.drawer.allocatedHours')">
         <SharedInlineText :model-value="String(task.allocated_hours)" :label="t('tasks.drawer.allocatedHours')" type="number" :min="0" :step="0.5" @save="onHoursSave" />
       </SharedPropertyRow>
       <SharedPropertyRow v-if="task.progress_method === 'manual'" :label="t('tasks.drawer.percentComplete')">
@@ -213,7 +217,7 @@ const facts = computed(() => [
       <SharedPropertyRow :label="t('tasks.drawer.tags')">
         <span id="task-tags-label" class="sr-only">{{ t('tasks.drawer.tags') }}</span>
         <span v-if="!task.can_write">{{ joinList(task.tags.map(tag => tag.name), t) || '—' }}</span>
-        <TagPicker v-else plain :model-value="task.tags" :can-create="task.can_approve" labelledby="task-tags-label" @update:model-value="onTagsChange" />
+        <TagPicker v-else plain :model-value="task.tags" :can-create="managesTask" labelledby="task-tags-label" @update:model-value="onTagsChange" />
       </SharedPropertyRow>
     </dl>
     <p data-testid="task-record-facts" class="border-t border-default pt-3 text-xs/5 text-muted">{{ facts }}</p>

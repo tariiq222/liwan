@@ -3,6 +3,7 @@ from odoo import Command
 from odoo.exceptions import AccessDenied
 from odoo.tests import new_test_user, tagged
 
+from .approval_common import LiwanPurchaseApprovalCase
 from .common import LiwanPurchaseCase
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_purchase.models.access_service import PERMISSIONS
@@ -63,3 +64,30 @@ class TestPurchaseVendorSupport(LiwanPurchaseCase):
         self.set_support_access(False)
         with self.assertRaises(AccessDenied):
             self.authenticate(self.support.login, SUPPORT_PASSWORD)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestPurchaseSupportDecidesNothing(LiwanPurchaseApprovalCase):
+    """Vendor support holds the approval capability, and the customer's own approver alone decides an order."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        cls.support = new_test_user(
+            cls.env, login='purchase_support_decides', password='purchase_support_decides_pass_123',
+            groups='liwan_core.group_vendor_support', company_id=cls.env.company.id,
+            company_ids=[Command.set(cls.env.company.ids)],
+        )
+
+    def test_support_reads_a_sent_order_and_neither_approves_nor_rejects_it(self):
+        sent = self.sent_order()
+        seen = self.get_order(sent, user=self.support)
+        self.assertEqual((seen['state'], seen['actions']['approve'], seen['actions']['reject']), ('pending_approval', False, False))
+        self.refused(sent, 'approval/approve', self.support, 403, 'support_cannot_decide')
+        self.refused(sent, 'approval/reject', self.support, 403, 'support_cannot_decide', comment='No')
+        self.assertEqual(self.request_of(sent).state, 'pending')
+        self.assertTrue(self.get_order(sent, user=self.approver)['actions']['approve'])
+        self.assertEqual(self.approve(sent)['state'], 'approved')

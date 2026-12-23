@@ -275,6 +275,7 @@ class LiwanProjectChange(models.Model):
         if action in ('submit', 'withdraw'):
             self._liwan_require_requester()
         elif action in ('approve', 'reject'):
+            self.env['liwan.access.service']._liwan_require_decider()
             self._liwan_require_sponsor()
         else:
             self.project_id._liwan_check_manage()
@@ -304,6 +305,7 @@ class LiwanProjectChange(models.Model):
 
     def _liwan_approve(self, note=''):
         self.ensure_one()
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_require_open()
         self._liwan_require_sponsor()
         self._liwan_require_state('submitted')
@@ -315,6 +317,7 @@ class LiwanProjectChange(models.Model):
 
     def _liwan_reject(self, note):
         self.ensure_one()
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_require_open()
         self._liwan_require_sponsor()
         self._liwan_require_state('submitted')

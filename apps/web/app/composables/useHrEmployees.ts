@@ -15,6 +15,8 @@ type HrEmployeeListParams = {
   q?: string
   department_id?: number
   archived?: boolean
+  /** Only people who may be named a manager: a manager approves requests, so vendor support is left out. */
+  managers?: boolean
   limit?: number
   offset?: number
 }
@@ -29,6 +31,7 @@ export function hrEmployeeListQuery(params: HrEmployeeListParams = {}) {
     q: params.q || undefined,
     department_id: params.department_id,
     archived: params.archived ? true : undefined,
+    managers: params.managers ? 1 : undefined,
     limit: params.limit ?? 200,
     offset: params.offset ?? 0,
   }

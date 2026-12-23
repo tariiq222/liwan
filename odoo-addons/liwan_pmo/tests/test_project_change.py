@@ -224,7 +224,9 @@ class TestProjectChange(LiwanPmoCase):
         self.assertEqual(self._act(change['id'], 'submit').status_code, 422)
         for action in ('approve', 'reject'):
             response = self._act(waiting, action, login='api_chg_support', body={'note': 'x'})
-            self.assertEqual(response.status_code, 403, f'{action}: {response.text}')
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'support_cannot_decide'), f'{action}: {response.text}')
+        shown = self._call('api_chg_support', 'GET', f'{self.base}/{waiting}').json()
+        self.assertFalse(shown['can_decide'])
         self.assertEqual(self.env['liwan.project.change'].browse(waiting).state, 'submitted')
 
     def test_manager_who_is_the_sponsor_decides_on_submit(self):

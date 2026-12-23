@@ -398,6 +398,8 @@ class ProjectTask(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         vals_list = [self._liwan_vals_with_defaults(vals) for vals in vals_list]
+        if any(vals.get('state') in MANAGER_STATES for vals in vals_list):
+            self.env['liwan.access.service']._liwan_require_decider()
         trusted = (
             self.env.is_superuser()
             or self.env.user.has_group('base.group_system')
@@ -509,6 +511,8 @@ class ProjectTask(models.Model):
         return True
 
     def write(self, vals):
+        if vals.get('state') in MANAGER_STATES:
+            self.env['liwan.access.service']._liwan_require_decider()
         if not self.env.su and {'milestone_id', 'liwan_planned_start', 'depend_on_ids'}.intersection(vals):
             for task in self:
                 if task.project_id:

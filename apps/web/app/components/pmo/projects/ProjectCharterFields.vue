@@ -267,6 +267,7 @@ const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.valu
         <div v-else class="flex min-w-0 items-center gap-1">
           <SharedPersonPicker
             id="charter-sponsor"
+            deciders
             :model-value="draft.sponsorId"
             value-key="user_id"
             :known="draft.sponsorId != null ? [{ id: draft.sponsorId, name: draft.sponsorName ?? '' }] : []"

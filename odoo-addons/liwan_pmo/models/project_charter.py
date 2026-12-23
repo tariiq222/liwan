@@ -152,6 +152,7 @@ class ProjectProject(models.Model):
         return self
 
     def _liwan_charter_approve(self):
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_check_tool_write('governance')
         self.ensure_one()
         self._liwan_check_charter_reviewer()
@@ -164,6 +165,7 @@ class ProjectProject(models.Model):
         return self
 
     def _liwan_charter_return(self, note):
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_check_tool_write('governance')
         self.ensure_one()
         self._liwan_check_charter_reviewer()

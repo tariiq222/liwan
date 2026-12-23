@@ -319,7 +319,7 @@ class HrLeaveController(http.Controller):
         _reject_self_decision(leave)
         if leave.state not in ('confirm', 'validate1', 'validate'):
             raise ApiError(422, 'invalid', 'only a pending or approved request can be refused', field='state')
-        leave.action_refuse()
+        leave._liwan_refuse()
         if reason:
             leave.message_post(body=reason)
         leave._liwan_notify_decision()
@@ -420,15 +420,13 @@ class HrLeaveController(http.Controller):
         leave_type = _leave_type(vals['leave_type_id'], employee.company_id)
         if not leave_type.requires_allocation:
             raise ApiError(422, 'invalid', 'this leave type does not use allocations', field='leave_type_id')
-        allocation = request.env['hr.leave.allocation'].create({
+        allocation = request.env['hr.leave.allocation']._liwan_grant({
             'employee_id': employee.id,
             'holiday_status_id': leave_type.id,
             'number_of_days': vals['number_of_days'],
             'date_from': vals['date_from'],
             'date_to': vals['date_to'] or False,
         })
-        if allocation.state != 'validate':
-            allocation.action_approve()
         return request.make_json_response(dump_allocation(allocation), status=201)
 
     @http.route('/api/v1/hr/leave/allocations', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -469,7 +467,7 @@ class HrLeaveController(http.Controller):
         # field alone recomputes number_of_days from its unstored cache value.
         vals.setdefault('number_of_days', allocation.number_of_days)
         vals['number_of_days_display'] = vals['number_of_days']
-        allocation.write(vals)
+        allocation._liwan_change(vals)
         return dump_allocation(allocation)
 
     @http.route('/api/v1/hr/leave/allocations/<int:allocation_id>/revoke', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -484,5 +482,5 @@ class HrLeaveController(http.Controller):
         """
         _require_no_fields(payload)
         allocation = _changeable_allocation(allocation_id)
-        allocation.action_refuse()
+        allocation._liwan_revoke()
         return dump_allocation(allocation)

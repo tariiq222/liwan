@@ -31,7 +31,7 @@ class LiwanHrCustody(models.Model):
 
     def action_issue(self, revision, journal, day):
         """Hand the drafted custody to the employee: an outbound payment from ``journal`` to the custody account."""
-        settings = self._liwan_begin_booking(revision, 'draft')
+        settings = self._liwan_for_decider()._liwan_begin_booking(revision, 'draft')
         # An issue relies on the custody account as it stands: touching the settings row serializes it with a change of it.
         settings._liwan_touch()
         require_payment_journal(journal, self.company_id)
@@ -42,7 +42,7 @@ class LiwanHrCustody(models.Model):
 
     def action_return(self, revision, journal, day, amount, note=None):
         """Take ``amount`` back from the employee: an inbound payment into ``journal`` against the custody account."""
-        account = self._liwan_begin_booking(revision, 'issued').custody_account_id
+        account = self._liwan_for_decider()._liwan_begin_booking(revision, 'issued').custody_account_id
         require_payment_journal(journal, self.company_id)
         values = self._liwan_return_values(day, amount, note)
         entry = self._liwan_draft_return(values)
@@ -55,7 +55,7 @@ class LiwanHrCustody(models.Model):
 
     def action_close(self, revision):
         """Close the custody once the employee holds nothing of it and no claim waits on it."""
-        self._liwan_begin_booking(revision, 'issued')
+        self._liwan_for_decider()._liwan_begin_booking(revision, 'issued')
         self._liwan_require_closable()
         return self._liwan_book(revision, {'state': 'closed'})
 
@@ -66,7 +66,7 @@ class LiwanHrCustody(models.Model):
 
     def _liwan_allowed_actions(self):
         actions = super()._liwan_allowed_actions()
-        if not self._liwan_can('hr.custody.manage', self.company_id) or self.employee_user_id == self.env.user:
+        if not self._liwan_can_handle():
             return actions
         if self.state == 'draft' and can(self.env, 'finance.payments.post', self.company_id):
             actions.append('issue')

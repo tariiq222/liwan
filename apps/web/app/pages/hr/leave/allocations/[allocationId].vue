@@ -13,7 +13,7 @@ import LeaveAllocationForm from '@/components/hr/LeaveAllocationForm.vue'
 // while validated leave still consumes the grant's days.
 const route = useRoute()
 const { t } = useI18n()
-const { can } = useAccess()
+const { can, mayDecide } = useAccess()
 const hydrated = useHydrated()
 const { validity, days } = useHrLeaveFormat()
 
@@ -24,7 +24,7 @@ const allocation = computed(() => query.data.value ?? null)
 const pageError = computed(() => query.error.value ?? (validId.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
 const sourcePaths = useRecordListPaths(['/hr/leave/allocations'])
 const backTo = computed(() => owningListBack(route.query, sourcePaths.value, route.hash))
-const editable = computed(() => !!allocation.value && allocation.value.state !== 'refuse')
+const editable = computed(() => mayDecide.value && !!allocation.value && allocation.value.state !== 'refuse')
 
 // Edit mode lives in the address (`?edit=1`): leaving it is a navigation, so the form's
 // unsaved-changes guard asks before a draft is dropped, and a refresh keeps the form open.

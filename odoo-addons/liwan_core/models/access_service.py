@@ -80,6 +80,7 @@ ARABIC_MESSAGES = {
     'home_company': 'هذه هي الشركة الأصلية للحساب، ولا تُزال عضويته فيها.',
     'self_grant_restricted': 'سياسة الشركة تمنعك من منح نفسك صلاحيات تتجاوز مسؤول النظام. اطلب من مسؤول آخر منحك إياها.',
     'url_attachment_has_content': 'مرفق الرابط لا يجوز أن يحمل محتوى ملف.',
+    'support_cannot_decide': 'حساب دعم المورّد لا يعتمد الطلبات ولا يرفضها. القرار لموظفي المنشأة.',
 }
 
 
@@ -347,6 +348,28 @@ class LiwanAccessService(models.AbstractModel):
         customer, even when a customer record names it: whoever resolves one of those leaves it out through this.
         """
         return user.has_group('liwan_core.group_vendor_support')
+
+    @api.model
+    def _liwan_vendor_support_users(self):
+        """The vendor support accounts the caller can see, archived ones included, for a picker to leave out."""
+        group = self.env.ref('liwan_core.group_vendor_support')
+        return self.env['res.users'].with_context(active_test=False).search([('all_group_ids', 'in', group.ids)])
+
+    @api.model
+    def _liwan_may_decide(self):
+        """Whether the caller is one of the customer's own people, who alone decide its approvals; for the decision flags."""
+        return not self._liwan_is_vendor_support(self.env.user)
+
+    @api.model
+    def _liwan_require_decider(self):
+        """Refuse a decision to the vendor support account, whatever capability it holds and even in a sudo environment.
+
+        Every method that takes one approval decision of a person starts with this. An outcome a policy sets by itself
+        (nothing to approve) is no such decision and does not call it.
+        """
+        if not self._liwan_may_decide():
+            code = 'support_cannot_decide'
+            raise LiwanAccessRule(code, status=403)
 
     @api.model
     def _liwan_users_with_capability(self, company, key, query=None):

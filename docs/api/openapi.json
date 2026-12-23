@@ -82053,6 +82053,9 @@
             "minimum": 0,
             "type": "number"
           },
+          "can_confirm": {
+            "type": "boolean"
+          },
           "case": {
             "enum": [
               "termination",
@@ -82150,7 +82153,8 @@
           "open_deductions",
           "total",
           "currency",
-          "state"
+          "state",
+          "can_confirm"
         ],
         "type": "object"
       },
@@ -126452,6 +126456,9 @@
             },
             "type": "array"
           },
+          "can_confirm": {
+            "type": "boolean"
+          },
           "can_edit": {
             "type": "boolean"
           },
@@ -127383,6 +127390,7 @@
           "meeting_url",
           "can_edit",
           "can_manage",
+          "can_confirm",
           "secretary",
           "attendees",
           "resolutions",

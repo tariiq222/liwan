@@ -194,6 +194,7 @@ class ProjectTaskCompletion(models.Model):
 
     def _liwan_accept_completion(self, revision):
         self.ensure_one()
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_check_completion_decision(revision)
         marker = self.env.cr.precommit.data
         previous = set(marker.get(COMPLETION_ACCEPT_IDS) or ())
@@ -211,6 +212,7 @@ class ProjectTaskCompletion(models.Model):
 
     def _liwan_return_completion(self, revision, note):
         self.ensure_one()
+        self.env['liwan.access.service']._liwan_require_decider()
         if not isinstance(note, str) or not note.strip():
             raise UserError(self.env._("A return note is required."))
         self._liwan_check_completion_decision(revision)

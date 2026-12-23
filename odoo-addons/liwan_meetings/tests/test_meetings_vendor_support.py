@@ -56,6 +56,23 @@ class TestMeetingsVendorSupport(LiwanMeetingsCase):
         self.assertEqual(deleted.status_code, 204, deleted.text)
         self.assertFalse(foreign.exists())
 
+    def test_support_edits_a_draft_and_leaves_its_confirmation_to_the_organizer(self):
+        meeting = self.env['liwan.meeting.minute'].create({
+            'name': 'Review', 'organizer_id': self.manager.id, 'meeting_date': fields.Date.today(),
+        })
+        path = f'/api/v1/meetings/{meeting.id}'
+        self.sign_in_support()
+        seen = self.api('GET', path).json()
+        self.assertEqual((seen['can_edit'], seen['can_manage'], seen['can_confirm']), (True, True, False))
+        refused = self.api('POST', f'{path}/confirm', {})
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_decide'), refused.text)
+        self.assertEqual(meeting.state, 'draft')
+        self.authenticate('api_mgr', 'api_mgr_pass_123')
+        self.assertTrue(self.api('GET', path).json()['can_confirm'])
+        confirmed = self.api('POST', f'{path}/confirm', {})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual((confirmed.json()['state'], confirmed.json()['can_confirm']), ('confirmed', False))
+
     def test_support_reads_the_meetings_settings(self):
         self.sign_in_support()
         response = self.api('GET', '/api/v1/meetings/settings')

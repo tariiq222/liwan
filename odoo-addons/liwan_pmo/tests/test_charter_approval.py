@@ -3,6 +3,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanPmoCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_pmo.models.project_project import LiwanCharterState
 
 
@@ -81,8 +82,10 @@ class TestCharterApproval(LiwanPmoCase):
         self.env.cr.execute('UPDATE project_project SET liwan_sponsor_id = %s WHERE id = %s', [support.id, self.project.id])
         self.project.invalidate_recordset()
         self.assertFalse(self._as(support)._liwan_can_review_charter())
-        with self.assertRaises(AccessError):
-            self._as(support)._liwan_charter_approve()
+        for decide in (self._as(support)._liwan_charter_approve, lambda: self._as(support)._liwan_charter_return('Again')):
+            with self.assertRaises(LiwanAccessRule) as caught:
+                decide()
+            self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_decide', 403))
 
     def test_submit_subscribes_sponsor_on_private_project(self):
         self._policy(True)

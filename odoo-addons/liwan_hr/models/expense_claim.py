@@ -376,6 +376,7 @@ class LiwanHrExpenseClaim(models.Model):
         return claim
 
     def action_approve(self, revision):
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_manager_decision(revision)._liwan_decide(True)
         return self
 
@@ -388,9 +389,12 @@ class LiwanHrExpenseClaim(models.Model):
         return self.liwan_staged
 
     def _liwan_can_refuse_approved(self):
-        """An approve holder other than the claimant may still refuse a claim that is approved and not yet posted."""
+        """An approve holder of the customer other than the claimant may still refuse a claim that is approved and not yet posted."""
         self.ensure_one()
-        return self.employee_user_id != self.env.user and self._liwan_can('hr.expenses.approve', self.company_id)
+        return (
+            self.employee_user_id != self.env.user and self.env['liwan.access.service']._liwan_may_decide()
+            and self._liwan_can('hr.expenses.approve', self.company_id)
+        )
 
     def action_refuse(self, revision, reason):
         """Refuse a submitted claim as its decider, or an approved one as an approve holder while no entry of it waits
@@ -398,6 +402,7 @@ class LiwanHrExpenseClaim(models.Model):
 
         Anyone else meets the claim as it stands for the direct manager: a decided claim is a conflict.
         """
+        self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         if self.state == 'approved' and self._liwan_can_refuse_approved():
             claim = self._liwan_begin(revision, 'approved')
@@ -412,6 +417,7 @@ class LiwanHrExpenseClaim(models.Model):
 
     def action_decide(self, revision, approved, reason=False):
         """A reviewer of the approval process decides a claim in ``process`` mode, through its approval request."""
+        self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         claim = self._liwan_begin(revision, 'submitted')
         request = claim._liwan_approval_request()

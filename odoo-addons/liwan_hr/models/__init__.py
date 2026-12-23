@@ -30,6 +30,7 @@ from . import (
     hr_department,
     hr_employee,
     hr_leave,
+    hr_leave_allocation,
     hr_leave_type,
     hr_payslip,
     hr_payslip_run,

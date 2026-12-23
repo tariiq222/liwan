@@ -6,7 +6,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { hrLeaveKpiQueries, hrLeaveKpiTiles } from '../../../utils/hrKpis'
 
-function load(path: string, personal: boolean, capabilities = ['hr.leave.read', 'hr.leave.approve'], profileData: unknown = {id:1}) {
+function load(path: string, personal: boolean, capabilities = ['hr.leave.read', 'hr.leave.approve'], profileData: unknown = {id:1}, mayDecide = true) {
   const root = resolve(import.meta.dirname, '../../..')
   const componentPath = resolve(root, 'components/hr/LeaveList.vue')
   const filename = componentPath
@@ -22,7 +22,7 @@ function load(path: string, personal: boolean, capabilities = ['hr.leave.read', 
     useRoute: () => route, useRouter: () => ({ replace: vi.fn() }),
     useI18n: () => ({ t: (key: string) => key, n: String }), useHrLeaveFormat: () => ({ period: String, days: String }),
     useHydrated: () => Vue.ref(true), useKpiVisibility: () => ({shown: Vue.ref(true)}),
-    useAccess: () => ({can: (capability: string) => capabilities.includes(capability)}),
+    useAccess: () => ({can: (capability: string) => capabilities.includes(capability), mayDecide: Vue.ref(mayDecide)}),
     useHrLeaveRequests: (params: any, enabled: any) => { if (Vue.toValue(params).limit === 1) tileQueries.push({params, enabled}); else requested = params; return response() },
     hrLeaveKpiQueries, hrLeaveKpiTiles,
     useHrLeaveBalances: (_id: any, enabled: any) => { balancesEnabled = enabled; return response() },
@@ -87,6 +87,14 @@ describe('leave KPI tiles', () => {
     expect(loaded.params).toMatchObject({scope: 'mine', limit: 25})
     expect(loaded.tiles.map(tile => tile.enabled)).toEqual([false, false])
   })
+})
+
+it('offers the balances but no grant to a vendor support account', () => {
+  const manager = ['hr.leave.read', 'hr.leave.manage']
+  const customer = load('/hr/leave', false, manager).state
+  expect([customer.canAllocate.value, customer.canGrant.value]).toEqual([true, true])
+  const support = load('/hr/leave', false, manager, {id:1}, false).state
+  expect([support.canAllocate.value, support.canGrant.value]).toEqual([true, false])
 })
 
 it('admin cancellation filter round trips URL without narrowing native approval states', () => {
