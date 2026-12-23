@@ -1,0 +1,54 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createCrmClient, CrmError } from '../crm-client.js'
+
+const url = 'https://liwan.example.com'
+const key = `liwan_sk_${'k'.repeat(43)}`
+const form = { name: 'Sara', email: 'sara@company.example.com', phone: '+966500000001', company: 'Example Co' }
+const reference = { kind: 'demo' as const, id: '00000000-0000-4000-8000-000000000001', title: 'تجربة النظام', state: 'pending' as const, reported_at: '2026-12-23T10:00:00.000Z' }
+
+const answering = (status: number, body: unknown = {}) => vi.fn<typeof fetch>(async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }))
+const failureOf = async (send: typeof fetch) => createCrmClient({ url, fetch: send }).submitLead(key, form).then(() => { throw new Error('expected a failure') }, error => error as CrmError)
+
+describe('demo CRM client', () => {
+  it('posts the form to the intake with the key, and returns the lead id of a 202', async () => {
+    const send = answering(202, { status: 'received', lead_id: 41 })
+    expect(await createCrmClient({ url, fetch: send }).submitLead(key, form)).toBe(41)
+    const [target, init] = send.mock.calls[0]!
+    expect(target).toBe(`${url}/api/v1/integration/crm/leads`)
+    expect(init).toMatchObject({ method: 'POST', redirect: 'manual', body: JSON.stringify(form), headers: { Authorization: `Bearer ${key}` } })
+    expect(init!.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('puts the reference on the lead and says whether it was applied', async () => {
+    const send = answering(200, { applied: false })
+    expect(await createCrmClient({ url, fetch: send }).putReference(key, 41, reference)).toBe(false)
+    expect(send.mock.calls[0]![0]).toBe(`${url}/api/v1/integration/crm/leads/41/reference`)
+    expect(send.mock.calls[0]![1]).toMatchObject({ method: 'PUT', body: JSON.stringify(reference) })
+  })
+
+  it('names the field a 422 refused', async () => {
+    const error = await failureOf(answering(422, { code: 'invalid', message: 'refused sara@company.example.com', field: 'email' }))
+    expect(error).toBeInstanceOf(CrmError)
+    expect([error.code, error.field, error.message]).toEqual(['http_422', 'email', 'http_422'])
+  })
+
+  it('gives every other answer a fixed class that carries neither the key nor the body', async () => {
+    const network = (code: string) => vi.fn<typeof fetch>(async () => { throw Object.assign(new TypeError(`failed ${key}`), { cause: { code } }) })
+    for (const [send, code] of [
+      [answering(201, { lead_id: 1 }), 'http_201'], [answering(302, {}), 'http_302'], [answering(404, { message: key }), 'http_404'], [answering(429, {}), 'http_429'], [answering(500, key), 'http_500'],
+      [answering(202, { lead_id: 0 }), 'invalid_body'], [answering(202, { status: 'received' }), 'invalid_body'], [answering(202, 'not json'), 'invalid_body'], [answering(202, 'x'.repeat(70_000)), 'invalid_body'],
+      [network('ENOTFOUND'), 'dns'], [network('CERT_HAS_EXPIRED'), 'tls'], [network('ECONNREFUSED'), 'connect'], [network('UND_ERR_HEADERS_TIMEOUT'), 'timeout'],
+    ] as const) {
+      const error = await failureOf(send)
+      expect(error.code).toBe(code)
+      expect(`${error.message} ${JSON.stringify(error)} ${error.stack}`).not.toContain(key)
+    }
+  })
+
+  it('stops with the worker', async () => {
+    const stopped = new AbortController()
+    stopped.abort()
+    const send = vi.fn<typeof fetch>(async (_url, init) => { init!.signal!.throwIfAborted(); return new Response('{}') })
+    await expect(createCrmClient({ url, fetch: send }).submitLead(key, form, stopped.signal)).rejects.toMatchObject({ code: 'timeout' })
+  })
+})
