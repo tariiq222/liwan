@@ -453,13 +453,78 @@ class TestStatementContents(StatementCase):
         self.assertEqual(self.portal(link=new).json()['cards'], [])
         self.assert_error(self.send(f'/cards/{card.id}/remove', new), 404, 'not_found')
 
+    def references(self, link):
+        return [item['reference'] for item in self.items('/payments', link)]
+
+    def test_a_payment_made_after_the_contact_moved_stays_with_the_customer_of_the_invoice(self):
+        """Stock books the payment on the contact's present customer; the invoice it paid still says whose it is."""
+        contact = self.env['res.partner'].create({'name': 'Moving contact', 'parent_id': self.other_customer.id})
+        document = self.invoice_for(contact)
+        new_customer = self.env['res.partner'].create({'name': 'New customer', 'is_company': True})
+        contact.parent_id = new_customer
+        payment = self.pay_online(document)
+        self.assertEqual((payment.partner_id, payment.invoice_ids), (new_customer, document))
+        self.assertEqual(self.references(self.statement_link(new_customer)), [])
+        old = self.items('/payments', self.statement_link(self.other_customer))
+        self.assertEqual([(item['reference'], item['invoice_numbers']) for item in old], [(payment.name, [document.name])])
+
+    def test_the_statement_follows_the_books_when_a_contact_becomes_independent(self):
+        """Stock books a contact's invoice on its customer and a receipt made on the contact on the contact itself.
+
+        So once the contact leaves, stock books the receipt anew on it and the receipt moves; the invoice stays.
+        """
+        contact = self.env['res.partner'].create({'name': 'Leaving contact', 'parent_id': self.other_customer.id})
+        document = self.invoice_for(contact)
+        receipt = self.payment_in(self.root, contact)
+        self.assertEqual((receipt.partner_id, receipt.move_id.commercial_partner_id), (contact, self.other_customer))
+        customer, stranger = self.statement_link(self.other_customer), (self.statement, self.token)
+
+        def invoices(link):
+            return [item['id'] for item in self.items('/invoices', link)]
+        self.assertEqual((invoices(customer), self.references(customer)), ([document.id], [receipt.name]))
+
+        contact.parent_id = False
+        self.assertEqual(receipt.move_id.commercial_partner_id, contact)
+        self.assertEqual(document.commercial_partner_id, self.other_customer)
+        own = self.statement_link(contact)
+        self.assertEqual((invoices(customer), self.references(customer)), ([document.id], []))
+        self.assertEqual((invoices(own), self.references(own)), ([], [receipt.name]))
+        self.assertEqual((invoices(stranger), self.references(stranger)), ([self.invoice.id], []))
+        self.assertEqual(self.portal(f'/invoices/{document.id}', own).status_code, 404)
+        self.assertEqual(self.portal(f'/invoices/{document.id}', stranger).status_code, 404)
+
+    def test_a_receipt_without_a_journal_entry_is_only_the_partners_it_names(self):
+        """Nothing recorded the contact's customer, so neither its customer then nor a later one is shown the receipt."""
+        contact = self.env['res.partner'].create({'name': 'Contact', 'parent_id': self.other_customer.id})
+        receipts = {partner: self.payment_in(self.root, partner) for partner in (contact, self.other_customer)}
+        self.env.flush_all()
+        self.env.cr.execute(
+            'UPDATE account_payment SET move_id = NULL WHERE id IN %s', [tuple(receipt.id for receipt in receipts.values())],
+        )
+        self.env.invalidate_all()
+        old = self.statement_link(self.other_customer)
+        self.assertEqual(self.references(old), [receipts[self.other_customer].name])
+        contact.parent_id = self.customer
+        self.assertEqual(self.references((self.statement, self.token)), [])
+        contact.parent_id = False
+        self.assertEqual(self.references(self.statement_link(contact)), [receipts[contact].name])
+        self.assertEqual(self.references(old), [receipts[self.other_customer].name])
+
+    def test_a_payment_of_two_customers_invoices_is_shown_to_neither(self):
+        payment = self.payment_in(self.root, self.customer)
+        payment.invoice_ids = self.invoice_for(self.customer) | self.invoice_for(self.other_customer)
+        self.assertEqual(self.references((self.statement, self.token)), [])
+        self.assertEqual(self.references(self.statement_link(self.other_customer)), [])
+
     def test_a_payment_names_no_invoice_of_another_customer(self):
-        mine = self.invoice_for(self.customer)
         foreign = self.invoice_for(self.other_customer)
         payment = self.payment_in(self.root, self.customer)
-        payment.invoice_ids = mine | foreign
-        item = next(item for item in self.items('/payments') if item['reference'] == payment.name)
-        self.assertEqual(item['invoice_numbers'], [mine.name])
+        (payment.move_id.line_ids | foreign.line_ids).filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable',
+        ).reconcile()
+        self.assertEqual(payment.reconciled_invoice_ids, foreign)
+        self.assertEqual([item['invoice_numbers'] for item in self.items('/payments')], [[]])
+        self.assertEqual(self.references(self.statement_link(self.other_customer)), [])
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -659,13 +724,6 @@ class TestStatementLinks(StatementCase):
             raise UniqueViolation
         self.patch(statement_model, 'create', lost)
         self.assert_error(self.link('POST'), 409, 'conflict')
-
-    def test_the_address_for_a_message_is_absolute_and_issues_the_link(self):
-        service = self.env['liwan.payments.service']
-        address = service._liwan_statement_url(self.other_customer, self.branch)
-        statement = service._liwan_statement_of(self.other_customer, self.root)
-        self.assertEqual(address, statement.get_base_url().rstrip('/') + service._liwan_statement_path(statement))
-        self.assertEqual(service._liwan_statement_url(self.other_customer, self.root), address)
 
     def test_a_statement_is_of_a_customer_in_a_root_company_and_its_token_is_stored_encrypted(self):
         contact = self.env['res.partner'].create({'name': 'Contact', 'parent_id': self.other_customer.id})

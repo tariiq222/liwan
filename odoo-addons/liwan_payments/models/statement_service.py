@@ -7,7 +7,7 @@ from psycopg2.errors import UniqueViolation
 from odoo import api, fields, models
 from odoo.exceptions import MissingError, UserError
 from odoo.fields import Domain
-from odoo.tools import consteq, urls
+from odoo.tools import consteq
 
 from .statement import SECRET_PURPOSE
 from odoo.addons.liwan_core.models import secret_box
@@ -97,15 +97,6 @@ class LiwanPaymentsStatementService(models.AbstractModel):
     def _liwan_statement_path(self, statement):
         """The portal path of a link, with its token: a path, not a URL, like ``_liwan_payment_path``."""
         return STATEMENT_PATH % (statement.id, secret_box.decrypt(self.env, SECRET_PURPOSE, statement.token_enc))
-
-    @api.model
-    def _liwan_statement_url(self, partner, company):
-        """The absolute address of the customer's portal, for a message sent by the server; the link is issued if missing.
-
-        :raise StatementOff, StatementConflict: as ``_liwan_statement_issue``.
-        """
-        statement = self._liwan_statement_issue(partner, company)
-        return urls.urljoin(statement.get_base_url(), self._liwan_statement_path(statement))
 
     @api.model
     def _liwan_statement_new_token(self):
@@ -214,20 +205,35 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_statement_payments(self, statement, limit, offset):
-        """One page of the customer's payments and refunds, newest first, and how many there are.
+    def _liwan_statement_payment_domain(self, statement):
+        """The received or refunded payments of the customer in the company and its branches.
 
-        A payment is the customer's when it names the customer itself or its journal entry was made for the customer; the
-        present parent of the contact it names never decides, so a contact that moved takes no payment along.
+        One recorded fact decides whose a payment is, the first of these it has, so no payment has two customers:
+
+        1. the invoices it was made for: the customer all of them were issued to, and nobody when they are several customers';
+        2. its journal entry: the customer the entry is booked on. Stock books the entry of a receipt made on a contact
+           itself anew when the parent of that contact changes (``res.partner.write`` of ``account``), so this one can change;
+        3. the partner it names, that one alone: a receipt of a contact with neither recorded no customer, so it is on no
+           customer's statement but the contact's own once it is independent.
         """
-        Payment = statement.env['account.payment']
-        domain = Domain([
+        customer = statement.partner_id.id
+        unlinked = Domain('invoice_ids', '=', False)
+        owned = (
+            (Domain('invoice_ids', 'any', [('commercial_partner_id', '=', customer)])
+             & Domain('invoice_ids', 'not any', [('commercial_partner_id', '!=', customer)]))
+            | (unlinked & Domain('move_id.commercial_partner_id', '=', customer))
+            | (unlinked & Domain('move_id', '=', False) & Domain('partner_id', '=', customer))
+        )
+        return owned & Domain([
             ('partner_type', '=', 'customer'), ('state', 'in', RECEIVED_PAYMENT_STATES),
             ('company_id', 'child_of', statement.company_id.id),
-        ]) & (
-            Domain('partner_id', '=', statement.partner_id.id)
-            | Domain('move_id.commercial_partner_id', '=', statement.partner_id.id)
-        )
+        ])
+
+    @api.model
+    def _liwan_statement_payments(self, statement, limit, offset):
+        """One page of the customer's payments and refunds, newest first, and how many there are."""
+        Payment = statement.env['account.payment']
+        domain = self._liwan_statement_payment_domain(statement)
         return Payment.search(domain, order='date desc, id desc', limit=limit, offset=offset), Payment.search_count(domain)
 
     @api.model

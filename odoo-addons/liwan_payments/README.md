@@ -347,9 +347,14 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
   off are the same not-found, and `uniform_refusal` (`controllers/statements.py`) gives a switched-off feature that same
   404. A valid link is told what is wrong (409, 422, 429).
 - What the link shows. Posted customer invoices whose own `commercial_partner_id` is the customer, in the root company and
-  its branches; received or refunded customer payments that name the customer itself or whose journal entry was made for it
-  (the present parent of a contact never decides); the customer's saved cards in the root company. A payment names only
-  invoices the link shows. An invoice or card outside these is a missing one.
+  its branches; its received or refunded payments; the customer's saved cards in the root company. Whose a payment is comes
+  from one recorded fact, the first it has: the invoices it was made for (their own `commercial_partner_id`; a payment of
+  several customers' invoices is on nobody's statement), its journal entry's `commercial_partner_id`, or the partner it
+  names. The statement follows the books: when a partner changes parent, the entries Odoo re-books move to the new owner's
+  statement. An invoice issued to a contact is booked on its customer and stays there; a receipt made on the contact itself
+  moves with the contact. A contact's receipt with neither invoice nor journal entry is not on its customer's
+  statement, because nothing recorded that customer. A payment names only invoices the link shows. An invoice or card
+  outside these is a missing one.
 - Budgets. Each request that proves the token is counted on a cursor of its own, so a refused one counts too: 120 a minute
   for every route, and 10 a minute for the four POST routes, which may reach a gateway (`liwan.api.public.limit`).
 - Paying uses the payer service's `_liwan_start`, so the portal and the invoice's own link share one open checkout. A start
@@ -359,8 +364,6 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
   a publishable key; removing one always works, at the gateway first (`card_not_removed` keeps it here).
 - Staff. The four staff routes need `payments.links.manage` and `finance.invoices.read` in the root company, whatever
   company the session works in, or a system administrator there with `system_admin_links` on. A contact is refused.
-- `_liwan_statement_url(partner, company)` is the absolute address for a message another service sends; the caller authorizes
-  it and runs elevated, as for the charge service.
 
 Evidence: `tests/test_statement.py` and `tests/test_card_setup.py`.
 
