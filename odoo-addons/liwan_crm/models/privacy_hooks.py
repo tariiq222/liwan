@@ -2,13 +2,17 @@
 from odoo import api, models
 
 from .crm_lead import PROPERTIES_FIELD
-from .visibility import READ_CAPABILITY
-from odoo.addons.liwan_customers.models.privacy_hooks import ACTION_ERASE, ERASED_NAME
+from odoo.addons.liwan_customers.models.privacy_hooks import (
+    ACTION_ERASE,
+    ERASED_NAME,
+    refuse_incomplete,
+)
 
 # The copy of the person a lead and a call keep next to the link to the customer.
 LEAD_PERSONAL_FIELDS = ('partner_name', 'contact_name', 'email_from', 'phone')
 INTAKE_DIGEST_FIELD = 'liwan_intake_digest'
 CALL_PERSONAL_FIELDS = ('partner_phone', 'email_from')
+OWNER = 'liwan_crm'
 LEAD_KEY = 'crm_leads'
 CALL_KEY = 'crm_calls'
 
@@ -28,9 +32,10 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
     the erase placeholder, clears the phone, the email and the company custom values, and keeps the commercial facts
     (stage, package, prices, outcome) and the link to the customer.
 
-    It runs as the caller, so it reaches the opportunities the visibility policy and the caller's companies show them
-    (and a caller without ``crm.leads.read`` reaches none). The service compares that with what exists, through the
-    domains declared in ``_liwan_subject_coverage``, and the preview then says ``complete: false``.
+    It runs as the caller, so it reaches what the ACLs and record rules show them in every company of the session,
+    the current one or not. The service compares that with what exists, through the domains declared in
+    ``_liwan_subject_coverage``, and the preview then says ``complete: false``. An erase is refused (409
+    ``erase_incomplete``) before any hook writes when the caller reads an opportunity or a call they may not change.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -44,12 +49,16 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
 
     @api.model
     def _liwan_crm_subject(self, partners):
-        """``(leads, calls)`` linked to the parties, archived ones included; none for a caller without
-        ``crm.leads.read``, who has no ACL on them (the service then finds a difference and says ``complete: false``)."""
-        if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, READ_CAPABILITY):
-            return self.env['crm.lead'], self.env['crm.phonecall']
-        leads = self.env['crm.lead'].with_context(active_test=False).search(lead_domain(partners))
-        calls = self.env['crm.phonecall'].with_context(active_test=False).search(call_domain(partners))
+        """``(leads, calls)`` linked to the parties, archived ones included, as the caller reaches them; none of a model
+        with no read ACL (the service then finds a difference and says ``complete: false``). The ACL and the rules, not
+        ``crm.leads.read`` in the current company: a session also reads the companies where the caller holds it."""
+        leads, calls = self.env['crm.lead'], self.env['crm.phonecall']
+        if not leads.has_access('read'):
+            # The call domain goes through the opportunity, so without that ACL no call is reached either.
+            return leads, calls
+        leads = leads.with_context(active_test=False).search(lead_domain(partners))
+        if calls.has_access('read'):
+            calls = calls.with_context(active_test=False).search(call_domain(partners))
         return leads, calls
 
     @api.model
@@ -84,14 +93,22 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
         leads, calls = self._liwan_crm_subject(partners)
         return [
             *super()._liwan_subject_erase_preview(partners),
-            {'key': LEAD_KEY, 'owner': 'liwan_crm', 'action': ACTION_ERASE, 'count': len(leads)},
-            {'key': CALL_KEY, 'owner': 'liwan_crm', 'action': ACTION_ERASE, 'count': len(calls)},
+            {'key': LEAD_KEY, 'owner': OWNER, 'action': ACTION_ERASE, 'count': len(leads)},
+            {'key': CALL_KEY, 'owner': OWNER, 'action': ACTION_ERASE, 'count': len(calls)},
         ]
 
     @api.model
     def _liwan_subject_erase(self, partners):
-        counts = super()._liwan_subject_erase(partners)
         leads, calls = self._liwan_crm_subject(partners)
+        incomplete = [
+            {'key': key, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}
+            for key, records in ((LEAD_KEY, leads), (CALL_KEY, calls))
+            if records and not records.has_access('write')
+        ]
+        if incomplete:
+            # Before the writes of any other hook: a refusal leaves nothing changed.
+            refuse_incomplete(incomplete)
+        counts = super()._liwan_subject_erase(partners)
         # No tracking: a tracked write would copy the old values into a new message. ``crm.lead.name`` is required and
         # the create paths copy the contact name into it, so it takes the placeholder of the customer erase instead.
         # The digest of the last intake submission is a hash of text that holds the person's name, email and phone.
