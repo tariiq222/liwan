@@ -14,7 +14,7 @@ const manifest: AppManifest = {
   id: 'platform-center',
   feature: 'platform_center.enabled',
   routePrefixes: [PREFIX],
-  rail: [{ id: 'platform-center', labelKey: 'platformCenter.title', icon: 'i-lucide-server-cog', to: PREFIX, order: 140 }],
+  rail: [{ id: 'platform-center', labelKey: 'platformCenter.title', icon: 'i-lucide-server-cog', to: PREFIX, order: 150 }],
   nav: [
     { to: PREFIX, labelKey: 'platformCenter.nav.health', icon: 'i-lucide-activity', shortcut: '', ...INDEX },
     { to: `${PREFIX}/workspaces`, labelKey: 'platformCenter.nav.workspaces', icon: 'i-lucide-building-2', shortcut: '', capability: cap('workspaces.read') },
