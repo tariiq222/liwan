@@ -283,6 +283,8 @@ class LiwanInboxChannel(models.Model):
         return access
 
     def _liwan_connection_access(self, connection, use):
+        # The only source of provider credentials: every Meta, TikTok and Twilio call and media fetch starts here.
+        self.env['liwan.entitlement.service']._liwan_require_external_comms()
         try:
             return connection._liwan_access(use)
         except integration_errors.ProviderError as error:
@@ -327,6 +329,8 @@ class LiwanInboxChannel(models.Model):
 
     def _liwan_validate_provider_destination(self):
         self.ensure_one()
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return  # A demo asks no provider and keeps the row: `create` and `write` must not fail.
         try:
             sender = self._liwan_twilio_sender(self._liwan_twilio_access())
             if self.meta_connection_id:
