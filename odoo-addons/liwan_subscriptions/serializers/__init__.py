@@ -1,2 +1,2 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from . import parsing, settings, subscription
+from . import parsing, settings, snapshot, subscription

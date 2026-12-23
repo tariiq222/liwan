@@ -21,8 +21,8 @@ const pick = (id: number, name: string, code: string, unit: number) => ({ id, na
 export const subscriptionProductPicks = ProductPickListSchema.parse({ items: [pick(21, 'تطبيق إدارة العملاء', 'LIWAN-CRM', 90), pick(22, 'تطبيق الموارد البشرية', 'LIWAN-HR', 400)], total: 2 })
 
 const lines: Subscription['lines'] = [
-  { id: 11, product_id: 21, product_code: 'LIWAN-CRM', product_name: 'تطبيق إدارة العملاء', quantity: 10, unit_price: 90, free_until: null },
-  { id: 12, product_id: 22, product_code: 'LIWAN-HR', product_name: 'تطبيق الموارد البشرية', quantity: 1, unit_price: 400, free_until: '2026-12-31' },
+  { id: 11, product_id: 21, product_code: 'LIWAN-CRM', product_name: 'تطبيق إدارة العملاء', quantity: 10, unit_price: 90, free_until: null, usage_used: 0, usage_limit: 0 },
+  { id: 12, product_id: 22, product_code: 'LIWAN-HR', product_name: 'تطبيق الموارد البشرية', quantity: 1, unit_price: 400, free_until: '2026-12-31', usage_used: 0, usage_limit: 0 },
 ]
 
 export const foundingSubscription: Subscription = {
@@ -32,6 +32,7 @@ export const foundingSubscription: Subscription = {
   seller, admin: { name: 'منى العتيبي', login: 'mona@alnakheel.example' },
   paid_until: null, anchor_date: null, grace_ends_on: null, suspension_ends_on: null, ended_on: null,
   delivery_state: 'pending', delivery_reason: null, workspace_url: null,
+  usage_reported_at: null, delivery_failed_at: null, refund_due_at: null,
   lines, charges: [], refund: { allowed: true, reason: 'within_founding' }, created_at: '2026-12-18T08:00:00Z', today: '2026-12-22',
 }
 
@@ -45,6 +46,7 @@ export const activeSubscription: Subscription = {
   ...foundingSubscription, id: 2, reference: 'SUB/2026/00002', status: 'active', founding_ends_on: '2026-11-01', renewal_date: '2026-12-01',
   covered_until: '2026-11-30', paid_until: '2026-11-30', anchor_date: '2026-11-01', delivery_state: 'delivered', workspace_url: 'https://alnakheel.example.test',
   charges: [firstCharge], refund: { allowed: false, reason: 'after_founding' },
+  usage_reported_at: '2026-12-21T18:30:00Z', lines: [{ ...lines[0]!, usage_used: 7, usage_limit: 10 }, { ...lines[1]!, usage_used: 1 }],
 }
 
 export const overdueSubscription: Subscription = {
@@ -55,6 +57,7 @@ export const overdueSubscription: Subscription = {
 export const suspendedSubscription: Subscription = {
   ...overdueSubscription, id: 4, reference: 'SUB/2026/00004', status: 'suspended', overdue: false, grace_ends_on: null, suspension_ends_on: '2027-01-07',
   delivery_state: 'failed', delivery_reason: 'تعذّر إنشاء مساحة العمل: اسم النطاق مستخدم.',
+  delivery_failed_at: '2026-12-15T07:00:00Z', refund_due_at: '2026-12-18T07:00:00Z',
 }
 
 export const endedSubscription: Subscription = {
@@ -62,7 +65,7 @@ export const endedSubscription: Subscription = {
   refund: { allowed: true, reason: 'payment_on_ended' },
 }
 
-const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, lines: _lines, charges: _charges, refund: _refund, created_at: _created, today: _today, ...rest }: Subscription): SubscriptionSummary => rest
+const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, usage_reported_at: _usage, delivery_failed_at: _failed, refund_due_at: _refundDue, lines: _lines, charges: _charges, refund: _refund, created_at: _created, today: _today, ...rest }: Subscription): SubscriptionSummary => rest
 export const subscriptionRows: SubscriptionSummary[] = [
   summary(foundingSubscription), summary(activeSubscription), summary(overdueSubscription), summary(suspendedSubscription),
   { ...summary(endedSubscription), renewal_stopped: true },

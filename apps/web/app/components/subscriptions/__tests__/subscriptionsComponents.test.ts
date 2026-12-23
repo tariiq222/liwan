@@ -29,6 +29,7 @@ const globals = {
 function stubs(app: Vue.App) {
   const section = (name: string) => Vue.defineComponent({ name, props: ['title', 'variant', 'tone', 'label', 'value'], setup: (props, { slots, attrs }) => () => Vue.h('section', { 'data-testid': attrs['data-testid'], 'data-tone': props.tone }, [props.title, props.label, props.value, slots.default?.()]) })
   for (const name of ['SharedRecordSection', 'SharedPropertiesPanel']) app.component(name, section(name))
+  app.component('UAlert', Vue.defineComponent({ props: ['title'], setup: (props, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, props.title) }))
   app.component('SharedStatusBadge', Vue.defineComponent({ props: ['label', 'tone'], setup: (props, { attrs }) => () => Vue.h('span', { 'data-testid': attrs['data-testid'], 'data-tone': props.tone }, props.label) }))
   app.component('SharedPropertyRow', Vue.defineComponent({ props: ['label', 'value'], setup: (props, { slots, attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.label, ' ', props.value, slots.default?.()]) }))
   return app
@@ -90,6 +91,29 @@ describe('SubscriptionsDelivery', () => {
     const ended = await render('SubscriptionsDelivery.vue', { subscription: endedSubscription })
     expect(ended).toContain('subscriptions.refund.allowed')
     expect(ended).toContain('subscriptions.refund.reason.payment_on_ended')
+  })
+
+  it('says since when a delivery failed and that a refund is due, only when the server says so', async () => {
+    const failed = await render('SubscriptionsDelivery.vue', { subscription: suspendedSubscription })
+    expect(failed).toContain('data-testid="subscriptions-delivery-failed-since"')
+    expect(failed).toContain(formatDateTime(suspendedSubscription.delivery_failed_at).replace(/[\u2066\u2069]/g, ''))
+    expect(failed).toContain('data-testid="subscriptions-refund-due"')
+    expect(failed).toContain('subscriptions.delivery.refundDue')
+    const fine = await render('SubscriptionsDelivery.vue', { subscription: activeSubscription })
+    expect(fine).not.toContain('subscriptions-delivery-failed-since')
+    expect(fine).not.toContain('subscriptions-refund-due')
+  })
+
+  it('shows each line\'s usage and when it was reported, or that none was reported yet', async () => {
+    const reported = await render('SubscriptionsDelivery.vue', { subscription: activeSubscription })
+    expect(reported).toContain('تطبيق إدارة العملاء')
+    expect(reported).toContain('subscriptions.usage.ofLimit 7 10')
+    expect(reported).toContain('data-testid="subscriptions-usage-updated"')
+    expect(reported).not.toContain('subscriptions.usage.never')
+    const never = await render('SubscriptionsDelivery.vue', { subscription: foundingSubscription })
+    expect(never).toContain('subscriptions.usage.never')
+    expect(never).not.toContain('subscriptions-usage-updated')
+    expect(never).not.toContain('تطبيق إدارة العملاء')
   })
 
   it('links the workspace only when it is an https address', async () => {
