@@ -457,6 +457,11 @@ What differs from a tenant host:
   value, `no-store`, not audited). The variable unset, or not an absolute https URL (logged once as `demo_expired_url_invalid`), keeps
   the 403 of an unknown host, as does every other method, an internal hop, a websocket upgrade and an untrusted demo registry.
 
+The demo calls (`start`, `resend`, `verify` and `status` on the common host, `enter` and `quote` on a demo host) hold a body credit of
+their own guard queue until their relay ends, so slow ones never delay a tenant's sign-in. The queue has the size of the tenants' one
+(`NUXT_ODOO_POOL_SESSION_ACTIVE` and `_QUEUED`; 4 and 64 by default). A call that finds it full, or waits 15 seconds, gets the 502
+`tenant_upstream_unavailable`.
+
 An open bus socket of a demo ends at the first recheck (30 seconds) after its target leaves the registry.
 
 A provider callback (`/api/v1/inbox/hooks/*`, `/api/v1/public/integrations/hooks/*`) has no route of its own on a demo host: the edge
