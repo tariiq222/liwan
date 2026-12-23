@@ -718,8 +718,9 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
             throw new ApiError(404, 'not_found', 'Installation not found')
           }
           // Read after the update took the row, so a hand-over that landed first is seen; the refusal rolls the update back.
+          // A route that is only off (a workspace still onboarding has one) keeps its switch, as `setOperationsSwitch` does.
           const refusal = await disabledRouteRefusal(client, grantMatch[1]!)
-          if (refusal) throw new ApiError(409, refusal, 'The workspace has no enabled route here')
+          if (refusal === 'tenant_hosted_elsewhere') throw new ApiError(409, refusal, 'The workspace is hosted elsewhere')
           await audit(client, auth.actor, input.enabled ? 'tenant.operations.enabled' : 'tenant.operations.disabled', grantMatch[1], input.reason)
           return row.rows[0]
         })

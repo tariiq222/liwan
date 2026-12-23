@@ -17,7 +17,7 @@ import { listSharedBackups } from '../shared/backup-list.js'
 import { requestRestorePublication } from '../shared/restore-publication.js'
 import type { SharedRuntimeConfig } from '../shared/runtime-config.js'
 import { adoptTenant, changeHosting, exportLine, type Hosting, type TenantExport } from '../shared/tenant-move.js'
-import { requestTenantStorage } from '../shared/tenant-storage.js'
+import { discoverTenantStorage, requestTenantStorage } from '../shared/tenant-storage.js'
 import { url } from './commercial-helpers.js'
 import { heldAt, waitsForLock } from './helpers/lock-race.js'
 import { TEST_KEY, vendorSession } from './helpers/vendor-session.js'
@@ -150,6 +150,16 @@ describe.skipIf(!url)('a moved or adopted workspace (live PostgreSQL)', () => {
       expect(await resend(customer)).toEqual({ status: 409, code: 'not_ready' })
       expect(await invitations(customer)).toEqual([])
     })
+
+    it('is refused while the route of a workspace onboarded here is off, and the earlier link stays', async () => {
+      const w = await adopted(), customer = await customerOf(w.id)
+      await onboarded(w)
+      expect(await vendorResend(customer)).toEqual({ status: 202, code: undefined })
+      const before = await invitations(customer)
+      await routeOff(w)
+      expect(await vendorResend(customer)).toEqual({ status: 409, code: 'tenant_binding_unavailable' })
+      expect(await invitations(customer)).toEqual(before)
+    })
   })
 
   describe('the operations switch', () => {
@@ -166,13 +176,10 @@ describe.skipIf(!url)('a moved or adopted workspace (live PostgreSQL)', () => {
       const response = await fetch(origin + path, { method: 'POST', headers: { ...vendor.headers('POST', path, body), 'content-type': 'application/json' }, body })
       return { status: response.status, data: await response.json() as Record<string, unknown> }
     }
-    it.each<[string, string, (w: Workspace) => Promise<unknown>]>([
-      ['tenant_hosted_elsewhere', 'was handed over', w => move(w, 'dedicated')],
-      ['tenant_binding_unavailable', 'has its route off', routeOff],
-    ])('answers the vendor route 409 %s for a workspace that %s, changing nothing', async (code, _why, leave) => {
+    it('is refused on the vendor route for a workspace handed over, changing nothing', async () => {
       const w = await adopted()
-      await leave(w)
-      for (const enabled of [false, true]) expect(await grant(w.id, enabled)).toMatchObject({ status: 409, data: { code } })
+      await move(w, 'dedicated')
+      for (const enabled of [false, true]) expect(await grant(w.id, enabled)).toMatchObject({ status: 409, data: { code: 'tenant_hosted_elsewhere' } })
       expect(await operationsOn(w.id)).toBe(true)
       expect(await audits(w.id, 'tenant.operations.%')).toBe(0)
     })
@@ -183,8 +190,11 @@ describe.skipIf(!url)('a moved or adopted workspace (live PostgreSQL)', () => {
       expect(await operationsOn(w.id)).toBe(true)
     })
 
-    it('still turns off and on through the vendor route for a tenant registered as dedicated', async () => {
-      const id = await registeredDedicated()
+    it.each<[string, () => Promise<string>]>([
+      ['a tenant registered as dedicated', registeredDedicated],
+      ['a shared workspace whose route is off, as while it is onboarded', async () => { const w = await adopted(); await routeOff(w); return w.id }],
+    ])('still turns off and on through the vendor route for %s', async (_name, tenant) => {
+      const id = await tenant()
       for (const enabled of [false, true]) {
         expect(await grant(id, enabled)).toMatchObject({ status: 200, data: { operations_enabled: enabled } })
         expect(await operationsOn(id)).toBe(enabled)
@@ -264,6 +274,37 @@ describe.skipIf(!url)('a moved or adopted workspace (live PostgreSQL)', () => {
         await waitsForLock(pool, 'SELECT pg_advisory_xact_lock')
       } finally { release() }
       await asking
+      expect(await handOver).toMatchObject({ code: 'tenant_job_open' })
+      expect(await storage(w)).toEqual([{ operation: 'ensure', next_run_at: expect.any(Date), revision: 1 }])
+    })
+
+    it('is not added by a discovery while the hand-over is written and not committed', async () => {
+      const w = await adopted()
+      await onboarded(w)
+      const { held, reached, release } = heldAt(pool, 'COMMIT')
+      const handOver = changeHosting(held, registry, { ...who, tenantId: w.id, to: 'dedicated' })
+      try {
+        await Promise.race([reached, handOver])
+        await discoverTenantStorage(pool)
+      } finally { release() }
+      expect(await handOver).toBe('moved')
+      expect(await storage(w)).toEqual([])
+    })
+
+    it('that a discovery wrote first is seen by the hand-over, which refuses', async () => {
+      const w = await adopted()
+      await onboarded(w)
+      const client = await pool.connect()
+      let handOver: Promise<unknown>
+      try {
+        await client.query('BEGIN')
+        await discoverTenantStorage(client as unknown as Pool)
+        handOver = move(w, 'dedicated').then(outcome => outcome, error => error)
+        await waitsForLock(pool, 'SELECT 1 FROM shared_registry_bindings')
+      } finally {
+        await client.query('COMMIT')
+        client.release()
+      }
       expect(await handOver).toMatchObject({ code: 'tenant_job_open' })
       expect(await storage(w)).toEqual([{ operation: 'ensure', next_run_at: expect.any(Date), revision: 1 }])
     })

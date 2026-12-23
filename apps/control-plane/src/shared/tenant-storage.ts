@@ -58,10 +58,13 @@ export const storageBackoffSeconds = (attempts: number) => Math.min(3600, 60 * 2
 const READY = `FROM shared_registry_bindings b JOIN tenants t ON t.id=b.control_tenant_id
   WHERE b.enabled=true AND t.commercial_mode='saas' AND t.operations_enabled=true`
 
-/** A tenant whose database is ready (its onboarding is active) and has no row yet gets one that asks for `ensure` at once. */
+/** A tenant whose database is ready (its onboarding is active) and has no row yet gets one that asks for `ensure` at once. Its binding is held to the
+ * commit, so a hand-over (`tenant-hosting`) waits and sees the new row; one that already holds the binding is skipped, so a pass never waits for it. */
 export async function discoverTenantStorage(pool: Pool): Promise<number> {
   const added = await pool.query(`INSERT INTO tenant_storage(control_tenant_id)
     SELECT b.control_tenant_id ${READY} AND EXISTS (SELECT 1 FROM shared_onboardings o WHERE o.control_tenant_id=b.control_tenant_id AND o.stage='active')
+      AND NOT EXISTS (SELECT 1 FROM tenant_storage s WHERE s.control_tenant_id=b.control_tenant_id)
+    FOR SHARE OF b SKIP LOCKED
     ON CONFLICT (control_tenant_id) DO NOTHING`)
   return added.rowCount ?? 0
 }

@@ -7,7 +7,7 @@ import { parseBody, need, needStepUp, type CommercialInput } from './http.js'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { controlTenantForSigned, isSignedTenantFormat } from './signed-tenant.js'
 import { actorLabel } from '../admin-auth/grants.js'
-import { onSharedRuntime } from '../entitlements/source.js'
+import { disabledRouteRefusal, onSharedRuntime } from '../entitlements/source.js'
 import {
   acceptInvitation, isInvitationUsable, issueInvitation, DEFAULT_INVITATION_TTL_SECONDS, InvitationError,
   MIN_PASSWORD_LENGTH, MAX_TOKEN_LENGTH, type AcceptedInvitation, type InvitationAudit, type SetPassword,
@@ -77,8 +77,8 @@ const RESEND_REFUSALS: Record<string, [string, number, string?]> = {
   accepted: ['invitation_accepted', 409],
 }
 
-/** Refuses a workspace whose manager could not accept the invitation: one hosted elsewhere, and one with a route here that no onboarding provisioned
- *  (`tenant-adopt`), because the password setter reads the manager from the active onboarding. The tenant's row stays locked to the commit, so a
+/** Refuses a workspace whose manager could not accept the invitation: one hosted elsewhere, one with a route here that no onboarding provisioned
+ *  (`tenant-adopt`), because the password setter reads the manager from the active onboarding, and one whose route is off. The tenant's row stays locked to the commit, so a
  *  hand-over (`tenant-hosting`) either landed and is seen here, or waits. */
 async function assertAcceptable(c: PoolClient, tenantId: string): Promise<void> {
   const tenant = (await c.query(`SELECT t.hosting_model,
@@ -87,6 +87,8 @@ async function assertAcceptable(c: PoolClient, tenantId: string): Promise<void> 
     FROM tenants t WHERE t.id=$1 FOR SHARE OF t`, [tenantId])).rows[0]
   if (!onSharedRuntime(tenant.hosting_model)) throw new CommercialHttpError('tenant_hosted_elsewhere', 409)
   if (tenant.not_onboarded) throw new CommercialHttpError('not_ready', 409)
+  const refusal = await disabledRouteRefusal(c, tenantId)
+  if (refusal) throw new CommercialHttpError(refusal, 409)
 }
 
 /** Sends the customer's admin a new invitation and revokes the earlier links, for the vendor route and the platform API alike. The workspace
