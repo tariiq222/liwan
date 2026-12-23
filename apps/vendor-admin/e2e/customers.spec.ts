@@ -68,7 +68,7 @@ test.describe('Plan 6e: vendor customers', () => {
     })
 
     test('an unavailable commercial list shows the not-available alert, not an empty table', async ({ page }) => {
-      await open(page, '/overview')
+      await open(page, '/operations')
       await page.route('**/api/vendor/v1/commercial/clients**', route => route.fulfill({ status: 501, json: { code: 'not_implemented', message: 'n' } }))
       await navigateClient(page, '/customers')
       await expect(page.locator('[data-slot="data-table"]')).toHaveCount(0)

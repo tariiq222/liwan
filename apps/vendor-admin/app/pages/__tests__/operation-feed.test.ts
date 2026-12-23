@@ -17,7 +17,7 @@ import { canRecoverJob, recoveryTextKey } from '../../utils/sharedJobRecovery'
 import { refDebounced, useDebounceFn } from '@vueuse/core'
 import { formatBusinessDateTime } from '../../utils/vendorTime'
 
-type PageOptions = { pending?: boolean, client?: boolean, refresh?: () => Promise<void> }
+type PageOptions = { pending?: boolean, client?: boolean, refresh?: () => Promise<void>, customers?: () => Promise<unknown> }
 async function page(name: string, data: unknown, source?: string, query: Record<string, string> = {}, options: PageOptions = {}) {
   const filename = resolve(import.meta.dirname, '..', name)
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
@@ -25,9 +25,11 @@ async function page(name: string, data: unknown, source?: string, query: Record<
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replaceAll('import.meta.client', String(options.client ?? false)).replace('export default', 'return')
   const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
   const tenants = { items: [{ id: 'tenant-id', name: 'Acme' }], total: 1 }
-  const request = vi.fn(async (path: string, _options?: unknown) => (path === 'tenants' && name === 'operations/index.vue' ? tenants : data))
+  const customers = options.customers ?? (async () => ({ items: [], total: 0 }))
+  const request = vi.fn(async (path: string, _options?: unknown) => (path === 'commercial/customers' ? customers() : path === 'tenants' && name === 'operations/index.vue' ? tenants : data))
   const replace = vi.fn()
   const keys: string[] = []
+  const route = Vue.reactive({ params: { id: 'job-id' }, query: { source, ...query } as Record<string, string | undefined>, fullPath: '/operations?source=all' })
   const unmounts: (() => void)[] = []
   const messages = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/locales/en/vendor.json'), 'utf8'))
   const t = (key: string) => key.split('.').reduce((obj: unknown, key) => (obj as Record<string, unknown> | undefined)?.[key], messages) ?? key
@@ -39,11 +41,13 @@ async function page(name: string, data: unknown, source?: string, query: Record<
     _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, onMounted: (fn: () => void) => { if (options.client) fn() }, onBeforeUnmount: (fn: () => void) => { unmounts.push(fn) },
     definePageMeta: () => {}, useI18n: () => ({ t, locale: Vue.ref('en') }), safeReturnTo, OPERATION_STATUS_FILTERS, operationFilterLabelKey, operationStatusFilter, operationTargetTo,
-    useRoute: () => ({ params: { id: 'job-id' }, query: { source, ...query }, fullPath: '/operations?source=all' }),
+    useRoute: () => route,
     useRouter: () => ({ replace }), useHydrated: () => Vue.ref(true), useVendorApi: () => ({ request }), useVendorContext: () => ({ can: () => true }),
     useAsyncData: async (key: string | (() => string), fn: () => Promise<unknown>) => {
       keys.push(typeof key === 'function' ? key() : key)
-      return { data: Vue.ref(await fn()), pending: Vue.ref(options.pending ?? false), error: Vue.ref(null), refresh: options.refresh ?? vi.fn() }
+      let value: unknown = null; let failure: unknown = null
+      try { value = await fn() } catch (cause) { failure = cause }
+      return { data: Vue.ref(value), pending: Vue.ref(options.pending ?? false), error: Vue.ref(failure), refresh: options.refresh ?? vi.fn() }
     },
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
@@ -58,17 +62,18 @@ async function page(name: string, data: unknown, source?: string, query: Record<
   } }))
   const html = await renderToString(app)
   scope.stop()
-  return { state, request, replace, keys, captured, html, unmounts }
+  // Renders again from the same state, so a test can change the URL while what the page already loaded stays as it was.
+  const repaint = async () => { captured.length = 0; await renderToString(app) }
+  return { state, request, replace, keys, captured, html, unmounts, route, repaint }
 }
 const operation = { id: 'job-id', tenant_id: 'tenant-id', type: 'provision', source: 'shared', status: 'verified', stage: 'verified', reason: 'shared_execution_verified', request_id: 'request-id', result: null, created_at: '2026-10-01T00:00:00Z', updated_at: null, last_event_at: null, events: [] }
 
-it('lets the operation page return to Today and to the operations list', () => {
-  expect(readFileSync(resolve(import.meta.dirname, '../operations/[id].vue'), 'utf8')).toContain("safeReturnTo(route.query.returnTo, '/operations', ['/operations', '/overview'])")
-  expect(safeReturnTo('/overview', '/operations', ['/operations', '/overview'])).toBe('/overview')
+it('lets the operation page return only to the operations list', () => {
+  expect(readFileSync(resolve(import.meta.dirname, '../operations/[id].vue'), 'utf8')).toContain("safeReturnTo(route.query.returnTo, '/operations', ['/operations'])")
+  expect(safeReturnTo('/overview', '/operations', ['/operations'])).toBe('/operations')
 })
 
-it('opts overview and list into the combined feed and carries source through links', async () => {
-  expect(readFileSync(resolve(import.meta.dirname, '../overview.vue'), 'utf8')).toContain("request<VendorOverview>('overview', { query: { source: 'all' } })")
+it('opts the list into the combined feed and carries source through links', async () => {
   const list = await page('operations/index.vue', { items: [operation], total: 1 })
   expect(list.request).toHaveBeenCalledWith('operations', expect.objectContaining({ query: expect.objectContaining({ source: 'all' }) }))
   expect(list.keys[0]).toContain(':all:')
@@ -139,6 +144,33 @@ it('keeps navigation available when a combined-feed page is empty but has earlie
 
 const lastQuery = (list: { replace: ReturnType<typeof vi.fn> }) => list.replace.mock.calls.at(-1)![0]
 
+it('carries the workspace panels only for a chosen workspace that no commercial customer owns', async () => {
+  const load = (query: Record<string, string>, customers?: () => Promise<unknown>) => page('operations/index.vue', { items: [], total: 0 }, undefined, query, { customers })
+  const panels = (list: Awaited<ReturnType<typeof load>>) => list.captured.find(node => node.name === 'VendorUnownedWorkspace')?.props['tenant-id']
+  const unowned = await load({ tenant_id: 'tenant-id' })
+  expect(unowned.request).toHaveBeenCalledWith('commercial/customers', { query: { tenant_id: 'tenant-id', limit: 1 } })
+  expect(panels(unowned)).toBe('tenant-id')
+  expect(panels(await load({ tenant_id: 'tenant-id' }, async () => ({ items: [{ id: 'cust-1', tenant_id: 'tenant-id' }], total: 1 })))).toBeUndefined()
+  // A service without the customers route (404/501) has no customer page to send the operator to.
+  expect(panels(await load({ tenant_id: 'tenant-id' }, async () => { throw { statusCode: 501 } }))).toBe('tenant-id')
+  const failed = await load({ tenant_id: 'tenant-id' }, async () => { throw { statusCode: 503 } })
+  expect(panels(failed)).toBeUndefined()
+  expect(failed.captured.find(node => node.name === 'SharedPageState')?.props.error).toEqual({ statusCode: 503 })
+  const all = await load({})
+  expect(panels(all)).toBeUndefined()
+  expect(all.request.mock.calls.some(([path]) => path === 'commercial/customers')).toBe(false)
+})
+
+it('drops the panels of the previous workspace while the lookup of the newly chosen one is still pending', async () => {
+  // The harness loads once: after the filter changes, the page still holds the first workspace's answer, as during a pending lookup.
+  const list = await page('operations/index.vue', { items: [], total: 0 }, undefined, { tenant_id: 'workspace-a' })
+  const panels = () => list.captured.find(node => node.name === 'VendorUnownedWorkspace')?.props['tenant-id']
+  expect(panels()).toBe('workspace-a')
+  list.route.query.tenant_id = 'workspace-b'
+  await list.repaint()
+  expect(panels()).toBeUndefined()
+})
+
 it('filters the operation list by status and installation from the URL and shows installation names', async () => {
   const list = await page('operations/index.vue', { items: [operation], total: 1 }, undefined, { tenant_id: 'tenant-id', status: 'attention', page: '2' })
   expect(list.request).toHaveBeenCalledWith('operations', { query: { source: 'all', tenant_id: 'tenant-id', status: 'attention', page: 2 } })
@@ -195,11 +227,11 @@ it('keeps client search, state and page in the URL and queries the unified list'
   expect(invalid.state.state.value).toBe('all')
   expect(invalid.request).toHaveBeenCalledWith('commercial/clients', { query: { q: undefined, state: undefined, page: undefined } })
 })
-it('opens a client on its customer page, or on its workspace page when it has no commercial record', async () => {
+it('opens a client on its customer page, or on the operations of its workspace when it has no commercial record', async () => {
   const list = await page('customers/index.vue', { items: [], total: 0 })
   expect(list.state.to({ customer_id: 'cust 1', tenant_id: null })).toEqual({ path: '/customers/cust%201', query: { returnTo: '/operations?source=all' } })
   expect(list.state.to({ customer_id: 'cust-1', tenant_id: 'tenant-1' }).path).toBe('/customers/cust-1')
-  expect(list.state.to({ customer_id: null, tenant_id: 'tenant-1' }).path).toBe('/tenants/tenant-1')
+  expect(list.state.to({ customer_id: null, tenant_id: 'tenant-1' })).toEqual({ path: '/operations', query: { tenant_id: 'tenant-1' } })
   expect(list.state.rowKey({ customer_id: null, tenant_id: 'tenant-1' })).toBe('tenant-1')
 })
 it('offers the create action to tenant managers only', async () => {
@@ -207,12 +239,12 @@ it('offers the create action to tenant managers only', async () => {
   expect(list.captured.find(node => node.name === 'SharedListPage')?.props['create-to']).toEqual({ path: '/customers/new', query: { returnTo: '/operations?source=all' } })
 })
 
-it('links an operation to its customer, else to the workspace page, and shows the workspace name', async () => {
+it('links an operation to its customer, else to the operations of its workspace, and shows the workspace name', async () => {
   const owned = { ...operation, tenant_name: 'Acme Workspace', customer_id: 'cust-1' }
   const list = await page('operations/index.vue', { items: [owned, { ...operation, id: 'job-2', tenant_name: null, customer_id: null }], total: 2 })
   expect(list.state.targetName(owned)).toBe('Acme Workspace'); expect(list.state.targetName({ ...operation, tenant_name: null })).toBe(operation.tenant_id)
   expect(operationTargetTo(owned)).toEqual({ path: '/customers/cust-1', query: { tab: 'operations' } })
-  expect(operationTargetTo({ tenant_id: 'tenant id', customer_id: null })).toEqual({ path: '/tenants/tenant%20id' })
+  expect(operationTargetTo({ tenant_id: 'tenant id', customer_id: null })).toEqual({ path: '/operations', query: { tenant_id: 'tenant id' } })
   const detail = await page('operations/[id].vue', owned, 'shared')
   expect(detail.state.targetTo.value).toEqual({ path: '/customers/cust-1', query: { tab: 'operations' } })
   expect(detail.html).toContain('Acme Workspace'); expect(detail.html).not.toContain('open="')

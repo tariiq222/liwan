@@ -1,0 +1,317 @@
+{
+  "platformCenterAudit": {
+    "tabs": {
+      "label": "أقسام سجل المنصة",
+      "events": "أحداث التدقيق",
+      "calls": "نداءات المنصة"
+    },
+    "when": "الوقت",
+    "events": {
+      "action": "الإجراء",
+      "actor": "المنفذ",
+      "subject": "الموضوع",
+      "reason": "السبب",
+      "category": "نوع الإجراء",
+      "allCategories": "كل الأنواع",
+      "actorPlaceholder": "اسم المنفذ",
+      "from": "من تاريخ",
+      "to": "إلى تاريخ",
+      "customerChip": "العميل: {id}",
+      "empty": "لا توجد سجلات تدقيق.",
+      "noResults": "لا توجد سجلات تطابق التصفية. امسح التصفية أو غيّرها."
+    },
+    "calls": {
+      "user": "رقم المستخدم",
+      "userPlaceholder": "مثال: 12",
+      "capability": "الصلاحية",
+      "route": "المسار",
+      "target": "الهدف",
+      "result": "النتيجة",
+      "response": "الرد",
+      "results": {
+        "authorized": "مصرّح به",
+        "succeeded": "نجح",
+        "refused": "مرفوض",
+        "failed": "فشل"
+      },
+      "empty": "لا توجد نداءات.",
+      "noResults": "لا توجد نداءات لهذا المستخدم."
+    },
+    "categories": {
+      "auth": "الدخول والمصادقة",
+      "account": "حسابات الفريق",
+      "tenant": "مساحات العملاء",
+      "operation": "العمليات",
+      "catalog": "إصدارات التطبيقات",
+      "catalog_release": "إصدارات الإضافات",
+      "plan": "الباقات",
+      "bundle": "الإضافات",
+      "order": "الطلبات",
+      "invoice": "الفواتير",
+      "payment": "المدفوعات",
+      "customer_terms": "شروط العملاء"
+    },
+    "kinds": {
+      "account": "حساب",
+      "customer": "عميل",
+      "tenant": "مساحة عمل",
+      "order": "طلب",
+      "subscription": "اشتراك",
+      "invoice": "فاتورة",
+      "adjustment": "تسوية فاتورة",
+      "shared_job": "عملية مشتركة",
+      "plan": "باقة",
+      "bundle": "إضافة",
+      "catalog": "إصدار تطبيقات",
+      "other": "سجل",
+      "lead": "استفسار"
+    },
+    "actors": {
+      "operator": "مشغّل النظام",
+      "anonymous": "زائر غير مسجّل",
+      "system": "النظام",
+      "shared-worker": "عامل المنصة المشتركة",
+      "legacy": "حساب سابق"
+    },
+    "actions": {
+      "account": {
+        "dev_owner": "إنشاء حساب المالك التجريبي",
+        "disabled": "تعطيل حساب",
+        "enabled": "تفعيل حساب مُعطّل",
+        "enrolled": "إكمال تسجيل حساب",
+        "invited": "دعوة حساب",
+        "reset_completed": "إكمال إعادة التعيين",
+        "reset_issued": "إصدار رابط إعادة تعيين",
+        "roles_set": "تغيير أدوار حساب"
+      },
+      "ai": {
+        "platform_provider": {
+          "models_listed": "جلب قائمة نماذج مزوّد الذكاء الاصطناعي",
+          "redelivered": "إعادة تسليم ملف مزوّد الذكاء الاصطناعي",
+          "saved": "حفظ إعدادات مزوّد الذكاء الاصطناعي",
+          "tested": "اختبار مزوّد الذكاء الاصطناعي"
+        }
+      },
+      "ai_billing": {
+        "settings_updated": "تحديث إعدادات فوترة الذكاء الاصطناعي"
+      },
+      "ai_topup": {
+        "refunded": "استرداد شحنة رصيد الذكاء الاصطناعي"
+      },
+      "auth": {
+        "failed": "محاولة دخول فاشلة",
+        "locked": "قفل مؤقت بعد محاولات فاشلة",
+        "passkey_registered": "تسجيل مفتاح مرور",
+        "signed_in": "تسجيل دخول",
+        "signed_out": "تسجيل خروج",
+        "step_up": "تأكيد هوية إضافي"
+      },
+      "auto_renew": {
+        "disabled": "إيقاف التجديد التلقائي",
+        "enabled": "تفعيل التجديد التلقائي",
+        "not_enabled": "حُفظت البطاقة دون تفعيل التجديد التلقائي"
+      },
+      "billing": {
+        "settings_updated": "تحديث إعدادات الفوترة"
+      },
+      "bundle": {
+        "created": "إنشاء إضافة",
+        "deleted": "حذف مسودة إضافة",
+        "edit": "تعديل إضافة",
+        "publish": "نشر إضافة",
+        "restore": "استعادة إضافة",
+        "revision_created": "إنشاء إصدار جديد من إضافة",
+        "validate": "التحقق من إضافة",
+        "withdraw": "سحب إضافة"
+      },
+      "catalog": {
+        "imported": "استيراد إصدار تطبيقات",
+        "publish": "نشر إصدار تطبيقات",
+        "sync_failed": "فشل مزامنة إصدار التطبيقات",
+        "validate": "التحقق من إصدار تطبيقات"
+      },
+      "catalog_release": {
+        "created": "إنشاء إصدار إضافات",
+        "entitlement_incompatible": "تعذّر نقل استحقاق الاشتراك إلى الإصدار"
+      },
+      "customer": {
+        "admin_login_changed": "تغيير البريد المسجّل للعميل"
+      },
+      "customer_terms": {
+        "created": "حفظ شروط عميل"
+      },
+      "free_base_lock": {
+        "failed": "تعذّر تطبيق القفل بعد الإلغاء"
+      },
+      "invitation": {
+        "reissued": "إصدار رابط دعوة جديد"
+      },
+      "invoice": {
+        "credit_pending": "رصيد دائن معلّق على فاتورة",
+        "credit_refunded": "تسجيل استرداد إشعار دائن",
+        "refund_requested": "طلب استرداد فاتورة",
+        "voided": "إلغاء فاتورة غير مدفوعة",
+        "replaced": "صدرت فاتورة بديلة"
+      },
+      "invoices": {
+        "exported": "تصدير قائمة الفواتير إلى CSV"
+      },
+      "order": {
+        "accepted": "قبول طلب",
+        "cancelled": "إلغاء طلب"
+      },
+      "payment": {
+        "bank_transfer_duplicate": "تحويل بنكي مكرر لفاتورة مدفوعة",
+        "bank_transfer_received": "تسجيل استلام تحويل بنكي",
+        "card_not_saved": "لم تُحفظ البطاقة",
+        "direct_payment_missing": "لا توجد دفعة لدى المزوّد وأُغلقت المحاولة",
+        "duplicate_charge": "دفعة مكررة لطلب مدفوع",
+        "duplicate_refunded": "استرداد دفعة مكررة لدى المزوّد",
+        "form_attempt_closed": "إغلاق محاولة دفع بنموذج البطاقة",
+        "form_attempt_needs_review": "محاولة دفع بنموذج البطاقة تحتاج مراجعة",
+        "form_declined": "رفض دفعة نموذج البطاقة",
+        "form_hint_rejected": "رفض إشارة دفع من نموذج البطاقة",
+        "form_payment_refunded": "استرداد كامل لدفعة نموذج البطاقة",
+        "form_payment_rejected": "رفض إشعار دفعة نموذج البطاقة",
+        "form_payment_searched": "بحث عن دفعة نموذج البطاقة لدى المزوّد",
+        "form_rejection_suppressed": "إخفاء رفض مكرر لدفعة نموذج البطاقة",
+        "form_search_rejected": "رفض نتيجة بحث دفعة نموذج البطاقة",
+        "form_settled": "تسوية دفعة نموذج البطاقة",
+        "intervention": "دفعة تحتاج تدخلًا",
+        "refund_duplicate_closed": "إغلاق استرداد عالق لأنه مسجّل مسبقًا",
+        "refund_hold_released": "رفع الحجز عن استرداد عالق",
+        "refund_rechecked": "فحص دفعة الاسترداد من جديد لدى المزوّد",
+        "refund_rejected": "رفض المزوّد طلب استرداد",
+        "saved_card_charge_refused": "رفض المزوّد طلب الخصم من البطاقة المحفوظة",
+        "saved_card_declined": "رفض المزوّد الخصم من البطاقة المحفوظة",
+        "saved_card_needs_customer_action": "البطاقة المحفوظة تحتاج تدخل العميل",
+        "saved_card_unusable": "بطاقة محفوظة غير صالحة للخصم",
+        "token_orphan_deleted": "حذف رمز بطاقة لم يُطلب حفظه",
+        "webhook_verification": "استلام رمز تسجيل خطاف الدفع"
+      },
+      "payment_method": {
+        "removed": "حذف البطاقة المحفوظة",
+        "saved": "حفظ بطاقة من دفعة"
+      },
+      "payment_token": {
+        "delete_adapter_unavailable": "حذف رمز البطاقة بلا موصّل دفع مطابق"
+      },
+      "plan": {
+        "created": "إنشاء باقة",
+        "deleted": "حذف مسودة باقة",
+        "edit": "تعديل باقة",
+        "publish": "نشر باقة",
+        "restore": "استعادة باقة",
+        "revision_created": "إنشاء إصدار جديد من باقة",
+        "validate": "التحقق من باقة",
+        "withdraw": "سحب باقة من البيع",
+        "withdrawn_by_publish": "سحب باقة بنشر إصدار أحدث"
+      },
+      "platform_actor": {
+        "granted": "منح صلاحية في مركز المنصة",
+        "revoked": "سحب صلاحية في مركز المنصة"
+      },
+      "registry": {
+        "recovery_requested": "طلب استرداد سجل المساحات"
+      },
+      "restore": {
+        "approved": "اعتماد طلب الاستعادة"
+      },
+      "shared_backup": {
+        "verified": "التحقق من لقطة النسخة الاحتياطية"
+      },
+      "shared_job": {
+        "abandon_refused": "رُفض التخلي عن عملية مشتركة",
+        "abandon_requested": "طلب التخلي عن عملية مشتركة",
+        "abandoned": "التخلي عن عملية مشتركة",
+        "enrollment_authority_invalid": "سلطة تسجيل عملية مشتركة غير صالحة",
+        "lease_expired": "انتهاء مهلة تنفيذ العملية المشتركة",
+        "queued": "إدراج عملية مشتركة في قائمة الانتظار",
+        "recovery_completed": "اكتمال استرداد عملية مشتركة",
+        "recovery_observed": "رصد أثر عملية مشتركة عالقة",
+        "recovery_requested": "طلب استرداد عملية مشتركة",
+        "replayed": "إعادة عرض طلب عملية مشتركة سابق"
+      },
+      "shared_odoo_backup": {
+        "verified": "التحقق من النسخة الاحتياطية المشتركة"
+      },
+      "shared_odoo_restore": {
+        "approved": "اعتماد الاستعادة المشتركة",
+        "publication_requested": "طلب نشر مسار المساحة المستعادة",
+        "route_published": "نشر مسار المساحة المستعادة"
+      },
+      "shared_onboarding": {
+        "reserved": "حجز مساحة عميل مشتركة"
+      },
+      "shared_restore": {
+        "completed": "اكتمال الاستعادة المشتركة"
+      },
+      "subscription": {
+        "cancel_requested": "طلب إيقاف تجديد الاشتراك",
+        "cancel_withdrawn": "سحب طلب إيقاف التجديد",
+        "cancellation_effective": "سريان إلغاء الاشتراك",
+        "refund_lock_armed": "تجهيز القفل بعد استرداد الدفعة الأولى",
+        "resumed": "استئناف اشتراك معلّق",
+        "suspended": "تعليق اشتراك"
+      },
+      "tenant": {
+        "operations": {
+          "disabled": "تعطيل عمليات النسخة",
+          "enabled": "تفعيل عمليات النسخة"
+        },
+        "registered": "تسجيل نسخة عميل"
+      },
+      "tenant_deletion": {
+        "armed": "تفعيل حذف المساحة في بوابة التنفيذ",
+        "card_not_deleted": "تعذّر حذف بطاقة محفوظة عند حذف المساحة",
+        "code_invalidated": "إبطال رمز تأكيد حذف المساحة",
+        "code_sent": "إرسال رمز تأكيد حذف المساحة",
+        "committed": "اعتماد حذف المساحة بلا رجعة",
+        "confirmed": "تأكيد طلب حذف المساحة",
+        "deleted": "اكتمال حذف المساحة",
+        "deleting": "بدء تنفيذ حذف المساحة",
+        "disarmed": "إلغاء تفعيل حذف المساحة في بوابة التنفيذ",
+        "due": "حلّ موعد حذف المساحة",
+        "hold_extended": "تمديد مهلة الاحتفاظ قبل الحذف",
+        "hold_rearmed": "إعادة ضبط مهلة الاحتفاظ قبل الحذف",
+        "hold_rearmed_after_restore": "إعادة ضبط مهلة الحذف بعد استعادة",
+        "marker_stamped": "وسم قاعدة بيانات المساحة قبل الحذف",
+        "plan_refrozen": "إعادة تثبيت خطة الحذف",
+        "requested": "طلب حذف المساحة",
+        "returned_to_hold_after_restore": "عودة طلب الحذف إلى مهلة الاحتفاظ بعد استعادة",
+        "stuck": "تعثّر حذف المساحة",
+        "withdrawn": "سحب طلب حذف المساحة"
+      },
+      "tenant_storage": {
+        "requested": "طلب تدوير مفتاح تخزين ملفات المساحة أو إعادة المحاولة"
+      },
+      "trial": {
+        "conversion_reverted": "إرجاع التجربة بعد استرداد دفعة التحويل",
+        "converted": "تحويل التجربة إلى اشتراك مدفوع بعد الدفع",
+        "ended": "إنهاء تجربة يدويًا",
+        "expiry_push_failed": "تحذير: لم تصل المضيف نهاية التجربة الجديدة",
+        "extended": "تمديد تجربة",
+        "lapsed": "انتهاء تجربة غير مدفوعة والانتقال إلى القاعدة المجانية",
+        "policy_bootstrap_queued": "تجهيز سياسة نهاية التجربة",
+        "reopened": "إعادة فتح تجربة",
+        "started": "بدء تجربة"
+      },
+      "workspace": {
+        "lookup": {
+          "mailed": "إرسال عنوان المساحة بالبريد للمدير"
+        }
+      },
+      "lead": {
+        "updated": "استفسار من الموقع: تغيير الحالة أو المسؤول"
+      },
+      "receipt": {
+        "uploaded": "أُرفق إيصال دفع"
+      },
+      "transfer": {
+        "recorded": "سجّلت المبيعات حوالة بنكية",
+        "approved": "وافقت المالية على الحوالة المسجّلة",
+        "rejected": "رفضت المالية الحوالة المسجّلة"
+      }
+    }
+  }
+}

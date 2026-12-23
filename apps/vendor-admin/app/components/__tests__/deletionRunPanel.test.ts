@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Vue from 'vue'
-import { deletionCheckKey, deletionCodeText, deletionWithdrawable, isDeletionShown, isWorkspaceRetiring, stuckParts } from '../../utils/vendorDeletion'
+import { deletionCheckKey, deletionCodeText, isDeletionShown, isWorkspaceRetiring, stuckParts } from '../../utils/vendorDeletion'
 import type { TenantDeletionRequest } from '@liwan/commercial-contracts'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -80,13 +80,6 @@ describe('vendorDeletion', () => {
     for (const code of ['final_mail_unsent', 'card_not_deleted', 'step_failed', 'offsite_not_empty', 'identity_marker_missing', 'tenant_drop_failed', 'effect_timeout']) expect(deletionCodeText(code).code, code).toBeUndefined()
     expect(deletionCodeText('no_payment_after_due').check).toBe('vendor.customers.deletion.run.checks.no_payment_after_due')
     expect(deletionCodeText('nope')).toEqual({ key: 'vendor.customers.deletion.run.codeUnknown', code: 'nope' })
-  })
-  it('lets the vendor withdraw until the point of no return and no later', () => {
-    for (const state of ['requested', 'confirmed', 'due']) expect(deletionWithdrawable(request({ state: state as TenantDeletionRequest['state'] })), state).toBe(true)
-    expect(deletionWithdrawable(request({ state: 'deleting', committed_at: null }))).toBe(true)
-    expect(deletionWithdrawable(request({ state: 'deleting', committed_at: '2027-04-04T09:20:00Z' }))).toBe(false)
-    expect(deletionWithdrawable(request({ state: 'deleted', committed_at: '2027-04-04T09:20:00Z' }))).toBe(false)
-    expect(deletionWithdrawable(request({ state: 'withdrawn' }))).toBe(false)
   })
   it('treats the workspace as retiring only once access has stopped, and not for an open, withdrawn or missing request', () => {
     for (const state of ['deleting', 'deleted']) expect(isWorkspaceRetiring(request({ state: state as TenantDeletionRequest['state'] })), state).toBe(true)

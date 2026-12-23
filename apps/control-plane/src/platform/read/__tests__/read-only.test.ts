@@ -19,6 +19,7 @@ const WRITER_NAMES = ['enqueue', 'enqueueSharedJob', 'withdrawDeletion', 'record
 // starts provisioning, `service-health.js` records health), so a module is not admitted as a whole: a new name is a decision to make here.
 const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   '../../audit-feed.js': ['contains', 'listAudit'],
+  '../../commercial/attention.js': ['attention'],
   '../../commercial/lifecycle.js': ['CommercialHttpError'],
   '../../operation-feed.js': ['allOperationCounts', 'allOperations', 'sharedOperationDetail', 'withTenantLabels'],
   '../../service-health.js': ['readHealth'],
@@ -39,7 +40,7 @@ const allowedImports = Object.entries(ALLOWED_IMPORTS).flatMap(([module, names])
 describe('the platform read models stay read-only', () => {
   it('scans every source file of read/', () => {
     expect(sources.map(path => path.slice(readRoot.length + 1)).sort()).toEqual([
-      'audit.ts', 'backups.ts', 'common.ts', 'demos.ts', 'health.ts', 'index.ts', 'operations.ts', 'releases.ts', 'report-file.ts', 'sources.ts', 'workspaces.ts',
+      'attention.ts', 'audit.ts', 'backups.ts', 'common.ts', 'demos.ts', 'health.ts', 'index.ts', 'operations.ts', 'releases.ts', 'report-file.ts', 'sources.ts', 'workspaces.ts',
     ])
   })
 

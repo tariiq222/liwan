@@ -1,0 +1,139 @@
+{
+  "platformCenterOperations": {
+    "title": "العمليات",
+    "details": "تفاصيل العملية",
+    "refresh": "تحديث",
+    "empty": "لا توجد عمليات.",
+    "noResults": "لا توجد عمليات مطابقة للتصفية.",
+    "workspace": "مساحة العمل",
+    "allWorkspaces": "كل مساحات العمل",
+    "workspaceSearch": "ابحث عن مساحة عمل",
+    "workspacesFailed": "تعذّر تحميل مساحات العمل",
+    "type": "العملية",
+    "statusLabel": "الحالة",
+    "stage": "المرحلة",
+    "time": "الوقت",
+    "lastEvent": "آخر حدث مسجل",
+    "created": "أُنشئت",
+    "updated": "آخر تحديث",
+    "source": "المصدر",
+    "sources": {
+      "legacy": "قائمة العمليات",
+      "shared": "المهام المشتركة"
+    },
+    "operationId": "معرّف العملية",
+    "requestId": "معرّف الطلب",
+    "workspaceId": "معرّف مساحة العمل",
+    "customerId": "معرّف العميل",
+    "status": {
+      "all": "الكل",
+      "pending": "معلّقة",
+      "attention": "تحتاج انتباهًا",
+      "queued": "في قائمة الانتظار",
+      "running": "قيد التنفيذ",
+      "succeeded": "ناجح",
+      "verified": "تنفيذ متحقق",
+      "failed": "فشل",
+      "needs_intervention": "يتطلب تدخلاً"
+    },
+    "types": {
+      "tenant": {
+        "create": "إنشاء مساحة عمل",
+        "inspect": "فحص مساحة العمل",
+        "entitle": "تحديث ميزات مساحة العمل"
+      },
+      "health": "فحص الصحة",
+      "backup": "إنشاء نسخة احتياطية",
+      "upgrade": "ترقية مساحة العمل",
+      "restore": "استعادة نسخة احتياطية",
+      "provision": "تهيئة مساحة العميل",
+      "reconfigure": "تغيير اشتراك مساحة العمل",
+      "unknown": "عملية غير معروفة"
+    },
+    "stages": {
+      "claimed": "بدء التنفيذ",
+      "entitlement_commit": "حُفظت السياسة",
+      "candidate_backup": "أُنشئت نسخة احتياطية مرشحة",
+      "health_verified": "فُحصت القاعدة والوحدات",
+      "snapshot": "قُرئت حالة مساحة العمل",
+      "health": "اكتمل فحص القاعدة",
+      "restore_verified": "فُحصت الاستعادة المعزولة",
+      "module_upgrade_verified": "فُحص تحديث الوحدات",
+      "queued": "في قائمة الانتظار",
+      "running": "قيد التنفيذ",
+      "deployment_incomplete": "الإعداد يحتاج إلى مراجعة",
+      "operator_failed": "أفادت أداة التشغيل بوجود فشل",
+      "prepared": "التحضير مكتمل",
+      "started": "بدأ التنفيذ",
+      "verified": "تنفيذ متحقق",
+      "needs_intervention": "تحتاج تدخلاً",
+      "failed": "فشلت",
+      "lease_expired": "انتهت مهلة التنفيذ",
+      "reconciliation_required": "تحتاج إلى مطابقة",
+      "shared_execution_unavailable": "التنفيذ المشترك غير متاح",
+      "grant_revoked": "أُلغي التصريح",
+      "tenant_missing": "مساحة العمل غير موجودة",
+      "target_not_authorized": "الهدف غير مصرّح به",
+      "approval_revoked": "أُلغيت الموافقة",
+      "receipt_unverified": "تعذّر التحقق من النتيجة",
+      "worker_error": "خطأ في التنفيذ",
+      "operator_timeout": "انتهت مهلة أداة التشغيل",
+      "operator_output_limit": "ناتج أداة التشغيل أكبر من المسموح",
+      "operator_group_unconfirmed": "لم يُؤكَّد إيقاف أداة التشغيل",
+      "operator_output_invalid": "ناتج أداة التشغيل غير صالح"
+    },
+    "reasons": {
+      "shared_execution_pending": "العملية في الانتظار أو قيد التنفيذ.",
+      "shared_execution_verified": "تم التحقق من تنفيذ العملية.",
+      "shared_execution_needs_attention": "تحتاج العملية مراجعة من المشغّل قبل متابعة التغييرات.",
+      "shared_execution_abandoned": "تخلّى مشغّل عن العملية وأُغلقت كفاشلة."
+    },
+    "sharedExecution": "تنفيذ عملية مشتركة",
+    "sharedExecutionHint": "هذه حالة تنفيذ العملية فقط. تحقق التنفيذ لا يثبت تفعيل مساحة العمل أو جاهزيتها؛ راجع حالتها في صفحة مساحة العمل.",
+    "deploymentIncomplete": "يحتاج إعداد مساحة العمل إلى مراجعة قبل اعتبارها جاهزة.",
+    "needsAttention": "تحتاج هذه العملية إلى مراجعة.",
+    "reconcileHint": "راجع التقدم المسجل وطابق حالة مساحة العمل قبل بدء تغيير آخر.",
+    "backupUnverified": "تم إنشاء النسخة الاحتياطية ولم يتم التحقق منها.",
+    "backupUnverifiedHint": "حالة النسخة UNVERIFIED؛ وهذا لا يثبت نجاح الاستعادة.",
+    "publication": {
+      "title": "إتاحة النسخة المستعادة",
+      "reconcile": "ننتظر مطابقة الاشتراك الحالي مع النسخة المستعادة.",
+      "failure": "تحتاج العملية مراجعة المشغّل؛ لم تُفتح النسخة تلقائيًا.",
+      "states": {
+        "not_requested": "تم التحقق من الاستعادة، وتنتظر طلب الإتاحة.",
+        "queued": "طلب الإتاحة قيد التحقق والتنفيذ.",
+        "published": "أُتيحت النسخة المستعادة.",
+        "needs_intervention": "توقفت الإتاحة وتحتاج تدخل المشغّل."
+      }
+    },
+    "recovery": {
+      "title": "طلب استعادة العملية",
+      "states": {
+        "pending": "يجري فحص طلب الاستعادة على مساحة العمل.",
+        "verified": "تأكد الأثر واكتملت العملية.",
+        "still_needs_intervention": "لم يتأكد الأثر، فما زالت العملية تحتاج مراجعة.",
+        "failed": "تعذّر تنفيذ طلب الاستعادة."
+      }
+    },
+    "abandonment": {
+      "title": "طلب التخلي عن العملية",
+      "states": {
+        "pending": "يجري فحص طلب التخلي على مساحة العمل.",
+        "abandoned": "أُغلقت العملية كفاشلة ورُفع الحجب عن مساحة العمل.",
+        "effect_present": "رُفض الطلب: أثر العملية موجود في مساحة العمل. استعدها بدل التخلي عنها.",
+        "failed": "لم يؤكد الفحص غياب الأثر، فلم تُغلق العملية."
+      }
+    },
+    "requestedAt": "وقت الطلب",
+    "retry": {
+      "title": "إعادة المحاولة",
+      "hint": "هذه الصفحة للقراءة فقط؛ الإجراءات على العملية تبقى في لوحة المورّد.",
+      "allowed": "هذه العملية مؤهلة لإعادة المحاولة.",
+      "refused": "هذه العملية غير مؤهلة لإعادة المحاولة.",
+      "shared_not_retryable": "العمليات المشتركة لا تُعاد.",
+      "only_failed_read_operation": "لا تُعاد إلا عمليات القراءة الفاشلة."
+    },
+    "events": "التقدم",
+    "noEvents": "لم تُسجّل أحداث تقدم."
+  }
+}

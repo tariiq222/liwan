@@ -101,7 +101,7 @@ type Candidate = { key: string; event: AlertEvent; customerId: string | null; na
 
 const NEED_TAG: Record<Need, string> = { none: '[للعلم]', maybe: '[قد يتطلب إجراء]', yes: '[يتطلب إجراء]' }
 
-const consoleLink = (origin: string | undefined, customerId: string | null) => origin ? `${origin.replace(/\/+$/, '')}${customerId ? `/customers/${customerId}` : '/overview'}` : null
+const consoleLink = (origin: string | undefined, customerId: string | null) => origin ? `${origin.replace(/\/+$/, '')}${customerId ? `/customers/${customerId}` : '/customers'}` : null
 
 /** What an alert is made of; the subject, the Telegram text and the email are all derived from these parts at delivery. */
 type AlertParts = { title: string; lines: string[]; todo: string; link: string | null }

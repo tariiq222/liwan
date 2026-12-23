@@ -2,7 +2,7 @@
 import type { TenantDeletionRun } from '@liwan/commercial-contracts'
 import { formatBusinessDateTime } from '@/utils/vendorTime'
 import { deletionCheckKey, deletionCodeText, stuckParts } from '@/utils/vendorDeletion'
-// Read-only: the frozen plan, the pre-checks as they stand now and the step ledger of one workspace deletion. The vendor's only act on a deletion is the withdrawal, which the customer page owns.
+// Read-only: the frozen plan, the pre-checks as they stand now and the step ledger of one workspace deletion. The vendor's only act on a deletion is the withdrawal, which the platform center (workspace page) owns.
 const props = defineProps<{ run: TenantDeletionRun }>()
 const { t } = useI18n()
 const dateTime = (value: string | null) => (value ? formatBusinessDateTime(value) : '')

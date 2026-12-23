@@ -22,18 +22,14 @@ test('the workspace filter is URL-backed and restarts at the first page; rows na
 test('a workspace filter opened from a link names the chosen workspace without searching', async ({ page }) => {
  await open(page,'/operations?tenant_id=tenant-2'); await expect(page.getByRole('button',{name:'نسخة العميل'})).toContainText('نسخة بيتا')
 })
-test('the audit log pages through to the third page and keeps unknown actions readable', async ({ page }) => {
- await open(page,'/audit'); await expect(rows(page)).toHaveCount(25)
- await page.getByRole('button',{name:'الصفحة التالية'}).click(); await expect(page).toHaveURL(/page=2/); await expect(rows(page)).toHaveCount(25); await page.getByRole('button',{name:'الصفحة التالية'}).click(); await expect(rows(page)).toHaveCount(10)
- await expect(page).toHaveURL(/page=3/); await expect(page.locator('#__nuxt')).toContainText('custom.unknown_action')
+test('a workspace without a customer is operated from the list narrowed to it; an owned one is not', async ({ page }) => {
+ await open(page,'/operations?tenant_id=tenant-unowned')
+ await expect(page.locator('[data-slot="properties-panel"]').filter({ hasText: 'target-tenant-unowned' })).toBeVisible()
+ await expect(page.getByTestId('operations-danger-zone')).toBeVisible()
+ await expect(page.getByRole('button',{name:'تعطيل العمليات'})).toBeVisible()
+ await open(page,'/operations?tenant_id=tenant-1'); await expect(page.getByTestId('unowned-workspace')).toHaveCount(0)
 })
-test('audit filters are applied by the server and live in the URL; subjects show names', async ({ page }) => {
- await open(page,'/audit?q=unknown'); await expect(rows(page)).toHaveCount(1); await expect(page.getByTestId('audit-result-count')).toBeVisible()
- await expect(rows(page).first()).toContainText('نسخة ألفا')
- await page.reload(); await expect(rows(page)).toHaveCount(1)
- await open(page,'/audit?action=operation'); await expect(rows(page)).toHaveCount(25)
-})
-test('on a 390px phone operations and audit fit without losing mobile rows', async ({ page }) => {
+test('on a 390px phone operations fit without losing mobile rows', async ({ page }) => {
  await page.setViewportSize({width:390,height:844})
- for(const path of ['/operations','/audit']) { await open(page,path); await expect(mobileRows(page)).not.toHaveCount(0); expect(await fitsWidth(page)).toBe(true) }
+ await open(page,'/operations'); await expect(mobileRows(page)).not.toHaveCount(0); expect(await fitsWidth(page)).toBe(true)
 })

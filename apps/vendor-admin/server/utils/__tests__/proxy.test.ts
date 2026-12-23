@@ -139,10 +139,10 @@ describe('vendor API proxy', () => {
 
   it('forwards only the vendor surface the console uses', async () => {
     const calls = stubUpstream(() => json(200, {}))
-    const allowed = ['/context', '/overview', '/targets', '/tenants', '/tenants/00000000-0000-4000-8000-000000000001/operations-grant', '/operations', '/catalog', '/audit', '/commercial/customers', '/commercial/customers/c-1', '/commercial/customers/c-1/trial', '/commercial/customers/c-1/invitations', '/commercial/customers/c-1/deletion', '/commercial/deletion-requests', '/commercial/attention', '/commercial/clients', '/commercial/orders', '/commercial/catalog/releases/r-1/default-bundles', '/commercial/orders/ab-1/cancel', '/commercial/orders/ab-1/payment-attempts', '/commercial/invoice-adjustments/a-1/refund', '/commercial/trials/s-1/extend', '/commercial/trials/s-1/end', '/commercial/subscriptions/s-1', '/commercial/subscriptions/s-1/usage', '/commercial/subscriptions/s-1/cancel-renewal', '/commercial/subscriptions/s-1/resume-renewal', '/commercial/invoices/i-1', '/commercial/quotes', '/commercial/quotes/q-1', '/commercial/customer-terms', '/commercial/billing-settings', '/commercial/customer-quotes', '/commercial/catalog/releases', '/commercial/policies', '/commercial/plans/p-1/publish', '/commercial/bundles/b-1/revisions', '/shared/tenants/00000000-0000-4000-8000-000000000001/provisioning', '/platform/ai-provider', '/platform/ai-provider/presets', '/platform/ai-provider/models', '/platform/ai-provider/test', '/admin/me', '/admin/accounts', '/leads', '/leads/assignees', '/leads/00000000-0000-4000-8000-000000000001']
+    const allowed = ['/context', '/targets', '/tenants', '/tenants/00000000-0000-4000-8000-000000000001/operations-grant', '/operations', '/catalog', '/commercial/customers', '/commercial/customers/c-1', '/commercial/customers/c-1/trial', '/commercial/customers/c-1/invitations', '/commercial/customers/c-1/deletion', '/commercial/deletion-requests', '/commercial/attention', '/commercial/clients', '/commercial/orders', '/commercial/catalog/releases/r-1/default-bundles', '/commercial/orders/ab-1/cancel', '/commercial/orders/ab-1/payment-attempts', '/commercial/invoice-adjustments/a-1/refund', '/commercial/trials/s-1/extend', '/commercial/trials/s-1/end', '/commercial/subscriptions/s-1', '/commercial/subscriptions/s-1/usage', '/commercial/subscriptions/s-1/cancel-renewal', '/commercial/subscriptions/s-1/resume-renewal', '/commercial/invoices/i-1', '/commercial/quotes', '/commercial/quotes/q-1', '/commercial/customer-terms', '/commercial/billing-settings', '/commercial/customer-quotes', '/commercial/catalog/releases', '/commercial/policies', '/commercial/plans/p-1/publish', '/commercial/bundles/b-1/revisions', '/shared/tenants/00000000-0000-4000-8000-000000000001/provisioning', '/platform/ai-provider', '/platform/ai-provider/presets', '/platform/ai-provider/models', '/platform/ai-provider/test', '/admin/me', '/admin/accounts', '/leads', '/leads/assignees', '/leads/00000000-0000-4000-8000-000000000001']
     for (const path of allowed) expect((await get(path)).status, path).toBe(200)
     expect(calls).toHaveLength(allowed.length)
-    const denied = ['/', '/registry/mutations', '/invitations/accept', '/admin', '/admin/accounts/x/roles', '/admin/accounts/12/other', '/admin/secret', '/internal/anything', '/tenantsx', '/contexts', '/commercial', '/commercial/payment-events/moyasar', '/commercial/payment-simulator/a-1/settle', '/commercial/renewals/run', '/commercial/branch-quotes', '/commercial/customers/c-1/trial/x', '/commercial/customers/c-1/deletion/request', '/commercial/customers/c-1/deletion/confirm', '/leads/x/y', '/leads/00000000-0000-4000-8000-000000000001/other', '/commercial/customers/c-1/deletion/withdraw/x', '/commercial/deletion-requests/x', '/commercial/attention/x', '/platform', '/platform/ai-provider/other', '/platform/ai-provider/models/x', '/platform/other', '/commercial/clients/c-1', '/commercial/orders/ab-1/other', '/commercial/invoice-adjustments/a-1', '/commercial/trials/s-1', '/commercial/trials/s-1/other', '/commercial/trials', '/commercial/invoice-adjustments/a-1/other', '/commercial/invoice-adjustments', '/commercial/plans/p-1/other', '/commercial/subscriptions/s-1/other', '/commercial/catalog', '/customer/orders', '/customer/invoices/i-1', '/invitations/accept']
+    const denied = ['/', '/overview', '/audit', '/backup-status', '/commercial/customers/c-1/deletion/withdraw', '/registry/mutations', '/invitations/accept', '/admin', '/admin/accounts/x/roles', '/admin/accounts/12/other', '/admin/secret', '/internal/anything', '/tenantsx', '/contexts', '/commercial', '/commercial/payment-events/moyasar', '/commercial/payment-simulator/a-1/settle', '/commercial/renewals/run', '/commercial/branch-quotes', '/commercial/customers/c-1/trial/x', '/commercial/customers/c-1/deletion/request', '/commercial/customers/c-1/deletion/confirm', '/leads/x/y', '/leads/00000000-0000-4000-8000-000000000001/other', '/commercial/customers/c-1/deletion/withdraw/x', '/commercial/deletion-requests/x', '/commercial/attention/x', '/platform', '/platform/ai-provider/other', '/platform/ai-provider/models/x', '/platform/other', '/commercial/clients/c-1', '/commercial/orders/ab-1/other', '/commercial/invoice-adjustments/a-1', '/commercial/trials/s-1', '/commercial/trials/s-1/other', '/commercial/trials', '/commercial/invoice-adjustments/a-1/other', '/commercial/invoice-adjustments', '/commercial/plans/p-1/other', '/commercial/subscriptions/s-1/other', '/commercial/catalog', '/customer/orders', '/customer/invoices/i-1', '/invitations/accept']
     for (const path of denied) expect((await get(path)).status, path).toBe(404)
     expect(calls).toHaveLength(allowed.length)
   })
@@ -321,22 +321,19 @@ describe('vendor API proxy', () => {
     expect(calls).toHaveLength(forwarded)
   })
 
-  it('lets the console read deletion requests and withdraw one, and never ask for or confirm one', async () => {
-    // The customer alone asks for and confirms the deletion of its workspace; the console reads the requests and withdraws on the customer's behalf.
+  it('lets the console read deletion requests, and never ask for, confirm or withdraw one', async () => {
+    // The customer alone asks for and confirms the deletion of its workspace, and the platform centre withdraws it; the console only reads.
     const calls = stubUpstream(() => json(200, {}))
     expect((await get('/commercial/customers/c-1/deletion')).status).toBe(200)
     expect((await get('/commercial/customers/c-1/deletion/run')).status).toBe(200)
     expect((await get('/commercial/deletion-requests')).status).toBe(200)
-    expect((await post('/commercial/customers/c-1/deletion/withdraw')).status).toBe(200)
-    expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual(['GET /v1/commercial/customers/c-1/deletion', 'GET /v1/commercial/customers/c-1/deletion/run', 'GET /v1/commercial/deletion-requests', 'POST /v1/commercial/customers/c-1/deletion/withdraw'])
+    expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual(['GET /v1/commercial/customers/c-1/deletion', 'GET /v1/commercial/customers/c-1/deletion/run', 'GET /v1/commercial/deletion-requests'])
     const forwarded = calls.length
-    // The withdraw route is POST only; the read routes are GET only.
-    expect((await get('/commercial/customers/c-1/deletion/withdraw')).status).toBe(405)
     // The run is a read: nothing can be posted to or patched on it.
     for (const send of [post, patch]) expect((await send('/commercial/customers/c-1/deletion/run')).status).toBe(405)
     expect((await post('/commercial/customers/c-1/deletion')).status).toBe(405)
     expect((await post('/commercial/deletion-requests')).status).toBe(405)
-    for (const path of ['/commercial/customers/c-1/deletion/request', '/commercial/customers/c-1/deletion/confirm', '/commercial/customers/c-1/deletion/shorten']) {
+    for (const path of ['/commercial/customers/c-1/deletion/request', '/commercial/customers/c-1/deletion/confirm', '/commercial/customers/c-1/deletion/shorten', '/commercial/customers/c-1/deletion/withdraw']) {
       expect((await post(path)).status, path).toBe(404)
       expect((await get(path)).status, path).toBe(404)
     }
@@ -380,14 +377,6 @@ describe('vendor API proxy', () => {
     // The other shared tenant routes the console uses keep their methods.
     expect((await get(`/shared/tenants/${T}/provisioning`)).status).toBe(200)
     expect((await post(`/shared/tenants/${T}/restore-publications/a-1`)).status).toBe(200)
-  })
-
-  it('forwards backup status as a read-only, exact route', async () => {
-    const calls = stubUpstream(() => json(200, {}))
-    expect((await get('/backup-status?page=2')).status).toBe(200)
-    expect((await post('/backup-status')).status).toBe(405)
-    expect((await get('/backup-status/private')).status).toBe(404)
-    expect(calls.map(c => `${c.method} ${c.url.pathname}${c.url.search}`)).toEqual(['GET /v1/backup-status?page=2'])
   })
 
   it('binds the shared backup routes: the listing to GET, the restore approval and the job queue to POST', async () => {

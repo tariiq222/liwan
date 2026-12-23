@@ -17,20 +17,20 @@ const ROLES: Record<string, string[]> = {
 const caps = (role: string) => ROLES[role]!.map(name => `vendor.${name}`)
 const ids = (capabilities: string[]) => adminNav(capabilities).map(item => item.id)
 
-const READ_SECTIONS = ['overview', 'customers', 'catalog', 'operations', 'backup-status', 'releases']
-const BEFORE_INVOICES = ['overview', 'analytics', 'customers', 'catalog']
+const READ_SECTIONS = ['customers', 'catalog', 'operations']
+const BEFORE_INVOICES = ['analytics', 'customers', 'catalog']
 
 describe('adminNav', () => {
   it('shows the owner every section in the fixed order', () => {
-    expect(ids(caps('owner'))).toEqual(['overview', 'analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'backup-status', 'releases', 'audit', 'ai-provider', 'team'])
+    expect(ids(caps('owner'))).toEqual(['analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'ai-provider', 'team'])
   })
 
   it.each([
-    ['sales_manager', ['overview', 'customers', 'leads', 'catalog', 'invoices', 'operations', 'backup-status', 'releases']],
-    ['finance', [...BEFORE_INVOICES, 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'backup-status', 'releases']],
+    ['sales_manager', ['customers', 'leads', 'catalog', 'invoices', 'operations']],
+    ['finance', [...BEFORE_INVOICES, 'invoices', 'billing-settings', 'ai-billing-settings', 'operations']],
     ['product', READ_SECTIONS],
     ['operations', READ_SECTIONS],
-    ['support', [...READ_SECTIONS, 'audit']],
+    ['support', READ_SECTIONS],
   ])('shows %s exactly its sections', (role, expected) => {
     expect(ids(caps(role))).toEqual(expected)
   })
@@ -40,17 +40,17 @@ describe('adminNav', () => {
   })
 
   it('leaks no section when its own capability is missing', () => {
-    const gated: Record<string, string> = { invoices: 'vendor.invoices.read', leads: 'vendor.leads.manage', 'billing-settings': 'vendor.billing.manage', 'ai-billing-settings': 'vendor.billing.manage', analytics: 'vendor.billing.manage', audit: 'vendor.audit.read', 'ai-provider': 'vendor.ai.manage', team: 'vendor.accounts.manage' }
+    const gated: Record<string, string> = { invoices: 'vendor.invoices.read', leads: 'vendor.leads.manage', 'billing-settings': 'vendor.billing.manage', 'ai-billing-settings': 'vendor.billing.manage', analytics: 'vendor.billing.manage', 'ai-provider': 'vendor.ai.manage', team: 'vendor.accounts.manage' }
     for (const [section, capability] of Object.entries(gated)) {
       const withoutIt = caps('owner').filter(name => name !== capability)
       expect(ids(withoutIt)).not.toContain(section)
     }
-    expect(ids(caps('owner').filter(name => name !== 'vendor.read'))).toEqual(['analytics', 'leads', 'invoices', 'billing-settings', 'ai-billing-settings', 'audit', 'ai-provider', 'team'])
+    expect(ids(caps('owner').filter(name => name !== 'vendor.read'))).toEqual(['analytics', 'leads', 'invoices', 'billing-settings', 'ai-billing-settings', 'ai-provider', 'team'])
   })
 
   it('points every item at its own route without the old /vendor prefix', () => {
     for (const item of adminNav(caps('owner'))) {
-      expect(item.to).toBe(item.id === 'releases' ? '/catalog/releases' : `/${item.id}`)
+      expect(item.to).toBe(`/${item.id}`)
       expect(item.labelKey).toBe(`app.nav.${item.id}`)
       expect(item.icon).toMatch(/^i-lucide-/)
     }
@@ -68,20 +68,10 @@ describe('activeNavId', () => {
     expect(activeNavId(items, '/team/new')).toBe('team')
   })
 
-  it('keeps a workspace without a customer under customers, which owns the only client section', () => {
-    expect(activeNavId(items, '/tenants/t-1')).toBe('customers')
+  it('keeps the customer pages under customers, which owns the only client section', () => {
     expect(activeNavId(items, '/customers/new')).toBe('customers')
-    expect(activeNavId(items, '/tenantsx')).toBeNull()
+    expect(activeNavId(items, '/tenants/t-1')).toBeNull()
     expect(items.map(item => item.id)).not.toContain('tenants')
-  })
-
-  it('gives the releases timeline its own read-only item, ahead of the catalog that contains its path', () => {
-    expect(activeNavId(items, '/catalog/releases')).toBe('releases')
-    expect(activeNavId(items, '/catalog/releases/cat-1')).toBe('releases')
-    expect(activeNavId(items, '/catalog/releases?status=draft')).toBe('releases')
-    expect(activeNavId(items, '/catalog/releasesx')).toBe('catalog')
-    expect(activeNavId(items, '/catalog')).toBe('catalog')
-    expect(items.find(item => item.id === 'releases')).toMatchObject({ to: '/catalog/releases', labelKey: 'app.nav.releases' })
   })
 
   it('keeps the catalog tabs and their records under the catalog', () => {
@@ -104,8 +94,8 @@ describe('activeNavId', () => {
     expect(activeNavId(items, '/addonsx')).toBeNull()
   })
 
-  it('treats the root as the overview and ignores query and trailing slash', () => {
-    expect(activeNavId(items, '/')).toBe('overview')
+  it('leaves the root, which redirects to the customers, without an item, and ignores query and trailing slash', () => {
+    expect(activeNavId(items, '/')).toBeNull()
     expect(activeNavId(items, '/team/')).toBe('team')
   })
 
@@ -134,12 +124,12 @@ describe('activeNavId', () => {
 })
 
 describe('splitRail', () => {
-  it('keeps every item once and puts audit, the AI provider and team in the administration group', () => {
+  it('keeps every item once and puts the AI provider and team in the administration group', () => {
     const items = adminNav(caps('owner'))
     const { top, applications, utility } = splitRail(items)
-    expect(utility.map(item => item.id)).toEqual(['audit', 'ai-provider', 'team'])
+    expect(utility.map(item => item.id)).toEqual(['ai-provider', 'team'])
     expect(top).toEqual([])
-    expect(applications.map(item => item.id)).toEqual(['overview', 'analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'backup-status', 'releases'])
+    expect(applications.map(item => item.id)).toEqual(['analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations'])
     expect([...applications, ...utility]).toHaveLength(items.length)
     expect(splitRail(adminNav(caps('finance'))).utility).toEqual([])
   })

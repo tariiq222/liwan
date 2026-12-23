@@ -116,7 +116,7 @@ test('a long link in the message wraps and the page does not scroll sideways at 
 
 test('a role without the grant is refused the page and the data', async ({ page }) => {
   await login(page, RESTRICTED_EMAIL)
-  await open(page, '/overview')
+  await open(page, '/customers')
   await navigateClient(page, '/leads')
   await expect(page.getByText('ليس لديك صلاحية لفتح هذه الصفحة')).toBeVisible()
   await expect(page.getByTestId('lead-row')).toHaveCount(0)

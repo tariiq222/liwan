@@ -9,7 +9,7 @@ const leaves = (tree: Tree, prefix = ''): string[] =>
   Object.entries(tree).flatMap(([key, value]) => (typeof value === 'string' ? [`${prefix}${key}`] : leaves(value, `${prefix}${key}.`)))
 const lookup = (tree: Tree, path: string): unknown => path.split('.').reduce<unknown>((node, key) => (node as Tree | undefined)?.[key], tree)
 
-const ALL_CAPABILITIES = ['vendor.read', 'vendor.billing.manage', 'vendor.invoices.read', 'vendor.leads.manage', 'vendor.audit.read', 'vendor.accounts.manage']
+const ALL_CAPABILITIES = ['vendor.read', 'vendor.billing.manage', 'vendor.invoices.read', 'vendor.leads.manage', 'vendor.accounts.manage']
 const ROLE_KEYS = ['owner', 'sales_manager', 'finance', 'product', 'operations', 'support']
 
 describe('shell locale keys', () => {

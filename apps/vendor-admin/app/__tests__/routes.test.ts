@@ -20,7 +20,6 @@ const PUBLIC_PAGES = ['enroll.vue', 'login.vue']
 
 // Every other page needs vendor.read unless it is listed here.
 const STRICTER: Record<string, string> = {
-  'audit.vue': 'vendor.audit.read',
   'addons/[id]/edit.vue': 'vendor.catalog.manage',
   'addons/new.vue': 'vendor.catalog.manage',
   'customers/[id]/change.vue': 'vendor.subscriptions.manage',
