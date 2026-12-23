@@ -9,6 +9,31 @@ export function isLoggedOutError(error: unknown): boolean {
   return statusCode === 401 || statusCode === 403
 }
 
+// The HTTP status a failed read was answered with, or undefined when no answer arrived (network failure, timeout).
+// Nuxt's useAsyncData wraps rejected errors in an H3Error that defaults statusCode to 500 when the
+// input had no HTTP status, keeping the FetchError or its underlying network/timeout Error in `cause`.
+// A real HTTP 500 carries status 500 / response on `cause` (and/or statusMessage/data); a no-response
+// failure carries none of those, so treat its synthesized 500 as no HTTP status.
+type FailedRead = {
+  statusCode?: number
+  status?: number
+  statusMessage?: string
+  statusText?: string
+  data?: unknown
+  cause?: unknown
+  response?: { status?: number }
+} | null | undefined
+export function answeredStatus(error: unknown): number | undefined {
+  const statusOf = (failed: FailedRead) => {
+    const status = failed?.statusCode ?? failed?.status ?? failed?.response?.status
+    return typeof status === 'number' ? status : undefined
+  }
+  const e = error as FailedRead
+  const status = statusOf(e)
+  if (status === 500 && e?.cause && typeof e.cause === 'object' && e.data === undefined && !e.statusMessage && !e.statusText && statusOf(e.cause as FailedRead) === undefined) return undefined
+  return status
+}
+
 // Why the API ended this session (a suspended tenant, an expired demo), or null for any other answer: the user is
 // logged out and must be told why instead of being shown an empty form.
 // Odoo's body carries the code at `data.code`; the Nitro session admission wraps it at `data.data.code`.

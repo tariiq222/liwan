@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, effectScope, ref, type EffectScope } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { createError } from 'h3'
 import { useRefreshShellNotice, useShellNotice } from '../useShellNotice'
 import { clearSessionEnd, onSessionEnd } from '../../utils/tenantSuspension'
 
@@ -13,8 +14,9 @@ afterEach(() => {
 const view = (over: Record<string, unknown> = {}) => ({ state: 'trialing', trial_ends_at: new Date(Date.now() + 2 * 86_400_000).toISOString(), grace_ends_at: null, cancellation: null, pending_free_base_lock: null, ...over })
 async function mount(meOver: Record<string, unknown>, subscription = vi.fn(async () => view()), options: { path?: string, refresh?: () => Promise<unknown> } = {}) {
   const me = ref<Record<string, unknown> | null>({ id: 1, company: { id: 2 }, capabilities: [], read_only: false, is_root_company: true, platform: { state: 'active' }, commercial: { mode: 'saas' }, ...meOver })
-  const refresh = vi.fn(options.refresh ?? (async () => {}))
-  vi.stubGlobal('useMe', () => ({ me: { get value() { return me.value } }, refresh }))
+  const refreshMe = vi.fn(options.refresh ?? (async () => {}))
+  const error = ref<unknown>()
+  vi.stubGlobal('useMe', () => ({ me: { get value() { return me.value } }, error, refresh: refreshMe }))
   vi.stubGlobal('useRoute', () => ({ path: options.path ?? '/' }))
   vi.stubGlobal('useHydrated', () => ref(true))
   vi.stubGlobal('useSubscriptionApi', () => ({ subscription }))
@@ -22,7 +24,7 @@ async function mount(meOver: Record<string, unknown>, subscription = vi.fn(async
   clients.push(qc); scopes.push(scope); app.use(VueQueryPlugin, { queryClient: qc })
   const api = app.runWithContext(() => scope.run(() => ({ ...useShellNotice(), refresh: useRefreshShellNotice() }))!)
   await new Promise(resolve => setTimeout(resolve, 20))
-  return { subscription, me, refresh, ...api }
+  return { subscription, me, error, refreshMe, ...api }
 }
 
 it('never requests the subscription for a plain member', async () => {
@@ -83,7 +85,14 @@ describe('the demo countdown', () => {
     await vi.advanceTimersByTimeAsync(2 * MINUTE)
     expect(run.notice.value).toMatchObject({ params: { time: '02:58' } })
     expect(run.subscription).not.toHaveBeenCalled()
-    expect(run.refresh).not.toHaveBeenCalled()
+    expect(run.refreshMe).not.toHaveBeenCalled()
+  })
+
+  it('starts no countdown for a paying tenant', async () => {
+    fakeClock()
+    const run = await mount({ platform: { state: 'active', is_demo: false, demo_expires_at: null, readable_features: ['inbox.enabled'], writable_features: [] } }, undefined, { path: '/inbox' })
+    expect(vi.getTimerCount()).toBe(0)
+    expect(run.notice.value).toBeNull()
   })
 
   it('shows in non_saas too', async () => {
@@ -101,17 +110,41 @@ describe('the demo countdown', () => {
     expect(run.notice.value).toMatchObject({ messageKey })
   })
 
-  it('reads me again at zero and reports the demo expired when the session no longer answers', async () => {
-    vi.stubGlobal('window', {})
+  /** A demo one tick past zero whose re-read of `me` fails as given: `useMe` empties `me` on every error. */
+  async function failedAtZero(failure: unknown) {
+    const reload = vi.fn()
+    vi.stubGlobal('window', { location: { reload } })
     fakeClock()
     const ended = vi.fn()
     onSessionEnd(ended)
-    const run = await mount({ platform: platform(1) }, undefined, { refresh: async () => { run.me.value = null } })
+    const run = await mount({ platform: platform(0.5) }, undefined, { refresh: async () => { run.error.value = failure; run.me.value = null } })
     await vi.advanceTimersByTimeAsync(30_000)
-    expect(run.refresh).not.toHaveBeenCalled()
+    expect(run.refreshMe).toHaveBeenCalledTimes(1)
+    return { ...run, ended, reload }
+  }
+
+  it.each([401, 403])('reports the demo expired when the re-read at zero is refused with %s', async statusCode => {
+    const run = await failedAtZero({ statusCode })
+    expect(run.ended).toHaveBeenCalledWith('demo_expired')
+    expect(run.reload).not.toHaveBeenCalled()
+  })
+
+  it.each([429, 503])('waits for the next tick on a %s, and shows the banner again once me answers', async statusCode => {
+    const run = await failedAtZero({ statusCode })
+    const last = platform(0)
+    expect(run.ended).not.toHaveBeenCalled()
+    expect(run.reload).not.toHaveBeenCalled()
+    run.refreshMe.mockImplementation(async () => { run.error.value = undefined; run.me.value = { id: 1, company: { id: 2 }, capabilities: [], platform: last, commercial: { mode: 'saas' } } })
     await vi.advanceTimersByTimeAsync(30_000)
-    expect(run.refresh).toHaveBeenCalledTimes(1)
-    expect(ended).toHaveBeenCalledWith('demo_expired')
+    expect(run.refreshMe).toHaveBeenCalledTimes(2)
+    expect(run.notice.value).toMatchObject({ key: 'demo_active', params: { time: '00:00' } })
+  })
+
+  it('loads the page again when the re-read gets no HTTP answer at all', async () => {
+    // What useFetch hands over for a network failure: a synthesized 500 around the transport error.
+    const run = await failedAtZero(createError(new TypeError('Failed to fetch')))
+    expect(run.reload).toHaveBeenCalledTimes(1)
+    expect(run.ended).not.toHaveBeenCalled()
   })
 
   it('keeps the banner at 00:00 and asks again while the server still answers (a device clock that runs ahead)', async () => {
@@ -121,7 +154,7 @@ describe('the demo countdown', () => {
     onSessionEnd(ended)
     const run = await mount({ platform: platform(0.5) })
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(run.refresh).toHaveBeenCalledTimes(2)
+    expect(run.refreshMe).toHaveBeenCalledTimes(2)
     expect(run.notice.value).toMatchObject({ params: { time: '00:00' }, severity: 'warning' })
     expect(ended).not.toHaveBeenCalled()
   })

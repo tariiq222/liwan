@@ -5,7 +5,7 @@ import { createFetch, FetchError } from 'ofetch'
 import ts from 'typescript'
 import { ref } from 'vue'
 import { expect, it, vi } from 'vitest'
-import { isSchemaError, sessionEndReasonOfError } from '../../composables/useMe'
+import { answeredStatus, isSchemaError, sessionEndReasonOfError } from '../../composables/useMe'
 import { sessionEndLocation } from '../../utils/tenantSuspension'
 import { postLoginPath as realPostLoginPath, type AccessIdentity } from '../../utils/accessPolicy'
 
@@ -15,7 +15,7 @@ function deferred() {
   return { promise, resolve }
 }
 
-function loadGuard(client = true, suspended = false, hydrating = false, initialError: unknown = null, demoExpiredUrl: string | null = null) {
+function loadGuard(client = true, suspended = false, hydrating = false, initialError: unknown = null, demoExpiredUrl: string | null = null, demoHost = false) {
   const ready = deferred()
   const notification = deferred()
   const me = ref<unknown>(suspended ? null : { id: 1 })
@@ -37,6 +37,8 @@ function loadGuard(client = true, suspended = false, hydrating = false, initialE
     isLoggedOutError: (cause: unknown) => suspended || [401, 403].includes((cause as { statusCode?: number } | null)?.statusCode ?? 0),
     sessionEndReasonOfError,
     sessionEndLocation,
+    answeredStatus,
+    useDemoHost: () => ref(demoHost),
     useDemoSiteUrls: () => ref({ siteUrl: null, expiredUrl: demoExpiredUrl }),
     isSchemaError,
     createError: (input: object) => Object.assign(new Error(), input),
@@ -234,6 +236,38 @@ it('does not retry a 500 and keeps its status', async () => {
   view.ready.resolve()
   await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 500, fatal: true })
   expect(view.refresh).not.toHaveBeenCalled()
+})
+
+it.each([
+  { where: 'in a demo, on the client', client: true, demoHost: true, reloads: true },
+  { where: 'outside a demo', client: true, demoHost: false, reloads: false },
+  { where: 'during the server render', client: false, demoHost: true, reloads: false },
+])('loads the address itself when me gets no HTTP answer only $where', async ({ client, demoHost, reloads }) => {
+  const view = loadGuard(client, false, false, createH3Error(new TypeError('Failed to fetch')), null, demoHost)
+  view.me.value = null
+  view.refresh.mockImplementation(async () => {})
+  view.notification.resolve()
+  view.ready.resolve()
+  const navigation = view.guard({ path: '/hr', fullPath: '/hr?q=x' })
+  if (reloads) {
+    await navigation
+    expect(view.navigateTo).toHaveBeenCalledWith('/hr?q=x', { external: true })
+  } else {
+    await expect(navigation).rejects.toMatchObject({ statusCode: 502, fatal: true })
+    expect(view.navigateTo).not.toHaveBeenCalled()
+  }
+  // The one retry comes first in every case.
+  expect(view.refresh).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a demo on the error page when the server did answer', async () => {
+  const view = loadGuard(true, false, false, failedMe(503), null, true)
+  view.me.value = null
+  view.refresh.mockImplementation(async () => {})
+  view.notification.resolve()
+  view.ready.resolve()
+  await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 503, fatal: true })
+  expect(view.navigateTo).not.toHaveBeenCalled()
 })
 
 it('leaves a 401 untouched: no retry, no fatal error, back to the login page', async () => {

@@ -16,8 +16,10 @@ const DEVICE_COOKIE = 'liwan_device'
 type Credentials = { login: string; password: string; device_token: string }
 type SignIn = { cookie: string } | { code: 'demo_expired' | 'unavailable' }
 
+/** Only the read of the browser's body takes a `public` credit: that small pool is every tenant's sign-in pool, so the
+ * calls that follow, which carry bodies built here, never hold it while they wait. */
 async function entryToken(event: H3Event): Promise<string> {
-  const raw = (await boundedTenantBody(event, MAX_ENTER_BODY))?.toString('utf8') ?? ''
+  const raw = (await withTenantBody(event, 'public', () => boundedTenantBody(event, MAX_ENTER_BODY)))?.toString('utf8') ?? ''
   let body: unknown
   try { body = JSON.parse(raw) } catch { body = null }
   const parsed = demoRedeemSchema.safeParse(body)
@@ -51,15 +53,13 @@ export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'referrer-policy', 'no-referrer')
   setResponseHeader(event, 'cache-control', 'no-store')
   assertSameSiteJson(event)
-  return withTenantBody(event, 'public', async () => {
-    const credentials = await redeemDemoHandoff(event, tenant.tenantId, await entryToken(event))
-    const identity = authUpstreamHeaders(event, useRuntimeConfig(event).authProxyClientIpHeader)
-    // A transport failure or an answer that is not JSON is as unavailable as a refused hop.
-    const signed = await signIn(event, tenant.database, identity, credentials).catch((): SignIn => ({ code: 'unavailable' }))
-    if ('code' in signed) throw createError({ statusCode: signed.code === 'demo_expired' ? 403 : 503, data: { code: signed.code } })
-    forwardAuthCookies(event, new Headers({ 'set-cookie': signed.cookie }), authCookiesAreSecure(event, identity))
-    // Odoo's device route sets no device cookie; the edge gives this one its host prefix and lifetime.
-    appendResponseHeader(event, 'set-cookie', `${DEVICE_COOKIE}=${credentials.device_token}; Path=/; HttpOnly; Secure; SameSite=Lax`)
-    return { ok: true as const }
-  })
+  const credentials = await redeemDemoHandoff(event, tenant.tenantId, await entryToken(event))
+  const identity = authUpstreamHeaders(event, useRuntimeConfig(event).authProxyClientIpHeader)
+  // A transport failure or an answer that is not JSON is as unavailable as a refused hop.
+  const signed = await signIn(event, tenant.database, identity, credentials).catch((): SignIn => ({ code: 'unavailable' }))
+  if ('code' in signed) throw createError({ statusCode: signed.code === 'demo_expired' ? 403 : 503, data: { code: signed.code } })
+  forwardAuthCookies(event, new Headers({ 'set-cookie': signed.cookie }), authCookiesAreSecure(event, identity))
+  // Odoo's device route sets no device cookie; the edge gives this one its host prefix and lifetime.
+  appendResponseHeader(event, 'set-cookie', `${DEVICE_COOKIE}=${credentials.device_token}; Path=/; HttpOnly; Secure; SameSite=Lax`)
+  return { ok: true as const }
 })

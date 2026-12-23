@@ -25,6 +25,8 @@ let controlReply: Reply | null = null
 let password: Reply
 let device: Reply
 let me: Reply
+/** While set, the control plane or the workspace holds its answer. */
+let held: { who: 'control plane' | 'workspace'; until: Promise<void> } | null = null
 
 const KEY = 'k'.repeat(40)
 const TOKEN = 'p'.repeat(40)
@@ -49,10 +51,11 @@ const listen = async (server: http.Server) => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   return (server.address() as { port: number }).port
 }
-const stub = (calls: () => Call[], reply: (path: string) => Reply) => http.createServer(async (req, res) => {
+const stub = (who: 'control plane' | 'workspace', calls: () => Call[], reply: (path: string) => Reply) => http.createServer(async (req, res) => {
   const chunks: Buffer[] = []
   for await (const chunk of req) chunks.push(Buffer.from(chunk))
   calls().push({ path: req.url!, body: Buffer.concat(chunks).toString(), headers: req.headers })
+  if (held?.who === who) await held.until
   const answer = reply(req.url!)
   res.writeHead(answer.status, { 'content-type': 'application/json', ...(answer.cookies ? { 'set-cookie': answer.cookies } : {}) })
   res.end(typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body))
@@ -73,14 +76,14 @@ beforeAll(async () => {
     },
   }))
   // The control plane: a token redeems once, a quote is received.
-  control = stub(() => controlCalls, (path) => {
+  control = stub('control plane', () => controlCalls, (path) => {
     if (controlReply) return controlReply
     if (path.endsWith('/quote')) return { status: 202, body: { status: 'received' } }
     if (redeemed) return { status: 400, body: { code: 'invalid_handoff', message: 'used' } }
     redeemed = true
     return { status: 200, body: credentials }
   })
-  odoo = stub(() => odooCalls, path => (path === '/web/session/authenticate' ? password : path === '/api/v1/auth/device' ? device : me))
+  odoo = stub('workspace', () => odooCalls, path => (path === '/web/session/authenticate' ? password : path === '/api/v1/auth/device' ? device : me))
   controlUrl = `http://127.0.0.1:${await listen(control)}`
   odooUrl = `http://127.0.0.1:${await listen(odoo)}`
   const enter = (await import('../../api/commercial/demo/enter.post')).default
@@ -102,7 +105,7 @@ beforeEach(() => {
   vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', TOKEN)
   vi.stubEnv('LIWAN_TENANT_REGISTRY_PATH', publish(tenant))
   vi.stubEnv('LIWAN_DEMO_REGISTRY_PATH', publish(demo))
-  controlCalls = []; odooCalls = []; redeemed = false; controlReply = null; enabled = true
+  controlCalls = []; odooCalls = []; redeemed = false; controlReply = null; enabled = true; held = null
   password = { status: 200, body: { jsonrpc: '2.0', result: { uid: null } }, cookies: ['session_id=pending-envelope; Path=/; HttpOnly'] }
   device = { status: 200, body: actor(true), cookies: [SESSION, 'frontend_lang=ar_001; Path=/'] }
   me = { status: 200, body: actor(true) }
@@ -187,6 +190,20 @@ describe('POST /api/commercial/demo/enter', () => {
     expect(res.body.data).toEqual({ code })
     expect(res.headers['set-cookie']).toBeUndefined()
     for (const secret of [credentials.password, credentials.login, credentials.device_token, entry]) expect(res.text).not.toContain(secret)
+  })
+  it.each([
+    ['control plane', () => controlCalls],
+    ['workspace', () => odooCalls],
+  ] as const)('holds no sign-in credit while the %s is answering', async (who, calls) => {
+    let release!: () => void
+    held = { who, until: new Promise<void>((resolve) => { release = resolve }) }
+    controlReply = { status: 200, body: credentials }
+    // The `public` pool has two credits. With two entries waiting, a third body is still read and refused at once.
+    const waiting = [enter(), enter()]
+    await vi.waitFor(() => expect(calls()).toHaveLength(2))
+    expect((await enter('[]')).status).toBe(400)
+    release()
+    expect((await Promise.all(waiting)).map(res => res.status)).toEqual([200, 200])
   })
   it('refuses a cross-site call', async () => {
     expect((await enter(undefined, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)

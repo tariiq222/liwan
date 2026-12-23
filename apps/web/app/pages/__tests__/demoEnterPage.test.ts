@@ -5,7 +5,7 @@ import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import * as loginFlow from '../../components/auth/loginFlow'
 
-const TOKEN = 'k3Jd9fLq0aZxCvBnMqWeRtYuIoPaSdFgHjKl1234567'
+const TOKEN = 'x'.repeat(43)
 const SITE = 'https://site.example/demo'
 const apps: Array<() => void> = []
 afterEach(() => { apps.splice(0).forEach(stop => stop()); vi.unstubAllGlobals() })

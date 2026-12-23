@@ -2,7 +2,7 @@
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import type { ShellNotice, ShellNoticeSeverity } from '@/utils/shellNotices'
 
-// The one subscription notice above the page content (selection and dismissal rules live in `useShellNotice`).
+// The one notice above the page content, the subscription's or a demo's countdown (selection and dismissal rules live in `useShellNotice`).
 // It draws exactly the notice it is given: its text, its one action, and a close button only when the notice allows it.
 const props = defineProps<{ notice: ShellNotice }>()
 const emit = defineEmits<{ dismiss: [] }>()
