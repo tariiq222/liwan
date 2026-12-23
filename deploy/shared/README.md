@@ -61,6 +61,7 @@ Environment:
   `LIWAN_GUARD_ODOO_URL`, `LIWAN_GUARD_WEB_URL`, `LIWAN_GUARD_WS_URL`
 - guard + Nuxt, optional: `LIWAN_RESTORE_REGISTRY_PATH`; guard only: `LIWAN_GUARD_RESTORE_ODOO_URL`
   (required with the path), `LIWAN_GUARD_RESTORE_WS_URL`. See "Restore hosts".
+- guard + Nuxt + ai service, optional: `LIWAN_DEMO_REGISTRY_PATH`; guard only, optional: `LIWAN_DEMO_EXPIRED_URL`. See "Demo hosts".
 - Nuxt: `NUXT_ODOO_URL=http://guard:8080`, public WS URL empty (same-origin).
   Remove Odoo routeRules and dev WS bypass in shared only. Do not expose keyring to Nuxt.
 - control-api + control-worker (invitation acceptance): control-api has no Docker access; it hands
@@ -429,6 +430,39 @@ restore config. That is a server-side invariant, not advice in a reference file.
 Not verified: no shared stack was started for this change, so serving a restored tenant end to end (DNS, TLS, guard to
 `restore-odoo`, Nuxt login) is unproven until an operator runs it with the wildcard certificate in place.
 
+## Demo hosts
+
+A demo workspace ([design](../../docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md)) is a throwaway tenant on the
+shared Odoo. One random 12-hex id names all of it: host `demo-<id>.<domain>`, tenant id `demo_<id>`, database and filestore
+`liwan_demo_<id>`. The control plane publishes the live ones in a third registry file, `<stateDir>/demo-registry/registry.json`
+(the tenant registry's schema, `registryRevision` always 1, so a sibling that starts or ends never drops a session).
+
+`LIWAN_DEMO_REGISTRY_PATH` names that file for guard, Nuxt and the ai service. Only a request for a demo-shaped host (in the ai
+service, a demo tenant id) reads it, and only when the tenant registry does not name that host, so nothing about it can affect a
+paying tenant:
+
+- no path configured, or the file absent: no demos;
+- a `registry.json.pending` barrier, an unreadable or malformed file, a target that is not one demo identity, or a target whose host,
+  tenant id, database or filestore a tenant or a restore target also has: `demo_registry_unavailable`, a 403 for every demo host. Nuxt
+  answers 403 too, never the 503 of an unpublished tenant registry;
+- with release routing on, a live demo host is refused (`demo_release_routes_unsupported`), like a restore host.
+
+What differs from a tenant host:
+
+- the session envelope and its cookie live 24 hours instead of one, and so does the device cookie (one day instead of 30);
+- `/demo/enter` and `POST /api/commercial/demo/enter` work over a stale session cookie, like `/login`, and the call may write the
+  device cookie. `enter` and `quote` carry the visitor address and take at most 8 KiB. Nuxt answers 404 for them, and for the pages
+  `/demo/enter` and `/demo/quote`, on any host that is not a demo workspace;
+- a `GET` or `HEAD` to a demo-shaped host that no enabled target serves goes to `LIWAN_DEMO_EXPIRED_URL` (302, exactly the configured
+  value, `no-store`, not audited). The variable unset, or not an absolute https URL (logged once as `demo_expired_url_invalid`), keeps
+  the 403 of an unknown host, as does every other method, an internal hop, a websocket upgrade and an untrusted demo registry.
+
+An open bus socket of a demo ends at the first recheck (30 seconds) after its target leaves the registry.
+
+A provider callback (`/api/v1/inbox/hooks/*`, `/api/v1/public/integrations/hooks/*`) has no route of its own on a demo host: the edge
+and the guard pass it as on any tenant host, to Nuxt and then to that demo's own database, where Odoo's demo fences decide what it may
+do. Once the demo ends its `POST` is refused with the 403.
+
 ## Console backups (the effect's artifact)
 
 A backup started from the console is taken by `tools/shared_saas_lifecycle/odoo_backup.py`, the lifecycle effect; the
@@ -485,9 +519,9 @@ attempt's id after a failed backup or restore, removes those directories, and on
 
 Cookie name `session_id` replaces raw SID. Value is base64url(JSON array
 `[1,kid,tenantId,registryRevision,exp,sid]`) + '.' + HMAC-SHA256 base64url. HMAC gives
-integrity NOT confidentiality: SID remains decodable. One-hour bounded expiry,
+integrity NOT confidentiality: SID remains decodable. One-hour bounded expiry (24 hours on a demo host),
 constant-time MAC verification, 2048-character envelope limit. Key rotation: retain
-old verification key for <=1 hour; removal revokes old sessions. Changing tenant
+old verification key for <=1 hour (24 hours while demos run); removal revokes old sessions. Changing tenant
 revision invalidates its envelopes only. Raw legacy shared sessions fail closed and
 require a cookie-clear/relogin; there is no silent migration.
 
@@ -495,7 +529,8 @@ Cookies emitted by Odoo are reduced to `session_id`, host-only, Path=/, Secure,
 HttpOnly, SameSite=Lax, bounded Max-Age. MFA pre-session uses the same envelope.
 Nuxt keeps envelope unchanged and forwards it only to guard. Login BFF injects
 registry DB; guard permits matching `params.db` only on private authenticate call.
-Client query/body db/database/session_id/sid selectors are rejected; non-JSON Odoo
+Client query/body db/database/session_id/sid selectors are rejected (the one exception is the top-level `session_id` of
+`POST /api/commercial/demo/status` on the common host, which names a demo request, not a session); non-JSON Odoo
 writes denied. Body limit 16 MiB; this intentionally does not support generic Odoo
 multipart routes. Reviewed API attachment JSON remains supported.
 
@@ -618,7 +653,8 @@ by a real shared deployment.
 There is no self sign-up and no public price list: the team creates every customer. Add `deploy/stack/compose.yml` after the shared overlay to
 serve the few public pages on the prospect host: the "find my workspace" page (`/find-workspace`, with the widget settings it reads at
 `POST /api/commercial/public/human-check` and its relay `POST /api/invitations/find-workspace`), the payment return page and the marketing
-site's contact form (`POST /api/commercial/public/contact`). Include that host in Caddy's `DOMAIN`
+site's contact form (`POST /api/commercial/public/contact`) and demo form
+(`POST /api/commercial/demo/{start,resend,verify,status}`, at most 8 KiB each). Include that host in Caddy's `DOMAIN`
 and set `LIWAN_PROSPECT_HOST` to the exact host in
 `NUXT_CUSTOMER_COMMERCIAL_PUBLIC_ORIGIN`. Use HTTPS. The overlay connects the
 web container to a named operator-provisioned private network

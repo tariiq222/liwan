@@ -80,7 +80,7 @@ from deploy.image_pins import VENDOR_SUFFIX  # noqa: E402 - the rule that names 
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_HOURLY  # noqa: E402
 from deploy.backup.recover import PinnedArtifact, strict_json  # noqa: E402
 from deploy.backup.reports import REPORT_DIR_ENV  # noqa: E402
-from deploy.release import databases, image_prune, pools, proof, rebuild_recovery  # noqa: E402
+from deploy.release import databases, demo_state, demo_template, image_prune, pools, proof, rebuild_recovery, tenant_template  # noqa: E402
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
@@ -215,6 +215,10 @@ STACK_RENDERER = 'deploy/stack/render.py'
 TEMPLATE_SCRIPT = 'deploy/release/tenant_template.py'
 RELEASE_MODULES_SCRIPT = 'tools/catalog_check.py'
 TEMPLATE_BUILD_TIMEOUT_SECONDS = 3000  # above the script's own worst case (tenant_template.BUILD_WORST_CASE_SECONDS), so its own timeouts end a build first
+# The golden template of the 24-hour demos (deploy/release/demo_template.py), built and pruned the same way.
+DEMO_TEMPLATE_SCRIPT = 'deploy/release/demo_template.py'
+DEMO_TEMPLATE_BUILD_TIMEOUT_SECONDS = demo_template.DEMO_BUILD_WORST_CASE_SECONDS + 300  # above the script's own worst case, as above
+DEMO_DRAIN_TIMEOUT_SECONDS = 180  # a guard above the container's start and a few control database writes
 CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
 STACK_MANIFEST = 'stack.json'
 STACK_CONTRACT = 1
@@ -868,7 +872,7 @@ class Releaser:
         self.prepare(run)
         checkout = self.checkout(run['commit'])
         self.activate(run['commit'], run['document']['release']['odooCommit'])
-        self.start_database(checkout, [])  # the registry is not recovered yet: no database is bound, so none may exist
+        self.start_database(run, checkout, [])  # the registry is not recovered yet: no database is bound, so none may exist
         self.ensure_control_roles(checkout)
         if 'recovery' in run:
             recovery = rebuild_recovery.Recovery(self, run, ROOT)
@@ -991,9 +995,12 @@ class Releaser:
         return int(needed * DISK_MARGIN)
 
     def quiesce(self, run: dict) -> None:
-        """Drain the worker and its effects before the inventory; no tenant can be provisioned past the snapshot."""
+        """Drain the worker and its effects before the inventory, and drop the demos it left; no tenant can be provisioned and
+        no demo made past the snapshot, so no later phase of the run finds one."""
         self.fence_worker()
         self.drain_worker()
+        if run['previous'] is not None:  # nothing of the stack ran before a first deploy; a rebuild dropped them when its database started
+            self.drop_ephemeral_demos(run, self.pool.current.resolve())
         run['tenants'] = self.tenants(self.checkout(run['commit']))
         run['bound'] = self.bound_databases(self.checkout(run['commit']))
         if run['previous'] is None and run['tenants'] and not rebuilding(run):  # a rebuild's tenants are the ones it restored
@@ -1655,6 +1662,62 @@ class Releaser:
         if code != 0:
             raise ReleaseError('worker_not_ready')
 
+    # --- the 24-hour demos ---------------------------------------------------------------------------------
+    def drop_ephemeral_demos(self, run: dict, checkout: Path) -> None:
+        """Drop every live demo and half-built demo template, with their files; call it only while the worker is stopped.
+
+        A demo is never captured, upgraded or bound by the tenant registry, so one that is still there would fail the binding
+        rule of ``assert_runtime_role`` and with it the capture, the start or the restore that follows. A database that cannot be
+        listed or dropped is therefore an error; the control plane's own record, the registry and the leftover files are not:
+        each is logged and the next release tries again. With no demo on the host this is one query and nothing changes.
+        Sealed demo templates stay: they accept no connection and ``prune_demo_templates`` owns them."""
+        try:
+            names = [name for name in self.psql(checkout, demo_state.DEMO_DATABASES_SQL).splitlines()
+                     if demo_state.is_ephemeral(name)]
+        except CommandFailed:
+            raise ReleaseError('demo_drop_failed', detail='the demo databases could not be listed') from None
+        state = Path(self.compose_env_value(CONTROL_STATE_KEY))
+        registry = state / demo_state.REGISTRY_DIRECTORY
+        if any(demo_state.DEMO_DATABASE.fullmatch(name) for name in names) or demo_state.registry_in_use(registry):
+            self.drain_demo_sessions(run)
+            self.reset_demo_registry(registry)
+        for name in names:
+            try:
+                self.psql(checkout, tenant_template.drop_sql(name))  # no backup hold: no capture ever reads a demo
+            except CommandFailed:
+                raise ReleaseError('demo_drop_failed', detail=f'the demo database {name} could not be dropped') from None
+            self.log(f'demo database {name} dropped')
+        for directory in (Path(self.config['LIWAN_RELEASE_ODOO_DATA_DIR']).resolve() / 'filestore', state / 'classifications'):
+            self.remove_demo_files(directory)
+
+    def drain_demo_sessions(self, run: dict) -> None:
+        """Tell the control plane its demos end now, so it revokes their cooldowns. Best effort: a session whose database is
+        gone is ended by the control plane's own reconcile job. The image is the one the live control schema was migrated by:
+        ``current`` and ``release.env`` move together, and between that move and the migration no demo exists (``quiesce``)."""
+        command = self.control_compose(self.pool.current.resolve()) + [
+            '--profile', 'admin', 'run', '--rm', '--pull', 'never', '-T', 'control-admin', 'demo-drain',
+            '--reason', f'release {run["commit"]}', '--operator', 'release']
+        code, _ = self.run_command(command, check=False, timeout=DEMO_DRAIN_TIMEOUT_SECONDS)
+        if code != 0:
+            self.log(f'demo sessions were not drained (exit {code}); the control plane ends the ones whose database is gone')
+
+    def reset_demo_registry(self, registry: Path) -> None:
+        try:
+            demo_state.reset_registry(registry)
+        except OSError as error:  # demo hosts only: the tenant registry is another file, and a missing demo database serves nobody
+            self.log(f'the demo registry {registry} was not reset ({type(error).__name__}); the next release resets it')
+
+    def remove_demo_files(self, directory: Path) -> None:
+        try:
+            removed, kept = demo_state.remove_files(directory)
+        except OSError as error:
+            self.log(f'demo files in {directory} were not removed ({type(error).__name__}); the next release removes them')
+            return
+        for entry in removed:
+            self.log(f'demo files {directory / entry} removed')
+        for entry in kept:
+            self.log(f'demo files {directory / entry} were not removed; the next release removes them')
+
     def stop(self, run: dict) -> None:
         """Stop public ingress and its connections first, then private backends; the databases stay up."""
         if run['previous'] is not None:
@@ -1958,13 +2021,16 @@ class Releaser:
             reason = 'timed out' if code == TIMED_OUT else f'exited {code}' if code != 0 else 'printed no success marker'
             raise ReleaseError('canary_probe_failed', detail=f'the {what} {reason}')
 
-    def start_database(self, checkout: Path, bound: list[str]) -> None:
+    def start_database(self, run: dict, checkout: Path, bound: list[str]) -> None:
+        """Every caller has stopped the worker or never permitted it, so a demo found here has no owner left. A resumed run can
+        find one: the worker of an earlier attempt had its permit until the ingress failed."""
         self.run_command(self.compose(checkout) + [*UP, 'db'])
+        self.drop_ephemeral_demos(run, checkout)
         self.assert_runtime_role(checkout, bound)  # before any application connects
 
     def start_private(self, checkout: Path, run: dict) -> None:
         command = self.compose(checkout)
-        self.start_database(checkout, self.run_bound(run))
+        self.start_database(run, checkout, self.run_bound(run))
         # The control project creates three networks the shared stack joins as external.
         self.run_command(self.control_compose(checkout) + [*UP, *CONTROL_SERVICES])
         self.run_command(command + [*UP, *APP_SERVICES])
@@ -2070,6 +2136,7 @@ class Releaser:
         checkout = self.checkout(run['commit'])
         try:
             if self.pool.marker.exists():
+                self.quiet_worker()
                 self.start_private(checkout, run)
                 self.open(run)
                 self.reopen(run)
@@ -2085,6 +2152,16 @@ class Releaser:
             if isinstance(error, FencePersistenceError):
                 raise
             raise ReleaseError('candidate_ingress_not_ready') from error
+
+    def quiet_worker(self) -> None:
+        """Fence and stop the worker before a committed release starts again: its permit let it run before the ingress failed, so
+        it may have made a demo. A drain that cannot be proven is logged and no more: customers wait for this start, and
+        ``start_database`` still drops the demos and refuses any database the registry does not bind."""
+        self.fence_worker()
+        try:
+            self.drain_worker()
+        except ReleaseError as error:
+            self.log(f'the worker was not proven drained ({error.reason}); the committed release starts without that proof')
 
     def reopen(self, run: dict) -> None:
         """The phase is written before the marker goes, so a crash here never rolls back customers' new writes."""
@@ -2133,6 +2210,7 @@ class Releaser:
         write_json(self.file('served.json'), {'commit': run['commit'], 'ref': run['ref'], 'version': run['version'],
                                               'odooCommit': run['document']['release']['odooCommit'], 'at': now()})
         self.build_tenant_template(run)
+        self.build_demo_template(run)
 
     def commit(self, run: dict) -> None:
         try:
@@ -2142,47 +2220,60 @@ class Releaser:
             raise
         self.write_proof(run)
 
-    def template_command(self, checkout: Path, action: str) -> list[str]:
-        """The template script of ``checkout`` on the compose file the worker's effects run, so the release and the
-        provision effect name the same template."""
-        return ['python3', '-B', str(checkout / TEMPLATE_SCRIPT), action, '--project', self.config['LIWAN_RELEASE_PROJECT'],
+    def template_command(self, checkout: Path, script: str, action: str) -> list[str]:
+        """A template script of ``checkout`` on the compose file the worker's effects run, so the release and the effect that
+        clones it name the same template."""
+        return ['python3', '-B', str(checkout / script), action, '--project', self.config['LIWAN_RELEASE_PROJECT'],
                 '--compose-file', str(self.shared_compose_target()), '--env-file', self.config['LIWAN_SHARED_ENV_FILE']]
 
     def build_tenant_template(self, run: dict) -> None:
-        """Prepare the database new tenants are copied from, after customers are served and before the worker starts.
+        """Prepare the database new tenants are copied from, after customers are served and before the worker starts."""
+        self.build_template(run, TEMPLATE_SCRIPT, 'tenant template', 'the first provision builds it', TEMPLATE_BUILD_TIMEOUT_SECONDS)
 
-        The permit is still absent. A failed build never fails the release: the provision effect builds a missing
-        template itself, by the same script, and the log says so."""
+    def build_demo_template(self, run: dict) -> None:
+        """Prepare the golden template the 24-hour demos are cloned from, right after the tenant template it is made of. On a
+        host whose ``init-host.sh`` was not run since the build lock moved to its own file, the script refuses and builds nothing."""
+        self.build_template(run, DEMO_TEMPLATE_SCRIPT, 'demo template', 'the first demo builds it', DEMO_TEMPLATE_BUILD_TIMEOUT_SECONDS)
+
+    def build_template(self, run: dict, script: str, label: str, fallback: str, timeout: int) -> None:
+        """The permit is still absent. A failed build never fails the release: the effect that clones the template builds a
+        missing one itself, by the same script, and the log says so."""
         checkout = self.checkout(run['commit'])
         state = self.shared_env().get(CONTROL_STATE_KEY)
         if not state:
-            self.log(f'tenant template: not built, {CONTROL_STATE_KEY} is unset; the first provision builds it')
+            self.log(f'{label}: not built, {CONTROL_STATE_KEY} is unset; {fallback}')
             return
         try:
             _, modules = self.run_command(['python3', '-B', str(checkout / RELEASE_MODULES_SCRIPT), '--release-modules',
                                            '--root', str(checkout)])
             _, output = self.run_command(
-                self.template_command(checkout, 'build') + ['--classification-dir', str(Path(state) / 'classifications'),
-                                                            '--modules', modules.strip()],
-                timeout=TEMPLATE_BUILD_TIMEOUT_SECONDS)
+                self.template_command(checkout, script, 'build') + ['--classification-dir', str(Path(state) / 'classifications'),
+                                                                    '--modules', modules.strip()],
+                timeout=timeout)
         except CommandFailed:
-            self.log('tenant template: not built; the first provision builds it')
+            self.log(f'{label}: not built; {fallback}')
             return
         for line in output.splitlines():
-            self.log('tenant template: ' + line)
+            self.log(f'{label}: {line}')
 
     def prune_tenant_templates(self, run: dict, keep: set[str]) -> None:
+        self.prune_templates(run, keep, TEMPLATE_SCRIPT, 'tenant template')
+
+    def prune_demo_templates(self, run: dict, keep: set[str]) -> None:
+        self.prune_templates(run, keep, DEMO_TEMPLATE_SCRIPT, 'demo template')
+
+    def prune_templates(self, run: dict, keep: set[str], script: str, label: str) -> None:
         """Drop the templates of every release whose image is not kept. One that stays is only disk space, so a failure
         is logged and the next release prunes again."""
-        command = self.template_command(self.checkout(run['commit']), 'prune')
+        command = self.template_command(self.checkout(run['commit']), script, 'prune')
         for commit in sorted(keep):
             command += ['--keep-tag', commit]
         code, output = self.run_command(command, check=False)
         if code != 0:
-            self.log('tenant templates were not pruned; the next release prunes them')
+            self.log(f'{label}s were not pruned; the next release prunes them')
             return
         for line in output.splitlines():
-            self.log('tenant template: ' + line)
+            self.log(f'{label}: {line}')
 
     def cleanup(self, run: dict) -> None:
         """Keep the snapshots for the grace period or drop them, then prune everything older than the previous release; the
@@ -2271,6 +2362,7 @@ class Releaser:
         pool may remove, so a pool held back by a failed release keeps its commit alive for the rest."""
         keep = self.kept_commits(run)
         self.prune_tenant_templates(run, keep)  # before the images go: a template is named from its image
+        self.prune_demo_templates(run, keep)
         outcome = image_prune.prune_images(self.run_command, keep=keep, project=self.config['LIWAN_RELEASE_PROJECT'],
                                            checkout=self.checkout(run['commit']), dry_run=False, log=self.log)
         for pool in self.plan.ordered_paths():
@@ -2447,6 +2539,9 @@ class Releaser:
         checkout = self.checkout(previous['commit'])
         self.take_hold(run)  # before anything is stopped: a rollback never swaps a database a capture may be reading
         self.stop_services(self.pool.current.resolve())
+        # A failed start or a reboot can leave the database down, and every step below reads it: it runs as the previous release defines it.
+        self.run_command(self.compose(checkout) + [*UP, 'db'])
+        self.drop_ephemeral_demos(run, checkout)
         for item in self.databases(run):
             self.swap_back(run, checkout, item)
         write_atomic(self.file('release.env'), self.previous_release_env(run))
@@ -2719,11 +2814,14 @@ class Releaser:
         The runtime role is asserted with every rule against the list the snapshots were taken with, once the worker has drained
         (a tenant being provisioned holds ``CONNECT`` before the registry binds it): a database the registry bound after the
         commit (a tenant created and retired in the grace period) would make the restored stack refuse to start after the
-        swap. A refusal or a failed drain gives the worker its permit back; the hold is released by the caller on every path."""
+        swap. The demos of the committed release are dropped first: the registry binds none of them, so any live one would refuse
+        the restore. They stay dropped when a later check refuses. A refusal or a failed drain gives the worker its permit back;
+        the hold is released by the caller on every path."""
         self.take_hold(run)
         self.fence_worker()
         try:
             self.drain_worker()
+            self.drop_ephemeral_demos(run, self.pool.current.resolve())
             self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))
         except ReleaseError:
             self.permit_worker(run['commit'], 'committed')

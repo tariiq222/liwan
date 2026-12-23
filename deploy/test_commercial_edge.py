@@ -131,7 +131,7 @@ class ComposeWiring(unittest.TestCase):
                         (project / source).parent.mkdir(parents=True, exist_ok=True)
                         (project / source).write_text('x\n', encoding='utf-8')
                 (project / 'private').mkdir(exist_ok=True)
-                for directory in ('registry', 'restore', 'keys', 'maint', 'proof'):
+                for directory in ('registry', 'restore', 'demo', 'keys', 'maint', 'proof'):
                     (project / directory).mkdir()
                 # The snippets are mounted from beside the stack, so it runs from a copy of deploy/stack with them as the test controls them.
                 deploy = project / 'deploy'
@@ -146,6 +146,7 @@ class ComposeWiring(unittest.TestCase):
                 _write_env(envfile, {'LIWAN_CONTROL_PRIVATE_DIR': str(project / 'private'),
                                      'LIWAN_TENANT_REGISTRY_DIR': str(project / 'registry'),
                                      'LIWAN_RESTORE_REGISTRY_DIR': str(project / 'restore'),
+                                     'LIWAN_DEMO_REGISTRY_DIR': str(project / 'demo'),
                                      'LIWAN_FEEDBACK_KEYS_DIR': str(project / 'keys'),
                                      'LIWAN_MAINTENANCE_DIR': str(project / 'maint'),
                                      'LIWAN_RELEASE_PROOF_DIR': str(project / 'proof')}, True)
@@ -177,12 +178,12 @@ class ComposeWiring(unittest.TestCase):
         image = _caddy_image()
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            for d in ('registry', 'restore', 'keys', 'private', 'maint', 'proof'):
+            for d in ('registry', 'restore', 'demo', 'keys', 'private', 'maint', 'proof'):
                 (tmp / d).mkdir()
             (tmp / 'private' / 'control-ca.pem').write_text(_test_ca(), encoding='utf-8')
             extra = {'CONTROL_WEBHOOK_DOMAIN': HOOK_HOST, 'LIWAN_TENANT_REGISTRY_DIR': str(tmp / 'registry'),
                      'LIWAN_RESTORE_REGISTRY_DIR': str(tmp / 'restore'), 'LIWAN_CONTROL_PRIVATE_DIR': str(tmp / 'private'),
-                     'LIWAN_FEEDBACK_KEYS_DIR': str(tmp / 'keys'),
+                     'LIWAN_DEMO_REGISTRY_DIR': str(tmp / 'demo'), 'LIWAN_FEEDBACK_KEYS_DIR': str(tmp / 'keys'),
                      'LIWAN_MAINTENANCE_DIR': str(tmp / 'maint'), 'LIWAN_RELEASE_PROOF_DIR': str(tmp / 'proof')}
             services = render(extra)['services']
             for name in ('web', 'proxy'):
@@ -228,6 +229,24 @@ class ComposeWiring(unittest.TestCase):
         self.assertEqual(set(holders), {'web'})
         self.assertEqual(holders['web']['target'], '/etc/liwan-feedback')
         self.assertTrue(holders['web']['read_only'])
+
+    def test_the_demo_registry_is_mounted_read_only_where_demo_hosts_are_resolved_and_nowhere_else(self) -> None:
+        expired, site = 'https://site.example.test/demo-expired', 'https://site.example.test/demo'
+        services = render({'LIWAN_DEMO_REGISTRY_DIR': '/srv/demo-registry', 'LIWAN_DEMO_EXPIRED_URL': expired,
+                           'LIWAN_DEMO_SITE_URL': site, 'COMPOSE_PROFILES': 'ai'})['services']
+        holders = {name: mount for name, service in services.items() for mount in service.get('volumes', [])
+                   if mount.get('source') == '/srv/demo-registry'}
+        self.assertEqual(set(holders), {'guard', 'web', 'ai'})
+        for name, mount in holders.items():
+            self.assertEqual((mount['target'], mount['read_only']), ('/etc/liwan-demo', True), name)
+            self.assertEqual(services[name]['environment']['LIWAN_DEMO_REGISTRY_PATH'], '/etc/liwan-demo/registry.json', name)
+        self.assertEqual(services['guard']['environment']['LIWAN_DEMO_EXPIRED_URL'], expired)
+        self.assertEqual({key: value for key, value in services['web']['environment'].items() if key.startswith('NUXT_DEMO_')},
+                         {'NUXT_DEMO_SITE_URL': site, 'NUXT_DEMO_EXPIRED_URL': expired})
+        # Nothing set (the shape of a stack that has no demo): the stack renders, with an empty directory and no site page.
+        unset = render()['services']
+        self.assertEqual(mounts(unset['guard'])['/etc/liwan-demo']['source'], str(DEPLOY / 'data' / 'demo-registry'))
+        self.assertEqual(unset['guard']['environment']['LIWAN_DEMO_EXPIRED_URL'], '')
 
     def test_the_edge_and_the_web_tier_share_no_network_so_the_guard_stays_between_them(self) -> None:
         """The base files give `proxy` only `edge` and `web` only `guard_web`; the guard joins both and is the tenant boundary.
