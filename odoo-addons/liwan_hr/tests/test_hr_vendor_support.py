@@ -1,15 +1,18 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
+from pathlib import Path
+
 from odoo import Command
 from odoo.exceptions import AccessDenied
 from odoo.tests import new_test_user, tagged
 
 from .leave_approval_case import LeaveApprovalCase, next_monday
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_hr.hooks import remove_support_from_leave_types
 from odoo.addons.liwan_hr.models.expense_constants import KIND as EXPENSE_KIND
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SUPPORT_PASSWORD = 'hr_support_pass_123'
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.28.0' / 'post-vendor-support-groups.py'
 CONTENT_ROUTES = (
     '/api/v1/hr/employees', '/api/v1/hr/departments', '/api/v1/hr/leave/settings', '/api/v1/hr/warnings',
     '/api/v1/hr/insurance/plans', '/api/v1/hr/payroll/runs', '/api/v1/hr/expenses/settings',
@@ -82,16 +85,43 @@ class TestHrVendorSupport(LeaveApprovalCase):
         self.assertIn(self.officer, recipients)
         self.assertFalse(recipients & (self.support | self.seeded_support))
 
-    def test_no_leave_type_names_the_support_account_as_its_officer(self):
-        types = self.env['hr.leave.type'].with_context(active_test=False)
-        self.assertFalse(types.search([('responsible_ids', 'in', self.seeded_support.ids)]))
+    def leave_without_a_manager(self):
+        """A pending annual leave of an employee nobody manages: stock asks the officers its type names."""
+        self.staff.write({'parent_id': False, 'leave_manager_id': False})
+        start = next_monday(4)
+        return self.env['hr.leave'].create({
+            'employee_id': self.staff.id, 'holiday_status_id': self.annual.id,
+            'request_date_from': start, 'request_date_to': start,
+        })
 
-    def test_the_support_account_is_taken_out_of_the_officers_of_a_leave_type(self):
-        # The state stock hr_holidays data leaves, beside an officer the customer chose.
-        self.annual.responsible_ids = self.seeded_support | self.officer
-        for _run in range(2):
-            remove_support_from_leave_types(self.env)
-            self.assertEqual(self.annual.responsible_ids, self.officer)
+    def test_a_support_account_named_officer_of_a_leave_type_receives_nothing(self):
+        # Stock hr_holidays data names base.user_admin; the stored officers stay, and support is left out when they are used.
+        officers = self.seeded_support | self.officer
+        self.annual.responsible_ids = officers
+        leave = self.leave_without_a_manager()
+        self.assertEqual(leave._get_responsible_for_approval(), self.officer)
+        self.assertNotIn(self.seeded_support, leave.activity_ids.user_id)
+        told = leave.message_notify(body='Cancelled', partner_ids=officers.partner_id.ids)
+        self.assertEqual(told.partner_ids, self.officer.partner_id)
+        self.assertEqual(self.annual.responsible_ids, officers)
+
+    def test_the_upgrade_leaves_a_customer_administrator_among_the_officers(self):
+        """Provisioning hands base.user_admin to the customer: without the support group it is an officer like any other."""
+        admin = self.seeded_support
+        support_group = self.env.ref('liwan_core.group_vendor_support')
+        admin._liwan_access_write({'group_ids': [Command.unlink(support_group.id)]}, 'access.users.assign_roles')
+        officers = admin | self.officer
+        self.annual.responsible_ids = officers
+        types = self.env['hr.leave.type'].with_context(active_test=False).search([])
+        stored = {leave_type: leave_type.responsible_ids for leave_type in types}
+        spec = importlib.util.spec_from_file_location('post_vendor_support_groups', MIGRATION)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.migrate(self.env.cr, '19.0.1.27.0')
+        self.env.invalidate_all()
+        self.assertEqual({leave_type: leave_type.responsible_ids for leave_type in types}, stored)
+        self.assertEqual(self.annual.responsible_ids, officers)
+        self.assertEqual(self.leave_without_a_manager()._get_responsible_for_approval(), officers)
 
     # --- the customer names the support account ------------------------------------------------------------
 

@@ -1,8 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import SUPERUSER_ID, Command, api
 
-from odoo.addons.liwan_hr.hooks import remove_support_from_leave_types
-
 SUPPORT_GROUPS = (
     'liwan_hr.group_cap_hr_employees_read',
     'liwan_hr.group_cap_hr_employees_manage',
@@ -44,11 +42,10 @@ SUPPORT_GROUPS = (
 
 
 def migrate(cr, version):
-    """The vendor support group implies the capability groups of HR, and the support account is no time-off officer."""
+    """The vendor support group implies the capability groups of HR."""
     if not version:
         return
     env = api.Environment(cr, SUPERUSER_ID, {})
     env.ref('liwan_core.group_vendor_support').write({
         'implied_ids': [Command.link(env.ref(xmlid).id) for xmlid in SUPPORT_GROUPS],
     })
-    remove_support_from_leave_types(env)
