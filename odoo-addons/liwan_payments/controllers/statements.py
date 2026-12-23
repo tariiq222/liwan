@@ -1,0 +1,157 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+import functools
+
+from odoo import http
+from odoo.exceptions import AccessError, MissingError
+from odoo.http import request
+
+from odoo.addons.liwan_api.controllers.common import (
+    ApiError,
+    api_handler,
+    parse_bool_arg,
+    parse_page,
+    requires_feature,
+)
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_payments.controllers.hooks import refusing_self
+from odoo.addons.liwan_payments.controllers.payer import (
+    FEATURE,
+    START_FIELDS,
+    reject_unknown_fields,
+    start_payment,
+)
+from odoo.addons.liwan_payments.models.statement_service import MAX_RECORD_ID
+from odoo.addons.liwan_payments.serializers.payer import dump_payable_invoice
+from odoo.addons.liwan_payments.serializers.statement import (
+    dump_statement,
+    dump_statement_invoice,
+    dump_statement_payment,
+)
+
+PAGE_LIMIT = 20
+MAX_PAGE_LIMIT = 100
+
+
+def uniform_refusal(route):
+    """Answer every refused access of a statement route with the one 404 of an unknown link.
+
+    Placed between ``api_handler`` and ``requires_feature``: a switched-off feature or a closed tenant then looks the same as
+    a link that does not exist. What the holder of a valid link is told (``ApiError``: 409, 422, 429) passes unchanged.
+    """
+    @functools.wraps(route)
+    def wrapper(*args, **kwargs):
+        try:
+            return route(*args, **kwargs)
+        except (AccessError, MissingError) as error:
+            raise MissingError(request.env._("Record does not exist")) from error
+    return wrapper
+
+
+def open_statement(statement_id, token, gateway=False):
+    """The statement a valid link opens, elevated, once the request is counted against the link's budgets.
+
+    Only a request that proves the token is counted, so nobody else can spend the budget of a link.
+    """
+    service = request.env['liwan.payments.service']
+    statement = service._liwan_statement_open(statement_id, token)
+    if not service._liwan_statement_count(statement, gateway=gateway):
+        raise ApiError(429, 'rate_limited', "too many requests for this link; wait a minute")
+    return statement
+
+
+def _page():
+    limit, offset = parse_page(request.httprequest.args, default=PAGE_LIMIT, maximum=MAX_PAGE_LIMIT)
+    # A larger offset is past every record, and would overflow the database's own type.
+    return limit, min(offset, MAX_RECORD_ID)
+
+
+class StatementController(http.Controller):
+    """The statement portal of one customer: no session, the secret token of the customer's link.
+
+    The reads are read/write routes because each one counts itself (``_liwan_statement_count``). The card routes of the
+    same link are in ``cards.py``.
+    """
+
+    @refusing_self
+    @http.route(
+        '/api/v1/public/payments/statements/<int:statement_id>', type='json2', auth='public', methods=['GET'],
+        readonly=False, save_session=False,
+    )
+    @api_handler
+    @uniform_refusal
+    @requires_feature(FEATURE, operation='read')
+    def get_statement(self, statement_id, **_):
+        statement = self._opened(statement_id)
+        service = request.env['liwan.payments.service']
+        return dump_statement(
+            statement, service._liwan_statement_balances(statement), service._liwan_statement_cards(statement),
+            service._liwan_statement_card_provider(statement),
+        )
+
+    @refusing_self
+    @http.route(
+        '/api/v1/public/payments/statements/<int:statement_id>/invoices', type='json2', auth='public', methods=['GET'],
+        readonly=False, save_session=False,
+    )
+    @api_handler
+    @uniform_refusal
+    @requires_feature(FEATURE, operation='read')
+    def list_statement_invoices(self, statement_id, **_):
+        statement = self._opened(statement_id)
+        limit, offset = _page()
+        invoices, total = request.env['liwan.payments.service']._liwan_statement_invoices(
+            statement, parse_bool_arg(request.httprequest.args, 'open'), limit, offset,
+        )
+        payer = request.env['liwan.payments.payer']
+        return {'items': [dump_statement_invoice(invoice, payer._liwan_status(invoice)) for invoice in invoices], 'total': total}
+
+    @refusing_self
+    @http.route(
+        '/api/v1/public/payments/statements/<int:statement_id>/invoices/<int:invoice_id>', type='json2', auth='public',
+        methods=['GET'], readonly=False, save_session=False,
+    )
+    @api_handler
+    @uniform_refusal
+    @requires_feature(FEATURE, operation='read')
+    def get_statement_invoice(self, statement_id, invoice_id, **_):
+        invoice = request.env['liwan.payments.service']._liwan_statement_invoice(self._opened(statement_id), invoice_id)
+        payer = request.env['liwan.payments.payer']
+        status = payer._liwan_status(invoice)
+        return dump_payable_invoice(invoice, status, payer._liwan_options(invoice) if status == 'payable' else [])
+
+    @refusing_self
+    @http.route(
+        '/api/v1/public/payments/statements/<int:statement_id>/invoices/<int:invoice_id>/transactions', type='json2',
+        auth='public', methods=['POST'], readonly=False, save_session=False,
+    )
+    @api_handler
+    @uniform_refusal
+    @requires_feature(FEATURE, operation='write')
+    def start_statement_payment(self, statement_id, invoice_id, **payload):
+        statement = open_statement(statement_id, payload.get('access_token'), gateway=True)
+        reject_unknown_fields(payload, START_FIELDS)
+        invoice = request.env['liwan.payments.service']._liwan_statement_invoice(statement, invoice_id)
+        try:
+            return start_payment(invoice, payload)
+        except LiwanAccessRule as error:
+            # A read-only branch takes no new payment; the link itself is valid, so this is not the 404 of an unknown one.
+            raise ApiError(422, 'payment_unavailable', error.message) from error
+
+    @refusing_self
+    @http.route(
+        '/api/v1/public/payments/statements/<int:statement_id>/payments', type='json2', auth='public', methods=['GET'],
+        readonly=False, save_session=False,
+    )
+    @api_handler
+    @uniform_refusal
+    @requires_feature(FEATURE, operation='read')
+    def list_statement_payments(self, statement_id, **_):
+        statement = self._opened(statement_id)
+        service = request.env['liwan.payments.service']
+        payments, total = service._liwan_statement_payments(statement, *_page())
+        own_invoices = service._liwan_statement_paid_invoices(statement, payments)
+        return {'items': [dump_statement_payment(payment, own_invoices) for payment in payments], 'total': total}
+
+    @staticmethod
+    def _opened(statement_id):
+        return open_statement(statement_id, request.httprequest.args.get('access_token'))

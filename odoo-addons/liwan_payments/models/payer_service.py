@@ -150,6 +150,9 @@ class LiwanPaymentsPayer(models.AbstractModel):
             document.lock_for_update(allow_referencing=True)
         except LockError as error:
             raise CheckoutOpen(self.env._("A payment of this document is already being started.")) from error
+        # A real change of the document's row, as the off-session charge makes: a start on an older repeatable-read snapshot
+        # is then refused the lock by Postgres and replayed, so it cannot miss the checkout created here.
+        document._write({})
         now = fields.Datetime.now()
         if checkout_open(document.transaction_ids, now - OPEN_CHECKOUT) or charge_unresolved(
             document.transaction_ids, now - UNRESOLVED_CHARGE,

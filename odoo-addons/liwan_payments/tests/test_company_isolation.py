@@ -1,8 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Per-request company isolation for the Payments routes.
 
-The online order detail is the one session-backed GET record route; the others are public and token-
-or signature-authorized, so they have no session company to isolate. The provider list and its writes
+The online order detail and the statement link are the session-backed GET record routes; the others are public and
+token- or signature-authorized, so they have no session company to isolate. The provider list and its writes
 are the rest of the session-backed surface.
 """
 from odoo import fields
@@ -15,9 +15,10 @@ from odoo.addons.liwan_api.tests.common import (
     exempt_isolation_route,
 )
 
-EXPECTED_GET_RECORD_ROUTES = 4
+EXPECTED_GET_RECORD_ROUTES = 9
 LIST = '/api/v1/payments/providers'
 ORDER = '/api/v1/payments/orders/{}'
+STATEMENT = '/api/v1/payments/statements/{}'
 NOCAP_PASSWORD = 'iso_pay_nocap_pass_123'
 
 
@@ -44,6 +45,13 @@ class TestPaymentsCompanyIsolation(CompanyIsolationCase):
         template = cls.env['payment.provider'].search([('code', '=', 'paymob')], limit=1)
         cls.providers = {tag: template.copy({'company_id': company.id}) for tag, company in cls.by_tag.items()}
         customer = cls.env['res.partner'].create({'name': 'Online customer'})
+        cls.roots = {'p': cls.company_p, 'c': cls.company_c}
+        cls.root_customers = {
+            tag: cls.env['res.partner'].create({'name': f'Customer of {tag}', 'company_id': company.id})
+            for tag, company in cls.roots.items()
+        }
+        for company in cls.roots.values():
+            cls.env['liwan.payments.settings'].create({'company_id': company.id, 'system_admin_links': True})
         cls.orders = {
             tag: cls.env['sale.order'].sudo().with_company(company).create({
                 'company_id': company.id, 'partner_id': customer.id,
@@ -82,6 +90,15 @@ class TestPaymentsCompanyIsolation(CompanyIsolationCase):
                 if tag != current:
                     self.assertHiddenEveryWay('GET', ORDER.format(order.id), self.by_tag[tag].id)
 
+    def test_statement_link_matrix(self):
+        """A root company reaches the statement links of its own customers; another root company's customer is not found."""
+        for current, company in self.roots.items():
+            self.env_in(company)
+            self.assertVisible(STATEMENT.format(self.root_customers[current].id))
+            for tag, customer in self.root_customers.items():
+                if tag != current:
+                    self.assertHiddenEveryWay('GET', STATEMENT.format(customer.id), self.roots[tag].id)
+
     def test_missing_capability_in_the_same_company_stays_forbidden(self):
         self.authenticate('iso_pay_nocap', NOCAP_PASSWORD)
         self.assertEqual(self.api('GET', LIST).status_code, 403)
@@ -92,7 +109,7 @@ class TestPaymentsCompanyIsolation(CompanyIsolationCase):
 
 
 cover_isolation_routes(
-    ('/api/v1/payments/orders/<int:order_id>',),
+    ('/api/v1/payments/orders/<int:order_id>', '/api/v1/payments/statements/<int:customer_id>'),
     source='liwan_payments/tests/test_company_isolation.py',
 )
 for _pattern in (
@@ -100,6 +117,13 @@ for _pattern in (
     '/api/v1/public/payments/orders/<int:document_id>',
 ):
     exempt_isolation_route(_pattern, 'public route: the document access token authorizes one document, no session company applies')
+for _pattern in (
+    '/api/v1/public/payments/statements/<int:statement_id>',
+    '/api/v1/public/payments/statements/<int:statement_id>/invoices',
+    '/api/v1/public/payments/statements/<int:statement_id>/invoices/<int:invoice_id>',
+    '/api/v1/public/payments/statements/<int:statement_id>/payments',
+):
+    exempt_isolation_route(_pattern, "public route: the statement's own link opens one customer of one root company, no session company applies")
 exempt_isolation_route(
     '/api/v1/public/payments/hooks/<string:code>/<string:kind>',
     'public gateway callback: authorized by the gateway signature, no session company applies',

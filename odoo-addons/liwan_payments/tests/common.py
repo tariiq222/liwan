@@ -137,6 +137,13 @@ class LiwanPayerCase(LiwanPaymentsCase):
             invoice.action_post()
         return invoice
 
+    @classmethod
+    def statement_link(cls, partner=None, company=None):
+        """The statement link of ``partner`` (the payer customer by default) and its token, issued as the server does."""
+        service = cls.env['liwan.payments.service']
+        statement = service._liwan_statement_issue(partner or cls.customer, company or cls.env.company)
+        return statement, service._liwan_statement_path(statement).rpartition('=')[2]
+
     def summary_url(self, invoice=None, token=None):
         invoice = invoice or self.invoice
         return f'/api/v1/public/payments/invoices/{invoice.id}?access_token={token or invoice.access_token}'

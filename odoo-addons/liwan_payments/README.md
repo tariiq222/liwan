@@ -203,7 +203,7 @@ Design.
   of the gateway's mode or keys holds it exclusively, so neither runs inside the other: `provider_busy`), reads the
   gateway's committed state and secret key again under it, and refuses a token whose `key_fingerprint` (the digest of
   the key that fetched it) is not the key now in force (`provider_changed`), so no card outlives the key that can delete
-  it. The card setup accepts only a gateway of the document's own company, not a parent's, so every saved card is chargeable. `provider_ref` is the gateway's token id, `payment_details` the last four digits.
+  it. The card setup accepts only a gateway of the statement's own company, not a parent's, so every saved card is chargeable. `provider_ref` is the gateway's token id, `payment_details` the last four digits.
   No card number, expiry, name or security code is stored.
 - Deleting at the gateway has one place: `payment.token._handle_archiving`, which stock calls, elevated, before every
   `active = False` write. So archiving a saved card by any path (our own `_liwan_remove`, a gateway leaving its live state,
@@ -300,9 +300,9 @@ Design.
   for it. The charge commits on its own cursors: a caller that created or changed the invoice in its own transaction
   commits first (the cursors cannot see it otherwise) and reads the invoice in a new transaction afterwards (its own
   snapshot predates the work).
-- The card setup return address is `/pay/cards/return` with no query: it carries neither the document nor its access
-  token. The page that serves it restores its document and access token from the browser's own storage; that page is
-  part P7c. The setup state (signed with `odoo.tools.hmac`, scope `liwan_payments.card_setup`) travels in the token's
+- The card setup return address is `/pay/cards/return` with no query: it carries neither the statement nor its access
+  token. The page that serves it restores its statement and access token from the browser's own storage; that page is
+  the statement portal's. The setup state (signed with `odoo.tools.hmac`, scope `liwan_payments.card_setup`) travels in the token's
   metadata.
 - `moyasar_publishable_key` is the public half of the account (`pk_test_` or `pk_live_`, checked against the mode when set),
   stored as is. It is the one credential a gateway is configured without (`optional_credentials` in the registry).
@@ -320,7 +320,7 @@ the confirming lookup. A late capture of an ended attempt is recorded for 30 day
 refund answers `already_paid` until the refund part (P7g) handles it. Nothing here refunds: a payment that arrives paid
 after an attempt was ended is recorded and flagged `paid_after_ended`, not paired with a refund. The web settings screen
 has no control for `remove_cards` yet. A hosted checkout older than 15 minutes with an answer, or older
-than two hours without one, no longer blocks the charge. Statement-portal routes, a buy link, refunds and renewal logic
+than two hours without one, no longer blocks the charge. A buy link, refunds and renewal logic
 are later parts.
 
 Evidence: `tests/test_saved_cards.py` (token and consent, strict token shape, every refusal reason, a paid charge recorded
@@ -331,6 +331,38 @@ hosted checkout and the charge blocking each other, ownership by partner, the cr
 removing cards first, a mistyped new key removing no card, a key replaced after the open charges were looked up (at most 50 lookups a request, bounded at 24 hours, `key_replaced` after it and only in the transaction of the key write, never by a refused request or for the key the gateway already holds, a payment found while its row was locked settled before the ending, a refused stored key replaced through the new one), no log line with a token, key or given id,
 and on real committed cursors the invoice lock, one request for two calls in one window, the survival of the record after
 the caller's rollback, and the gateway's lock between a change of its keys and a save or charge, with a token fetched before a key change refused) and `tests/test_card_setup.py`.
+
+## Statement portal
+
+A customer reaches everything it owes the company through one secret link, `/pay/statement/<id>?access_token=<token>`.
+The row is the link (`liwan.payments.statement`, one per customer and root company): issuing creates it, rotating replaces
+its token, revoking deletes it, and it never expires. The token is 32 random bytes, stored encrypted (`secret_box`, purpose
+`liwan_payments.statement`) because staff copy the link again later. `data/neutralize.sql` deletes every row, the tenant
+export names the model as credentials, and the privacy erase of `liwan_payments_customers` deletes the row.
+
+`models/statement_service.py` holds the rules:
+
+- Opening. `_liwan_statement_open(id, token)` is the only elevation: the visitor has no session. An unknown id, a wrong,
+  malformed, rotated or revoked token, a customer that became a contact of another one and a portal the company switched
+  off are the same not-found, and `uniform_refusal` (`controllers/statements.py`) gives a switched-off feature that same
+  404. A valid link is told what is wrong (409, 422, 429).
+- What the link shows. Posted customer invoices whose own `commercial_partner_id` is the customer, in the root company and
+  its branches; received or refunded customer payments that name the customer itself or whose journal entry was made for it
+  (the present parent of a contact never decides); the customer's saved cards in the root company. A payment names only
+  invoices the link shows. An invoice or card outside these is a missing one.
+- Budgets. Each request that proves the token is counted on a cursor of its own, so a refused one counts too: 120 a minute
+  for every route, and 10 a minute for the four POST routes, which may reach a gateway (`liwan.api.public.limit`).
+- Paying uses the payer service's `_liwan_start`, so the portal and the invoice's own link share one open checkout. A start
+  changes the document's row right after locking it: a start on an older snapshot is refused by Postgres and replayed, so it
+  sees the checkout it would have missed.
+- Cards. A new card is saved only where `statement_cards` is on and an enabled gateway of the root company keeps cards with
+  a publishable key; removing one always works, at the gateway first (`card_not_removed` keeps it here).
+- Staff. The four staff routes need `payments.links.manage` and `finance.invoices.read` in the root company, whatever
+  company the session works in, or a system administrator there with `system_admin_links` on. A contact is refused.
+- `_liwan_statement_url(partner, company)` is the absolute address for a message another service sends; the caller authorizes
+  it and runs elevated, as for the charge service.
+
+Evidence: `tests/test_statement.py` and `tests/test_card_setup.py`.
 
 ## Refunds
 
@@ -365,9 +397,11 @@ fields and backend views only; LiwanOS uses none of them. The booking payments c
 Settings, behind `payments.enabled` and `payments.settings.manage` (granted to `system_admin`):
 
 - `GET /api/v1/payments/settings`, `PATCH /api/v1/payments/settings` — `{unpaid_order_expiry_minutes,
-  invoice_when_paid, refund_policy, refund_amounts, revision}`. The expiry (5–1440 minutes) and the
+  invoice_when_paid, refund_policy, refund_amounts, system_admin_links, statement_portal, statement_cards, revision}`. The expiry (5–1440 minutes) and the
   refund defaults (`full`/`none`, `due`/`any`) belong to the current company; invoice when paid is the one
-  tenant-wide stock parameter `sale.automatic_invoice` (on by default). A stale revision answers 409 `conflict`.
+  tenant-wide stock parameter `sale.automatic_invoice` (on by default). `statement_portal` (on) and `statement_cards` (off)
+  are the root company's: a branch reads them and a PATCH of them there answers 422 `root_company_required`. A stale revision
+  answers 409 `conflict`.
 
 Online orders of the current company, behind `payments.enabled`:
 
@@ -386,6 +420,17 @@ Payer routes, under the public namespace (`auth='public'`, no session, the docum
   merchant, number, amounts, status and payment options.
 - `POST .../invoices/<id>/transactions`, `POST .../orders/<id>/transactions` — start a payment of what the
   document asks now; one open checkout per document (409 `payment_in_progress`).
+
+Statement portal, under `/api/v1/public/payments/statements/<id>` with the token of the customer's link:
+
+- `GET` (the merchant, balances per currency, saved cards), `GET /invoices` (`open`, `limit`, `offset`),
+  `GET /invoices/<invoice id>`, `GET /payments` (`limit`, `offset`).
+- `POST /invoices/<invoice id>/transactions`, `POST /card-setups` then `POST /cards` to save a card,
+  `POST /cards/<card id>/remove`.
+
+Its staff side, behind `payments.enabled` and `payments.links.manage`: `GET`, `POST`, `DELETE
+/api/v1/payments/statements/<customer id>` and `POST .../rotate` — `{customer_id, issued_at, path}`; 403
+`link_access_required`, 409 `statement_off` or `conflict`, 422 `contact_has_no_statement`.
 
 Gateways, behind `payments.enabled` and the sensitive capability `payments.providers.manage`
 (granted to `system_admin`):

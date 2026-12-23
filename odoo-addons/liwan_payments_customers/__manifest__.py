@@ -9,7 +9,7 @@
     # The bridge between the shared payments service and the shared customers service (rank 5): both are rank 3 and
     # neither may depend on the other (spec R4), so the hooks that declare what payments hold about a customer live
     # here. Installed by Odoo as soon as both are. It owns the privacy hook of the online orders (sale.order and its
-    # lines), the payment transactions and the saved payment tokens, and the ACL rows that let the privacy
+    # lines), the payment transactions, the saved payment tokens and the statement links, and the ACL rows that let the privacy
     # capabilities of liwan_customers read and clear them in the caller's own environment.
     'depends': ['liwan_payments', 'liwan_customers'],
     'auto_install': ['liwan_payments', 'liwan_customers'],
