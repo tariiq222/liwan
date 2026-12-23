@@ -134,7 +134,9 @@ async function recordLifecycle(pool: Pool, target: { tenant_id: string; database
  * collects at a time across workers (advisory lock; a second caller returns { locked: true }).
  * Nothing is recorded unless the observation names the bound database, is fresh, complete, and the
  * binding is unchanged after the observation. A manually suspended trial missing capabilities is only probed to seed its
- * fallback and records no usage. A rejected sample leaves the previous snapshot untouched. */
+ * fallback and records no usage. A rejected sample leaves the previous snapshot untouched.
+ * A workspace is found through its customer (customers.tenant_id). One whose customer has no billing subscription for it
+ * (`ai_only`) is observed for its AI balance alone: the sample and the lifecycle belong to billing, so neither is recorded. */
 export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunner; now?: () => Date; clock?: () => number; log?: (message: string) => void; limit?: number; timeout_ms?: number; budget_ms?: number; signal?: AbortSignal; busy?: (tenantId: string) => Promise<boolean> }) {
   const now = input.now ?? (() => new Date())
   const clock = input.clock ?? Date.now
@@ -146,18 +148,19 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
   try {
     if (!(await lock.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [USAGE_LOCK_CLASS, USAGE_LOCK_OBJECT])).rows[0].ok) return { ...result, locked: true }
     try {
-      const targets = (await pool.query(`SELECT x.tenant_id, x.database_name, x.registry_revision, x.capability_only FROM (
-          SELECT DISTINCT ON (b.control_tenant_id) s.tenant_id, b.database_name, b.registry_revision, st.status='suspended' AS capability_only
-          FROM subscriptions s
-          JOIN entitlement_state st ON st.control_tenant_id=s.tenant_id
-          JOIN tenants t ON t.id=s.tenant_id AND t.operations_enabled=true AND t.status NOT IN ('deleting','deleted')
-          JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
-          WHERE s.applied_revision_id IS NOT NULL AND (st.status='active'
-            OR (s.suspended_from='trialing' AND s.trial_ends_at IS NOT NULL AND s.target_revision_id IS NULL
-              AND (t.post_trial_supported IS NOT TRUE OR t.excess_supported IS NOT TRUE)))
-          ORDER BY b.control_tenant_id, s.id) x
+      const targets = (await pool.query(`SELECT x.tenant_id, x.database_name, x.registry_revision, x.capability_only, x.ai_only FROM (
+          SELECT c.tenant_id, b.database_name, b.registry_revision, st.status='suspended' AS capability_only, s.id IS NULL AS ai_only
+          FROM customers c
+          JOIN entitlement_state st ON st.control_tenant_id=c.tenant_id
+          JOIN tenants t ON t.id=c.tenant_id AND t.operations_enabled=true AND t.status NOT IN ('deleting','deleted')
+          JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND b.enabled=true AND NOT b.retired
+          LEFT JOIN subscriptions s ON s.customer_id=c.id AND s.tenant_id=c.tenant_id
+          WHERE (s.id IS NULL AND st.applied_release_id IS NOT NULL AND st.status='active')
+            OR (s.applied_revision_id IS NOT NULL AND (st.status='active'
+              OR (s.suspended_from='trialing' AND s.trial_ends_at IS NOT NULL AND s.target_revision_id IS NULL
+                AND (t.post_trial_supported IS NOT TRUE OR t.excess_supported IS NOT TRUE))))) x
         LEFT JOIN usage_collection_attempts a ON a.tenant_id=x.tenant_id
-        ORDER BY a.attempted_at ASC NULLS FIRST, x.tenant_id LIMIT $1`, [input.limit ?? DEFAULT_LIMIT])).rows as Array<{ tenant_id: string; database_name: string; registry_revision: string; capability_only: boolean }>
+        ORDER BY a.attempted_at ASC NULLS FIRST, x.tenant_id LIMIT $1`, [input.limit ?? DEFAULT_LIMIT])).rows as Array<{ tenant_id: string; database_name: string; registry_revision: string; capability_only: boolean; ai_only: boolean }>
       const deadline = clock() + (input.budget_ms ?? BUDGET_MS)
       for (const target of targets) {
         if (clock() >= deadline || input.signal?.aborted) break
@@ -179,10 +182,12 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
             if (observed.lifecycle) await recordLifecycle(pool, target, observed.lifecycle, now())
             continue
           }
-          await recordUsage(pool, { tenant_id: target.tenant_id, observed_at: new Date(observed.observed_at), metrics: observed.usage, limit_gates: observed.limit_gates, excess: observed.lifecycle?.excess, source: 'odoo.observe' })
-          result.recorded++
-          if (observed.lifecycle) await recordLifecycle(pool, target, observed.lifecycle, now()).catch(error =>
-            log(`tenant ${target.tenant_id}: trial capability: ${error instanceof Error ? error.message : 'observation_failed'}`))
+          if (!target.ai_only) {
+            await recordUsage(pool, { tenant_id: target.tenant_id, observed_at: new Date(observed.observed_at), metrics: observed.usage, limit_gates: observed.limit_gates, excess: observed.lifecycle?.excess, source: 'odoo.observe' })
+            result.recorded++
+            if (observed.lifecycle) await recordLifecycle(pool, target, observed.lifecycle, now()).catch(error =>
+              log(`tenant ${target.tenant_id}: trial capability: ${error instanceof Error ? error.message : 'observation_failed'}`))
+          }
           // The level-triggered check: what the tenant holds against the ledger. A failure here must not lose the sample.
           if (observed.ai) await sweepAi(pool, target, observed.ai, log).catch(error => log(`tenant ${target.tenant_id}: ai sweep: ${error instanceof Error ? error.message : 'sweep_failed'}`))
         } catch (error) {

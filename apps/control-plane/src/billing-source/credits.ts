@@ -36,11 +36,10 @@ type Settled = { state: 'held'; cause: Hold } | { state: 'refused'; cause: Refus
 const held = (cause: Hold): Settled => ({ state: 'held', cause })
 const refused = (cause: Refusal): Settled => ({ state: 'refused', cause })
 
-/** An AI pack lands in the ledger only when the balance can also be delivered: the customer row and billing's subscription row exist. */
+/** An AI pack lands in the ledger only when a customer owns the workspace: the balance is that customer's, and its delivery finds the workspace through it. */
 async function creditAi(client: Queryable, tenantId: string, amount: bigint): Promise<Settled> {
   const customerId = await customerOfTenant(client, tenantId)
-  const subscribed = (await client.query('SELECT 1 FROM subscriptions WHERE tenant_id=$1', [tenantId])).rowCount
-  if (!customerId || !subscribed) return held('customer_missing')
+  if (!customerId) return held('customer_missing')
   await client.query('SELECT id FROM customers WHERE id=$1 FOR UPDATE', [customerId])
   if (BigInt(await grantedUnits(client, customerId)) + amount > BigInt(AI_UNITS_MAX)) return refused('over_cap')
   return { state: 'credited', tenantId, amount }
