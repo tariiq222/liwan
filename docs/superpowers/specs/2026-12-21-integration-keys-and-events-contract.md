@@ -206,7 +206,7 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 | `subscription.created` | `liwan_subscriptions` (P3b) | the full `SubscriptionSnapshot` (section 7) |
 | `subscription.updated` | `liwan_subscriptions` (P3b) | the full `SubscriptionSnapshot` |
 | `subscription.ended` | `liwan_subscriptions` (P3b) | the full `SubscriptionSnapshot` |
-| `finance.invoice.paid` | `liwan_finance` (P4c), for every customer invoice that becomes paid, once | `{ invoice_id: int, customer_external_ref: string or null, lines: [{ product_code: string or null, quantity: number > 0 }] }` |
+| `finance.invoice.paid` | `liwan_finance` (P4c), for every customer invoice that becomes paid, once. One settled by a customer cheque is announced only when the cheque is collected; a bounce announces nothing. Quantities are net of the invoice's posted credit notes at the moment of the event, and a fully credited line is absent, so `lines` may be empty. A credit note posted after the event sends no second event and no correction | `{ invoice_id: int, customer_external_ref: string or null, lines: [{ product_code: string or null, quantity: number > 0 }] }` |
 | `crm.lead.created` (provisional until DG0) | `liwan_crm` (DG3 per the current plan) | `{ lead_id: int, source_code: string or null, contact: { name: string, email: string or null, phone: string or null, company: string or null } }` |
 
 - `customer_external_ref` is the customer's `res.partner.ref`; `product_code` is `product.product.default_code`
