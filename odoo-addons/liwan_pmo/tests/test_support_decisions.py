@@ -115,6 +115,8 @@ class TestPmoSupportDecisions(LiwanPmoCase):
     def copied_manager(self, name):
         response = self.api('POST', f'/api/v1/projects/{self.project.id}/copy', {'name': name, 'start_date': '2030-03-01'})
         self.assertEqual(response.status_code, 201, response.text)
+        copied = self.env['project.task'].search([('project_id', '=', response.json()['id'])])
+        self.assertEqual(sorted(copied.mapped('name')), ['Done task', 'Overdue task', 'Someone else'])
         return response.json()['manager']
 
     def test_a_copy_by_support_keeps_a_manager_who_may_decide(self):

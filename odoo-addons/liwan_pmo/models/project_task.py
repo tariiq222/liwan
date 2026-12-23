@@ -384,7 +384,9 @@ class ProjectTask(models.Model):
         if self.env.cr.precommit.data.get(PROJECT_COPY_MARKER) != scope:
             raise AccessError(self.env._("Project copy scope is required."))
         project._liwan_check_visible_current()
-        if project.user_id != self.env.user or not project._liwan_can_create():
+        # A support caller may not be the manager who decides completion, so its copy is managed by someone else or nobody.
+        may_populate = project.user_id == self.env.user or not self.env['liwan.access.service']._liwan_may_decide()
+        if not may_populate or not project._liwan_can_create():
             raise AccessError(self.env._("You are not allowed to copy this project."))
         if values.get('project_id') != project.id:
             raise AccessError(self.env._("Copied task must belong to the new project."))
