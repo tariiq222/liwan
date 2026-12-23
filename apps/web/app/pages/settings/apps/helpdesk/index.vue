@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { useHelpdeskSettings } from '@/composables/helpdesk/useHelpdesk'
 import { useHelpdeskResources } from '@/composables/helpdesk/useHelpdeskResources'
+import { useHelpdeskIntakes, useHelpdeskRequestTypes } from '@/composables/helpdesk/useHelpdeskIntake'
 import { useHelpdeskSla } from '@/composables/helpdesk/useHelpdeskSla'
+import HelpdeskIntakesSection from '@/components/helpdesk/settings/HelpdeskIntakesSection.vue'
 import HelpdeskPolicyCard from '@/components/helpdesk/settings/HelpdeskPolicyCard.vue'
+import HelpdeskRequestTypesSection from '@/components/helpdesk/settings/HelpdeskRequestTypesSection.vue'
 import HelpdeskSlaSection from '@/components/helpdesk/settings/HelpdeskSlaSection.vue'
 import HelpdeskStagesSection from '@/components/helpdesk/settings/HelpdeskStagesSection.vue'
 import HelpdeskTeamsSection from '@/components/helpdesk/settings/HelpdeskTeamsSection.vue'
 import HelpdeskValueListSection from '@/components/helpdesk/settings/HelpdeskValueListSection.vue'
 
 // The Support Desk settings under Settings > Applications: the policy card, support teams, workflow stages, value lists
-// and service levels. Reading needs `helpdesk.settings.read`, saving `helpdesk.settings.manage`.
+// service levels and the product intake (the intakes and request types of integration keys). Reading needs `helpdesk.settings.read`, saving `helpdesk.settings.manage`.
 const { t } = useI18n()
 const { parts } = useSettingsPage('helpdesk')
 const { can } = useAccess()
@@ -17,6 +20,8 @@ const canRead = () => can('helpdesk.settings.read')
 const settings = useHelpdeskSettings(canRead)
 const resources = useHelpdeskResources(canRead)
 const sla = useHelpdeskSla(canRead)
+const intakes = useHelpdeskIntakes(canRead)
+const requestTypes = useHelpdeskRequestTypes(canRead)
 const canManage = computed(() => can('helpdesk.settings.manage'))
 const activeStages = computed(() => (resources.data.value?.stages ?? []).filter(row => row.active))
 const activeTeams = computed(() => (resources.data.value?.teams ?? []).filter(row => row.active))
@@ -64,6 +69,10 @@ async function reloadSettings() {
               :tags="resources.data.value.tags"
               :can-edit="canManage"
             />
+          </SharedSettingsSection>
+          <SharedSettingsSection v-if="intakes.data.value && requestTypes.data.value" id="intakes" :title="t('helpdesk.settings.intakes.section')" :description="t('helpdesk.settings.intakes.sectionHint')">
+            <HelpdeskIntakesSection :rows="intakes.data.value.items" :can-edit="canManage" />
+            <HelpdeskRequestTypesSection :rows="requestTypes.data.value.items" :can-edit="canManage" />
           </SharedSettingsSection>
         </template>
       </SharedPageState>

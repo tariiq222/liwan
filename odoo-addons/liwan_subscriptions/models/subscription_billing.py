@@ -1,0 +1,335 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""What the billing bridge calls, and the one place a payment moves the coverage.
+
+A charge row exists only once an invoice is reported for a period or the period is settled without one; the charge that is
+due is a computed value (``_liwan_due_charge``). The bridge reports what happened to its invoices: created, paid, voided,
+refunded. Every report is idempotent, a payment is judged by the payment itself (no timer runs before it), and no report
+raises for a business state: a payment that cannot move anything is stamped, announced to the seller and answered.
+
+The caller of these methods holds the technical group ``group_subscriptions_billing`` (the bridge's own roles imply it);
+they check nothing about who the caller is.
+"""
+from psycopg2 import IntegrityError
+
+from odoo import api, models
+
+from . import gate
+from .errors import conflict, invalid
+from .periods import CYCLE_MONTHS, next_period, period_end
+
+# What ``_liwan_report_invoice_paid`` answers.
+APPLIED, ALREADY, UNKNOWN, ENDED_PAYMENT, MISMATCH, SETTLED = 'applied', 'already', 'unknown', 'ended_payment', 'mismatch', 'settled'
+
+
+def _is_invoice_id(invoice_id):
+    return isinstance(invoice_id, int) and not isinstance(invoice_id, bool) and invoice_id >= 1
+
+
+def _valid_invoice_id(invoice_id):
+    if not _is_invoice_id(invoice_id):
+        invalid('invoice_id', 'invoice_id must be a positive integer')
+
+
+def _lines_key(lines):
+    return sorted((item['product'].id, item['quantity'], item['unit_price']) for item in lines)
+
+
+class LiwanSubscriptionBilling(models.Model):
+    _inherit = 'liwan.subscription'
+
+    # ---- hooks of the bridge ----
+
+    def _liwan_invoicing_linked(self):
+        """Whether a billing bridge invoices this subscription. False here: the grace clock then starts on the renewal
+        date; the bridge answers True, and the clock then waits for the invoice, so a customer who was never invoiced is
+        never suspended."""
+        return False
+
+    # ---- what is due ----
+
+    def _liwan_expected_period(self, strict=True):
+        """``(start, end)`` of the period after the coverage; None (or 409 when ``strict``) when the paid-until day does
+        not end a period of the series."""
+        self.ensure_one()
+        period = next_period(self.anchor_date or self.founding_ends_on, CYCLE_MONTHS[self.cycle], self.paid_until or None)
+        if period is None and strict:
+            conflict('period_mismatch', 'the paid-until day does not end a billing period')
+        return period
+
+    def _liwan_unsettled_charge(self):
+        return self.charge_ids.filtered(lambda charge: not charge.settlement)[:1]
+
+    def _liwan_billed_lines(self, end):
+        """The lines billed in a period that ends on ``end``: a line is free only while its free day reaches the end."""
+        return self.line_ids.filtered(lambda line: not (line.free_until and line.free_until >= end))
+
+    def _liwan_due_charge(self, today=None, ahead=False):
+        """The charge due now as a plain description, or None: ``{subscription, charge, sequence, period_start,
+        period_end, due_on, lines: [{line, product, quantity, unit_price}], amount, currency}``. ``charge`` is the
+        unsettled row whose invoice was voided, when there is one. Nothing is due while the renewal is stopped, the
+        subscription ended or its invoice exists, nor before the period begins unless ``ahead`` asks for the next charge
+        in advance (an invoice sent early so the customer can pay before the first billing day). 409 ``period_mismatch``
+        when the paid-until day does not end a period. A pure read."""
+        self.ensure_one()
+        today = today or self._liwan_today(self.company_id)
+        if self.status == 'ended' or self.renewal_stopped:
+            return None
+        open_charge = self._liwan_unsettled_charge()
+        if open_charge.invoice_id:
+            return None
+        start, end = self._liwan_expected_period()
+        if today < start and not ahead:
+            return None
+        lines = [
+            {'line': line, 'product': line.product_id, 'quantity': line.quantity, 'unit_price': line.unit_price}
+            for line in self._liwan_billed_lines(end)
+        ]
+        return {
+            'subscription': self,
+            'charge': open_charge,
+            'sequence': open_charge.sequence if open_charge else max(self.charge_ids.mapped('sequence'), default=-1) + 1,
+            'period_start': start, 'period_end': end, 'due_on': start,
+            'lines': lines,
+            'amount': self.currency_id.round(sum(item['quantity'] * item['unit_price'] for item in lines)),
+            'currency': self.currency_id,
+        }
+
+    @api.model
+    def _liwan_billing_subscriptions(self):
+        """Every subscription of the company that can be invoiced: founding, active or suspended, renewal not stopped."""
+        return self.search([('status', 'in', ('founding', 'active', 'suspended')), ('renewal_stopped', '=', False)])
+
+    def _liwan_due_charges(self, today=None, ahead=False):
+        """The charges to invoice now (or the next ones in advance, with ``ahead``), each with an amount above zero, for
+        these subscriptions (none on an empty recordset: ``_liwan_billing_subscriptions`` lists them all). Read-only
+        except for one thing: a subscription whose paid-until day ends no period is skipped and its seller is told
+        once a day, so one broken record never stops the invoicing of the others. A due charge with nothing to bill is
+        settled by the timers, not invoiced."""
+        due = []
+        for subscription in self:
+            day = today or subscription._liwan_today(subscription.company_id)
+            if subscription._liwan_expected_period(strict=False) is None:
+                subscription._liwan_alert('period_mismatch', day, detail='the paid-until day ends no billing period')
+                continue
+            item = subscription._liwan_due_charge(day, ahead)
+            if item and item['amount'] > 0:
+                due.append(item)
+        return due
+
+    def _liwan_next_invoice_on(self):
+        """The first day the next invoice of this subscription may be created, or None when none is to come."""
+        self.ensure_one()
+        if self.status == 'ended' or self.renewal_stopped or self._liwan_unsettled_charge().invoice_id:
+            return None
+        return self._liwan_expected_period()[0]
+
+    def _liwan_refund_allowed(self):
+        """``{allowed, reason}``: a payment may be refunded before the first billing day (``within_founding``) and when
+        it arrived on an ended subscription (``payment_on_ended``); after the first billing day it may not."""
+        self.ensure_one()
+        if self.status == 'ended' and self.charge_ids.filtered(lambda charge: charge.paid_on_ended and not charge.refunded_on):
+            return {'allowed': True, 'reason': 'payment_on_ended'}
+        if self._liwan_today(self.company_id) < self.founding_ends_on:
+            return {'allowed': True, 'reason': 'within_founding'}
+        return {'allowed': False, 'reason': 'after_founding'}
+
+    # ---- the charge rows ----
+
+    def _liwan_new_charge(self, due, invoice_id=None, invoiced_on=None):
+        """The charge row of ``due`` (the unsettled row of a voided invoice is reused) with its lines frozen as they are now."""
+        self.ensure_one()
+        values = {
+            'period_start': due['period_start'], 'period_end': due['period_end'], 'due_on': due['due_on'],
+            'invoice_id': invoice_id or False, 'invoiced_on': invoiced_on or False,
+        }
+        with gate.opened('liwan.subscription.charge'), gate.opened('liwan.subscription.charge.line'):
+            charge = due['charge']
+            if charge:
+                charge.line_ids.unlink()
+                charge.write(values)
+            else:
+                charge = self.env['liwan.subscription.charge'].create({
+                    **values, 'subscription_id': self.id, 'sequence': due['sequence'],
+                })
+            self.env['liwan.subscription.charge.line'].create([
+                {
+                    'charge_id': charge.id, 'line_id': item['line'].id, 'product_id': item['product'].id,
+                    'quantity': item['quantity'], 'unit_price': item['unit_price'],
+                }
+                for item in due['lines']
+            ])
+        self.invalidate_recordset(['charge_ids'])
+        return charge
+
+    def _liwan_stamp_charge(self, charge, settlement, **values):
+        with gate.opened('liwan.subscription.charge'):
+            charge.write({'settlement': settlement, 'settled_on': self._liwan_today(self.company_id), **values})
+
+    def _liwan_settle_charge(self, charge, settlement, trigger, reason=None):
+        """Settle ``charge`` and move the coverage to its period end: founding or suspended becomes active, an active
+        subscription's paid-until day moves, the grace and suspension dates clear. A reactivation after a suspension, or
+        a payment whose period is already over, re-anchors: the paid period starts today, so the subscription is never
+        active and overdue at once. A charge that is not the period after the coverage is stamped and announced, and
+        nothing moves. Answers ``applied`` or ``mismatch``."""
+        self.ensure_one()
+        today = self._liwan_today(self.company_id)
+        expected = self._liwan_expected_period(strict=False)
+        if expected != (charge.period_start, charge.period_end):
+            self._liwan_stamp_charge(charge, settlement)
+            self._liwan_log('alert', trigger, detail=f'charge period {charge.period_start} is not the next period', charge=charge)
+            self._liwan_notify('period_mismatch', today, step=charge.id, customer=False)
+            return MISMATCH
+        start, end = charge.period_start, charge.period_end
+        values = {'paid_until': end, 'grace_ends_on': False, 'suspension_ends_on': False}
+        if self.status == 'suspended' or end < today:
+            start = today
+            end = period_end(today, CYCLE_MONTHS[self.cycle], 0)
+            values.update(paid_until=end, anchor_date=today)
+        before = self.paid_until
+        self._liwan_stamp_charge(charge, settlement, period_start=start, period_end=end)
+        if self.status == 'active':
+            self._liwan_write(values)
+            self._liwan_log(
+                'manual_cover' if settlement == 'manual' else 'payment', trigger, reason, old_date=before, new_date=end,
+                charge=charge,
+            )
+        else:
+            self._liwan_transition('active', trigger, reason, values, charge)
+            self._liwan_notify('activated', today, step=charge.id)
+        return APPLIED
+
+    # ---- reports of the bridge ----
+
+    def _liwan_report_invoice_created(self, due, invoice_id):
+        """An invoice was created for ``due`` (a description from ``_liwan_due_charge``): the charge row takes the invoice
+        and its lines freeze. The same invoice again changes nothing. 409 ``conflict`` when the invoice belongs to another
+        charge, the charge already has another invoice, the description is stale, or the subscription ended."""
+        self.ensure_one()
+        _valid_invoice_id(invoice_id)
+        Charge = self.env['liwan.subscription.charge']
+        taken = Charge.search([('invoice_id', '=', invoice_id)], limit=1)
+        if taken:
+            return self._liwan_same_invoice(taken, due)
+        self._liwan_lock()
+        if self.status == 'ended':
+            conflict('ended', 'an ended subscription is not invoiced')
+        today = self._liwan_today(self.company_id)
+        fresh = self._liwan_due_charge(today, ahead=True)
+        if fresh is None and self._liwan_unsettled_charge().invoice_id:
+            conflict('charge_invoiced', 'this charge already has another invoice')
+        if fresh is None or (fresh['sequence'], fresh['period_start'], fresh['period_end'], _lines_key(fresh['lines'])) != (
+            due['sequence'], due['period_start'], due['period_end'], _lines_key(due.get('lines', [])),
+        ):
+            conflict('stale_charge', 'the charge changed since it was read')
+        try:
+            with self.env.cr.savepoint():
+                charge = self._liwan_new_charge(fresh, invoice_id, today)
+        except IntegrityError:
+            return self._liwan_same_invoice(Charge.search([('invoice_id', '=', invoice_id)], limit=1), due)
+        self._liwan_log('invoice', 'system', detail=f'invoice {invoice_id}', charge=charge, invoice_id=invoice_id)
+        return charge
+
+    def _liwan_same_invoice(self, charge, due):
+        """The charge that already carries the invoice when it is this very charge, else 409."""
+        if charge and charge.subscription_id == self and charge.sequence == due['sequence']:
+            return charge
+        return conflict('invoice_taken', 'this invoice belongs to another charge')
+
+    @api.model
+    def _liwan_report_invoice_paid(self, invoice_id):
+        """An invoice was paid. ``applied``: the coverage moved (or an earlier manual cover took the payment);
+        ``already``: reported before; ``ended_payment``: the subscription ended first, so the payment is stamped and the
+        seller is told (the payment may be refunded); ``unknown``: no charge carries this invoice (a voided one tells the
+        seller); ``mismatch``: the charge is not the next period, stamped and announced. Never raises for business state."""
+        if not _is_invoice_id(invoice_id):
+            return UNKNOWN
+        charge = self.env['liwan.subscription.charge'].search([('invoice_id', '=', invoice_id)], limit=1)
+        if not charge:
+            self._liwan_alert_voided_payment(invoice_id)
+            return UNKNOWN
+        subscription = charge.subscription_id
+        subscription._liwan_lock()
+        charge.invalidate_recordset()
+        if charge.settlement == 'paid' or charge.refunded_on:
+            return ALREADY
+        today = subscription._liwan_today(subscription.company_id)
+        if subscription.status == 'ended':
+            subscription._liwan_stamp_charge(charge, 'paid', paid_on_ended=True)
+            subscription._liwan_log('payment', 'invoice_paid', 'payment on an ended subscription', charge=charge)
+            subscription._liwan_notify('payment_on_ended', today, step=charge.id)
+            return ENDED_PAYMENT
+        if charge.settlement == 'manual':
+            subscription._liwan_stamp_charge(charge, 'paid', settled_on=charge.settled_on)
+            subscription._liwan_log('payment', 'invoice_paid', 'invoice paid after a manual cover', charge=charge)
+            subscription._liwan_notify('double_payment', today, step=charge.id)
+            return APPLIED
+        return subscription._liwan_settle_charge(charge, 'paid', 'invoice_paid')
+
+    @api.model
+    def _liwan_alert_voided_payment(self, invoice_id):
+        """A payment of an invoice no charge carries: when it is one that was voided, the seller is told."""
+        voided = self.env['liwan.subscription.log'].search([('kind', '=', 'void'), ('invoice_id', '=', invoice_id)], limit=1)
+        if voided:
+            subscription = voided.subscription_id
+            subscription._liwan_alert(
+                'unknown_payment', subscription._liwan_today(subscription.company_id), invoice_id, f'payment of the voided invoice {invoice_id}',
+            )
+
+    @api.model
+    def _liwan_report_invoice_voided(self, invoice_id):
+        """An invoice was voided. An unsettled charge loses the invoice and the grace clock that ran on it (the voided
+        number stays in the log); ``settled``: the charge was settled already, nothing changes and the seller is told;
+        ``already``: reported before; ``unknown``."""
+        if not _is_invoice_id(invoice_id):
+            return UNKNOWN
+        charge = self.env['liwan.subscription.charge'].search([('invoice_id', '=', invoice_id)], limit=1)
+        if not charge:
+            seen = self.env['liwan.subscription.log'].search_count([('kind', '=', 'void'), ('invoice_id', '=', invoice_id)])
+            return ALREADY if seen else UNKNOWN
+        subscription = charge.subscription_id
+        subscription._liwan_lock()
+        charge.invalidate_recordset()
+        if charge.settlement:
+            subscription._liwan_alert(
+                'void_after_settlement', subscription._liwan_today(subscription.company_id), charge.id,
+                f'invoice {invoice_id} was voided after its charge was settled',
+            )
+            return SETTLED
+        with gate.opened('liwan.subscription.charge'):
+            charge.write({'invoice_id': False, 'invoiced_on': False})
+        if subscription.grace_ends_on:
+            subscription._liwan_write({'grace_ends_on': False})
+        subscription._liwan_log('void', 'system', detail=f'invoice {invoice_id}', charge=charge, invoice_id=invoice_id)
+        return APPLIED
+
+    @api.model
+    def _liwan_report_invoice_refunded(self, invoice_id):
+        """A paid invoice was refunded: the charge is marked, and when it is the latest settled period of a live
+        subscription the subscription ends (a refunded period is not delivered). A refund of an older period only tells
+        the seller. A charge that was never paid by this invoice is not a refund: it is ignored and announced
+        (``unknown``). ``already`` when reported before, ``unknown`` when no charge carries the invoice."""
+        if not _is_invoice_id(invoice_id):
+            return UNKNOWN
+        charge = self.env['liwan.subscription.charge'].search([('invoice_id', '=', invoice_id)], limit=1)
+        if not charge:
+            return UNKNOWN
+        subscription = charge.subscription_id
+        subscription._liwan_lock()
+        charge.invalidate_recordset()
+        today = subscription._liwan_today(subscription.company_id)
+        if charge.refunded_on:
+            return ALREADY
+        if charge.settlement != 'paid':
+            subscription._liwan_alert('refund_ignored', today, charge.id, f'refund of the unpaid invoice {invoice_id}')
+            return UNKNOWN
+        with gate.opened('liwan.subscription.charge'):
+            charge.write({'refunded_on': today})
+        subscription._liwan_log('refund', 'system', detail=f'invoice {invoice_id}', charge=charge, invoice_id=invoice_id)
+        latest = max(subscription.charge_ids.filtered('settlement').mapped('sequence'))
+        if subscription.status == 'ended':
+            return APPLIED
+        if charge.sequence != latest:
+            subscription._liwan_notify('refund_old_period', today, step=charge.id)
+            return APPLIED
+        subscription._liwan_transition('ended', 'system', 'refund', charge=charge)
+        return APPLIED

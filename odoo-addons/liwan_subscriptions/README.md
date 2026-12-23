@@ -1,0 +1,245 @@
+# liwan_subscriptions
+
+The Subscriptions application (rank 4). A subscription is one customer's plan: the products it pays for, the cycle, and the
+state machine that follows its payments. This document describes what the code does today.
+
+Depends on `liwan_api`, `liwan_customers` (the customer is picked through the customer service), `liwan_products` (lines are
+picked through the product service) and `liwan_notify` (the seller's bell and the customer's mail).
+
+## Days and periods
+
+- Every date is a day of the company's timezone (Asia/Riyadh unless the company's contact sets another), read only through
+  `_liwan_today()`. A test bans the wall clock in the addon.
+- Every `*_until` and `*_ends_on` is the last day included.
+- `founding_ends_on` is the **first billing day**: the founding period is the free days before it. It is also the anchor `A`
+  of the periods.
+- Period `k` starts on `A + k * m months` (m = 1, 3 or 12 for monthly, quarterly, yearly) and ends the day before period `k + 1`
+  starts. Every start is computed from `A`, never from the previous start, so an anchor on the 31st or on 29 February returns
+  to its own day whenever the month allows it (`models/periods.py`).
+- `paid_until` is the last paid day, null until the first payment. The next period is the one that starts the day after
+  `paid_until`, or the first one while nothing is paid. It is derived from the coverage, never from the calendar.
+- `covered_until` (computed) is `paid_until`. `renewal_date` (computed) is `paid_until + 1`, or `founding_ends_on` while nothing
+  is paid; it is null when the subscription is ended or its renewal is stopped.
+- The **coverage end** (internal) is `paid_until`, or `founding_ends_on - 1` while nothing is paid. A subscription is
+  **overdue** when it is founding or active, its renewal is not stopped and today is after the coverage end.
+
+### Re-anchor
+
+A payment, or a manual settlement, moves the coverage to the end of the charge's period. When the subscription was suspended,
+or the period is already over (its end is before today), the paid period starts today instead: `anchor_date` is set to today,
+the series restarts there, and `paid_until` is `period_end(today, m, 0)`. The charge's own period is rewritten to the period
+that was really covered. A subscription is therefore never active and overdue on the same day. A payment inside its period
+keeps the calendar.
+
+## States and transitions
+
+Status is `founding`, `active`, `suspended` or `ended`. Grace is not a status: it is the stored date `grace_ends_on` on a
+founding or active subscription. `suspension_ends_on` belongs to a suspended one and `ended_on` to an ended one; database
+checks tie each date to its status, an active subscription has a `paid_until` and a founding one has none.
+
+Seven edges are legal; every other pair raises 409 `conflict` (`details.reason = illegal_transition`) from the one method
+`_liwan_transition(to, trigger, reason, values, charge)`, which also logs, and on `ended` stamps the day and calls
+`_liwan_on_ended()`.
+
+| Edge | Trigger | What happens |
+| --- | --- | --- |
+| founding to active | invoice paid; manual activation; a due charge with nothing to bill (timer) | `paid_until` set, grace cleared |
+| founding to suspended | timer: overdue and today is after `grace_ends_on` | `suspension_ends_on = today + suspension_days - 1`, grace cleared |
+| founding to ended | seller with a reason; timer when the renewal is stopped and the coverage is over; refund | `ended_on` = today |
+| active to suspended | timer, as above | as above |
+| active to ended | as founding to ended | as above |
+| suspended to active | invoice paid; manual activation | re-anchored, `suspension_ends_on` cleared |
+| suspended to ended | timer when today is after `suspension_ends_on`; seller; refund | as above |
+
+An active subscription whose coverage moves (a payment, a manual cover) stays active; that is not an edge.
+
+### What each action may do in each state
+
+| Action | founding | active | suspended | ended |
+| --- | --- | --- | --- | --- |
+| Move the first billing day (reason; new day not before today) | only while no charge has a live invoice | refused `not_founding` | refused | refused |
+| End (reason) | yes | yes | yes | refused `ended` |
+| Stop renewal (reason) | yes, not while overdue | yes, not while overdue | refused `not_billing` | refused |
+| Resume renewal (reason) | yes | yes | refused | refused |
+| Activate by hand (reason) | only from the first billing day on | refused `not_activatable` | yes | refused |
+| Cover by hand (reason) | refused `not_active` | only while overdue (`nothing_due`) | refused | refused |
+| Edit lines, quantities, prices, free days (reason) | only while no charge has a live invoice | yes, billed from the next charge | refused `not_editable` | refused |
+| Change the cycle (reason, a new price per line) | only while no charge has a live invoice | refused `not_founding` | refused | refused |
+| Edit administrator, external reference, salesperson (reason) | yes | yes | yes | refused `ended` |
+| Change the customer | always refused `customer_fixed` | | | |
+
+The administrator login and the external reference are fixed once `delivery_state` is `delivered`. A voided invoice leaves the
+charge without a live invoice, so a founding subscription can still be corrected afterwards. Every seller action takes a
+reason, locks the row, performs the due timer step first and then judges the state as it is today. A refused action changes
+nothing.
+
+## Editing rules and the revision
+
+Writes are guarded. The protected fields (`reference`, `status`, `revision`, `paid_until`, `founding_ends_on`,
+`renewal_stopped`, `anchor_date`, `grace_ends_on`, `suspension_ends_on`, `ended_on`, `company_id`, `partner_id`,
+`currency_id`) are written only inside the module-private gate (`models/gate.py`), by the transition and billing methods. Every
+row of the child models (line, charge, charge line, log, notice) is created, changed and deleted the same way. A subscription
+is never deleted or copied. An ended subscription accepts no write.
+
+`revision` starts at 1 and rises by one, with a locked SQL update, on every change of a snapshot field (never backwards, never
+written by a caller):
+
+- on the subscription: `external_ref`, `admin_name`, `admin_login`, `cycle`, `status`, `founding_ends_on`, `paid_until`,
+  `renewal_stopped`, `delivery_state` (`SNAPSHOT_FIELDS`); a write that changes nothing does not bump;
+- on its lines: a line added or removed, a changed quantity or free day (a price alone does not bump);
+- on its customer: `name`, `liwan_legal_name` (where the field exists), `vat`, `company_registry`, `street`, `city`, `zip`,
+  `country_id`, `phone`, `email`, `image_1920`, `ref` bump every live subscription of that customer;
+- on a product: a change of `default_code` bumps the subscriptions that have a line on it.
+
+Clearing the code of a product that any subscription uses is 422 (`product_code_in_use`), and a code that is only blanks counts
+as empty. Not bumping: prices, usage, `workspace_url`, `delivery_reason`, the seller, charges, notices, the log, the grace and
+suspension dates. Changes that come from outside the subscription never touch an ended one.
+
+## Charges and billing
+
+A charge row exists only once an invoice is reported for a period, or the period is settled without one. The charge that is
+due is a computed value: `_liwan_due_charge()` describes the period after the coverage with the lines billed in it. A line is
+billed unless its `free_until` is on or after the period's end (a partial overlap is billed in full). A charge whose total is 0
+is settled by the timer as `free`, with no invoice and no grace.
+
+When an invoice is reported, the charge takes the invoice and **its lines are copied from the description and frozen**; a later
+edit of the subscription never changes them. A charge settles as `paid` (its invoice was paid), `manual` or `free`. Exactly one
+charge is unsettled at a time (a partial unique index). The coverage moves only when the charge's period is the period after
+the coverage; any other charge is stamped, logged and announced (`mismatch`) and moves nothing. A manual settlement rebuilds an
+unsettled charge that has no live invoice from today's lines and period before it settles it.
+
+### What the billing bridge calls (all on `liwan.subscription`)
+
+The caller holds the technical group `group_subscriptions_billing` (the write capabilities imply it). No method here checks
+who the caller is, and none uses `sudo()`.
+
+| Method | Answer |
+| --- | --- |
+| `_liwan_invoicing_linked()` | hook, False here; the bridge answers True. Then the grace clock waits for an invoice |
+| `_liwan_on_ended()` | hook, nothing here; the bridge voids the open invoices |
+| `_liwan_billing_subscriptions()` | the subscriptions that can be invoiced: founding, active or suspended, renewal not stopped |
+| `_liwan_due_charge(today=None, ahead=False)` | the description of the charge due, or None; `ahead` gives the next one before its day |
+| `_liwan_due_charges(today=None, ahead=False)` | on these subscriptions, the due charges with an amount above 0; none on an empty recordset; a subscription whose paid-until day ends no period is skipped and its seller told |
+| `_liwan_next_invoice_on()` | the first day the next invoice may be created, or None |
+| `_liwan_report_invoice_created(due, invoice_id)` | the charge row; the same invoice again changes nothing; 409 `invoice_taken`, `charge_invoiced`, `stale_charge` (the period or the lines differ from the description) or `ended`; 422 for a bad id |
+| `_liwan_report_invoice_paid(invoice_id)` | `applied`, `already`, `ended_payment`, `mismatch` or `unknown` |
+| `_liwan_report_invoice_voided(invoice_id)` | `applied`, `already`, `settled` or `unknown` |
+| `_liwan_report_invoice_refunded(invoice_id)` | `applied`, `already` or `unknown` |
+| `_liwan_refund_allowed()` | `{allowed, reason}` |
+
+No report runs the timers first and none raises for a business state; an id that is not a positive integer answers `unknown`.
+
+- **Paid.** Moves the coverage as above. After a manual cover of the same period it only stamps the charge `paid`, moves
+  nothing and rings the seller (`double_payment`). On an ended subscription it stamps the charge, marks `paid_on_ended` and
+  rings the seller (`payment_on_ended`; the method answers `ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
+- **Voided.** An unsettled charge loses its invoice, its invoice day and the grace clock; the voided number stays in the log. A
+  settled charge changes nothing and the seller is told.
+- **Refunded.** Only a charge settled `paid` is refunded; any other answers `unknown`, changes nothing and rings the seller. The
+  refund of the latest settled period ends a live subscription; the refund of an older period only rings the seller.
+
+### Refund policy
+
+`_liwan_refund_allowed()` is `within_founding` while today is before `founding_ends_on` (strictly), `payment_on_ended` while a
+charge marked `paid_on_ended` is not refunded, and otherwise not allowed (`after_founding`). The window never moves with a
+re-anchor.
+
+## Timers
+
+`_liwan_timer_decision(today)` is a pure read of the stored facts and answers at most one due step:
+
+1. ended: nothing; suspended: `end_suspension` when today is after `suspension_ends_on`;
+2. renewal stopped: `end_unrenewed` once today is after the coverage end;
+3. overdue: `period_mismatch` when the paid-until day ends no period; `settle_free` when the due charge has nothing to bill;
+   then, without a grace date, `start_grace` or `await_invoice`; with one, `suspend` once today is after `grace_ends_on`.
+
+The grace date is stored once: `g0 + grace_days - 1`, where `g0` is the renewal date, or with an invoicing link the later of
+the renewal date and the day the invoice was reported. With an invoicing link and no reported invoice the clock never starts:
+the seller is alerted daily (`await_invoice`) and a customer who was never invoiced is never suspended. A change of a setting
+never moves a date already stored.
+
+`_liwan_settle_timers()` performs one step per subscription (so a state's own clock starts on the real day it is reached). The
+hourly cron (`ir.cron`, run as `base.user_root`) locks each live subscription (skipping one another transaction holds), settles
+it and sends its due notices inside a savepoint, commits in batches, and does nothing while the feature is off. The seller
+actions call `_liwan_settle_timers()` under the row lock at their start. A subscription that fails is logged and the rest go on.
+
+## Notices
+
+`liwan.subscription.notice` is the sent log; its unique key (subscription, kind, reference day, step, audience) makes every
+notice idempotent. The customer is mailed (Arabic then English, through `liwan.mail.send`) only while the tenant may act
+outward, the setting is on and the customer has a deliverable address: `founding_ending` (two steps before the first billing
+day), `payment_overdue` (when the grace date is set), `suspended`, `suspension_ending` (two steps) and `ended` (also sent by
+the cron for subscriptions ended in the last three days whose mail a closed outward door held back). The seller gets a bell of
+the kind `subscriptions.notice` whose `event` is one of: those five, `activated`, `payment_on_ended`, `await_invoice`,
+`period_mismatch`, `void_after_settlement`, `unknown_payment`, `double_payment`, `refund_ignored`, `refund_old_period`. A seller
+alert the system found (a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, a missing
+invoice) also writes one `alert` row in the log.
+
+## Data model
+
+All models are company scoped except the settings (one per tenant).
+
+- `liwan.subscription`: `reference` (computed from the id, unique per company), `company_id`, `partner_id` (a commercial party of
+  the company or an ancestor, never a contact; restrict, fixed), `user_id` (the seller: an internal user of the company who
+  reads subscriptions), `external_ref` (unique among live subscriptions of a company), `admin_name`, `admin_login`,
+  `currency_id`, `cycle`, `status`, `founding_ends_on`, `paid_until`, `renewal_stopped`, `anchor_date`, `grace_ends_on`,
+  `suspension_ends_on`, `ended_on`, `delivery_state` (`pending`, `delivered`, `failed`), `delivery_reason`,
+  `delivery_reported_at`, `workspace_url`, `usage_reported_at`, `revision`, and the lines, charges and log.
+  With the setting on, a customer has one live subscription; the check runs after a real update of the settings row (`_liwan_fence`), so concurrent creates in the tenant (any customer) take turns and the later one is retried on fresh data.
+- `liwan.subscription.line`: product (a variant, with a code), `quantity` (>= 1), `unit_price` (per unit per cycle, tax
+  exclusive), `free_until`, `usage_used`, `usage_limit` (numbers >= 0). One line per product.
+- `liwan.subscription.charge`: `sequence`, `period_start`, `period_end`, `due_on`, `invoice_id` (opaque), `invoiced_on`,
+  `settlement`, `settled_on`, `refunded_on`, `paid_on_ended`, and its frozen `liwan.subscription.charge.line` rows.
+- `liwan.subscription.log`: append only, no exemption for anyone: `kind`, `from_status`, `to_status`, `old_date`, `new_date`,
+  `detail`, `trigger` (`seller`, `timer`, `invoice_paid`, `system`), `reason` (required for a seller), `user_id`, `at`,
+  `charge_id`, `invoice_id` (voided numbers), `revision_after`. Money edits keep their old and new values; an edit of the
+  administrator's name or login records only that it changed, so an erase leaves no personal value in the log.
+- `liwan.subscriptions.settings`: see below.
+
+A privacy export lists a customer's subscriptions; an erase is refused (409 `erase_incomplete`) while one is live and for the
+ended ones clears the administrator's name and login. The tenant export has one dataset per model.
+
+## Settings
+
+`liwan.subscriptions.settings` is read and written through `/api/v1/subscriptions/settings` (GET, and PUT with the keys to
+change and the `revision` they were read at; 409 on a stale revision). Only a holder of `subscriptions.settings.manage` in
+the working and the root company writes.
+
+| Key | Range | Default |
+| --- | --- | --- |
+| `grace_days` | 1 to 90 | 7 |
+| `suspension_days` | 1 to 365 | 30 |
+| `default_cycle` | monthly, quarterly, yearly | monthly |
+| `default_founding_days` | 0 to 365 | 14 |
+| `one_live_per_customer` | boolean | true |
+| `customer_notices_enabled` | boolean | true |
+| `founding_notice_days_first`, `_second` | 1 to 90, 0 to 89, first greater than second | 7, 1 |
+| `suspension_notice_days_first`, `_second` | 1 to 90, 0 to 89, first greater than second | 3, 1 |
+
+Not settings: the reason of a manual settlement (always required), the refund rule, the timezone.
+
+## Capabilities, feature and routes
+
+Capabilities: `subscriptions.read`; `subscriptions.manage` (create, edit, lines, cycle, first billing day, renewal);
+`subscriptions.activate` (sensitive: settle by hand); `subscriptions.end` (sensitive); `subscriptions.settings.manage`
+(sensitive). Each other capability depends on read. The built-in role is `subscriptions_manager`. The feature is
+`subscriptions.enabled` and works in `saas` and `non_saas`. A record rule limits every model to the working company.
+
+Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured 403/404/409/422): GET list (`status`,
+`customer_id`, `q`, paging); POST create; GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cycle`,
+`/founding-end`, `/renewal/stop`, `/renewal/resume`, `/activate`, `/cover`, `/end`; GET and PUT `/settings`. The detail carries
+`today`, the day the server judges by. `product_id` on the wire is the product service's id; `customer_id` is the customer's.
+
+## Assumed defaults that need the owner
+
+- A re-anchored payment gives away the grace days of a late payer (the paid period starts on the payment day).
+- Edits to lines, quantities and prices of an active subscription bill from the next charge, while the snapshot shows them at
+  once.
+- A line whose trial ends becomes billable in the next charge, whole.
+- A customer with an invoicing link and no invoice is never suspended; the seller is alerted daily.
+
+## Not built here
+
+- The delivery and usage report methods and routes, the snapshot wire builder (and with it `logo_url` and
+  `customer_portal_url`), the outbound events, the pull route and the 300-second bound on `reported_at`. The fields they
+  write (`delivery_*`, `workspace_url`, `usage_*`) and the revision machinery exist.
+- Adjustment charges and proration for a mid-cycle change.

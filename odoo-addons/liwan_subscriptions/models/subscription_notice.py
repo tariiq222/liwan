@@ -1,0 +1,165 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""Notices of a subscription: the seller's bell and the customer's mail, each sent once.
+
+``liwan.subscription.notice`` is the sent log; its unique key (subscription, kind, reference day, step, audience) is what
+makes a notice idempotent, whoever runs the timers twice. The customer is mailed only while the tenant may act outward,
+the setting is on and the customer has a deliverable address.
+"""
+import logging
+
+from markupsafe import Markup, escape
+from psycopg2 import IntegrityError
+
+from odoo import fields, models
+
+from . import gate
+from .gated import GatedMixin
+from .notification_types import KIND
+from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
+from odoo.addons.liwan_notify.models.mail_send import deliverable_email
+
+_logger = logging.getLogger(__name__)
+
+MAIL_KIND = 'subscriptions.notice'
+AUDIENCES = ('customer', 'seller')
+# What the customer is told, as ``{kind: (Arabic, English)}``; the text names the reference and one date.
+CUSTOMER_TEXTS = {
+    'founding_ending': (
+        'تنتهي الفترة التأسيسية لاشتراككم %(reference)s قريبًا وتبدأ فوترته في %(date)s.',
+        'The founding period of your subscription %(reference)s is ending. Billing starts on %(date)s.',
+    ),
+    'payment_overdue': (
+        'لم نستلم دفعة اشتراككم %(reference)s. نرجو السداد قبل %(date)s لتجنب إيقاف الخدمة.',
+        'We have not received the payment for your subscription %(reference)s. Please pay before %(date)s to avoid suspension.',
+    ),
+    'suspended': (
+        'أُوقف اشتراككم %(reference)s مؤقتًا لعدم السداد. يمكنكم إعادة تفعيله بالسداد قبل %(date)s وإلا انتهى.',
+        'Your subscription %(reference)s is suspended for non-payment. Pay before %(date)s to restore it, or it will end.',
+    ),
+    'suspension_ending': (
+        'ينتهي اشتراككم الموقوف %(reference)s في %(date)s ما لم يتم السداد.',
+        'Your suspended subscription %(reference)s ends on %(date)s unless it is paid.',
+    ),
+    'ended': (
+        'انتهى اشتراككم %(reference)s بتاريخ %(date)s.',
+        'Your subscription %(reference)s ended on %(date)s.',
+    ),
+}
+SUBJECTS = {
+    'founding_ending': 'نهاية الفترة التأسيسية / Founding period ending',
+    'payment_overdue': 'تذكير بالسداد / Payment reminder',
+    'suspended': 'إيقاف الاشتراك / Subscription suspended',
+    'suspension_ending': 'قرب انتهاء الاشتراك / Subscription about to end',
+    'ended': 'انتهاء الاشتراك / Subscription ended',
+}
+# What the seller's bell can say: the customer's kinds plus the events only the seller needs.
+SELLER_EVENTS = (
+    *CUSTOMER_TEXTS, 'activated', 'payment_on_ended', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
+    'refund_ignored', 'refund_old_period',
+)
+
+
+class LiwanSubscriptionNotice(GatedMixin, models.Model):
+    """One notice sent for a subscription to one audience."""
+    _name = 'liwan.subscription.notice'
+    _description = 'LiwanOS subscription notice'
+    _liwan_scope = 'company'
+    _order = 'id'
+
+    subscription_id = fields.Many2one('liwan.subscription', required=True, ondelete='cascade', index=True)
+    company_id = fields.Many2one(related='subscription_id.company_id', store=True, index=True)
+    kind = fields.Selection([(kind, kind) for kind in SELLER_EVENTS], required=True)
+    reference_date = fields.Date(required=True)
+    step = fields.Integer(required=True, default=0)
+    audience = fields.Selection([(audience, audience) for audience in AUDIENCES], required=True)
+    sent_at = fields.Datetime(required=True, default=fields.Datetime.now)
+    mail_id = fields.Many2one('mail.mail', ondelete='set null')
+
+    _once = models.Constraint(
+        'UNIQUE(subscription_id, kind, reference_date, step, audience)', 'a notice is sent once for its day and step',
+    )
+
+
+class LiwanSubscriptionNotices(models.Model):
+    _inherit = 'liwan.subscription'
+
+    def _liwan_notify(self, kind, reference_date, step=0, customer=None, seller=True):
+        """Tell the seller (a bell) and, for a customer kind, the customer (a mail) about ``kind``, each once for the
+        ``reference_date`` and ``step``; True when the seller's notice was new. Safe to call again."""
+        self.ensure_one()
+        if customer is None:
+            customer = kind in CUSTOMER_TEXTS
+        new = self._liwan_notify_seller(kind, reference_date, step) if seller else False
+        if customer:
+            self._liwan_notify_customer(kind, reference_date, step)
+        return new
+
+    def _liwan_alert(self, kind, reference_date, step=0, detail=None):
+        """Tell the seller about something wrong that the system found (never the customer), and write it once in the
+        log: a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, an invoice that
+        is not coming."""
+        self.ensure_one()
+        if self._liwan_notify(kind, reference_date, step, customer=False):
+            self._liwan_log('alert', 'system', detail=detail or kind)
+
+    def _liwan_claim_notice(self, kind, reference_date, step, audience):
+        """The new sent-log row, or None when this notice was sent before. Run inside the savepoint that undoes it
+        when the delivery fails."""
+        values = {
+            'subscription_id': self.id, 'kind': kind, 'reference_date': reference_date, 'step': step, 'audience': audience,
+        }
+        Notice = self.env['liwan.subscription.notice']
+        # The look-up spares the log an error line for every hourly run; the unique key still decides a race.
+        if Notice.search_count([(name, '=', value) for name, value in values.items()], limit=1):
+            return None
+        try:
+            with self.env.cr.savepoint(), gate.opened('liwan.subscription.notice'):
+                return Notice.create(values)
+        except IntegrityError as error:
+            if 'notice_once' in (getattr(getattr(error, 'diag', None), 'constraint_name', '') or ''):
+                return None
+            raise
+
+    def _liwan_notify_seller(self, kind, reference_date, step):
+        """The bell of the seller, once; the sent log keeps the notice even when the seller is archived and nobody is rung.
+        True when the notice was new."""
+        with self.env.cr.savepoint():
+            if not self._liwan_claim_notice(kind, reference_date, step, 'seller'):
+                return False
+            user = self.user_id
+            if user.active:
+                self.env['liwan.notify.service']._liwan_deliver(
+                    self._name, self.id, KIND, user.partner_id, self.reference,
+                    key=f'{KIND}:{self.id}:{kind}:{reference_date}:{step}',
+                    values={'liwan_subscriptions_event': kind, 'liwan_subscriptions_reference': self.reference},
+                )
+            return True
+
+    def _liwan_notify_customer(self, kind, reference_date, step):
+        settings = self.env['liwan.subscriptions.settings']._liwan_current()
+        email = self.partner_id.email or self.partner_id.commercial_partner_id.email
+        if not (
+            settings.customer_notices_enabled and deliverable_email(email)
+            and self.env['liwan.entitlement.service']._liwan_may_act_outward()
+        ):
+            return
+        try:
+            with self.env.cr.savepoint() as savepoint:
+                notice = self._liwan_claim_notice(kind, reference_date, step, 'customer')
+                if not notice:
+                    return
+                arabic, english = CUSTOMER_TEXTS[kind]
+                values = {'reference': self.reference, 'date': fields.Date.to_string(reference_date)}
+                mail = self.env['liwan.mail.send']._liwan_send(
+                    self._name, self.id, MAIL_KIND, [email],
+                    f'{SUBJECTS[kind]}: {self.reference}',
+                    Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
+                )
+                if not mail:
+                    # No sender address is set up: nothing was queued, so the claim is undone.
+                    savepoint.rollback()
+                    return
+                with gate.opened('liwan.subscription.notice'):
+                    notice.mail_id = mail.id
+        except LiwanMailRefused as refusal:
+            _logger.warning('subscription %s notice %s held: %s', self.id, kind, refusal.code)

@@ -21,4 +21,26 @@
         <field name="interval_type">days</field>
         <field name="active" eval="True"/>
     </record>
+    <record id="ir_cron_lead_intake_bucket_purge" model="ir.cron">
+        <field name="name">liwan CRM: delete lead intake rate buckets older than 24 hours</field>
+        <field name="model_id" ref="model_liwan_crm_lead_intake_bucket"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_purge_old()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">1</field>
+        <field name="interval_type">hours</field>
+        <field name="active" eval="True"/>
+    </record>
+    <!-- Gives the leads of the intake route an agent (the route never assigns). Woken by the route right after its commit
+         (ir.cron._trigger); this interval is the safety net when a wake-up is lost. -->
+    <record id="ir_cron_lead_distribution" model="ir.cron">
+        <field name="name">liwan CRM: give new intake leads their agent</field>
+        <field name="model_id" ref="crm.model_crm_lead"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_cron_distribute()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">15</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
 </odoo>

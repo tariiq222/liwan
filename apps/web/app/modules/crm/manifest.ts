@@ -33,11 +33,13 @@ const manifest: AppManifest = {
       { id: 'outcomes', labelKey: 'crm.settings.outcomes.title', icon: 'i-lucide-phone-call', capability: 'crm.settings.read' },
       { id: 'lostReasons', labelKey: 'crm.settings.lostReasons.title', icon: 'i-lucide-circle-x', capability: 'crm.settings.read' },
       { id: 'sources', labelKey: 'crm.settings.sources.title', icon: 'i-lucide-radio-tower', capability: 'crm.settings.read' },
+      { id: 'intakes', labelKey: 'crm.settings.intakes.title', icon: 'i-lucide-inbox', capability: 'crm.settings.read' },
     ],
     // The page's tabs; the preset card sits above them, since it sets values across the others.
     groups: [
       { id: 'basics', labelKey: 'crm.settings.groups.basics', parts: ['terms', 'customFields'] },
       { id: 'workflow', labelKey: 'crm.settings.groups.workflow', parts: ['followup', 'distribution', 'stages', 'outcomes', 'lostReasons', 'sources'] },
+      { id: 'intake', labelKey: 'crm.settings.groups.intake', parts: ['intakes'] },
       { id: 'sales', labelKey: 'crm.settings.groups.sales', parts: ['pricing', 'packages'] },
       { id: 'privacy', labelKey: 'crm.settings.groups.privacy', parts: ['privacy'] },
     ],

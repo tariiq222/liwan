@@ -13,7 +13,7 @@ import {
   replaceProvider,
 } from '../paymentProviders'
 
-const FIELDS = ['paymob_public_key', 'paymob_secret_key', 'paymob_hmac_key', 'paymob_api_key', 'moyasar_secret_key', 'moyasar_webhook_secret']
+const FIELDS = ['paymob_public_key', 'paymob_secret_key', 'paymob_hmac_key', 'paymob_api_key', 'moyasar_publishable_key', 'moyasar_secret_key', 'moyasar_webhook_secret']
 
 function provider(id: number, state: PaymentProvider['state'] = 'disabled'): PaymentProvider {
   return PaymentProviderSchema.parse({

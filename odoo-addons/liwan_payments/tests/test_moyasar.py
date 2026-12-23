@@ -159,12 +159,12 @@ class TestMoyasarProvider(LiwanPaymentsCase):
         self.assertTrue(self.env['payment.provider'].search_count([('code', '=', 'moyasar'), ('company_id', '=', other.id)]))
         self.assertTrue(self.env['account.payment.method'].search_count([('code', '=', 'moyasar')]))
 
-    def test_the_list_shows_moyasar_with_its_two_credentials_and_no_country(self):
+    def test_the_list_shows_moyasar_with_its_credentials_and_no_country(self):
         self.login_admin()
         items = self.api('GET', LIST).json()['items']
         item = next(row for row in items if row['code'] == 'moyasar')
         self.assertEqual((item['id'], item['state'], item['configured']), (self.moyasar.id, 'disabled', False))
-        self.assertEqual([entry['field'] for entry in item['credentials']], list(CREDENTIALS))
+        self.assertEqual([entry['field'] for entry in item['credentials']], [*CREDENTIALS, 'moyasar_publishable_key'])
         self.assertEqual((item['account_country'], item['account_country_options']), (None, []))
 
     def test_credentials_are_write_only_encrypted_and_reported_by_presence(self):
@@ -173,6 +173,7 @@ class TestMoyasarProvider(LiwanPaymentsCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['credentials'], [
             {'field': 'moyasar_secret_key', 'present': True}, {'field': 'moyasar_webhook_secret', 'present': True},
+            {'field': 'moyasar_publishable_key', 'present': False},
         ])
         self.assertTrue(response.json()['configured'])
         listed = self.api('GET', LIST).text

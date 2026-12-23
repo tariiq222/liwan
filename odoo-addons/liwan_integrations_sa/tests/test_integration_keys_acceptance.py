@@ -57,7 +57,7 @@ class TestIntegrationKeyAcceptance(IntegrationKeyCase):
 
     def test_machine_identity_real_operations_are_refused(self):
         key, _value = self.make_key()
-        partner = self.env['res.partner'].create({'name': 'P', 'company_id': self.env.company.id})
+        foreign = self.env['res.partner'].create({'name': 'P', 'company_id': self.other.id})
         machine_key = self.env['liwan.integration.key'].with_user(self.machine).browse(key.id)
         with self.assertRaises(AccessError):
             machine_key.write({'name': 'hijacked'})
@@ -67,7 +67,8 @@ class TestIntegrationKeyAcceptance(IntegrationKeyCase):
             self.env['liwan.integration.key'].with_user(self.machine)._liwan_create_key(
                 {'name': 'x', 'kind': 'secret', 'scopes': ['test_keys.echo']})
         with self.assertRaises(AccessError):
-            self.env['res.partner'].with_user(self.machine).browse(partner.id).read(['name'])
+            pinned = self.env['res.partner'].with_user(self.machine).with_context(allowed_company_ids=self.env.company.ids)
+            pinned.browse(foreign.id).read(['name'])
         self.assertTrue(key.exists())
         self.assertEqual(key.name, 'Test key')
 

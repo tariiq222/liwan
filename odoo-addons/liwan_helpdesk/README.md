@@ -18,8 +18,8 @@ fetched unmodified; their views, menus, portal controllers and groups are never 
 | `helpdesk_type` | `helpdesk.ticket.type`, the ticket type value list |
 
 The other dependencies are `liwan_api` (the shared `api_handler`, `ApiError`, `LiwanApiCase`), `liwan_notify`
-(the assignment bell) and `liwan_customers` (the one writer of a customer; a ticket's requester is resolved
-through it). No other application is named: the bridges under `liwan_helpdesk_*` hold the links (R3).
+(the assignment bell), `liwan_customers` (the one writer of a customer; a ticket's requester is resolved
+through it) and `liwan_integrations_sa` (the integration keys; see "Product intake"). No other application is named: the bridges under `liwan_helpdesk_*` hold the links (R3).
 
 ## What it owns
 
@@ -28,6 +28,7 @@ through it). No other application is named: the bridges under `liwan_helpdesk_*`
 - `liwan.helpdesk.settings` (one row per company), `liwan.helpdesk.service`, `liwan.helpdesk.visibility`,
   `liwan.helpdesk.resources`, `liwan.helpdesk.sla`, `liwan.helpdesk.reports`, `liwan.helpdesk.portal`,
   `liwan.helpdesk.cron`, and the whitelist serializer `serializers/ticket.py`.
+- `liwan.helpdesk.intake`, `liwan.helpdesk.request.type` and the product intake route (see "Product intake").
 - Five columns the engine has no place for, added to `helpdesk.ticket`: `liwan_requester_user_id` (the
   employee who asked, distinct from the customer contact), `liwan_last_activity_at` (the activity stamp the
   inactivity policy measures), `liwan_first_response_at` (set once, by the service, on an agent's first public
@@ -102,6 +103,8 @@ the four values of the one `POST /api/v1/helpdesk/tickets/{id}/{action}` route (
 | `GET`, `POST /api/v1/helpdesk/sla` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
 | `POST /api/v1/helpdesk/sla/{id}/active` | `helpdesk.settings.manage` |
 | `GET /api/v1/helpdesk/reports` | `helpdesk.reports.read` (needs `helpdesk.reports`) |
+| `GET`, `POST /api/v1/helpdesk/intakes`, `PATCH .../intakes/{id}` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
+| `GET /api/v1/helpdesk/request-types`, `PATCH .../request-types/{code}` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
 
 Thread and file visibility follows the ticket's company, never the company the browser has active. A caller
 holding `helpdesk.tickets.read` in that company reads the whole thread and every file; a requester reads only the
@@ -134,9 +137,55 @@ stage) and leaves a note on both the sources and the target. `POST .../stage` re
 or of another team (422 on `stage_id`).
 
 `GET /tickets` filters on `state` (`open` by default, `closed` or `all`), `team`, `stage`, `category`, `type`,
-`channel`, `tag`, `priority` (a name), `assignee` (`me`, `none` or a user id), `sla=overdue` and `q` (the number,
+`request_type` (one of the five request type codes below, else 422), `channel`, `tag`, `priority` (a name), `assignee` (`me`, `none` or a user id), `sla=overdue` and `q` (the number,
 the subject or the customer name, cut at 200 characters), ordered `priority desc, create_date desc, id desc`
 and paged with the shared `parse_page` (default 50, at most 200).
+
+## Product intake
+
+A product (the tenant's own application, or LiwanOS itself) opens tickets of one customer through an integration key,
+without a session: `POST /api/v1/integration/helpdesk/tickets`. The key is the whole credential
+(`liwan_integrations_sa`, "The route guard").
+
+- **Scope.** `helpdesk.tickets.create` (owner `liwan_helpdesk`, feature `helpdesk.enabled`, secret keys only, bound to
+  one `liwan.helpdesk.intake`, naming the customer). `models/key_scopes.py` registers it and lists the company's active
+  intakes as the binding options.
+- **Intake** (`liwan.helpdesk.intake`, one row per doorway of a company): `name` (1 to 120 characters), `active`
+  (archived means disabled, which makes the key's bound-record check answer the single 404), `team_id`,
+  `category_id` and `priority` (all optional). **Request type** (`liwan.helpdesk.request.type`): one optional override
+  row per company and code for the five kinds `feedback`, `issue`, `app_trial`, `subscription_change`,
+  `subscription_cancel`, holding a `team_id` and the Arabic and English `next_step` (1 to 500 characters each). The declared
+  Arabic and English defaults live in `models/helpdesk_request_type.py`; no row exists until a tenant changes one, and
+  a row stores only what was changed: every empty value keeps answering the default.
+- **Request.** `{type, subject (1..200), body (1..5000), application? (<=64), page ("/" prefix, <=2048, required),
+  user: {name (1..200), email (<=254, one "@", no whitespace), login (1..200)}}`. Every string is stripped and
+  counted in code points. One character rule covers all of them, here and in the zod contract: control characters
+  are refused (a body keeps its line breaks and tabs), and so are lone surrogates and the bidi embeddings, overrides
+  and isolates (U+202A to U+202E, U+2066 to U+2069); joiners and the direction and Arabic letter marks are allowed.
+  An unknown field anywhere (a `company_id` too), a missing field or a body naming a customer is 422 `invalid`.
+  The ticket's customer is the key's own: the body names none.
+- **Ticket.** Created by the keys' machine identity, stored as plain data in `liwan_request_type`,
+  `liwan_requester_name/email/login`, `liwan_request_page` and `liwan_request_application`; the description is the
+  escaped body, never markup. The team is the request type's, else the intake's, else the settings default (an
+  archived or foreign team is skipped; none left is 422 `invalid` on `team_id`). The category is the intake's, the
+  priority the intake's else the settings default, the stage the team's first open one, and the ticket is unassigned.
+- **Answer.** 201 `{ticket_number, follow_up_url, next_step}` and nothing else. `follow_up_url` is the customer page
+  link (`<web.base.url>/support/<id>?token=`, built with the stock `get_base_url`; it resolves while the tenant carries `helpdesk.portal` and keeps the company switch on,
+  the intake does not need either), `next_step` the request type's text in English when the first tag of
+  `Accept-Language` is `en` (or `en-*`), else Arabic.
+- **Refusals.** A wrong, disabled or rotated key, the application off, an archived intake or one of another company,
+  and a key whose customer is archived are the same 404 as every integration refusal. Validation runs after those.
+- **Machine identity access** (`security/`): it creates tickets and SLA rows and reads back only the tickets it created
+  (record rule on `create_uid`), reads the intake, request type, settings, team, category, stage, SLA policy, the
+  ticket sequence code (the company's and the engine's company-less one, so a number is never `/`) and the contacts of
+  its company, and has no write or delete on anything. No `sudo()`.
+  `liwan_integrations_sa`'s key managers read the intake list to bind a key.
+
+Tenants shape it through `GET`, `POST /api/v1/helpdesk/intakes` and `PATCH .../intakes/{id}` (`enabled` false disables an
+intake; there is no delete) and `GET /api/v1/helpdesk/request-types`, `PATCH .../request-types/{code}` (always the five
+codes in the fixed order above; `team_id: null` clears the team; the first change stores only what it changed).
+The ticket detail adds `request_type`, `request_requester` (`{name, email, login}`, null once an erase has cleared all three), `request_page` and
+`request_application`; the list row adds `request_type`.
 
 ## Settings
 
@@ -292,6 +341,7 @@ npm run test:odoo -- --addons liwan_helpdesk
 
 The addon's own tests are under `tests/` (`test_helpdesk_tickets`, `test_helpdesk_settings`,
 `test_helpdesk_resources`, `test_helpdesk_sla`, `test_helpdesk_reports`, `test_helpdesk_visibility`,
-`test_helpdesk_portal`, `test_helpdesk_access_composition`, `test_ai_agent`); the HTTP and access-composition
+`test_helpdesk_portal`, `test_helpdesk_access_composition`, `test_helpdesk_intake`, `test_helpdesk_intake_settings`,
+`test_ai_agent`); the HTTP and access-composition
 cases carry `post_install`. `tests/common.py` switches a feature on the tenant profile and builds the team, the
 roles and a second company.

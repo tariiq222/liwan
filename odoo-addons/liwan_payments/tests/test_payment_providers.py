@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import requests
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
@@ -357,6 +357,7 @@ class TestPaymentProviders(LiwanPaymentsCase):
         token = self.env['payment.token'].create({
             'provider_id': self.paymob.id, 'payment_method_id': card.id,
             'partner_id': self.employee.partner_id.id, 'provider_ref': 'liwan-test', 'payment_details': '4242',
+            'liwan_consent_at': fields.Datetime.now(),
         })
         self.patch_provider({'state': 'enabled'})
         self.env.invalidate_all()

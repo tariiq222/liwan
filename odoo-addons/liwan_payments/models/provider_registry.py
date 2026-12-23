@@ -16,7 +16,10 @@ class LiwanPaymentsProviderRegistry(models.AbstractModel):
     prepares the account for the current mode. ``routes`` are the stock callback routes the
     gateway calls (``webhook``) and sends the payer back to (``return``); LiwanOS relays them to
     the provider's controllers unchanged (Moyasar's are LiwanOS's own, ``controllers/moyasar.py``).
-    A gateway without ``account_country`` has one account currency (Moyasar: SAR).
+    A gateway without ``account_country`` has one account currency (Moyasar: SAR). ``optional_credentials`` are
+    credential fields a tenant may leave empty: the gateway is configured without them. ``saved_cards`` says
+    whether the gateway can keep a payer's card for later off-session charges (``payment_token.py``,
+    ``payments_charge_service.py``); every definition states it.
     """
 
     _name = 'liwan.payments.provider.registry'
@@ -33,12 +36,15 @@ class LiwanPaymentsProviderRegistry(models.AbstractModel):
                 },
                 'sync_method': 'action_sync_paymob_payment_methods',
                 'routes': {'webhook': '/payment/paymob/webhook', 'return': '/payment/paymob/return'},
+                'saved_cards': False,
             },
             {
                 'code': 'moyasar',
-                'credential_fields': ('moyasar_secret_key', 'moyasar_webhook_secret'),
+                'credential_fields': ('moyasar_secret_key', 'moyasar_webhook_secret', 'moyasar_publishable_key'),
+                'optional_credentials': ('moyasar_publishable_key',),
                 'sync_method': 'action_check_moyasar_keys',
                 'routes': {'webhook': WEBHOOK_PATH, 'return': RETURN_PATH},
+                'saved_cards': True,
             },
         )
 

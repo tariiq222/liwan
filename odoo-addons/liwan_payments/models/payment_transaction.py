@@ -77,6 +77,26 @@ class PaymentTransaction(models.Model):
     # When the reconciliation last asked the gateway about this checkout: each run asks the ones asked
     # longest ago first, so checkouts that never get an answer cannot hold the others out of the batch.
     liwan_gateway_checked_at = fields.Datetime(copy=False, readonly=True)
+    # The key of one off-session charge attempt (a UUID the gateway keeps as the payment id): a retried request with
+    # it returns the first answer instead of charging again, and it is how an attempt whose answer was lost is found.
+    liwan_given_id = fields.Char(copy=False, readonly=True)
+    # Why an off-session charge ended in ``error`` (or, as a hint only, that its payment waits for 3-D Secure): a stable
+    # code, never the gateway's text. ``paid_after_ended`` marks an attempt that was ended and then captured anyway:
+    # the money is due back (the refund part will read it). ``key_replaced`` marks an attempt still unknown after a day
+    # when the gateway's secret key was replaced: it is never asked about or sent again.
+    liwan_charge_reason = fields.Selection(
+        [
+            ('declined', "Declined"),
+            ('authentication_required', "Authentication required"),
+            ('gateway_refused', "Refused by the gateway"),
+            ('not_resent', "Not sent again"),
+            ('paid_after_ended', "Paid after it ended"),
+            ('key_replaced', "Ended by a key change"),
+        ],
+        copy=False, readonly=True,
+    )
+
+    _liwan_given_id_uniq = models.Constraint('unique(liwan_given_id)', 'A charge key is used once.')
 
     def _process(self, provider_code, payment_data):
         """Check the amount and currency of every notification, not only the first one.
@@ -149,6 +169,22 @@ class PaymentTransaction(models.Model):
         rejections = Collector()
         self.with_context(**{REJECTIONS: rejections})._validate_amount(payment_data)
         return bool(rejections.items)
+
+    def _liwan_charge_open(self):
+        """Whether the gateway may still change this off-session attempt: a draft, or one ended for 3-D Secure or a key change.
+
+        A payment whose 3-D Secure was demanded is voided before its attempt ends, but the gateway is asked about it
+        again for a while, so a capture that still arrives is recorded. An attempt ended by a key change is not asked about,
+        but a capture that reaches it anyway is recorded.
+        """
+        self.ensure_one()
+        return self.state == 'draft' or (self.state == 'error' and self.liwan_charge_reason in ('authentication_required', 'key_replaced'))
+
+    def _liwan_charge_fail(self, reason, message):
+        """End this off-session charge as an error that carries its stable ``reason``."""
+        self.ensure_one()
+        self.liwan_charge_reason = reason
+        return self._set_error(message)
 
     def _set_error(self, state_message, extra_allowed_states=()):
         # Record the rejection while _liwan_payments_rejects asks; stock then keeps the state.

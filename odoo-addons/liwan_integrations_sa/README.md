@@ -221,20 +221,20 @@ event type and names no application.
 
 ### Register and emit (the three lines an application writes)
 
-```python
-# 1. register the type, in the owning application (a model that extends the registry)
-class FinanceEventTypes(models.AbstractModel):
-    _inherit = 'liwan.integration.registry'
+::
 
-    @api.model
-    def _liwan_event_type_definitions(self):
-        return super()._liwan_event_type_definitions() + (
-            {'type': 'finance.invoice.paid', 'owner': 'liwan_finance', 'feature': 'finance.enabled'},
-        )
+    # 1. register the type, in the owning application (a model that extends the registry)
+    class FinanceEventTypes(models.AbstractModel):
+        _inherit = 'liwan.integration.registry'
 
-# 2. emit, inside the business transaction that makes it true
-self.env['liwan.integration.event']._liwan_emit('finance.invoice.paid', {'invoice_id': invoice.id, ...})
-```
+        @api.model
+        def _liwan_event_type_definitions(self):
+            return super()._liwan_event_type_definitions() + (
+                {'type': 'finance.invoice.paid', 'owner': 'liwan_finance', 'feature': 'finance.enabled'},
+            )
+
+    # 2. emit, inside the business transaction that makes it true
+    self.env['liwan.integration.event']._liwan_emit('finance.invoice.paid', {'invoice_id': invoice.id, ...})
 
 `_liwan_emit(type, data)` raises `ValidationError` for a type nobody registered or data that is not a JSON object
 (or is over 256 KB). It records nothing while the owner's feature or `integrations.enabled` is closed, and nothing when
