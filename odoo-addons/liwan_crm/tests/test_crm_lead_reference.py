@@ -146,6 +146,11 @@ class TestCrmLeadReference(LiwanCrmCase):
             ({'url': 'javascript:alert(1)'}, 'url'), ({'url': 'data:text/html,x'}, 'url'), ({'url': 'ftp://acme.test'}, 'url'),
             ({'url': 'https:acme.test'}, 'url'), ({'url': '//acme.test'}, 'url'), ({'url': 'https://acme test'}, 'url'),
             ({'url': 'https://' + 'a' * 2050}, 'url'),
+            ({'url': 'https://acme.test:abc/'}, 'url'), ({'url': 'https://acme.test:70000/'}, 'url'),
+            ({'title': 'a\x00b'}, 'title'), ({'detail': 'a\x00b'}, 'detail'), ({'url': 'https://acme.test/\x00'}, 'url'),
+            ({'kind': ['trial']}, 'kind'), ({'id': 7}, 'id'), ({'title': {'ar': 'x'}}, 'title'), ({'detail': 1}, 'detail'),
+            ({'url': True}, 'url'), ({'state': 1}, 'state'), ({'reported_at': 1}, 'reported_at'),
+            ({'lead_id': lead.id}, 'lead_id'),
             ({'expires_at': ''}, 'expires_at'), ({'expires_at': '2030-02-30T00:00:00Z'}, 'expires_at'),
             ({'reported_at': None}, 'reported_at'), ({'reported_at': '2030-01-01T00:00:00+03:00'}, 'reported_at'),
             ({'extra': 1}, 'extra'),
@@ -215,6 +220,13 @@ class TestCrmLeadReference(LiwanCrmCase):
         answers.append(self.put_reference(lead.id))
         self.assertEqual({(answer.status_code, answer.text) for answer in answers}, {(404, answers[0].text)})
         self.assertFalse(self.env['liwan.crm.lead.reference'].search([]))
+
+    def test_a_rotated_key_value_gets_the_single_404(self):
+        lead = self.post_intake_lead()
+        rotated = self.key._liwan_rotate()
+        self.assertEqual(self.put_reference(lead.id).status_code, 404)
+        self.assertFalse(self.references_of(lead))
+        self.assert_applied(self.put_reference(lead.id, value=rotated))
 
     def test_the_reference_scope_is_bound_to_an_intake_and_never_publishable(self):
         registry = self.env['liwan.integration.registry']

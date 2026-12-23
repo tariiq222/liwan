@@ -9,7 +9,20 @@ const IsoDateTimeSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}
 /** A UTC time a caller sends: seconds are required, up to six fraction digits are accepted. */
 const CallerTimeSchema = z.iso.datetime().regex(/T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/)
 /** The link is followed from the lead page: http or https with a host, no white space. */
-const LinkSchema = z.url({ protocol: /^https?$/ }).max(2048).refine(url => /^https?:\/\/[^\s/?#]\S*$/i.test(url), 'an http or https address')
+const LinkSchema = z.url({ protocol: /^https?$/ }).refine(url => /^https?:\/\/[^\s/?#]\S*$/i.test(url), 'an http or https address')
+
+/** Control characters, lone surrogates, line and paragraph separators and bidirectional marks. */
+const UNSAFE_CHARACTER = /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u
+
+/** A text of a write as the server reads it: at most `max` code points as sent, then trimmed to at least `min`. */
+function bodyText(max: number, min = 0) {
+  return z.string()
+    .refine(text => [...text].length <= max, `at most ${max} characters`)
+    .refine(text => !UNSAFE_CHARACTER.test(text), 'no control character or direction mark')
+    .trim()
+    .min(min)
+    .meta({ maxLength: max })
+}
 
 export const CrmLeadReferenceStateSchema = z.enum(['pending', 'active', 'ended', 'failed', 'refused'])
 
@@ -32,12 +45,12 @@ export const CrmLeadReferenceSchema = z.strictObject({
  * clock is refused.
  */
 export const CrmLeadReferenceWriteSchema = z.strictObject({
-  kind: z.string().trim().min(1).max(64),
-  id: z.string().trim().min(1).max(128),
-  title: z.string().trim().min(1).max(200),
+  kind: bodyText(64, 1),
+  id: bodyText(128, 1),
+  title: bodyText(200, 1),
   state: CrmLeadReferenceStateSchema,
-  detail: z.string().max(500).nullish(),
-  url: z.union([z.literal(''), LinkSchema]).nullish(),
+  detail: bodyText(500).nullish(),
+  url: bodyText(2048).pipe(z.union([z.literal(''), LinkSchema])).nullish(),
   expires_at: CallerTimeSchema.nullish(),
   reported_at: CallerTimeSchema,
 })

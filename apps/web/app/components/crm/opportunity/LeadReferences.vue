@@ -20,7 +20,7 @@ const linkOf = (url: string | null) => (url && /^https?:\/\//i.test(url) ? url :
           <p class="min-w-0 break-words font-semibold" dir="auto">{{ reference.title }}</p>
           <SharedStatusBadge :tone="TONE[reference.state]" :label="t(`crm.opportunities.references.state.${reference.state}`)" size="sm" />
         </div>
-        <p v-if="reference.detail" class="whitespace-pre-line break-words text-sm text-muted" dir="auto">{{ reference.detail }}</p>
+        <p v-if="reference.detail" class="break-words text-sm text-muted" dir="auto">{{ reference.detail }}</p>
         <p v-if="reference.expires_at" class="text-sm text-muted">
           <time :datetime="reference.expires_at" class="tabular-nums">{{ t('crm.opportunities.references.expires', { date: formatDateTime(reference.expires_at) }) }}</time>
         </p>

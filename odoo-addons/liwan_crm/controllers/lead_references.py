@@ -30,5 +30,9 @@ class CrmLeadReferenceController(http.Controller):
         lead = intake._liwan_touched_lead(lead_id)
         if not lead:
             raise IntegrationRefused()
+        # The dispatcher lays the path argument over the JSON body, so a body key of its name is not in ``body``.
+        sent = request.dispatcher.jsonrequest
+        if isinstance(sent, dict) and 'lead_id' in sent:
+            body['lead_id'] = sent['lead_id']
         values = parse_reference_body(body)
         return {'applied': request.env['liwan.crm.lead.reference']._liwan_report(lead, values)}

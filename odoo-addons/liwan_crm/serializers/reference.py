@@ -41,9 +41,11 @@ def _web_url(value):
     invalid = ApiError(422, 'invalid', 'must be an http or https address', field='url')
     try:
         parts = urlsplit(value)
+        # Reading the port is what validates it: one that is not a number up to 65535 raises.
+        host, _port = parts.hostname, parts.port
     except ValueError as error:
         raise invalid from error
-    if parts.scheme not in URL_SCHEMES or not parts.hostname or any(char.isspace() for char in value):
+    if parts.scheme not in URL_SCHEMES or not host or any(char.isspace() for char in value):
         raise invalid
     return value
 

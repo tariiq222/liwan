@@ -16926,6 +16926,7 @@
             "anyOf": [
               {
                 "maxLength": 500,
+                "minLength": 0,
                 "type": "string"
               },
               {
@@ -16997,7 +16998,6 @@
                   },
                   {
                     "format": "uri",
-                    "maxLength": 2048,
                     "type": "string"
                   }
                 ]
