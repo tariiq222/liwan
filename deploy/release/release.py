@@ -42,8 +42,9 @@ session of a database it does not hold is ever terminated. Its own captures inhe
 running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is refused as ``backup_in_progress`` before anything stops.
 
 With two or more tenants, the one ``LIWAN_RELEASE_CANARY_TENANT`` names is upgraded and probed alone while the others stay
-closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring and the
-env a rollback would restore are checked before anything stops (``secret_ring_invalid``, ``previous_env_unrenderable``).
+closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring, the
+platform API allowlist and the env a rollback would restore are checked before anything stops (``secret_ring_invalid``,
+``platform_allowlist_invalid``, ``previous_env_unrenderable``).
 
 After a commit the pre-upgrade snapshots are kept for ``LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS`` (default 24; 0 drops them at the
 commit) when the disk allows. ``emergency-restore --release <commit|tag>`` swaps them back inside that period and loses everything
@@ -85,7 +86,7 @@ from deploy.release import databases, demo_state, demo_template, image_prune, po
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
-    sync_mkdir, sync_path, unlink_synced, unreadable_by_worker, write_atomic, write_json)
+    sync_mkdir, sync_path, unlink_synced, unquote, unreadable_by_worker, write_atomic, write_json)
 from deploy.release.source import (  # noqa: E402
     COMMIT, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, Credential, Source, explicit_tag,
     host_architecture)
@@ -208,6 +209,9 @@ ODOO_CONFIG_KEY = 'LIWAN_SHARED_ODOO_CONFIG'
 RESTORE_ODOO_CONFIG_KEY = 'LIWAN_RESTORE_ODOO_CONFIG'
 VENDOR_ADMIN_ENV_KEY = 'LIWAN_VENDOR_ADMIN_ENV_FILE'
 MIGRATE_ENV_KEY = 'LIWAN_CONTROL_MIGRATE_ENV_FILE'
+CONTROL_ENV_KEY = 'LIWAN_CONTROL_ENV_FILE'
+PLATFORM_ALLOWLIST_KEY = 'PLATFORM_API_ALLOWED_ADDRESSES'
+IPV4_MAPPED = ipaddress.ip_network('::ffff:0:0/96')  # an IPv4 caller matches a range of the allowlist that holds its mapped form
 ALERT_REASON_PREFIX = 'alerts: '  # how deploy/alerts.py starts the reason it writes to stderr
 BACKUP_COPIES = 3  # the encrypted capture stages a dump, a plain tar and a ciphertext under the work root
 DISK_MARGIN = 1.5  # free space must cover every snapshot (database plus filestore) with half again as much
@@ -329,6 +333,44 @@ def normalize_tree(root: Path) -> None:
                 continue
             mode = path.stat().st_mode
             path.chmod(0o755 if path.is_dir() or mode & 0o111 else 0o644)
+
+
+def allowlist_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """The range one allowlist entry names (an address, with an optional 1 to 3 digit prefix), or None when the control API
+    would not accept the entry. The zone id of an IPv6 address is accepted and plays no part in the range."""
+    address, slash, prefix = entry.partition('/')
+    if ':' in address:
+        address = re.sub(r'%[0-9A-Za-z.:-]+$', '', address)
+    if '%' in address or (slash and not re.fullmatch(r'[0-9]{1,3}', prefix)):
+        return None
+    try:
+        parsed = ipaddress.ip_address(address)
+        return ipaddress.ip_network(f'{parsed}/{prefix if slash else parsed.max_prefixlen}', strict=False)
+    except ValueError:
+        return None
+
+
+def platform_allowlist_problem(control_env: dict[str, str]) -> str | None:
+    """Why the control API would refuse to start with these values of its env file, or None. It mirrors
+    ``requireProductionAllowlist`` and the entry parsing of ``apps/control-plane/src/platform/config.ts``: change both
+    together. The answer holds no value of the file."""
+
+    def value(key: str, unset: str = '') -> str:
+        # Compose also drops a ` # comment` after an unquoted value; a `#` is part of none of the values read here.
+        return unquote(re.sub(r'(^|\s)#.*', '', control_env.get(key, unset)).strip())
+
+    # NODE_ENV is `production` in the control image; a line of the env file overrides it.
+    if not (value('PLATFORM_SERVICE_ISSUER') and value('PLATFORM_SERVICE_KEY') and value('NODE_ENV', 'production') == 'production'):
+        return None
+    entries = [entry for entry in (part.strip() for part in value(PLATFORM_ALLOWLIST_KEY).split(',')) if entry]
+    if not entries:
+        return f'{PLATFORM_ALLOWLIST_KEY} lists no address while the platform API issuer and key are set'
+    networks = [allowlist_network(entry) for entry in entries]
+    if None in networks:
+        return f'{PLATFORM_ALLOWLIST_KEY} holds an entry that is not an IPv4 or IPv6 address or CIDR range'
+    if any(network.prefixlen == 0 or (network.version == 6 and IPV4_MAPPED.subnet_of(network)) for network in networks):
+        return f'{PLATFORM_ALLOWLIST_KEY} holds a /0 range or an IPv6 range that holds every IPv4-mapped address'
+    return None
 
 
 class Releaser:
@@ -814,6 +856,8 @@ class Releaser:
         self.require_config_target(ODOO_CONFIG_KEY)
         self.require_host_file(VENDOR_ADMIN_ENV_KEY)
         self.require_host_file(MIGRATE_ENV_KEY)
+        self.require_host_file(CONTROL_ENV_KEY)
+        self.require_platform_allowlist()  # the control API would refuse to start only inside the maintenance window
         self.control_private_dir()
         self.require_classification_dir()
         if run['previous'] is not None:  # a served release that cannot render its own stack cannot be stopped or rolled back to
@@ -1374,6 +1418,15 @@ class Releaser:
             raise ReleaseError('invalid_shared_env', EXIT_REFUSED, f'{env_path} needs {key} set to an absolute path')
         if not Path(path).is_file():
             raise ReleaseError('invalid_shared_env', EXIT_REFUSED, f'{path} ({key}) is not a file')
+
+    def require_platform_allowlist(self) -> None:
+        """In production the control API refuses to start on a platform API allowlist that is missing, malformed or open, and
+        a release first starts it after the stop and the migration: refused here instead, while the served release runs. The
+        rule is the API's own (``platform_allowlist_problem``). Only the path and the key are named, never a value."""
+        path = Path(self.shared_env()[CONTROL_ENV_KEY])
+        problem = platform_allowlist_problem(read_env_file(path))
+        if problem:
+            raise ReleaseError('platform_allowlist_invalid', EXIT_REFUSED, f'{path}: {problem}')
 
     def require_config_target(self, key: str) -> None:
         """The path this shared env key names is where the release writes the rendered Odoo config: absolute, in a writable

@@ -172,7 +172,10 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    run stops with `image_pull_failed` before anything is stopped. The run is also refused when the shared env file's
    `LIWAN_SHARED_ODOO_CONFIG` is unset, not absolute or not a regular file (`RESULT: refused invalid_shared_env`; Docker would create a directory at that path, and
    Odoo would die after the stop). The same refusal applies to `LIWAN_VENDOR_ADMIN_ENV_FILE`, the vendor console's env file (Compose would fail on it only after the
-   stop); only the path is logged, never the content. Both compose projects of the candidate are also rendered with `config --quiet` (its own image
+   stop); only the path is logged, never the content. The same applies to `LIWAN_CONTROL_ENV_FILE`, the control plane's env file, which is also read for the platform API
+   allowlist: with `PLATFORM_SERVICE_ISSUER` and `PLATFORM_SERVICE_KEY` set and `NODE_ENV` production (the control image's value unless the file sets another), a
+   `PLATFORM_API_ALLOWED_ADDRESSES` that the control API would refuse to start with is `RESULT: refused platform_allowlist_invalid` before anything stops (the rule
+   mirrors `apps/control-plane/src/platform/config.ts`; the log names the file, the key and what is wrong, never an entry or a value). Both compose projects of the candidate are also rendered with `config --quiet` (its own image
    tag in a temporary env file, nothing activated, nothing printed), so a required key the shared env file lacks (compose names the variable) is refused as
    `invalid_shared_env` before anything stops. The same two projects of the served release are rendered the same way with the
    release env a rollback would restore (the one recorded when the run started), and a failure is
@@ -334,7 +337,7 @@ Where a failure leaves the host:
 
 | Failure point | Reason | Host left in |
 | --- | --- | --- |
-| key, ring, previous env check | `canary_required`, `canary_unknown`, `canary_disabled`, `secret_ring_invalid`, `previous_env_unrenderable` (`refused`, 2) | the old release serving |
+| key, ring, allowlist, previous env check | `canary_required`, `canary_unknown`, `canary_disabled`, `secret_ring_invalid`, `platform_allowlist_invalid`, `previous_env_unrenderable` (`refused`, 2) | the old release serving |
 | canary upgrade, log guard or smoke, control migration, AI control tables, catalog sync | `upgrade_failed`, `upgrade_log_rejected`, `upgrade_smoke_failed`, `control_migrate_failed`, `ai_control_initialization_failed`, `catalog_sync_failed` | rolled back; the other tenants were never upgraded |
 | private start of the candidate | `health_check_failed` | rolled back; the other tenants were never upgraded |
 | probe | `canary_probe_failed` | rolled back; the other tenants were never upgraded |
@@ -699,7 +702,7 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: committed <commit>` | 0 | the commit is served |
 | `RESULT: nothing to do ...` | 0 | already serving it, no release tag yet, or another run holds the lock |
 | `RESULT: nothing to do: <commit> failed before (...)` | 3 | that candidate failed after the stop or in the worker drain; the job stays red until a new candidate or `rollback` |
-| `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk, secret ring, previous release env, canary config, worker unit, worker drain, state directory) |
+| `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk, secret ring, platform allowlist, previous release env, canary config, worker unit, worker drain, state directory) |
 | `RESULT: refused staging_proof_missing` | 2 | no proof of the candidate could be fetched; nothing changed |
 | `RESULT: refused staging_proof_invalid` | 2 | a proof arrived but does not sign this tag, commit and document; nothing changed |
 | `RESULT: refused pool_platform_refused` | 2 | the pool's image set does not allow this host's platform (the `customer` set allows `linux/amd64` only); nothing changed |
@@ -751,6 +754,7 @@ is started again.
 | `candidate_ingress_not_ready` | `incomplete <commit> candidate_ingress_not_ready`, 4 | A run resumed at `opened`, `committed` or `cleanup` could not prove that the candidate serves; it also covers a failed gate, binding or `503` check on such a resume while the marker was put back. Both fences are held: the marker is written again, the permit revoked and the worker stopped; `run.json` stays at that phase and nothing rolls back. | Read why the candidate listener did not answer `200` at `/favicon.ico` (the logs of its `proxy`, `guard` and `web`) and fix it. The next run proves the ingress again before it grants a permit or starts the worker. |
 | `worker_not_ready` | `incomplete <commit> worker_not_ready`, 4 | `committed`, or the end of a rollback. | The worker is not active 5 seconds after `systemctl start`. Read `journalctl -u liwan-shared-worker`: `shared_worker_release_fenced` means the permit is missing or not readable by `liwan-worker`. The next run starts the worker again. |
 | `secret_ring_invalid` | `refused`, 2 | `prepare`, first of all, before anything stops. | `LIWAN_SECRET_KEYS` or `LIWAN_SECRET_KEY_ID` of the shared env file breaks the rule bring-up checks (`id:secret` pairs with unique ids matching `[a-z0-9_-]{1,32}`, URL-safe base64 secrets of at least 32 bytes, the current id in the list). The log names the rule, never a key. Fix the file and start the job again. |
+| `platform_allowlist_invalid` | `refused`, 2 | `prepare`, before anything stops. | `PLATFORM_API_ALLOWED_ADDRESSES` of the control env file (`LIWAN_CONTROL_ENV_FILE`) would stop the control API from starting while `PLATFORM_SERVICE_ISSUER` and `PLATFORM_SERVICE_KEY` are set and `NODE_ENV` is production: it lists no address, holds an entry that is not an IPv4 or IPv6 address or CIDR range, or holds a `/0` range or an IPv6 range that holds all of `::ffff:0:0/96`. The check mirrors the control API's rule; the log names which of these, never an entry. Set the list to the addresses the calls arrive from (the socket address: behind a proxy it is the proxy's) and start the job again. |
 | `previous_env_unrenderable` | `refused`, 2 | `prepare`, before the candidate is rendered, when a release is served. | The compose files of the served release do not render with the shared env file and the release env a rollback restores, so a rollback would halt after the swap. The real runner logs the compose error that names the variable. Fix the shared env file (the old release still needs what it names) and start the job again. |
 | `canary_required` | `refused`, 2 | `quiesce`, with two or more tenants. The candidate is recorded in `failed.json`. | `LIWAN_RELEASE_CANARY_TENANT` is unset in the release config ("The canary tenant"). Set it, run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
 | `canary_disabled` | `refused`, 2 | The same place, the same record. | The tenant the key names is suspended in the registry (a trial that ended, say). Name an enabled tenant, then `rollback` and start again. |

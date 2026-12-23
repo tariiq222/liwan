@@ -53,7 +53,7 @@ function isOpenRange({ address, family, bits }: AllowlistEntry): boolean {
   return range.check('::ffff:0:0', family)
 }
 
-/** The control API alone calls this, after `platformConfig` accepted the entries: in production it serves the platform API only with an allowlist that holds no open range. The CLI and the workers read the same environment and are not refused. */
+/** The control API alone calls this, after `platformConfig` accepted the entries: in production it serves the platform API only with an allowlist that holds no open range. The CLI and the workers read the same environment and are not refused. A release refuses the same list before it stops anything (`platform_allowlist_problem` in deploy/release/release.py): change both together. */
 export function requireProductionAllowlist(platform: PlatformConfig | undefined, env: Record<string, string | undefined>): void {
   if (env.NODE_ENV !== 'production' || !platform) return
   const entries = allowlistEntries(env.PLATFORM_API_ALLOWED_ADDRESSES)
