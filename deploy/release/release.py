@@ -2191,7 +2191,7 @@ class Releaser:
                 left.append(SHARED_WORKER_UNIT)
             for name in self.running_effects(remaining):
                 left.append(name)  # one by one: the names listed before a failure are kept
-        except CommandFailed as error:
+        except (CommandFailed, OSError) as error:
             self.log(f'what the worker left running could not be listed ({error})')
             left.append('what could not be listed')
         return left

@@ -487,6 +487,8 @@ class FakeRunner:
         if argv[:2] == ['systemctl', 'list-units']:
             return 0, ''.join(f'{unit} loaded active running Liwan effect\n' for unit in case.effect_units)
         if argv[:2] == ['docker', 'ps'] and argv[-1] == '{{.Names}}':
+            if isinstance(case.docker_ps_fails, OSError):
+                raise case.docker_ps_fails  # the listing could not be launched at all
             return (1, 'Cannot connect to the Docker daemon') if case.docker_ps_fails else (0, '\n'.join(case.effect_containers))
         if argv[:2] == ['systemctl', 'start']:
             case.worker_running = case.permit.exists()
@@ -5038,13 +5040,19 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(waited, 30)
         self.assertNotIn('still there after', self.log_stream.getvalue())
 
-    def test_a_listing_that_fails_during_the_wait_is_logged_and_refuses_nothing(self):
+    def resume_with_a_failing_listing(self, failure, logged):
         self.committed_without_ingress()
-        self.worker_result, self.docker_ps_fails, self.effect_units = 'exit-code', True, [self.EFFECT_UNIT]
+        self.worker_result, self.docker_ps_fails, self.effect_units = 'exit-code', failure, [self.EFFECT_UNIT]
         _, waited = self.resume_committed('worker_drain_uncertain')
         self.assertEqual(waited, release.UNPROVEN_DRAIN_WAIT_SECONDS)
-        self.assertIn('what the worker left running could not be listed (docker exited 1)', self.log_stream.getvalue())
+        self.assertIn(f'what the worker left running could not be listed ({logged})', self.log_stream.getvalue())
         self.assertIn(f'still there after 90 seconds: {self.EFFECT_UNIT}, what could not be listed\n', self.log_stream.getvalue())
+
+    def test_a_listing_that_fails_during_the_wait_is_logged_and_refuses_nothing(self):
+        self.resume_with_a_failing_listing(True, 'docker exited 1')
+
+    def test_a_listing_that_cannot_be_launched_is_logged_and_refuses_nothing(self):
+        self.resume_with_a_failing_listing(OSError('fork failed'), 'fork failed')
 
     def test_a_live_demo_does_not_refuse_the_emergency_restore(self):
         self.committed()
