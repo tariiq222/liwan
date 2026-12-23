@@ -194,6 +194,28 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       expect(await jobs()).toBe(1)
     })
 
+    it('lets one of two workspaces in when both use one request id at once: the second waits for the first and is refused', async () => {
+      const actor = await starter(), request = randomUUID(), tenants = [await workspace(), await workspace()]
+      // The lock of the request id is held here first, so both calls are inside before either may look the id up.
+      const holder = await pool.connect()
+      let answers: Awaited<ReturnType<typeof start>>[]
+      try {
+        await holder.query('BEGIN')
+        await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`workspace-backup:${request}`])
+        const calls = Promise.all(tenants.map(tenant => start(actor, tenant, request)))
+        await vi.waitFor(async () => {
+          const waiting = await pool.query("SELECT count(*)::int AS n FROM pg_locks l JOIN pg_database d ON d.oid=l.database WHERE d.datname=current_database() AND l.locktype='advisory' AND NOT l.granted")
+          expect(waiting.rows[0].n).toBe(2)
+        })
+        expect(await jobs()).toBe(0)
+        await holder.query('COMMIT')
+        answers = await calls
+      } finally { await holder.query('ROLLBACK'); holder.release() }
+      expect(answers.map(response => response.status).sort()).toEqual([202, 409])
+      expect(answers.find(response => response.status === 409)).toEqual(refusal(409, 'idempotency_conflict'))
+      expect(await jobs()).toBe(1)
+    })
+
     it('answers 403 when the grant is revoked after the gate let the call in', async () => {
       const tenant = await workspace(), actor = await starter()
       const late = new Proxy(pool, { get(target, property) {
@@ -378,6 +400,24 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       const { job } = await queued()
       await tick(captureBy(undefined))
       await failedWith(job, 'backup_unavailable')
+    })
+
+    it('renews the lease to 120 seconds from now with every proof', async () => {
+      const { job } = await queued()
+      const left = async () => Number((await pool.query('SELECT extract(epoch FROM lease_until-clock_timestamp()) AS seconds FROM shared_jobs WHERE id=$1', [job])).rows[0].seconds)
+      await tick(captureBy(async ({ assertOwned }) => {
+        for (const remaining of [5, 40]) {
+          await pool.query("UPDATE shared_jobs SET lease_until=clock_timestamp()+$2::int*interval '1 second' WHERE id=$1", [job, remaining])
+          expect(await left()).toBeLessThanOrEqual(remaining)
+          await assertOwned()
+          const renewed = await left()
+          expect(renewed).toBeGreaterThan(110)
+          expect(renewed).toBeLessThanOrEqual(120)
+        }
+        return { capturedAt: CAPTURED_AT }
+      }))
+      // A failed expectation above would have ended the backup as failed.
+      expect((await row(job)).state).toBe('verified')
     })
 
     it('ends as failed when the lease is lost while it runs', async () => {

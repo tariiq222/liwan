@@ -29,7 +29,8 @@ export async function withTenantLabels<T extends { tenant_id: string }>(pool: Po
 /**
  * The overview counters and the `pending`/`attention` list filters they link to use the same statuses
  * (`operationStatusesOf`), so a counter and its list cannot drift apart. An abandoned shared job is `failed` and stays
- * in `attention` like any other failed operation: nothing in the model marks an operation as acknowledged.
+ * in `attention` like any other failed operation: nothing in the model marks an operation as acknowledged. The one exception is a failed
+ * on-demand backup (`capture`): the list shows it, but it is not counted, as it needs nobody's review and is asked for again when wanted.
  */
 export async function allOperationCounts(pool: Pool) {
   const result = await pool.query(`SELECT
@@ -38,7 +39,7 @@ export async function allOperationCounts(pool: Pool) {
     ((SELECT count(*) FROM operations WHERE status=ANY($1)) +
       (SELECT count(*) FROM shared_jobs WHERE state=ANY($1)))::int AS pending_operations,
     ((SELECT count(*) FROM operations WHERE status=ANY($2)) +
-      (SELECT count(*) FROM shared_jobs WHERE state=ANY($2)))::int AS failed_operations,
+      (SELECT count(*) FROM shared_jobs WHERE state=ANY($2) AND payload->>'operation' IS DISTINCT FROM 'capture'))::int AS failed_operations,
     (SELECT max(health_checked_at) FROM tenants) AS last_health_at`, [operationStatusesOf('pending'), operationStatusesOf('attention')])
   return result.rows[0]
 }
