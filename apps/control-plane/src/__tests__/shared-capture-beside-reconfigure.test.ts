@@ -11,7 +11,8 @@ describe.skipIf(!scratchUrl)('a paid reconfiguration beside another running job 
   const pool = new Pool({ connectionString: scratchUrl })
   beforeAll(() => setupScratch(pool))
   beforeEach(async () => { await pool.query('TRUNCATE shared_job_events, shared_jobs CASCADE') })
-  afterAll(() => pool.end())
+  // The running rows must not hold back the suites that share this database.
+  afterAll(async () => { await pool.query('TRUNCATE shared_job_events, shared_jobs CASCADE'); await pool.end() })
 
   async function paidBeside(operation: 'capture' | 'backup') {
     const seeded = await seedOrder(pool)

@@ -38,7 +38,7 @@ export async function switchSource(client: PoolClient, input: { tenantId: string
   if (state.source === to) throw new Error('entitlement_source_unchanged')
   await lockTenantJobs(client, tenantId)
   const busy = await client.query(`SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1 AND state IN ('queued','running','needs_intervention')
-    AND COALESCE(payload#>>'{authority,ai_push}','false')='false' LIMIT 1`, [tenantId])
+    AND COALESCE(payload#>>'{authority,ai_push}','false')='false' AND payload->>'operation' IS DISTINCT FROM 'capture' LIMIT 1`, [tenantId])
   if (busy.rowCount) throw new Error('entitlement_source_switch_busy')
   await client.query('UPDATE entitlement_releases SET authorized=false WHERE control_tenant_id=$1 AND source=$2 AND applied_at IS NULL AND authorized', [tenantId, state.source])
   await declareWriter(client, 'switch')

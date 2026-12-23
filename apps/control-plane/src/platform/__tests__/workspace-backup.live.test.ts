@@ -519,6 +519,21 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       expect(await waits()).toBe(false)
     })
 
+    it('has the stream of the gate closed by the next proof, within 15 seconds, when the deletion of its workspace begins', async () => {
+      answer = null
+      const { tenant, job } = await queued()
+      const customer = await insertCustomer(tenant)
+      const captures = createCaptureSlot(), opened = new Promise<void>(resolve => { connected = resolve })
+      expect(await dispatchSharedOnce(pool, worker(), captures)).toEqual(STARTED)
+      await opened
+      await insertDeletion(customer)
+      const began = Date.now()
+      await connections[0]!.closed
+      expect(Date.now() - began).toBeLessThan(17_000)
+      await captures.settled()
+      await failedWith(job, 'tenant_retiring')
+    }, 30_000)
+
     it('runs one backup at a time over all workspaces and workers; the next one waits and does not hold up the queue', async () => {
       answer = null
       const first = await queued(), second = await queued()

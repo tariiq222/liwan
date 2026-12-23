@@ -127,6 +127,26 @@ suite('entitlement source guards (schema_100)', () => {
       expect(await sourceOf(pool, tenant)).toBe('billing_source')
     })
 
+    it('goes on beside an on-demand backup, and is refused beside any other open job', async () => {
+      const add = (tenant: string, operation: string, state: string) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
+        VALUES($1::uuid,$2,$1::text,$3,repeat('a',64),'test',1,'beside a backup',$4)`, [randomUUID(), tenant, { operation }, state])
+      for (const state of ['queued', 'running']) {
+        const tenant = await seedTenant(pool, 'billing_source')
+        await add(tenant, 'capture', state)
+        await switchTo(tenant, 'manual')
+        expect(await sourceOf(pool, tenant)).toBe('manual')
+        for (const operation of ['provision', 'backup', 'restore', 'reconfigure']) {
+          const other = await seedTenant(pool, 'billing_source')
+          await add(other, 'capture', state)
+          await add(other, operation, state)
+          await expect(switchTo(other, 'manual'), `${operation} ${state}`).rejects.toThrow('entitlement_source_switch_busy')
+          expect(await sourceOf(pool, other)).toBe('billing_source')
+        }
+      }
+      // Nothing is left open for the suites that share this database.
+      await pool.query("UPDATE shared_jobs SET state='failed' WHERE reason='beside a backup'")
+    })
+
     it('revokes the old source\'s unapplied releases and keeps the applied one', async () => {
       const tenant = await seedTenant(pool, 'billing_source')
       const applied = release(tenant, 'billing_source'), pending = release(tenant, 'billing_source')
