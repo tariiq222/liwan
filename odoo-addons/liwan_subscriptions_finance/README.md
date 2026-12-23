@@ -32,6 +32,7 @@ the rest go on. In order:
    reported voided; one settled by a real payment is reported paid. This repairs what a hook could not tell (a payment
    cancelled in a way that fires no hook, a row changed outside the ORM).
 2. **Invoicing**, per live subscription and per ended one with an open invoice:
+
    - the due charge is `liwan.subscription._liwan_due_charges()` (amount above 0, from the due day; no advance invoicing);
    - the invoices left alone: one a charge carries, and a reversed one. On an ended subscription only the invoice of a
      settled charge is left alone, so a period whose money came back (a bounced cheque, an unreconciled payment) keeps its
