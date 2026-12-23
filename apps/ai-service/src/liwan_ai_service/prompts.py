@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, date, datetime
 
 from liwan_ai_service.contracts import AgentSpec, RunContext, ToolSpec, encode_tool_name
 
@@ -102,9 +103,9 @@ def _memory_lines(locale: str, notes: dict[str, list[str]]) -> list[str]:
 
 def system_prompt(locale: str, tools: list[ToolSpec], context: RunContext | None,
                   agent: AgentSpec | None = None, others: list[AgentSpec] | None = None,
-                  notes: dict[str, list[str]] | None = None) -> str:
+                  notes: dict[str, list[str]] | None = None, *, today: date | None = None) -> str:
     """The rules, who answers (``agent``, or the coordinator when None) and whom it may hand over to, the memory notes
-    when memory is on (``notes`` is None when it is off), then the tools."""
+    when memory is on (``notes`` is None when it is off), the tools, the current page, and today's UTC date."""
     memory = ["", *_memory_lines(locale, notes)] if notes is not None else []
     lines = [RULES[locale], "", *_agent_lines(locale, agent, others or []), *memory, "",
              "Tools available to this user:" if locale == "en" else "الأدوات المتاحة لهذا المستخدم:"]
@@ -115,4 +116,8 @@ def system_prompt(locale: str, tools: list[ToolSpec], context: RunContext | None
         where = f"{context.page} {context.id}" if context.id is not None else context.page
         lines.append("")
         lines.append(f"The user is currently looking at: {where}" if locale == "en" else f"المستخدم ينظر الآن إلى: {where}")
+    # The run request carries no user time zone, so UTC is stated in the line itself.
+    day = today or datetime.now(UTC).date()
+    lines.append("")
+    lines.append(f"Today's date: {day.isoformat()} (UTC)" if locale == "en" else f"تاريخ اليوم: {day.isoformat()} (UTC)")
     return "\n".join(lines)
