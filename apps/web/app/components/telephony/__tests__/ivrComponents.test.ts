@@ -127,6 +127,14 @@ function mountEditor(initial?: contracts.TelephonyIvrConfig, locks:{disabled?:bo
  const root=node();app.mount(root);return{app,root,value}
 }
 describe('IVR editor draft interactions',()=>{
+ it('offers a writer a new menu and takes it from a reader',async()=>{
+  const writer=mountEditor()
+  expect(byId(writer.root,'ivr-add-menu').props.disabled).toBe(false)
+  writer.app.unmount()
+  const reader=mountEditor(undefined,{disabled:true,readonly:true})
+  expect(byId(reader.root,'ivr-add-menu')).toBeUndefined()
+  reader.app.unmount()
+ })
  it('keeps listening to a menu greeting while the draft is locked',async()=>{
   const screen=mountEditor(undefined,{disabled:true,readonly:true})
   byId(screen.root,'select-menu').props.onClick();await Vue.nextTick()

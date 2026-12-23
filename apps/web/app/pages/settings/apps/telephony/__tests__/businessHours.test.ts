@@ -216,6 +216,18 @@ describe('business-hours settings API integration', () => {
   })
 })
 
+describe('the business-hours controls of a manager', () => {
+  it('offers every way to add and remove a window and an exception', async () => {
+    const screen = await mountCard()
+    for (const id of ['weekly-add-0', 'add-exception', 'exception-add-window-0', 'exception-remove-0']) expect(field(screen.root, `telephony-hours-${id}`).props.disabled, id).toBe(false)
+    field(screen.root, 'telephony-hours-weekly-add-0').props.onClick(); await Vue.nextTick()
+    expect(field(screen.root, 'telephony-hours-weekly-0-remove-0').props.disabled).toBe(false)
+    field(screen.root, 'telephony-hours-exception-add-window-0').props.onClick(); await Vue.nextTick()
+    expect(field(screen.root, 'telephony-hours-exception-0-remove-0').props.disabled).toBe(false)
+    screen.app.unmount()
+  })
+})
+
 describe('the business-hours card after the feature is withdrawn', () => {
   it('renders nothing while no closed destination is stored', async () => {
     const screen = await mountCard(true, true, true, null)

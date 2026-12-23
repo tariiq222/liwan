@@ -37,6 +37,11 @@ describe('payments manifest', () => {
     expect(canReach(readOnly, MANAGE)).toBe(false)
   })
 
+  it('offers a writer both changes: connecting a gateway and saving the order settings', () => {
+    const writer = { ...admin, capabilities: [MANAGE, 'payments.settings.manage'] }
+    for (const capability of writer.capabilities) expect(canReach(writer, capability), capability).toBe(true)
+  })
+
   it('appears in the settings pages of an administrator only, and is somewhere to land', () => {
     expect(visibleSettingsPages(admin).map(({ page }) => page.id)).toContain('payments')
     expect(visibleSettingsPages({ ...admin, capabilities: [] }).map(({ page }) => page.id)).not.toContain('payments')
