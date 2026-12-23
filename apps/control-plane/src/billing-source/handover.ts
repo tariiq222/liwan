@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg'
 import { transaction } from '../db.js'
+import { assertBillingSettled, BillingUnsettled, parkBillingSubscription } from '../commercial/billing-handover.js'
 import { OPEN_DELETION_STATES } from '../commercial/tenant-deletion-read.js'
 import { sourceOf, switchSource } from '../entitlements/source.js'
 import { customerOfTenant } from '../entitlements/store.js'
@@ -26,31 +27,18 @@ export async function bindSubscription(client: PoolClient, input: { subscription
 }
 
 /**
- * Stops billing's own renewal of the tenant's subscription, which is what `generateRenewals` reads. A renewal sweep that
- * still writes an order for it is refused by the source guard of the seam and fails inside billing's own tables.
- */
-export async function parkBillingSubscription(client: PoolClient, tenantId: string): Promise<void> {
-  await client.query('UPDATE subscriptions SET renewal_at=NULL,revision=revision+1 WHERE tenant_id=$1 AND renewal_at IS NOT NULL', [tenantId])
-}
-
-/**
  * Only the zero-total switch of the first customers is taken from billing, never a tenant with money in the old engine:
- * an active subscription with nothing pending, no order that is paid or unapplied, a customer row that names the tenant,
- * no open deletion request and a seam that is active. The customer row is locked by the caller; this takes the rest of
- * this writer's order: subscription, orders.
+ * the settled subscription of `assertBillingSettled` with no order that took or needs payment, a customer row that names the
+ * tenant, no open deletion request and a seam that is active. The customer row is locked by the caller; this takes the rest
+ * of this writer's order: subscription, orders.
  */
 async function assertBillingMayHandOver(client: PoolClient, tenantId: string, customerId: string | undefined): Promise<void> {
   if (!customerId) return refuse('customer_missing')
-  const subscription = (await client.query('SELECT * FROM subscriptions WHERE tenant_id=$1 FOR SHARE', [tenantId])).rows[0]
+  const subscription = await assertBillingSettled(client, tenantId, { moneyAllowed: false }).catch(error => {
+    if (error instanceof BillingUnsettled) return refuse(error.code)
+    throw error
+  })
   if (!subscription || subscription.customer_id !== customerId) return refuse('subscription_missing')
-  const clean = subscription.state === 'active' && !subscription.manual_suspension && !subscription.cancel_requested_at
-    && !subscription.target_revision_id && !(subscription.trial_ends_at && subscription.trial_ends_at > new Date())
-  if (!clean) return refuse('subscription_not_settled')
-  const lock = await client.query("SELECT 1 FROM free_base_locks WHERE subscription_id=$1 AND state IN ('pending','ordered')", [subscription.id])
-  if (lock.rowCount) return refuse('free_base_lock_open')
-  const orders = await client.query(`SELECT 1 FROM orders WHERE subscription_id=$1 AND NOT cancelled
-    AND (payment_state<>'not_required' OR fulfillment_state<>'applied') FOR SHARE`, [subscription.id])
-  if (orders.rowCount) return refuse('order_open')
   const deletion = await client.query('SELECT 1 FROM tenant_deletion_requests WHERE customer_id=$1 AND state=ANY($2::text[])', [customerId, OPEN_DELETION_STATES])
   if (deletion.rowCount) return refuse('deletion_open')
   const status = (await client.query('SELECT status FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0]?.status

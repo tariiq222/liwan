@@ -75,7 +75,7 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `credits.ts` | pack ledger: `recordPaidInvoice`, `resolveHeldCredits`, `storageCreditMb`, `packCreditTotal` |
 | `release-sink.ts` | `billingSourceReleaseSink` (`ReleaseSink` for source `billing_source`) |
 | `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs |
-| `handover.ts` | `handOver` (to `billing_source`), `parkBillingSubscription`, `bindSubscription` (for C6) |
+| `handover.ts` | `handOver` (to `billing_source`), `bindSubscription` (for C6); `parkBillingSubscription` and the settled check live in `commercial/billing-handover.ts` |
 
 ## 3. Migration (one file; schema_100; 099 belongs to the platform API part)
 
@@ -623,7 +623,7 @@ export function packCreditTotal(db: Queryable, customerId: string, kind: 'ai'): 
 export const billingSourceReleaseSink: ReleaseSink
 export function recoverDeliveries(pool: Pool, now: Date): Promise<void>
 export function handOver(pool: Pool, input: { tenantId: string; subscriptionId: string; actor: string; reason: string }, ctx: BillingSourceContext): Promise<void>
-export function parkBillingSubscription(client: PoolClient, tenantId: string): Promise<void>
+// in commercial/billing-handover.ts, shared with the manual grant: parkBillingSubscription(client, tenantId), assertBillingSettled(client, tenantId, { moneyAllowed })
 export function bindSubscription(client: PoolClient, input: { subscriptionId: string; tenantId: string }): Promise<void>
 // seam additions (C): source.ts, store.ts, lifecycle.ts, delivery.ts
 export type TenantSource = 'billing' | 'billing_source' | 'manual'

@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
 import type { ReleaseSink } from '../entitlements/sinks.js'
+import { assertNewestAuthorized, requeueUnstartedReleases } from '../entitlements/delivery.js'
 import { markApplied, releaseOf } from '../entitlements/store.js'
 import { resolveIssue } from './issues.js'
 import { reportDelivery } from './writeback.js'
@@ -15,17 +16,13 @@ async function lock(client: PoolClient, job: SharedReconfigureJob): Promise<void
 }
 
 /**
- * The job must deliver the newest authorized release of this source. The
- * tenant runs one revision at a time and refuses any other predecessor (`stale_target`), so a superseded release must
- * never be delivered. A tenant no subscription is bound to has nothing that may release anything (`order_not_released`).
+ * The job must deliver the newest authorized release of this source (`assertNewestAuthorized`). A tenant no subscription is
+ * bound to has nothing that may release anything (`order_not_released`).
  */
 async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Promise<void> {
   const bound = await client.query('SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1', [job.controlTenantId])
   if (!bound.rowCount) throw Error('order_not_released')
-  const target = job.authority.target_revision_id
-  const newest = (await client.query(`SELECT id,revision_id FROM entitlement_releases WHERE control_tenant_id=$1 AND source='billing_source' AND authorized
-    ORDER BY created_at DESC,id DESC LIMIT 1`, [job.controlTenantId])).rows[0]
-  if (!newest || newest.id !== job.authority.order_id || newest.revision_id !== target) throw Error('stale_target')
+  await assertNewestAuthorized(client, job, 'billing_source')
 }
 
 /**
@@ -50,20 +47,6 @@ async function applied(pool: Pool, input: { releaseId: string }): Promise<void> 
 }
 
 /**
- * An expired claim can precede the transaction that records the start journal. Put that job back through normal
- * dispatch, for an authorized unapplied release of this source (a job of a revoked release stays refused).
- */
-async function requeueUnstarted(pool: Pool): Promise<void> {
-  await pool.query(`UPDATE shared_jobs job SET state='queued'
-    FROM entitlement_releases rel JOIN tenants tenant ON tenant.id=rel.control_tenant_id
-    WHERE rel.id::text=job.payload#>>'{authority,order_id}' AND rel.control_tenant_id=job.control_tenant_id
-    AND rel.source='billing_source' AND rel.authorized AND rel.applied_at IS NULL
-    AND tenant.commercial_mode='saas' AND tenant.operations_enabled=true
-    AND job.payload->>'operation'='reconfigure'
-    AND job.state='needs_intervention' AND job.attempt_id IS NOT NULL AND job.journal IS NULL`)
-}
-
-/**
  * This source's bookkeeping for a release it issued. A failed or abandoned delivery records nothing here: the job row
  * and its journal are the record, and `recoverDeliveries` reads them. This source issues no recoverable predecessors.
  */
@@ -75,5 +58,5 @@ export const billingSourceReleaseSink: ReleaseSink = {
   async retryQueued() {},
   lock,
   verifyTarget,
-  requeueUnstarted,
+  requeueUnstarted: pool => requeueUnstartedReleases(pool, 'billing_source'),
 }

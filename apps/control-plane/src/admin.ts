@@ -13,7 +13,8 @@ import { lockOwners, normalizeEmail } from './admin-auth/accounts.js'
 import { assertLoopbackDatabase, ensureDevOwner } from './admin-auth/dev-owner.js'
 import { inviteAccount, issueReset } from './admin-auth/enrollment.js'
 import { hostOperatorActor, recoverRegistry } from './shared/registry-store.js'
-import { handOver } from './billing-source/handover.js'
+import { reason, uuid } from './admin-cli/args.js'
+import { commands } from './admin-cli/index.js'
 
 const config = getConfig()
 const pool = createPool(config.databaseUrl)
@@ -21,16 +22,6 @@ const [command, ...args] = process.argv.slice(2)
 function adminOrThrow() {
   if (!config.admin) throw new Error('ADMIN_SECRET_KEYS, ADMIN_SECRET_KEY_ID, ADMIN_RP_ID and ADMIN_ORIGIN are required')
   return config.admin
-}
-/** The HTTP routes' rule (reasonRequestSchema): trim first, then 3-1000 characters. */
-function reason(text: string | undefined): string {
-  const trimmed = text?.trim()
-  if (!trimmed || trimmed.length < 3 || trimmed.length > 1000) throw new Error('reason of 3-1000 characters required')
-  return trimmed
-}
-function uuid(text: string | undefined): string {
-  if (!text || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(text)) throw new Error('UUID required')
-  return text
 }
 /** PostgreSQL refused a second row for one unique key: a concurrent import of the same version stored it first. */
 function isUniqueViolation(error: unknown): boolean {
@@ -212,14 +203,9 @@ try {
     if (!config.tenantRegistryPath) throw new Error('registry_unavailable: LIWAN_TENANT_REGISTRY_PATH is not configured')
     const { snapshotRevision } = await recoverRegistry(pool, config.tenantRegistryPath, hostOperatorActor(), why)
     process.stdout.write(`registry_recovered snapshotRevision=${snapshotRevision}\n`)
-  } else if (command === 'billing-source-adopt') {
-    // Hands a workspace to the Liwan billing source: its subscription feeds the tenant from now on (src/billing-source/handover.ts).
-    const [tenantText, subscriptionText, why] = args
-    if (!config.billingSource) throw new Error('billing_source_unavailable: LIWAN_BILLING_SOURCE_MAPPING is not configured')
-    if (!subscriptionText || !/^[1-9][0-9]{0,17}$/.test(subscriptionText)) throw new Error('Liwan subscription id required')
-    await handOver(pool, { tenantId: uuid(tenantText), subscriptionId: subscriptionText, actor: 'operator', reason: reason(why) }, { mapping: config.billingSource.mapping, now: () => new Date() })
-    process.stdout.write(`billing_source_adopted tenant=${tenantText} subscription=${subscriptionText}\n`)
-  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host), billing-source-adopt <tenant-id> <subscription-id> <reason>')
+  } else if (Object.hasOwn(commands, command ?? '')) {
+    await commands[command!]!({ pool, config, out: (line) => process.stdout.write(`${line}\n`) }, args)
+  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host), suspend, resume, operation-retry, operation-cancel, actor-grant, actor-revoke, deletion-withdraw, billing-source-adopt, billing-source-activate, billing-source-deactivate, entitlement-grant (break-glass: --reason, --operator, --dry-run)')
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : 'admin command failed'}\n`)
   process.exitCode = 1
