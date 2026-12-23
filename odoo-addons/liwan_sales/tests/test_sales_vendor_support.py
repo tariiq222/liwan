@@ -82,12 +82,10 @@ class TestSalesSupportApprovesNoDiscount(SalesWriteCase):
         )
         self.set_discount_limit(10)
         above, within = (self.product_line(self.plain, discount_percent=percent) for percent in (15, 10))
-        body = self.refused(self.api_as(support, 'POST', '/api/v1/sales/orders', self.body(above)),
-                            403, 'forbidden', 'lines.0.discount_percent')
-        self.assertEqual(body['details'], {'reason': 'discount_above_limit'})
+        self.refused(self.api_as(support, 'POST', '/api/v1/sales/orders', self.body(above)), 403, 'support_cannot_decide')
         saved = self.post(support, self.body(within))
         line_id = saved['lines'][0]['id']
         raised = self.api_as(support, 'PATCH', f"/api/v1/sales/orders/{saved['id']}", {'lines': [{**above, 'id': line_id}]})
-        self.refused(raised, 403, 'forbidden', 'lines.0.discount_percent')
+        self.refused(raised, 403, 'support_cannot_decide')
         approved = self.patch_order(self.manager, saved['id'], {'lines': [{**above, 'id': line_id}]})
         self.assertEqual(approved['lines'][0]['discount_percent'], 15.0)

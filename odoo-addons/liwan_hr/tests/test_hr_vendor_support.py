@@ -191,6 +191,29 @@ class TestHrVendorSupport(LeaveApprovalCase):
         self.assertIn(self.officer.partner_id, leave.message_partner_ids)
         self.assertNotIn(self.support.partner_id, leave.message_partner_ids)
 
+    def test_a_support_account_named_manager_and_time_off_approver_follows_no_allocation(self):
+        self.name_support_as_manager()
+        balance = self.env['hr.leave.type'].create({
+            'name': 'Followed balance', 'requires_allocation': True, 'leave_validation_type': 'hr',
+            'allocation_validation_type': 'hr', 'work_entry_type_id': self.annual.work_entry_type_id.id,
+        })
+        # Stock subscribes the employee's manager and time-off approver to an allocation the officers validate.
+        allocation = self.env['hr.leave.allocation'].create({
+            'employee_id': self.staff.id, 'holiday_status_id': balance.id, 'number_of_days': 5,
+        })
+        self.assertIn(self.employee.partner_id, allocation.message_partner_ids)
+        self.assertNotIn(self.support.partner_id, allocation.message_partner_ids)
+        allocation.message_subscribe(partner_ids=(self.support.partner_id | self.officer.partner_id).ids)
+        allocation.invalidate_recordset()
+        self.assertIn(self.officer.partner_id, allocation.message_partner_ids)
+        self.assertNotIn(self.support.partner_id, allocation.message_partner_ids)
+        # A manager of the customer's own still follows.
+        self.staff.write({'parent_id': self.manager_employee.id, 'leave_manager_id': self.manager_user.id})
+        followed = self.env['hr.leave.allocation'].create({
+            'employee_id': self.staff.id, 'holiday_status_id': balance.id, 'number_of_days': 5,
+        })
+        self.assertIn(self.manager_user.partner_id, followed.message_partner_ids)
+
     def test_an_expense_claim_falls_back_to_the_approvers_when_the_manager_is_support(self):
         self.name_support_as_manager()
         for enabled in (True, False):

@@ -216,7 +216,7 @@ class ProjectProject(models.Model):
         if 'liwan_completion_approver_id' not in merged and 'default_liwan_completion_approver_id' in ctx:
             merged['liwan_completion_approver_id'] = ctx['default_liwan_completion_approver_id']
         if 'user_id' not in merged:
-            merged['user_id'] = self.env.uid
+            merged['user_id'] = self._liwan_default_manager(merged['liwan_completion_approval']).id
         if 'company_id' not in merged:
             merged['company_id'] = self.env.company.id
         return merged
@@ -224,13 +224,14 @@ class ProjectProject(models.Model):
     def _liwan_check_create_requirements(self, vals):
         settings = self.env['liwan.pmo.settings']._core_values()
         manager_id = vals.get('user_id')
-        if settings['require_manager_on_create'] and not manager_id:
+        mode = vals.get('liwan_completion_approval', 'none')
+        # A caller who may not be the manager creates the project without one, and the customer names its manager.
+        if settings['require_manager_on_create'] and not manager_id and self._liwan_default_manager(mode):
             raise UserError(self.env._("A project manager is required to create a project."))
         if manager_id:
             self._liwan_check_manager_user(self.env['res.users'].browse(manager_id).exists())
         if settings['require_end_date_on_create'] and not vals.get('date'):
             raise UserError(self.env._("An end date is required to create a project."))
-        mode = vals.get('liwan_completion_approval', 'none')
         if mode not in COMPLETION_APPROVAL_VALUES:
             raise UserError(self.env._("Unknown completion approval mode."))
         if mode == 'specific_user' and not vals.get('liwan_completion_approver_id'):

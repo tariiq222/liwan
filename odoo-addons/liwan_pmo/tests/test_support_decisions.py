@@ -104,3 +104,59 @@ class TestPmoSupportDecisions(LiwanPmoCase):
         self.authenticate('api_mgr', 'api_mgr_pass_123')
         accepted = self.api('POST', f'{path}/completion/accept', body)
         self.assertEqual((accepted.status_code, accepted.json()['state']), (200, 'done'), accepted.text)
+
+    # --- the manager of a project whose manager decides completion ----------------------------------------
+
+    def set_completion_default(self, mode):
+        self.env['liwan.pmo.settings'].set_values({
+            'default_completion_approval': mode, 'require_manager_on_create': True, 'require_end_date_on_create': False,
+        })
+
+    def copied_manager(self, name):
+        response = self.api('POST', f'/api/v1/projects/{self.project.id}/copy', {'name': name, 'start_date': '2030-03-01'})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()['manager']
+
+    def test_a_copy_by_support_keeps_a_manager_who_may_decide(self):
+        self.set_completion_default('project_manager')
+        self.as_support()
+        self.assertEqual(self.copied_manager('Kept manager')['id'], self.manager.id)
+        copy = self.env['project.project'].search([('name', '=', 'Kept manager')])
+        self.assertEqual((copy.user_id, copy.liwan_completion_approval), (self.manager, 'project_manager'))
+        self.project.user_id = self.support
+        self.assertIsNone(self.copied_manager('Managed by support'))
+        archived = new_test_user(self.env, login='pmo_left_dec', groups='liwan_core.group_employee')
+        self.project.user_id = archived
+        archived.active = False
+        self.assertIsNone(self.copied_manager('Managed by a leaver'))
+        self.project.user_id = self.manager
+        self.set_completion_default('none')
+        self.assertEqual(self.copied_manager('No decision')['id'], self.support.id)
+
+    def test_a_copy_by_a_customer_is_managed_by_its_author(self):
+        self.set_completion_default('project_manager')
+        self.project.user_id = self.sponsor
+        self.authenticate('api_mgr', 'api_mgr_pass_123')
+        self.assertEqual(self.copied_manager('Customer copy')['id'], self.manager.id)
+
+    def test_support_creates_a_project_without_naming_a_manager(self):
+        self.set_completion_default('project_manager')
+        self.as_support()
+        self.assertIsNone(self.api('GET', '/api/v1/settings/projects/create-defaults').json()['default_manager_id'])
+        created = self.api('POST', '/api/v1/projects', {'name': 'Open manager'})
+        self.assertEqual((created.status_code, created.json().get('manager')), (201, None), created.text)
+        self.assertEqual(created.json()['completion_approval'], 'project_manager')
+        # An explicit "no manager" still meets the company's requirement.
+        emptied = self.api('POST', '/api/v1/projects', {'name': 'Emptied', 'user_id': None})
+        self.assertEqual((emptied.status_code, emptied.json()['field']), (422, 'user_id'), emptied.text)
+        named = self.api('POST', '/api/v1/projects', {'name': 'Named support', 'user_id': self.support.id})
+        self.assertEqual((named.status_code, named.json()['code']), (422, 'invalid'), named.text)
+        self.assertIn('Vendor support cannot be the project manager', named.json()['message'])
+        given = self.api('POST', '/api/v1/projects', {'name': 'Given', 'user_id': self.manager.id})
+        self.assertEqual((given.status_code, given.json()['manager']['id']), (201, self.manager.id), given.text)
+        self.set_completion_default('none')
+        self.assertEqual(
+            self.api('GET', '/api/v1/settings/projects/create-defaults').json()['default_manager_id'], self.support.id,
+        )
+        own = self.api('POST', '/api/v1/projects', {'name': 'Support manages'})
+        self.assertEqual((own.status_code, own.json()['manager']['id']), (201, self.support.id), own.text)

@@ -4,6 +4,8 @@ const draft = defineModel<ProjectBasicsDraft>({ required: true })
 const props = defineProps<{
   disabled?: boolean
   requireManager?: boolean
+  /** The project's manager decides its completion requests, so only people who may decide are offered. */
+  managerDecides?: boolean
   requireEndDate?: boolean
   managerName?: string | null
   errors?: { name?: string; user_id?: string; date_end?: string }
@@ -63,7 +65,7 @@ function addObjective() { draft.value.objectives.push({ goal: '', metric: '', ta
     </UFormField>
     <UButton type="button" color="neutral" variant="link" :disabled="locked" :aria-expanded="details" :label="t('projects.basics.details')" @click="details = !details" />
     <UFormField v-if="details || requireManager && !draft.user_id" :label="t('projects.charter.fields.manager')" :error="props.errors?.user_id" :required="requireManager">
-      <SharedPersonPicker :model-value="draft.user_id" value-key="user_id" :known="draft.user_id && managerName ? [{id: draft.user_id, name: managerName}] : []" :disabled="locked" :aria-label="t('projects.charter.fields.manager')" :aria-required="requireManager" data-testid="project-create-manager" @resolve="people => draft.user_id = people[0]?.id ?? null" />
+      <SharedPersonPicker :model-value="draft.user_id" :deciders="managerDecides" value-key="user_id" :known="draft.user_id && managerName ? [{id: draft.user_id, name: managerName}] : []" :disabled="locked" :aria-label="t('projects.charter.fields.manager')" :aria-required="requireManager" data-testid="project-create-manager" @resolve="people => draft.user_id = people[0]?.id ?? null" />
     </UFormField>
     <UFormField v-if="details" :label="t('projects.charter.fields.date_start')">
       <SharedDateField v-model="draft.date_start" :disabled="locked" :aria-label="t('projects.charter.fields.date_start')" data-testid="project-create-start-date" />

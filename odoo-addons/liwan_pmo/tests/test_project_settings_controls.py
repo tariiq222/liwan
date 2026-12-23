@@ -63,7 +63,9 @@ class TestProjectSettingsControls(LiwanPmoCase):
         self.authenticate('api_mgr', 'api_mgr_pass_123')
         defaults = self.api('GET', '/api/v1/settings/projects/create-defaults')
         self.assertEqual(defaults.status_code, 200)
-        self.assertEqual(set(defaults.json()), {'require_manager_on_create', 'require_end_date_on_create', 'default_manager_id'})
+        self.assertEqual(set(defaults.json()), {
+            'require_manager_on_create', 'require_end_date_on_create', 'default_completion_approval', 'default_manager_id',
+        })
         self.assertEqual(defaults.json()['default_manager_id'], self.manager.id)
         self.assertNotIn('default_stages', defaults.json())
 

@@ -14,6 +14,8 @@ const draft = defineModel<CharterDraft>({ required: true })
 const props = defineProps<{
   readonly?: boolean
   disabled?: boolean
+  /** The project's manager decides its completion requests, so only people who may decide are offered. */
+  managerDecides?: boolean
   fieldErrors?: Partial<Record<CharterFieldKey, string>>
   // The charter wizard renders one step at a time: only these fields show.
   // Absent, every field renders (the full single-surface form).
@@ -236,13 +238,13 @@ const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.valu
         <div v-else class="flex min-w-0 items-center gap-1">
           <SharedPersonPicker
             id="charter-manager"
+            :deciders="managerDecides"
             :model-value="draft.userId"
             value-key="user_id"
             :known="draft.userId != null ? [{ id: draft.userId, name: draft.managerName ?? '' }] : []"
             :placeholder="t('projects.settings.noManager')"
             :disabled="controlsDisabled"
             aria-labelledby="charter-manager-label charter-manager"
-
             data-testid="project-create-manager"
             @resolve="onManagerResolve"
           />

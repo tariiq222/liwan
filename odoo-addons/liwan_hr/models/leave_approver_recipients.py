@@ -3,6 +3,12 @@
 from odoo import models
 
 
+def _followers_without_support(records, partner_ids):
+    """Stock makes the named approvers followers, who then hear of every step of the leave or the allocation."""
+    support = records.env['liwan.access.service']._liwan_vendor_support_users().partner_id
+    return [partner_id for partner_id in partner_ids or [] if partner_id not in support.ids]
+
+
 class HrLeave(models.Model):
     _inherit = 'hr.leave'
 
@@ -11,10 +17,9 @@ class HrLeave(models.Model):
         return super()._get_responsible_for_approval().filtered(lambda user: not service._liwan_is_vendor_support(user))
 
     def message_subscribe(self, partner_ids=None, subtype_ids=None):
-        """Stock makes the named approver a follower, who then hears of every step of the leave."""
-        support = self.env['liwan.access.service']._liwan_vendor_support_users().partner_id
-        followers = [partner_id for partner_id in partner_ids or [] if partner_id not in support.ids]
-        return super().message_subscribe(partner_ids=followers, subtype_ids=subtype_ids)
+        return super().message_subscribe(
+            partner_ids=_followers_without_support(self, partner_ids), subtype_ids=subtype_ids,
+        )
 
     def message_notify(self, *, partner_ids=False, **kwargs):
         """Stock tells the named approvers of a refusal or a cancellation here, past `_get_responsible_for_approval`."""
@@ -32,3 +37,8 @@ class HrLeaveAllocation(models.Model):
     def _get_responsible_for_approval(self):
         service = self.env['liwan.access.service']
         return super()._get_responsible_for_approval().filtered(lambda user: not service._liwan_is_vendor_support(user))
+
+    def message_subscribe(self, partner_ids=None, subtype_ids=None):
+        return super().message_subscribe(
+            partner_ids=_followers_without_support(self, partner_ids), subtype_ids=subtype_ids,
+        )

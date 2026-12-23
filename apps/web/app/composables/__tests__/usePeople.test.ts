@@ -6,11 +6,17 @@ import { PEOPLE_ENDPOINT, peopleSearch } from '../usePeople'
 describe('the pickers that choose a decider', () => {
   const pickers = (file: string) => readFileSync(resolve(import.meta.dirname, '../../components', file), 'utf8').match(/<SharedPersonPicker[^>]*/g) ?? []
 
-  it('ask for the people who may decide: the process reviewers and the project sponsor, not the project manager', () => {
+  it('ask for the people who may decide: the process reviewers and the project sponsor', () => {
     expect(pickers('operations/ProcessForm.vue').map(tag => /\sdeciders\s/.test(tag))).toEqual([true])
     const charter = pickers('pmo/projects/ProjectCharterFields.vue')
     expect(charter.find(tag => tag.includes('id="charter-sponsor"'))).toMatch(/\sdeciders\s/)
-    expect(charter.find(tag => tag.includes('id="charter-manager"'))).not.toMatch(/\sdeciders\s/)
+  })
+
+  it('ask for them as the project manager only where that manager decides completion', () => {
+    const charter = pickers('pmo/projects/ProjectCharterFields.vue')
+    expect(charter.find(tag => tag.includes('id="charter-manager"'))).toContain(':deciders="managerDecides"')
+    const form = readFileSync(resolve(import.meta.dirname, '../../components/pmo/projects/ProjectCharterForm.vue'), 'utf8')
+    expect(form).toContain(`:manager-decides="project.completion_approval === 'project_manager'"`)
   })
 })
 

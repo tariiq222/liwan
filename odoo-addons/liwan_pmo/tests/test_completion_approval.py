@@ -267,18 +267,19 @@ class TestCompletionApproval(LiwanPmoCase):
     def test_vendor_support_manages_no_project_whose_manager_decides_completion(self):
         support = new_test_user(self.env, login='psc_support_mgr', groups='liwan_core.group_vendor_support')
         decided, _task = self._project('project_manager')
-        with self.assertRaisesRegex(UserError, 'approval capability'):
+        with self.assertRaisesRegex(UserError, 'Vendor support cannot be the project manager'):
             self.env['project.project'].with_user(self.manager).create({
                 'name': 'Support decides', 'user_id': support.id, 'liwan_completion_approval': 'project_manager',
             })
         self.authenticate('api_mgr', 'api_mgr_pass_123')
         handed = self.api('PATCH', f'/api/v1/projects/{decided.id}', {'user_id': support.id})
         self.assertEqual((handed.status_code, handed.json()['code']), (422, 'invalid'), handed.text)
+        self.assertIn('Vendor support cannot be the project manager', handed.json()['message'])
         self.assertEqual(decided.user_id, self.manager)
         # Support may manage a project that asks for no completion decision, and only that one.
         plain, _task = self._project('none')
         plain.user_id = support
-        with self.assertRaisesRegex(UserError, 'approval capability'):
+        with self.assertRaisesRegex(UserError, 'Vendor support cannot be the project manager'):
             plain.write({'liwan_completion_approval': 'project_manager'})
         plain.write({'liwan_completion_approval': 'project_manager', 'user_id': self.manager.id})
         self.assertEqual((plain.user_id, plain.liwan_completion_approval), (self.manager, 'project_manager'))

@@ -388,10 +388,7 @@ class LiwanSalesService(models.AbstractModel):
         lines. Every product line write carries ``price_unit`` (D6): stock would otherwise reprice it from the list
         price on a quantity change."""
         limit = self.env['liwan.sales.settings']._liwan_current().discount_limit_percent
-        approves = (
-            DISCOUNTS_APPROVE in self.env['liwan.sales.visibility']._liwan_keys(self.env.user, company)
-            and self.env['liwan.access.service']._liwan_may_decide()
-        )
+        approves = DISCOUNTS_APPROVE in self.env['liwan.sales.visibility']._liwan_keys(self.env.user, company)
         plan = []
         seen = set()
         for sequence, entry in enumerate(entries):
@@ -425,11 +422,13 @@ class LiwanSalesService(models.AbstractModel):
             unchanged = line and (line.product_id, line.product_uom_qty, line.discount) == (
                 variant, entry['quantity'], entry['discount'],
             )
-            if limit and entry['discount'] > limit and not approves and not unchanged:
-                _forbidden(
-                    f'a discount above {limit}% needs {DISCOUNTS_APPROVE}', field=f'{field}.discount_percent',
-                    details={'reason': 'discount_above_limit'},
-                )
+            if limit and entry['discount'] > limit and not unchanged:
+                self.env['liwan.access.service']._liwan_require_decider()
+                if not approves:
+                    _forbidden(
+                        f'a discount above {limit}% needs {DISCOUNTS_APPROVE}', field=f'{field}.discount_percent',
+                        details={'reason': 'discount_above_limit'},
+                    )
             plan.append((line, vals))
         return plan
 
