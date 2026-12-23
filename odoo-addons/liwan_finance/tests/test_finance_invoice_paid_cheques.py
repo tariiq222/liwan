@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """``finance.invoice.paid`` for an invoice settled by a cheque: announced when the bank collects it, never before."""
-from odoo import Command
+from datetime import timedelta
+
+from odoo import Command, fields
 from odoo.tests import new_test_user, tagged
 
 from .cheque_common import DAY, DEPOSITS, ChequeCase
@@ -9,6 +11,7 @@ from .paid_event_common import BACKFILL, UNMARK, PaidEventMixin
 from .write_common import PASSWORD
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
+from odoo.addons.liwan_integrations_sa.models.constants import DELIVERY_RETENTION
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -311,3 +314,17 @@ class TestFinanceInvoicePaidCheques(PaidEventMixin, ChequeCase):
         self.assertFalse(unsent.liwan_paid_announced_at)
         self.bank_match(self.transit(cheque))
         self.assertEqual(self.announced(), [sent.id])
+
+    def test_the_upgrade_keeps_a_mark_older_than_the_outbox(self):
+        """Its event may have been sent and purged, so its absence proves nothing."""
+        waiting, recent = (self.make_move() for _index in range(2))
+        cheque = self.record(waiting)
+        self.record(recent, number='C-2')
+        self.run_migration(BACKFILL)
+        now = fields.Datetime.now()
+        waiting.write({'liwan_paid_announced_at': now - DELIVERY_RETENTION - timedelta(hours=1)})
+        recent.write({'liwan_paid_announced_at': now - DELIVERY_RETENTION + timedelta(hours=1)})
+        self.run_migration(UNMARK)
+        self.assertEqual((waiting | recent).filtered('liwan_paid_announced_at'), waiting)
+        self.bank_match(self.transit(cheque))
+        self.assertFalse(self.events())
