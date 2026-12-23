@@ -1584,7 +1584,8 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
 - Exactly once: `liwan_paid_announced_at` is written and flushed before the emit. The announcement is decided once, also
   when nobody listens or the feature is off, so an endpoint created later never receives history (the `19.0.1.26.0`
   migration marks every already paid invoice). Odoo's REPEATABLE READ makes a concurrent claim fail with a serialization
-  error that Odoo retries. A copy or a reversal does not inherit the mark. An invoice unreconciled and paid again is not
+  error: a request is retried, a cron (e.g. autopost posting a zero-total scheduled invoice) rolls back and its next run
+  does it, so nothing is lost or doubled. A copy or a reversal does not inherit the mark. An invoice unreconciled and paid again is not
   announced again, and a refund is its own later fact.
 - The claim and the event data are elevated (documented `sudo()` case): a branch invoice may use the journal and products of
   its parent company, which a payer scoped to the branch cannot read, and announcing must not refuse the payment.

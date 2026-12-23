@@ -126,6 +126,11 @@ class TestFinanceInvoicePaidEvent(LiwanFinanceWriteCase):
             ],
         })
         self.assertTrue(move.liwan_paid_announced_at)
+        # Stock's payment registration marks the invoice itself, so the claim is checked on its own.
+        move.write({'liwan_paid_announced_at': False, 'is_manually_modified': False})
+        move._liwan_announce_paid()
+        self.assertTrue(move.liwan_paid_announced_at)
+        self.assertFalse(move.is_manually_modified)
 
     def test_the_data_has_exactly_the_contract_keys_and_plain_numbers(self):
         move = self.make_move(lines=[self.line(self.crm, 5), self.line(self.codeless, 0.1)])

@@ -48,9 +48,9 @@ class AccountMove(models.Model):
         """Claim the paid invoices of ``self`` and emit one event for each, in id order, in this transaction.
 
         The claim is a plain write flushed before anything is emitted. Odoo runs under REPEATABLE READ, so a
-        concurrent transaction that claimed the same invoice makes this write fail with a serialization error (Odoo
-        retries the request, which then finds the claim and emits nothing), and a rollback undoes both the claim and
-        the event. Each event belongs to the invoice's own company, not to the company of the user.
+        concurrent transaction that claimed the same invoice makes this write fail with a serialization error, and a
+        rollback undoes both the claim and the event. A request is retried and then finds the claim; a cron (autopost
+        posting a zero-total invoice) rolls back and the next run does it, so nothing is lost or doubled. Each event belongs to the invoice's own company, not to the company of the user.
 
         Elevated on purpose (one documented case in tools/arch_documented_sudo.json): stock's ``account.move.write``
         reads the journal, and the event reads the products and the customer. A branch invoice may use those of its
@@ -60,7 +60,9 @@ class AccountMove(models.Model):
         claimed = self.sudo().filtered(lambda move: move._liwan_paid_announceable()).sorted('id')
         if not claimed:
             return
-        claimed.write({'liwan_paid_announced_at': fields.Datetime.now()})
+        # The claim is bookkeeping, not a user edit: no dynamic line sync and no ``is_manually_modified``.
+        claimed.with_context(skip_invoice_sync=True, skip_is_manually_modified=True).write(
+            {'liwan_paid_announced_at': fields.Datetime.now()})
         claimed.flush_recordset(['liwan_paid_announced_at'])
         for move in claimed:
             events = self.env['liwan.integration.event'].with_company(move.company_id)
