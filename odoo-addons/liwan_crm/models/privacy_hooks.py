@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
+from odoo.exceptions import ConcurrencyError
 
 from .crm_lead import PROPERTIES_FIELD
 from odoo.addons.liwan_customers.models.privacy_hooks import (
@@ -20,6 +21,7 @@ OWNER = 'liwan_crm'
 LEAD_KEY = 'crm_leads'
 CALL_KEY = 'crm_calls'
 REFERENCE_KEY = 'crm_lead_references'
+REFERENCE_RACE = 'a reference was stored on a lead of the customer after this snapshot opened; the request is replayed'
 
 
 def lead_domain(partners):
@@ -129,6 +131,25 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
         ]
 
     @api.model
+    def _liwan_refuse_unseen_references(self, leads, references):
+        """Replay the erase when an integration key stored a reference on ``leads`` that this snapshot cannot see.
+
+        A first reference is an insert, which does not conflict with the erase at REPEATABLE READ and would survive it.
+        Call it after every lead was written: the writes, flushed here, hold the rows a first reference locks, so one
+        still running has committed by now and a later one fails (``liwan.crm.lead.reference._liwan_report``). A cursor
+        of its own (a new snapshot, the same user and context, so the same ACLs and rules) then sees every reference
+        there is. ``ConcurrencyError`` makes Odoo's ``retrying`` replay the request in a snapshot that sees them too.
+        """
+        if not leads:
+            return
+        leads.flush_recordset()
+        with self.env.registry.cursor() as cr:
+            fresh = api.Environment(cr, self.env.uid, self.env.context)['liwan.crm.lead.reference']
+            stored = fresh.search([('lead_id', 'in', leads.ids)]).ids
+        if set(stored) - set(references.ids):
+            raise ConcurrencyError(REFERENCE_RACE)
+
+    @api.model
     def _liwan_subject_erase(self, partners):
         leads, calls, references = self._liwan_crm_subject(partners)
         incomplete = [
@@ -150,6 +171,7 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
             lead.with_context(tracking_disable=True).write({
                 **cleared, 'name': ERASED_NAME % lead.id, PROPERTIES_FIELD: False,
             })
+        self._liwan_refuse_unseen_references(leads, references)
         calls.with_context(tracking_disable=True).write({name: False for name in CALL_PERSONAL_FIELDS})
         references.unlink()
         return {**counts, LEAD_KEY: len(leads), CALL_KEY: len(calls), REFERENCE_KEY: len(references)}

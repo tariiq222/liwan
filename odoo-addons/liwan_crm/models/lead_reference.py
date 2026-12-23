@@ -7,7 +7,7 @@ or translated, and the newest ``reported_at`` wins.
 from psycopg2.errors import UniqueViolation
 
 from odoo import api, fields, models
-from odoo.exceptions import ConcurrencyError
+from odoo.exceptions import ConcurrencyError, LockError
 
 STATES = ('pending', 'active', 'ended', 'failed', 'refused')
 KIND_MAX = 64
@@ -16,6 +16,7 @@ TITLE_MAX = 200
 DETAIL_MAX = 500
 URL_MAX = 2048
 FIRST_WRITE_RACE = 'another request stored the first reference of this kind on the lead; the request is replayed'
+LEAD_BUSY = 'another request is changing the lead; the request is replayed'
 
 
 class LiwanCrmLeadReference(models.Model):
@@ -52,6 +53,12 @@ class LiwanCrmLeadReference(models.Model):
         The write replaces the whole reference, so an optional value the caller left out is cleared. Two first writes
         of one kind at once meet the unique constraint: the loser is replayed (Odoo's ``retrying``) in a snapshot
         that sees the winner's row, as the lead intake does.
+
+        A first write only inserts, so it locks the lead's row before: a privacy erase writes that row. An erase that is
+        running or that committed after this snapshot opened makes the lock fail, and the replay no longer reaches the
+        lead. An erase that comes second waits for this commit and then looks for the row in a new snapshot
+        (``privacy_hooks._liwan_refuse_unseen_references``). A lock and not a write, because the key's identity may
+        report on a won or lost lead but not write it, and has no elevated path.
         """
         reference = self.search([('lead_id', '=', lead.id), ('kind', '=', values['kind'])], limit=1)
         if reference:
@@ -59,6 +66,10 @@ class LiwanCrmLeadReference(models.Model):
                 return False
             reference.write(values)
             return True
+        try:
+            lead.lock_for_update(allow_referencing=True)
+        except LockError as error:
+            raise ConcurrencyError(LEAD_BUSY) from error
         try:
             with self.env.cr.savepoint():
                 self.create({**values, 'lead_id': lead.id})

@@ -106,7 +106,9 @@ writes only on a lead its intake created or matched, open or closed, whose custo
 single 404. CRM shows `title` and
 `detail` as sent. Users read a reference where they read the lead and nobody writes one in the product. The key's text can
 hold personal data, so the customer privacy export carries the references of the customer's leads and the erase deletes
-them (`models/privacy_hooks.py`); only the erase capability may delete one, and only where the caller reads the lead.
+them (`models/privacy_hooks.py`); only the erase capability may delete one, and only where the caller reads the lead. A first
+reference and an erase that overlap never miss each other: the reference locks the lead the erase writes, the erase looks for
+references in a new snapshot once it holds the leads, and the one that comes second is replayed by Odoo (no `sudo()`).
 
 ### Who takes a new lead
 
