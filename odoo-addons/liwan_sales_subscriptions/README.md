@@ -1,0 +1,129 @@
+# liwan_sales_subscriptions
+
+Bridge (rank 5, `auto_install` on `liwan_sales` and `liwan_subscriptions`): an accepted, signed, paid or staff-confirmed
+quotation that carries subscription terms opens one subscription, stays attached to it as its contract, and the money the
+customer paid on it settles the subscription's invoices. It defines no model (R3), calls no `sudo()`, and neither
+application names the other. This document describes what the code does today.
+
+## The terms
+
+A quotation with a `liwan_subscription_cycle` opens a subscription. Its neighbours on `sale.order` are
+`liwan_founding_ends_on` (the first billing day; the founding period is the free days before it), the workspace
+administrator's name and login, and `liwan_subscription_id` once opened (one contract per subscription, by a unique index).
+None is copied by a duplicate. **Every product line of such a quotation is billed every cycle**: a one-time fee belongs on
+another quotation. Sections, notes and lines of quantity 0 are not taken.
+
+The PDF of the quotation prints the billing cycle and the first billing day, so the customer signs them.
+
+### The agreed price
+
+Subscriptions keeps a tax-exclusive price of one unit for one cycle, and Finance adds the tax on top of it. The price of a
+line is its untaxed subtotal (discount included, a tax the price contains taken out) divided by its quantity and rounded
+down. When the invoice of these prices, computed by stock's tax engine with the order's taxes, would exceed the order's total,
+prices are lowered one halala at a time until it does not. A customer who paid the whole quotation in advance is never left
+owing a rounding difference; the invoice may be a few halalas less than the quotation.
+
+This holds while the taxes of the products and the VAT registration of the company stay what they were on the quotation.
+Finance computes the tax when it makes the invoice, so a company that registers for VAT during the founding period adds the
+tax on top of a prepaid deal, and the difference stays to pay.
+
+## When a quotation can open
+
+One check answers, writes nothing, and refuses with 422 `invalid` and `details.reason`:
+
+| `reason` | Meaning |
+| --- | --- |
+| `subscriptions_closed` | Subscriptions cannot be written in this plan |
+| `currency` | the quotation is not in the company's currency |
+| `administrator_missing` | the quotation was cancelled, which dropped the administrator, and reopened: save the four terms again |
+| `seller_not_allowed` | the person it would open in the name of does not hold `subscriptions.manage` in the company, or the salesperson cannot own a subscription |
+| `customer_unavailable` | the customer's company is not a customer that person can pick |
+| `customer_has_live_subscription` | the settings allow one live subscription per customer and there is one |
+| `no_product_line`, `quantity_not_whole`, `price_negative`, `product_repeated` | the lines are not what a subscription takes |
+| `product_unavailable`, `product_code_missing` | Subscriptions does not sell the line's product or variant, or it has no code |
+
+It runs when the terms are saved (the lines are judged once there are any), after a quotation was sent or its link shared
+(a refusal undoes the send, its mail included) and again when the subscription opens. Before the customer answers, the
+**salesperson** is the one judged, whoever saves or sends: the customer's answer opens the subscription in their name.
+
+## States
+
+| Situation | What happens |
+| --- | --- |
+| Accepted, or signed | the acceptance confirms the order, whatever the tenant's `acceptance_confirms` says, and opens the subscription in the same transaction |
+| Asks to be paid | the payment confirms and opens, before or after the acceptance or the signature, as Sales confirms today |
+| Confirmed by staff | opens too, from a draft as well |
+| Declined, cancelled | nothing opens, and the administrator's name and login are dropped from the order |
+| Expired | nothing opens |
+| Answered, notified or confirmed again | nothing more opens: an order has at most one subscription |
+| Raced | the order row is locked first: the second one gets 409 `conflict`, or fails serialization and is run again |
+| Cannot open (held) | the order stays `sent`, the acceptance or the payment stays recorded, `problem` names the reason, and staff confirm it once it is fixed. A staff confirm answers 422 `subscription_not_opened` with `details.reason`. A paid one asks for attention (`payment_awaits_confirmation`) |
+| The agreed first billing day passed before the confirmation | the subscription bills from the day of the confirmation |
+| Subscription opened | the order is never reopened (a returning customer gets a new quotation) and is not cancelled; nothing of its money is refundable |
+| Subscription ended before its first billing day, no charge invoiced or settled | the order may be cancelled, and Sales' own rule then lets all its money go back |
+
+The subscription is created by the person who confirms when they hold `subscriptions.manage`, else by the order's
+salesperson, whose deal it is and whose capability is checked again then, with no elevation left on. The system user counts
+as nobody. The administrator's name and login move to the subscription and are cleared on the order; the cycle and the
+agreed day stay as what the customer signed.
+
+Sales invoices nothing of an order with terms: its quantity, amount and room to invoice are 0, so neither a settled
+payment (`sale.automatic_invoice`) nor the invoice route makes a deposit or a final invoice, and the customer's credit to
+invoice does not count it.
+
+## The prepayment
+
+`account.payment.liwan_subscription_id` is the subscription a payment prepays. The payments of the order's own done
+transactions are handed over once each, when the subscription opens and after each later payment is recorded. The
+subscription is locked before they are written, so an invoice being posted and a payment being handed over never miss each
+other. What was refunded before the confirmation is first reconciled with its payment, so only the money kept prepays.
+
+When an invoice of the subscription is reported created (inside its posting), the open lines of the handed payments are
+reconciled with it on the same receivable account, whoever posts it: the hourly run or an accountant. An invoice settled whole
+is reported paid by `liwan_subscriptions_finance`, and the subscription becomes active. What the invoice does not need waits for
+the next ones. An error is not caught: a prepaid invoice that could not be settled is not posted, and never sent as unpaid.
+
+## Routes
+
+Every route needs both features (`sales.enabled`, `subscriptions.enabled`) and all the capabilities named.
+
+| Route | Capabilities | Answer |
+| --- | --- | --- |
+| `GET /api/v1/sales/orders/<id>/subscription` | `sales.read`, `subscriptions.read` | `{terms, problem, subscription}` |
+| `PUT` the same | `sales.quotations.manage`, `subscriptions.manage` | the same shape; the body is exactly `{cycle, founding_ends_on, admin_name, admin_login}`, on the caller's own editable draft |
+| `DELETE` the same | as `PUT` | the same shape, without terms |
+| `GET /api/v1/subscriptions/<id>/contract` | `subscriptions.read`, `sales.read` | the quotation, what it received and how it was signed; 404 when the caller cannot read it in Sales |
+| `GET /api/v1/subscriptions/<id>/contract/pdf` | as above | the signed quotation |
+
+The contracts are in `packages/contracts/src/sales/subscription.ts`. The tenant export has one dataset of the orders with terms.
+
+## Personal data
+
+The administrator is a person, named on a quotation only until its subscription opens or it is cancelled. An erase of the
+customer is refused (409 `erase_incomplete`, reason `open_subscription_terms`) while a quotation of theirs still names one,
+before anything is written: remove the terms or cancel the quotation first. The customer's data export has a sheet of those
+quotations.
+
+## Limits
+
+- Without `liwan_subscriptions_finance` no invoice exists: a prepayment is shown on the contract but covers nothing by itself,
+  and the seller activates the subscription by hand.
+- No VAT document is issued for a prepayment before the first invoice.
+- A prepaid subscription that ends on or after its first billing day without an invoice (no founding days, or no Finance)
+  keeps its money: Sales gives nothing back, and Finance returns it by hand if the company decides so.
+- Until its first invoice a prepayment has no charge in Subscriptions, so Subscriptions does not count it as a payment when it
+  judges what may be refunded.
+- The erase preview does not announce `open_subscription_terms`; the erase itself refuses, as for a live subscription.
+- A customer who opens only the link of the quotation sees neither the billing cycle nor the first billing day: the public page
+  does not carry them, because `dump_public_quotation` has no hook for a bridge, and only the PDF states them. Terms should not
+  be offered to customers before that page carries them.
+- The staff order shape's `customer_answer.acceptance_confirms` still shows the tenant's setting, which the terms override.
+- An invoice reset to draft keeps the prepayment it took, as stock does; cancelling it frees the money for the next one. A
+  paid invoice whose amounts an accountant changes and posts again is not reported created a second time, so the money it
+  loses in the edit waits for the next invoice, or for the accountant to reconcile it.
+- The money is settled only on the receivable account it was recorded on; an invoice on another one is refused at posting.
+
+## Both modes
+
+Everything works in `saas` and `non_saas`. With either feature off the five routes answer 403, and a quotation with terms is
+neither sent nor confirmed while Subscriptions is closed.
