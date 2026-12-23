@@ -477,7 +477,8 @@ jobs:
     needs: scope
     if: inputs.full || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Shard 1 records liwan_finance alone: the same workload and limit as odoo shard 1 (89 minutes seen there).
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

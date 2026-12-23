@@ -8,6 +8,8 @@ the env file and exactly ``true`` or ``false``; anything else is refused before 
 is ignored and named once on stderr (``ignored: <names>``): it belongs to a newer or older stack. Everything else is compose's own ``${VAR}`` interpolation. Nothing here reads
 or tests the name of an environment: the env file is the whole difference between environments.
 
+The host the feedback egress proxy allows is derived from ``NUXT_FEEDBACK_INTAKE_URL`` (``feedback_intake_host``).
+
 Sizing comes from ``deploy/odoo_sizing.py``: ``sizing.env`` (beside the rendered compose file) carries the values the
 template interpolates, and ``odoo_conf`` renders the Odoo config with the same plan. The Odoo config template takes strict
 ``{{KEY}}`` placeholders: a key the template needs and the caller did not give, or one the template does not use, is refused.
@@ -24,6 +26,7 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from deploy import odoo_sizing
 from deploy.release import pools
@@ -39,6 +42,9 @@ PLACEHOLDER = re.compile(r'\{\{([A-Z0-9_]+)\}\}')
 BOOLEANS = {'true': True, 'false': False}
 SIZING_FILE = 'sizing.env'
 SESSION_CHECK_CONCURRENCY = 'NUXT_SESSION_CHECK_CONCURRENCY'
+FEEDBACK_INTAKE_URL = 'NUXT_FEEDBACK_INTAKE_URL'
+FEEDBACK_INTAKE_HOST = 'LIWAN_FEEDBACK_INTAKE_HOST'
+HOSTNAME = re.compile(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*')
 
 
 class StackError(Exception):
@@ -102,7 +108,24 @@ def render_template(text: str, toggles: dict[str, bool]) -> str:
     return ''.join(output)
 
 
+def feedback_intake_host(env: dict[str, str]) -> str:
+    """The one host ``feedback-egress`` may reach, taken from the intake URL; empty when no URL is set. The proxy tunnels
+    only to port 443, so another scheme, port or host shape is refused. The URL itself is never echoed."""
+    url = env.get(FEEDBACK_INTAKE_URL, '')
+    if not url:
+        return ''
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise StackError(f'{FEEDBACK_INTAKE_URL} is not a valid URL') from None
+    if parts.scheme != 'https' or port not in (None, 443) or not HOSTNAME.fullmatch(parts.hostname or ''):
+        raise StackError(f'{FEEDBACK_INTAKE_URL} must be an https URL of a hostname on port 443')
+    return parts.hostname
+
+
 def render_stack(env: dict[str, str]) -> str:
+    feedback_intake_host(env)
     return render_template((STACK / 'compose.yml').read_text(encoding='utf-8'), toggles_of(env))
 
 
@@ -126,10 +149,12 @@ def sizing_plan(env: dict[str, str]) -> odoo_sizing.Sizing:
 
 
 def sizing_variables(env: dict[str, str]) -> dict[str, str]:
-    """The sizing values the template interpolates, plus the web tier's session-check concurrency: half the HTTP workers
-    (at least 1), so forged cookies cannot hold every worker the real requests need (``MIN_HTTP_WORKERS`` keeps it above 1)."""
+    """The values the renderer computes for the template: the sizing ones, the web tier's session-check concurrency (half the
+    HTTP workers, at least 1, so forged cookies cannot hold every worker the real requests need; ``MIN_HTTP_WORKERS`` keeps
+    it above 1) and the feedback intake's host."""
     plan = sizing_plan(env)
-    return {**odoo_sizing.compose_variables(plan), SESSION_CHECK_CONCURRENCY: str(max(1, plan.workers // 2))}
+    return {**odoo_sizing.compose_variables(plan), SESSION_CHECK_CONCURRENCY: str(max(1, plan.workers // 2)),
+            FEEDBACK_INTAKE_HOST: feedback_intake_host(env)}
 
 
 def render_placeholders(template: str, values: dict[str, str]) -> str:

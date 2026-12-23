@@ -5,8 +5,15 @@ import { READ_ROUTES } from '../read/index.js'
 import { PLATFORM_ROUTES } from '../routes.js'
 
 // The platform API only withdraws a deletion on the customer's behalf. It never starts or confirms one, and it never restores a workspace.
-const FORBIDDEN_NAMES = ['requestDeletion', 'confirmDeletion', 'restorePublication', 'requestRestorePublication', 'approveOdooRestore', 'runTenantDeletions', 'markDueDeletions']
+// The break-glass CLI (`src/admin-cli`) has the same limit: it withdraws a deletion and never starts, confirms or restores one,
+// and it never queues work of its own (`enqueue(`, `enqueueSharedJob`): it asks for a stuck shared job's recovery or abandonment only.
+const FORBIDDEN: [name: string, pattern: RegExp][] = [
+  ...['requestDeletion', 'confirmDeletion', 'restorePublication', 'requestRestorePublication', 'approveOdooRestore', 'runTenantDeletions', 'markDueDeletions', 'enqueueSharedJob']
+    .map((name): [string, RegExp] => [name, new RegExp(`\\b${name}\\b`)]),
+  ['enqueue(', /\benqueue\s*\(/],
+]
 const platformRoot = join(import.meta.dirname, '..')
+const cliRoot = join(import.meta.dirname, '../../admin-cli')
 
 const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
   const path = join(dir, entry.name)
@@ -14,18 +21,19 @@ const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: tru
   return entry.name.endsWith('.ts') ? [path] : []
 })
 
-describe('the platform API cannot start a deletion or restore a workspace', () => {
-  const files = sources(platformRoot)
+describe('the platform API and the break-glass CLI cannot start a deletion, restore a workspace or queue work', () => {
+  const files = [...sources(platformRoot), ...sources(cliRoot)]
 
-  it('scans the platform sources', () => {
-    expect(files.length).toBeGreaterThan(0)
+  it('scans the platform and CLI sources', () => {
+    expect(files.some(file => file.startsWith(platformRoot))).toBe(true)
+    expect(files.some(file => file.startsWith(cliRoot))).toBe(true)
   })
 
-  it.each(FORBIDDEN_NAMES)('no platform source imports or names %s', name => {
-    expect(files.filter(file => new RegExp(`\\b${name}\\b`).test(readFileSync(file, 'utf8')))).toEqual([])
+  it.each(FORBIDDEN)('no platform or CLI source imports or names %s', (_name, pattern) => {
+    expect(files.filter(file => pattern.test(readFileSync(file, 'utf8')))).toEqual([])
   })
 
-  it('no platform source imports a module whose path contains restore', () => {
+  it('no platform or CLI source imports a module whose path contains restore', () => {
     expect(files.filter(file => /\bfrom\s+['"][^'"]*restore[^'"]*['"]/i.test(readFileSync(file, 'utf8')))).toEqual([])
   })
 

@@ -23,6 +23,7 @@ class SettingsApiTest(LiwanHelpdeskCase):
         self.assertEqual(body['options']['visibility'][0]['value'], 'own')
         self.assertEqual(body['options']['ranges']['reopen_days'], [0, 90])
         self.assertEqual(body['customer_stage_mail'], 'every_change')
+        self.assertEqual((body['requester_ack_mail'], body['requester_reply_mail']), (True, True))
         self.assertEqual(
             [item['value'] for item in body['options']['customer_stage_mail']], ['every_change', 'closed_only', 'off'],
         )
@@ -68,6 +69,8 @@ class SettingsApiTest(LiwanHelpdeskCase):
             ({'reference_prefix': ''}, 'reference_prefix'),
             ({'default_priority': '9'}, 'default_priority'),
             ({'customer_stage_mail': 'sometimes'}, 'customer_stage_mail'),
+            ({'requester_ack_mail': 'yes'}, 'requester_ack_mail'),
+            ({'requester_reply_mail': 'no'}, 'requester_reply_mail'),
         ):
             response = self.api('PATCH', '/api/v1/helpdesk/settings',
                                 json={'revision': self.env['liwan.helpdesk.settings']._liwan_current().revision,

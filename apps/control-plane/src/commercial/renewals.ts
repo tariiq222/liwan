@@ -1,4 +1,5 @@
 import { markTrialCheckoutPaidOn, trialCheckoutPrefix } from './trial-checkout.js'
+import { billingFedSql } from '../entitlements/billing-fed.js'
 import { paidTrialLines, trialLedger } from './trial-ledger.js'
 import { deletionClockRunningSql } from './tenant-deletion-read.js'
 import { randomUUID } from 'node:crypto'
@@ -175,7 +176,7 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
       AND r.period_start=s.renewal_at AND r.kind='renewal' AND r.status<>'superseded') AS has_renewal,sr.snapshot->'pricing' AS pricing
     FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id WHERE s.state IN ('active','past_due') AND NOT s.manual_suspension
     AND s.applied_revision_id IS NOT NULL AND s.renewal_at <= $1::date AND ($2::uuid IS NULL OR s.id=$2)
-    AND NOT ${holdsFreeBaseLockSql('s')} AND s.cancel_requested_at IS NULL AND NOT ${deletionClockRunningSql('s.customer_id')} ORDER BY s.id`, [today, subscription_id ?? null])).rows
+    AND NOT ${holdsFreeBaseLockSql('s')} AND s.cancel_requested_at IS NULL AND NOT ${deletionClockRunningSql('s.customer_id')} AND ${billingFedSql('s')} ORDER BY s.id`, [today, subscription_id ?? null])).rows
   // A subscription that is no longer a candidate (suspended, cancelled, changed, or already renewed) has nothing left to fail.
   await pool.query(`UPDATE subscriptions SET renewal_failure=NULL,renewal_failed_at=NULL WHERE renewal_failure IS NOT NULL
     AND ($2::uuid IS NULL OR id=$2) AND (NOT (id = ANY($1::uuid[])) OR id = ANY($3::uuid[]))`,
@@ -249,7 +250,7 @@ async function recordRenewalFailure(pool: Pool, subscriptionId: string, error: u
 
 export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Date } = {}) {
   const due = (await pool.query(`SELECT s.id FROM subscriptions s WHERE s.state IN ('active','past_due')
-    AND NOT s.manual_suspension AND NOT ${holdsFreeBaseLockSql('s')}
+    AND NOT s.manual_suspension AND NOT ${holdsFreeBaseLockSql('s')} AND ${billingFedSql('s')}
     AND EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=s.id AND i.status='issued' AND ${invoiceDueSql('i')} < $1 AND NOT ${invoiceHeldSql('i.id')})
     ORDER BY s.id`, [now])).rows
   const results: { subscription_id: string; state: string }[] = []

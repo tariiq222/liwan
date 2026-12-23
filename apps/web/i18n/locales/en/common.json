@@ -237,6 +237,7 @@
       "security": "Security & password",
       "label": "User menu",
       "accountServices": "My account & services",
+      "feedback": "Feedback or problem",
       "appearance": "Appearance",
       "light": "Light",
       "dark": "Dark"
@@ -366,7 +367,35 @@
       "open": "Open section settings"
     }
   },
+  "helpdeskRequest": {
+    "errors": {
+      "rateLimited": "You sent many requests in a short time. Wait a moment and try again.",
+      "emailRequired": "Add an email address to your profile, then send again.",
+      "forbidden": "You do not have permission to send this kind of request.",
+      "invalid": "The text was not accepted. Check the subject and details and try again.",
+      "unavailable": "We could not send this now. Try again later."
+    }
+  },
   "account": {
+    "feedback": {
+      "title": "Send feedback or report a problem",
+      "description": "Tell us what you noticed or what went wrong. You get a number to follow the request.",
+      "type": "Type",
+      "types": { "feedback": "Feedback", "issue": "Problem" },
+      "subject": "Subject",
+      "subjectRequired": "Enter a subject for the request.",
+      "subjectInvalid": "The subject has characters that are not allowed. Edit it and try again.",
+      "body": "Details",
+      "bodyRequired": "Enter the details of the request.",
+      "bodyInvalid": "The details have characters that are not allowed. Edit them and try again.",
+      "counter": "{used} / {max}",
+      "submit": "Send",
+      "sentTitle": "We received your request",
+      "ticketNumber": "Request number",
+      "followUp": "Follow the request",
+      "nextStep": "What happens next",
+      "sendAnother": "Send another request"
+    },
     "settingsDescription": "Update your password and choose your theme, language and text size.",
     "title": "Self-service",
     "company": "Organization",

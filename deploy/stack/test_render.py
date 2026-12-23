@@ -84,6 +84,21 @@ class ToggleBlocks(unittest.TestCase):
                 self.fail('the stack must not render')
 
 
+class FeedbackIntakeHost(unittest.TestCase):
+    def test_the_allowed_host_is_the_lowercase_hostname_of_the_intake_url(self):
+        for url, host in (('', ''), ('https://intake.example.test', 'intake.example.test'),
+                          ('https://Intake.Example.test:443/base', 'intake.example.test')):
+            with self.subTest(url=url):
+                self.assertEqual(render.sizing_variables({render.FEEDBACK_INTAKE_URL: url})[render.FEEDBACK_INTAKE_HOST], host)
+
+    def test_a_url_the_proxy_cannot_tunnel_to_refuses_the_render(self):
+        for url in ('http://intake.example.test', 'intake.example.test', 'https://intake.example.test:8443',
+                    'https://intake.example.test:x', 'https://', 'https://.example.test', 'https://[::1]',
+                    'https://intake_1.example.test'):
+            with self.subTest(url=url), self.assertRaisesRegex(render.StackError, render.FEEDBACK_INTAKE_URL):
+                render.render_stack({**ENV_ON, render.FEEDBACK_INTAKE_URL: url})
+
+
 class EnvParsing(unittest.TestCase):
     def test_quotes_and_hashes_are_read_as_the_release_command_reads_them(self):
         from deploy.release.common import read_env_file
@@ -240,7 +255,7 @@ class RenderedStack(unittest.TestCase):
         text = (render.STACK / 'compose.yml').read_text()
         required = set(re.findall(r'\$\{(LIWAN_(?:PG|PGBOUNCER)_[A-Z_]+|LIWAN_[A-Z_]+_MEM_(?:LIMIT|RESERVATION)):\?', text))
         # The web tier's session-check concurrency is derived from the plan too, and the template reads it with a default.
-        self.assertEqual(required | {render.SESSION_CHECK_CONCURRENCY}, set(render.sizing_variables({})))
+        self.assertEqual(required | {render.SESSION_CHECK_CONCURRENCY, render.FEEDBACK_INTAKE_HOST}, set(render.sizing_variables({})))
         self.assertIn(f'{render.SESSION_CHECK_CONCURRENCY}: "${{{render.SESSION_CHECK_CONCURRENCY}:-}}"', text)
 
     def test_session_check_concurrency_is_half_the_http_workers_and_at_least_one(self):
@@ -311,7 +326,7 @@ class RenderedStack(unittest.TestCase):
         staging = {odoo_sizing.BOX_PROFILE_KEY: 'staging_12g', render.pools.CAPACITY_KEY: '10'}
         small_vars = render.sizing_variables(staging)
         expected = odoo_sizing.plan_for_profile('staging_12g', tenants=10)
-        self.assertEqual(small_vars, {**odoo_sizing.compose_variables(expected), render.SESSION_CHECK_CONCURRENCY: '1'})
+        self.assertEqual(small_vars, {**odoo_sizing.compose_variables(expected), render.SESSION_CHECK_CONCURRENCY: '1', render.FEEDBACK_INTAKE_HOST: ''})
         self.assertEqual(small_vars['LIWAN_ODOO_MEM_LIMIT'], '4096m')
         self.assertEqual(small_vars['LIWAN_DB_MEM_LIMIT'], '5120m')
         self.assertEqual(small_vars['LIWAN_PG_SHARED_BUFFERS'], '1GB')

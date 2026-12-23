@@ -39,7 +39,7 @@ export const subscriptionSnapshotSchema = z.strictObject({
   renewal_date: calendarDateSchema.nullable(),
   covered_until: calendarDateSchema.nullable(),
   delivery_state: z.enum(['pending', 'delivered', 'failed']),
-  customer_portal_url: httpsUrl,
+  customer_portal_url: httpsUrl.nullable(),
   updated_at: utcTimestampSchema,
 })
 export type SubscriptionSnapshot = z.infer<typeof subscriptionSnapshotSchema>

@@ -11,7 +11,7 @@ const sameExceptAi = (release: Snapshot, delivered: Snapshot) =>
   JSON.stringify(release.modules) === JSON.stringify(delivered.modules) && featuresWithoutAi(release.features) === featuresWithoutAi(delivered.features)
 
 /** The job's release and the tenant's seam state, locked against a change of authorization, applied release and status. */
-type Authority = Release & { status: string; applied_revision_id: string | null; applied_entitlement: ReleaseEntitlement | null }
+type Authority = Release & { status: string; tenant_source: string; applied_revision_id: string | null; applied_entitlement: ReleaseEntitlement | null }
 
 /**
  * Locks the job's release, then the tenant's state row. The source takes its own locks first (`ReleaseSink.lock`): its
@@ -23,7 +23,7 @@ async function lockedRelease(client: PoolClient, job: SharedReconfigureJob): Pro
   if (!known) return undefined
   await releaseSink(known.source).lock(client, job)
   const release = (await client.query('SELECT * FROM entitlement_releases WHERE id=$1 AND control_tenant_id=$2 FOR SHARE', [job.authority.order_id, job.controlTenantId])).rows[0]
-  const state = release && (await client.query(`SELECT s.status,a.revision_id AS applied_revision_id,a.entitlement AS applied_entitlement
+  const state = release && (await client.query(`SELECT s.status,s.source AS tenant_source,a.revision_id AS applied_revision_id,a.entitlement AS applied_entitlement
     FROM entitlement_state s LEFT JOIN entitlement_releases a ON a.id=s.applied_release_id
     WHERE s.control_tenant_id=$1 FOR SHARE OF s`, [job.controlTenantId])).rows[0]
   return state ? { ...release, ...state } : undefined
@@ -56,8 +56,8 @@ async function assertAiPushRelease(client: PoolClient, job: SharedReconfigureJob
  * Whether the job's release may still be delivered, in the caller's transaction. The tenant binding and a restore's
  * approval are the caller's checks. Refusals, in this order: `order_not_released`, `tenant_ended` (any delivery but a
  * restore, to a tenant whose service ended), `stale_target`, `observed_mismatch`, `recovery_predecessor_invalid`,
- * `ai_push_invalid`. The release's source proves the target with its own record of the pending change
- * (`ReleaseSink.verifyTarget`).
+ * `ai_push_invalid`. The release must come from the source that feeds the tenant, a restore included (`order_not_released`),
+ * and that source proves the target with its own record of the pending change (`ReleaseSink.verifyTarget`).
  */
 export async function assertReleaseAuthority(client: PoolClient, job: SharedReconfigureJob): Promise<void> {
   if (job.authority.ai_push) return assertAiPushRelease(client, job)
@@ -66,6 +66,7 @@ export async function assertReleaseAuthority(client: PoolClient, job: SharedReco
   // A restore repair whose only difference from the applied state is the AI keys is authorised by the applied revision
   // itself (its release may have been refunded since); every other delivery needs an authorized release.
   const applied = row && row.applied_revision_id === target ? targetEntitlement(row, target) : undefined
+  if (row && row.source !== row.tenant_source) throw Error('order_not_released')
   const aiOnlyRestore = Boolean(job.restore && applied && applied.digest === job.authority.entitlement.digest && sameExceptAi(applied, job.authority.entitlement))
   if (!row || (!aiOnlyRestore && !row.authorized)) throw Error('order_not_released')
   if (row.status === 'ended' && !job.restore) throw Error('tenant_ended')

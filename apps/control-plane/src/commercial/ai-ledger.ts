@@ -6,6 +6,7 @@ import { lockTenantJobs } from '../shared/job-store.js'
 import { deliveryTarget, enqueueDelivery } from '../entitlements/delivery.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
+import { packCreditTotal } from '../billing-source/credits.js'
 
 type Q = Pick<Pool, 'query'>
 
@@ -17,10 +18,10 @@ export async function aiBillingSettings(db: Q): Promise<AiBillingSettings> {
     usd_rate: String(row.usd_rate), trial_allowance_minor: Number(row.trial_allowance_minor), monthly_allowance_minor: Number(row.monthly_allowance_minor) }
 }
 
-/** The customer's cumulative granted total: every top-up not refunded, in AI cost units. */
+/** The customer's cumulative granted total in AI cost units: every top-up not refunded, and the AI packs the billing source credited. */
 export async function grantedUnits(db: Q, customerId: string): Promise<number> {
   const r = await db.query('SELECT COALESCE(sum(units),0)::text AS total FROM ai_topups WHERE customer_id=$1 AND refunded_at IS NULL', [customerId])
-  return Number(r.rows[0].total)
+  return Number(r.rows[0].total) + Number(await packCreditTotal(db, customerId, 'ai'))
 }
 
 /**
@@ -38,14 +39,18 @@ export async function liveAiFeatures(client: Q, customerId: string): Promise<Rec
 }
 
 /**
- * The snapshot's entitlement as the tenant receives it: the live AI keys replace whatever the snapshot carries.
- * A shared job's identity digest is taken over `JSON.stringify` of the job and re-taken after a jsonb round trip, which
- * returns keys shortest first, then bytewise. The features are therefore emitted in that order so both digests agree.
+ * The entitlement with its features in the order a jsonb round trip returns them (shortest key first, then bytewise).
+ * A shared job's identity digest is taken over `JSON.stringify` of the job and re-taken after that round trip, so an
+ * entitlement queued for delivery must already be in that order for both digests to agree.
  */
-export async function deliveredEntitlement<E extends { features: Record<string, unknown> }>(client: Q, customerId: string, entitlement: E): Promise<E> {
-  const merged = { ...entitlement.features, ...await liveAiFeatures(client, customerId) }
-  const ordered = Object.entries(merged).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+export function inJobKeyOrder<E extends { features: Record<string, unknown> }>(entitlement: E): E {
+  const ordered = Object.entries(entitlement.features).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
   return { ...entitlement, features: Object.fromEntries(ordered) }
+}
+
+/** The snapshot's entitlement as the tenant receives it: the live AI keys replace whatever the snapshot carries, in the order of `inJobKeyOrder`. */
+export async function deliveredEntitlement<E extends { features: Record<string, unknown> }>(client: Q, customerId: string, entitlement: E): Promise<E> {
+  return inJobKeyOrder({ ...entitlement, features: { ...entitlement.features, ...await liveAiFeatures(client, customerId) } })
 }
 
 /** Puts the tenant first in the usage collector's order (its "last attempted" time is back-dated), so the next pass observes it. */

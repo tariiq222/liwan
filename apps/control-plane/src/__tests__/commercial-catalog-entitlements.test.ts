@@ -11,6 +11,7 @@ import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { buildRenewalOn } from '../commercial/renewals.js'
 import { recordUsage } from '../commercial/usage.js'
 import { migrate, transaction } from '../db.js'
+import { declareWriter } from '../entitlements/source.js'
 
 const suite = url ? describe.sequential : describe.skip
 const REASON = 'Catalog entitlement follow'
@@ -263,5 +264,37 @@ suite('catalog entitlement follow', () => {
     ]))
     expect(await catalogOrders(bought.id)).toBe(0)
     expect((await pool.query('SELECT target_revision_id FROM subscriptions WHERE id=$1', [bought.id])).rows[0].target_revision_id).toBeNull()
+  })
+
+  /** The tenant's entitlement source moves away from billing, as a handover does (the state row, written by the switch). */
+  async function moveSource(tenant: string) {
+    await transaction(pool, async tx => {
+      const has = (await tx.query('SELECT 1 FROM entitlement_state WHERE control_tenant_id=$1', [tenant])).rowCount
+      await declareWriter(tx, has ? 'switch' : 'manual')
+      if (has) await tx.query("UPDATE entitlement_state SET source='manual' WHERE control_tenant_id=$1", [tenant])
+      else await tx.query("INSERT INTO entitlement_state(control_tenant_id,source) VALUES($1,'manual')", [tenant])
+    })
+  }
+
+  it('does not follow the catalog for a tenant another source feeds', async () => {
+    const followed = await subscribe(plan.id), parked = await subscribe(plan.id)
+    await moveSource((await pool.query('SELECT tenant_id FROM subscriptions WHERE id=$1', [parked.id])).rows[0].tenant_id)
+    await publish(catalog(50, true))
+    expect(await catalogOrders(followed.id)).toBe(1)
+    expect(await catalogOrders(parked.id)).toBe(0)
+  })
+
+  it('refuses to accept a quote for a tenant another source feeds, before any order exists', async () => {
+    const customer = randomUUID(), tenant = randomUUID()
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Parked customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
+    await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Parked customer', tenant, 'Manager', `parked-${customer}@example.test`])
+    await moveSource(tenant)
+    const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: {
+      kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [bundleId], cadence: monthly,
+      requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0,
+    }})
+    await expect(acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor))
+      .rejects.toMatchObject({ code: 'entitlement_source_refused', status: 409 })
+    expect((await pool.query('SELECT count(*)::int AS n FROM orders WHERE customer_id=$1', [customer])).rows[0].n).toBe(0)
   })
 })
