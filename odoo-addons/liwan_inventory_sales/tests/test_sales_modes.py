@@ -3,11 +3,11 @@
 
 The three modes are the pairs the settings allow: (``none``, ``ordered``) where nothing is delivered, (``picking``, ``ordered``)
 where an order is delivered and invoiced as ordered, and (``picking``, ``delivered``) where goods are invoiced as delivered.
-Every test class of the two suites, but the ones ``EXCLUDED`` names, is generated once per mode. Those suites sell services
-almost everywhere, so the rerun proves one thing: the three settings leave the quotation, the confirmation, the payment and the
-invoicing of a service sale as they are. It proves nothing about goods. The delivery of goods, how they are billed under each
-mode and the credit limit at their delivery are proved by the flows at the end of this file. A generated class keeps the tags
-of its source.
+Every test class of the two suites that defines a test of its own, but the ones ``EXCLUDED`` names, is generated once per mode.
+A class which only inherits its tests from a mixin stays in its own suite. Those suites sell services almost everywhere, so the
+rerun proves one thing: the three settings leave the quotation, the confirmation, the payment and the invoicing of a service
+sale as they are. It proves nothing about goods. The delivery of goods, how they are billed under each mode and the credit limit
+at their delivery are proved by the flows at the end of this file. A generated class keeps the tags of its source.
 """
 import inspect
 import sys
