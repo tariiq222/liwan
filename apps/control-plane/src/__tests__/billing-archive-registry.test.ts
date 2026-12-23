@@ -7,8 +7,9 @@ import { ArchiveAbort, checkJson, secretShape, serializeRow } from '../billing-a
 import { runCli } from '../billing-archive/cli.js'
 import { grantStatements } from '../billing-archive/grants.js'
 import { invoiceNumbersFromFiles } from '../billing-archive/manifest.js'
-import { ANCHOR_TABLES, AUDIT_METADATA_KEYS, BILLING_ACTION_PREFIXES, BILLING_ACTIONS, NOT_BILLING, TABLES, tableSpec } from '../billing-archive/registry.js'
+import { ANCHOR_TABLES, AUDIT_METADATA_KEYS, BILLING_ACTION_PREFIXES, BILLING_ACTIONS, NOT_BILLING, SCHEMA_VERSION, TABLES, tableSpec } from '../billing-archive/registry.js'
 import { proveCoverage, Snapshot } from '../billing-archive/snapshot.js'
+import { subscriptionSnapshotSchema } from '../events/catalogue.js'
 import { createFixtureDb, hasDatabase, type FixtureDb } from './billing-archive-fixtures.js'
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -46,6 +47,16 @@ describe('billing archive registry', () => {
     for (const table of TABLES) for (const w of table.withheld) expect(w.reason.length, `${table.name}.${w.column}`).toBeGreaterThan(10)
   })
 
+  it('places every key of a Liwan subscription snapshot: archived or withheld, and the portal link withheld', () => {
+    const spec = tableSpec('billing_source_subscriptions')
+    const tree = spec.columns.find(c => c.name === 'snapshot')!.json!.tree as Record<string, Record<string, unknown>>
+    const withheld = spec.withheld.map(w => w.column)
+    const placed = (kept: object, path: string) => [...Object.keys(kept), ...withheld.filter(w => w.startsWith(`${path}.`) && !w.slice(path.length + 1).includes('.')).map(w => w.slice(path.length + 1))].sort()
+    expect(placed(tree, 'snapshot')).toEqual(Object.keys(subscriptionSnapshotSchema.shape).sort())
+    expect(placed(tree.company_profile!, 'snapshot.company_profile')).toEqual(Object.keys(subscriptionSnapshotSchema.shape.company_profile.shape).sort())
+    expect(withheld).toEqual(expect.arrayContaining(['snapshot.customer_portal_url', 'snapshot.admin']))
+  })
+
   it('refuses an unknown or denied JSON key by path and never names the value', () => {
     const where = { table: 't', column: 'c', pk: 'k1' }
     expect(() => checkJson('{"a":{"b":"SECRET-VALUE"}}', { a: { c: true } }, where)).toThrow(/unknown key a\.b in t\.c \(pk k1\)/)
@@ -71,6 +82,7 @@ describe('billing archive registry', () => {
   it('archives plan and bundle audit actions and keeps the payment ids of the audit metadata', () => {
     expect(BILLING_ACTION_PREFIXES).toEqual(expect.arrayContaining(['plan.', 'bundle.']))
     expect(BILLING_ACTIONS).toEqual(expect.arrayContaining(['plan.publish', 'bundle.withdraw']))
+    expect(BILLING_ACTIONS).toEqual(expect.arrayContaining(['entitlement.manual_granted', 'tenant.billing_source_adopted', 'tenant.vendor_suspended', 'tenant.vendor_resumed', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated']))
     expect(AUDIT_METADATA_KEYS).toEqual(expect.arrayContaining(['payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id']))
   })
 
@@ -83,7 +95,7 @@ describe('billing archive registry', () => {
     expect(sql).toMatch(/GRANT SELECT \([^)]*"provider_intent_ref"[^)]*\) ON "payment_attempts"/)
     expect(sql).toMatch(/GRANT SELECT \([^)]*"version"[^)]*\) ON "schema_migrations"/)
     // withheld and derived names are not database columns the role may read
-    for (const name of ['provider_token', 'callback_secret', 'redirect_url', 'token_fingerprint', 'admin_login', 'code_hash', 'token_present', 'seller_resolved', 'seller_source', '"file"']) expect(sql, name).not.toContain(name.startsWith('"') ? name : `"${name}"`)
+    for (const name of ['provider_token', 'callback_secret', 'redirect_url', 'token_fingerprint', 'admin_login', 'code_hash', 'token_present', 'seller_resolved', 'seller_source', 'evaluated_at', '"file"']) expect(sql, name).not.toContain(name.startsWith('"') ? name : `"${name}"`)
     for (const bad of ['', 'Reader', '1reader', 'a-b', 'a b', 'x;DROP', 'a"b']) expect(() => grantStatements(bad), bad).toThrow(ArchiveAbort)
   })
 
@@ -202,7 +214,7 @@ suite('billing archive coverage proof on the real schema', () => {
   afterAll(async () => { await fx?.cleanup() })
   const prove = async () => { const snapshot = await Snapshot.open(fx.readerUrl); try { return await proveCoverage(snapshot) } finally { await snapshot.close() } }
 
-  it('matches every table, column and type of migrations 001..099', async () => {
+  it('matches every table, column and type of every migration', async () => {
     const coverage = await prove()
     expect(coverage.externalReferences.length).toBeGreaterThan(0)
   })
@@ -218,8 +230,9 @@ suite('billing archive coverage proof on the real schema', () => {
   })
 
   it('aborts on a schema version the registry was not written for', async () => {
-    await fx.pool.query('INSERT INTO schema_migrations(version) VALUES(100)')
-    try { await expect(prove()).rejects.toThrow(/schema version 100/) } finally { await fx.pool.query('DELETE FROM schema_migrations WHERE version = 100') }
+    const other = SCHEMA_VERSION + 1
+    await fx.pool.query('INSERT INTO schema_migrations(version) VALUES($1)', [other])
+    try { await expect(prove()).rejects.toThrow(new RegExp(`schema version ${other} is not`)) } finally { await fx.pool.query('DELETE FROM schema_migrations WHERE version = $1', [other]) }
   })
 
   it('aborts when a table outside the archive points at an archived one', async () => {

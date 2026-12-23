@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { RECOVERABLE_OPERATIONS } from '@liwan/commercial-contracts'
 import { isTransientDatabaseError, transaction } from '../db.js'
 import { actorLabel } from '../admin-auth/grants.js'
-import { requireJobAuthority } from './job-store.js'
+import { requireJobRequestAuthority } from './job-store.js'
 import { recoverSharedJob, type SharedFencedAdapter } from './job-worker.js'
 import type { RegistryActor } from './registry-store.js'
 
@@ -33,12 +33,13 @@ const RECOVERY_BATCH = 5
  * Operator action: ask for a shared job in `needs_intervention` to be reconciled by observation (never re-executed).
  * Authority and the job's state are checked here, so a job that cannot be recovered answers `shared_job_not_recoverable`
  * at once. The observation itself needs the worker's Odoo adapter, so this only records the request for
- * `processJobRecoveries`. Asking again while a request is pending replays it.
+ * `processJobRecoveries`. Asking again while a request is pending replays it. The one audit row names the actor, or
+ * `auditActor` when the caller (the host CLI) names its operator; the stored request keeps the actor either way.
  */
-export async function requestSharedJobRecovery(pool: Pool, controlTenantId: string, jobId: string, actor: RegistryActor, reason: string) {
+export async function requestSharedJobRecovery(pool: Pool, controlTenantId: string, jobId: string, actor: RegistryActor, reason: string, auditActor?: string) {
   z.uuid().parse(controlTenantId); z.uuid().parse(jobId); z.string().trim().min(3).max(1000).parse(reason)
   return transaction(pool, async client => {
-    await requireJobAuthority(client, controlTenantId, actor)
+    await requireJobRequestAuthority(client, controlTenantId, actor)
     const job = await client.query("SELECT state,payload->>'operation' AS operation FROM shared_jobs WHERE id=$1 AND control_tenant_id=$2 FOR UPDATE", [jobId, controlTenantId])
     if (job.rows[0]?.state !== 'needs_intervention') throw new Error('shared_job_not_recoverable')
     if (!isRecoverableOperation(job.rows[0].operation)) throw new UnsupportedRecoveryOperation(job.rows[0].operation)
@@ -47,7 +48,7 @@ export async function requestSharedJobRecovery(pool: Pool, controlTenantId: stri
     await client.query(`INSERT INTO shared_job_recoveries(job_id,issuer,actor_uid,reason) VALUES($1,$2,$3,$4)
       ON CONFLICT (job_id) DO UPDATE SET issuer=$2,actor_uid=$3,reason=$4,state='pending',error=NULL,requested_at=clock_timestamp(),completed_at=NULL`,
     [jobId, actor.issuer, actor.actorUid, reason.trim()])
-    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), actorLabel(actor), 'shared_job.recovery_requested', jobId, reason.trim()])
+    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), auditActor ?? actorLabel(actor), 'shared_job.recovery_requested', jobId, reason.trim()])
     return { job_id: jobId, state: 'pending' as const, replay: false }
   })
 }

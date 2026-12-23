@@ -25,6 +25,7 @@ import { logText } from './log-text.js'
 import { startWorkerHeartbeat, recordAvailability, type AvailabilityComponent } from './service-health.js'
 import { telegramSenderFromEnv } from './commercial/telegram-adapter.js'
 import { createReleaseAdmission } from './shared/release-admission.js'
+import { createBillingSourceRunner } from './billing-source/runner.js'
 
 export async function runSharedWorkerMain(): Promise<void> {
   const admission = createReleaseAdmission(process.env)
@@ -40,6 +41,7 @@ export async function runSharedWorkerMain(): Promise<void> {
   onShutdownSignal(() => { if (admission.check()) controller.abort() })
   admission.watch(stopping)
   let scheduler: ReturnType<typeof createCommercialScheduler> | undefined
+  let billingSource: ReturnType<typeof createBillingSourceRunner> | undefined
   let storageLoop: Promise<void> | undefined
   let stopPruning: (() => void) | undefined
   try {
@@ -92,11 +94,15 @@ export async function runSharedWorkerMain(): Promise<void> {
     const log = (message: string, error?: unknown) => console.error('%s %s', logText(message), logText(error instanceof Error ? error.stack ?? error.message : error, 2000))
     // Per-tenant object storage (bucket, key, fs.storage): off unless the operator turns it on, and only for SaaS tenants.
     const storageRunner = config.tenantStorageEnabled ? createTenantStorageRunner(pool, config) : undefined
+    // The Liwan instance as a billing source: off unless the operator sets its mapping (and, for this process, its key).
+    billingSource = config.billingSource ? createBillingSourceRunner({ pool, config, signal, admission, log }) : undefined
+    const billingSourceRunner = billingSource
     const maintenance: MaintenanceStep[] = [
       { name: 'job-recoveries', run: () => processJobRecoveries(pool, adapter, { log }) },
       { name: 'job-abandonments', run: () => processJobAbandonments(pool, adapter, { log }) },
       { name: 'onboarding-reconcile', run: () => reconcileOdooOnboardings(pool, config, adapter, log) },
       { name: 'commercial-scheduler', run: () => commercial.tick() },
+      ...(billingSourceRunner ? [{ name: 'billing-source', run: async () => billingSourceRunner.tick() }] : []),
       { name: 'restore-publication', run: () => dispatchRestorePublication(pool, loadSharedRuntimeConfig(config.sharedRuntimeConfigPath!), adapter, { runner: adapter.observeRestoreSubscription }) },
     ]
     // Its own loop, beside the job loop: a storage run can last minutes and must not hold back a backup, a restore or a reconfiguration.
@@ -107,6 +113,7 @@ export async function runSharedWorkerMain(): Promise<void> {
     if (!admission.signal.aborted) controller.abort()
     await storageLoop?.catch(() => {})
     await scheduler?.usageIdle().catch(() => {})
+    await billingSource?.idle().catch(() => {})
     await admission.drain()
     controller.abort()
     await pool.end()

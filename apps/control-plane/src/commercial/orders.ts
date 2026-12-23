@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
 import { acceptQuoteRequestSchema, orderSchema, initialOrderStates, quoteSchema, addCadence, type AcceptQuoteRequest, type Principal, type Quote } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
+import { sourceOf } from '../entitlements/source.js'
 import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
 import { recordInvoiceVoided } from './process-log.js'
 import { endDunning } from './renewals.js'
@@ -205,6 +206,8 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
   if (principal.kind === 'customer' && customer.tenant_id !== principal.tenant_id) throw new CommercialHttpError('not_found', 404)
   const existing = await findReplay(client, quote, input, digest)
   if (existing) return existing
+  // Another source feeds this tenant's entitlement (a handed-over or parked tenant): this engine sells it nothing.
+  if (customer.tenant_id && (await sourceOf(client, customer.tenant_id) ?? 'billing') !== 'billing') throw new CommercialHttpError('entitlement_source_refused', 409)
   let subscription = (await client.query('SELECT * FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [quote.customer_id])).rows[0]
   // A4: a paid first order needs a manager the fulfilment can invite. Shared mode used to stand in for this rule with
   // trial_required_first, which also refused orders that could have been fulfilled.
