@@ -255,8 +255,8 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   --modules` prints the list (empty means all).
 - `odoo` still installs the whole release but runs only the affected modules' tests, split by test weight over
   as few shards as the weight and planning units need: one shard per sixth of the release's total test weight, up to 6,
-  dividing any module heavier than the mean shard by test file (`shard_count_for` and `shard_numbers` in
-  `tools/odoo_shards.py`). The scope job passes the list to the shards as `ODOO_TEST_MODULES`
+  dividing any module heavier than the mean shard by test file, except those in `WHOLE_MODULES`
+  (`shard_count_for` and `shard_numbers` in `tools/odoo_shards.py`). The scope job passes the list to the shards as `ODOO_TEST_MODULES`
   (`ODOO_TEST_MODULES=a,b deploy/ci/odoo.sh --shard k/N`).
 - `odoo-app-standalone` and `odoo-bridge` run only the applications and bridges among the affected modules
   (a bridge is affected through either side); with none, the stage is not selected, and `ci-result` does not
@@ -358,10 +358,15 @@ A failed cache lookup reuses nothing. Pushes to `main` and manual runs execute e
 
 ### Red `main` alert
 
-On a push to `main`, the `main-alert` job (`deploy/ci/main-alert.sh`) reads `ci-result`. A red
+On a push to `main`, the `main-alert` job (`deploy/ci/main-alert.sh ci`) reads `ci-result`. A red
 result opens one issue titled `CI is red on main` (label `ci-red`) or, when one is open, comments the run URL and the
 failed jobs; a green result comments the green run URL on the open issue and closes it. `ci-result` does not depend on
 it, and a failing issue call fails the job so a broken alert is seen.
+
+The daily `image-scan` workflow raises the same kind of alert on `main` through its `scan-alert` job
+(`deploy/ci/main-alert.sh image-scan`): one issue titled `Image scan is red on main` (label `image-scan-red`) with the
+run URL and the vulnerability lines, or a note to read the run log when none was recorded (build or scanner failure).
+A later green run closes it. It has no head-of-main check; the workflow runs one at a time per ref and scans the branch tip, also on a re-run.
 
 ### After the merge
 
@@ -377,13 +382,17 @@ a dependency. The lightest shard of the plan (shard 1 of a single-shard run; `to
 registries, so it never shares the release database or the release list) and the vendor addon `liwan_platform_center` (`vendor/odoo-addons/`, never in the release) the same way. Shard 1 (or a single-shard run) also runs `tools/test_odoo_override_signatures.py` against the pinned Odoo checkout (it skips in `static`, which has none) and `tools/test_odoo_shards.py` to verify the file-tag selector against Odoo's real `TagsSelector`: the signature test fails when the stock signature or body behind one of our private-method overrides of a stock model differs from `tools/odoo_override_signatures.json`, and the record is refreshed, reviewed in the diff, with `python3 -B tools/odoo_override_signatures.py --write`. Every shard installs the whole release module list on
 its own Postgres service, runs only its share of the tests (`--test-tags`) so cross-module behaviour is exercised in
 each, and prints Odoo's per-module test statistics (`odoo.tests.stats` lines) to the job log after each test run.
-`tools/odoo_shards.py` weights modules and test files by their `def test_` counts times `COST_FACTOR` (seconds per
-test relative to the median module, measured for `liwan_finance`, `liwan_hr`, `liwan_pmo` and four bridges; the comment
-in `tools/odoo_shards.py` records how; refit the factors when the shard times drift apart), planning each unit as
+`tools/odoo_shards.py` weights modules and test files by their static `test_` method counts (each subclass's own
+`test_` methods, plus methods inherited from resolved same-addon base classes only when the class sets, or inherits
+from them, `allow_inherited_tests_method = True`) times `COST_FACTOR` (measured seconds per static test
+relative to the median module across CI `odoo.tests.stats`, fitted 2026-12-23 for modules with at least 20 static tests
+that differ from 1 by more than 1.4x; the comment in `tools/odoo_shards.py` records the run and method; refit the
+factors when the shard times drift apart), planning each unit as
 either a whole module or a test file (`<module>/tests/test_*.py`) of a split module. Any module heavier than the mean
 shard weight (total weight divided by the shard count) with at least two test files is cut automatically into the
 fewest balanced groups of whole test files that fit that mean (today dividing `liwan_finance` across two of the six
-`odoo` shards, while a single-shard run splits nothing), and those groups and remaining whole modules are assigned
+`odoo` shards, while a single-shard run splits nothing), except the modules in `WHOLE_MODULES`, whose file weights do not
+show where their time goes, and those groups and remaining whole modules are assigned
 greedily, heaviest first, to the lightest shard; `python3 -B tools/odoo_shards.py plan` shows the split and its
 weights. A split module must collect its tests through `import_all_tests(__name__)` in `tests/__init__.py` with no
 tests outside `tests/test_*.py`, or `tools/odoo_shards.py` refuses with an error naming the module. Run one shard
@@ -451,7 +460,8 @@ workflow set; without it, as in the `ci` image job, they are listed in the job l
 failing. A scanner error (for example the vulnerability database download) fails the stage with a message instead of
 passing. All images are scanned before the stage fails. The scan covers OS and language packages known to the Trivy
 database at run time, not the application code, and it does not allowlist anything. The daily `image-scan` workflow
-runs the same stage on `main`, so an advisory published against an unchanged base image fails there before a release. The stage also
+runs the same stage on `main`, so an advisory published against an unchanged base image fails there before a release
+(see "Red `main` alert"). The stage also
 writes a CycloneDX SBOM (packages and licenses, from the pinned Trivy) for each image into `LIWAN_SBOM_DIR`; both the `ci` image
 job and the `image-scan` workflow upload them as the `image-sbom` artifact (30 days), and a generator error fails the stage.
 This stage publishes nothing. The `publish` workflow (`.github/workflows/publish.yml`, `deploy/ci/publish.sh`) runs on `release/**` tags only, never on pull requests or pushes to `main`. It builds and gates the images for linux/amd64 and linux/arm64 in two parallel native jobs; each pushes its image tags (`<commit>`, `<commit>-arm64`) after its scan passes, and only after both the per-commit release document is pushed to private GHCR; `deploy/image_pins.py` fails on a broken pin
