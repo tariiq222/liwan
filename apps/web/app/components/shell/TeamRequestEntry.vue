@@ -54,7 +54,8 @@ const bodyError = computed(() => {
 })
 const counter = computed(() => `\u2066${t('account.feedback.counter', { used: [...body.value].length, max: BODY_MAX })}\u2069`)
 
-const dirty = computed(() => !request.answer.value && Boolean(body.value.trim()))
+// With nothing left to offer the form is gone, and its draft guards nothing.
+const dirty = computed(() => Boolean(kind.value) && !request.answer.value && Boolean(body.value.trim()))
 const heldPath = ref<string | null>(null)
 let leaving = false
 watch(dirty, (value) => { if (!value) heldPath.value = null })

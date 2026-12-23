@@ -49,6 +49,7 @@ function mountEntry(options: Options = {}) {
   const answer = Vue.ref<unknown>(null)
   const reset = vi.fn(() => { answer.value = null })
   const user = options.user === undefined ? { read_only: false, platform: { is_demo: false } } : options.user
+  const me = Vue.ref(user)
   const matchedRouteKey = Symbol('matched-route')
   const listeners = new Map<string, (event: unknown) => void>()
   vi.stubGlobal('window', {
@@ -83,7 +84,7 @@ function mountEntry(options: Options = {}) {
     SharedRecordSection: stub('section'),
     SharedUnsavedChanges: Vue.defineComponent({ props: { dirty: Boolean }, setup: props => () => Vue.h('i', { 'data-dirty': String(props.dirty) }) }),
   }
-  const globals = { useHydrated: () => Vue.ref(true), useMe: () => ({ me: Vue.ref(user) }), useRouter: () => router }
+  const globals = { useHydrated: () => Vue.ref(true), useMe: () => ({ me }), useRouter: () => router }
   const modules = {
     '@liwan/contracts': contracts,
     'vue-router': { matchedRouteKey },
@@ -116,7 +117,7 @@ function mountEntry(options: Options = {}) {
   const send = async () => {
     await (byId('team-request-form')!.props.onSubmit as (event: { preventDefault: () => void }) => Promise<void>)({ preventDefault() {} })
   }
-  return { app, host, byId, click, type, send, submit, reset, answer, navigate, unload, push, removeGuard, listeners, guarded: () => guard !== undefined }
+  return { app, me, host, byId, click, type, send, submit, reset, answer, navigate, unload, push, removeGuard, listeners, guarded: () => guard !== undefined }
 }
 
 const subscription = ['subscription_change', 'subscription_cancel']
@@ -242,6 +243,18 @@ describe('TeamRequestEntry', () => {
     await cancelled.click('team-request-cancel')
     expect(await cancelled.navigate('/crm')).toBe(true)
     expect(cancelled.unload()).toBe(false)
+  })
+
+  it('lets navigation pass once the account stops being eligible under a draft', async () => {
+    const { byId, click, type, navigate, unload, me } = mountEntry()
+    await click('team-request-open')
+    await type('مسودة')
+    expect(await navigate('/crm')).toBe(false)
+    me.value = { read_only: true }
+    await Vue.nextTick()
+    expect(byId('team-request')).toBeUndefined()
+    expect(await navigate('/crm')).toBe(true)
+    expect(unload()).toBe(false)
   })
 
   it('removes its guards on unmount, and adds none inside RouterView', () => {
