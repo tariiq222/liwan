@@ -48,10 +48,14 @@ type Options = {
   hydrated?: boolean
 }
 
+// Compile the invoice page once for the file.
+const filename = resolve(import.meta.dirname, '../invoices/[id].vue')
+const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
+const scriptSource = transpile(stripImports(compileScript(descriptor, { id: 'invoice-refund-eligibility' }).content).replaceAll('import.meta.client', 'false').replace('export default', 'return'))
+const renderSource = transpile(compileTemplate({ source: descriptor.template!.content, filename, id: 'invoice-refund-eligibility', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } }).code)
+const templateComponents = new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(m => m[1]!))
+
 async function page(options: Options = {}) {
-  const filename = resolve(import.meta.dirname, '../invoices/[id].vue')
-  const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
-  const script = stripImports(compileScript(descriptor, { id: 'invoice-refund-eligibility' }).content).replaceAll('import.meta.client', 'false').replace('export default', 'return')
   const base = options.taxLabel === 'omit' || options.taxLabel === undefined ? withoutTaxLabel : makeInvoice(options.taxLabel)
   const loaded = { ...base, ...options.overrides, refund: options.refund ?? refundable, adjustments: options.adjustments ?? [] }
   const hydrated = Vue.ref(options.hydrated ?? true)
@@ -81,15 +85,14 @@ async function page(options: Options = {}) {
       return { data, error, pending, refresh }
     },
   }
-  const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
+  const component = new Function(...Object.keys(bindings), scriptSource)(...Object.values(bindings))
   const scope = Vue.effectScope(); scopes.push(scope)
   const state = await scope.run(() => component.setup({}, { expose: () => {} }))
-  const template = compileTemplate({ source: descriptor.template!.content, filename, id: 'invoice-refund-eligibility', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } })
-  const render = new Function('Vue', transpile(template.code))(Vue)
+  const render = new Function('Vue', renderSource)(Vue)
   async function rendered() {
     const captured: { name: string; props: Record<string, unknown> }[] = []
     const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => Object.fromEntries(Object.entries(state).filter(([key]) => !key.startsWith('$'))), render }))
-    for (const name of new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(m => m[1]!))) app.component(name, Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) {
+    for (const name of templateComponents) app.component(name, Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) {
       return () => { captured.push({ name, props: { ...attrs } }); return Vue.h('div', { 'data-testid': attrs['data-testid'] as string | undefined }, [attrs.title as string, attrs.description as string, slots.default?.()]) }
     } }))
     return { html: await renderToString(app), captured }
