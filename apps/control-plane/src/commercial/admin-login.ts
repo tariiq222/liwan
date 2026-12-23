@@ -4,7 +4,8 @@ import type { Pool } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { enqueueOutbox, leaseOutboxRow, completeOutbox, deferOutbox } from './outbox.js'
 import { assertManagerReachable, withTenantInvitationLock } from './invitations.js'
-import { invalidateDeletionCode } from './tenant-deletion.js'
+import { invalidateDeletionCode, lockCustomerDeletion } from './tenant-deletion.js'
+import { assertCustomerNotRetiring } from './tenant-deletion-read.js'
 import { isTenantHost, workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 import type { MailAdapter } from './mail-adapter.js'
 import { englishWorkspaceName, sendMail, type MailBlock, type MailContent } from './mail-layout.js'
@@ -33,16 +34,17 @@ async function workspaceOf(pool: Pick<Pool, 'query'>, customerId: string): Promi
   return found.tenant_id
 }
 
-/** Refuses a workspace whose address cannot be changed: one whose manager is not this control plane's (`assertManagerReachable`, which `lock` is for),
- *  and one whose manager has not accepted an invitation yet. Until then the address was fixed at provisioning (the first Odoo manager carries it), so a
+/** Refuses a workspace whose address cannot be changed: one that is being or has been deleted, one whose manager is not this control plane's
+ *  (`assertManagerReachable`, which `lock` is for), and one whose manager has not accepted an invitation yet. Until then the address was fixed at provisioning (the first Odoo manager carries it), so a
  *  new address could never accept an invitation. */
-async function assertChangeable(c: Pick<Pool, 'query'>, tenantId: string, lock = false): Promise<void> {
+async function assertChangeable(c: Pick<Pool, 'query'>, customerId: string, tenantId: string, lock = false): Promise<void> {
+  await assertCustomerNotRetiring(c, customerId)
   await assertManagerReachable(c, tenantId, lock)
   if (!await activated(c, tenantId)) throw new CommercialHttpError('workspace_not_activated', 409)
 }
 
 export async function previewAdminLogin(pool: Pool, customerId: string, admin_login: string): Promise<AdminLoginPreview> {
-  await assertChangeable(pool, await workspaceOf(pool, customerId))
+  await assertChangeable(pool, customerId, await workspaceOf(pool, customerId))
   const others = (await pool.query('SELECT count(*)::int AS n FROM customers WHERE id<>$1 AND lower(admin_login)=$2', [customerId, admin_login.trim().toLowerCase()])).rows[0].n
   return { other_customers_with_address: others }
 }
@@ -60,7 +62,9 @@ export async function changeAdminLogin(pool: Pool, input: AdminLoginChange): Pro
   const tenantId = await workspaceOf(pool, input.customer_id)
   const next = input.admin_login.trim().toLowerCase()
   return withTenantInvitationLock(pool, tenantId, async c => {
-    await assertChangeable(c, tenantId, true)
+    // The deletion takes this lock before any row of the customer or its tenant; so does the change, which invalidates its code below.
+    await lockCustomerDeletion(c, input.customer_id)
+    await assertChangeable(c, input.customer_id, tenantId, true)
     const customer = (await c.query('SELECT name,admin_login FROM customers WHERE id=$1 FOR UPDATE', [input.customer_id])).rows[0]
     const previous: string | null = customer.admin_login
     if (previous?.toLowerCase() === next) throw new CommercialHttpError('admin_login_unchanged', 409)

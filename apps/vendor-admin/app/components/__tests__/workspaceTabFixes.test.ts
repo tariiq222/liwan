@@ -124,7 +124,7 @@ describe('operations panel', () => {
     useI18n, commercialErrorKey, commercialFailure, failureKey, formatBusinessDateTime: () => '', operationStatusBadge, buildVendorPolicy, navigateTo: vi.fn(),
     _useModel: () => Vue.ref(false), onBeforeUnmount: () => {},
     useVendorApi: () => ({ request }), useVendorContext: () => ({ can: () => true }),
-    useVendorTenant: () => ({ data: tenant, error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }),
+    useVendorTenant: () => ({ data: tenant, error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn(async () => {}) }),
     useTenantRecentOperations: () => ({ data: Vue.ref([]), error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }),
     useVendorCatalogVersions: () => ({ load: () => ({ data: Vue.ref([]) }) }),
   }).setup({ tenantId: 't' })
