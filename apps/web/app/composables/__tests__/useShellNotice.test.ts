@@ -105,6 +105,13 @@ describe('the demo countdown', () => {
     ['/inbox', ['inbox.enabled'], ['inbox.enabled'], 'demo.notice.active'],
     ['/inbox', [], [], 'demo.notice.active'],
     ['/account', ['inbox.enabled'], [], 'demo.notice.active'],
+    // Integrations has no manifest: its settings pages name it by the capability they ask for.
+    ['/settings/integrations', ['integrations.enabled'], [], 'demo.notice.activeReadOnly'],
+    ['/settings/integrations/keys/4', ['integrations.enabled'], [], 'demo.notice.activeReadOnly'],
+    ['/settings/integrations/communications', ['integrations.enabled'], [], 'demo.notice.activeReadOnly'],
+    // Foundation pages: `/` asks only for `liwan.internal`, which also opens chat.
+    ['/', ['chat.enabled', 'integrations.enabled'], [], 'demo.notice.active'],
+    ['/settings/company', ['chat.enabled', 'integrations.enabled'], [], 'demo.notice.active'],
   ])('words the notice on %s by what is readable %j and writable %j', async (path, readable, writable, messageKey) => {
     const run = await mount({ platform: platform(60, { readable_features: readable, writable_features: writable }) }, undefined, { path })
     expect(run.notice.value).toMatchObject({ messageKey })

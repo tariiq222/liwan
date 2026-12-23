@@ -1,7 +1,8 @@
 import { computed, ref, watch, type ComputedRef } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useIntervalFn } from '@vueuse/core'
-import { featureForPath, hasFeature } from '../modules/registry'
+import { featureForCapability, featureForPath, hasFeature } from '../modules/registry'
+import { INTERNAL_LIWAN_ACCESS, requiredCapabilityForPath } from '../utils/accessPolicy'
 import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
 import { invoiceUnderReview } from '../utils/subscription'
 import { dismissNotice, isNoticeDismissed, noticeStorage, selectNotice, type NoticeSubscription, type ShellNotice } from '../utils/shellNotices'
@@ -86,9 +87,18 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
   }
   const countdown = useIntervalFn(tick, DEMO_TICK_MS, { immediate: false })
   watch(() => hydrated.value && Boolean(demoExpiresAt.value), counting => (counting ? countdown.resume() : countdown.pause()), { immediate: true })
+  // The application a page belongs to: the one whose routes or settings claim it, else the one of the capability it
+  // asks for (Integrations is a settings page with no manifest). `liwan.internal` only says "a signed-in member", so it
+  // names no application here, though it also opens chat.
+  function applicationFeature(path: string): string | null {
+    const claimed = featureForPath(path)
+    if (claimed) return claimed
+    const capability = requiredCapabilityForPath(path)
+    return capability && capability !== INTERNAL_LIWAN_ACCESS ? featureForCapability(capability) : null
+  }
   // An application a demo only shows: its pages are readable and nothing on them can be changed.
   function isReadOnlyApplication(path: string): boolean {
-    const feature = featureForPath(path)
+    const feature = applicationFeature(path)
     return feature !== null && hasFeature(me.value, feature) && !hasFeature(me.value, feature, true)
   }
   // Local storage is not reactive: a counter makes a dismissal take effect at once.
