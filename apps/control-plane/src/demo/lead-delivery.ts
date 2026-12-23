@@ -15,14 +15,22 @@ const REFERENCE_WINDOW_HOURS = 7 * 24
 const REFERENCE_TITLE = 'تجربة النظام'
 const SEATS_DETAIL = 'المقاعد ممتلئة'
 const QUOTE_DETAIL = 'طلب عرض سعر'
+const UNCONFIRMED_DETAIL = 'لم يُؤكَّد البريد'
 
 type ReferenceView = {
   lead_id: number; state: LeadReference['state']; reported_at: Date; expires_at: Date | null
-  quoted: boolean; latest: boolean; pending: string[]
+  confirmed: boolean; quoted: boolean; latest: boolean; pending: string[]
 }
 type QuoteView = { message: string | null; sent_at: Date | null; name: string | null; email: string; phone: string; company: string }
 
 const requestOf = (row: OutboxRow) => (row.payload as { request_id: string }).request_id
+
+/** Every demo was made from a confirmed form, so an end without a confirmation is the end of the form alone. */
+function detailOf(view: ReferenceView): string | undefined {
+  if (view.state === 'refused') return SEATS_DETAIL
+  if (view.state === 'ended' && !view.confirmed) return UNCONFIRMED_DETAIL
+  return view.quoted ? QUOTE_DETAIL : undefined
+}
 
 /** The worker's settings: the engine refuses to start a worker whose demo is on without the quote key. */
 export function createLeadDelivery({ pool, crm, settings }: { pool: Pool; crm: CrmClient; settings: DemoSettings }): LeadDelivery {
@@ -50,13 +58,14 @@ export function createLeadDelivery({ pool, crm, settings }: { pool: Pool; crm: C
     const view = (await pool.query<ReferenceView>(`SELECT r.lead_id, r.reference_state AS state, clock_timestamp() AS reported_at,
         (SELECT s.expires_at FROM demo_sessions s WHERE s.state='active' AND (s.request_id=r.id OR s.id IN (SELECT h.session_id FROM demo_handoffs h WHERE h.request_id=r.id))
            ORDER BY s.created_at DESC LIMIT 1) AS expires_at,
+        r.verified_at IS NOT NULL AS confirmed,
         EXISTS(SELECT 1 FROM demo_quotes q WHERE q.request_id=r.id) AS quoted,
         NOT EXISTS(SELECT 1 FROM demo_requests o WHERE o.lead_id=r.lead_id AND o.id<>r.id AND o.reference_at > r.reference_at) AS latest,
         ARRAY(SELECT p.id::text FROM commercial_outbox p WHERE p.kind=$2 AND p.aggregate_id=r.id::text AND p.status='pending') AS pending
       FROM demo_requests r WHERE r.id=$1 AND r.reference_state IS NOT NULL`, [id, DEMO_REFERENCE_KIND])).rows[0]
     if (!view) return completeOutbox(pool, row.id)
     if (!view.latest) return failOutbox(pool, row.id, 'superseded')
-    const detail = view.state === 'refused' ? SEATS_DETAIL : view.quoted ? QUOTE_DETAIL : undefined
+    const detail = detailOf(view)
     const applied = await crm.putReference(crmKey, view.lead_id, {
       kind: 'demo', id, title: REFERENCE_TITLE, state: view.state, ...(detail ? { detail } : {}),
       ...(view.state === 'active' && view.expires_at ? { expires_at: view.expires_at.toISOString() } : {}),
