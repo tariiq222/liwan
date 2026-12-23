@@ -17,8 +17,10 @@ class TestSalesAiAgent(AiAgentCase):
 
         summary = tools['sales.get_sales_summary']
         self.assertEqual((summary['kind'], summary['capability']), ('read', 'sales.reports.read'))
+        self.assertEqual(summary['feature_key'], 'sales.enabled')
         self.assertEqual(summary['route'], {'method': 'GET', 'path': '/api/v1/sales/reports/summary'})
         self.assertEqual(summary['input_schema']['properties'], {'date_from': DATE_SCHEMA, 'date_to': DATE_SCHEMA})
+        self.assertEqual(summary['input_map'], {'query': {'date_from': '$date_from', 'date_to': '$date_to'}})
         self.assertEqual(summary['result_summary'], [
             'currency.name', 'currency.symbol',
             'confirmed.orders', 'confirmed.amount_untaxed', 'confirmed.amount_total',
@@ -28,10 +30,15 @@ class TestSalesAiAgent(AiAgentCase):
 
         breakdown = tools['sales.get_sales_breakdown']
         self.assertEqual((breakdown['kind'], breakdown['capability']), ('read', 'sales.reports.read'))
+        self.assertEqual(breakdown['feature_key'], 'sales.enabled')
         self.assertEqual(breakdown['route'], {'method': 'GET', 'path': '/api/v1/sales/reports/breakdown'})
         self.assertEqual(breakdown['input_schema'].get('required'), ['by'])
         self.assertEqual(breakdown['input_schema']['properties']['by']['enum'], ['period', 'salesperson', 'customer', 'product'])
         self.assertEqual(breakdown['input_schema']['properties']['period']['enum'], ['day', 'week', 'month'])
+        self.assertEqual(
+            breakdown['input_map'],
+            {'query': {'by': '$by', 'period': '$period', 'date_from': '$date_from', 'date_to': '$date_to', 'limit': '$limit'}},
+        )
         self.assertEqual(breakdown['result_summary'], [
             'by', 'period', 'currency.name', 'currency.symbol',
             'items[].label', 'items[].orders', 'items[].quantity',

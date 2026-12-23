@@ -10,6 +10,7 @@ class HelpdeskAiAgentTest(TransactionCase):
         agents = self.env['liwan.ai.agent.registry']._liwan_ai_agent_definitions()
         agent = next(item for item in agents if item['key'] == 'helpdesk')
         self.assertEqual(agent['owner'], 'liwan_helpdesk')
+        self.assertEqual(agent['feature_key'], 'helpdesk.enabled')
         self.assertIn('helpdesk', agent['pages'])
         self.assertTrue(agent['name_ar'] and agent['name_en'])
 
@@ -25,8 +26,15 @@ class HelpdeskAiAgentTest(TransactionCase):
             'helpdesk.get_ticket_counts': 'helpdesk.tickets.read',
             'helpdesk.get_report': 'helpdesk.reports.read',
         }
+        expected_features = {
+            'helpdesk.list_tickets': 'helpdesk.enabled',
+            'helpdesk.list_open_tickets': 'helpdesk.enabled',
+            'helpdesk.get_ticket_counts': 'helpdesk.enabled',
+            'helpdesk.get_report': 'helpdesk.reports',
+        }
         self.assertEqual(set(tools), set(expected_capabilities))
         capabilities = set(self.env['liwan.access.service']._liwan_capability_map())
+        features = self.env['liwan.feature.registry']._liwan_feature_map()
         routing = {
             (rule.rule, method)
             for rule in self.env['ir.http'].routing_map().iter_rules()
@@ -36,6 +44,8 @@ class HelpdeskAiAgentTest(TransactionCase):
             self.assertEqual(tool['kind'], 'read', name)
             self.assertEqual(tool['capability'], expected_capabilities[name], name)
             self.assertIn(tool['capability'], capabilities, name)
+            self.assertEqual(tool['feature_key'], expected_features[name], name)
+            self.assertIn(tool['feature_key'], features, name)
             self.assertEqual(tool['route']['method'], 'GET', name)
             self.assertTrue(tool['route']['path'].startswith('/api/v1/helpdesk/'), name)
             self.assertIn((tool['route']['path'], 'GET'), routing, name)

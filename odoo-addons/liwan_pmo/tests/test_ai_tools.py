@@ -102,6 +102,24 @@ class TestPmoAiTools(LiwanPmoCase):
         self.authenticate('api_mgr', 'api_mgr_pass_123')
         self.assertEqual(self.api(tool['route']['method'], path).status_code, 200)
 
+    def _assert_summary_path(self, payload, path):
+        nodes = [payload]
+        for segment in path.split('.'):
+            is_list = segment.endswith('[]')
+            key = segment.removesuffix('[]')
+            next_nodes = []
+            for node in nodes:
+                self.assertIsInstance(node, dict, path)
+                self.assertIn(key, node, path)
+                child = node[key]
+                if is_list:
+                    self.assertIsInstance(child, list, path)
+                    self.assertTrue(child, path)
+                    next_nodes.extend(child)
+                else:
+                    next_nodes.append(child)
+            nodes = next_nodes
+
     def test_portfolio_summary_tool_maps_filters_and_matches_route_shape(self):
         tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()['pmo.get_portfolio_summary']
         self.assertEqual(tool['capability'], 'pmo.projects.read')
@@ -111,12 +129,16 @@ class TestPmoAiTools(LiwanPmoCase):
         self.assertEqual(set(props['status']['enum']), STATUS_VALUES | {'unset'})
         self.assertEqual(props['mine']['enum'], ['true', 'false'])
         self.assertEqual(tool['input_map'], {'query': {'q': '$q', 'status': '$status', 'mine': '$mine'}})
-        self.authenticate('api_emp', 'api_emp_pass_123')
+        self.env['liwan.project.finance.entry'].create({
+            'project_id': self.project.id, 'kind': 'budget', 'title': 'Budget', 'amount': 1000,
+        })
+        self.authenticate('api_mgr', 'api_mgr_pass_123')
         response = self.api('GET', tool['route']['path'])
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
-        top_keys = {path.split('.')[0].removesuffix('[]') for path in tool['result_summary']}
-        self.assertTrue(top_keys <= set(body))
+        self.assertTrue(any(item['budgeted_project_count'] >= 1 for item in body['totals']))
+        for path in tool['result_summary']:
+            self._assert_summary_path(body, path)
 
     def test_task_counts_tool_requires_filter_and_matches_route_shape(self):
         tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()['pmo.get_task_counts']

@@ -7,7 +7,6 @@ without depending on ``liwan_ai``.
 """
 from odoo import api, models
 
-from odoo.addons.liwan_api.models.ai_agent_registry import AI_SERVICE_FEATURE
 from odoo.addons.liwan_api.models.ai_tool_registry import (
     PAGE_SCHEMA,
     QUERY_SCHEMA,
@@ -16,7 +15,7 @@ from odoo.addons.liwan_api.models.ai_tool_registry import (
 from odoo.addons.liwan_helpdesk.models.helpdesk_reports import PERIODS
 
 OWNER = 'liwan_helpdesk'
-FEATURE = AI_SERVICE_FEATURE
+FEATURE = 'helpdesk.enabled'
 REPORT_PERIODS = [value for value, _label in PERIODS]
 
 HELPDESK_AGENT = {
@@ -61,7 +60,7 @@ HELPDESK_AI_TOOLS = (
          'items[].assignee.name', 'items[].sla.state', 'total'],
     ),
     read_tool(
-        OWNER, 'helpdesk.enabled', 'helpdesk.get_ticket_counts', 'helpdesk.tickets.read',
+        OWNER, FEATURE, 'helpdesk.get_ticket_counts', 'helpdesk.tickets.read',
         ('يعرض أعداد تذاكر الدعم المفتوحة وغير المسندة وتذاكري والمتأخرة كما يحسبها النظام',
          'Show support ticket counts (open, unassigned, mine and overdue) as computed by the server'),
         '/api/v1/helpdesk/summary',
