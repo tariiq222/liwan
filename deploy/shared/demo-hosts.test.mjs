@@ -149,6 +149,22 @@ test('a side registry that is no regular file of a sane size denies its own host
   }
 })
 
+test('a linked or oversized demo registry is refused although its content would serve the demo, and the paying tenant still answers', async t => {
+  const valid = JSON.stringify(published(demo(1)))
+  const linkTo = content => path => { write(`${path}.elsewhere`, content); symlinkSync(`${path}.elsewhere`, path) }
+  const sized = bytes => path => write(path, valid.padEnd(bytes)) // JSON allows the trailing blanks
+  const limit = 2 ** 20
+  const visits = async plant => {
+    const paths = stack()
+    plant(paths.demoRegistryPath)
+    const { url } = await serve(t, paths)
+    return [(await call(url, '/dashboard', { host: demo(1).host })).status, (await call(url, '/dashboard', { host: tenant.host })).status]
+  }
+  assert.deepEqual(await visits(sized(limit)), [200, 200]) // the same content in a regular file of the largest size is served
+  assert.deepEqual(await visits(linkTo(valid)), [403, 200])
+  assert.deepEqual(await visits(sized(limit + 1)), [403, 200])
+})
+
 test('a demo target that a tenant or a restore target already binds is refused', () => {
   const one = demo(1)
   // A tenant that holds one of the demo's names, even a disabled one: the demo is refused, the tenant keeps its row.

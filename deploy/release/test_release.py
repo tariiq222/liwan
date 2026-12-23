@@ -480,12 +480,14 @@ class FakeRunner:
         if argv[:2] == ['systemctl', 'show']:
             if '--property=LoadState,NeedDaemonReload,RequiresMountsFor' in argv:
                 return 0, f'LoadState=loaded\nNeedDaemonReload=no\nRequiresMountsFor={case.worker_mount}\n'
-            return 0, f'ActiveState=inactive\nResult={case.worker_result}\n'
+            return 0, f'ActiveState={case.worker_state}\nResult={case.worker_result}\n'
         if argv[0] == 'busctl':
             conditions = [['ConditionPathExists', False, False, str(case.permit), 0]] if case.loaded_worker_fence else []
             return 0, json.dumps({'type': 'a(sbbsi)', 'data': conditions})
         if argv[:2] == ['systemctl', 'list-units']:
-            return 0, ''
+            return 0, ''.join(f'{unit} loaded active running Liwan effect\n' for unit in case.effect_units)
+        if argv[:2] == ['docker', 'ps'] and argv[-1] == '{{.Names}}':
+            return (1, 'Cannot connect to the Docker daemon') if case.docker_ps_fails else (0, '\n'.join(case.effect_containers))
         if argv[:2] == ['systemctl', 'start']:
             case.worker_running = case.permit.exists()
             case.worker_started_after_served.append((case.state / 'served.json').exists()
@@ -754,7 +756,9 @@ class ReleaseTest(unittest.TestCase):
         self.worker_mount = self.permit.parent
         self.loaded_worker_fence = True
         self.stop_times_out = False
-        self.worker_result = 'success'  # what systemd says of the worker's last stop
+        self.worker_state, self.worker_result = 'inactive', 'success'  # what systemd says of the worker after its last stop
+        self.effect_units, self.effect_containers = [], ['liwan-odoo-1']  # what still runs of the worker's effects, among the stack
+        self.docker_ps_fails = False
         self.proxy_refuses_stop = self.fail_previous_ingress = False
         self.mount_binding = 'correct'
         self.maintenance_headers = True
@@ -4943,29 +4947,104 @@ class ReleaseTest(unittest.TestCase):
         dropped = self.call_index(lambda call, sql: f'DROP DATABASE IF EXISTS "{self.DEMO}"' in sql)
         self.assertIn(['systemctl', 'stop', release.SHARED_WORKER_UNIT], self.runner.calls[before:dropped])  # drained first
 
+    EFFECT_UNIT, EFFECT_CONTAINER = 'liwan-effect@7-41.service', 'liwan-effect-demo-clone-0123456789ab'
+
+    def committed_without_ingress(self, phase='committed'):
+        """A committed release whose worker had its permit when the ingress failed: the marker is back and the next run resumes it."""
+        self.fake_clock()
+        self.serve(NEW)
+        self.interrupted(phase)
+        self.reboot_worker()
+        self.runner.reachable.pop('guard')
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+
+    def resume_committed(self, reason):
+        """The resumed run commits although the drain failed for ``reason``. Returns its commands up to the start of the database
+        and the seconds it had waited by then."""
+        before, began, started = len(self.runner.calls), self.now, []
+
+        def note_the_start(argv, _stdin):
+            if 'up' in argv and argv[-1] == 'db' and not started:
+                started.append((len(self.runner.calls), self.now - began))
+        self.on_command = note_the_start
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.on_command = None
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assertEqual(self.runner.tenant_request(), 200)
+        self.assertIn(f'the worker was not proven drained ({reason})', self.log_stream.getvalue())
+        index, waited = started[0]
+        return self.runner.calls[before:index], waited
+
     def test_a_worker_that_cannot_be_proven_drained_never_keeps_a_committed_release_down(self):
         for phase in ('committed', 'cleanup'):
             for uncertain in ('leftover gate', 'worker result'):
                 with self.subTest(phase=phase, uncertain=uncertain):
                     self.setUp()
-                    self.serve(NEW)
-                    self.interrupted(phase)
-                    self.reboot_worker()
-                    self.runner.reachable.pop('guard')
-                    self.assertEqual(self.main(), release.EXIT_FAILED)
-                    self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+                    self.committed_without_ingress(phase)
                     if uncertain == 'leftover gate':
                         (self.root / 'control-state/runtime-gate').touch()
                     else:
                         self.worker_result = 'exit-code'
-                    before = len(self.runner.calls)
-                    self.assertEqual(self.main(), release.EXIT_OK)
-                    self.assertEqual(self.result(), f'committed {NEW}')
-                    self.assertEqual(self.runner.tenant_request(), 200)
-                    self.assertIn('the worker was not proven drained (worker_drain_uncertain)', self.log_stream.getvalue())
-                    later = self.runner.calls[before:]  # still stopped before the database starts
-                    started = next(index for index, call in enumerate(later) if 'up' in call and call[-1] == 'db')
-                    self.assertIn(['systemctl', 'stop', release.SHARED_WORKER_UNIT], later[:started])
+                    earlier, waited = self.resume_committed('worker_drain_uncertain')
+                    self.assertIn(['systemctl', 'stop', release.SHARED_WORKER_UNIT], earlier)
+                    self.assertEqual(waited, 0)  # nothing runs any more, so nobody waits
+                    self.assertNotIn('still there after', self.log_stream.getvalue())
+
+    def test_a_committed_release_whose_drain_failed_waits_for_the_effects_that_still_end(self):
+        self.committed_without_ingress()
+        self.worker_result = 'exit-code'
+        self.effect_units, self.effect_containers = [self.EFFECT_UNIT], ['liwan-odoo-1', self.EFFECT_CONTAINER]
+        began = self.now
+
+        def end_one_after_the_other():
+            if self.now - began >= 20:
+                self.effect_units = []
+            if self.now - began >= 40:
+                self.effect_containers = ['liwan-odoo-1']
+        self.on_sleep = end_one_after_the_other
+        earlier, waited = self.resume_committed('worker_drain_uncertain')
+        self.assertEqual(waited, 40)
+        self.assertGreater(len([call for call in earlier if call[:2] == ['systemctl', 'list-units']]), 2)
+        self.assertNotIn('still there after', self.log_stream.getvalue())
+
+    def test_a_committed_release_starts_after_the_bound_and_names_what_never_ended(self):
+        for label, result, reason in (('failed worker', 'exit-code', 'worker_drain_uncertain'),
+                                      ('effects outlive the drain', 'success', 'worker_drain_timed_out')):
+            with self.subTest(label):
+                self.setUp()
+                self.committed_without_ingress()
+                self.worker_result = result
+                if result != 'success':
+                    self.worker_state = 'deactivating'
+                self.effect_units, self.effect_containers = [self.EFFECT_UNIT], ['liwan-odoo-1', self.EFFECT_CONTAINER]
+                _, waited = self.resume_committed(reason)
+                drained = release.WORKER_DRAIN_SECONDS if result == 'success' else 0
+                self.assertEqual(waited - drained, release.UNPROVEN_DRAIN_WAIT_SECONDS)
+                worker = [release.SHARED_WORKER_UNIT] if result != 'success' else []
+                self.assertIn('still there after 90 seconds: ' + ', '.join([*worker, self.EFFECT_UNIT, self.EFFECT_CONTAINER]) + '\n',
+                              self.log_stream.getvalue())
+
+    def test_a_worker_whose_stop_times_out_is_waited_for_before_the_database_starts(self):
+        self.committed_without_ingress()
+        self.stop_times_out, self.worker_state = True, 'deactivating'
+        began = self.now
+
+        def stop_at_last():
+            if self.now - began >= 30:
+                self.worker_state = 'failed'
+        self.on_sleep = stop_at_last
+        _, waited = self.resume_committed('worker_drain_timed_out')
+        self.assertEqual(waited, 30)
+        self.assertNotIn('still there after', self.log_stream.getvalue())
+
+    def test_a_listing_that_fails_during_the_wait_is_logged_and_refuses_nothing(self):
+        self.committed_without_ingress()
+        self.worker_result, self.docker_ps_fails, self.effect_units = 'exit-code', True, [self.EFFECT_UNIT]
+        _, waited = self.resume_committed('worker_drain_uncertain')
+        self.assertEqual(waited, release.UNPROVEN_DRAIN_WAIT_SECONDS)
+        self.assertIn('what the worker left running could not be listed (docker exited 1)', self.log_stream.getvalue())
+        self.assertIn(f'still there after 90 seconds: {self.EFFECT_UNIT}, what could not be listed\n', self.log_stream.getvalue())
 
     def test_a_live_demo_does_not_refuse_the_emergency_restore(self):
         self.committed()

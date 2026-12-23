@@ -67,6 +67,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Callable, Iterator
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -142,6 +143,9 @@ WORKER_WORKSPACE = 'apps/control-plane'
 # (control and console edge) as external, so both start before it; the console waits for the API's health itself.
 CONTROL_SERVICES = ('control-api', 'vendor-console')
 WORKER_DRAIN_SECONDS = 310  # the unit allows 300 seconds for SIGTERM; leave time to verify its result
+UNPROVEN_DRAIN_WAIT_SECONDS = 90  # above the 60 seconds the effect gate gives a killed effect to clean up (effect_gate.KILL_GRACE)
+UNPROVEN_DRAIN_POLL_SECONDS = 5
+RUNNING_UNIT_STATES = ('active', 'activating', 'deactivating', 'reloading')
 EDGE_PROBE_SECONDS = 10
 MAINTENANCE_MOUNT = '/srv/liwan-maintenance'
 MAINTENANCE_PHASES = ('stopping', 'snapshotted', 'upgrading', 'starting', 'opening')
@@ -1605,6 +1609,17 @@ class Releaser:
     def stop_worker(self, timeout: float = WORKER_DRAIN_SECONDS) -> None:
         self.run_command(['systemctl', 'stop', SHARED_WORKER_UNIT], timeout=timeout)
 
+    def running_effects(self, remaining: Callable[[], float]) -> Iterator[str]:
+        """The effect units and then the effect containers still running, by name. ``remaining`` gives each listing its timeout."""
+        _, units = self.run_command(['systemctl', 'list-units', '--no-legend', '--no-pager', '--plain',
+                                     '--state=active,activating,deactivating,reloading,maintenance',
+                                     'liwan-effect@*.service', 'liwan-effect-network@*.service'], timeout=remaining())
+        yield from (line.split()[0] for line in units.splitlines() if line.strip())
+        _, containers = self.run_command(['docker', 'ps', '--filter',
+                                          'label=com.docker.compose.project=' + self.config['LIWAN_RELEASE_PROJECT'],
+                                          '--format', '{{.Names}}'], timeout=remaining())
+        yield from (name for name in containers.splitlines() if '-effect-' in name)
+
     def drain_worker(self) -> None:
         """A successful systemd stop is not enough: systemd can kill the worker or leave an effect to finish separately."""
         deadline = time.monotonic() + WORKER_DRAIN_SECONDS
@@ -1631,15 +1646,7 @@ class Releaser:
                 raise ReleaseError('worker_drain_timed_out', EXIT_REFUSED)
             if stop_failed or fields != {'ActiveState=inactive', 'Result=success'} or not state_dir.is_absolute():
                 raise ReleaseError('worker_drain_uncertain', EXIT_REFUSED)
-            while True:
-                _, effects = self.run_command(['systemctl', 'list-units', '--no-legend', '--no-pager', '--plain',
-                                               '--state=active,activating,deactivating,reloading,maintenance',
-                                               'liwan-effect@*.service', 'liwan-effect-network@*.service'], timeout=remaining())
-                _, containers = self.run_command(['docker', 'ps', '--filter',
-                                                  'label=com.docker.compose.project=' + self.config['LIWAN_RELEASE_PROJECT'],
-                                                  '--format', '{{.Names}}'], timeout=remaining())
-                if not effects.strip() and not any('-effect-' in name for name in containers.splitlines()):
-                    break
+            while list(self.running_effects(remaining)):
                 time.sleep(min(1, remaining()))
             try:
                 (state_dir / 'runtime-gate').lstat()
@@ -2022,8 +2029,9 @@ class Releaser:
             raise ReleaseError('canary_probe_failed', detail=f'the {what} {reason}')
 
     def start_database(self, run: dict, checkout: Path, bound: list[str]) -> None:
-        """Every caller has stopped the worker or never permitted it, so a demo found here has no owner left. A resumed run can
-        find one: the worker of an earlier attempt had its permit until the ingress failed."""
+        """Every caller has stopped the worker or never permitted it, except a resumed committed release (``quiet_worker``): that
+        one fences the worker, asks it to stop and waits a bounded time without proving it. A resumed run can find a demo here,
+        because the worker of an earlier attempt had its permit until the ingress failed."""
         self.run_command(self.compose(checkout) + [*UP, 'db'])
         self.drop_ephemeral_demos(run, checkout)
         self.assert_runtime_role(checkout, bound)  # before any application connects
@@ -2155,13 +2163,38 @@ class Releaser:
 
     def quiet_worker(self) -> None:
         """Fence and stop the worker before a committed release starts again: its permit let it run before the ingress failed, so
-        it may have made a demo. A drain that cannot be proven is logged and no more: customers wait for this start, and
-        ``start_database`` still drops the demos and refuses any database the registry does not bind."""
+        it may have made a demo. A drain that cannot be proven never refuses, because customers wait for this start: what still
+        runs gets a bounded time to end, and what is left is logged. ``start_database`` still drops the demos and refuses any
+        database the registry does not bind."""
         self.fence_worker()
         try:
             self.drain_worker()
         except ReleaseError as error:
             self.log(f'the worker was not proven drained ({error.reason}); the committed release starts without that proof')
+            left = self.wait_for_worker_leftovers()
+            if left:
+                self.log(f'still there after {UNPROVEN_DRAIN_WAIT_SECONDS} seconds: {", ".join(left)}')
+
+    def wait_for_worker_leftovers(self) -> list[str]:
+        """Wait until nothing of the worker runs, for at most ``UNPROVEN_DRAIN_WAIT_SECONDS``; the names of what is left."""
+        deadline = time.monotonic() + UNPROVEN_DRAIN_WAIT_SECONDS
+        while (left := self.worker_leftovers(lambda: max(1, deadline - time.monotonic()))) and time.monotonic() < deadline:
+            time.sleep(UNPROVEN_DRAIN_POLL_SECONDS)
+        return left
+
+    def worker_leftovers(self, remaining: Callable[[], float]) -> list[str]:
+        """The worker unit while it runs, and its effects. A listing that fails is logged and counts as something left."""
+        left = []
+        try:
+            _, state = self.run_command(['systemctl', 'show', '--property=ActiveState', SHARED_WORKER_UNIT], timeout=remaining())
+            if any(f'ActiveState={running}' in state.splitlines() for running in RUNNING_UNIT_STATES):
+                left.append(SHARED_WORKER_UNIT)
+            for name in self.running_effects(remaining):
+                left.append(name)  # one by one: the names listed before a failure are kept
+        except CommandFailed as error:
+            self.log(f'what the worker left running could not be listed ({error})')
+            left.append('what could not be listed')
+        return left
 
     def reopen(self, run: dict) -> None:
         """The phase is written before the marker goes, so a crash here never rolls back customers' new writes."""

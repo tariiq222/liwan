@@ -277,8 +277,10 @@ is configured).
 
 A resumed run in `opened` or later proves the candidate before it goes on: one request for `200` at `/favicon.ico` on the
 published listener, and if the listener is down it starts only `proxy` with `--no-deps` and probes again (up to 10 seconds).
-While the marker still exists it first brings the private services and the `proxy` up through the `opening` gate and
-removes the marker. Only after the `200` does it continue: at `opened` and `committed` the next step grants the permit
+While the marker still exists it first fences the worker, stops it and drains its effects. When that drain cannot be proven it
+waits up to 90 seconds for the worker unit, the effect units and the effect containers to end, logs by name what is left, and
+continues the committed release anyway: customers are waiting for it. Then it brings the private services and the `proxy` up
+through the `opening` gate and removes the marker. Only after the `200` does it continue: at `opened` and `committed` the next step grants the permit
 and starts the worker, and at `cleanup` it re-grants the committed permit, which an earlier ingress failure may have
 revoked. A run that cannot prove the `200` ends `RESULT: incomplete <commit> candidate_ingress_not_ready`: both fences
 are held (the marker is written again, the permit revoked and the worker stopped), `run.json` stays at its phase and
