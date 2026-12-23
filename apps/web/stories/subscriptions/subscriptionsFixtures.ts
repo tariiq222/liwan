@@ -1,5 +1,6 @@
 import {
   MeSchema,
+  ProductPickListSchema,
   type Subscription,
   type SubscriptionLogRow,
   type SubscriptionSummary,
@@ -14,6 +15,10 @@ const customer = { id: 2, name: 'مؤسسة النخيل' }
 
 export const SUBSCRIPTIONS_ALL = ['subscriptions.read', 'subscriptions.manage', 'subscriptions.activate', 'subscriptions.end', 'subscriptions.settings.manage']
 export const subscriptionsMeWith = (capabilities: string[]) => MeSchema.parse({ ...me, capabilities, home_capabilities: capabilities })
+
+const currency = { id: 2, name: 'SAR', symbol: 'ر.س' }
+const pick = (id: number, name: string, code: string, unit: number) => ({ id, name, code, type: 'service', unit_price: unit, amount_untaxed: unit, amount_tax: unit * 0.15, amount_total: unit * 1.15, currency })
+export const subscriptionProductPicks = ProductPickListSchema.parse({ items: [pick(21, 'تطبيق إدارة العملاء', 'LIWAN-CRM', 90), pick(22, 'تطبيق الموارد البشرية', 'LIWAN-HR', 400)], total: 2 })
 
 const lines: Subscription['lines'] = [
   { id: 11, product_id: 21, product_code: 'LIWAN-CRM', product_name: 'تطبيق إدارة العملاء', quantity: 10, unit_price: 90, free_until: null },

@@ -1,15 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import { http, HttpResponse } from 'msw'
-import { ProductPickListSchema } from '@liwan/contracts'
 import SubscriptionsLinesEditPanel from '../../app/components/subscriptions/SubscriptionsLinesEditPanel.vue'
 import { storyContext } from '../support/context'
-import { SUBSCRIPTIONS_ALL, activeSubscription, foundingSubscription, subscriptionsMeWith } from './subscriptionsFixtures'
+import { SUBSCRIPTIONS_ALL, activeSubscription, foundingSubscription, subscriptionProductPicks, subscriptionsMeWith } from './subscriptionsFixtures'
 
-const currency = { id: 2, name: 'SAR', symbol: 'ر.س' }
-const pick = (id: number, name: string, unit: number) => ({ id, name, type: 'service', unit_price: unit, amount_untaxed: unit, amount_tax: unit * 0.15, amount_total: unit * 1.15, currency })
-const picks = ProductPickListSchema.parse({ items: [pick(21, 'تطبيق إدارة العملاء', 90), pick(22, 'تطبيق الموارد البشرية', 400)], total: 2 })
 const session = http.get('/api/v1/me', () => HttpResponse.json(subscriptionsMeWith([...SUBSCRIPTIONS_ALL, 'products.read'])))
-const pickProducts = http.get('/api/v1/products/pick', () => HttpResponse.json(picks))
+const pickProducts = http.get('/api/v1/products/pick', () => HttpResponse.json(subscriptionProductPicks))
 
 const meta = {
   title: 'Subscriptions/SubscriptionsLinesEditPanel',
