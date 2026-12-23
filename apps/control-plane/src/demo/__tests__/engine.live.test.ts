@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { transaction } from '../../db.js'
+import { emailKey } from '../crypto.js'
+import { createRequest, submitIntake } from '../intake.js'
 import { DemoEffectFailure } from '../scheduler.js'
 import { demoStatus } from '../service.js'
 import { setReference, type ReferenceState } from '../transitions.js'
@@ -225,6 +227,25 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await sweep()
       expect(await lastReported()).toEqual({ id: newer.requestId, state: 'ended' })
       expect(await queuedReferences(pool, older.requestId)).toEqual(['pending'])
+    })
+
+    it('waits for a newer form that the CRM received before the older one', async () => {
+      const crm = { submitLead: async () => LEAD, putReference: async () => true }
+      const submitted = (email: string) => createRequest(pool, emailKey(KEYS, email), { name: VISITOR.name, company: VISITOR.company, email, mobile: VISITOR.mobile, lang: 'ar', turnstile_token: 't' })
+      const older = await submitted('older@visitor.example.test'), newer = await submitted('newer@visitor.example.test')
+      await age(older.requestId, '23 hours')
+      await age(newer.requestId, '22 hours')
+      for (const job of [newer, older]) await submitIntake(pool, crm, SETTINGS.crmKey, job)
+      expect(await lastReported()).toEqual({ id: older.requestId, state: 'pending' })
+      const pass = async (interval: string) => {
+        for (const { requestId } of [older, newer]) await age(requestId, interval)
+        await sweep()
+      }
+      await pass('90 minutes')
+      expect(await queuedReferences(pool, older.requestId)).toEqual(['pending'])
+      await pass('1 hour')
+      expect(await lastReported()).toEqual({ id: older.requestId, state: 'ended' })
+      expect(await queuedReferences(pool, newer.requestId)).toEqual(['pending'])
     })
 
     it('ends also when another form of the lead was confirmed after it was made but reported nothing', async () => {

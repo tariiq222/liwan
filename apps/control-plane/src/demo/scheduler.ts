@@ -151,8 +151,9 @@ async function clearOldVisitors(pool: Pool): Promise<void> {
 
 /**
  * Tells the lead that a form was never confirmed, once its fields are gone: from then on no code can confirm it. Nothing is said over what
- * another form of that lead reported later, nor over an unfinished demo of it; a confirmation that reported nothing does not count. A form in
- * its last day before deletion is left alone, because an older form that outweighed it may be deleted already.
+ * another form of that lead reported later, nor over an unfinished demo of it; a confirmation that reported nothing does not count. A newer
+ * form that can still be confirmed is waited for, also when the CRM received it first. A form in its last day before deletion is left alone,
+ * because an older form that outweighed it may be deleted already.
  */
 async function endUnconfirmedForms(pool: Pool): Promise<void> {
   await transaction(pool, async client => {
@@ -162,7 +163,8 @@ async function endUnconfirmedForms(pool: Pool): Promise<void> {
           AND r.created_at > now() - make_interval(days => $1) + make_interval(hours => $2)
           AND NOT EXISTS (SELECT 1 FROM demo_requests o LEFT JOIN demo_sessions s ON s.request_id = o.id
                 WHERE o.lead_id = r.lead_id AND o.id <> r.id
-                  AND (o.reference_at > r.reference_at OR s.state IN ('provisioning', 'active', 'dropping')))
+                  AND (o.reference_at > r.reference_at OR s.state IN ('provisioning', 'active', 'dropping')
+                    OR (o.created_at > r.created_at AND o.reference_state IS NOT NULL AND o.purged_at IS NULL)))
         ORDER BY r.id`, [SESSION_RETENTION_DAYS, INTAKE_WINDOW_HOURS])
     for (const { id } of rows) await setReference(client, id, 'ended')
   })
