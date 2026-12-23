@@ -2152,7 +2152,7 @@ def _step_inbox(env, root, customers, users):
             'company_id': root.id, 'channel_id': channel.id, 'contact_id': contact.id, 'identity_id': identity.id,
             'assignee_id': users['admin'].id,
         })
-        # Opened before the messages, as an inbound delivery does: the admin's reply then stamps the first response.
+        # Opened before the messages: the admin's reply stamps the first response only on an existing cycle.
         first_inbound = max(minutes_ago for direction, minutes_ago, _body in messages if direction == 'in')
         env['liwan.inbox.conversation.cycle']._liwan_open_for(conversation, now - timedelta(minutes=first_inbound))
         env['liwan.inbox.message'].create([{
