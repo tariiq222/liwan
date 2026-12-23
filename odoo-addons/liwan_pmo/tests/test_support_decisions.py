@@ -133,6 +133,16 @@ class TestPmoSupportDecisions(LiwanPmoCase):
         self.set_completion_default('none')
         self.assertEqual(self.copied_manager('No decision')['id'], self.support.id)
 
+    def test_a_copy_by_support_drops_a_manager_who_can_no_longer_see_the_project(self):
+        self.set_completion_default('project_manager')
+        outsider = new_test_user(self.env, login='pmo_outsider_dec', groups='liwan_core.group_employee')
+        self.project.write({'privacy_visibility': 'followers', 'user_id': outsider.id})
+        self.project.message_subscribe(partner_ids=(self.support | outsider).partner_id.ids)
+        self.as_support()
+        self.assertEqual(self.copied_manager('Still following')['id'], outsider.id)
+        self.project.message_unsubscribe(partner_ids=outsider.partner_id.ids)
+        self.assertIsNone(self.copied_manager('Lost sight'))
+
     def test_a_copy_by_a_customer_is_managed_by_its_author(self):
         self.set_completion_default('project_manager')
         self.project.user_id = self.sponsor

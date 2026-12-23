@@ -102,17 +102,22 @@ class ProjectProject(models.Model):
             return self._liwan_copy_populate(source, project, tasks, milestones, stages, delta, serialize)
 
     def _liwan_copy_manager(self):
-        """The copy's manager: the caller, or this project's own when the caller may not be it and that one may decide."""
+        """The copy's manager: the caller, or this project's own when the caller may not be it.
+
+        This project's own one is kept only while they can still see it and may decide.
+        """
         mode = self.env['liwan.pmo.settings']._core_values()['default_completion_approval']
         manager = self._liwan_default_manager(mode)
         if manager:
             return manager
-        service = self.env['liwan.access.service']
-        return self.user_id.filtered(
-            lambda user: self._liwan_eligible_user(user)
-            and not service._liwan_is_vendor_support(user)
-            and service._liwan_has_capability(user, 'pmo.tasks.approve', record=self),
-        )
+        own = self.user_id
+        if not self._liwan_eligible_user(own) or self.env['liwan.access.service']._liwan_is_vendor_support(own):
+            return self.env['res.users']
+        try:
+            self.with_user(own).with_company(self.env.company)._liwan_check_visible_current()
+        except AccessError:
+            return self.env['res.users']
+        return own
 
     def _liwan_copy_end(self, source, start, end_date, delta):
         end = end_date or self._liwan_copy_shift(source.date, delta, source.env)
