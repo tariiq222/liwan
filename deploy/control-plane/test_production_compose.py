@@ -6,6 +6,7 @@ database, the documentation of every environment variable the code reads, and th
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import unittest
 from pathlib import Path
@@ -191,6 +192,22 @@ class ProductionCompose(unittest.TestCase):
         self.assertNotEqual(networks['control_api_edge']['name'], networks['control_api_web']['name'])
         self.assertIn('LIWAN_CONTROL_EDGE_NETWORK', networks['control_api_edge']['name'])
 
+    def test_the_example_platform_allowlist_is_the_container_range_of_the_edge_network(self):
+        """The control API sees the edge's address, never the Liwan host's: the list names the range the edge's container gets, and
+        neither the gateway (a process on the host) nor any other pinned network of the two stacks."""
+        networks = self.document['networks']
+        (pool,) = networks['control_api_edge']['ipam']['config']
+        subnet, containers = ipaddress.ip_network(pool['subnet']), ipaddress.ip_network(pool['ip_range'])
+        self.assertTrue(containers.subnet_of(subnet))
+        self.assertIn(ipaddress.ip_address(pool['gateway']), subnet)
+        self.assertNotIn(ipaddress.ip_address(pool['gateway']), containers)
+        self.assertFalse(subnet.overlaps(ipaddress.ip_network(networks['control_egress']['ipam']['config'][0]['subnet'])))
+        stack = (ROOT / 'deploy' / 'stack' / 'compose.yml').read_text(encoding='utf-8')
+        self.assertFalse(subnet.overlaps(ipaddress.ip_network(re.search(r'LIWAN_EDGE_SUBNET:-([0-9./]+)', stack).group(1))))
+        for template in (CONTROL / 'env.production.example', CONTROL / 'env.example'):
+            with self.subTest(template=template.name):
+                self.assertEqual(assigned_names(template)['PLATFORM_API_ALLOWED_ADDRESSES'], pool['ip_range'])
+
     def test_the_api_serves_https_only(self):
         environment = self.services['control-api']['environment']
         self.assertEqual(environment['CONTROL_HOST'], '0.0.0.0')
@@ -350,6 +367,21 @@ class EdgeSnippets(unittest.TestCase):
     def test_the_payment_route_matches_the_code(self):
         routes = (SOURCE / 'commercial' / 'routes-b.ts').read_text(encoding='utf-8')
         self.assertIn(r'/^\/v1\/commercial\/payment-events\/([^/]+)$/', routes)
+
+    def test_the_platform_site_exposes_only_the_two_families_to_the_listed_address(self):
+        text = (CONTROL / 'Caddyfile.platform.snippet').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'(?m)^\s*path\s+(.+)$', text), ['/v1/liwan/events /v1/platform/*'])
+        self.assertEqual(re.findall(r'(?m)^\s*method\s+(.+)$', text), ['POST'])
+        self.assertEqual(re.findall(r'(?m)^\s*reverse_proxy\s+(.+)$', text), ['@platform control-api:4187 {'])
+        self.assertIn('@notLiwan not client_ip {$LIWAN_PLATFORM_ALLOW}\n', text)
+        self.assertNotIn('tls_insecure_skip_verify', text)
+        # Refused addresses are logged through the shared filter alone.
+        self.assertRegex(text, r'(?m)^\timport access_log$')
+        self.assertNotRegex(text, r'(?m)^\s*log\b')
+        zone = _zone_body(text, 'liwan_platform')
+        self.assertEqual(re.search(r'events (\d+)', zone).group(1), '1200')
+        self.assertIn('key {client_ip}', zone)
+        self.assertIn('window 1m', zone)
 
     def test_the_console_block_points_at_the_compose_service(self):
         text = (ROOT / 'deploy' / 'vendor-admin' / 'Caddyfile.snippet').read_text(encoding='utf-8')

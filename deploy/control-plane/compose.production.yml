@@ -213,9 +213,16 @@ networks:
   control_api_web:
     internal: true
     name: ${LIWAN_COMMERCIAL_CONTROL_NETWORK:?set LIWAN_COMMERCIAL_CONTROL_NETWORK}
+  # The fixed container range is what PLATFORM_API_ALLOWED_ADDRESSES names: a call from it came through the edge. A process on the host
+  # arrives as the gateway, which is outside the range.
   control_api_edge:
     internal: true
     name: ${LIWAN_CONTROL_EDGE_NETWORK:?set LIWAN_CONTROL_EDGE_NETWORK}
+    ipam:
+      config:
+        - subnet: 172.29.41.0/24
+          gateway: 172.29.41.1
+          ip_range: 172.29.41.128/25
   control_api_admin: { internal: true }
   admin_edge:
     internal: true

@@ -8,7 +8,10 @@ the env file and exactly ``true`` or ``false``; anything else is refused before 
 is ignored and named once on stderr (``ignored: <names>``): it belongs to a newer or older stack. Everything else is compose's own ``${VAR}`` interpolation. Nothing here reads
 or tests the name of an environment: the env file is the whole difference between environments.
 
-The host the feedback egress proxy allows is derived from ``NUXT_FEEDBACK_INTAKE_URL`` (``feedback_intake_host``).
+The hosts the web egress proxy allows are derived from ``NUXT_FEEDBACK_INTAKE_URL`` and, when the platform center calls through
+the proxy, ``NUXT_PLATFORM_CENTER_CONTROL_URL`` (``web_egress_hosts``). The host and the address list of the Liwan instance's edge site
+are refused here when Caddy could not load them or the list names more than public addresses (``check_platform_site``): one bad value
+stops the edge for every tenant.
 
 Sizing comes from ``deploy/odoo_sizing.py``: ``sizing.env`` (beside the rendered compose file) carries the values the
 template interpolates, and ``odoo_conf`` renders the Odoo config with the same plan. The Odoo config template takes strict
@@ -19,6 +22,7 @@ template interpolates, and ``odoo_conf`` renders the Odoo config with the same p
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import os
 import re
@@ -43,8 +47,25 @@ BOOLEANS = {'true': True, 'false': False}
 SIZING_FILE = 'sizing.env'
 SESSION_CHECK_CONCURRENCY = 'NUXT_SESSION_CHECK_CONCURRENCY'
 FEEDBACK_INTAKE_URL = 'NUXT_FEEDBACK_INTAKE_URL'
-FEEDBACK_INTAKE_HOST = 'LIWAN_FEEDBACK_INTAKE_HOST'
+PLATFORM_CENTER_CONTROL_URL = 'NUXT_PLATFORM_CENTER_CONTROL_URL'
+PLATFORM_CENTER_PROXY_URL = 'NUXT_PLATFORM_CENTER_PROXY_URL'
+WEB_EGRESS_HOSTS = 'LIWAN_WEB_EGRESS_HOSTS'
 HOSTNAME = re.compile(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*')
+PLATFORM_DOMAIN = 'CONTROL_PLATFORM_DOMAIN'
+PLATFORM_ALLOW = 'LIWAN_PLATFORM_ALLOW'
+# The other single-host sites of the edge, each with the reserved address compose.yml gives it while it is unset.
+OTHER_SITES = {'CONTROL_WEBHOOK_DOMAIN': 'control-webhook.invalid', 'ADMIN_DOMAIN': 'vendor-admin.invalid',
+               'LIWAN_TIKTOK_RELAY_HOST': 'invalid.invalid'}
+# One item of Caddy's `client_ip`: an address, or an address and a prefix length. `ipaddress` alone also takes netmasks and zone
+# ids, and a prefix with leading zeros, which stop Caddy from loading.
+ALLOW_ENTRY = re.compile(r'[0-9A-Fa-f:.]+(/(0|[1-9][0-9]{0,2}))?')
+# The special-purpose IPv4 ranges, and the global unicast IPv6 space with its own special-purpose ranges: an IPv6 network outside
+# that space (`::1`, `fc00::/7`, `fe80::/10`, `ff00::/8`, IPv4-mapped) is never public.
+SPECIAL_IPV4 = tuple(ipaddress.ip_network(item) for item in (
+    '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24',
+    '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4'))
+GLOBAL_IPV6 = ipaddress.ip_network('2000::/3')
+SPECIAL_IPV6 = tuple(ipaddress.ip_network(item) for item in ('2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20'))
 
 
 class StackError(Exception):
@@ -108,24 +129,61 @@ def render_template(text: str, toggles: dict[str, bool]) -> str:
     return ''.join(output)
 
 
-def feedback_intake_host(env: dict[str, str]) -> str:
-    """The one host ``feedback-egress`` may reach, taken from the intake URL; empty when no URL is set. The proxy tunnels
-    only to port 443, so another scheme, port or host shape is refused. The URL itself is never echoed."""
-    url = env.get(FEEDBACK_INTAKE_URL, '')
-    if not url:
-        return ''
+def tunnel_host(env: dict[str, str], name: str) -> str:
+    """The host of the URL in the variable ``name``. The proxy tunnels only to port 443, so another scheme, port or host shape
+    is refused. The URL itself is never echoed."""
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(env.get(name, ''))
         port = parts.port
     except ValueError:
-        raise StackError(f'{FEEDBACK_INTAKE_URL} is not a valid URL') from None
+        raise StackError(f'{name} is not a valid URL') from None
     if parts.scheme != 'https' or port not in (None, 443) or not HOSTNAME.fullmatch(parts.hostname or ''):
-        raise StackError(f'{FEEDBACK_INTAKE_URL} must be an https URL of a hostname on port 443')
+        raise StackError(f'{name} must be an https URL of a hostname on port 443')
     return parts.hostname
 
 
+def web_egress_hosts(env: dict[str, str]) -> str:
+    """The hosts ``web-egress`` may reach, comma separated: the feedback intake's, and the platform center's control host only
+    when its calls go through the proxy (without the proxy URL they are direct, and the control URL is not this proxy's concern)."""
+    names = [FEEDBACK_INTAKE_URL] if env.get(FEEDBACK_INTAKE_URL) else []
+    if env.get(PLATFORM_CENTER_PROXY_URL):
+        names.append(PLATFORM_CENTER_CONTROL_URL)
+    return ','.join(dict.fromkeys(tunnel_host(env, name) for name in names))
+
+
+def is_public_network(entry: str) -> bool:
+    """Whether ``entry`` is an address or CIDR range that Caddy loads and that holds public addresses only."""
+    if not ALLOW_ENTRY.fullmatch(entry):
+        return False
+    try:
+        network = ipaddress.ip_network(entry)
+    except ValueError:
+        return False
+    if network.version == 6 and not network.subnet_of(GLOBAL_IPV6):
+        return False
+    special = SPECIAL_IPV4 if network.version == 4 else SPECIAL_IPV6
+    return not any(network.overlaps(item) for item in special)
+
+
+def check_platform_site(env: dict[str, str]) -> None:
+    """Refuse a host or an address list of the Liwan instance's edge site that is not what it must be; unset is valid (closed)."""
+    domain = env.get(PLATFORM_DOMAIN, '')
+    if domain and not (domain.isascii() and HOSTNAME.fullmatch(domain.lower())):
+        raise StackError(f'{PLATFORM_DOMAIN} must be one hostname, without a scheme, port or path')
+    taken = {name: [env.get(name) or reserved] for name, reserved in OTHER_SITES.items()}
+    taken['DOMAIN'] = [address.split('://')[-1] for address in re.split(r'[,\s]+', env.get('DOMAIN', ''))]
+    for name, hosts in taken.items():
+        if domain and domain.lower() in (host.lower() for host in hosts):
+            raise StackError(f'{PLATFORM_DOMAIN} must differ from {name}: two sites of one host stop the edge')
+    for number, entry in enumerate(filter(None, env.get(PLATFORM_ALLOW, '').split(' ')), 1):
+        if not is_public_network(entry):
+            raise StackError(f'{PLATFORM_ALLOW} entry {number} is not a public address or CIDR range (separate entries with spaces, '
+                             'never commas; a range starts at its network address)')
+
+
 def render_stack(env: dict[str, str]) -> str:
-    feedback_intake_host(env)
+    web_egress_hosts(env)
+    check_platform_site(env)
     return render_template((STACK / 'compose.yml').read_text(encoding='utf-8'), toggles_of(env))
 
 
@@ -151,10 +209,10 @@ def sizing_plan(env: dict[str, str]) -> odoo_sizing.Sizing:
 def sizing_variables(env: dict[str, str]) -> dict[str, str]:
     """The values the renderer computes for the template: the sizing ones, the web tier's session-check concurrency (half the
     HTTP workers, at least 1, so forged cookies cannot hold every worker the real requests need; ``MIN_HTTP_WORKERS`` keeps
-    it above 1) and the feedback intake's host."""
+    it above 1) and the hosts the web tier may reach."""
     plan = sizing_plan(env)
     return {**odoo_sizing.compose_variables(plan), SESSION_CHECK_CONCURRENCY: str(max(1, plan.workers // 2)),
-            FEEDBACK_INTAKE_HOST: feedback_intake_host(env)}
+            WEB_EGRESS_HOSTS: web_egress_hosts(env)}
 
 
 def render_placeholders(template: str, values: dict[str, str]) -> str:
