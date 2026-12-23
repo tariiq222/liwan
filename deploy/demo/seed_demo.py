@@ -12,11 +12,13 @@ without importing Odoo at module load time, so static and unit tests run without
 from __future__ import annotations
 
 import base64
+import io
 import os
 import re
 import secrets
 import sys
 import traceback
+import wave
 from datetime import date, datetime, time, timedelta
 
 SEED_MARKER = 'LIWAN_DEMO_SEED:ok'
@@ -44,7 +46,32 @@ SAUDI_IBAN_RE = re.compile(r'SA\d{22}')
 SAUDI_MOBILE_RE = re.compile(r'\+9665\d{8}')
 SAUDI_VAT_RE = re.compile(r'3\d{13}3')
 
-FORBIDDEN_PARAM_KEYS = ('web.base.url.freeze', 'liwan.control.tenant_id')
+FORBIDDEN_PARAM_KEYS = (
+    'web.base.url.freeze',
+    'liwan.control.tenant_id',
+    'liwan.telephony.agent_url',
+    'liwan.telephony.events_key_root',
+    'liwan.telephony.reverse_key',
+)
+
+# The four outward applications are shown read-only (D15): these keys are off in the policy and retained for reads, so
+# their read routes answer and every write route answers 403 `feature_not_included`.
+DEMO_READ_ONLY_KEYS = (
+    'inbox.enabled',
+    'inbox.whatsapp',
+    'inbox.templates',
+    'inbox.automation',
+    'inbox.flows',
+    'inbox.reports',
+    'inbox.catalog',
+    'inbox.campaigns',
+    'telephony.enabled',
+    'telephony.recording',
+    'telephony.queues',
+    'telephony.ivr',
+    'payments.enabled',
+    'integrations.enabled',
+)
 
 DEMO_AI_CAPS = {
     'ai.messages.monthly': 5,
@@ -105,7 +132,7 @@ DEMO_FEATURES = {
     'meetings.enabled': True,
     'appointments.enabled': True,
     'chat.enabled': True,
-    # External-only channels stay disabled in demo workspaces.
+    # The outward applications are read-only (DEMO_READ_ONLY_KEYS); the two counted limits are the seeded rows.
     'inbox.enabled': False,
     'inbox.whatsapp': False,
     'inbox.templates': False,
@@ -114,14 +141,14 @@ DEMO_FEATURES = {
     'inbox.reports': False,
     'inbox.catalog': False,
     'inbox.campaigns': False,
-    'inbox.channels': 0,
+    'inbox.channels': 1,
     'inbox.messages_out': 0,
     'inbox.campaign_recipients': 0,
     'telephony.enabled': False,
     'telephony.recording': False,
     'telephony.queues': False,
     'telephony.ivr': False,
-    'telephony.extensions': 0,
+    'telephony.extensions': 3,
     'payments.enabled': False,
     'integrations.enabled': False,
     # Capped platform AI assistant (5+5 messages, 50,000 cost units = $0.50 ceiling, no indexing).
@@ -138,6 +165,8 @@ ADMIN_EXTRA_ROLES = (
     'expense_officer',
     'payroll_finance_manager',
     'meetings_organizer',
+    'inbox_manager',
+    'telephony_manager',
 )
 
 DEMO_DEPARTMENTS = (
@@ -495,6 +524,47 @@ DEMO_DOCUMENTS = (
     },
 )
 
+# Provider identifiers of the sample WhatsApp channel and its account; neither exists at Meta.
+DEMO_WHATSAPP_ACCOUNT_ID = '200000000000001'
+DEMO_WHATSAPP_NUMBER_ID = '100000000000001'
+
+# (customer key, ((direction, minutes ago, body), ...)); the customer's contact and phone come from DEMO_CUSTOMERS.
+DEMO_CONVERSATIONS = (
+    ('almadar', (
+        ('in', 190, 'السلام عليكم، متى موعد تسليم لوحة المؤشرات التنفيذية؟'),
+        ('out', 175, 'وعليكم السلام م. وليد، التسليم المبدئي خلال أسبوعين بإذن الله.'),
+        ('in', 25, 'ممتاز، أرجو إرسال جدول العرض التوضيحي قبل الاجتماع.'),
+    )),
+    ('alsadeem', (
+        ('in', 320, 'نواجه رسالة خطأ عند تبديل الفرع في النظام.'),
+        ('out', 300, 'وصلتنا الملاحظة أ. ريم، وفتحنا تذكرة دعم لمتابعتها اليوم.'),
+    )),
+    ('nakheel', (
+        ('in', 95, 'نحتاج عرض سعر لتوسعة سعة التخزين السحابي.'),
+    )),
+    ('ofoq', (
+        ('in', 1500, 'هل يتوفر جهاز قارئ الباركود للتسليم هذا الأسبوع؟'),
+        ('out', 1480, 'نعم متوفر، ويمكن التسليم في الدمام خلال ثلاثة أيام عمل.'),
+    )),
+)
+
+# (number, user key); the count is the `telephony.extensions` limit.
+DEMO_EXTENSIONS = (('101', 'admin'), ('102', 'ops_lead'), ('103', 'support_agent'))
+DEMO_QUEUE_NUMBER = '700'
+DEMO_LINE_NUMBER = '+966500000100'
+
+# (customer key, direction, state, user key, working days ago, Riyadh hour, wait seconds, talk seconds)
+DEMO_CALLS = (
+    ('almadar', 'in', 'ended', 'admin', 1, 9, 12, 260),
+    ('alsadeem', 'in', 'ended', 'support_agent', 1, 11, 25, 410),
+    ('nakheel', 'in', 'missed', 'support_agent', 2, 10, 45, 0),
+    ('ofoq', 'out', 'ended', 'ops_lead', 2, 14, 8, 185),
+    ('rawafed', 'in', 'ended', 'ops_lead', 3, 9, 18, 320),
+    ('future_academy', 'out', 'ended', 'admin', 3, 13, 10, 150),
+    ('almadar', 'out', 'ended', 'support_agent', 4, 15, 6, 95),
+    ('alsadeem', 'in', 'missed', 'admin', 5, 12, 60, 0),
+)
+
 EXPECTED_MINIMUM_COUNTS = {
     'companies': 2,
     'users': 8,
@@ -525,6 +595,16 @@ EXPECTED_MINIMUM_COUNTS = {
     'meeting_resolutions': 2,
     'appointments': 3,
     'chat_channels': 3,
+    'integration_connections': 1,
+    'inbox_channels': 1,
+    'inbox_conversations': 4,
+    'inbox_messages': 8,
+    'telephony_lines': 1,
+    'telephony_extensions': 3,
+    'telephony_queues': 1,
+    'telephony_ivr_menus': 1,
+    'telephony_calls': 8,
+    'inbox_report_days': 1,
 }
 
 
@@ -635,7 +715,9 @@ def build_profile_policy_vals(features: dict, *, current_revision: int = 0) -> d
         'valid_until': False,
         'commercial_valid_until': False,
         'features': features,
-        'retained_read_features': sorted(k for k, v in features.items() if v is True),
+        'retained_read_features': sorted(
+            {k for k, v in features.items() if v is True} | (set(DEMO_READ_ONLY_KEYS) & set(features)),
+        ),
         'terminology': {},
         'policy_revision': max(int(current_revision or 0), 1),
         'is_demo': True,
@@ -689,11 +771,16 @@ def _find_vat_tax(env, company, use):
     raise RuntimeError(f'Missing 15% {use} VAT tax for company {company.name!r}')
 
 
-def _step_policy(env):
+def _write_policy(profile, features):
     from odoo.addons.liwan_platform.models.entitlement_service import (  # noqa: PLC0415 -- odoo exists only in odoo shell
         OPERATOR_CONTEXT,
     )
 
+    vals = build_profile_policy_vals(features, current_revision=profile.policy_revision)
+    profile.with_context(**{OPERATOR_CONTEXT: True}).write(vals)
+
+
+def _step_policy(env):
     profile = env['liwan.tenant.profile']._liwan_ensure_root_company()
     if profile.commercial_mode != 'saas' or profile.entitlement_source != 'control_plane':
         raise RuntimeError(
@@ -706,9 +793,8 @@ def _step_policy(env):
     features = entitlement._liwan_close_unlisted_features(
         resolve_demo_features(registry_map, installed_modules=installed),
     )
-    vals = build_profile_policy_vals(features, current_revision=profile.policy_revision)
-    profile.with_context(**{OPERATOR_CONTEXT: True}).write(vals)
-    return profile
+    _write_policy(profile, features)
+    return profile, features
 
 
 def _step_companies(env, profile):
@@ -2029,6 +2115,166 @@ def _step_chat_and_ai(env, root, users):
         })
 
 
+def _step_inbox(env, root, customers, users):
+    """One WhatsApp channel on a connection with no secret, neither of them connected, its conversations and reports.
+
+    The replies are the admin's and already `read`, so an answered customer is not shown as waiting and nothing waits in
+    the outbox.
+    """
+    from odoo import fields  # noqa: PLC0415 -- odoo exists only in odoo shell
+
+    from odoo.addons.liwan_inbox.models.report_day import (  # noqa: PLC0415 -- odoo exists only in odoo shell
+        NIGHTLY_DAYS,
+    )
+
+    connection = env['liwan.integration.connection'].create({
+        'company_id': root.id, 'provider': 'meta', 'external_id': DEMO_WHATSAPP_ACCOUNT_ID,
+        'label': 'واتساب الأعمال — الروابي',
+    })
+    channel = env['liwan.inbox.channel'].create({
+        'owner_company_id': root.id, 'name': 'واتساب خدمة العملاء', 'connection_id': connection.id,
+        'phone_number_id': DEMO_WHATSAPP_NUMBER_ID,
+    })
+    specs = {spec['key']: spec for spec in DEMO_CUSTOMERS}
+    now = fields.Datetime.now()
+    for customer_key, messages in DEMO_CONVERSATIONS:
+        person = specs[customer_key].get('contact', specs[customer_key])
+        contact = env['liwan.inbox.contact'].create({
+            'company_id': root.id, 'name': person['name'], 'phone': person['phone'],
+            'partner_id': customers[customer_key].id,
+        })
+        identity = env['liwan.inbox.contact.identity'].create({
+            'company_id': root.id, 'contact_id': contact.id, 'channel_kind': 'whatsapp',
+            'address': person['phone'].lstrip('+'),
+        })
+        conversation = env['liwan.inbox.conversation'].create({
+            'company_id': root.id, 'channel_id': channel.id, 'contact_id': contact.id, 'identity_id': identity.id,
+            'assignee_id': users['admin'].id,
+        })
+        env['liwan.inbox.message'].create([{
+            'company_id': root.id,
+            'conversation_id': conversation.id,
+            'direction': direction,
+            'body': body,
+            'date': now - timedelta(minutes=minutes_ago),
+            'author_id': users['admin'].id if direction == 'out' else False,
+            'delivery_state': 'received' if direction == 'in' else 'read',
+        } for direction, minutes_ago, body in messages])
+    env['liwan.inbox.report.build']._liwan_rebuild_recent(root, NIGHTLY_DAYS)
+
+
+def _step_ivr(env, root, queue, extension):
+    """A saved, never activated IVR draft with one menu and a silent greeting."""
+    audio = io.BytesIO()
+    with wave.open(audio, 'wb') as greeting:
+        greeting.setparams((1, 2, 8000, 8000, 'NONE', 'not compressed'))
+        greeting.writeframes(bytes(16000))
+    prompt = env['liwan.telephony.prompt'].with_company(root)._liwan_upload(
+        'رسالة الترحيب', 'welcome.wav', base64.b64encode(audio.getvalue()).decode('ascii'),
+    )
+    to_queue = {'type': 'queue', 'queueId': queue.id}
+    env['liwan.telephony.ivr'].with_company(root)._liwan_current(create=True)._liwan_save(0, {
+        'menus': [{
+            'key': 'main',
+            'name': 'القائمة الرئيسية',
+            'promptId': prompt.id,
+            'timeoutSeconds': 8,
+            'attempts': 2,
+            'options': [
+                {'digit': '1', 'destination': to_queue},
+                {'digit': '2', 'destination': {'type': 'extension', 'extensionId': extension.id}},
+            ],
+            'fallback': to_queue,
+        }],
+        'bindings': [],
+        'closedPromptId': None,
+    })
+
+
+def _step_telephony(env, root, customers, users, today):
+    """A line, the extensions, a queue, an IVR and past calls without a recording; no phone system is named."""
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
+
+    Extension = env['liwan.telephony.extension'].with_company(root)
+    extensions = {
+        user_key: Extension.create({'company_id': root.id, 'number': number, 'user_id': users[user_key].id})
+        for number, user_key in DEMO_EXTENSIONS
+    }
+    queue = env['liwan.telephony.queue'].with_company(root).create({
+        'company_id': root.id,
+        'name': 'خدمة العملاء',
+        'number': DEMO_QUEUE_NUMBER,
+        'member_ids': [
+            Command.create({'extension_id': extension.id, 'position': position})
+            for position, extension in enumerate(extensions.values(), start=1)
+        ],
+    })
+    line = env['liwan.telephony.line'].with_company(root).create({
+        'company_id': root.id,
+        'name': 'خط الرياض الرئيسي',
+        'kind': 'sip_trunk',
+        'auth_method': 'ip',
+        'provider_host': 'sip.alrawabi.example.com',
+        'number_ids': [Command.create({'number': DEMO_LINE_NUMBER, 'destination_type': 'queue', 'queue_id': queue.id})],
+    })
+    _step_ivr(env, root, queue, extensions['admin'])
+
+    specs = {spec['key']: spec for spec in DEMO_CUSTOMERS}
+    for index, (customer_key, direction, state, user_key, days_ago, hour, wait, talk) in enumerate(DEMO_CALLS, start=1):
+        started = riyadh_to_utc(prev_saudi_workday(today, days_ago), hour)
+        answered = state == 'ended'
+        vals = {
+            'company_id': root.id,
+            'linkedid': f'demo-call-{index}',
+            'direction': direction,
+            'state': state,
+            'remote_number': specs[customer_key].get('contact', specs[customer_key])['phone'],
+            'partner_id': customers[customer_key].id,
+            'user_id': users[user_key].id,
+            'extension_id': extensions[user_key].id,
+            'extension_number': extensions[user_key].number,
+            'line_id': line.id,
+            'started_at': started,
+            'answered_at': started + timedelta(seconds=wait) if answered else False,
+            'ended_at': started + timedelta(seconds=wait + talk),
+        }
+        if direction == 'in':
+            vals.update({
+                'queue_id': queue.id,
+                'wait_seconds': wait,
+                'queue_outcome': 'answered' if answered else 'abandoned',
+                'abandoned': not answered,
+            })
+        env['liwan.telephony.call'].create(vals)
+
+
+def _verify_read_only_applications(env, admin):
+    """The four outward applications are readable, never writable, connected to nothing and have nothing to send."""
+    entitlement = env['liwan.entitlement.service']
+    readable = entitlement._liwan_readable_features()
+    writable = entitlement._liwan_writable_features()
+    for key in DEMO_READ_ONLY_KEYS:
+        assert key in readable and key not in writable, f'{key} must be readable and not writable'
+    assert entitlement.get('inbox.channels') == env['liwan.inbox.channel'].search_count([])
+    assert entitlement.get('telephony.extensions') == env['liwan.telephony.extension'].search_count([])
+    assert entitlement.get('inbox.messages_out') == 0
+    assert entitlement.get('inbox.campaign_recipients') == 0
+
+    admin_roles = env['liwan.access.assignment'].search([('user_id', '=', admin.id)]).role_id.mapped('key')
+    assert {'inbox_manager', 'telephony_manager'} <= set(admin_roles), f'admin roles: {sorted(set(admin_roles))}'
+
+    for model in ('liwan.inbox.channel', 'liwan.integration.connection'):
+        assert not env[model].search_count([('state', '=', 'connected')]), f'a {model} is connected'
+    assert not env['liwan.integration.secret'].search_count([]), 'a provider secret is stored'
+    assert not env['payment.provider'].search_count([('state', '!=', 'disabled')]), 'a payment provider is enabled'
+    assert not env['liwan.inbox.message'].search_count([('delivery_state', '=', 'queued')]), 'an inbox message is queued'
+    for conversation in env['liwan.inbox.conversation'].search([]):
+        if conversation.message_ids.sorted('date')[-1].direction == 'out':
+            assert not conversation.waiting_since, f'answered conversation {conversation.id} shows a waiting customer'
+    assert not env['liwan.integration.message'].search_count([('state', '=', 'queued')]), 'a message is queued'
+    assert not env['liwan.telephony.call'].search_count([('recording_state', '!=', 'none')]), 'a call has a recording'
+
+
 def _verify_seeded_state(env, profile, admin, *, initial_base_url=None):
     entitlement = env['liwan.entitlement.service']
 
@@ -2084,6 +2330,16 @@ def _verify_seeded_state(env, profile, admin, *, initial_base_url=None):
         'meeting_resolutions': env['liwan.meeting.resolution'].search_count([]),
         'appointments': env['resource.booking'].search_count([]),
         'chat_channels': env['discuss.channel'].search_count([]),
+        'integration_connections': env['liwan.integration.connection'].search_count([]),
+        'inbox_channels': env['liwan.inbox.channel'].search_count([]),
+        'inbox_conversations': env['liwan.inbox.conversation'].search_count([]),
+        'inbox_messages': env['liwan.inbox.message'].search_count([]),
+        'telephony_lines': env['liwan.telephony.line'].search_count([]),
+        'telephony_extensions': env['liwan.telephony.extension'].search_count([]),
+        'telephony_queues': env['liwan.telephony.queue'].search_count([]),
+        'telephony_ivr_menus': env['liwan.telephony.ivr.menu'].search_count([]),
+        'telephony_calls': env['liwan.telephony.call'].search_count([]),
+        'inbox_report_days': env['liwan.inbox.report.day'].search_count([]),
     }
     for key, minimum in EXPECTED_MINIMUM_COUNTS.items():
         assert counts[key] >= minimum, f'seeded {key}={counts[key]} is below minimum {minimum}'
@@ -2110,6 +2366,7 @@ def _verify_seeded_state(env, profile, admin, *, initial_base_url=None):
         else:
             assert entitlement.get(key) == expected, f'unexpected AI cap {key}: {entitlement.get(key)!r} != {expected!r}'
     assert env['liwan.ai.consent']._liwan_valid(), 'valid AI consent must be pre-signed'
+    _verify_read_only_applications(env, admin)
     return counts
 
 
@@ -2121,7 +2378,7 @@ def seed_demo(env) -> dict[str, int]:
     senv = _seed_context(env)
     initial_base_url = senv['ir.config_parameter'].get_param('web.base.url')
 
-    profile = _step_policy(senv)
+    profile, features = _step_policy(senv)
     root, branch = _step_companies(senv, profile)
     users = _step_users(senv, root, branch)
     admin = users['admin']
@@ -2143,6 +2400,12 @@ def seed_demo(env) -> dict[str, int]:
     _step_meetings(senv, root, users, today)
     _step_appointments(senv, root, customers, today)
     _step_chat_and_ai(senv, root, users)
+    # The seeding grant: the read-only applications are writable, and replies unlimited, only while their sample rows
+    # are created.
+    _write_policy(profile, {**features, **dict.fromkeys(DEMO_READ_ONLY_KEYS, True), 'inbox.messages_out': None})
+    _step_inbox(senv, root, customers, users)
+    _step_telephony(senv, root, customers, users, today)
+    _write_policy(profile, features)
 
     senv.flush_all()
     return _verify_seeded_state(senv, profile, admin, initial_base_url=initial_base_url)

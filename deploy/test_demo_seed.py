@@ -57,7 +57,10 @@ class TestDemoSeedMetadata(unittest.TestCase):
         self.assertNotIn('liwan_allow_operator_write', source)
         self.assertNotIn('liwan_platform.operator_policy', source)
         self.assertNotIn('set_param(', source)
-        self.assertEqual(seed_demo.FORBIDDEN_PARAM_KEYS, ('web.base.url.freeze', 'liwan.control.tenant_id'))
+        self.assertEqual(seed_demo.FORBIDDEN_PARAM_KEYS, (
+            'web.base.url.freeze', 'liwan.control.tenant_id', 'liwan.telephony.agent_url',
+            'liwan.telephony.events_key_root', 'liwan.telephony.reverse_key',
+        ))
 
     def test_seed_marker_matches_contract(self):
         self.assertEqual(seed_demo.SEED_MARKER, 'LIWAN_DEMO_SEED:ok')
@@ -66,7 +69,7 @@ class TestDemoSeedMetadata(unittest.TestCase):
         registry = _catalog_features()
         resolved = seed_demo.resolve_demo_features(registry)
         self.assertEqual(set(resolved), set(registry))
-        # All interactive apps enabled; external-only channels disabled.
+        # All interactive apps enabled; external-only applications closed for writes.
         for key in (
             'pmo.enabled', 'pmo.change_control', 'tasks.enabled', 'hr.enabled', 'hr.payroll', 'hr.expenses',
             'crm.enabled', 'sales.enabled', 'finance.enabled', 'purchase.enabled', 'inventory.enabled',
@@ -108,6 +111,44 @@ class TestDemoSeedMetadata(unittest.TestCase):
         }
         with self.assertRaises(ValueError):
             seed_demo.resolve_demo_features(missing_platform)
+
+
+class TestDemoSeedReadOnlyApplications(unittest.TestCase):
+    def test_every_boolean_key_of_the_four_applications_is_off_and_retained_for_reads(self):
+        registry = _catalog_features()
+        outward = {
+            key for key, definition in registry.items()
+            if definition['type'] == 'boolean' and key.split('.')[0] in ('inbox', 'telephony', 'payments', 'integrations')
+        }
+        self.assertEqual(len(seed_demo.DEMO_READ_ONLY_KEYS), 14)
+        self.assertEqual(set(seed_demo.DEMO_READ_ONLY_KEYS), outward)
+        features = seed_demo.resolve_demo_features(registry)
+        retained = seed_demo.build_profile_policy_vals(features)['retained_read_features']
+        for key in outward:
+            self.assertIs(features[key], False, key)
+        self.assertEqual(set(retained), outward | {key for key, value in features.items() if value is True})
+
+    def test_the_counted_limits_are_the_seeded_rows_and_nothing_may_be_sent(self):
+        features = seed_demo.DEMO_FEATURES
+        self.assertEqual(features['telephony.extensions'], len(seed_demo.DEMO_EXTENSIONS))
+        self.assertEqual(features['inbox.channels'], seed_demo.EXPECTED_MINIMUM_COUNTS['inbox_channels'])
+        self.assertEqual((features['inbox.messages_out'], features['inbox.campaign_recipients']), (0, 0))
+
+    def test_the_admin_holds_the_roles_the_closed_features_do_not_open(self):
+        self.assertLessEqual({'inbox_manager', 'telephony_manager'}, set(seed_demo.ADMIN_EXTRA_ROLES))
+
+    def test_the_sample_rows_are_those_of_the_design(self):
+        customers = {spec['key'] for spec in seed_demo.DEMO_CUSTOMERS}
+        self.assertEqual(len(seed_demo.DEMO_CONVERSATIONS), 4)
+        self.assertLessEqual({key for key, _messages in seed_demo.DEMO_CONVERSATIONS}, customers)
+        self.assertEqual(
+            sum(len(messages) for _key, messages in seed_demo.DEMO_CONVERSATIONS),
+            seed_demo.EXPECTED_MINIMUM_COUNTS['inbox_messages'],
+        )
+        self.assertEqual(len(seed_demo.DEMO_EXTENSIONS), 3)
+        self.assertEqual(len(seed_demo.DEMO_CALLS), 8)
+        self.assertLessEqual({call[0] for call in seed_demo.DEMO_CALLS}, customers)
+        self.assertTrue(seed_demo.validate_saudi_mobile(seed_demo.DEMO_LINE_NUMBER))
 
 
 class TestDemoSeedDataQuality(unittest.TestCase):
