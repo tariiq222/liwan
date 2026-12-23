@@ -73,6 +73,7 @@ The order is the abuse defence:
 4. Dedup: an open lead (active, not won, not lost) of the company that matches by lower-cased email or E.164 phone, as the intake's
    `dedup` says. A match fills only its empty fields and gets the submission as a plain-text note, unless the text is the one the lead
    took last (`liwan_intake_digest`, a SHA-256), so a repeated identical submission cannot flood the lead's chatter; no new lead.
+   The lead gains the intake's tags, and the intake is kept in `liwan_matched_intake_ids` (the creator stays in `liwan_intake_id`).
    The merge note is written by the system and keeps the submitted name, email, phone and company text, so it falls under the declared
    `chatter_history` limit of the privacy contract, like any other message on the lead.
    Overlapping submissions of one email take turns through a transaction advisory lock on (company, email); a request that finds it
@@ -85,15 +86,24 @@ The order is the abuse defence:
    `= + - @ | tab CR` in every exported text cell (`liwan_api/serializers/csv_export.py`).
 
 The route runs as the machine identity (`group_integration_key`) and uses no `sudo()`. Its rows and rules, all in this addon:
-`crm.lead` read, write and create (no unlink) with the global visibility rules narrowed to the OPEN leads of the request's
-company for this identity (`security/crm_rules.xml`), so dedup matches and merges without elevation and never reaches another
-company's lead; read on `crm.lead.intake`, `crm.tag`, `liwan.crm.settings`, `crm.stage` (the start stage); read on
+`crm.lead` read, write and create (no unlink) with the global visibility rules narrowed for this identity to the OPEN leads of
+the request's company, plus reading only the closed ones an intake created or matched (`security/crm_rules.xml`), so dedup
+matches and merges without elevation and never reaches another company's lead; read, create and write on
+`liwan.crm.lead.reference` of the request's company; read on `crm.lead.intake`, `crm.tag`, `liwan.crm.settings`, `crm.stage` (the start stage); read on
 `liwan.integration.connection` and `liwan.integration.secret` limited by a group rule to the connected Turnstile connection of the
 company and its secrets (`security/crm_settings_rules.xml`); read on `res.partner` limited by a group rule to its own partner (the
 author of a merge note), `res.company`, `crm.team`, `utm.source` and `mail.message.subtype`; read and create on `mail.message`. The
 note of a merged submission is posted as a `notification` message, because Odoo refuses an internal comment to a share user. Nothing
 else of CRM: no `res.users`, no rotation, no notification rows. A CRM settings reader also holds a read row on the connections (the
 settings page needs the Turnstile site key), as the inbox groups do; secrets stay with integrations managers.
+
+### The lead reference route
+
+`PUT /api/v1/integration/crm/leads/<id>/reference`, scope `crm.leads.reference.write` (secret keys, bound to an intake;
+`controllers/lead_references.py`). It attaches one external record per `kind` to a lead (`liwan.crm.lead.reference`), and the
+opportunity carries them as `references`. The body, the answer and the last-write rule are in the spec, section 12. The key
+writes only on a lead its intake created or matched, open or closed; any other lead is the single 404. CRM shows `title` and
+`detail` as sent. Users read a reference where they read the lead and nobody writes one in the product.
 
 ### Who takes a new lead
 
@@ -123,3 +133,5 @@ cron worker at that moment). A `manual` company leaves the lead in the pool, as 
 `19.0.1.12.0` adds `crm.lead.intake`, its bucket table, `utm.source.code` (the migration seeds the starter codes), the lead's
 `liwan_awaiting_distribution` (partial index on the awaiting leads), `liwan_intake_digest` and `liwan_intake_id` columns (the ORM adds them empty: no existing lead awaits), the distribution action
 and the dependency on `liwan_integrations_sa`.
+
+`19.0.1.13.0` adds `liwan.crm.lead.reference` and the lead's matched intakes (both start empty).

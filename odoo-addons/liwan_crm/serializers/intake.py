@@ -141,7 +141,8 @@ def _has_control_character(value, name):
     )
 
 
-def _text(body, name, maximum, *, required=False):
+def body_text(body, name, maximum, *, required=False):
+    """The stripped one-line (or multiline) text of ``body[name]``, or '' when absent; 422 naming the field."""
     value = body.get(name)
     if value is None and not required:
         return ''
@@ -162,23 +163,23 @@ def parse_lead_body(body):
     if unknown:
         # The caller chose the key name: echo no more than a short prefix of it.
         raise ApiError(422, 'invalid', 'field is not accepted', field=unknown[0][:KEY_ECHO_MAX])
-    name = _text(body, 'name', NAME_MAX, required=True)
-    email = _text(body, 'email', EMAIL_MAX)
+    name = body_text(body, 'name', NAME_MAX, required=True)
+    email = body_text(body, 'email', EMAIL_MAX)
     normalized = email_normalize(email, strict=True) if email else ''
     if email and normalized != email.lower():
         raise ApiError(422, 'invalid', 'must be a valid email address', field='email')
-    phone = _text(body, 'phone', PHONE_MAX)
+    phone = body_text(body, 'phone', PHONE_MAX)
     if not normalized and not phone:
         raise ApiError(422, 'invalid', 'send an email or a phone', field='email')
-    page_url = _text(body, 'page_url', PAGE_URL_MAX)
+    page_url = body_text(body, 'page_url', PAGE_URL_MAX)
     if page_url and not page_url.startswith('https://'):
         raise ApiError(422, 'invalid', 'must be an https address', field='page_url')
     return {
         'name': name,
         'email': normalized or '',
         'phone': phone,
-        'company': _text(body, 'company', COMPANY_MAX),
-        'message': _text(body, 'message', MESSAGE_MAX),
+        'company': body_text(body, 'company', COMPANY_MAX),
+        'message': body_text(body, 'message', MESSAGE_MAX),
         'page_url': page_url,
-        'human_check_token': _text(body, 'human_check_token', TOKEN_MAX),
+        'human_check_token': body_text(body, 'human_check_token', TOKEN_MAX),
     }

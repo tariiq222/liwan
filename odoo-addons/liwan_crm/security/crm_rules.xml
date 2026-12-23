@@ -11,11 +11,13 @@
          `_liwan_domain` and `_liwan_check_write` are the Python mirror; keep them in step.
          The one exception is the machine identity of the integration keys (it holds no capability): the lead route
          of the lead intake may read and write the OPEN opportunities of the request's company, to match a repeat
-         submission and merge it. It has no unlink row. -->
+         submission and merge it. It also reads, never writes, the closed ones an intake created or matched, so the
+         lead reference route can report on them. It has no unlink row. -->
     <record id="rule_crm_lead_visibility_read" model="ir.rule">
         <field name="name">liwan CRM opportunities: visibility policy (read)</field>
         <field name="model_id" ref="crm.model_crm_lead"/>
-        <field name="domain_force">([('company_id', '=', company_id), ('won_status', '=', 'pending')]
+        <field name="domain_force">([('company_id', '=', company_id),
+            '|', '|', ('won_status', '=', 'pending'), ('liwan_intake_id', '!=', False), ('liwan_matched_intake_ids', '!=', False)]
             if user.has_group('liwan_integrations_sa.group_integration_key') else [
             ('company_id', 'in', user.liwan_crm_read_company_ids.ids),
             '|', '|',
@@ -88,6 +90,25 @@
         <field name="perm_write" eval="True"/>
         <field name="perm_create" eval="True"/>
         <field name="perm_unlink" eval="True"/>
+    </record>
+
+    <!-- A lead reference is visible where its lead is: rules are evaluated in an elevated environment, so the `any`
+         below repeats the opportunity read rule verbatim, as the call rule does. Keep them in step. The machine identity
+         of the integration keys writes the references of its request's company (`company_id` is the lead's). -->
+    <record id="rule_liwan_crm_lead_reference_visibility" model="ir.rule">
+        <field name="name">liwan CRM lead references: visible with their opportunity</field>
+        <field name="model_id" ref="model_liwan_crm_lead_reference"/>
+        <field name="domain_force">([('company_id', '=', company_id)]
+            if user.has_group('liwan_integrations_sa.group_integration_key') else [
+            ('company_id', 'in', company_ids),
+            ('lead_id', 'any', [
+                ('company_id', 'in', user.liwan_crm_read_company_ids.ids),
+                '|', '|',
+                ('user_id', '=', user.id),
+                ('company_id', 'in', user.liwan_crm_assign_company_ids.ids),
+                '&amp;', ('user_id', '!=', False), ('company_id.liwan_crm_settings_ids.visibility', '=', 'all'),
+            ]),
+        ])</field>
     </record>
 
     <record id="rule_liwan_crm_view_log_company" model="ir.rule">
