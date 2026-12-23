@@ -1,7 +1,7 @@
 import type { MailAdapter } from '../commercial/mail-adapter.js'
 import { sendMail, type MailContent } from '../commercial/mail-layout.js'
 import { logCode } from '../log-text.js'
-import { CODE_TTL_MINUTES } from './settings.js'
+import { CODE_TTL_MINUTES, SESSION_HOURS } from './settings.js'
 
 /** The upper bound of one code mail, connect to QUIT: a visitor is waiting for the answer. */
 export const DEMO_MAIL_TIMEOUT_MS = 10_000
@@ -13,6 +13,7 @@ function demoCodeMail(code: string): MailContent {
     subjectPrefix: code,
     blocks: [
       { type: 'p', ar: 'أدخل هذا الرمز في صفحة التجربة لتبدأ.', en: 'Enter this code on the demo page to start.' },
+      { type: 'p', ar: `ستحصل على مساحة تجربة خاصة بك لمدة ${SESSION_HOURS} ساعة.`, en: `You will get your own private trial workspace for ${SESSION_HOURS} hours.` },
       { type: 'code', code },
       { type: 'note', ar: `الرمز صالح ${CODE_TTL_MINUTES} دقائق. إن لم تطلبه فتجاهل هذه الرسالة.`, en: `The code is valid for ${CODE_TTL_MINUTES} minutes. Ignore this message if you did not ask for it.` },
     ],
