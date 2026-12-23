@@ -45,7 +45,7 @@ function runRefresh() {
         />
         <SharedMetricTile density="compact" icon="i-lucide-badge-check" :label="t('inbox.campaigns.sending.onboarding')" :value="t(`inbox.campaigns.sending.onboardingState.${sending.marketing_onboarding}`)" :tone="ONBOARDING_TONE[sending.marketing_onboarding]" data-testid="inbox-sending-onboarding" />
       </section>
-      <label v-if="props.canEdit" class="flex items-start gap-3 text-sm">
+      <label v-if="props.canEdit && !props.readonly" class="flex items-start gap-3 text-sm">
         <USwitch :model-value="sending.marketing_api === 'marketing_messages'" class="mt-0.5" :disabled="off" data-testid="inbox-sending-mm" @update:model-value="toggle" />
         <span>
           <span class="block font-medium text-highlighted">{{ t('inbox.campaigns.sending.mmApi') }}</span>
