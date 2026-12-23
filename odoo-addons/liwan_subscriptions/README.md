@@ -155,6 +155,9 @@ All three are methods of `liwan.subscription` (`models/subscription_integration.
 - **Machine identity.** Its ACL rows let it write the subscription and its lines; `write()` refuses (AccessError) every field but
   the ones the two reports write (`MACHINE_FIELDS`, `MACHINE_LINE_FIELDS`). A key bound to a record is refused (404) before the
   body or query is read. A malformed address, a NUL character or a lone surrogate in a string is 422.
+- **Its contacts.** A group rule (`rule_res_partner_subscriptions_integration_key`) opens `res.partner` to it for the customers of the
+  subscriptions of the key's company only, shared customers included. Other applications hold rules for the same group; group rules
+  add up, so the pull does not depend on which of them are installed.
 - The pull returns the rows with `(revised_at, id) > (updated_since, after_id)` in that order, ended ones included, at most `limit`;
   `total` counts every such row, not only the page. `updated_since` may be aware or naive UTC. Which rows are visible is the
   caller's record rule. `revised_at` is moved only by a revision bump, so a usage report never moves a subscription in the pull;

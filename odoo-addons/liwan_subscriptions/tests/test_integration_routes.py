@@ -81,6 +81,14 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
     def assertInvalid(self, response, field):
         self.assertEqual((response.status_code, response.json().get('code'), response.json().get('field')), (422, 'invalid', field), response.text)
 
+    def subscribe(self, name, company, owner=None):
+        """A subscription of ``company`` whose customer is shared, or of ``owner`` when given."""
+        customer = self.env['res.partner'].create({'name': name, 'is_company': True, 'company_id': owner and owner.id})
+        return self.env['liwan.subscription'].create({
+            'company_id': company.id, 'partner_id': customer.id, 'currency_id': company.currency_id.id,
+            'admin_name': 'Sara', 'admin_login': 'sara@rowad.example.sa', 'founding_ends_on': self.day(14),
+        })
+
     # ---- the delivery write ----
 
     def test_delivery_write_bumps_the_revision_and_emits_one_event(self):
@@ -258,6 +266,20 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         items = {item['id']: item for item in self.pull(value).json()['items']}
         self.assertEqual(items[subscription.id], events[0]['data'])
         self.assertEqual(items[subscription.id]['company_profile']['address']['country_code'], 'SA')
+
+    def test_pull_serves_shared_and_company_customers_alike(self):
+        """The pull reads its customers by the rule of this addon, whichever other application narrows or widens the
+        partners of the machine identity."""
+        _key, value = self.machine_key()
+        shared = self.subscribe('Shared customer', self.company)
+        owned = self.subscribe('Customer of the company', self.company, owner=self.company)
+        archived = self.subscribe('Archived customer', self.company)
+        archived.partner_id.active = False
+        response = self.pull(value)
+        self.assertEqual(response.status_code, 200, response.text)
+        names = {item['id']: item['company_profile']['name'] for item in response.json()['items']}
+        for subscription in (shared, owned, archived):
+            self.assertEqual(names.get(subscription.id), subscription.partner_id.name)
 
     # ---- refusals: the one 404 ----
 
@@ -494,3 +516,19 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         env = self.machine_env(company=self.other_company)
         self.assertFalse(env['liwan.subscription'].search([('id', '=', subscription.id)]))
         self.assertFalse(env['liwan.subscription.line'].search([('subscription_id', '=', subscription.id)]))
+
+    def test_the_machine_identity_reads_the_customers_of_its_subscriptions_and_no_other_shared_contact(self):
+        mine = self.subscribe('My customer', self.company).partner_id
+        theirs = self.subscribe('Their shared customer', self.other_company).partner_id
+        owned = self.subscribe('Their own customer', self.other_company, owner=self.other_company).partner_id
+        stranger, contact = self.env['res.partner'].create([
+            {'name': 'Shared contact without a subscription'}, {'name': 'Contact person of my customer', 'parent_id': mine.id},
+        ])
+        everyone = mine | theirs | owned | stranger | contact
+        for company, readable in ((self.company, mine), (self.other_company, theirs | owned)):
+            partners = self.machine_env(company)['res.partner']
+            self.assertEqual(partners.search([('id', 'in', everyone.ids)]).ids, readable.sorted().ids)
+            self.assertEqual(partners.browse(readable.ids).mapped('name'), readable.mapped('name'))
+            for hidden in everyone - readable:
+                with self.subTest(company=company.name, hidden=hidden.name), self.assertRaises(AccessError):
+                    partners.browse(hidden.id).read(['name'])
