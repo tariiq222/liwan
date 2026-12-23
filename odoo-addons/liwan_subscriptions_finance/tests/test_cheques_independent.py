@@ -16,6 +16,7 @@ class ProbeCase(ChequeCase):
 
     def two_of_one_customer(self):
         """Two subscriptions of one customer, each with its own invoice."""
+        self.settings.one_live_per_customer = False
         party = self.new_party()
         first = self.billed(party=party)
         self.today = self.START
@@ -141,12 +142,12 @@ class TestMovedMoney(ProbeCase):
         self.bank_match(deposit._liwan_deposit_counterpart())
         self.assert_paid_once(subscription, invoice)
 
-    def test_a_credit_note_allocated_after_a_short_cheque_was_collected_pays_what_is_left(self):
+    def test_a_credit_note_posted_after_a_short_cheque_was_collected_pays_what_is_left(self):
         subscription, invoice = self.billed()
         self.collect(self.record_cheque(invoice, amount=500.0))
-        note = self.partial_note(invoice, 200.0)
         self.assert_unpaid(subscription)
-        (self.receivable(invoice) | self.receivable(note)).filtered(lambda line: not line.reconciled).reconcile()
+        # Stock reconciles a credit note with the invoice it reverses as it posts it.
+        self.partial_note(invoice, 200.0)
         self.env.invalidate_all()
         self.assert_paid_once(subscription, invoice)
 

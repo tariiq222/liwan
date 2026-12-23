@@ -3,7 +3,6 @@
 from unittest.mock import patch
 
 from odoo import Command
-from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
 from .cheque_common import ChequeCase
@@ -68,8 +67,10 @@ class TestChequeCollection(ChequeCase):
         self.assert_paid_once(subscription, invoice)
 
     def test_a_card_a_bank_line_and_cash_still_pay_at_once(self):
-        cash = self.env['account.journal'].search([('company_id', '=', self.company.id), ('type', '=', 'cash')], limit=1)
-        self.assertTrue(cash)
+        cash = self.env['account.journal'].create({
+            'name': 'Cash Box', 'code': 'CSHBX', 'type': 'cash', 'company_id': self.company.id,
+        })
+        cash.inbound_payment_method_line_ids.payment_account_id = cash.default_account_id
         for journal in (self.bank, cash):
             with self.subTest(journal=journal.type):
                 self.today = self.START
@@ -249,6 +250,21 @@ class TestChequeAndTheRun(ChequeCase):
         self.env.invalidate_all()
         self.assert_paid_once(subscription, invoice)
 
+    def test_a_cheque_collected_while_an_invoice_covered_by_hand_is_a_draft_is_reported_when_it_is_posted_again(self):
+        """The charge is settled already, so the run never looks at it again: only the posting can tell the money."""
+        subscription, invoice = self.billed()
+        cheque = self.record_cheque(invoice)
+        subscription.with_user(self.manager)._liwan_manual_settle('cheque received', 'activate')
+        self.env.invalidate_all()
+        charge, paid_until = subscription.charge_ids, subscription.paid_until
+        invoice.button_draft()
+        self.collect(cheque)
+        self.assertEqual((charge.settlement, charge.invoice_id, self.paid_reports(subscription)), ('manual', invoice.id, 0))
+        invoice.action_post()
+        self.env.invalidate_all()
+        self.assertEqual((charge.settlement, subscription.paid_until), ('paid', paid_until))
+        self.assert_paid_once(subscription, invoice)
+
     def test_a_cheque_collected_after_the_end_is_stamped_for_a_refund_and_a_bounced_one_leaves_an_invoice_to_cancel(self):
         collected, invoice = self.billed()
         self.today = self.START
@@ -346,38 +362,31 @@ class TestWhoCollectsACheque(ChequeCase):
         self.match_as(clerk, self.transit(cheque))
         self.assert_paid_once(subscription, invoice)
 
-    def pay_in_branch(self, payer, branch, companies, invoice):
-        """``payer``, working in ``companies``, pays the open amount of ``invoice`` at the bank of the branch, nothing cached."""
+    def pay_in_branch(self, payer, branch, invoice):
+        """``payer``, working in ``branch``, pays the open amount of ``invoice`` at the bank of the branch, nothing cached."""
         bank = self.env['account.journal'].search([('company_id', '=', branch.id), ('type', '=', 'bank')], limit=1)
         self.env.flush_all()
         self.env.invalidate_all()
         self.env['account.payment.register'].with_user(payer).with_context(
-            active_model='account.move', active_ids=invoice.ids, allowed_company_ids=companies.ids,
+            active_model='account.move', active_ids=invoice.ids, allowed_company_ids=branch.ids,
         ).create({'journal_id': bank.id, 'payment_date': PAY_DAY}).action_create_payments()
         self.env.invalidate_all()
 
-    def test_only_a_user_of_both_companies_pays_the_rest_beside_a_cheque_of_the_parent(self):
-        """Odoo refuses a payer who cannot read the cheque's entry, before the bridge is asked anything."""
+    def test_a_branch_user_pays_the_rest_beside_a_cheque_of_the_parent_and_the_collection_pays_the_period(self):
+        """The payer may not read the entry of the cheque: neither Odoo nor the bridge refuses the payment for it, and the
+        subscription waits for the bank like any other."""
         branch, subscription, invoice = self.branch_billed()
         cheque = self.record_cheque(invoice, amount=300.0)
         payer = self.branch_user(branch, 'subs_branch_payer', FINANCE_ACCOUNTANT)
-        asked = AssertionError('the bridge was asked')
-        with patch.object(type(self.env['account.move']), '_liwan_report_paid', side_effect=asked):
-            with self.assertRaises(AccessError), self.env.cr.savepoint():
-                self.pay_in_branch(payer, branch, branch, invoice)
-        self.pay_in_branch(self.both_companies_user(branch), branch, branch | self.company, invoice)
+        self.pay_in_branch(payer, branch, invoice)
+        self.assertEqual(len(invoice._get_reconciled_payments()), 2)
         self.assert_waiting(subscription, invoice)
+        # The same question from the payer with nothing cached: no refusal and no report.
+        self.env.invalidate_all()
+        invoice.with_user(payer).with_context(allowed_company_ids=branch.ids)._liwan_report_paid()
+        self.assertEqual(self.paid_reports(subscription), 0)
         self.collect(cheque)
         self.assert_paid_once(subscription, invoice)
-
-    def both_companies_user(self, branch):
-        user = self.finance_user('subs_both_payer', FINANCE_ACCOUNTANT)
-        user.company_ids = [Command.link(branch.id)]
-        role = self.env.ref(FINANCE_ACCOUNTANT)
-        self.env['liwan.access.service']._liwan_replace_assignments(user, [
-            {'role_id': role.id, 'company_id': company.id} for company in self.company | branch
-        ])
-        return user
 
     def test_a_branch_user_is_not_refused_for_a_refund_the_parent_paid_and_the_run_reports_it(self):
         """A bounced cheque was refunded by the parent, then the branch user takes the money: only the run can read it all."""
@@ -395,7 +404,8 @@ class TestWhoCollectsACheque(ChequeCase):
         self.bounce(cheque)
         self.assertEqual((note.payment_state, invoice.payment_state), ('paid', 'not_paid'))
         payer = self.branch_user(branch, 'subs_branch_payer', FINANCE_ACCOUNTANT)
-        self.pay_in_branch(payer, branch, branch, invoice)
+        self.pay_in_branch(payer, branch, invoice)
+        self.assertTrue(invoice._get_reconciled_payments())
         self.assertEqual((invoice.payment_state, subscription.status, self.paid_reports(subscription)), ('paid', 'founding', 0))
         self.run_billing()
         charge = subscription.charge_ids

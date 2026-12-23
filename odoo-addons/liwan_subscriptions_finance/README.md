@@ -59,7 +59,7 @@ a warning in the log and no charge, so the grace clock does not start; the same 
 
 | Event | Hook | Report to Subscriptions |
 | --- | --- | --- |
-| A linked draft is posted | `_post` (the subscription is locked first, the due check runs under the lock) | `_liwan_report_invoice_created` for the moves Finance returned as posted; a refusal (409) undoes the post. A draft that does not bill the charge due today (not the next one) is refused. A charge that already carries the invoice (a settled one posted again) is neither checked nor reported. An invoice whose money arrived while it was a draft is reported paid too |
+| A linked draft is posted | `_post` (the subscription is locked first, the due check runs under the lock) | `_liwan_report_invoice_created` for the moves Finance returned as posted; a refusal (409) undoes the post. A draft that does not bill the charge due today (not the next one) is refused. A charge that already carries the invoice (a settled one posted again) is neither checked nor reported created. Every posted invoice whose money arrived while it was a draft is then reported paid (`_liwan_report_invoice_paid`), one of a period covered by hand included |
 | The invoice is settled, or the bank collects a cheque that settled it | `_liwan_announce_paid` (the subscription is locked first) | `_liwan_report_invoice_paid`, only when a payment or a bank statement line did it (not a write-off or a credit note alone) and no cheque of it is uncollected; a partial payment fires nothing. A full refund paid out before the collection is reported right after it |
 | A posted invoice is reset or cancelled | `button_draft` (the subscription is locked first) | `_liwan_report_invoice_voided` |
 | A full credit note settles an unpaid invoice | `account.move.line._reconcile_post_hook` (payment state `reversed`) | `_liwan_report_invoice_voided` |
@@ -82,8 +82,10 @@ it has no journal entry. A card, a bank line and cash count at once, and with se
   for a cheque). A cheque that clears at the same time as another cheque, the last payment, the posting of the invoice or
   the run then conflicts with it on that row: one fails to serialize and its retry reports the invoice paid. The bridge
   locks no cheque.
-- A payer who may not read an entry that settled the invoice or one of its credit notes (a branch user, a payment of the
-  parent company) is not refused by the bridge: the next run reports the payment.
+- The bridge does not refuse a payment of the invoice because its payer may not read an entry that settled the invoice or
+  one of its credit notes (a branch user, a payment of the parent company): it reports nothing then, and the next run does
+  while the charge is unsettled. The run looks at unsettled charges only, so the money of a period already covered by hand
+  stays unreported in that case.
 
 A credit-and-reissue correction (the credit note reconciled only against the invoice, no money out) reports nothing about
 the credit note; it only voids an unpaid invoice.
@@ -134,8 +136,10 @@ the credit note; it only voids an unpaid invoice.
   the opposite order from the run (subscription first). A deadlock is detected by the database and one side retries.
 - An invoice that waits for a cheque shows as paid in Finance while its subscription is unpaid; the grace and suspension
   clocks run as for any unpaid invoice.
-- Odoo itself refuses a payment on an invoice partly settled by an entry the payer may not read, such as a branch user paying
-  the rest of an invoice that a cheque of the parent company settled in part. A user of both companies can pay it.
+- A payer of one branch only who pays out a later partial credit note, after the parent company paid out an earlier one, may
+  be refused by Odoo's record rules when the bridge reads the earlier one.
+- Two partial credit notes of one invoice paid out at the same moment from different journals can leave the refund
+  unreported: each payment sees only its own.
 - A deposit clears as a whole: a part of it the bank has not matched, a bounced cheque's included, delays its other cheques.
 - An invoice settled through the credit note of another invoice, itself paid by an uncollected cheque, is not followed.
 - A bank match undone after the report does not move the coverage back.

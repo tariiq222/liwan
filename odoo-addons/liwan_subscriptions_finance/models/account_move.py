@@ -129,9 +129,9 @@ class AccountMove(models.Model):
         """A draft invoice of a subscription posts only while it bills the charge due now, and reports itself created.
 
         The subscription is locked before Finance posts, and the check runs under that lock; an invoice a charge already
-        carries (a settled one posted again) is neither checked nor reported. Only the moves Finance returned as posted
-        are reported, and a refusal of Subscriptions (409) undoes the post. One whose money arrived while it was a draft is
-        reported paid too: no hook tells it.
+        carries (a settled one posted again) is neither checked nor reported created. Only the moves Finance returned as
+        posted are reported, and a refusal of Subscriptions (409) undoes the post. Money that arrived while an invoice was a
+        draft is reported here, for a carried one too: no hook tells it, and the run repairs unsettled charges only.
         """
         pending = self._liwan_subscription_invoices('draft')
         if not pending:
@@ -149,7 +149,7 @@ class AccountMove(models.Model):
         posted = super()._post(soft)
         for move in posted.filtered(lambda item: item.id in dues):
             move.liwan_subscription_id._liwan_report_invoice_created(dues[move.id], move.id)
-            move._liwan_report_paid()
+        posted._liwan_report_paid()
         return posted
 
     def _liwan_announce_paid(self):
@@ -180,8 +180,11 @@ class AccountMove(models.Model):
         """Whether the user may read every entry that settled this invoice or one of its credit notes. A payer scoped to a
         branch may not read a payment of the parent company: the payment is not refused for it, the next run reports."""
         self.ensure_one()
-        lines = (self | self.reversal_move_ids)._get_reconciled_amls()
-        return lines._filtered_access('read') == lines
+        documents = self | self.reversal_move_ids
+        return all(
+            records._filtered_access('read') == records
+            for records in (documents._get_reconciled_amls(), documents.matched_payment_ids)
+        )
 
     def _liwan_report_settled(self):
         """Report this invoice paid, then refunded when its credit notes were paid back in money before the payment
