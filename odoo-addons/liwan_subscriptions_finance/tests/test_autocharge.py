@@ -1,11 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The automatic charge of a renewal through the bridge: the payment, recorded on the payment service's own cursor, settles
 the charge and moves the coverage exactly once."""
+from datetime import timedelta
+
 from odoo import fields
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .common import SubscriptionsFinanceCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_payments.models.payments_charge_service import (
+    CRON_RESOLVE_AFTER,
+)
 from odoo.addons.liwan_payments.tests.test_saved_cards import SavedCardCase, payment_for
 
 
@@ -37,6 +43,81 @@ class TestAutomaticRenewal(SavedCardCase, SubscriptionsFinanceCase):
         self.env.flush_all()
         self.env['liwan.subscription.charge']._liwan_run_autocharges()
         self.env.invalidate_all()
+
+    def pending(self):
+        """A renewal whose charge got no answer from the gateway."""
+        subscription, charge = self.renewal()
+        self.gateway.on('POST', '/payments', self.timeout_on_post)
+        self.run_autocharges()
+        self.assertEqual(charge.autocharge_state, 'pending')
+        return subscription, charge
+
+    def capture(self, charge):
+        """The payments cron finds the payment of the open attempt captured."""
+        self.holds_payment_as('paid')
+        self.age(charge.autocharge_tx_id, CRON_RESOLVE_AFTER + timedelta(minutes=1))
+        self.service._liwan_cron_resolve_card_charges()
+        self.env.invalidate_all()
+
+    def seller_notices(self, subscription, kind):
+        return self.env['liwan.subscription.notice'].search_count([
+            ('subscription_id', '=', subscription.id), ('kind', '=', kind), ('audience', '=', 'seller'),
+        ])
+
+    def test_the_charge_of_the_rest_of_a_partly_paid_invoice_is_no_double_payment(self):
+        subscription, charge = self.renewal()
+        invoice = self.env['account.move'].browse(charge.invoice_id)
+        self.register_payment(invoice, amount=300.0)
+        self.assertEqual(invoice.payment_state, 'partial')
+        rest = invoice.amount_residual
+        self.run_autocharges()
+        self.run_billing()
+        self.assertEqual((charge.autocharge_state, charge.autocharge_tx_id.amount), ('paid', rest))
+        self.assertEqual((charge.settlement, subscription.paid_until), ('paid', charge.period_end))
+        self.assertEqual(self.seller_notices(subscription, 'double_payment'), 0)
+
+    def test_an_invoice_paid_by_bank_and_then_captured_is_one_double_payment(self):
+        subscription, charge = self.pending()
+        self.register_payment(self.env['account.move'].browse(charge.invoice_id))
+        covered = subscription.paid_until
+        self.assertEqual((charge.settlement, covered), ('paid', charge.period_end))
+        self.capture(charge)
+        for _run in range(2):
+            self.run_autocharges()
+            self.run_billing()
+        self.assertEqual((charge.autocharge_state, subscription.paid_until), ('paid', covered))
+        self.assertEqual(self.seller_notices(subscription, 'double_payment'), 1)
+
+    def test_a_capture_after_a_cover_by_hand_is_told_once_whichever_side_finds_it(self):
+        subscription, charge = self.pending()
+        subscription._liwan_manual_settle('paid in cash', 'cover')
+        self.capture(charge)
+        self.assertEqual(self.seller_notices(subscription, 'double_payment'), 1, 'the bridge told it as the payment was recorded')
+        self.today = self.day(1)
+        for _run in range(2):
+            self.run_autocharges()
+            self.run_billing()
+        self.assertEqual((charge.autocharge_state, self.seller_notices(subscription, 'double_payment')), ('paid', 1))
+
+    def test_a_capture_on_a_cancelled_invoice_is_refused_by_finance_and_told(self):
+        """Finance records no payment on an invoice that is not posted: the money stays unrecorded, and people are told."""
+        subscription, charge = self.pending()
+        first = self.env['account.move'].browse(charge.invoice_id)
+        first.button_cancel()
+        self.run_billing()
+        self.assertNotIn(charge.invoice_id, (0, first.id))
+        with mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
+            self.capture(charge)
+        attempt = charge.autocharge_tx_id
+        self.assertEqual((attempt.state, attempt.is_post_processed), ('done', False))
+        self.moment += timedelta(hours=2)
+        for _run in range(2):
+            self.run_autocharges()
+        self.assertEqual((charge.autocharge_state, charge.settlement, len(self.gateway.posts())), ('pending', False, 1))
+        self.assertEqual(self.seller_notices(subscription, 'unknown_payment'), 1)
+        self.assertEqual(self.env['liwan.subscription.notice'].search_count([
+            ('subscription_id', '=', subscription.id), ('kind', '=', 'charge_unknown'), ('audience', '=', 'team'),
+        ]), 1)
 
     def test_the_charge_pays_the_renewal_and_the_coverage_moves_once(self):
         subscription, charge = self.renewal()

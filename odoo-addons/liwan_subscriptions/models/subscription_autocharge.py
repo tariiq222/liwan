@@ -47,7 +47,9 @@ LOCK_SCOPE = 'liwan.subscription.autocharge'
 PASSING_REFUSALS = ('busy', 'in_progress')
 # Which attempt speaks for the row when its invoices carry several: the money first, then one that may still bring it.
 ATTEMPT_RANK = {PAID_STATE: 0, IN_PROGRESS_STATE: 1, UNKNOWN_STATE: 2, FAILED_STATE: 3}
-MONEY_STATES = ('in_process', 'paid')
+# The states in which no answer of the gateway is awaited, and the outcome of an attempt whose money no invoice shows.
+FINAL_STATES = ('done', 'error', 'cancel')
+NOT_RECORDED = 'not_recorded'
 
 
 class LiwanSubscriptionAutocharge(models.Model):
@@ -171,32 +173,66 @@ class LiwanSubscriptionAutocharge(models.Model):
     def _liwan_autocharge_follow(self, attempt):
         """Bring the row to what its stored ``attempt`` says. The one mapping of an outcome, whoever asks."""
         report = self._liwan_autocharge_report(attempt)
-        given_up = self.autocharge_state in (FAILED, UNKNOWN)
+        reason = report['reason']
         if report['state'] == PAID_STATE:
-            twice = given_up and self._liwan_autocharge_settled_otherwise(attempt)
-            if self._liwan_autocharge_set(PAID, attempt=attempt) and twice:
-                self._liwan_autocharge_tell_team()
-                self._liwan_autocharge_log(attempt, 'paid late, the period was settled another way')
-        elif given_up:
-            return
+            if self._liwan_autocharge_set(PAID, attempt=attempt):
+                self._liwan_autocharge_check_money(attempt)
+        elif self.autocharge_state in (FAILED, UNKNOWN):
+            self._liwan_autocharge_check_overdue(attempt, reason)
         elif report['state'] == FAILED_STATE:
-            if self._liwan_autocharge_set(FAILED, report['reason'], attempt):
-                self.subscription_id._liwan_alert(
-                    'charge_failed', self.due_on, self.id, self._liwan_autocharge_detail(attempt, report['reason']),
-                )
-        elif report['reason'] == 'key_replaced':
-            self._liwan_autocharge_give_up(report['reason'], attempt)
-        elif (
-            (self.autocharge_state == PENDING or self._liwan_autocharge_set(PENDING, attempt=attempt))
-            and self._liwan_autocharge_overdue(attempt) and self._liwan_autocharge_tell_team()
-        ):
-            self._liwan_autocharge_log(attempt, report['reason'])
+            if self._liwan_autocharge_set(FAILED, reason, attempt):
+                self._liwan_autocharge_tell_failed(attempt, reason)
+        elif reason == 'key_replaced':
+            self._liwan_autocharge_give_up(reason, attempt)
+        elif self.autocharge_state == PENDING or self._liwan_autocharge_set(PENDING, attempt=attempt):
+            self._liwan_autocharge_check_overdue(attempt, reason)
 
     def _liwan_autocharge_give_up(self, reason, attempt=None):
         """The outcome cannot be known: a person checks the gateway, and nothing is charged again."""
         if self._liwan_autocharge_set(UNKNOWN, reason, attempt):
-            self._liwan_autocharge_tell_team()
-            self._liwan_autocharge_log(attempt, reason)
+            self._liwan_autocharge_tell_team(attempt, reason)
+
+    # ---- the money of a paid attempt ----
+
+    def _liwan_autocharge_check_money(self, attempt):
+        """The attempt paid: tell the seller when its money is not what settles this row, with the events the billing reports
+        use: it paid an invoice the row no longer carries (``unknown_payment``), or a period already covered by hand or an
+        invoice that other money had settled (``double_payment``). What a billing report told already is not repeated."""
+        subscription = self.subscription_id
+        if (
+            not self._liwan_autocharge_tell_replaced(attempt)
+            and (self.settlement == 'manual' or self._liwan_autocharge_overpaid(attempt))
+            and not self._liwan_autocharge_seller_told('double_payment', self.id)
+        ):
+            subscription._liwan_alert(
+                'double_payment', subscription._liwan_today(subscription.company_id), self.id,
+                self._liwan_autocharge_detail(attempt, 'double_payment'),
+            )
+
+    def _liwan_autocharge_tell_replaced(self, attempt):
+        """Whether the row no longer carries the invoice ``attempt`` took money for; the seller is then told, once."""
+        invoice_id = attempt.invoice_ids[:1].id
+        if invoice_id == self.invoice_id:
+            return False
+        if not self._liwan_autocharge_seller_told('unknown_payment', invoice_id):
+            self.subscription_id._liwan_alert_voided_payment(invoice_id)
+        return True
+
+    def _liwan_autocharge_seller_told(self, kind, step):
+        """Whether the seller was told of ``kind`` for ``step``, on any day: a billing report may have told it the day before
+        this run reads the attempt."""
+        return bool(self.env['liwan.subscription.notice'].search_count([
+            ('subscription_id', '=', self.subscription_id.id), ('kind', '=', kind), ('step', '=', step),
+            ('audience', '=', 'seller'),
+        ], limit=1))
+
+    @api.model
+    def _liwan_autocharge_overpaid(self, attempt):
+        """Whether the invoice did not need all the money of ``attempt``: the payment's entry is reconciled with the invoice
+        for what the invoice still asked, so what stays open on the customer's account came on top."""
+        payment = attempt.payment_id
+        lines = payment.move_id.line_ids.filtered(lambda line: line.account_id == payment.destination_account_id)
+        return not payment.currency_id.is_zero(sum(lines.mapped('amount_residual_currency')))
 
     # ---- the attempt ----
 
@@ -221,26 +257,16 @@ class LiwanSubscriptionAutocharge(models.Model):
         """What the payments service reads in a stored attempt. A pure read: it asks no gateway and starts nothing."""
         return self.env['liwan.payments.service']._liwan_charge_report(attempt)
 
-    def _liwan_autocharge_overdue(self, attempt):
-        """Whether an attempt without an outcome needs a person: money received and not recorded, or no answer for a day."""
+    def _liwan_autocharge_check_overdue(self, attempt, reason):
+        """Tell the team of an attempt that needs a person: its money arrived and is not recorded, or it has no answer for a
+        day (the ``reason`` of the report). Money that cannot be recorded because the invoice was replaced is told to the
+        seller as well: Finance refuses to record a payment on a cancelled invoice, so that row never becomes ``paid``."""
         now = self.subscription_id._liwan_now()
-        return payment_stuck(attempt, now) or (attempt.state != 'done' and attempt.create_date < now - UNRESOLVED_CHARGE)
-
-    def _liwan_autocharge_settled_otherwise(self, attempt):
-        """Whether the period was settled by something else than ``attempt``: by hand, by another invoice, or by other money
-        on the same invoice."""
-        if not self.settlement:
-            return False
-        by_hand = self.env['liwan.subscription.log'].search_count(
-            [('charge_id', '=', self.id), ('trigger', '=', 'seller')], limit=1,
-        )
-        invoice = attempt.invoice_ids.filtered(lambda move: move.id == self.invoice_id)
-        if self.settlement != 'paid' or by_hand or not invoice:
-            return True
-        payments = invoice._get_reconciled_payments() | invoice.matched_payment_ids.filtered(
-            lambda payment: payment.state in MONEY_STATES,
-        )
-        return bool(payments - attempt.payment_id or invoice._get_reconciled_statement_lines())
+        if payment_stuck(attempt, now):
+            self._liwan_autocharge_tell_team(attempt, NOT_RECORDED)
+            self._liwan_autocharge_tell_replaced(attempt)
+        elif attempt.state not in FINAL_STATES and attempt.create_date < now - UNRESOLVED_CHARGE:
+            self._liwan_autocharge_tell_team(attempt, reason)
 
     # ---- the checks before a charge ----
 
@@ -287,15 +313,30 @@ class LiwanSubscriptionAutocharge(models.Model):
                 'autocharge_state': state, 'autocharge_reason': reason, 'autocharge_tx_id': attempt.id if attempt else False,
             })
 
-    def _liwan_autocharge_tell_team(self):
-        """Tell the team, once per row, that the outcome has to be checked; True when it was not told before."""
-        return self.subscription_id._liwan_notify_team('charge_unknown', self.due_on, self.id)
+    # ---- what is told ----
+
+    def _liwan_autocharge_tell_team(self, attempt, outcome):
+        """Tell the team that the outcome has to be checked, once per row; every distinct outcome is logged, once."""
+        self.subscription_id._liwan_notify_team('charge_unknown', self.due_on, self.id)
+        self._liwan_autocharge_log(attempt, outcome)
+
+    def _liwan_autocharge_tell_failed(self, attempt, reason):
+        """Tell the seller that the invoice stays open; a row settled meanwhile owes nothing, so its failure is only logged."""
+        if self.settlement:
+            self._liwan_autocharge_log(attempt, reason)
+        else:
+            self.subscription_id._liwan_alert(
+                'charge_failed', self.due_on, self.id, self._liwan_autocharge_detail(attempt, reason),
+            )
 
     def _liwan_autocharge_detail(self, attempt, outcome):
         invoice_id = attempt.invoice_ids[:1].id if attempt else self.invoice_id
         return f'automatic charge of invoice {invoice_id or "none"}: {outcome}'
 
     def _liwan_autocharge_log(self, attempt, outcome):
-        self.subscription_id._liwan_log(
-            'alert', 'system', detail=self._liwan_autocharge_detail(attempt, outcome), charge=self,
-        )
+        """One ``alert`` row per outcome of this row, however often a run finds it."""
+        detail = self._liwan_autocharge_detail(attempt, outcome)
+        if not self.env['liwan.subscription.log'].search_count(
+            [('charge_id', '=', self.id), ('kind', '=', 'alert'), ('detail', '=', detail)], limit=1,
+        ):
+            self.subscription_id._liwan_log('alert', 'system', detail=detail, charge=self)
