@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { Pool } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { enqueueOutbox, leaseOutboxRow, completeOutbox, deferOutbox } from './outbox.js'
-import { withTenantInvitationLock } from './invitations.js'
+import { assertManagerReachable, withTenantInvitationLock } from './invitations.js'
 import { invalidateDeletionCode } from './tenant-deletion.js'
 import { isTenantHost, workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 import type { MailAdapter } from './mail-adapter.js'
@@ -26,18 +26,23 @@ export type AdminLoginPreview = { other_customers_with_address: number }
 const activated = async (c: Pick<Pool, 'query'>, tenantId: string) =>
   (await c.query('SELECT EXISTS (SELECT 1 FROM admin_invitations WHERE tenant_id=$1 AND consumed_at IS NOT NULL) AS activated', [tenantId])).rows[0].activated === true
 
-/** The workspace of a customer that can have its address changed: it exists and a manager has accepted an invitation. Until then the
- *  address was fixed at provisioning (the first Odoo manager carries it), so a new address could never accept an invitation and the change is refused. */
-async function changeableTenant(pool: Pick<Pool, 'query'>, customerId: string): Promise<string> {
+async function workspaceOf(pool: Pick<Pool, 'query'>, customerId: string): Promise<string> {
   const found = (await pool.query('SELECT tenant_id FROM customers WHERE id=$1', [customerId])).rows[0]
   if (!found) throw new CommercialHttpError('not_found', 404)
   if (!found.tenant_id) throw new CommercialHttpError('no_workspace', 409)
-  if (!await activated(pool, found.tenant_id)) throw new CommercialHttpError('workspace_not_activated', 409)
   return found.tenant_id
 }
 
+/** Refuses a workspace whose address cannot be changed: one whose manager is not this control plane's (`assertManagerReachable`, which `lock` is for),
+ *  and one whose manager has not accepted an invitation yet. Until then the address was fixed at provisioning (the first Odoo manager carries it), so a
+ *  new address could never accept an invitation. */
+async function assertChangeable(c: Pick<Pool, 'query'>, tenantId: string, lock = false): Promise<void> {
+  await assertManagerReachable(c, tenantId, lock)
+  if (!await activated(c, tenantId)) throw new CommercialHttpError('workspace_not_activated', 409)
+}
+
 export async function previewAdminLogin(pool: Pool, customerId: string, admin_login: string): Promise<AdminLoginPreview> {
-  await changeableTenant(pool, customerId)
+  await assertChangeable(pool, await workspaceOf(pool, customerId))
   const others = (await pool.query('SELECT count(*)::int AS n FROM customers WHERE id<>$1 AND lower(admin_login)=$2', [customerId, admin_login.trim().toLowerCase()])).rows[0].n
   return { other_customers_with_address: others }
 }
@@ -46,15 +51,16 @@ export async function previewAdminLogin(pool: Pool, customerId: string, admin_lo
  * Changes the address that receives every control-plane mail for the customer's activated workspace (billing, trial, cancellation and
  * deletion notices, the manager's own invitation requests, and the workspace onboarding address the password setter checks), under the tenant's invitation lock so it cannot interleave with an issue or a
  * self re-issue. It never touches the workspace itself: no Odoo user, password or login changes, so the new person must already hold an
- * account there. A workspace nobody has activated is refused (`workspace_not_activated`), nothing written.
+ * account there. A workspace that `assertChangeable` refuses has nothing written.
  *
  * Mail that is queued but not yet sent reads the address when it is sent, so it follows the change; a deletion code already mailed to
  * the old address is killed; every unused invitation to the old address is revoked. Both addresses are told.
  */
 export async function changeAdminLogin(pool: Pool, input: AdminLoginChange): Promise<AdminLoginChangeResult> {
-  const tenantId = await changeableTenant(pool, input.customer_id)
+  const tenantId = await workspaceOf(pool, input.customer_id)
   const next = input.admin_login.trim().toLowerCase()
   return withTenantInvitationLock(pool, tenantId, async c => {
+    await assertChangeable(c, tenantId, true)
     const customer = (await c.query('SELECT name,admin_login FROM customers WHERE id=$1 FOR UPDATE', [input.customer_id])).rows[0]
     const previous: string | null = customer.admin_login
     if (previous?.toLowerCase() === next) throw new CommercialHttpError('admin_login_unchanged', 409)

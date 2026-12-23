@@ -9,6 +9,7 @@ import { Pool } from 'pg'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
 import { invitationVendorHttp } from '../commercial/invitation-http.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { routesB } from '../commercial/routes-b.js'
 import { requestDeletion } from '../commercial/tenant-deletion.js'
 import { createPool, migrate } from '../db.js'
 import { createApp } from '../http.js'
@@ -159,6 +160,70 @@ describe.skipIf(!url)('a moved or adopted workspace (live PostgreSQL)', () => {
       await routeOff(w)
       expect(await vendorResend(customer)).toEqual({ status: 409, code: 'tenant_binding_unavailable' })
       expect(await invitations(customer)).toEqual(before)
+    })
+  })
+
+  describe('the change of the manager\'s address', () => {
+    const next = () => `next-${randomUUID()}@example.test`
+    async function vendorPatch(customer: string, body: Record<string, unknown>) {
+      const pathname = `/v1/commercial/customers/${customer}/admin-login`
+      try {
+        const answer = await routesB(pool, { method: 'PATCH', pathname, raw: JSON.stringify(body), issuer: actor().issuer, actor: vendor.accountId, capabilities: ['vendor.subscriptions.manage'], stepUpFresh: true }, new URL(pathname, 'http://liwan.test'))
+        return { status: answer!.status, code: undefined }
+      } catch (error) {
+        if (error instanceof CommercialHttpError) return { status: error.status, code: error.code }
+        throw error
+      }
+    }
+    async function platformAsk(customer: string, tail: string, input: Record<string, unknown>) {
+      const { status, data } = await askAs(pool, await grantedActor(pool, 'workspaces.admin_contact.manage'), `/v1/platform/workspaces/${customer}/admin-login/${tail}`, input)
+      return { status, code: (data as { code?: string }).code }
+    }
+    const vendorChange = (customer: string) => vendorPatch(customer, { admin_login: next(), reason })
+    const paths = [
+      ['vendor change', vendorChange], ['vendor preview', (customer: string) => vendorPatch(customer, { admin_login: next(), dry_run: true })],
+      ['platform change', (customer: string) => platformAsk(customer, 'change', { admin_login: next(), reason })], ['platform preview', (customer: string) => platformAsk(customer, 'preview', { admin_login: next() })],
+    ] as const
+    /** Everything the change writes for the customer. */
+    const written = async (customer: string) => (await pool.query(`SELECT c.admin_login,
+        (SELECT json_agg(json_build_array(i.id,i.admin_login,i.revoked_at,i.consumed_at) ORDER BY i.id) FROM admin_invitations i WHERE i.customer_id=c.id) AS invitations,
+        (SELECT json_agg(o.admin_login) FROM shared_onboardings o WHERE o.control_tenant_id=c.tenant_id) AS onboarding,
+        (SELECT count(*)::int FROM commercial_outbox q WHERE q.aggregate_id=c.id::text) AS mails,
+        (SELECT count(*)::int FROM audit_events e WHERE e.subject=c.id::text) AS audits
+      FROM customers c WHERE c.id=$1`, [customer])).rows[0]
+    /** The customer of a workspace whose manager accepted an invitation, with one more link that was never used. */
+    async function activatedCustomer(w: Workspace) {
+      const customer = await customerOf(w.id)
+      for (const consumed of [true, false]) await pool.query(`INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,consumed_at)
+        VALUES($1,$2,$3,$4,$5,now()+interval '1 day',CASE WHEN $6::boolean THEN now() END)`, [randomUUID(), customer, w.id, `${customer}@example.test`, randomUUID(), consumed])
+      return customer
+    }
+
+    it.each(paths)('is refused on the %s for a workspace handed over, an adopted one and one whose route is off, writing nothing', async (_path, ask) => {
+      const moved = await adopted(), off = await adopted()
+      for (const w of [moved, off]) await onboarded(w)
+      const customers = [[await activatedCustomer(moved), 'tenant_hosted_elsewhere'], [await activatedCustomer(await adopted()), 'not_ready'], [await activatedCustomer(off), 'tenant_binding_unavailable']] as const
+      await move(moved, 'dedicated')
+      await routeOff(off)
+      for (const [customer, code] of customers) {
+        const before = await written(customer)
+        expect(await ask(customer)).toEqual({ status: 409, code })
+        expect(await written(customer)).toEqual(before)
+      }
+    })
+
+    it.each(paths)('is answered on the %s for an active workspace onboarded here', async (_path, ask) => {
+      const w = await adopted()
+      await onboarded(w)
+      expect(await ask(await activatedCustomer(w))).toEqual({ status: 200, code: undefined })
+    })
+
+    it('is refused when it started before the hand-over committed, writing nothing', async () => {
+      const w = await adopted()
+      await onboarded(w)
+      const customer = await activatedCustomer(w), before = await written(customer)
+      expect(await duringHandOver(w, () => vendorChange(customer))).toEqual({ status: 409, code: 'tenant_hosted_elsewhere' })
+      expect(await written(customer)).toEqual(before)
     })
   })
 

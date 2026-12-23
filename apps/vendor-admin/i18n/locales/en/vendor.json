@@ -1331,7 +1331,7 @@
         "vendor_unavailable": "Vendor service is temporarily unavailable. Try later.",
         "method_not_allowed": "Method not allowed.",
         "tenant_upgrade_required": "This tenant has not been upgraded and cannot store the commercial expiry. Upgrade the Odoo image, then repeat the action.",
-        "tenant_binding_unavailable": "No enabled tenant binding exists for this subscription, so the trial date cannot be pushed. Fix the binding and repeat.",
+        "tenant_binding_unavailable": "This workspace has no active route on this system, so this action is not available. Enable the route, then try again.",
         "trial_not_reopenable": "This trial cannot reopen while a change is pending or after a paid conversion or renewal.",
         "trial_not_applied": "This trial's workspace is not active yet, so there is nothing to move to the free base. Wait for activation, then repeat.",
         "subscription_not_suspendable": "This subscription cannot be suspended in its current state.",

@@ -6,6 +6,8 @@ import { formatBusinessDate } from '../../utils/vendorTime'
 import { sharedTenantLoginUrl } from '../../composables/useSharedTenantOnboarding'
 import * as subscriptions from '../../utils/vendorSubscriptions'
 import { customerDisplayBadge, operationStatusBadge, trialOutcomeBadge } from '../../utils/vendorBadges'
+import { commercialErrorKey, commercialFailure } from '../../utils/vendorCommercial'
+import { failureKey } from '../../composables/useStepUp'
 import { buildVendorPolicy } from '../../utils/vendorPolicy'
 import { loadSfc, stripImports, vueApi } from './sfc'
 import { readFileSync } from 'node:fs'
@@ -116,17 +118,17 @@ describe('workspace panel', () => {
   })
 })
 
-describe('operations panel enqueue confirmation', () => {
+describe('operations panel', () => {
   const tenant = Vue.ref({ operations_enabled: true, available_operations: ['tenant.entitle'], observed_policy: { 'users.limit': 5 }, desired_policy: {}, policy_revision: 3, catalog_version: '1', catalog_tier: 'x', status: 'active' })
-  const mount = () => loadSfc('components/vendor/TenantOperationsPanel.vue', {
-    useI18n, formatBusinessDateTime: () => '', operationStatusBadge, buildVendorPolicy, navigateTo: vi.fn(),
+  const mount = (request: () => Promise<unknown> = vi.fn()) => loadSfc('components/vendor/TenantOperationsPanel.vue', {
+    useI18n, commercialErrorKey, commercialFailure, failureKey, formatBusinessDateTime: () => '', operationStatusBadge, buildVendorPolicy, navigateTo: vi.fn(),
     _useModel: () => Vue.ref(false), onBeforeUnmount: () => {},
-    useVendorApi: () => ({ request: vi.fn() }), useVendorContext: () => ({ can: () => true }),
+    useVendorApi: () => ({ request }), useVendorContext: () => ({ can: () => true }),
     useVendorTenant: () => ({ data: tenant, error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }),
     useTenantRecentOperations: () => ({ data: Vue.ref([]), error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }),
     useVendorCatalogVersions: () => ({ load: () => ({ data: Vue.ref([]) }) }),
   }).setup({ tenantId: 't' })
-  it('closes when a limit changes, when a switch changes, or when the reason changes', async () => {
+  it('closes the enqueue confirmation when a limit changes, when a switch changes, or when the reason changes', async () => {
     const state = mount()
     for (const change of [() => { state.edits['users.limit'] = '9' }, () => { state.edits['users.limit'] = '10' }, () => { state.reason.value = 'because' }]) {
       state.confirmEnqueue.value = true
@@ -134,5 +136,16 @@ describe('operations panel enqueue confirmation', () => {
       await Vue.nextTick()
       expect(state.confirmEnqueue.value).toBe(false)
     }
+  })
+  it.each([
+    [{ code: 'tenant_hosted_elsewhere' }, 'vendor.pricing.errors.tenant_hosted_elsewhere'],
+    [{ code: 'tenant_retiring' }, 'vendor.pricing.errors.tenant_retiring'],
+    [{ code: 'invalid', field: 'reason' }, 'vendor.errors.field.reason'],
+    [{ code: 'not_a_real_code' }, 'vendor.pricing.errors.generic'],
+  ])('says why a grant was refused: %o', async (data, key) => {
+    const state = mount(async () => { throw Object.assign(new Error('refused'), { status: 409, data }) })
+    state.grantReason.value = 'because'
+    await state.updateGrant(false)
+    expect(state.grantErrorKey(state.grantError.value)).toBe(key)
   })
 })
