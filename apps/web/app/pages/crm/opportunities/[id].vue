@@ -16,6 +16,7 @@ import CrmOpportunityLostForm from '@/components/crm/opportunity/CrmOpportunityL
 import CrmOpportunitySaleForm, { type CrmSaleDraft } from '@/components/crm/opportunity/CrmOpportunitySaleForm.vue'
 import CrmOpportunityTasks from '@/components/crm/opportunity/CrmOpportunityTasks.vue'
 import CrmSourceChip from '@/components/crm/opportunity/CrmSourceChip.vue'
+import LeadReferences from '@/components/crm/opportunity/LeadReferences.vue'
 import { useCustomerConflict } from '@/composables/customers/useCustomerConflict'
 import { useCrmLostReasonChoices, useCrmOutcomeChoices, useCrmPackageChoices, useCrmSourceChoices, useCrmStageChoices } from '@/composables/crm/useCrmLists'
 import { useOpportunityConversationAccess, useOpportunityConversations, useCreateOpportunityMeeting, useCreateOpportunityOrder, useCreateOpportunityTask, useOpportunityMeetingAccess, useOpportunityMeetings, useOpportunityOrderAccess, useOpportunityOrders, useOpportunityTaskAccess, useOpportunityTasks } from '@/composables/crm/useOpportunityBridges'
@@ -404,6 +405,7 @@ const overflowActions = computed<RowAction[]>(() => {
       <SharedRecordSection v-if="record.notes" variant="panel" :title="t('crm.opportunities.record.notes')">
         <p class="whitespace-pre-line text-sm" data-testid="crm-notes">{{ record.notes }}</p>
       </SharedRecordSection>
+      <LeadReferences :references="record.references" />
       <UAlert v-if="gate?.cannotQuote" role="status" color="warning" variant="subtle" :description="t('crm.opportunities.orders.cannotQuote')" data-testid="crm-quote-forbidden" />
       <UAlert v-if="pageFailure" role="alert" color="error" variant="subtle" :description="failureText" data-testid="crm-failure" />
       <CustomerConflictStep v-if="stepOpen" :candidates="stepOpen" :pending="busy" :description="t('customers.link.conflictDescription')" :confirm-label="t('customers.link.conflictConfirm')" @open="conflict.choose({ customer_id: $event })" @create-new="conflict.choose({ create_new: true })" @cancel="conflict.clear()" />
