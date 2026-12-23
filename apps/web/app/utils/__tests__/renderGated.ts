@@ -58,6 +58,8 @@ export interface GatedCase {
   /** A hook whose answer is not the query or mutation shape. */
   hooks?: Record<string, (...args: never[]) => unknown>
   stubs?: Record<string, Vue.Component>
+  /** Imported child components drawn for real, by file name, with their controls; the rest are markers. */
+  real?: string[]
   capabilities?: readonly string[]
 }
 
@@ -86,32 +88,10 @@ export async function renderGated(gated: GatedCase, writable: boolean) {
   const faked = (module: object) => Object.fromEntries(Object.entries(module).map(([name, value]) =>
     [name, /^use[A-Z]/.test(name) && !REAL_HOOKS.test(name) ? hook(name) : value]))
 
-  const filename = resolve(APP, gated.file)
-  const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: gated.file, inlineTemplate: true }).content
-  const code = ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText
-
-  const modules: Record<string, unknown> = { vue: Vue, '@liwan/contracts': contracts, '@vueuse/core': VueUse, '@tanstack/vue-query': vueQuery }
-  for (const [, specifier] of code.matchAll(/require\("([^"]+)"\)/g)) {
-    if (!specifier || specifier in modules) continue
-    if (specifier.endsWith('.vue')) {
-      modules[specifier] = { __esModule: true, default: marker(basename(specifier, '.vue')) }
-      continue
-    }
-    const path = specifier.startsWith('@/') ? resolve(APP, specifier.slice(2))
-      : specifier.startsWith('@liwan/ui/app/') ? resolve(UI, specifier.slice('@liwan/ui/app/'.length))
-        : resolve(dirname(filename), specifier)
-    const key = relative(import.meta.dirname, `${path}.ts`)
-    const load = sources[key.startsWith('.') ? key : `./${key}`]
-    if (!load) throw new Error(`${gated.file} imports ${specifier}, which the harness does not load`)
-    modules[specifier] = faked(await load() as object)
-  }
-
   const t = (key: string) => key
-  const auto: Record<string, unknown> = {
+  const shared: Record<string, unknown> = {
     ...Object.fromEntries(Object.entries(Vue).filter(([name]) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== 'default')),
     ...Object.assign({}, ...Object.values(utils).map(module => faked(module as object))),
-    // Every hook the file names and Nuxt would import for it.
-    ...Object.fromEntries([...new Set(code.match(/\buse[A-Z][A-Za-z]*\b/g))].map(name => [name, hook(name)])),
     useI18n: () => ({ t, te: () => false, n: String, locale: Vue.ref('ar') }),
     useHydrated: () => Vue.ref(true), useToast: () => ({ add: () => {} }), useId: Vue.useId, useTemplateRef: Vue.useTemplateRef,
     useRoute: () => ({ params: gated.params ?? {}, query: {}, path: '/current', fullPath: '/current', hash: '' }),
@@ -120,17 +100,45 @@ export async function renderGated(gated: GatedCase, writable: boolean) {
     useAccess: () => ({ can: (capability: string) => canReach(me, capability), canView: (capability: string) => canView(me, capability) }),
     hasFeature, navigateTo: async () => {},
   }
-  for (const [name, stub] of Object.entries(gated.hooks ?? {})) auto[name] = stub
-
   // The real feature hooks read these as Nuxt auto-imports.
-  vi.stubGlobal('useMe', auto.useMe)
+  vi.stubGlobal('useMe', shared.useMe)
   vi.stubGlobal('computed', Vue.computed)
-  const exports: { default?: Vue.Component } = {}
-  const require = (specifier: string) => modules[specifier]
-  const bound = Object.entries(auto).filter(([name]) => name !== 'default')
-  new Function('require', 'exports', ...bound.map(([name]) => name), code)(require, exports, ...bound.map(([, value]) => value))
 
-  const app = Vue.createSSRApp({ render: () => Vue.h(exports.default!, props) })
+  /** One `.vue` file compiled against the fixture, its imported modules loaded. */
+  const compile = async (filename: string): Promise<Vue.Component> => {
+    const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: filename, inlineTemplate: true }).content
+    const code = ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText
+    const modules: Record<string, unknown> = { vue: Vue, '@liwan/contracts': contracts, '@vueuse/core': VueUse, '@tanstack/vue-query': vueQuery }
+    for (const [, specifier] of code.matchAll(/require\("([^"]+)"\)/g)) {
+      if (!specifier || specifier in modules) continue
+      const path = specifier.startsWith('@/') ? resolve(APP, specifier.slice(2))
+        : specifier.startsWith('@liwan/ui/app/') ? resolve(UI, specifier.slice('@liwan/ui/app/'.length))
+          : resolve(dirname(filename), specifier)
+      if (specifier.endsWith('.vue')) {
+        const name = basename(specifier, '.vue')
+        modules[specifier] = { __esModule: true, default: gated.real?.includes(name) ? await compile(path) : marker(name) }
+        continue
+      }
+      const key = relative(import.meta.dirname, `${path}.ts`)
+      const load = sources[key.startsWith('.') ? key : `./${key}`]
+      if (!load) throw new Error(`${filename} imports ${specifier}, which the harness does not load`)
+      modules[specifier] = faked(await load() as object)
+    }
+    const auto: Record<string, unknown> = {
+      // Every hook the file names and Nuxt would import for it.
+      ...Object.fromEntries([...new Set(code.match(/\buse[A-Z][A-Za-z]*\b/g))].map(name => [name, hook(name)])),
+      ...shared,
+      ...gated.hooks,
+    }
+    const exports: { default?: Vue.Component } = {}
+    const require = (specifier: string) => modules[specifier]
+    const bound = Object.entries(auto).filter(([name]) => name !== 'default')
+    new Function('require', 'exports', ...bound.map(([name]) => name), code)(require, exports, ...bound.map(([, value]) => value))
+    return exports.default!
+  }
+  const page = await compile(resolve(APP, gated.file))
+
+  const app = Vue.createSSRApp({ render: () => Vue.h(page, props) })
   const registry: Record<string, Vue.Component> = { ...gated.stubs }
   // Every component the template names without importing it is a marker too.
   app._context.components = new Proxy(registry, {

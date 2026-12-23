@@ -5,8 +5,10 @@ import { CAPABILITIES, answer, renderGated, type GatedCase } from '../../../util
 // Every change the inbox offers, as a writer and as a reader of the same tenant: a writer keeps each control, so a gate
 // that closes too much fails here, and a reader loses it, so the check can tell the two apart.
 interface Check extends GatedCase {
-  /** Controls a writer is drawn and a reader is not (test id, label or accessible name). */
+  /** Controls a writer is drawn, enabled, and a reader is not (test id, label or accessible name). */
   offered?: string[]
+  /** Save and reset buttons of an unchanged form: drawn to a writer only, and disabled until something changes. */
+  saves?: string[]
   /** Controls both are drawn: enabled for a writer, disabled for a reader. */
   switched?: string[]
   /** Child components only a writer is drawn. */
@@ -79,18 +81,18 @@ const components: Check[] = [
     offered: ['inbox-tiktok-question-add', 'inbox-tiktok-prompt-add', 'inbox-tiktok-edit-1', 'inbox-tiktok-delete-1'],
     switched: ['inbox-tiktok-question-enabled'],
   },
-  { file: 'components/inbox/InboxWorkingHoursForm.vue', readerProps: { readonly: true }, props: { hours }, offered: ['inbox-hours-save'] },
-  { file: 'components/inbox/InboxBusinessProfileForm.vue', readerProps: { readonly: true }, props: { channelId: 4, channelName: 'Support', appId: '1', profile: { about: '', address: '', description: '', email: '', websites: [], vertical: null, picture_url: null } }, offered: ['inbox-profile-save', 'inbox-profile-reset', 'inbox-profile-picture'], switched: ['inbox-profile-about'] },
-  { file: 'components/inbox/InboxChannelAutomationForm.vue', readerProps: { readonly: true }, props: { channelId: 4, automation }, offered: ['inbox-automation-save'], switched: ['inbox-welcome-enabled'] },
+  { file: 'components/inbox/InboxWorkingHoursForm.vue', readerProps: { readonly: true }, props: { hours }, saves: ['inbox-hours-save'] },
+  { file: 'components/inbox/InboxBusinessProfileForm.vue', readerProps: { readonly: true }, props: { channelId: 4, channelName: 'Support', appId: '1', profile: { about: '', address: '', description: '', email: '', websites: [], vertical: null, picture_url: null } }, offered: ['inbox-profile-picture'], saves: ['inbox-profile-save', 'inbox-profile-reset'], switched: ['inbox-profile-about'] },
+  { file: 'components/inbox/InboxChannelAutomationForm.vue', readerProps: { readonly: true }, props: { channelId: 4, automation }, saves: ['inbox-automation-save'], switched: ['inbox-welcome-enabled'] },
   { file: 'components/inbox/InboxRuleForm.vue', readerProps: { readonly: true }, props: { backTo: '/inbox/rules' }, data: { useInboxAutomationChannels: empty, useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty }, offered: ['inbox-rule-submit'], switched: ['inbox-rule-name'] },
   { file: 'components/inbox/InboxRulesSection.vue', data: { useInboxRules: listed(rule(1), rule(2)) }, hooks: { useInboxFlowsByIds: () => Vue.ref(new Map()) }, offered: ['inbox-rule-add', 'inbox-rule-up-2', 'inbox-rule-down-1', 'inbox-rule-delete-1', 'app.edit', 'inbox.automation.flow.editHours'], switched: ['inbox.automation.rules.toggle'] },
   { file: 'components/inbox/InboxPresets.vue', offered: ['inbox.settings.presets.apply'] },
-  { file: 'components/inbox/InboxFlowBuilder.vue', readerProps: { readonly: true }, props: { flow, backTo: '/back' }, offered: ['inbox-flow-save'], switched: ['inbox-flow-add-screen'] },
-  { file: 'components/inbox/InboxTemplateForm.vue', readerProps: { readonly: true }, props: { channelId: 4, template, backTo: '/back' }, offered: ['inbox-template-submit'] },
+  { file: 'components/inbox/InboxFlowBuilder.vue', readerProps: { readonly: true }, props: { flow, backTo: '/back' }, saves: ['inbox-flow-save'], switched: ['inbox-flow-add-screen'] },
+  { file: 'components/inbox/InboxTemplateForm.vue', readerProps: { readonly: true }, props: { channelId: 4, template, backTo: '/back' }, saves: ['inbox-template-submit'] },
   { file: 'components/inbox/campaigns/InboxAudienceForm.vue', readerProps: { readonly: true }, props: { backTo: '/inbox/campaigns/audiences' }, data: { useInboxTags: empty }, offered: ['inbox-audience-submit'], switched: ['inbox-audience-name'] },
   { file: 'components/inbox/campaigns/InboxAudienceList.vue', data: { useInboxAudienceList: empty }, children: ['InboxContactImport'] },
   { file: 'components/inbox/campaigns/InboxCampaignList.vue', data: { useInboxCampaignList: empty, useInboxCampaignChannels: empty }, offered: ['inbox.campaigns.new'] },
-  { file: 'components/inbox/campaigns/InboxChannelSending.vue', readerProps: { readonly: true }, props: { channelId: 4, canEdit: true }, data: { useInboxChannelSending: sending }, offered: ['inbox-sending-refresh'] },
+  { file: 'components/inbox/campaigns/InboxChannelSending.vue', readerProps: { readonly: true }, props: { channelId: 4, canEdit: true }, data: { useInboxChannelSending: sending }, offered: ['inbox-sending-refresh', 'inbox-sending-mm'] },
 ]
 
 const pages: Check[] = [
@@ -112,13 +114,14 @@ const pages: Check[] = [
   { file: 'pages/settings/apps/inbox/channels/[id]/shortcuts.vue', params: { id: '4' }, data: { useInboxChannel: channel('tiktok') }, forms: ['InboxTikTokShortcuts'] },
   { file: 'pages/settings/apps/inbox/channels/[id]/profile.vue', params: { id: '4' }, data: { ...oneChannel, useInboxBusinessProfile: {} }, forms: ['InboxBusinessProfileForm'] },
   {
-    file: 'pages/settings/apps/inbox/channels/[id]/health.vue', params: { id: '4' }, data: oneChannel, hooks: { useInboxProviderError: () => ({ providerText: String }) },
-    offered: ['inbox-health-refresh'], children: ['InboxChannelActions'], forms: ['InboxChannelSending', 'InboxChannelFailedDeliveries'],
+    file: 'pages/settings/apps/inbox/channels/[id]/health.vue', params: { id: '4' }, data: { ...oneChannel, useInboxChannelSending: sending },
+    hooks: { useInboxProviderError: () => ({ providerText: String }) }, real: ['InboxChannelSending'],
+    offered: ['inbox-health-refresh', 'inbox-sending-refresh', 'inbox-sending-mm'], children: ['InboxChannelActions'], forms: ['InboxChannelFailedDeliveries'],
   },
   {
     file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' }, data: { ...oneChannel, useInboxDepartments: empty, useInboxChannelAccounts: empty },
     hooks: { useInboxProviderError: () => ({ providerText: String }) },
-    offered: ['app.save', 'inbox-channel-toggle', 'inbox-channel-delete', 'inbox-channel-test', 'inbox-channel-sync'],
+    saves: ['app.save'], offered: ['inbox-channel-toggle', 'inbox-channel-delete', 'inbox-channel-test', 'inbox-channel-sync'],
     passed: [['InboxChannelCommerceSection', 'manage']],
   },
 ]
@@ -127,15 +130,18 @@ describe.each([['inbox components', components], ['inbox pages', pages]])('%s', 
   it.each(checks.map(check => [check.file, check] as const))('%s offers every change to a writer and none to a reader', async (_file, check) => {
     const writer = await renderGated(check, true)
     const reader = await renderGated(check, false)
-    for (const key of check.offered ?? []) {
+    for (const key of [...check.offered ?? [], ...check.saves ?? []]) {
       expect(writer.control(key).length, `writer: ${key}`).toBeGreaterThan(0)
       expect(reader.control(key), `reader: ${key}`).toEqual([])
+    }
+    for (const key of check.offered ?? []) {
+      expect(writer.control(key).map(found => found.attrs.disabled === true), `writer: ${key}`).not.toContain(true)
     }
     for (const key of check.switched ?? []) {
       expect(writer.control(key).length, `writer: ${key}`).toBeGreaterThan(0)
       expect(writer.control(key).map(found => found.attrs.disabled === true), `writer: ${key}`).not.toContain(true)
       expect(reader.control(key).length, `reader: ${key}`).toBeGreaterThan(0)
-      expect(reader.control(key).map(found => found.attrs.disabled), `reader: ${key}`).not.toContain(false)
+      expect([...new Set(reader.control(key).map(found => found.attrs.disabled))], `reader: ${key}`).toEqual([true])
     }
     for (const name of check.children ?? []) {
       expect(writer.child(name).length, `writer: ${name}`).toBeGreaterThan(0)
