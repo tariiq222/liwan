@@ -20,6 +20,10 @@ from odoo.addons.liwan_telephony.models.feature_registry import (
     RECORDING_FEATURE,
 )
 from odoo.addons.liwan_telephony.models.telephony_ivr import _IVR_TOKEN
+from odoo.addons.liwan_telephony.models.telephony_settings import (
+    QUEUE_CONFIG_PATH,
+    RECORDING_CONFIG_PATH,
+)
 
 TELEPHONY = '/api/v1/telephony'
 
@@ -54,24 +58,28 @@ class TestDemoFences(LiwanTelephonyCase):
         })
 
     def create_rows(self, suffix):
-        """One row of every kind a demo is seeded with, and the after-commit work they queued."""
+        """One row of every kind a demo is seeded with, then the agent pushes their controllers ask for."""
         company = self.env['res.company'].create({'name': f'Demo phones {suffix}'})
-        self.env['liwan.telephony.extension'].create({'number': f'20{suffix}'})
-        self.env['liwan.telephony.line'].create({
+        extension = self.env['liwan.telephony.extension'].create({'number': f'20{suffix}'})
+        line = self.env['liwan.telephony.line'].create({
             'name': f'Demo trunk {suffix}', 'kind': 'sip_trunk', 'auth_method': 'credentials',
             'provider_host': 'sip.provider.test', 'number_ids': [(0, 0, {'number': f'+96650000010{suffix}'})],
         })
-        self.env['liwan.telephony.queue'].create({'name': f'Demo queue {suffix}', 'number': f'80{suffix}'})
+        queue = self.env['liwan.telephony.queue'].create({'name': f'Demo queue {suffix}', 'number': f'80{suffix}'})
         self.env['liwan.telephony.ivr'].with_context(_liwan_ivr_mutation=_IVR_TOKEN).create({'company_id': company.id})
-        self.env['liwan.telephony.business.hours'].create({'company_id': company.id, 'closed_type': 'hangup'})
+        hours = self.env['liwan.telephony.business.hours'].create({'company_id': company.id, 'closed_type': 'hangup'})
         self.env['liwan.telephony.call'].create({
             'linkedid': f'1764300000.{suffix}', 'direction': 'in', 'state': 'answered',
         })
         settings = self.env['liwan.telephony.settings']._liwan_current()
         settings.write({'recording_policy': 'always'})
         settings.write({'recording_policy': 'off'})
+        for row in (extension, line, queue, hours, settings):
+            row._liwan_queue_agent_push()
+        settings._liwan_queue_agent_config_push()
         self.env.flush_all()
         self.env.cr.postcommit.run()
+        return extension, line, queue, company
 
     def test_a_demo_reads_no_agent_configuration_and_refuses_a_passed_one(self):
         self.set_agent(AGENT_URL, AGENT_KEY)
@@ -101,8 +109,13 @@ class TestDemoFences(LiwanTelephonyCase):
 
     def test_a_paid_tenant_tells_the_agent_about_its_rows(self):
         self.set_agent(AGENT_URL, AGENT_KEY)
-        self.create_rows('3')
-        self.assertIn(('PUT', f'{AGENT_URL}/extensions/203'), self.sent)
+        extension, line, queue, company = self.create_rows('3')
+        for path in (
+            f'/extensions/{extension.number}', f'/lines/{line.id}', f'/queues/{queue.id}',
+            f'/routing/hours/{company.id}', RECORDING_CONFIG_PATH, QUEUE_CONFIG_PATH,
+        ):
+            with self.subTest(path=path):
+                self.assertIn(('PUT', f'{AGENT_URL}{path}'), self.sent)
 
     def test_a_demo_cron_does_no_work_and_expires_no_recording(self):
         self.set_agent(AGENT_URL, AGENT_KEY)
