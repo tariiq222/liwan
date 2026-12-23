@@ -77,7 +77,9 @@ if 'tools/app_isolation.py' in args and 'foundation' in args: print('liwan_api')
 if 'tools/app_isolation.py' in args and 'rank' in args:
  if args[-1] == 'account': sys.exit(1)  # The stock side of liwan_api_account has no LiwanOS rank.
  print({'liwan_api': 2, 'liwan_products': 3}.get(args[-1], 4))
-if 'tools/contract_fixtures.py' in args and '--addons' in args: print('liwan_tasks,liwan_pmo')
+if 'tools/contract_fixtures.py' in args and '--tags' in args: print('/liwan_tasks,/liwan_pmo')
+if 'tools/odoo_shards.py' in args and 'tags' in args: print('/liwan_tasks')
+if 'tools/odoo_shards.py' in args and 'extras-shard' in args: print('3')
 if 'deploy/image_pins.py' in args: os.execv(sys.executable, [sys.executable, *args])
 if 'deploy/classification.py' in args:
  output=Path(args[args.index('--output')+1]); output.parent.mkdir(parents=True, exist_ok=True); output.write_text('{}')
@@ -120,16 +122,19 @@ elif "SELECT state" in ' '.join(args): print('installed')
         self.environment = {**os.environ, **config, 'PATH': str(self.bin) + os.pathsep + os.environ['PATH']}
         # The runner's own job summary file must not capture a stage's output; tests that want it set it.
         self.environment.pop('GITHUB_STEP_SUMMARY', None)
-        # The odoo stage sets the signatures flag itself; one inherited from the caller must not satisfy its test.
+        # The odoo stage sets the signatures and selector flags itself; one inherited from the caller must not satisfy its test.
         self.environment.pop('LIWAN_REQUIRE_ODOO_SIGNATURES', None)
+        self.environment.pop('LIWAN_REQUIRE_ODOO_SELECTOR', None)
+        self.environment.pop('ODOO_TEST_MODULES', None)
 
     def fake(self, name, body):
         file = self.bin / name
         if name == 'odoo-python':
             # `-m unittest` is a unit run of the stage, not an Odoo run: the launcher test (deploy/security) records the checkout it is given; all pass.
             body = ("if 'unittest' in args:\n if 'deploy/security' in args: Path(%r).write_text(os.environ.get('LIWAN_ODOO_ROOT', ''))\n"
-                    " if 'test_odoo_override_signatures.py' in args: Path(%r).write_text(os.environ.get('LIWAN_REQUIRE_ODOO_SIGNATURES', ''))\n sys.exit(0)\n"
-                    % (str(self.root / 'launcher-root'), str(self.root / 'signatures-required'))) + body
+                    " if 'test_odoo_override_signatures.py' in args: Path(%r).write_text(os.environ.get('LIWAN_REQUIRE_ODOO_SIGNATURES', ''))\n"
+                    " if 'test_odoo_shards.py' in args: Path(%r).write_text(os.environ.get('LIWAN_REQUIRE_ODOO_SELECTOR', ''))\n sys.exit(0)\n"
+                    % (str(self.root / 'launcher-root'), str(self.root / 'signatures-required'), str(self.root / 'selector-required'))) + body
         file.write_text(f'#!{sys.executable}\nimport os,sys,json\nfrom pathlib import Path\n'
                         f'args=sys.argv[1:]\nwith open({str(self.calls)!r}, "a") as out: '
                         f'out.write(json.dumps([{name!r}, *args])+"\\n")\n' + body)
@@ -202,7 +207,7 @@ elif "SELECT state" in ' '.join(args): print('installed')
     def odoo_calls(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
 
-    def test_contract_fixtures_run_the_shard_addons_alone_record_into_the_output_and_mark_it(self):
+    def test_contract_fixtures_run_the_shard_test_tags_alone_record_into_the_output_and_mark_it(self):
         self.fake('odoo-python', """
 log = next(a.split('=',1)[1] for a in args if a.startswith('--logfile='))
 Path(log).write_text('odoo.tests.result: 0 failed, 0 error(s) of 12 tests when loading database\\n')
@@ -216,7 +221,7 @@ Path(os.environ['LIWAN_CONTRACT_FIXTURES'], 'recorded.json').write_text('{}')
         self.assertEqual(odoo[odoo.index('--test-tags') + 1], '/liwan_tasks,/liwan_pmo')
         self.assertTrue(odoo[odoo.index('-d') + 1].startswith('liwan_scratch_'))
         self.assertTrue(odoo[odoo.index('-d') + 1].endswith('_s2'))
-        self.assertIn(['python3', '-B', 'tools/contract_fixtures.py', '--addons', '--shard', '2/4'], calls)
+        self.assertIn(['python3', '-B', 'tools/contract_fixtures.py', '--tags', '--shard', '2/4'], calls)
         # The recording lands in CONTRACT_FIXTURES_OUT, outside the scratch root that the script removes, then is marked.
         self.assertEqual((self.root / 'recorded' / 'recorded.json').read_text(), '{}')
         marked = calls.index(['python3', '-B', 'tools/contract_fixtures.py', '--mark', '2/4', str(self.root / 'recorded')])
@@ -267,7 +272,7 @@ sys.exit(3)
         self.assertEqual(sorted(path.name for path in busy.iterdir()), ['old.json'])
 
     def test_contract_fixtures_stop_before_odoo_when_the_tool_refuses_the_shard(self):
-        self.fake('python3', "if 'tools/contract_fixtures.py' in args and '--addons' in args: sys.exit(1)\n"
+        self.fake('python3', "if 'tools/contract_fixtures.py' in args and '--tags' in args: sys.exit(1)\n"
                   "if 'tools/catalog_check.py' in args: print('liwan_tasks')\nif 'tools/oca_addons.py' in args: print('/oca/repo')\n")
         self.assertNotEqual(self.contract_fixtures('--shard', '9/4').returncode, 0)
         self.assertFalse(any(x[0] == 'odoo-python' for x in self.odoo_calls()))
@@ -431,7 +436,8 @@ if args[:2] == ['-m','venv']:
             with self.subTest(shard=shard):
                 marker = self.root / 'launcher-root'
                 required = self.root / 'signatures-required'
-                for leftover in (marker, required):
+                selector_required = self.root / 'selector-required'
+                for leftover in (marker, required, selector_required):
                     if leftover.exists():
                         leftover.unlink()
                 self.calls.write_text('')
@@ -439,24 +445,67 @@ if args[:2] == ['-m','venv']:
                 self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
                 unit_runs = [json.loads(line) for line in self.calls.read_text().splitlines()
                              if json.loads(line)[0] == 'odoo-python' and 'unittest' in json.loads(line)]
-                # The stage's other unittest runs are the real-Odoo cases of the shared database selection and the recorded
-                # stock signatures of our overrides; the launcher test is the discover run of deploy/security and must
-                # still run exactly once.
+                # The stage's other unittest runs are the real-Odoo cases of the shared database selection, the recorded
+                # stock signatures of our overrides, and the file-tag selector check in test_odoo_shards.py; the launcher
+                # test is the discover run of deploy/security and must still run exactly once.
                 launcher = [run for run in unit_runs if 'deploy/security' in run]
                 database_selection = [run for run in unit_runs if 'deploy/shared/test_dbselect.py' in run]
                 signatures = [run for run in unit_runs if 'test_odoo_override_signatures.py' in run]
+                shards = [run for run in unit_runs if 'test_odoo_shards.py' in run]
                 self.assertEqual(len(database_selection), 1 if expected else 0)
                 self.assertEqual(len(signatures), 1 if expected else 0)
-                self.assertEqual(len(unit_runs), len(launcher) + len(database_selection) + len(signatures))
+                self.assertEqual(len(shards), 1 if expected else 0)
+                self.assertEqual(len(unit_runs), len(launcher) + len(database_selection) + len(signatures) + len(shards))
                 self.assertEqual(len(launcher), 1 if expected else 0)
                 if expected:
                     self.assertEqual(launcher[0][launcher[0].index('-s') + 1], 'deploy/security')
                     self.assertEqual(launcher[0][launcher[0].index('-p') + 1], 'test_odoo_secure.py')
                     self.assertEqual(marker.read_text(), str(self.odoo))
-                    # Without the flag a missing or wrong checkout would skip the signatures test and pass the stage.
+                    # Without the flag a missing or wrong checkout would skip the signatures or selector test and pass the stage.
                     self.assertEqual(required.read_text(), '1')
+                    self.assertEqual(shards[0][shards[0].index('-s') + 1], 'tools')
+                    self.assertEqual(shards[0][shards[0].index('-p') + 1], 'test_odoo_shards.py')
+                    self.assertEqual(selector_required.read_text(), '1')
                 else:
                     self.assertFalse(required.exists())
+                    self.assertFalse(selector_required.exists())
+
+    def test_the_odoo_stage_runs_extras_on_the_shard_named_by_odoo_shards_and_forwards_modules(self):
+        self.fake('python3', '''
+if 'tools/catalog_check.py' in args: print('liwan_tasks')
+if 'tools/oca_addons.py' in args: print('/oca/repo')
+if 'tools/odoo_shards.py' in args and 'tags' in args: print('/liwan_tasks')
+if 'tools/odoo_shards.py' in args and 'extras-shard' in args: print('2' if '--modules' in args else '3')
+if 'deploy/classification.py' in args:
+ output=Path(args[args.index('--output')+1]); output.parent.mkdir(parents=True, exist_ok=True); output.write_text('{}')
+''')
+        cases = (
+            (None, '2/3', ['python3', '-B', 'tools/odoo_shards.py', 'extras-shard', '3'], False),
+            (None, '3/3', ['python3', '-B', 'tools/odoo_shards.py', 'extras-shard', '3'], True),
+            ('liwan_tasks,liwan_pmo', '2/3',
+             ['python3', '-B', 'tools/odoo_shards.py', 'extras-shard', '3', '--modules', 'liwan_tasks,liwan_pmo'], True),
+            ('liwan_tasks,liwan_pmo', '3/3',
+             ['python3', '-B', 'tools/odoo_shards.py', 'extras-shard', '3', '--modules', 'liwan_tasks,liwan_pmo'], False),
+        )
+        for modules, shard, expected_call, expects_extras in cases:
+            with self.subTest(modules=modules, shard=shard):
+                if modules is None:
+                    self.environment.pop('ODOO_TEST_MODULES', None)
+                else:
+                    self.environment['ODOO_TEST_MODULES'] = modules
+                self.calls.write_text('')
+                process = self.execute('odoo', '--shard', shard)
+                self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+                calls = self.odoo_calls()
+                self.assertIn(expected_call, calls)
+                expected_tags_call = ['python3', '-B', 'tools/odoo_shards.py', 'tags', shard]
+                if modules is not None:
+                    expected_tags_call += ['--modules', modules]
+                self.assertIn(expected_tags_call, calls)
+                odoo_runs = [x for x in calls if x[0] == 'odoo-python' and 'unittest' not in x]
+                tags = [run[run.index('--test-tags') + 1] for run in odoo_runs]
+                self.assertEqual(tags, ['/liwan_tasks', '/liwan_registry_probe', '/liwan_platform_center']
+                                 if expects_extras else ['/liwan_tasks'])
 
     def test_restore_drill_uses_the_isolated_port_in_backup_restore_and_odoo(self):
         self.fake('curl', '')
@@ -714,6 +763,23 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         self.assertIn('| liwan-web:ci-123 | 0 | 2 |', text)
         self.assertIn('| liwan-guard:ci-123 | 0 | 0 |', text)
         self.assertIn('liwan-web:ci-123: HIGH CVE-2099-0 libfake 1.0 -> fixed in 1.1', process.stderr)
+
+    def test_image_gate_appends_the_listed_findings_to_the_findings_file_when_set(self):
+        findings = self.root / 'scan-findings.txt'
+        self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('HIGH', 2)},
+                                                     'liwan-guard:ci-123': {'report': self.trivy_report('CRITICAL')}})
+        process = self.execute('image')
+        self.assertNotEqual(process.returncode, 0)
+        self.assertFalse(findings.exists())
+        self.environment['LIWAN_SCAN_FINDINGS'] = str(findings)
+        process = self.execute('image')
+        self.assertNotEqual(process.returncode, 0)
+        lines = ['liwan-web:ci-123: HIGH CVE-2099-0 libfake 1.0 -> fixed in 1.1',
+                 'liwan-web:ci-123: HIGH CVE-2099-1 libfake 1.0 -> fixed in 1.1',
+                 'liwan-guard:ci-123: CRITICAL CVE-2099-0 libfake 1.0 -> fixed in 1.1']
+        self.assertEqual(findings.read_text().splitlines(), lines)
+        for line in lines:
+            self.assertIn(line, process.stderr)
 
     def test_image_gate_fails_on_a_critical_finding_after_scanning_every_image(self):
         self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('CRITICAL')}})
