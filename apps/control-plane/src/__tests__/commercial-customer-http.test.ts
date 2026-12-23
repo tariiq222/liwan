@@ -72,6 +72,16 @@ suite('signed customer commercial HTTP boundary on PostgreSQL', () => {
     expect((await call('/v1/customer/trial/retry', { body: {}, capabilities: ['subscription.read'] })).status).toBe(403)
     expect((await call('/v1/customer/trial/retry', { body: { customer_id: ownCustomer }, capabilities: ['subscription.manage'] })).status).toBe(400)
     expect((await call('/v1/customer/trial/end-preview', { capabilities: ['subscription.read'] })).status).toBe(404)
+    expect((await call('/v1/customer/trial/convert', { body: {}, capabilities: ['subscription.read'] })).status).toBe(403)
+    const convert = await call('/v1/customer/trial/convert', { body: {}, capabilities: ['subscription.manage'] })
+    expect(convert.status).toBe(409); expect(await convert.json()).toMatchObject({ code: 'trial_not_active' })
+  })
+  it('has no customer route that starts a trial: an administrator is answered like any unknown route', async () => {
+    const capabilities = ['subscription.read', 'subscription.manage', 'billing.read', 'branches.manage', 'tenant.delete']
+    const retired = await call('/v1/customer/trial', { body: {}, capabilities })
+    const unknown = await call('/v1/customer/unknown-route', { body: {}, capabilities })
+    expect(unknown.status).toBe(404)
+    expect({ status: retired.status, body: await retired.json() }).toEqual({ status: 404, body: await unknown.json() })
   })
   it('resolves a shared web registry tenant id through its enabled binding only',async()=>{
     const slug=`t${tenant.replaceAll('-','')}`

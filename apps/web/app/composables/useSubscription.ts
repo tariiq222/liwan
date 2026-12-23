@@ -69,7 +69,6 @@ export function useSubscriptionApi() {
     preview: (body: unknown) => request<Quote>('preview', { method: 'POST', body }),
     trialEndPreview: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/end-preview')),
     retryTrialEnd: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/retry', { method: 'POST', body: {} })),
-    startTrial: (body: unknown) => request<{ order: NonNullable<SubscriptionView['pending_order']>; subscription: SubscriptionView }>('trial', { method: 'POST', body }),
     convertTrial: () => request<{ order: NonNullable<SubscriptionView['pending_order']> | null; pending: boolean }>('trial/convert', { method: 'POST', body: {} }),
     branchQuote: (body: unknown) => request<Quote & { branches?: Branch[] }>('branch-quotes', { method: 'POST', body }),
     /** Accepting reuses the stored key for `action` until `done()` so refresh/retry cannot create a second order. */
