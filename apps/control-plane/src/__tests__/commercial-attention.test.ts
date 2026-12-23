@@ -186,7 +186,9 @@ suite('vendor attention list on PostgreSQL', () => {
     await pool.query("INSERT INTO customers(id,name,commercial_setup_required) SELECT gen_random_uuid(), $1 || ' bulk ' || n, true FROM generate_series(1,25) n", [tag])
     const r = await get(BILLING)
     expect(r.items).toHaveLength(20)
-    expect(r.total).toBe(10 + 2 + 25)
+    // The first test's list, the shared jobs of the second (abandoned, stuck and uncleared; its failed on-demand backup adds none) and the bulk rows.
+    const listedFirst = 10, sharedJobs = 3, bulk = 25
+    expect(r.total).toBe(listedFirst + sharedJobs + bulk)
     expect(r.items.slice(0, 5).map(i => i.kind)).toEqual(['past_due', 'refund_rejected', 'billing_blocked', 'stalled_activation', 'invitation_failed'])
     expect(r.counts.past_due).toBe(1)
     expect(r.counts.stalled).toBeGreaterThanOrEqual(1)
