@@ -8,6 +8,7 @@ import { useApplyInboxPreset } from '@/composables/inbox/useInboxSettings'
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
+const { can } = useAccess()
 const { mutate: apply, isPending } = useApplyInboxPreset()
 const PRESETS = InboxPresetKeySchema.options
 const asking = ref<InboxPresetKey | null>(null)
@@ -34,7 +35,7 @@ function applyAsked() {
         <h3 class="text-sm font-semibold text-highlighted">{{ t(`inbox.settings.presets.${key}.name`) }}</h3>
         <p class="flex-1 text-sm text-muted">{{ t(`inbox.settings.presets.${key}.description`) }}</p>
         <div class="flex flex-wrap gap-2">
-          <UButton type="button" color="neutral" variant="outline" :disabled="!hydrated || isPending" :label="t('inbox.settings.presets.apply')" @click="asking = key" />
+          <UButton v-if="can('inbox.settings.manage')" type="button" color="neutral" variant="outline" :disabled="!hydrated || isPending" :label="t('inbox.settings.presets.apply')" @click="asking = key" />
           <UButton
             type="button"
             color="neutral"
