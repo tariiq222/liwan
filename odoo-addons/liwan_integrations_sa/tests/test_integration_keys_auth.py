@@ -9,7 +9,7 @@ import time
 from datetime import timedelta
 from unittest.mock import patch
 
-from odoo import fields, http
+from odoo import Command, fields, http
 from odoo.exceptions import AccessError, ConcurrencyError, MissingError, ValidationError
 from odoo.http import request
 from odoo.tests import tagged
@@ -72,6 +72,7 @@ TEST_SCOPES = (
     scope('test_keys.bound', browser_safe=True, binding_model=BOUND_MODEL),
     scope('test_keys.ticket', needs_customer=True),
     scope('test_keys.partner', binding_model='res.partner'),
+    scope('test_keys.settings', binding_model='liwan.integration.settings'),
 )
 
 
@@ -140,10 +141,16 @@ class IntegrationKeyCase(LiwanIntegrationsCase):
     def setUp(self):
         super().setUp()
         register_test_scopes(self)
-        # The owning application grants the machine identity what its routes read: here, the bound model.
+        # The owning application grants the machine identity what its routes read: here, the bound model and its rows.
+        # Group rules are OR-ed, so these rows stay readable where an installed application narrows the same model.
+        group = self.env.ref('liwan_integrations_sa.group_integration_key')
+        model_id = self.env['ir.model']._get_id(BOUND_MODEL)
         self.env['ir.model.access'].create({
-            'name': 'test integration key binding', 'model_id': self.env['ir.model']._get_id(BOUND_MODEL),
-            'group_id': self.env.ref('liwan_integrations_sa.group_integration_key').id, 'perm_read': True,
+            'name': 'test integration key binding', 'model_id': model_id, 'group_id': group.id, 'perm_read': True,
+        })
+        self.env['ir.rule'].create({
+            'name': 'test integration key binding rows', 'model_id': model_id, 'groups': [Command.link(group.id)],
+            'domain_force': "[('company_id', 'in', company_ids)]",
         })
         self.other = self.env['res.company'].create({'name': 'Integration keys company B'})
         self.intake = self.make_meta()
@@ -549,9 +556,9 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
 
     def test_a_failure_of_the_decision_is_the_single_refusal(self):
         """A bound model the machine identity cannot read must not leak as a 403 or 500."""
-        partner = self.env['res.partner'].create({'name': 'Bound', 'company_id': self.env.company.id})
+        settings = self.env['liwan.integration.settings'].create({'company_id': self.env.company.id})
         _key, value = self.make_key(
-            scopes=['test_keys.echo', 'test_keys.partner'], bound_model='res.partner', bound_res_id=partner.id,
+            scopes=['test_keys.echo', 'test_keys.settings'], bound_model=settings._name, bound_res_id=settings.id,
         )
         baseline = self.answer(self.call(ECHO))
         with self.assertLogs('odoo.addons.liwan_integrations_sa.integration_audit', level='WARNING') as captured:
@@ -676,10 +683,28 @@ class TestIntegrationKeyMachineIdentity(IntegrationKeyCase):
         pinned = self.as_machine('liwan.integration.key', self.other).search([])
         self.assertEqual(pinned & (mine | foreign), foreign)
 
+    def test_the_addon_grants_the_identity_keys_counters_and_modules_only(self):
+        """What this addon guarantees by itself: an application grants what its own routes read, in its own rows."""
+        group = self.env.ref('liwan_integrations_sa.group_integration_key')
+        self.assertFalse(group.implied_ids)
+        shipped = self.env['ir.model.data'].search([('module', '=', OWNER), ('model', '=', 'ir.model.access')])
+        rows = self.env['ir.model.access'].browse(shipped.mapped('res_id'))
+        granted = rows.filtered(lambda row: row.group_id == group or not row.group_id)
+        self.assertEqual(sorted(granted.mapped('model_id.model')), [
+            'ir.module.module', 'liwan.integration.key', 'liwan.integration.key.bucket', 'liwan.integration.key.usage',
+        ])
+
     def test_the_identity_reads_nothing_else(self):
-        for model in ('res.partner', 'liwan.integration.secret', 'liwan.integration.key.audit', 'liwan.integration.sender'):
+        for model in ('liwan.integration.key.audit', 'liwan.integration.sender'):
             with self.subTest(model=model), self.assertRaises(AccessError):
                 self.as_machine(model).check_access('read')
+
+    def test_the_identity_reads_no_meta_secret_and_no_contact_of_another_company(self):
+        foreign = self.env['res.partner'].create({'name': 'Foreign contact', 'company_id': self.other.id})
+        for records in (self.intake.secret_ids, self.foreign_intake.secret_ids, foreign):
+            self.assertTrue(records)
+            with self.subTest(model=records._name, ids=records.ids), self.assertRaises(AccessError):
+                self.as_machine(records._name).browse(records.ids).check_access('read')
 
     def test_the_identity_is_a_protected_technical_account(self):
         service = self.env['liwan.access.service']
@@ -696,7 +721,7 @@ class TestIntegrationKeyMachineIdentity(IntegrationKeyCase):
         service = self.env['liwan.access.service']
         acting = service.with_user(self.machine).with_context(allowed_company_ids=self.env.company.ids)
         self.assertEqual(acting._liwan_model_company_ids('liwan.integration.key', 'read'), self.env.company.ids)
-        self.assertEqual(acting._liwan_model_company_ids('res.partner', 'read'), [])
+        self.assertEqual(acting._liwan_model_company_ids('liwan.integration.sender', 'read'), [])
         self.machine.active = True
         self.assertFalse(acting._liwan_acting_integration_user())
 

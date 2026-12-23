@@ -1,0 +1,339 @@
+import { z } from 'zod'
+
+// liwan_subscriptions: the outbound snapshot and the machine write-back/pull of the integration spec (sections 7 and 10),
+// plus the staff session API. The session shapes are field for field with odoo-addons/liwan_subscriptions/serializers.
+
+const Id = z.number().int().positive()
+const IsoDay = z.iso.date()
+const UtcTimestamp = z.iso.datetime()
+const HttpsUrl = z.url({ protocol: /^https$/ })
+const Count = z.number().int().nonnegative()
+const Money = z.number()
+
+export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200 } as const
+
+export const SubscriptionCycleSchema = z.enum(['monthly', 'quarterly', 'yearly'])
+export const SubscriptionStatusSchema = z.enum(['founding', 'active', 'suspended', 'ended'])
+export const SubscriptionDeliveryStateSchema = z.enum(['pending', 'delivered', 'failed'])
+
+// ---- The snapshot (spec section 7): strict, every key always present ----
+
+const SnapshotLineSchema = z.object({
+  product_code: z.string().min(1),
+  quantity: z.number().int().min(1),
+  free_until: IsoDay.nullable(),
+}).strict()
+
+const SnapshotAddressSchema = z.object({
+  street: z.string().nullable(),
+  city: z.string().nullable(),
+  postal_code: z.string().nullable(),
+  /** ISO 3166-1 alpha-2. */
+  country_code: z.string().regex(/^[A-Z]{2}$/).nullable(),
+}).strict()
+
+const SnapshotCompanyProfileSchema = z.object({
+  name: z.string().min(1),
+  legal_name: z.string().nullable(),
+  tax_number: z.string().nullable(),
+  commercial_registration: z.string().nullable(),
+  address: SnapshotAddressSchema.nullable(),
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+  logo_url: z.string().nullable(),
+}).strict()
+
+export const SubscriptionSnapshotSchema = z.object({
+  id: Id,
+  /** Strictly increasing per subscription; a receiver ignores an older or equal revision. */
+  revision: z.number().int().min(1),
+  external_ref: z.string().nullable(),
+  customer: z.object({ id: Id, external_ref: z.string().nullable() }).strict(),
+  company_profile: SnapshotCompanyProfileSchema,
+  admin: z.object({ name: z.string(), login: z.string() }).strict(),
+  lines: z.array(SnapshotLineSchema),
+  cycle: SubscriptionCycleSchema,
+  status: SubscriptionStatusSchema,
+  founding_ends_on: IsoDay.nullable(),
+  renewal_date: IsoDay.nullable(),
+  covered_until: IsoDay.nullable(),
+  delivery_state: SubscriptionDeliveryStateSchema,
+  /** An https URL that carries the customer's portal token. */
+  customer_portal_url: HttpsUrl,
+  updated_at: UtcTimestamp,
+}).strict()
+
+// ---- Machine write-back and pull (spec section 10) ----
+
+export const SubscriptionDeliveryWriteSchema = z.object({
+  state: SubscriptionDeliveryStateSchema,
+  reason: z.string().max(SUBSCRIPTION_LIMITS.deliveryReason).optional(),
+  workspace_url: HttpsUrl.optional(),
+  reported_at: UtcTimestamp,
+}).strict()
+
+export const SubscriptionUsageWriteSchema = z.object({
+  lines: z.array(z.object({
+    product_code: z.string().min(1),
+    used: z.number().min(0),
+    limit: z.number().min(0).optional(),
+  }).strict()),
+  reported_at: UtcTimestamp,
+}).strict()
+
+/** `applied: false` means the write was older than or equal to the stored one and was ignored. */
+export const SubscriptionWriteAnswerSchema = z.union([
+  z.object({ applied: z.literal(true), revision: z.number().int().min(1) }).strict(),
+  z.object({ applied: z.literal(false) }).strict(),
+])
+
+/** Query of the keyset pull: rows with `(updated_at, id) > (updated_since, after_id)`. Values arrive as strings. */
+export const SubscriptionPullQuerySchema = z.object({
+  updated_since: UtcTimestamp,
+  after_id: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(SUBSCRIPTION_LIMITS.pullPage).default(100),
+}).strict()
+
+export const SubscriptionPullResponseSchema = z.object({
+  items: z.array(SubscriptionSnapshotSchema),
+  total: Count,
+}).strict()
+
+// ---- The session API (staff UI) ----
+
+const PersonSchema = z.object({ id: Id, name: z.string() }).strict()
+
+export const SubscriptionLineSchema = z.object({
+  id: Id,
+  product_id: Id,
+  product_code: z.string().nullable(),
+  product_name: z.string(),
+  quantity: z.number().int().min(1),
+  unit_price: Money,
+  free_until: IsoDay.nullable(),
+}).strict()
+
+export const SubscriptionChargeSchema = z.object({
+  id: Id,
+  sequence: z.number().int(),
+  period_start: IsoDay,
+  period_end: IsoDay,
+  due_on: IsoDay,
+  invoice_id: Id.nullable(),
+  invoiced_on: IsoDay.nullable(),
+  settlement: z.enum(['paid', 'manual', 'free']).nullable(),
+  settled_on: IsoDay.nullable(),
+  refunded_on: IsoDay.nullable(),
+  lines: z.array(z.object({
+    product_code: z.string().nullable(),
+    quantity: z.number().int(),
+    unit_price: Money,
+  }).strict()),
+}).strict()
+
+export const SubscriptionSummarySchema = z.object({
+  id: Id,
+  reference: z.string(),
+  status: SubscriptionStatusSchema,
+  cycle: SubscriptionCycleSchema,
+  external_ref: z.string().nullable(),
+  customer: PersonSchema,
+  founding_ends_on: IsoDay.nullable(),
+  renewal_date: IsoDay.nullable(),
+  covered_until: IsoDay.nullable(),
+  renewal_stopped: z.boolean(),
+  overdue: z.boolean(),
+  currency: z.string(),
+  amount: Money,
+  revision: z.number().int().min(1),
+  updated_at: UtcTimestamp,
+}).strict()
+
+export const SubscriptionRefundSchema = z.object({
+  allowed: z.boolean(),
+  reason: z.enum(['payment_on_ended', 'within_founding', 'after_founding']),
+}).strict()
+
+export const SubscriptionSchema = SubscriptionSummarySchema.extend({
+  /** The company's day as the server judges every date by it. */
+  today: IsoDay,
+  seller: PersonSchema.nullable(),
+  admin: z.object({ name: z.string(), login: z.string() }).strict(),
+  paid_until: IsoDay.nullable(),
+  anchor_date: IsoDay.nullable(),
+  grace_ends_on: IsoDay.nullable(),
+  suspension_ends_on: IsoDay.nullable(),
+  ended_on: IsoDay.nullable(),
+  delivery_state: SubscriptionDeliveryStateSchema,
+  delivery_reason: z.string().nullable(),
+  workspace_url: z.string().nullable(),
+  lines: z.array(SubscriptionLineSchema),
+  charges: z.array(SubscriptionChargeSchema),
+  refund: SubscriptionRefundSchema,
+  created_at: UtcTimestamp.nullable(),
+}).strict()
+
+export const SubscriptionListSchema = z.object({ items: z.array(SubscriptionSummarySchema), total: Count }).strict()
+
+/** What a bell row of the seller says (`event` of the `subscriptions.notice` row); the web words each by its key. */
+export const SubscriptionNoticeEventSchema = z.enum([
+  'founding_ending', 'payment_overdue', 'suspended', 'suspension_ending', 'ended', 'activated', 'payment_on_ended',
+  'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment', 'refund_ignored',
+  'refund_old_period',
+])
+
+export const SubscriptionLogKindSchema = z.enum([
+  'created', 'status', 'founding_end', 'renewal', 'cycle', 'line', 'edit', 'grace', 'payment', 'manual_cover',
+  'void', 'refund', 'invoice', 'alert',
+])
+
+export const SubscriptionLogRowSchema = z.object({
+  id: Id,
+  kind: SubscriptionLogKindSchema,
+  from_status: z.string().nullable(),
+  to_status: z.string().nullable(),
+  old_date: IsoDay.nullable(),
+  new_date: IsoDay.nullable(),
+  detail: z.string().nullable(),
+  trigger: z.enum(['seller', 'timer', 'invoice_paid', 'system']),
+  reason: z.string().nullable(),
+  user: PersonSchema.nullable(),
+  at: UtcTimestamp,
+  charge_id: Id.nullable(),
+  revision_after: z.number().int().nullable(),
+}).strict()
+
+export const SubscriptionLogListSchema = z.object({ items: z.array(SubscriptionLogRowSchema), total: Count }).strict()
+
+/** Query of `GET /api/v1/subscriptions`: `status`, `customer_id`, `q`, and the shared `limit`/`offset` paging. */
+export const SubscriptionListQuerySchema = z.object({
+  status: SubscriptionStatusSchema.optional(),
+  customer_id: Id.optional(),
+  q: z.string().optional(),
+  limit: z.number().int().min(1).optional(),
+  offset: z.number().int().min(0).optional(),
+}).strict()
+
+const Reason = z.string()
+
+/** A line of a write: price and trial end are optional (the server prices from the product when it is absent). */
+export const SubscriptionLineWriteSchema = z.object({
+  product_id: Id,
+  quantity: z.number().int().min(1).max(SUBSCRIPTION_LIMITS.quantity),
+  unit_price: z.number().min(0).max(SUBSCRIPTION_LIMITS.price).nullish(),
+  free_until: IsoDay.nullish(),
+}).strict()
+
+export const SubscriptionCreateSchema = z.object({
+  customer_id: Id,
+  lines: z.array(SubscriptionLineWriteSchema),
+  admin_name: z.string(),
+  admin_login: z.string(),
+  cycle: SubscriptionCycleSchema.nullish(),
+  founding_ends_on: IsoDay.nullish(),
+  external_ref: z.string().nullish(),
+  user_id: Id.nullish(),
+}).strict()
+
+/** Edit of the administrator, the external reference, the salesperson or the customer; at least one of them. */
+export const SubscriptionEditSchema = z.object({
+  reason: Reason,
+  admin_name: z.string().optional(),
+  admin_login: z.string().optional(),
+  external_ref: z.string().nullable().optional(),
+  user_id: Id.optional(),
+  customer_id: Id.optional(),
+}).strict().refine(
+  (body) => ['admin_name', 'admin_login', 'external_ref', 'user_id', 'customer_id'].some((key) => key in body),
+  { message: 'nothing to change' },
+)
+
+export const SubscriptionSetLinesSchema = z.object({
+  reason: Reason,
+  lines: z.array(SubscriptionLineWriteSchema),
+}).strict()
+
+export const SubscriptionCycleChangeSchema = z.object({
+  reason: Reason,
+  cycle: SubscriptionCycleSchema,
+  prices: z.array(z.object({
+    product_id: Id,
+    unit_price: z.number().min(0).max(SUBSCRIPTION_LIMITS.price),
+  }).strict()),
+}).strict()
+
+export const SubscriptionFoundingEndSchema = z.object({ reason: Reason, founding_ends_on: IsoDay }).strict()
+
+/** Body of renewal stop/resume, activate, cover and end. */
+export const SubscriptionReasonBodySchema = z.object({ reason: Reason }).strict()
+
+// ---- Settings (`/api/v1/subscriptions/settings`) ----
+
+export const SUBSCRIPTIONS_SETTINGS_RANGES = {
+  grace_days: [1, 90],
+  suspension_days: [1, 365],
+  default_founding_days: [0, 365],
+  founding_notice_days_first: [1, 90],
+  founding_notice_days_second: [0, 89],
+  suspension_notice_days_first: [1, 90],
+  suspension_notice_days_second: [0, 89],
+} as const
+
+const SettingDays = (key: keyof typeof SUBSCRIPTIONS_SETTINGS_RANGES) =>
+  z.number().int().min(SUBSCRIPTIONS_SETTINGS_RANGES[key][0]).max(SUBSCRIPTIONS_SETTINGS_RANGES[key][1])
+
+const SettingsValuesShape = {
+  grace_days: SettingDays('grace_days'),
+  suspension_days: SettingDays('suspension_days'),
+  default_founding_days: SettingDays('default_founding_days'),
+  founding_notice_days_first: SettingDays('founding_notice_days_first'),
+  founding_notice_days_second: SettingDays('founding_notice_days_second'),
+  suspension_notice_days_first: SettingDays('suspension_notice_days_first'),
+  suspension_notice_days_second: SettingDays('suspension_notice_days_second'),
+  one_live_per_customer: z.boolean(),
+  customer_notices_enabled: z.boolean(),
+  default_cycle: SubscriptionCycleSchema,
+}
+
+export const SubscriptionsSettingsSchema = z.object({
+  ...SettingsValuesShape,
+  can_manage: z.boolean(),
+  revision: z.number().int().min(1),
+}).strict()
+
+/** Any of the settings plus the `revision` they were read at; at least one setting. */
+export const SubscriptionsSettingsUpdateSchema = z.object({
+  ...z.object(SettingsValuesShape).partial().shape,
+  revision: z.number().int().min(1),
+}).strict().refine(
+  (body) => Object.keys(SettingsValuesShape).some((key) => key in body),
+  { message: 'nothing to change' },
+)
+
+export type SubscriptionCycle = z.infer<typeof SubscriptionCycleSchema>
+export type SubscriptionStatus = z.infer<typeof SubscriptionStatusSchema>
+export type SubscriptionDeliveryState = z.infer<typeof SubscriptionDeliveryStateSchema>
+export type SubscriptionSnapshot = z.infer<typeof SubscriptionSnapshotSchema>
+export type SubscriptionDeliveryWrite = z.infer<typeof SubscriptionDeliveryWriteSchema>
+export type SubscriptionUsageWrite = z.infer<typeof SubscriptionUsageWriteSchema>
+export type SubscriptionWriteAnswer = z.infer<typeof SubscriptionWriteAnswerSchema>
+export type SubscriptionPullQuery = z.infer<typeof SubscriptionPullQuerySchema>
+export type SubscriptionPullResponse = z.infer<typeof SubscriptionPullResponseSchema>
+export type SubscriptionNoticeEvent = z.infer<typeof SubscriptionNoticeEventSchema>
+export type SubscriptionLine = z.infer<typeof SubscriptionLineSchema>
+export type SubscriptionCharge = z.infer<typeof SubscriptionChargeSchema>
+export type SubscriptionSummary = z.infer<typeof SubscriptionSummarySchema>
+export type Subscription = z.infer<typeof SubscriptionSchema>
+export type SubscriptionList = z.infer<typeof SubscriptionListSchema>
+export type SubscriptionLogRow = z.infer<typeof SubscriptionLogRowSchema>
+export type SubscriptionLogList = z.infer<typeof SubscriptionLogListSchema>
+export type SubscriptionListQuery = z.infer<typeof SubscriptionListQuerySchema>
+export type SubscriptionLineWrite = z.infer<typeof SubscriptionLineWriteSchema>
+export type SubscriptionCreate = z.infer<typeof SubscriptionCreateSchema>
+export type SubscriptionEdit = z.infer<typeof SubscriptionEditSchema>
+export type SubscriptionSetLines = z.infer<typeof SubscriptionSetLinesSchema>
+export type SubscriptionCycleChange = z.infer<typeof SubscriptionCycleChangeSchema>
+export type SubscriptionFoundingEnd = z.infer<typeof SubscriptionFoundingEndSchema>
+export type SubscriptionReasonBody = z.infer<typeof SubscriptionReasonBodySchema>
+export type SubscriptionsSettings = z.infer<typeof SubscriptionsSettingsSchema>
+export type SubscriptionsSettingsUpdate = z.infer<typeof SubscriptionsSettingsUpdateSchema>

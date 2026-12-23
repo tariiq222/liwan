@@ -26,12 +26,14 @@
     "liwan_telephony": 4,
     "liwan_inventory": 4,
     "liwan_purchase": 4,
+    "liwan_subscriptions": 4,
     "liwan_meetings_pmo": 5,
     "liwan_crm_tasks": 5,
     "liwan_crm_meetings": 5,
     "liwan_crm_inbox": 5,
     "liwan_tasks_pmo": 5,
     "liwan_ai_notify": 5,
+    "liwan_integrations_notify": 5,
     "base_tier_validation": 3,
     "liwan_operations_pmo": 5,
     "liwan_registry_probe": 3,
@@ -253,6 +255,14 @@
       ],
       "pages": [
         "purchase"
+      ]
+    },
+    "subscriptions": {
+      "components": [
+        "subscriptions"
+      ],
+      "pages": [
+        "subscriptions"
       ]
     }
   },

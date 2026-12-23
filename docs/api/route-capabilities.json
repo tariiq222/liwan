@@ -640,6 +640,20 @@
       "handler": "delete_connection",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/integrations/endpoints/{endpoint_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "delete_endpoint",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/integrations/keys/{key_id}": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -1733,6 +1747,34 @@
         "crm.import"
       ],
       "handler": "list_imports",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/crm/intakes": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.settings.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "list_intakes",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/crm/intakes/{intake_id}": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.settings.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "get_intake",
       "no_capability_reason": null
     },
     "GET /api/v1/crm/lost-reasons": {
@@ -3555,6 +3597,20 @@
       "handler": "get_status",
       "no_capability_reason": null
     },
+    "GET /api/v1/helpdesk/intakes": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "list_intakes",
+      "no_capability_reason": null
+    },
     "GET /api/v1/helpdesk/reference": {
       "addon": "liwan_helpdesk",
       "auth": "user",
@@ -3583,6 +3639,20 @@
         "helpdesk.reports"
       ],
       "handler": "reports",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/helpdesk/request-types": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "list_request_types",
       "no_capability_reason": null
     },
     "GET /api/v1/helpdesk/settings": {
@@ -6217,6 +6287,48 @@
       "handler": "read_connection",
       "no_capability_reason": null
     },
+    "GET /api/v1/integrations/deliveries": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.log.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_deliveries",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/endpoints": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_endpoints",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/event-types": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_event_types",
+      "no_capability_reason": null
+    },
     "GET /api/v1/integrations/key-scopes": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -8074,6 +8186,63 @@
       "handler": "setup_progress",
       "no_capability_reason": null
     },
+    "GET /api/v1/subscriptions": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "list_subscriptions",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/settings": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.read",
+        "subscriptions.settings.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "get_subscription",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}/log": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_log",
+      "no_capability_reason": null
+    },
     "GET /api/v1/tags": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -8611,6 +8780,16 @@
       "handler": "download",
       "no_capability_reason": null
     },
+    "OPTIONS /api/v1/integration/crm/leads": {
+      "addon": "liwan_crm",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "create_lead",
+      "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the key's bound intake, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
+    },
     "PATCH /api/v1/admin/access/branches": {
       "addon": "liwan_api",
       "auth": "user",
@@ -8954,6 +9133,20 @@
         "chat.enabled"
       ],
       "handler": "patch_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/crm/intakes/{intake_id}": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "patch_intake",
       "no_capability_reason": null
     },
     "PATCH /api/v1/crm/lost-reasons/{reason_id}": {
@@ -9485,6 +9678,34 @@
         "finance.enabled"
       ],
       "handler": "patch_tax",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/helpdesk/intakes/{intake_id}": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "update_intake",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/helpdesk/request-types/{code}": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "update_request_type",
       "no_capability_reason": null
     },
     "PATCH /api/v1/helpdesk/settings": {
@@ -10362,6 +10583,20 @@
       "handler": "patch_connection",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/integrations/endpoints/{endpoint_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "update_endpoint",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/integrations/keys/{key_id}": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -10876,6 +11111,20 @@
         "pmo.enabled"
       ],
       "handler": "patch_project_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/subscriptions/{subscription_id}": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "edit_subscription",
       "no_capability_reason": null
     },
     "PATCH /api/v1/tasks/{task_id}": {
@@ -11795,6 +12044,20 @@
         "crm.import"
       ],
       "handler": "preview_import",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/crm/intakes": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "create_intake",
       "no_capability_reason": null
     },
     "POST /api/v1/crm/lost-reasons": {
@@ -13839,6 +14102,20 @@
         "finance.enabled"
       ],
       "handler": "request_mode",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/helpdesk/intakes": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "create_intake",
       "no_capability_reason": null
     },
     "POST /api/v1/helpdesk/settings/categories": {
@@ -16044,6 +16321,28 @@
       "handler": "create_tag",
       "no_capability_reason": null
     },
+    "POST /api/v1/integration/crm/leads": {
+      "addon": "liwan_crm",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "create_lead",
+      "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the key's bound intake, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
+    },
+    "POST /api/v1/integration/helpdesk/tickets": {
+      "addon": "liwan_helpdesk",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "create_ticket",
+      "no_capability_reason": "The tenant's ticket intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `helpdesk.tickets.create`, the key's company, the bound intake and the feature before the handler runs, and the machine identity holds a create-only ACL on tickets; no user capability applies. Every refusal is the same 404."
+    },
     "POST /api/v1/integrations/connections": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -16084,6 +16383,48 @@
         "integrations.enabled"
       ],
       "handler": "test_connection",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/deliveries/{delivery_id}/redeliver": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "redeliver",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/endpoints": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "create_endpoint",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/endpoints/{endpoint_id}/rotate": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "rotate_endpoint",
       "no_capability_reason": null
     },
     "POST /api/v1/integrations/keys": {
@@ -17389,6 +17730,30 @@
       "handler": "gateway_callback",
       "no_capability_reason": "Server-to-server gateway notification and payer return relayed by Nuxt (auth='public', type='http'): the stock provider controller verifies the gateway signature; no user and no capability exist."
     },
+    "POST /api/v1/public/payments/invoices/{document_id}/card-setups": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "begin_invoice_card",
+      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/invoices/{document_id}/cards": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "finish_invoice_card",
+      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+    },
     "POST /api/v1/public/payments/invoices/{document_id}/transactions": {
       "addon": "liwan_payments",
       "auth": "public",
@@ -17399,6 +17764,30 @@
         "payments.enabled"
       ],
       "handler": "start_invoice_payment",
+      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/orders/{document_id}/card-setups": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "begin_order_card",
+      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/orders/{document_id}/cards": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "finish_order_card",
       "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
     },
     "POST /api/v1/public/payments/orders/{document_id}/transactions": {
@@ -17806,6 +18195,118 @@
         "inbox.enabled"
       ],
       "handler": "apply_preset",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "create_subscription",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/activate": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.activate"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "activate",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/cover": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.activate"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "cover",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/cycle": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "change_cycle",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/end": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.end"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "end",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/founding-end": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "set_founding_end",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/renewal/resume": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "resume_renewal",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/renewal/stop": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "stop_renewal",
       "no_capability_reason": null
     },
     "POST /api/v1/tags": {
@@ -18344,6 +18845,34 @@
       "capability_source": "decorator",
       "feature_keys": [],
       "handler": "put_setup_progress",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/subscriptions/settings": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "write_settings",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/subscriptions/{subscription_id}/lines": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "set_lines",
       "no_capability_reason": null
     },
     "PUT /api/v1/tasks/{task_id}/dependencies": {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { SubscriptionSnapshotSchema } from '../subscriptions'
 
 // Signed outbound events of `liwan_integrations_sa` (part 0.1 of the runs-on-itself plan).
 // Spec: docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md.
@@ -43,16 +44,8 @@ export const EventTypeV1Schema = z.enum([
   'crm.lead.created',
 ])
 
-/**
- * `data` of the three `subscription.*` events: the full `SubscriptionSnapshot` of the spec.
- * Only `id` and `revision` are checked here; P3a tightens this to `SubscriptionSnapshotSchema`
- * in `packages/contracts/src/subscriptions/**`.
- */
-export const SubscriptionEventDataSchema = z.looseObject({
-  id: ID,
-  /** Strictly increasing per subscription; the ordering rule for a receiver. */
-  revision: z.number().int().min(1),
-})
+/** `data` of the three `subscription.*` events: the full `SubscriptionSnapshot` of the spec (section 7). */
+export const SubscriptionEventDataSchema = SubscriptionSnapshotSchema
 
 export const InvoicePaidEventDataSchema = z.object({
   invoice_id: ID,

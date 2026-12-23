@@ -1,0 +1,173 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""The clocks of a subscription: the grace after a missed payment, the suspension after it, the end after that.
+
+``_liwan_timer_decision`` is a pure read of the stored facts and answers at most one due step; ``_liwan_settle_timers``
+performs it (one hop per call, so a state's own clock starts on the real day it is reached). The hourly cron runs both
+for every live subscription, each in its own savepoint and skipping a row another transaction holds; the seller actions
+run the settle at their start, under the row lock. Reads never write.
+"""
+import logging
+from datetime import timedelta
+
+from odoo import api, models
+
+_logger = logging.getLogger(__name__)
+
+END_SUSPENSION, END_UNRENEWED, SETTLE_FREE, START_GRACE, AWAIT_INVOICE, SUSPEND, PERIOD_MISMATCH = (
+    'end_suspension', 'end_unrenewed', 'settle_free', 'start_grace', 'await_invoice', 'suspend', 'period_mismatch',
+)
+ENDED_NOTICE_DAYS = 3
+BATCH = 50
+FEATURE = 'subscriptions.enabled'
+
+
+def _reached(today, ends_on, steps):
+    """The last of ``steps`` (``[(step, days_before)]``, the earlier notice first) whose day has come while ``ends_on`` has not passed."""
+    reached = [step for step, days in steps if ends_on - timedelta(days=days) <= today <= ends_on]
+    return reached[-1] if reached else None
+
+
+class LiwanSubscriptionTimers(models.Model):
+    _inherit = 'liwan.subscription'
+
+    def _liwan_settings(self):
+        return self.env['liwan.subscriptions.settings']._liwan_current()
+
+    def _liwan_grace_start(self):
+        """The day the grace clock starts, or None while it waits for an invoice. Without an invoicing link the clock
+        starts on the renewal date; with one it starts on the later of the renewal date and the day the invoice was
+        reported, and never starts for a customer who was not invoiced (the seller is alerted daily instead)."""
+        self.ensure_one()
+        renewal = self._liwan_coverage_end() + timedelta(days=1)
+        if not self._liwan_invoicing_linked():
+            return renewal
+        invoiced_on = self._liwan_unsettled_charge().invoiced_on
+        return max(renewal, invoiced_on) if invoiced_on else None
+
+    def _liwan_timer_decision(self, today):
+        """The one step due on ``today``, or None: ``end_suspension``, ``end_unrenewed``, ``settle_free`` (the due period
+        has nothing to bill), ``start_grace``, ``await_invoice`` (the clock waits for the invoice), ``suspend`` or
+        ``period_mismatch`` (the paid-until day ends no period: nothing can be billed, the seller is told)."""
+        self.ensure_one()
+        if self.status == 'ended':
+            return None
+        if self.status == 'suspended':
+            return END_SUSPENSION if self.suspension_ends_on and today > self.suspension_ends_on else None
+        if self.renewal_stopped:
+            return END_UNRENEWED if today > self._liwan_coverage_end() else None
+        if not self._liwan_is_overdue(today):
+            return None
+        if self._liwan_expected_period(strict=False) is None:
+            return PERIOD_MISMATCH
+        due = self._liwan_due_charge(today)
+        if due and due['amount'] <= 0:
+            return SETTLE_FREE
+        if not self.grace_ends_on:
+            return START_GRACE if self._liwan_grace_start() else AWAIT_INVOICE
+        return SUSPEND if today > self.grace_ends_on else None
+
+    def _liwan_perform_decision(self, decision, today):
+        """Do the step ``_liwan_timer_decision`` named."""
+        self.ensure_one()
+        settings = self._liwan_settings()
+        if decision == END_SUSPENSION:
+            self._liwan_transition('ended', 'timer', 'suspension_over')
+        elif decision == END_UNRENEWED:
+            self._liwan_transition('ended', 'timer', 'renewal_stopped')
+        elif decision == SETTLE_FREE:
+            self._liwan_settle_charge(self._liwan_new_charge(self._liwan_due_charge(today)), 'free', 'system')
+        elif decision == START_GRACE:
+            ends_on = self._liwan_grace_start() + timedelta(days=settings.grace_days - 1)
+            self._liwan_write({'grace_ends_on': ends_on})
+            self._liwan_log('grace', 'timer', new_date=ends_on)
+            self._liwan_notify('payment_overdue', ends_on)
+        elif decision == SUSPEND:
+            ends_on = today + timedelta(days=settings.suspension_days - 1)
+            self._liwan_transition(
+                'suspended', 'timer', 'grace_over', {'suspension_ends_on': ends_on, 'grace_ends_on': False},
+            )
+            self._liwan_notify('suspended', ends_on)
+        elif decision == PERIOD_MISMATCH:
+            self._liwan_alert('period_mismatch', today, detail='the paid-until day ends no billing period')
+        else:
+            self._liwan_alert('await_invoice', today, detail='the customer has no invoice for the period that is due')
+
+    def _liwan_settle_timers(self, today=None):
+        """Perform the due step of each subscription (one hop each) and answer ``[(subscription, decision)]``."""
+        done = []
+        for subscription in self:
+            day = today or subscription._liwan_today(subscription.company_id)
+            decision = subscription._liwan_timer_decision(day)
+            if decision:
+                subscription._liwan_perform_decision(decision, day)
+                done.append((subscription, decision))
+        return done
+
+    def _liwan_send_reminders(self, today=None):
+        """The notices that follow from the state: the founding and suspension countdowns, and the overdue and suspension
+        notices a closed outward door held back. Each goes once (the sent log)."""
+        settings = self._liwan_settings()
+        for subscription in self:
+            day = today or subscription._liwan_today(subscription.company_id)
+            if subscription.status == 'founding' and not subscription.renewal_stopped:
+                step = _reached(day, subscription.founding_ends_on - timedelta(days=1), (
+                    (1, settings.founding_notice_days_first), (2, settings.founding_notice_days_second),
+                ))
+                if step:
+                    subscription._liwan_notify('founding_ending', subscription.founding_ends_on, step)
+            if subscription.status in ('founding', 'active') and subscription.grace_ends_on:
+                subscription._liwan_notify('payment_overdue', subscription.grace_ends_on)
+            if subscription.status == 'suspended':
+                subscription._liwan_notify('suspended', subscription.suspension_ends_on)
+                step = _reached(day, subscription.suspension_ends_on, (
+                    (1, settings.suspension_notice_days_first), (2, settings.suspension_notice_days_second),
+                ))
+                if step:
+                    subscription._liwan_notify('suspension_ending', subscription.suspension_ends_on, step)
+
+    @api.model
+    def _liwan_send_ended_notices(self):
+        """The customer's ``ended`` mail of the last days that a closed outward door held back: sent now, once (the sent
+        log decides)."""
+        since = self._liwan_today() - timedelta(days=ENDED_NOTICE_DAYS)
+        for subscription in self.search([('status', '=', 'ended'), ('ended_on', '>=', since)]):
+            try:
+                with self.env.cr.savepoint():
+                    subscription._liwan_notify('ended', subscription.ended_on, seller=False)
+            except Exception:
+                _logger.exception('subscription %s ended notice failed', subscription.id)
+
+    def _liwan_try_lock(self):
+        """Lock this subscription like ``_liwan_lock``, or answer False when another transaction holds it."""
+        self.ensure_one()
+        self.flush_recordset()
+        cr = self.env.cr
+        cr.execute(f'SELECT id FROM {self._table} WHERE id = %s FOR NO KEY UPDATE OF {self._table} SKIP LOCKED', (self.id,))
+        if not cr.fetchone():
+            return False
+        cr.execute(f'UPDATE {self._table} SET write_date = write_date WHERE id = %s', (self.id,))
+        self.invalidate_recordset()
+        return True
+
+    @api.model
+    def _liwan_run_timers(self):
+        """The hourly run: every live subscription settles its due step and sends its due notices, each inside a
+        savepoint (a failing one is logged and the rest still run), and the progress is committed in batches."""
+        if not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
+            return
+        cron = self.env['ir.cron']
+        self._liwan_send_ended_notices()
+        ids = self.search([('status', '!=', 'ended')], order='id').ids
+        cron._commit_progress(remaining=len(ids))
+        for start in range(0, len(ids), BATCH):
+            for subscription in self.browse(ids[start:start + BATCH]):
+                try:
+                    with self.env.cr.savepoint():
+                        if subscription._liwan_try_lock():
+                            subscription._liwan_settle_timers()
+                            if subscription.status != 'ended':
+                                subscription._liwan_send_reminders()
+                except Exception:
+                    _logger.exception('subscription %s timers failed', subscription.id)
+            if cron._commit_progress(len(ids[start:start + BATCH])) <= 0:
+                return

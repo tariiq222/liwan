@@ -27,6 +27,7 @@ const CREDENTIAL_LABEL_KEYS: Readonly<Record<string, string>> = {
   paymob_secret_key: 'payments.credentials.paymob_secret_key',
   paymob_hmac_key: 'payments.credentials.paymob_hmac_key',
   paymob_api_key: 'payments.credentials.paymob_api_key',
+  moyasar_publishable_key: 'payments.credentials.moyasar_publishable_key',
   moyasar_secret_key: 'payments.credentials.moyasar_secret_key',
   moyasar_webhook_secret: 'payments.credentials.moyasar_webhook_secret',
 }

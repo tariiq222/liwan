@@ -11,7 +11,7 @@ from odoo.addons.liwan_api.tests.tenant_export_support import (
 
 KEYS = (
     'crm_leads', 'crm_stages', 'crm_phonecalls', 'crm_call_outcomes',
-    'crm_settings', 'crm_sources',
+    'crm_settings', 'crm_sources', 'crm_intakes',
 )
 
 

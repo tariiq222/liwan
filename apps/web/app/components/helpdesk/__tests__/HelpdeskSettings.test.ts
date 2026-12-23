@@ -201,7 +201,9 @@ describe('Helpdesk settings sections structure', () => {
     ]
     const stub = {}
     const { state, stop } = mountSfc(settingsPageFile, {
+      HelpdeskIntakesSection: stub,
       HelpdeskPolicyCard: stub,
+      HelpdeskRequestTypesSection: stub,
       HelpdeskSlaSection: stub,
       HelpdeskStagesSection: stub,
       HelpdeskTeamsSection: stub,
@@ -218,6 +220,8 @@ describe('Helpdesk settings sections structure', () => {
         error: Vue.ref(null),
       }),
       useHelpdeskSla: () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null) }),
+      useHelpdeskIntakes: () => ({ data: Vue.ref(null) }),
+      useHelpdeskRequestTypes: () => ({ data: Vue.ref(null) }),
     }, {})
 
     try {

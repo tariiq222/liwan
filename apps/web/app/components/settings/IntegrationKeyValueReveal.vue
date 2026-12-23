@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// The one-time value of a key, after create or rotate. The value lives in the caller's component state only: this
+// The one-time value of a key or an endpoint secret, after create or rotate. The value lives in the caller's component state only: this
 // component keeps it in nothing else, writes it to no store, address, storage or log, and the copy button is the only
 // place it leaves.
-defineProps<{ value: string; title: string }>()
+defineProps<{ value: string; title: string; warning?: string }>()
 const emit = defineEmits<{ done: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -16,7 +16,7 @@ async function copy(value: string) {
 </script>
 
 <template>
-  <UAlert role="status" color="warning" variant="subtle" icon="i-lucide-key-round" :title="title" :description="t('integrations.keys.reveal.warning')" data-testid="integration-key-reveal">
+  <UAlert role="status" color="warning" variant="subtle" icon="i-lucide-key-round" :title="title" :description="warning ?? t('integrations.keys.reveal.warning')" data-testid="integration-key-reveal">
     <template #actions>
       <div class="flex w-full min-w-0 flex-wrap items-center gap-2">
         <code class="min-w-0 flex-1 break-all rounded-inner bg-elevated px-2 py-1 text-sm" dir="ltr" data-testid="integration-key-value">{{ value }}</code>
