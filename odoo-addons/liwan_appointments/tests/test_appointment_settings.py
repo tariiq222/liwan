@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from psycopg2 import IntegrityError
 
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessDenied, AccessError
 from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
@@ -13,6 +13,7 @@ from odoo.addons.liwan_appointments.models.appointment_settings import (
     DEFAULTS,
     PRESETS,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 URL = '/api/v1/appointments/settings'
 BOOKINGS = '/api/v1/appointments/bookings'
@@ -332,10 +333,25 @@ class TestAppointmentSettings(LiwanAppointmentsCase):
         self.assertEqual(self.api('GET', URL).status_code, 403)
         self.assertEqual(self.api('PATCH', URL, {'horizon_days': 10, 'revision': 0}).status_code, 403)
 
-    def test_vendor_support_user_reads_no_bookings_and_writes_none(self):
-        new_test_user(self.env, login='appointments_support_live', password='appointments_support_live_123', groups='liwan_core.group_vendor_support')
+    def _support_user(self, support_access_enabled):
+        self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write({
+            'support_access_enabled': support_access_enabled,
+        })
+        return new_test_user(
+            self.env, login='appointments_support_live', password='appointments_support_live_123',
+            groups='base.group_user,liwan_core.group_vendor_support',
+        )
+
+    def test_vendor_support_user_administers_appointments_while_support_access_is_on(self):
+        self._support_user(support_access_enabled=True)
         self.authenticate('appointments_support_live', 'appointments_support_live_123')
-        listed = self.api('GET', '/api/v1/appointments/bookings')
-        self.assertEqual((listed.status_code, listed.json()['code']), (403, 'forbidden'))
-        created = self.api('POST', '/api/v1/appointments/bookings', {})
-        self.assertEqual((created.status_code, created.json()['code']), (403, 'forbidden'))
+        listed = self.api('GET', BOOKINGS)
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertIn(self.booking.id, [item['id'] for item in listed.json()['items']])
+        saved = self.api('PATCH', URL, {'horizon_days': 10, 'revision': 0})
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+    def test_vendor_support_user_cannot_sign_in_while_support_access_is_off(self):
+        self._support_user(support_access_enabled=False)
+        with self.assertRaises(AccessDenied):
+            self.authenticate('appointments_support_live', 'appointments_support_live_123')

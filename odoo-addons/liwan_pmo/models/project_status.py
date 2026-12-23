@@ -159,9 +159,8 @@ class ProjectProject(models.Model):
             raise UserError(self.env._("The selected approver must be an active internal user."))
         if self.env.company not in user.company_ids:
             raise UserError(self.env._("The selected approver is outside the current company."))
-        if not self.env['liwan.access.service']._liwan_has_capability(
-            user, 'pmo.tasks.approve', record=self,
-        ):
+        service = self.env['liwan.access.service']
+        if service._liwan_is_vendor_support(user) or not service._liwan_has_capability(user, 'pmo.tasks.approve', record=self):
             raise UserError(self.env._("The selected approver must already have approval capability."))
         try:
             self.with_user(user).with_company(self.env.company)._liwan_check_visible_current()

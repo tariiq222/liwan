@@ -101,9 +101,11 @@ class OperationRequest(models.Model):
         raise ValidationError(self.env._('This reviewer resolver is not available.'))
 
     def _operations_eligible_reviewers(self, users, capability):
-        """Only reviewers with the live stage grant and any application-specific access."""
+        """Only reviewers with the live stage grant and any application-specific access, never vendor support."""
         service = self.env['liwan.access.service']
-        return users.filtered(lambda user: service._liwan_has_capability(user, capability, company=self.company_id))
+        return users.filtered(lambda user: (
+            not service._liwan_is_vendor_support(user) and service._liwan_has_capability(user, capability, company=self.company_id)
+        ))
 
     def _execute_rejected(self):
         """Effect of a rejection, run inside the decision savepoint; bridges override it."""

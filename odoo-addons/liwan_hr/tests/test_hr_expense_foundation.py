@@ -67,7 +67,7 @@ class TestHrExpenseFoundation(LiwanHrCase):
         self.assertEqual([self.holds(self.officer, key) for key in EXPENSE_KEYS], [True, False, True, False, True])
         self.assertEqual([self.holds(self.nothing, key) for key in EXPENSE_KEYS], [False] * 5)
         support = new_test_user(self.env, login='exp_support', groups='liwan_core.group_vendor_support')
-        self.assertEqual([self.holds(support, key) for key in EXPENSE_KEYS], [False] * 5)
+        self.assertEqual([self.holds(support, key) for key in EXPENSE_KEYS], [False, True, True, True, True])
 
     def test_every_expense_capability_has_a_group_that_implies_nothing(self):
         for key in EXPENSE_KEYS:

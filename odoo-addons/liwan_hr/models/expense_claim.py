@@ -311,14 +311,17 @@ class LiwanHrExpenseClaim(models.Model):
         return 'process'
 
     def _liwan_manager_deciders(self):
-        """The users who decide a claim in manager mode: the direct manager, or the approve holders when there is none."""
+        """The users who decide a claim in manager mode: the direct manager, or the approve holders when there is none.
+
+        Vendor support decides none: an employee it is named the manager of has no manager here.
+        """
         self.ensure_one()
         service = self.env['liwan.access.service']
         claimant = self.employee_user_id
 
         def eligible(users, *keys):
             return users.filtered(lambda user: (
-                user != claimant and user.active and not user.share
+                user != claimant and user.active and not user.share and not service._liwan_is_vendor_support(user)
                 and any(service._liwan_has_capability(user, key, company=self.company_id) for key in keys)
             ))
 

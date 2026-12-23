@@ -57,7 +57,8 @@ class ProjectTaskCompletion(models.Model):
 
     def _liwan_reviewer_eligible(self, user):
         self.ensure_one()
-        if not user or not user.active or user.share:
+        service = self.env['liwan.access.service']
+        if not user or not user.active or user.share or service._liwan_is_vendor_support(user):
             return False
         # This is a boolean eligibility boundary, not a foreign-company read.
         # Caller-context traversal can raise on res.company record rules and
@@ -70,9 +71,7 @@ class ProjectTaskCompletion(models.Model):
                 self.project_id.with_user(user).with_company(self.env.company)._liwan_check_visible_current()
         except AccessError:
             return False
-        return self.env['liwan.access.service']._liwan_has_capability(
-            user, 'pmo.tasks.approve', record=self,
-        )
+        return service._liwan_has_capability(user, 'pmo.tasks.approve', record=self)
 
     def _liwan_reviewer_is_current(self):
         self.ensure_one()

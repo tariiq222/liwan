@@ -50,6 +50,7 @@ from . import (
     leave_approval_process,
     leave_approval_request,
     leave_approval_role_grants,
+    leave_approver_recipients,
     leave_cancellation,
     leave_settings,
     mail_activity_plan,

@@ -298,7 +298,7 @@ class LiwanAccessService(models.AbstractModel):
         if user._is_superuser():
             return catalog
         if user.has_group('liwan_core.group_vendor_support'):
-            # Vendor support is closed by default: only what applications grant the role, never the catalog.
+            # Vendor support holds what applications explicitly grant its role, never the catalog.
             return self._liwan_builtin_role_grants().get(SUPPORT_ROLE, set()) & catalog
         keys = {key for _, key in self._liwan_assignment_grants(user, company)}
         managed, main_company_id = self._liwan_identity_management_state(user)
@@ -340,16 +340,28 @@ class LiwanAccessService(models.AbstractModel):
         return bool(self._liwan_contextual_capability(user, key, record))
 
     @api.model
+    def _liwan_is_vendor_support(self, user):
+        """Whether USER is the vendor's own account in this tenant.
+
+        It administers the applications, but it is never an approver, a reviewer or an approval recipient of the
+        customer, even when a customer record names it: whoever resolves one of those leaves it out through this.
+        """
+        return user.has_group('liwan_core.group_vendor_support')
+
+    @api.model
     def _liwan_users_with_capability(self, company, key, query=None):
         """The active internal members of ``company`` who hold ``key`` there, by name then id.
 
+        Vendor support is never one of them, whatever it holds: it administers the applications, but it is not an
+        approver, a choice in a list of people or a notification recipient of the customer.
         ``query`` keeps the users whose name contains it, whatever its case.
         """
         domain = [('company_ids', 'in', company.id), ('share', '=', False)]
         if query:
             domain.append(('name', 'ilike', query))
         return self.env['res.users'].search(domain, order='name, id').filtered(
-            lambda user: self._liwan_has_capability(user, key, company=company),
+            lambda user: not self._liwan_is_vendor_support(user)
+            and self._liwan_has_capability(user, key, company=company),
         )
 
     @api.model
@@ -1260,7 +1272,7 @@ class LiwanAccessService(models.AbstractModel):
         Built-in roles are noupdate records, so seed XML cannot add a grant on
         an existing database. Every addon that contributes grants calls this
         from its data after its permission and role records. Other built-in
-        roles never lose a link here. Vendor support is default-deny, so the
+        roles never lose a link here. Vendor support holds an explicit allowlist, so the
         persisted role loses grants that are in the loaded catalog but not in the
         composed allowlist. During an upgrade the registry holds only the addons
         loaded so far, so a grant whose key belongs to a not-yet-loaded addon is

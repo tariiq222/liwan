@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
+from odoo.exceptions import UserError
 
 from .res_users import GRANT, INVITEE_CONTEXT, INVITEE_TOKEN
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -7,6 +8,30 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 class LiwanPlatformAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
+
+    @api.model
+    def _liwan_support_access_closed(self, user):
+        """Whether USER is the vendor support account of a tenant that keeps support access switched off."""
+        if user._is_superuser() or not self._liwan_is_vendor_support(user):
+            return False
+        try:
+            profile = self.env['liwan.entitlement.service']._liwan_profile()
+        except UserError:
+            # No tenant profile yet (a fresh install): there is no switch to read and no tenant to sign in to.
+            return False
+        return not profile.support_access_enabled
+
+    @api.model
+    def _liwan_compute_capability_keys(self, user, company):
+        if self._liwan_support_access_closed(user):
+            return set()
+        return super()._liwan_compute_capability_keys(user, company)
+
+    @api.model
+    def _liwan_has_capability(self, user, key, record=None, company=None):
+        """The switch also closes what a record grants its owner, which no capability key carries."""
+        return super()._liwan_has_capability(user, key, record=record, company=company) \
+            and not self._liwan_support_access_closed(user)
 
     @api.model
     def _liwan_create_invitee(self, name, login, partner_id):

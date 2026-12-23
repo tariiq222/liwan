@@ -178,6 +178,19 @@ class TestSubmission(ApprovalCase):
         record.with_user(self.reviewer).action_approve(record.revision)
         self.assertEqual(record.state, 'done')
 
+    def test_a_stage_that_resolves_to_vendor_support_alone_has_no_reviewer(self):
+        support = self.support_with_the_review_key()
+        self.resolved = support
+        process = self.published_process([{'name': 'Resolved', 'resolver': RESOLVER}, {'name': 'Fixed', 'reviewer_ids': [self.reviewer.id]}], kind=KIND)
+        with self.assertRaisesRegex(ValidationError, 'no eligible reviewer'):
+            self.draft_request(process).with_user(self.requester).action_submit(0)
+        self.skippable = True
+        record = self.pending_request(process)
+        self.assertEqual([(s['skipped'], s['reviewer_ids']) for s in record.stage_snapshot], [(True, []), (False, [self.reviewer.id])])
+        self.assertNotIn(support, record.participant_ids)
+        self.resolved = support | self.reviewer2
+        self.assertEqual(self.pending_request(process).stage_snapshot[0]['reviewer_ids'], [self.reviewer2.id])
+
     def test_a_process_whose_every_stage_is_skipped_is_refused(self):
         self.skippable = True
         self.resolved = self.requester

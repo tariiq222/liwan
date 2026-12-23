@@ -3,6 +3,7 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_appointments.models.access_service import (
     EMPLOYEE_PERMISSIONS,
+    MANAGER_PRODUCT_PERMISSIONS,
     PERMISSIONS,
 )
 
@@ -42,7 +43,16 @@ class TestAppointmentsAccessComposition(TransactionCase):
             set(PERMISSIONS) | {'products.read', 'products.manage', 'products.prices.manage'},
         )
         self.assertTrue(self._keys('liwan_core.role_employee') >= EMPLOYEE_PERMISSIONS)
-        self.assertFalse(self._keys('liwan_core.role_vendor_support') & set(PERMISSIONS))
+
+    def test_vendor_support_holds_what_the_manager_holds_and_implies_the_matching_groups(self):
+        keys = set(PERMISSIONS | MANAGER_PRODUCT_PERMISSIONS)
+        self.assertTrue(self._keys('liwan_core.role_vendor_support') >= keys)
+        support = self.env.ref('liwan_core.group_vendor_support')
+        linked = {
+            xmlid for xmlid in support.implied_ids.get_external_id().values()
+            if xmlid.startswith(('liwan_appointments.', 'liwan_products.'))
+        }
+        self.assertEqual(linked, set(self.Permission.search([('key', 'in', sorted(keys))]).mapped('group_xmlid')))
 
     def test_manage_depends_on_book_and_book_on_view(self):
         manage = self.Permission.search([('key', '=', 'appointments.bookings.manage')])

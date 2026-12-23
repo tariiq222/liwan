@@ -64,6 +64,26 @@ class TestCharterApproval(LiwanPmoCase):
         with self.assertRaises(ValidationError):
             self._as(self.manager)._liwan_charter_submit()
 
+    def test_vendor_support_as_the_sponsor_decides_no_charter(self):
+        self._policy(True)
+        support = new_test_user(self.env, login='api_charter_support', groups='liwan_core.group_vendor_support')
+        self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(support, 'pmo.projects.read'))
+        self.project.liwan_sponsor_id = support
+        # Neither the project manager's submission nor its own reaches a decision by the support account.
+        for user in (self.manager, support):
+            with self.assertRaises(ValidationError):
+                self._as(user)._liwan_charter_submit()
+            self.assertEqual(self.project.liwan_charter_state, 'draft')
+        self.project.liwan_sponsor_id = self.sponsor
+        self._as(self.manager)._liwan_charter_submit()
+        # A waiting charter refuses a new sponsor, so the row is set as if it had been submitted before this rule.
+        self.project.flush_recordset()
+        self.env.cr.execute('UPDATE project_project SET liwan_sponsor_id = %s WHERE id = %s', [support.id, self.project.id])
+        self.project.invalidate_recordset()
+        self.assertFalse(self._as(support)._liwan_can_review_charter())
+        with self.assertRaises(AccessError):
+            self._as(support)._liwan_charter_approve()
+
     def test_submit_subscribes_sponsor_on_private_project(self):
         self._policy(True)
         self.project.privacy_visibility = 'followers'

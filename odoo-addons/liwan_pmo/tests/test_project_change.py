@@ -213,6 +213,20 @@ class TestProjectChange(LiwanPmoCase):
         self.project.liwan_sponsor_id = self.admin
         self.assertEqual(self._act(change_id, 'approve', login='api_chg_admin').status_code, 200)
 
+    def test_vendor_support_as_the_sponsor_decides_no_change(self):
+        waiting = self._in_state('submitted')
+        change = self._create()
+        support = new_test_user(
+            self.env, login='api_chg_support', password='api_chg_support_pass_123', groups='liwan_core.group_vendor_support',
+        )
+        self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(support, 'pmo.projects.read'))
+        self.project.liwan_sponsor_id = support
+        self.assertEqual(self._act(change['id'], 'submit').status_code, 422)
+        for action in ('approve', 'reject'):
+            response = self._act(waiting, action, login='api_chg_support', body={'note': 'x'})
+            self.assertEqual(response.status_code, 403, f'{action}: {response.text}')
+        self.assertEqual(self.env['liwan.project.change'].browse(waiting).state, 'submitted')
+
     def test_manager_who_is_the_sponsor_decides_on_submit(self):
         self.project.liwan_sponsor_id = self.manager
         created = self._call('api_mgr', 'POST', self.base, {'title': 'My own call'}).json()
