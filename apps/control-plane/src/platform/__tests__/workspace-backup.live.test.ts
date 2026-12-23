@@ -15,6 +15,7 @@ import { sharedOperationDetail } from '../../operation-feed.js'
 import { requestSharedJobAbandon } from '../../shared/job-abandon.js'
 import { dispatchSharedOnce } from '../../shared/job-dispatcher.js'
 import { requestSharedJobRecovery } from '../../shared/job-recovery.js'
+import { runSharedWorker } from '../../shared/job-runner.js'
 import { enqueueSharedJob, requireCaptureGrant, requireJobAuthority, requireJobRequestAuthority } from '../../shared/job-store.js'
 import { expireSharedLeases, type SharedFencedAdapter } from '../../shared/job-worker.js'
 import { createOdooAdapter } from '../../shared/odoo-adapter.js'
@@ -22,6 +23,7 @@ import { approveOdooRestore } from '../../shared/odoo-backup.js'
 import { requireOnboardingAuthority } from '../../shared/onboarding.js'
 import { businessKey, payloadDigest } from '../../shared/provisioning.js'
 import { hostOperatorActor } from '../../shared/registry-store.js'
+import { createReleaseAdmission } from '../../shared/release-admission.js'
 import type { SharedRuntimeConfig } from '../../shared/runtime-config.js'
 import { url } from '../../__tests__/commercial-helpers.js'
 import { sharedTenantWithBinding, stuckBackupJob } from '../../__tests__/helpers/stuck-shared-job.js'
@@ -62,7 +64,6 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       connected?.()
     })
   }
-  const givePermit = () => writeFileSync(permit, JSON.stringify({ commit: 'a'.repeat(40), state: 'committed', at: '2026-12-23T09:00:00Z' }))
 
   beforeAll(async () => {
     await migrate(pool)
@@ -79,8 +80,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
   beforeEach(async () => {
     await pool.query('TRUNCATE shared_job_events, shared_jobs CASCADE')
     answer = CAPTURED; connections = []; connected = undefined
-    givePermit()
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_BACKUP_SOCKET', join(root, 'gate.sock')); vi.stubEnv('LIWAN_LOCAL_WORKER_PERMIT', permit)
+    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_BACKUP_SOCKET', join(root, 'gate.sock'))
     vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'info').mockImplementation(() => {})
   })
   afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
@@ -373,15 +373,20 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     ])('closes the stream and ends as failed when %s', async (_name, stop, code) => {
       answer = null
       const { job } = await queued()
+      writeFileSync(permit, JSON.stringify({ commit: 'a'.repeat(40), state: 'committed', at: '2026-12-23T09:00:00Z' }))
       const controller = new AbortController()
+      const admission = createReleaseAdmission({ LIWAN_LOCAL_WORKER_PERMIT: permit })
+      admission.watch(controller.signal)
       const opened = new Promise<void>(resolve => { connected = resolve })
-      const run = dispatchSharedOnce(pool, worker(controller.signal))
-      await opened
-      expect((await row(job)).state).toBe('running')
-      stop(controller)
-      expect(await run).toEqual({ state: 'contended', reason: code })
-      await connections[0]!.closed
-      await failedWith(job, code)
+      try {
+        const run = runSharedWorker({ pool, adapter: worker(controller.signal), signal: controller.signal, admission })
+        await opened
+        expect((await row(job)).state).toBe('running')
+        stop(controller)
+        await run
+        await connections[0]!.closed
+        await failedWith(job, code)
+      } finally { controller.abort() }
     })
   })
 

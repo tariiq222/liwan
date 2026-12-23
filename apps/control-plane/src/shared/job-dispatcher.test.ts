@@ -50,8 +50,9 @@ it('expires leases before selecting eligible work and delegates trusted adapter'
     return {rows:[{id:'job-id'}]}
   })
   const pool={query} as unknown as Pool
-  expect(await dispatchSharedOnce(pool,adapter)).toEqual({state:'needs_intervention'})
-  expect(runSharedJob).toHaveBeenCalledWith(pool,'job-id',adapter)
+  const stopping=new AbortController().signal
+  expect(await dispatchSharedOnce(pool,adapter,stopping)).toEqual({state:'needs_intervention'})
+  expect(runSharedJob).toHaveBeenCalledWith(pool,'job-id',adapter,stopping)
 })
 it('hands the loop a job closed as failed as nothing to wait for, not as a result it does not know', async () => {
   vi.mocked(runSharedJob).mockResolvedValue({state:'failed',reason:'workspace_held'})

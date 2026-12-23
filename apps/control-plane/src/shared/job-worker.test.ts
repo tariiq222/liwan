@@ -62,6 +62,13 @@ it('persists intent before effect and completes receipt only after exact readbac
   expect(result.state).toBe('verified'); expect(effects).toBe(1)
   expect(f.events).toEqual(['prepared','started','verified']); expect(f.row.receipt.binding).toEqual(f.job.binding)
 })
+it('drains any other admitted job to its end under a release fence: only an on-demand backup is stopped by it', async () => {
+  const f=fixture(); let applied=false
+  const applyFenced=vi.fn(async()=>{applied=true})
+  const result=await runSharedJob(f.pool,id,{observe:async()=>applied ? f.present : {state:'absent'},applyFenced},AbortSignal.abort())
+  expect(result.state).toBe('verified'); expect(f.events).toEqual(['prepared','started','verified'])
+  expect(applyFenced).toHaveBeenCalledExactlyOnceWith({job:f.job,attemptId:expect.any(String),fence:1,assertOwned:expect.any(Function)})
+})
 it('renews the lease all the while an observation outlasts it', async () => {
   vi.useFakeTimers()
   try {

@@ -28,7 +28,7 @@ export async function runSharedWorker(input: {
   }))
   await runSharedLoop({
     dispatch: async () => {
-      const result = await dispatchSharedOnce(pool, adapter)
+      const result = await dispatchSharedOnce(pool, adapter, signal)
       if (!isStopping()) await input.afterDispatch?.()
       return result
     },

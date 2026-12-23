@@ -11,7 +11,6 @@ import { isTransientDatabaseError,transaction } from '../db.js'
 import { businessKey,payloadDigest } from './provisioning.js'
 import { loadSharedRuntimeConfig } from './runtime-config.js'
 import type { SharedFencedAdapter } from './job-worker.js'
-import { createReleaseAdmission } from './release-admission.js'
 import { PROVISION_ERROR_CODES } from './job-quarantine.js'
 import { provisionAdmin, requireOnboardingAuthority } from './onboarding.js'
 import { requireJobAuthority } from './job-store.js'
@@ -212,51 +211,45 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     return result.state
   }
   /** One workspace's scheduled capture, run now by the gate's backup instance. The stream is closed, which stops the capture, when the
-   * job is no longer this worker's to run, when the worker stops and when a release fences it: `signal` does not carry a release (the
-   * worker drains admitted work instead), so the capture watches the release permit itself. */
-  const capture:NonNullable<SharedFencedAdapter['capture']>=async({job,assertOwned})=>{
+   * job is no longer this worker's to run, when the worker stops (`signal`) and when a release fences it (`input.stopping`, which carries both). */
+  const capture:NonNullable<SharedFencedAdapter['capture']>=async input=>{
+    const {job,assertOwned}=input
     if(!config.backupSocket)throw Error('backup_unavailable')
-    if(signal.aborted)throw Error('shared_worker_stopping')
-    const release=createReleaseAdmission(process.env)
-    if(!release.check())throw Error('release_in_progress')
+    const stopping=input.stopping?AbortSignal.any([signal,input.stopping]):signal
+    const stopped=()=>Error(signal.aborted?'shared_worker_stopping':'release_in_progress')
     await assertOwned()
-    const ended=new AbortController()
-    release.watch(ended.signal)
-    try{
-      return await new Promise<{capturedAt:string}>((resolve,reject)=>{
-        let capturedAt:string|undefined,failure:Error|undefined,checking=false
-        const fail=(error:Error)=>{if(!failure){failure=error;channel.stop()}}
-        const channel=openEffectChannel({config,effect:'tenant_backup_effect',scope:'backup',
-          request:{schemaVersion:1,tenantId:job.binding.tenantId,requestId:job.requestId},
-          onFault:()=>fail(Error('shared_effect_unverified')),
-          onLine:line=>{
-            silence.refresh()
-            try{
-              const message=JSON.parse(line)
-              if(message.progress===true)return
-              if(typeof message.error_code==='string')return fail(Error(message.error_code))
-              if(capturedAt!==undefined)throw Error('shared_protocol_invalid')
-              capturedAt=new Date(captureResultSchema.parse(message.result).capturedAt).toISOString()
-            }catch{fail(Error('shared_protocol_invalid'))}
-          },
-          onClose:code=>{
-            clearTimeout(silence);clearInterval(heartbeat);stopping.removeEventListener('abort',stop)
-            if(failure)reject(failure)
-            else if(code!==0 || capturedAt===undefined)reject(Error('shared_effect_unverified'))
-            else resolve({capturedAt})
-          }})
-        const silence=setTimeout(()=>fail(Error('shared_effect_timeout')),CAPTURE_SILENCE_MS)
-        const heartbeat=setInterval(()=>{
-          if(checking || failure)return
-          checking=true
-          assertOwned().catch(fail).finally(()=>{checking=false})
-        },CAPTURE_HEARTBEAT_MS)
-        const stopping=AbortSignal.any([signal,release.signal])
-        const stop=()=>fail(Error(release.signal.aborted?'release_in_progress':'shared_worker_stopping'))
-        stopping.addEventListener('abort',stop,{once:true})
-        if(stopping.aborted)stop()
-      })
-    }finally{ended.abort()}
+    if(stopping.aborted)throw stopped()
+    return new Promise<{capturedAt:string}>((resolve,reject)=>{
+      let capturedAt:string|undefined,failure:Error|undefined,checking=false
+      const fail=(error:Error)=>{if(!failure){failure=error;channel.stop()}}
+      const channel=openEffectChannel({config,effect:'tenant_backup_effect',scope:'backup',
+        request:{schemaVersion:1,tenantId:job.binding.tenantId,requestId:job.requestId},
+        onFault:()=>fail(Error('shared_effect_unverified')),
+        onLine:line=>{
+          silence.refresh()
+          try{
+            const message=JSON.parse(line)
+            if(message.progress===true)return
+            if(typeof message.error_code==='string')return fail(Error(message.error_code))
+            if(capturedAt!==undefined)throw Error('shared_protocol_invalid')
+            capturedAt=new Date(captureResultSchema.parse(message.result).capturedAt).toISOString()
+          }catch{fail(Error('shared_protocol_invalid'))}
+        },
+        onClose:code=>{
+          clearTimeout(silence);clearInterval(heartbeat);stopping.removeEventListener('abort',stop)
+          if(failure)reject(failure)
+          else if(code!==0 || capturedAt===undefined)reject(Error('shared_effect_unverified'))
+          else resolve({capturedAt})
+        }})
+      const silence=setTimeout(()=>fail(Error('shared_effect_timeout')),CAPTURE_SILENCE_MS)
+      const heartbeat=setInterval(()=>{
+        if(checking || failure)return
+        checking=true
+        assertOwned().catch(fail).finally(()=>{checking=false})
+      },CAPTURE_HEARTBEAT_MS)
+      const stop=()=>fail(stopped())
+      stopping.addEventListener('abort',stop,{once:true})
+    })
   }
   return {
     subscriptionRunner,observeSubscription,observeUsage,

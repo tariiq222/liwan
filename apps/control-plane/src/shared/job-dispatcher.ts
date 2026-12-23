@@ -39,8 +39,8 @@ export const NEXT_SHARED_JOB_SQL = `SELECT queued.id FROM shared_jobs queued
 
 /** Single scheduler tick. Selecting an ID is not claiming it: runSharedJob owns
  * the row lock, tenant exclusion and current authorization checks. No production
- * adapter is provided here; dedicated worker-main remains unchanged. */
-export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapter) {
+ * adapter is provided here; dedicated worker-main remains unchanged. `stopping` fires when the worker stops or a release fences it. */
+export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapter, stopping?: AbortSignal) {
   if (!adapter) throw new Error('shared_adapter_unavailable')
   await expireSharedLeases(pool)
   if (adapter.subscriptionRunner) {
@@ -51,7 +51,7 @@ export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapt
   const next = await pool.query(NEXT_SHARED_JOB_SQL)
   if (!next.rows.length) return { state: 'idle' }
   try {
-    const result = await runSharedJob(pool, next.rows[0].id, adapter)
+    const result = await runSharedJob(pool, next.rows[0].id, adapter, stopping)
     // A job closed as failed is settled and audited. The loop has no such outcome: it only looks for the next job.
     return result.state === 'failed' ? { ...result, state: 'contended' } : result
   }

@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.mocked(openEffectChannel).mockImplementation(input => { channel = input; return { send: vi.fn(), stop: () => input.onClose(null) } })
   vi.useFakeTimers()
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); rmSync(root, { recursive: true }) })
+afterEach(() => { vi.useRealTimers(); rmSync(root, { recursive: true }) })
 
 /** An observation of one backup whose effect is the mocked channel. */
 async function observing() {
@@ -56,19 +56,12 @@ it('stops an effect that says nothing for half an hour, under its own code', asy
 describe('an on-demand backup', () => {
   const requestId = 'ad03d956-efef-4f80-baf3-9c23ea46e945'
   const job: CaptureJob = { schemaVersion: 1, operation: 'capture', requestId, binding: { tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1 } }
-  const permit = () => join(root, 'permit')
-  beforeEach(() => {
-    writeFileSync(permit(), JSON.stringify({ commit: 'a'.repeat(40), state: 'committed', at: '2026-12-23T09:00:00Z' }))
-    vi.stubEnv('LIWAN_LOCAL_WORKER_PERMIT', permit())
-    vi.spyOn(console, 'info').mockImplementation(() => {})
-  })
-  afterEach(() => { vi.restoreAllMocks() })
 
   /** A running backup whose gate is the mocked channel; `ended` is its answer or the message of what stopped it. */
-  async function capturing(assertOwned = vi.fn(async () => {}), signal = new AbortController().signal, backupSocket: string | undefined = '/run/backup.sock') {
+  async function capturing(assertOwned = vi.fn(async () => {}), signal = new AbortController().signal, backupSocket = '/run/backup.sock', stopping?: AbortSignal) {
     vi.mocked(openEffectChannel).mockClear()
     const config = { sharedRuntimeConfigPath: join(root, 'config.json'), tenantRegistryPath: join(root, 'registry.json'), backupSocket } as Parameters<typeof createOdooAdapter>[1]
-    const ended = createOdooAdapter({} as Pool, config, signal).capture!({ job, assertOwned }).catch((error: Error) => error.message)
+    const ended = createOdooAdapter({} as Pool, config, signal).capture!({ job, assertOwned, stopping }).catch((error: Error) => error.message)
     await vi.advanceTimersByTimeAsync(0)
     return { ended, assertOwned }
   }
@@ -103,18 +96,18 @@ describe('an on-demand backup', () => {
     expect(await ended).toBe(code)
   })
 
-  it('stops within seconds of a release taking the worker permit away, and does not start without one', async () => {
-    const { ended } = await capturing()
-    rmSync(permit())
-    await vi.advanceTimersByTimeAsync(2_000)
+  it('stops as soon as a release fences the worker, and does not start behind the fence', async () => {
+    const fence = new AbortController()
+    const { ended } = await capturing(undefined, undefined, undefined, fence.signal)
+    fence.abort()
     expect(await ended).toBe('release_in_progress')
-    expect(await (await capturing()).ended).toBe('release_in_progress')
+    expect(await (await capturing(undefined, undefined, undefined, fence.signal)).ended).toBe('release_in_progress')
     expect(openEffectChannel).not.toHaveBeenCalled()
   })
 
   it('stops with the worker, and opens nothing without a socket or once the lease is gone', async () => {
     const controller = new AbortController()
-    const { ended } = await capturing(undefined, controller.signal)
+    const { ended } = await capturing(undefined, controller.signal, undefined, controller.signal)
     controller.abort()
     expect(await ended).toBe('shared_worker_stopping')
     expect(await (await capturing(undefined, undefined, '')).ended).toBe('backup_unavailable')

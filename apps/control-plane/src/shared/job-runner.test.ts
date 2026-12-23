@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import { runSharedWorker } from './job-runner.js'
 import { dispatchSharedOnce } from './job-dispatcher.js'
+import type { ReleaseAdmission } from './release-admission.js'
 vi.mock('./job-dispatcher.js',()=>({dispatchSharedOnce:vi.fn()}))
 beforeEach(()=>vi.resetAllMocks())
 const pool={} as Pool
@@ -58,5 +59,20 @@ it('composes dispatcher with the exact pool and adapter and wakes idle shutdown'
     return {state:'idle'}
   })
   await runSharedWorker({pool,adapter,signal:abort.signal})
-  expect(dispatchSharedOnce).toHaveBeenCalledExactlyOnceWith(pool,adapter)
+  expect(dispatchSharedOnce).toHaveBeenCalledExactlyOnceWith(pool,adapter,abort.signal)
+})
+it('gives the job one signal that a stop and a release fence both abort',async()=>{
+  for(const by of ['stop','fence'] as const){
+    vi.mocked(dispatchSharedOnce).mockReset()
+    const stop=new AbortController(),fence=new AbortController()
+    const admission={signal:fence.signal,check:()=>!fence.signal.aborted} as unknown as ReleaseAdmission
+    vi.mocked(dispatchSharedOnce).mockImplementation(async(_pool,_adapter,stopping)=>{
+      expect(stopping!.aborted).toBe(false)
+      ;(by==='stop'?stop:fence).abort()
+      expect(stopping!.aborted).toBe(true)
+      return {state:'contended'}
+    })
+    await runSharedWorker({pool,adapter,signal:stop.signal,admission})
+    expect(dispatchSharedOnce,by).toHaveBeenCalledTimes(1)
+  }
 })

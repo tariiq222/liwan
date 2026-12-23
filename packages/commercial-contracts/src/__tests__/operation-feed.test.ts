@@ -10,6 +10,11 @@ it('accepts native shared verification with nullable event time without widening
   expect(operationFeedSchema.parse(shared)).toEqual(shared)
   expect(operationSchema.safeParse(shared).success).toBe(false)
 })
+it('names an on-demand backup, which an operator can neither recover nor abandon', () => {
+  const capture = { ...shared, type: 'capture' }
+  expect(operationFeedSchema.parse(capture)).toEqual(capture)
+  expect([...RECOVERABLE_OPERATIONS, ...ABANDONABLE_OPERATIONS]).not.toContain('capture')
+})
 it('rejects shared arbitrary diagnostics, fabricated update timestamps, and leaked payloads', () => {
   for (const extra of [{ result: { secret: 'value' } }, { payload: {} }, { reason: '/private/credentials' }, { updated_at: shared.created_at }, { status: 'succeeded' }]) {
     expect(operationFeedSchema.safeParse({ ...shared, ...extra }).success).toBe(false)

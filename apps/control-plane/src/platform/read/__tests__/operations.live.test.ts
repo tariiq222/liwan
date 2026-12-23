@@ -62,6 +62,14 @@ describe.skipIf(!url)('platform read: operations (live PostgreSQL)', () => {
       expect(await ids('succeeded')).toHaveLength(1)
     })
 
+    it('names an on-demand backup as itself, in the list and in the detail', async () => {
+      const { tenant } = await sharedWorkspace()
+      const job = await insertSharedJob(pool, { tenant, operation: 'capture', state: 'verified', secret: marker('job'), events: ['started', 'verified'] })
+      const actor = await grantedActor(pool)
+      expect((await listOf(actor, { workspace_id: tenant })).items).toMatchObject([{ id: job, type: 'capture', status: 'verified' }])
+      expect((await askAs(pool, actor, detailOf(job), { source: 'shared' })).data).toMatchObject({ id: job, type: 'capture', status: 'verified', retry: { allowed: false } })
+    })
+
     it('pages at 25 with the true total, answers a page beyond the end with no items, and refuses a bad input with 422', async () => {
       const tenant = await insertWorkspace(pool)
       for (let index = 0; index < 27; index += 1) await insertLegacyOperation(pool, { tenant, createdAt: iso(300 + index) })
