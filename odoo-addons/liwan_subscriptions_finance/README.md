@@ -78,9 +78,12 @@ it has no journal entry. A card, a bank line and cash count at once, and with se
 - After a payment the report runs as the user who registered it. After a collection it runs inside Finance's own elevation
   (its documented case): whoever matches the bank line may read neither the invoice nor its company. The bridge adds no
   `sudo()`; there it writes the subscription, its charge, its log and its notices only.
-- The subscription of a settled invoice is locked before the invoice is judged, also when it still waits for a cheque. Two
-  cheques, or a payment, the run and a cheque, that clear at the same time then conflict on that row: one fails to serialize
-  and its retry reports the invoice paid. No lock is taken on the cheques, which a payer of another branch may not write.
+- The subscription is locked before its invoice is judged, whatever the state of the invoice (a draft, partly paid, waiting
+  for a cheque). A cheque that clears at the same time as another cheque, the last payment, the posting of the invoice or
+  the run then conflicts with it on that row: one fails to serialize and its retry reports the invoice paid. The bridge
+  locks no cheque.
+- A payer who may not read an entry that settled the invoice or one of its credit notes (a branch user, a payment of the
+  parent company) is not refused by the bridge: the next run reports the payment.
 
 A credit-and-reissue correction (the credit note reconciled only against the invoice, no money out) reports nothing about
 the credit note; it only voids an unpaid invoice.
@@ -131,10 +134,12 @@ the credit note; it only voids an unpaid invoice.
   the opposite order from the run (subscription first). A deadlock is detected by the database and one side retries.
 - An invoice that waits for a cheque shows as paid in Finance while its subscription is unpaid; the grace and suspension
   clocks run as for any unpaid invoice.
+- Odoo itself refuses a payment on an invoice partly settled by an entry the payer may not read, such as a branch user paying
+  the rest of an invoice that a cheque of the parent company settled in part. A user of both companies can pay it.
 - A deposit clears as a whole: a part of it the bank has not matched, a bounced cheque's included, delays its other cheques.
 - An invoice settled through the credit note of another invoice, itself paid by an uncollected cheque, is not followed.
 - A bank match undone after the report does not move the coverage back.
 - A refund paid out by an outgoing cheque counts when it is recorded.
-- A full credit note posted while the cheque is uncollected does not stop the collection from counting as paid; the
-  subscription ends when the note is paid out.
+- A full credit note posted while the cheque is uncollected does not stop the collection from counting as paid, the same as
+  a credit note after a card payment; the subscription ends when the note is paid out.
 - No route, serializer or UI is added here: a subscription's invoice is read through the charge's `invoice_id`.

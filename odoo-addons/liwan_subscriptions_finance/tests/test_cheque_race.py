@@ -1,9 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A cheque clearing at the same time as another cheque, a payment or the hourly run, between two real transactions."""
 from contextlib import contextmanager
+from datetime import timedelta
 
 from psycopg2.errors import SerializationFailure
 
+from odoo import fields
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
@@ -47,6 +49,20 @@ class TestChequeRaces(CommittedSubscriptionCase, TestFinanceInvoicePaidRace):
     def match(self, lines):
         """The reconciliation of ``lines`` as a step of a race."""
         return lambda env: env['account.move.line'].browse(lines).reconcile()
+
+    def post_again(self, env):
+        env['account.move'].browse(self.invoice_id).action_post()
+
+    @contextmanager
+    def reset_to_draft(self):
+        """The invoice of the two cheques back in draft with both still on it, billing the charge due today."""
+        billing_day = fields.Date.today() + timedelta(days=10)
+        self.patch(type(self.env['liwan.subscription']), '_liwan_today', lambda *args, **kwargs: billing_day)
+        self.patch(type(self.env['account.move']), '_liwan_bills', lambda move, due: True)
+        with self.billed_awaiting('cheques', created=False) as fixture:
+            with self.registry.cursor() as cursor:
+                self._env(cursor)['account.move'].browse(self.invoice_id).button_draft()
+            yield fixture
 
     def adopt(self, env):
         """What the run does with a posted invoice no charge carries, once it holds the subscription."""
@@ -94,6 +110,14 @@ class TestChequeRaces(CommittedSubscriptionCase, TestFinanceInvoicePaidRace):
         with self.registry.cursor() as cursor:
             self.match(fixture['cheque_matches'][0])(self._env(cursor))
         return self.match(fixture['cheque_matches'][1])
+
+    def test_posting_a_draft_again_and_a_clearing_at_once_pay_once(self):
+        with self.reset_to_draft() as fixture:
+            self.assert_paid_once(self.post_again, self.settled_but_one(fixture))
+
+    def test_a_clearing_and_posting_a_draft_again_at_once_pay_once(self):
+        with self.reset_to_draft() as fixture:
+            self.assert_paid_once(self.settled_but_one(fixture), self.post_again)
 
     def test_an_adoption_and_a_clearing_at_once_pay_once(self):
         with self.billed_awaiting('cheques', created=False) as fixture:

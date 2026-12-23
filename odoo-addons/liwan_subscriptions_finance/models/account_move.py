@@ -166,15 +166,22 @@ class AccountMove(models.Model):
     def _liwan_report_paid(self):
         """Report the settled subscription invoices of ``self`` that money paid.
 
-        The subscriptions are locked first, those of an invoice that still waits for a cheque included. Under REPEATABLE
-        READ two cheques of one invoice clearing at once (or the last card payment, or the run, and a cheque clearing) each
-        see the other as not done: the lock is a real update, so one of them fails to serialize and its retry sees both.
+        The subscriptions are locked before anything is judged, also for an invoice that is a draft, partly paid or waiting
+        for a cheque. Under REPEATABLE READ a cheque that clears at the same time as another cheque, the last payment, the
+        posting of the invoice or the run does not see what the other does, and each would leave the report to the other:
+        the lock is a real update, so one of them fails to serialize and its retry sees both.
         """
-        settled = self._liwan_subscription_invoices('posted').filtered(lambda move: move.payment_state in SETTLED_STATES)
-        settled.liwan_subscription_id._liwan_lock()
-        for move in settled.sorted('id'):
-            if move._liwan_paid_by_money():
+        self.filtered(lambda move: move.move_type == SUBSCRIPTION_MOVE).liwan_subscription_id._liwan_lock()
+        for move in self._liwan_subscription_invoices('posted').sorted('id'):
+            if move.payment_state in SETTLED_STATES and move._liwan_settlement_readable() and move._liwan_paid_by_money():
                 move._liwan_report_settled()
+
+    def _liwan_settlement_readable(self):
+        """Whether the user may read every entry that settled this invoice or one of its credit notes. A payer scoped to a
+        branch may not read a payment of the parent company: the payment is not refused for it, the next run reports."""
+        self.ensure_one()
+        lines = (self | self.reversal_move_ids)._get_reconciled_amls()
+        return lines._filtered_access('read') == lines
 
     def _liwan_report_settled(self):
         """Report this invoice paid, then refunded when its credit notes were paid back in money before the payment
