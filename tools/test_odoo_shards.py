@@ -108,12 +108,12 @@ class ShardCountTest(unittest.TestCase):
 
 class AffectedTagsTest(unittest.TestCase):
     def test_only_the_affected_modules_are_planned_and_tagged(self):
-        modules = ['liwan_hr', 'liwan_hr_finance', 'liwan_pmo']
+        modules = ['liwan_finance', 'liwan_hr_finance', 'liwan_pmo']
         count = len(odoo_shards.shard_numbers(modules))
         shards = [odoo_shards.tags('%d/%d' % (k, count), modules).split(',') for k in range(1, count + 1)]
         self.assertTrue(all(tag.startswith('/') for shard in shards for tag in shard))
         units = [tag[1:] for shard in shards for tag in shard]
-        self.assertIn('liwan_hr', modules_of(unit for unit in units if '/' in unit))
+        self.assertIn('liwan_finance', modules_of(unit for unit in units if '/' in unit))
         self.assertEqual(sorted(units), full_coverage(modules, units))
         self.assertTrue(all(odoo_shards.plan(count, modules)))
 
@@ -137,20 +137,196 @@ class WeightTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             tests = Path(root) / 'm' / 'tests'
             tests.mkdir(parents=True)
-            (tests / 'test_a.py').write_text('class T:\n    def test_x(self): pass\n    def test_y(self): pass\n    def helper(self): pass\n')
+            (tests / 'test_a.py').write_text('class T(Case):\n    def test_x(self): pass\n    def test_y(self): pass\n    def helper(self): pass\n')
             (tests / 'common.py').write_text('def test_not_counted(): pass\n')
             (Path(root) / 'empty' / 'tests').mkdir(parents=True)
             self.assertEqual(odoo_shards.weight('m', Path(root)), 2)
             self.assertEqual(odoo_shards.weight('empty', Path(root)), 1)
 
-
     def test_the_cost_factor_scales_a_module_and_rounds_to_whole_weight(self):
         with tempfile.TemporaryDirectory() as root:
             tests = Path(root) / 'm' / 'tests'
             tests.mkdir(parents=True)
-            (tests / 'test_a.py').write_text('class T:\n' + ''.join('    def test_%d(self): pass\n' % n for n in range(3)))
+            (tests / 'test_a.py').write_text('class T(Case):\n' + ''.join('    def test_%d(self): pass\n' % n for n in range(3)))
             with mock.patch.dict(odoo_shards.COST_FACTOR, {'m': 2.4}):
                 self.assertEqual(odoo_shards.weight('m', Path(root)), 7)
+
+    def test_without_the_flag_only_own_test_methods_are_counted(self):
+        with tempfile.TemporaryDirectory() as root:
+            tests = Path(root) / 'm' / 'tests'
+            tests.mkdir(parents=True)
+            test_a = tests / 'test_a.py'
+            test_b = tests / 'test_b.py'
+            test_c = tests / 'test_c.py'
+            test_a.write_text('class A(Case):\n    def test_one(self): pass\n    def test_two(self): pass\n')
+            test_b.write_text('from .test_a import A\nclass B(A):\n    def test_three(self): pass\n')
+            test_c.write_text('from . import test_b\nclass C(test_b.B):\n    def test_four(self): pass\n')
+            self.assertEqual(odoo_shards.files_weight('m', [test_a]), 2)
+            self.assertEqual(odoo_shards.files_weight('m', [test_b]), 1)
+            self.assertEqual(odoo_shards.files_weight('m', [test_c]), 1)
+            self.assertEqual(odoo_shards.weight('m', Path(root)), 4)
+
+    def test_flag_on_class_counts_same_addon_inherited_methods_once_each(self):
+        with tempfile.TemporaryDirectory() as root:
+            tests = Path(root) / 'm' / 'tests'
+            tests.mkdir(parents=True)
+            test_a = tests / 'test_a.py'
+            test_b = tests / 'test_b.py'
+            test_c = tests / 'test_c.py'
+            test_a.write_text('class A(Case):\n    def test_shared(self): pass\n    def test_only_a(self): pass\n')
+            test_b.write_text('from .test_a import A\nclass B(A):\n    def test_only_b(self): pass\n')
+            test_c.write_text(
+                'from odoo.addons.m.tests.test_b import B\n'
+                'class C(B):\n'
+                '    allow_inherited_tests_method = True\n'
+                '    def test_shared(self): pass\n'
+                '    def test_only_c(self): pass\n',
+            )
+            self.assertEqual(odoo_shards.files_weight('m', [test_a]), 2)
+            self.assertEqual(odoo_shards.files_weight('m', [test_b]), 1)
+            self.assertEqual(odoo_shards.files_weight('m', [test_c]), 4)
+            self.assertEqual(odoo_shards.weight('m', Path(root)), 7)
+
+    def test_flag_on_same_addon_base_is_inherited_by_subclasses(self):
+        with tempfile.TemporaryDirectory() as root:
+            tests = Path(root) / 'm' / 'tests'
+            tests.mkdir(parents=True)
+            test_a = tests / 'test_a.py'
+            test_b = tests / 'test_b.py'
+            test_c = tests / 'test_c.py'
+            test_a.write_text(
+                'class A(Case):\n'
+                '    allow_inherited_tests_method = True\n'
+                '    def test_one(self): pass\n'
+                '    def test_two(self): pass\n',
+            )
+            test_b.write_text('from .test_a import A\nclass B(A):\n    def test_three(self): pass\n')
+            test_c.write_text('from . import test_b\nclass C(test_b.B):\n    def test_four(self): pass\n')
+            self.assertEqual(odoo_shards.files_weight('m', [test_a]), 2)
+            self.assertEqual(odoo_shards.files_weight('m', [test_b]), 3)
+            self.assertEqual(odoo_shards.files_weight('m', [test_c]), 4)
+            self.assertEqual(odoo_shards.weight('m', Path(root)), 9)
+
+    def test_baseless_mixin_counts_zero_on_its_own_and_counts_through_flagged_subclass(self):
+        with tempfile.TemporaryDirectory() as root:
+            tests = Path(root) / 'm' / 'tests'
+            tests.mkdir(parents=True)
+            test_mix = tests / 'test_mix.py'
+            test_sub = tests / 'test_sub.py'
+            test_mix.write_text(
+                'class FlaggedMixin:\n'
+                '    allow_inherited_tests_method = True\n'
+                '    def test_m1(self): pass\n'
+                '    def test_m2(self): pass\n'
+                'class PlainMixin:\n'
+                '    def test_p1(self): pass\n',
+            )
+            test_sub.write_text(
+                'from .test_mix import FlaggedMixin, PlainMixin\n'
+                'class FlaggedSub(FlaggedMixin, Case):\n'
+                '    def test_s1(self): pass\n'
+                'class PlainSub(PlainMixin, Case):\n'
+                '    def test_s2(self): pass\n',
+            )
+            self.assertEqual(odoo_shards._file_test_count('m', test_mix), 0)
+            self.assertEqual(odoo_shards.files_weight('m', [test_mix]), 1)
+            self.assertEqual(odoo_shards.files_weight('m', [test_sub]), 4)
+            self.assertEqual(odoo_shards.weight('m', Path(root)), 4)
+
+    def counts(self, sources):
+        """The static count of each test file of an addon holding ``sources`` (file name -> text)."""
+        with tempfile.TemporaryDirectory() as root:
+            tests = Path(root) / 'm' / 'tests'
+            tests.mkdir(parents=True)
+            for name, text in sources.items():
+                (tests / name).write_text(text)
+            return {path.name: odoo_shards._file_test_count('m', path) for path in odoo_shards.test_files('m', Path(root))}
+
+    def test_the_nearest_flag_assignment_decides(self):
+        base = 'class A(Case):\n    allow_inherited_tests_method = True\n    def test_a(self): pass\n'
+        for value, count in {'False': 1, 'compute()': 1, 'True': 2}.items():
+            with self.subTest(value=value):
+                sub = 'class B(A):\n    allow_inherited_tests_method = %s\n    def test_b(self): pass\n' % value
+                leaf = 'from .test_sub import B\nclass C(B):\n    def test_c(self): pass\n'
+                self.assertEqual(self.counts({'test_sub.py': base + sub, 'test_leaf.py': leaf}),
+                                 {'test_sub.py': 1 + count, 'test_leaf.py': 1 if count == 1 else 3})
+
+    def test_the_first_base_that_has_the_flag_decides(self):
+        mixins = ('class Bare:\n    def test_bare(self): pass\n'
+                  'class Off:\n    allow_inherited_tests_method = False\n'
+                  'class On:\n    allow_inherited_tests_method = True\n')
+        for bases, count in {'Bare, Off, On, Case': 1, 'Bare, On, Off, Case': 2}.items():
+            with self.subTest(bases=bases):
+                self.assertEqual(self.counts({'test_a.py': mixins + 'class T(%s):\n    def test_t(self): pass\n' % bases}),
+                                 {'test_a.py': count})
+
+    def test_a_class_that_never_leaves_the_test_files_counts_zero(self):
+        plain = ('class M1:\n    def test_1(self): pass\n'
+                 'class M2(M1):\n    allow_inherited_tests_method = True\n    def test_2(self): pass\n'
+                 'class M3(object):\n    def test_3(self): pass\n')
+        self.assertEqual(self.counts({
+            'test_plain.py': plain,
+            'test_sub.py': 'from .test_plain import M2, M3\nclass M4(M3):\n    def test_4(self): pass\n'
+                           'class T(M2, M3, Case):\n    def test_t(self): pass\n',
+        }), {'test_plain.py': 0, 'test_sub.py': 4})
+
+    def test_an_import_cycle_between_test_files_terminates(self):
+        self.assertEqual(self.counts({
+            'test_a.py': 'from . import test_b\nclass A(Case):\n    allow_inherited_tests_method = True\n'
+                         '    def test_a(self): pass\nclass A2(test_b.B):\n    def test_a2(self): pass\n',
+            'test_b.py': 'from . import test_a\nclass B(test_a.A):\n    def test_b(self): pass\n',
+        }), {'test_a.py': 4, 'test_b.py': 2})
+
+    def test_names_that_import_each_other_terminate_without_a_test_case(self):
+        self.assertEqual(self.counts({
+            'test_a.py': 'from .test_b import X\nclass A(X):\n    def test_a(self): pass\n',
+            'test_b.py': 'from .test_a import X\n',
+        }), {'test_a.py': 0, 'test_b.py': 0})
+
+    def test_a_base_is_found_through_a_file_that_only_reimports_it(self):
+        self.assertEqual(self.counts({
+            'test_base.py': 'class Base(Case):\n    allow_inherited_tests_method = True\n    def test_base(self): pass\n'
+                            'class Mixin:\n    def test_mixin(self): pass\n',
+            'common.py': 'from odoo.tests import TransactionCase\nfrom .test_base import Base as Shared, Mixin\n',
+            'test_sub.py': 'from .common import Mixin, Shared, TransactionCase\nclass Sub(Shared):\n    def test_sub(self): pass\n'
+                           'class Plain(Mixin):\n    def test_plain(self): pass\n'
+                           'class Direct(TransactionCase):\n    def test_direct(self): pass\n',
+        }), {'test_base.py': 1, 'test_sub.py': 3})
+
+    def test_a_nul_byte_raises_shard_error(self):
+        with self.assertRaisesRegex(odoo_shards.ShardError, r'cannot parse .*test_nul\.py'):
+            self.counts({'test_nul.py': 'class T(Case):\n    pass\n\0'})
+
+    def test_unparsable_test_file_raises_shard_error(self):
+        with tempfile.TemporaryDirectory() as root:
+            tests = Path(root) / 'm' / 'tests'
+            tests.mkdir(parents=True)
+            broken = tests / 'test_broken.py'
+            broken.write_text('class Broken(Case):\n    def test_x(:\n')
+            with self.assertRaises(odoo_shards.ShardError) as ctx:
+                odoo_shards.weight('m', Path(root))
+            message = str(ctx.exception)
+            self.assertIn(str(broken), message)
+            self.assertIn('%d.%d.%d' % sys.version_info[:3], message)
+
+    def test_bases_outside_the_addon_are_ignored(self):
+        with tempfile.TemporaryDirectory() as root:
+            other = Path(root) / 'other' / 'tests'
+            other.mkdir(parents=True)
+            (other / 'test_ext.py').write_text('class ExtBase(Case):\n    def test_ext_a(self): pass\n    def test_ext_b(self): pass\n')
+            tests = Path(root) / 'm' / 'tests'
+            tests.mkdir(parents=True)
+            test_sub = tests / 'test_sub.py'
+            test_sub.write_text(
+                'from odoo.tests import TransactionCase\n'
+                'from odoo.addons.other.tests.test_ext import ExtBase\n'
+                'from ...other.tests.test_ext import ExtBase as RelExt\n'
+                'class Sub(ExtBase, RelExt, TransactionCase):\n'
+                '    allow_inherited_tests_method = True\n'
+                '    def test_local(self): pass\n',
+            )
+            self.assertEqual(odoo_shards.files_weight('m', [test_sub]), 1)
+            self.assertEqual(odoo_shards.weight('m', Path(root)), 1)
 
 
 class PlanningUnitsTest(unittest.TestCase):
@@ -168,7 +344,8 @@ class PlanningUnitsTest(unittest.TestCase):
         tests.mkdir(parents=True)
         (tests / '__init__.py').write_text(self.LOADER)
         for name, count in files.items():
-            (tests / name).write_text('class T:\n' + ''.join('    def test_%d(self): pass\n' % n for n in range(count)))
+            body = ''.join('    def test_%d(self): pass\n' % n for n in range(count)) or '    pass\n'
+            (tests / name).write_text('class T(Case):\n' + body)
 
     def units(self, count):
         return odoo_shards.planning_units(['heavy', 'light'], count, self.addons)
@@ -185,6 +362,16 @@ class PlanningUnitsTest(unittest.TestCase):
 
     def test_a_module_with_one_test_file_stays_whole(self):
         self.assertEqual(odoo_shards.planning_units(['light'], 3, self.addons), {('light',): 2})
+
+    def test_a_module_without_meaningful_file_weights_stays_whole(self):
+        with mock.patch.object(odoo_shards, 'WHOLE_MODULES', frozenset({'heavy'})):
+            self.assertEqual(self.units(2), {('heavy',): 12, ('light',): 2})
+
+    def test_liwan_inventory_sales_stays_whole_above_the_mean(self):
+        modules = ['liwan_inventory_sales', 'liwan_hr']
+        inventory_sales = odoo_shards.weight('liwan_inventory_sales')
+        self.assertGreater(inventory_sales, sum(map(odoo_shards.weight, modules)) / 2)
+        self.assertEqual(odoo_shards.plan(2, modules), [['liwan_inventory_sales'], ['liwan_hr']])
 
     def test_a_split_module_that_does_not_import_all_tests_is_refused(self):
         for text in ('from . import test_a\n', '# import_all_tests(__name__)\n'):
@@ -250,8 +437,11 @@ class TestedModulesTest(unittest.TestCase):
 
 
 class CostFactorTest(unittest.TestCase):
-    def test_every_factor_names_a_release_module(self):
-        self.assertLessEqual(set(odoo_shards.COST_FACTOR), set(odoo_shards.release_modules()))
+    def test_every_factor_names_a_tested_module(self):
+        self.assertLessEqual(set(odoo_shards.COST_FACTOR), set(odoo_shards.tested_modules()))
+
+    def test_every_whole_module_is_a_tested_module(self):
+        self.assertLessEqual(odoo_shards.WHOLE_MODULES, set(odoo_shards.tested_modules()))
 
     def test_no_shard_outweighs_the_mean_by_more_than_fifteen_percent(self):
         for count in (4, 6):
@@ -285,7 +475,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(json.loads(self.output('matrix', '--modules', 'liwan_notify,liwan_tasks_pmo')), [1])
         self.assertEqual(self.output('tags', '1/1', '--modules', 'liwan_notify,liwan_tasks_pmo'),
                          '/liwan_notify,/liwan_tasks_pmo')
-        self.assertEqual(json.loads(self.output('matrix', '--modules', 'liwan_hr,liwan_hr_finance')), [1, 2])
+        self.assertEqual(json.loads(self.output('matrix', '--modules', 'liwan_inventory_sales,liwan_hr')), [1, 2])
 
     def test_extras_shard_is_the_lightest_shard_of_the_plan(self):
         for modules in (None, ['liwan_finance', 'liwan_hr', 'liwan_notify']):
