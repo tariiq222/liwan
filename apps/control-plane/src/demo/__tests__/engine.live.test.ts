@@ -3,10 +3,12 @@ import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
+import { transaction } from '../../db.js'
 import { DemoEffectFailure } from '../scheduler.js'
 import { demoStatus } from '../service.js'
+import { setReference, type ReferenceState } from '../transitions.js'
 import {
-  acceptedRequest, ageSession, claimOf, endDemo, engineOf, handoffRows, KEYS, lockWaiters, openDemoDatabase, pretendHost, queuedReferences, resetDemo, retryNow, runUntilIdle, sessionRow,
+  acceptedRequest, ageSession, claimOf, demoFrom, endDemo, engineOf, handoffRows, KEYS, lockWaiters, openDemoDatabase, pretendHost, queuedReferences, resetDemo, retryNow, runUntilIdle, sessionRow,
   SETTINGS, startDemo, storeCode, url, verifyCode, VISITOR, type PretendHost,
 } from './support-engine.js'
 
@@ -75,18 +77,91 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
     expect(await sessionRow(pool, sibling.sessionId)).toMatchObject({ state: 'active', registry_published: true })
   })
 
-  it('leaves the lead to a newer demo of it when the older one is dropped late', async () => {
-    const older = await runningDemo()
-    await endDemo(pool, older.sessionId, 'operator', true)
-    const { lead_id } = (await pool.query<{ lead_id: number }>('SELECT lead_id FROM demo_requests WHERE id=$1', [older.requestId])).rows[0]!
-    const newer = await acceptedRequest(pool, older.email, lead_id)
-    await storeCode(pool, newer.email)
-    expect(await verifyCode(pool, newer)).toMatchObject({ outcome: 'preparing' })
-    await runUntilIdle(pool, host)
-    expect(host.calls).toEqual(['clone', 'clone', 'drop'])
-    expect(await sessionRow(pool, older.sessionId)).toMatchObject({ state: 'dropped' })
-    expect(await queuedReferences(pool, older.requestId)).toEqual(['active'])
-    expect((await pool.query('SELECT id, reference_state FROM demo_requests ORDER BY reference_at DESC LIMIT 1')).rows).toEqual([{ id: newer.requestId, reference_state: 'active' }])
+  describe('the end of a demo on a lead with more than one form', () => {
+    const LEAD = 4_001
+    const ONE_VISITOR = 'visitor@mail.example.test'
+    const form = (email?: string) => acceptedRequest(pool, email, LEAD)
+    const report = (requestId: string, state: ReferenceState) => transaction(pool, client => setReference(client, requestId, state))
+    const end = async (sessionId: string) => { await endDemo(pool, sessionId, 'operator', true); await runUntilIdle(pool, host) }
+    /** What the lead was last told: the delivery sends the newest state of its requests and closes the others. */
+    const lastReported = async () => (await pool.query<{ id: string; state: string }>(
+      'SELECT id, reference_state AS state FROM demo_requests WHERE lead_id=$1 AND reference_state IS NOT NULL ORDER BY reference_at DESC LIMIT 1', [LEAD])).rows[0]
+
+    it('is not told over a newer demo when the older one is dropped late', async () => {
+      const older = await demoFrom(pool, await form(ONE_VISITOR))
+      await runUntilIdle(pool, host)
+      await endDemo(pool, older.sessionId, 'operator', true)
+      const newer = await demoFrom(pool, await form(ONE_VISITOR))
+      await runUntilIdle(pool, host)
+      expect(host.calls).toEqual(['clone', 'clone', 'drop'])
+      expect(await sessionRow(pool, older.sessionId)).toMatchObject({ state: 'dropped' })
+      expect(await queuedReferences(pool, older.requestId)).toEqual(['active'])
+      expect(await lastReported()).toEqual({ id: newer.requestId, state: 'active' })
+      await end(newer.sessionId)
+      expect(await lastReported()).toEqual({ id: newer.requestId, state: 'ended' })
+    })
+
+    it('follows the age of the demos, not of the forms, when the older form gets the newer demo', async () => {
+      const firstForm = await form(ONE_VISITOR), secondForm = await form(ONE_VISITOR)
+      await report(firstForm.requestId, 'pending')
+      await report(secondForm.requestId, 'pending')
+      const older = await demoFrom(pool, secondForm)
+      await runUntilIdle(pool, host)
+      await endDemo(pool, older.sessionId, 'operator', true)
+      const newer = await demoFrom(pool, firstForm)
+      await runUntilIdle(pool, host)
+      expect(host.calls).toEqual(['clone', 'clone', 'drop'])
+      expect(await sessionRow(pool, older.sessionId)).toMatchObject({ state: 'dropped' })
+      expect(await lastReported()).toEqual({ id: firstForm.requestId, state: 'active' })
+      await end(newer.sessionId)
+      expect(await sessionRow(pool, newer.sessionId)).toMatchObject({ state: 'dropped' })
+      expect(await lastReported()).toEqual({ id: firstForm.requestId, state: 'ended' })
+    })
+
+    it.each([
+      ['pending', 'after it ran', true], ['pending', 'before it reported anything', false],
+      ['refused', 'after it ran', true], ['refused', 'before it reported anything', false],
+    ] as const)('is told when a newer form was %s before the older form got the demo, and the demo ends %s', async (state, _when, ran) => {
+      const olderForm = await form(ONE_VISITOR), newerForm = await form(ONE_VISITOR)
+      await report(olderForm.requestId, 'pending')
+      await report(newerForm.requestId, state)
+      const demo = await demoFrom(pool, olderForm)
+      if (ran) await runUntilIdle(pool, host)
+      expect(await lastReported()).toEqual(ran ? { id: olderForm.requestId, state: 'active' } : { id: newerForm.requestId, state })
+      await end(demo.sessionId)
+      expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'dropped' })
+      expect(await lastReported()).toEqual({ id: olderForm.requestId, state: 'ended' })
+    })
+
+    it('is told when another form was refused while the demo was still being made', async () => {
+      const demo = await demoFrom(pool, await form())
+      await report((await form()).requestId, 'refused')
+      await runUntilIdle(pool, host)
+      expect(await lastReported()).toEqual({ id: demo.requestId, state: 'active' })
+      await end(demo.sessionId)
+      expect(await lastReported()).toEqual({ id: demo.requestId, state: 'ended' })
+    })
+
+    it('is not told over what another form reported after the demo did', async () => {
+      const demo = await demoFrom(pool, await form())
+      await runUntilIdle(pool, host)
+      const later = await form()
+      await report(later.requestId, 'refused')
+      await end(demo.sessionId)
+      expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'dropped' })
+      expect(await lastReported()).toEqual({ id: later.requestId, state: 'refused' })
+    })
+
+    it('is told for a demo that was extended after a newer one had ended', async () => {
+      const older = await demoFrom(pool, await form()), newer = await demoFrom(pool, await form())
+      await runUntilIdle(pool, host)
+      await end(newer.sessionId)
+      await pool.query("UPDATE demo_sessions SET expires_at=expires_at + interval '1 hour' WHERE id=$1", [older.sessionId])
+      await runUntilIdle(pool, host)
+      expect(await lastReported()).toEqual({ id: older.requestId, state: 'active' })
+      await end(older.sessionId)
+      expect(await lastReported()).toEqual({ id: older.requestId, state: 'ended' })
+    })
   })
 
   it('drops nothing while the file cannot be published', async () => {
