@@ -103,7 +103,9 @@ settings page needs the Turnstile site key), as the inbox groups do; secrets sta
 `controllers/lead_references.py`). It attaches one external record per `kind` to a lead (`liwan.crm.lead.reference`), and the
 opportunity carries them as `references`. The body, the answer and the last-write rule are in the spec, section 12. The key
 writes only on a lead its intake created or matched, open or closed; any other lead is the single 404. CRM shows `title` and
-`detail` as sent. Users read a reference where they read the lead and nobody writes one in the product.
+`detail` as sent. Users read a reference where they read the lead and nobody writes one in the product. The key's text can
+hold personal data, so the customer privacy export carries the references of the customer's leads and the erase deletes
+them (`models/privacy_hooks.py`); only the erase capability may delete one, and only where the caller reads the lead.
 
 ### Who takes a new lead
 

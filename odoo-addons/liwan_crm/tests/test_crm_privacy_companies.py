@@ -5,10 +5,11 @@ import logging
 
 import openpyxl
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_crm.tests.common import LiwanCrmCase
 from odoo.addons.liwan_customers.models import privacy_hooks
 
@@ -24,6 +25,8 @@ LEAD_FIELDS = (
     'country_id', 'function', 'website',
 )
 CALL_FIELDS = ('partner_phone', 'email_from')
+REFERENCE_FIELDS = ('external_id', 'title', 'detail', 'url')
+REFERENCES = 'crm_lead_references'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -63,7 +66,7 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
         return user
 
     def seed(self, company, customer=None, user=None, archived=False):
-        """One opportunity of the customer with one call, in ``company``; ``(lead, call)``."""
+        """One opportunity of the customer with one call and one reference, in ``company``; ``(lead, call)``."""
         customer = customer or self.customer
         type(self).number += 1
         phone = f'+96650555{self.number:04d}'
@@ -77,7 +80,16 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
             'name': 'Call', 'company_id': company.id, 'partner_id': customer.id, 'opportunity_id': lead.id,
             'partner_phone': phone, 'email_from': EMAIL, 'active': not archived,
         })
+        self.make_reference(lead)
         return lead, call
+
+    def make_reference(self, lead):
+        return self.env['liwan.crm.lead.reference'].create({
+            'lead_id': lead.id, 'kind': 'trial', 'external_id': f'subject-{lead.id}', 'title': f'{NAME} workspace',
+            'state': 'active', 'detail': f'Opened for {EMAIL}', 'url': 'https://subject.example.test/w',
+            'expires_at': fields.Datetime.to_datetime('2030-01-02 09:00:00'),
+            'reported_at': fields.Datetime.to_datetime('2026-01-02 09:00:00'),
+        })
 
     # ------------------------------------------------------------ observations
 
@@ -89,6 +101,10 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
         )
         return leads, calls
 
+    def references(self, customer):
+        """The lead references that exist for the customer, whoever may see them."""
+        return self.env['liwan.crm.lead.reference'].search([('lead_id.partner_id', '=', customer.id)])
+
     def snapshot(self, customer):
         self.env.invalidate_all()
         leads, calls = self.matching(customer)
@@ -96,6 +112,7 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
             self.env['res.partner'].browse(customer.id).name,
             [(lead.id, lead.name, *(lead[name] for name in LEAD_FIELDS)) for lead in leads],
             [(call.id, *(call[name] for name in CALL_FIELDS)) for call in calls],
+            [(row.id, *(row[name] for name in REFERENCE_FIELDS)) for row in self.references(customer)],
         )
 
     def leftovers(self, customer):
@@ -106,8 +123,12 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
             ('crm.lead', lead.id, lead.company_id.name) for lead in leads
             if any(lead[name] for name in LEAD_FIELDS) or lead.name != privacy_hooks.ERASED_NAME % lead.id
         ]
-        return left + [
+        left += [
             ('crm.phonecall', call.id, call.company_id.name) for call in calls if any(call[name] for name in CALL_FIELDS)
+        ]
+        # A reference is deleted whole, so any that is left is a leftover.
+        return left + [
+            ('liwan.crm.lead.reference', row.id, row.company_id.name) for row in self.references(customer)
         ]
 
     def logged(self, customer):
@@ -299,3 +320,76 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
             'PRIVACY-EVIDENCE %s: not_covered=%s; after erase the lead note exists=%s, the lead attachment exists=%s',
             self._testMethodName, preview['not_covered'], bool(message.exists()), bool(attachment.exists()),
         )
+
+    def test_the_export_has_every_lead_reference_of_the_customer(self):
+        lead, _call = self.seed(self.branch)
+        archived_lead, _archived_call = self.seed(self.branch, archived=True)
+        other = self.make_reference(self.make_lead(None, company=self.branch, contact_name='Someone Else'))
+        self.as_user(self.role_in_branch_only('pc_crm_ref_exporter'))
+        response = self.privacy_post(self.customer, 'export', {'reason': 'Access request'})
+        self.assertEqual(response.status_code, 200, response.text)
+        workbook = openpyxl.load_workbook(io.BytesIO(response.content))
+        header, *rows = workbook['CRM lead references'].values
+        self.assertEqual(header, (
+            'id', 'lead_id', 'kind', 'external_id', 'title', 'state', 'detail', 'url', 'expires_at', 'reported_at',
+        ))
+        exported = {row[1]: dict(zip(header, row, strict=True)) for row in rows}
+        self.assertEqual((len(rows), set(exported)), (2, {lead.id, archived_lead.id}))
+        self.assertNotIn(other.id, [row[0] for row in rows])
+        row = exported[lead.id]
+        self.assertEqual(
+            [row[name] for name in ('id', 'kind', 'external_id', 'title', 'state', 'detail', 'url')],
+            [
+                lead.liwan_reference_ids.id, 'trial', f'subject-{lead.id}', f'{NAME} workspace', 'active',
+                f'Opened for {EMAIL}', 'https://subject.example.test/w',
+            ],
+        )
+        self.assertEqual((str(row['expires_at']), str(row['reported_at'])), ('2030-01-02 09:00:00', '2026-01-02 09:00:00'))
+
+    def test_the_preview_counts_the_lead_references_and_the_erase_deletes_them(self):
+        for company in (self.company, self.branch):
+            self.seed(company)
+            self.seed(company, archived=True)
+        other = self.make_reference(self.make_lead(None, company=self.branch, contact_name='Someone Else'))
+        user = self.caller('pc_crm_ref_full', self.company, {
+            self.company: [ADMIN, MANAGER], self.branch: [ADMIN, MANAGER],
+        })
+        preview, response = self.preview_then_erase(user, self.customer)
+        self.assertEqual(response.status_code, 200, response.text)
+        previewed = {item['key']: item for item in preview['items']}[REFERENCES]
+        self.assertEqual(
+            (previewed['owner'], previewed['action'], previewed['count'], previewed['complete']),
+            ('liwan_crm', 'erase', 4, True),
+        )
+        self.assertEqual({item['key']: item['count'] for item in response.json()['items']}[REFERENCES], 4)
+        self.env.invalidate_all()
+        self.assertFalse(self.references(self.customer))
+        self.assertTrue(other.exists())
+
+    def test_the_lead_references_of_a_caller_without_crm_read_are_incomplete_and_stay(self):
+        self.seed(self.branch)
+        user = self.caller('pc_crm_ref_no_role', self.company, {self.company: [ADMIN], self.branch: [ADMIN]})
+        before = self.snapshot(self.customer)
+        preview, response = self.preview_then_erase(user, self.customer)
+        previewed = {item['key']: item for item in preview['items']}[REFERENCES]
+        self.assertEqual((previewed['count'], previewed['complete']), (0, False))
+        self.assertIn(
+            {'key': REFERENCES, 'owner': 'liwan_crm', 'reason': 'caller_cannot_reach_all_records'}, preview['incomplete'],
+        )
+        self.assert_refused_incomplete(response, self.customer, before)
+
+    def test_lead_references_the_caller_cannot_delete_are_refused_before_any_write(self):
+        # The CRM manager changes the lead and the call, and holds no erase capability, so deletes no reference.
+        self.seed(self.company)
+        before = self.snapshot(self.customer)
+        hooks = self.env['liwan.customers.privacy.hooks'].with_user(self.manager)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            hooks._liwan_subject_erase(self.customer.with_user(self.manager))
+        error = caught.exception
+        self.assertEqual(
+            (error.status, error.code, error.details['incomplete']),
+            (409, 'erase_incomplete', [
+                {'key': REFERENCES, 'owner': 'liwan_crm', 'reason': 'caller_cannot_reach_all_records'},
+            ]),
+        )
+        self.assert_nothing_written(self.customer, before)

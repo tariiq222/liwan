@@ -94,7 +94,8 @@
 
     <!-- A lead reference is visible where its lead is: rules are evaluated in an elevated environment, so the `any`
          below repeats the opportunity read rule verbatim, as the call rule does. Keep them in step. The machine identity
-         of the integration keys writes the references of its request's company (`company_id` is the lead's). -->
+         of the integration keys writes the references of its request's company (`company_id` is the lead's). The same rule
+         limits the delete of the customer privacy erase. -->
     <record id="rule_liwan_crm_lead_reference_visibility" model="ir.rule">
         <field name="name">liwan CRM lead references: visible with their opportunity</field>
         <field name="model_id" ref="model_liwan_crm_lead_reference"/>

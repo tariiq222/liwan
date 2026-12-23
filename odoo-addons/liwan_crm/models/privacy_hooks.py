@@ -19,6 +19,7 @@ CALL_PERSONAL_FIELDS = ('partner_phone', 'email_from')
 OWNER = 'liwan_crm'
 LEAD_KEY = 'crm_leads'
 CALL_KEY = 'crm_calls'
+REFERENCE_KEY = 'crm_lead_references'
 
 
 def lead_domain(partners):
@@ -31,15 +32,22 @@ def call_domain(partners):
     return ['|', ('partner_id', 'in', partners.ids), ('opportunity_id.partner_id', 'in', partners.ids)]
 
 
+def reference_domain(partners):
+    """The external records attached to the opportunities of the parties."""
+    return [('lead_id.partner_id', 'in', partners.ids)]
+
+
 class LiwanCrmPrivacyHooks(models.AbstractModel):
-    """What CRM holds about a customer: the opportunities and calls linked to it. Erasing replaces the copied name with
-    the erase placeholder, clears the phone, the emails, the address, the job position, the website and the company
-    custom values, and keeps the commercial facts (stage, package, prices, outcome) and the link to the customer.
+    """What CRM holds about a customer: the opportunities and calls linked to it, and the lead references of those
+    opportunities. Erasing replaces the copied name with the erase placeholder, clears the phone, the emails, the
+    address, the job position, the website and the company custom values, and keeps the commercial facts (stage,
+    package, prices, outcome) and the link to the customer. A reference is the text of another system, so it is deleted.
 
     It runs as the caller, so it reaches what the ACLs and record rules show them in every company of the session,
     the current one or not. The service compares that with what exists, through the domains declared in
     ``_liwan_subject_coverage``, and the preview then says ``complete: false``. An erase is refused (409
-    ``erase_incomplete``) before any hook writes when the caller reads an opportunity or a call they may not change.
+    ``erase_incomplete``) before any hook writes when the caller reads an opportunity or a call they may not change, or
+    a reference they may not delete.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -49,25 +57,30 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
             **super()._liwan_subject_coverage(),
             LEAD_KEY: ('crm.lead', lead_domain),
             CALL_KEY: ('crm.phonecall', call_domain),
+            REFERENCE_KEY: ('liwan.crm.lead.reference', reference_domain),
         }
 
     @api.model
     def _liwan_crm_subject(self, partners):
-        """``(leads, calls)`` linked to the parties, archived ones included, as the caller reaches them; none of a model
-        with no read ACL (the service then finds a difference and says ``complete: false``). The ACL and the rules, not
-        ``crm.leads.read`` in the current company: a session also reads the companies where the caller holds it."""
+        """``(leads, calls, references)`` linked to the parties, those of archived records included, as the caller
+        reaches them; none of a model with no read ACL (the service then finds a difference and says
+        ``complete: false``). The ACL and the rules, not ``crm.leads.read`` in the current company: a session also reads
+        the companies where the caller holds it."""
         leads, calls = self.env['crm.lead'], self.env['crm.phonecall']
+        references = self.env['liwan.crm.lead.reference']
         if not leads.has_access('read'):
-            # The call domain goes through the opportunity, so without that ACL no call is reached either.
-            return leads, calls
+            # Calls and references are reached through the opportunity, so without that ACL neither is.
+            return leads, calls, references
         leads = leads.with_context(active_test=False).search(lead_domain(partners))
         if calls.has_access('read'):
             calls = calls.with_context(active_test=False).search(call_domain(partners))
-        return leads, calls
+        if references.has_access('read'):
+            references = references.search([('lead_id', 'in', leads.ids)])
+        return leads, calls, references
 
     @api.model
     def _liwan_subject_export(self, partners):
-        leads, calls = self._liwan_crm_subject(partners)
+        leads, calls, references = self._liwan_crm_subject(partners)
         return [
             *super()._liwan_subject_export(partners),
             {
@@ -93,24 +106,37 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
                     for call in calls
                 ],
             },
+            {
+                'key': REFERENCE_KEY, 'title': 'CRM lead references',
+                'header': ['id', 'lead_id', 'kind', 'external_id', 'title', 'state', 'detail', 'url', 'expires_at',
+                           'reported_at'],
+                'rows': [
+                    [reference.id, reference.lead_id.id, reference.kind, reference.external_id, reference.title,
+                     reference.state, reference.detail, reference.url, reference.expires_at, reference.reported_at]
+                    for reference in references
+                ],
+            },
         ]
 
     @api.model
     def _liwan_subject_erase_preview(self, partners):
-        leads, calls = self._liwan_crm_subject(partners)
+        leads, calls, references = self._liwan_crm_subject(partners)
         return [
             *super()._liwan_subject_erase_preview(partners),
             {'key': LEAD_KEY, 'owner': OWNER, 'action': ACTION_ERASE, 'count': len(leads)},
             {'key': CALL_KEY, 'owner': OWNER, 'action': ACTION_ERASE, 'count': len(calls)},
+            {'key': REFERENCE_KEY, 'owner': OWNER, 'action': ACTION_ERASE, 'count': len(references)},
         ]
 
     @api.model
     def _liwan_subject_erase(self, partners):
-        leads, calls = self._liwan_crm_subject(partners)
+        leads, calls, references = self._liwan_crm_subject(partners)
         incomplete = [
             {'key': key, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}
-            for key, records in ((LEAD_KEY, leads), (CALL_KEY, calls))
-            if records and not records.has_access('write')
+            for key, records, operation in (
+                (LEAD_KEY, leads, 'write'), (CALL_KEY, calls, 'write'), (REFERENCE_KEY, references, 'unlink'),
+            )
+            if records and not records.has_access(operation)
         ]
         if incomplete:
             # Before the writes of any other hook: a refusal leaves nothing changed.
@@ -125,4 +151,5 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
                 **cleared, 'name': ERASED_NAME % lead.id, PROPERTIES_FIELD: False,
             })
         calls.with_context(tracking_disable=True).write({name: False for name in CALL_PERSONAL_FIELDS})
-        return {**counts, LEAD_KEY: len(leads), CALL_KEY: len(calls)}
+        references.unlink()
+        return {**counts, LEAD_KEY: len(leads), CALL_KEY: len(calls), REFERENCE_KEY: len(references)}
