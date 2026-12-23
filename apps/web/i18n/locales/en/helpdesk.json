@@ -249,6 +249,10 @@
       },
       "portalEnabled": "Customer page",
       "portalEnabledHint": "A link through which the customer reads the ticket, replies and closes it without an account.",
+      "requesterAckMail": "Request received email",
+      "requesterAckMailHint": "Sent to the requester when their ticket is created, with its number, the next step and the follow-up link.",
+      "requesterReplyMail": "Agent reply email",
+      "requesterReplyMailHint": "Sent to the requester when an agent replies publicly, with the reply, the ticket number and the follow-up link.",
       "customerStageMail": "Email the customer when the ticket stage changes",
       "customerStageMailHint": "When the customer is emailed about their ticket's stage.",
       "stageMail": {

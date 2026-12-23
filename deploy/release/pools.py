@@ -37,6 +37,10 @@ IMAGE_SETS = (CUSTOMER_SET, VENDOR_SET)
 # is refused by that pool; the mapping only substitutes names, the ``VENDOR_SUFFIX`` of ``deploy/image_pins.py`` decides which builds
 # are vendor builds (the document lists one beside every customer image and a customer pool never pulls it).
 VENDOR_IMAGES = {'liwan-odoo-vendor': 'liwan-odoo', 'liwan-web-vendor': 'liwan-web'}
+# The host platforms a pool of each image set may run on. The release document is uniform (every reference covers both), so the
+# host decides which digest a pool takes; a customer pool is amd64 only, the vendor pool (the Liwan host) may run on either. A pool
+# on a platform its set does not list is refused before anything is fetched, and never falls back to another architecture.
+HOST_PLATFORMS = {CUSTOMER_SET: ('linux/amd64',), VENDOR_SET: ('linux/amd64', 'linux/arm64')}
 DEFAULT_POOL = 'default'
 # The legacy state of a host that predates pools is moved into its one pool's state directory, except these two entries
 # of the environment directory: the one run-per-environment lock and the pool root that now holds the state.
@@ -110,6 +114,20 @@ class Plan:
     @property
     def owner_paths(self) -> PoolPaths:
         return self.paths(self.owner)
+
+
+def allowed_platforms(image_set: str) -> tuple[str, ...]:
+    """The host platforms a pool on ``image_set`` may run on."""
+    return HOST_PLATFORMS[image_set]
+
+
+def require_platform(image_set: str, host_platform: str, pool_id: str) -> None:
+    """Refuse a pool whose host platform its image set does not allow, before any fetch or run record."""
+    allowed = allowed_platforms(image_set)
+    if host_platform not in allowed:
+        raise ReleaseError('pool_platform_refused', EXIT_REFUSED,
+                           f'pool {pool_id!r} runs the {image_set} image set, which allows {", ".join(allowed)} only, '
+                           f'and this host is {host_platform}')
 
 
 def _ids(value: str | None) -> tuple[str, ...]:

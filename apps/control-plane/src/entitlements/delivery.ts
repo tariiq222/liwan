@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { PoolClient } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
-import type { ReleaseEntitlement } from './store.js'
+import type { ReleaseEntitlement, ReleaseSource } from './store.js'
 
 type Queryable = Pick<PoolClient, 'query'>
 /** What a re-delivery of the tenant's applied revision needs: the revision and its entitlement, the registry binding and its release. */
@@ -45,4 +45,46 @@ export async function enqueueDelivery(client: PoolClient, target: DeliveryTarget
     authority: { order_id: target.releaseId, operation_id, previous_revision_id: target.appliedRevisionId, target_revision_id: target.appliedRevisionId,
       entitlement,
       branches: { apply: [], archive: [] }, ...expiry, ...(aiPush ? { ai_push: true as const } : {}) } }, { unique })
+}
+
+/**
+ * Queues the delivery of a new release (a revision the tenant does not run yet), where `enqueueDelivery` re-delivers the
+ * applied one. The release, its revision and the entitlement the caller computed (live AI keys included) name what the
+ * tenant must run; `previousRevisionId` is the revision it runs now (null before the first delivery). The tenant never
+ * locks itself on a date: no trial end and no commercial expiry. A job is keyed on the tenant and the target revision,
+ * so a release is queued once.
+ */
+export async function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: string; releaseId: string; revisionId: string; previousRevisionId: string | null
+  entitlement: ReleaseEntitlement; binding: Record<string, any>; coverageRevision: number }) {
+  const { binding } = input
+  const operation_id = randomUUID()
+  return enqueueReconfigureJob(client, { schemaVersion: 1, operation: 'reconfigure', requestId: operation_id, controlTenantId: input.tenantId, host: binding.host,
+    binding: { tenantId: binding.tenant_id, database: binding.database_name, filestore: binding.filestore, registryRevision: Number(binding.registry_revision) },
+    authority: { order_id: input.releaseId, operation_id, previous_revision_id: input.previousRevisionId, target_revision_id: input.revisionId,
+      entitlement: input.entitlement, branches: { apply: [], archive: [] }, trial_ends_at: null,
+      commercial_valid_until: null, commercial_valid_until_revision: input.coverageRevision } })
+}
+
+/**
+ * The job must deliver the newest authorized release of its source. The tenant runs one revision at a time and refuses any
+ * other predecessor (`stale_target`), so a superseded release is never delivered.
+ */
+export async function assertNewestAuthorized(client: Queryable, job: SharedReconfigureJob, source: ReleaseSource): Promise<void> {
+  const newest = (await client.query(`SELECT id,revision_id FROM entitlement_releases WHERE control_tenant_id=$1 AND source=$2 AND authorized
+    ORDER BY created_at DESC,id DESC LIMIT 1`, [job.controlTenantId, source])).rows[0]
+  if (!newest || newest.id !== job.authority.order_id || newest.revision_id !== job.authority.target_revision_id) throw Error('stale_target')
+}
+
+/**
+ * An expired claim can precede the transaction that records the start journal. Put that job back through normal dispatch,
+ * for an authorized unapplied release of `source` (a job of a revoked release stays refused).
+ */
+export async function requeueUnstartedReleases(pool: Pool, source: ReleaseSource): Promise<void> {
+  await pool.query(`UPDATE shared_jobs job SET state='queued'
+    FROM entitlement_releases rel JOIN tenants tenant ON tenant.id=rel.control_tenant_id
+    WHERE rel.id::text=job.payload#>>'{authority,order_id}' AND rel.control_tenant_id=job.control_tenant_id
+    AND rel.source=$1 AND rel.authorized AND rel.applied_at IS NULL
+    AND tenant.commercial_mode='saas' AND tenant.operations_enabled=true
+    AND job.payload->>'operation'='reconfigure'
+    AND job.state='needs_intervention' AND job.attempt_id IS NOT NULL AND job.journal IS NULL`, [source])
 }

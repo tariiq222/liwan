@@ -187,6 +187,15 @@ Unmerged branches and local lanes are not tracked here; check live state with
   of the e-mail, and the confirmation of the order by the payment through the Sales path; it reuses the pay page and the
   gateway of the shared service `liwan_payments`. Its contract is `odoo-addons/liwan_sales/README.md`. Plan:
   `docs/superpowers/plans/2026-11-14-liwan-sales.md`.
+- `odoo-addons/liwan_subscriptions` (application, rank 4) owns customers' subscriptions: `liwan.subscription` with its
+  lines, charges, log and notices, the state machine `founding | active | suspended | ended`, the due charge and the
+  billing and refund reports a billing bridge calls, the timers (hourly cron), the customer mail and seller bell
+  notices, the tenant's settings (grace, suspension, default cycle and notices), the `/api/v1/subscriptions` routes,
+  `subscriptions.enabled`, the five `subscriptions.*` capabilities and the built-in role `subscriptions_manager`. A
+  customer comes from `liwan_customers`, a product from `liwan_products`, and the mail and bell from `liwan_notify`. It
+  makes no invoice itself. Pages are under `/subscriptions` in `apps/web`, its settings at
+  `/settings/apps/subscriptions`; its AI agent and tool are registered inside `liwan_subscriptions` itself. It has no
+  `sudo()`. Its contract is `odoo-addons/liwan_subscriptions/README.md`.
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,
@@ -379,6 +388,10 @@ Unmerged branches and local lanes are not tracked here; check live state with
   posting, through stock's `account.move.action_post`) and its two settings `invoice_down_payment` and `invoice_actor` on
   `liwan.sales.settings`. It defines no model and elevates nothing: the invoice and the order's invoicing facts belong to the
   Sales plan, which holds the one documented `sudo()`.
+- `odoo-addons/liwan_subscriptions_finance` (bridge, rank 5, `auto_install` on `liwan_subscriptions` and `liwan_finance`) owns
+  the hourly run that makes and posts the customer invoice of what Subscriptions says is due, the `liwan_subscription_id` of
+  an invoice, and the reports of a posted, paid, voided or refunded invoice back to Subscriptions. It adds no route and no
+  model, and has no `sudo()`; see its `README.md`.
 - `odoo-addons/liwan_inventory_finance` (bridge, rank 5, `auto_install` on `liwan_inventory` and `liwan_finance`, depends on stock
   `stock_account`) owns the two inventory settings `valuation` (`periodic | real_time`) and `cost_method`
   (`standard | average | fifo`), stored on the root company's stock fields (`inventory_valuation`, `cost_method`), declared
@@ -404,7 +417,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `packages/contracts/src/<namespace>` holds the Zod wire contracts (current namespaces: `access`, `ai`,
   `appointments`, `auth`, `chat`, `common`, `crm`, `customers`, `documents`, `finance`, `helpdesk`, `hr`,
   `inbox`, `integrations`, `inventory`, `mail`, `maintenance`, `meetings`, `operations`, `payments`, `pmo`, `products`,
-  `purchase`, `sales`, `storage`, `tasks`, `telephony`, `tenant-export`); each has a barrel re-exported from `src/index.ts`.
+  `purchase`, `sales`, `storage`, `subscriptions`, `tasks`, `telephony`, `tenant-export`); each has a barrel re-exported
+  from `src/index.ts`.
 - `apps/web` holds Nuxt pages, components, composables, and per-pillar locale
   files. `/hr` is the shipped HR directory; `/people` is not the HR route.
   PMO components live in `app/components/pmo/{projects,tasks}`, personal-task

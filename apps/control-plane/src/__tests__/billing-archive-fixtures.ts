@@ -18,6 +18,8 @@ export const ID = {
   adjustmentCredit: uuid(80), adjustmentRefund: uuid(81),
   outboxRefund: uuid(90), outboxIntervention: uuid(91), outboxOther: uuid(92), outboxToken: uuid(93),
   auditStep: uuid(100), auditSettings: uuid(101), auditOther: uuid(102), auditMetadata: uuid(103),
+  auditGrant: uuid(104), auditAdopted: uuid(105), auditSuspended: uuid(106), auditActivated: uuid(107),
+  sourceTenant: uuid(4), sourceRelease: uuid(301), sourceRevision: uuid(302), sourceSwitch: uuid(303), activationAutomatic: uuid(304), activationManual: uuid(305), sourceIssue: uuid(306), sourceIssueResolved: uuid(307),
 }
 /** Values that must never appear in any data file of an archive. */
 export const SECRETS = {
@@ -30,11 +32,19 @@ export const SECRETS = {
   deletionCodeHash: 'fixture-code-hash',
   evidence: 'FIXTURE_DELETION_EVIDENCE',
   hostReceipt: 'FIXTURE_HOST_RECEIPT',
+  portalToken: 'FIXTURE_PORTAL_TOKEN',
+  sourceAdminName: 'Fixture Source Administrator',
+  sourceAdminLogin: 'fixture-source-admin@secret.example',
+  sourcePhone: '+966511111111',
+  sourceEmail: 'fixture-contact@secret.example',
+  sourceStreet: 'Fixture Contact Street',
+  sourceLogo: 'https://logo.example.test/FIXTURE_LOGO',
+  workspaceHost: 'fixture-workspace-host.example',
 }
 /** Excluded column names an archive's data files must not carry (the manifest and schema.json name them on purpose). */
 /** The provider's intent id of the live form attempt: archived on purpose (it pays nothing without the vendor's keys). */
 export const INTENT_REF = 'pi_FIXTURE_INTENT_REF'
-export const WITHHELD_NAMES = ['callback_secret', 'redirect_url', 'provider_token', 'token_fingerprint', 'exp_month', 'exp_year', 'admin_login', 'admin_name', 'code_hash', 'evidence']
+export const WITHHELD_NAMES = ['callback_secret', 'redirect_url', 'provider_token', 'token_fingerprint', 'exp_month', 'exp_year', 'admin_login', 'admin_name', 'code_hash', 'evidence', 'customer_portal_url', 'workspace_url']
 export const RECEIPT_BYTES = Buffer.from('%PDF-1.4 fixture receipt')
 export const TOKEN_BOX = Buffer.concat([Buffer.from([5]), Buffer.from('ring1', 'latin1'), Buffer.alloc(12, 7), Buffer.alloc(16, 9), Buffer.from('FIXTURE_SEALED_TOKEN_BODY')])
 export const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
@@ -162,6 +172,40 @@ async function seed(client: Client) {
   await q("INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,code_hash,code_expires_at,plan) VALUES($1,$2,'requested','2026-12-10T00:00:00Z','account:1',$3,'2026-12-11T00:00:00Z',$4)", [request, ID.customer, Buffer.from(SECRETS.deletionCodeHash), JSON.stringify({ steps: [] })])
   await q('INSERT INTO tenant_deletion_steps(request_id,step,state,evidence) VALUES($1,\'preflight\',\'done\',$2)', [request, JSON.stringify({ note: SECRETS.evidence })])
   await q("SELECT setval('invoice_number_seq', 9, true)")
+  await seedBillingSource(client)
+}
+
+/** The rows of a tenant the Liwan instance feeds (schema_100, schema_101): the snapshot with its secrets, the activations, the credits, the write-backs and the issues. */
+async function seedBillingSource(client: Client) {
+  const q = (sql: string, params: unknown[] = []) => client.query(sql, params)
+  await q("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Fixture Source Tenant','saas','dedicated_managed','target-2',false)", [ID.sourceTenant])
+  const entitlement = { modules: ['liwan_crm'], features: { 'crm.enabled': true }, digest: 'f'.repeat(64), compiler_version: '1' }
+  await q("INSERT INTO entitlement_releases(id,control_tenant_id,source,revision_id,entitlement,authorized,applied_at) VALUES($1,$2,'billing_source',$3,$4,true,'2026-12-22T10:00:00Z')", [ID.sourceRelease, ID.sourceTenant, ID.sourceRevision, JSON.stringify(entitlement)])
+  await q("INSERT INTO entitlement_state(control_tenant_id,applied_release_id,status,source) VALUES($1,$2,'active','billing_source')", [ID.sourceTenant, ID.sourceRelease])
+  await q("INSERT INTO entitlement_source_switches(id,control_tenant_id,from_source,to_source,actor,reason) VALUES($1,$2,'manual','billing_source','cli:fixture','move to the Liwan instance')", [ID.sourceSwitch, ID.sourceTenant])
+  const snapshot = (id: number, status: string, contact: boolean) => ({ id, revision: 3, external_ref: `ref-${id}`, customer: { id: 7, external_ref: 'customer-7' },
+    company_profile: { name: 'Fixture Source Co', legal_name: 'Fixture Source LLC', tax_number: '300000000000003', commercial_registration: '1010000001',
+      address: contact ? { street: SECRETS.sourceStreet, city: 'Riyadh', postal_code: '11111', country_code: 'SA' } : null, phone: contact ? SECRETS.sourcePhone : null, email: contact ? SECRETS.sourceEmail : null, logo_url: contact ? SECRETS.sourceLogo : null },
+    admin: { name: SECRETS.sourceAdminName, login: SECRETS.sourceAdminLogin }, lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null }, { product_code: 'USERS', quantity: 5, free_until: '2027-01-31' }],
+    cycle: 'yearly', status, founding_ends_on: null, renewal_date: '2027-12-01', covered_until: '2027-11-30', delivery_state: 'delivered',
+    customer_portal_url: contact ? `https://billing.example.test/my/statement?access_token=${SECRETS.portalToken}` : null, updated_at: '2026-12-22T09:00:00.000Z' })
+  // two- and one-digit ids: the archive orders them as numbers
+  await q("INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,pull_seen_revision,control_tenant_id,bound_at,evaluated_at,delivery_attempts,delivery_attempts_key) VALUES(41,3,$1,'event',3,$2,'2026-12-22T09:00:00Z',now(),1,'3:fixture:digest')", [JSON.stringify(snapshot(41, 'active', true)), ID.sourceTenant])
+  await q("INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,hold,held_since) VALUES(5,3,$1,'pull','unbound','2026-12-22T09:00:00Z')", [JSON.stringify(snapshot(5, 'founding', false))])
+  await q("INSERT INTO billing_source_activations(id,subscription_id,kind,actor,reason,revision) VALUES($1,41,'automatic','billing_source','source_status_active',3)", [ID.activationAutomatic])
+  await q("INSERT INTO billing_source_activations(id,subscription_id,kind,actor,reason,valid_until,ended_at,end_cause,ended_by) VALUES($1,41,'manual','cli:fixture','customer paid by transfer','2026-12-31','2026-12-23T00:00:00Z','superseded','billing_source')", [ID.activationManual])
+  await q(`INSERT INTO billing_source_pack_credits(invoice_id,line_no,customer_ref,product_code,quantity,state,cause,kind,amount,control_tenant_id,credited_at) VALUES
+    (7781,0,'customer-7','PACK-AI',2,'credited',NULL,'ai',9007199254740993,$1,'2026-12-22T11:00:00Z'), (7781,1,'customer-7','PACK-STORAGE',1,'credited',NULL,'storage',10240,$1,'2026-12-22T11:00:00Z'),
+    (900,0,'customer-9','PACK-AI',1,'held','customer_unknown','ai',NULL,NULL,NULL), (900,1,'customer-9','PACK-NEW',1.5,'unmapped',NULL,NULL,NULL,NULL,NULL)`, [ID.sourceTenant])
+  await q("INSERT INTO billing_source_writebacks(subscription_id,kind,body,reported_at,acknowledged_at) VALUES(41,'delivery',$1,'2026-12-22T10:00:00Z','2026-12-22T10:00:00Z'),(41,'usage',$2,now(),NULL)",
+    [JSON.stringify({ state: 'delivered', workspace_url: `https://${SECRETS.workspaceHost}` }), JSON.stringify({ lines: [{ product_code: 'USERS', used: 3, limit: 5 }] })])
+  await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'delivery_failed','subscription:41',$2)", [ID.sourceIssue, JSON.stringify({ code: 'tenant_unreachable' })])
+  await q("INSERT INTO billing_source_issues(id,kind,subject,detail,resolved_at) VALUES($1,'event_gap','sequence:206-208',$2,now())", [ID.sourceIssueResolved, JSON.stringify({ from: '206', to: '208' })])
+  const audit = (id: string, action: string, subject: string, metadata: unknown) => q("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'cli:fixture',$2,$3,'fixture',$4)", [id, action, subject, JSON.stringify(metadata)])
+  await audit(ID.auditGrant, 'entitlement.manual_granted', ID.sourceTenant, { apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true })
+  await audit(ID.auditAdopted, 'tenant.billing_source_adopted', ID.sourceTenant, { subscription_id: '41', from_source: 'manual' })
+  await audit(ID.auditSuspended, 'tenant.vendor_suspended', ID.sourceTenant, { source: 'billing_source' })
+  await audit(ID.auditActivated, 'subscription.billing_source_activated', '41', { valid_until: '2026-12-31' })
 }
 
 /** Creates the scratch database, migrates it, seeds it and makes a read-only role with exactly the grants the `grants` command prints. */
