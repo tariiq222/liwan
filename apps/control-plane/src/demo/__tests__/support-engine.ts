@@ -62,8 +62,9 @@ export function verifyCode(pool: Pool, request: { requestId: string; email: stri
 }
 export type StartedDemo = { requestId: string; email: string; sessionId: string; statusSecret: string }
 /** A form, its code and the right answer to it. */
-export async function startDemo(pool: Pool, email?: string): Promise<StartedDemo> {
-  const request = await acceptedRequest(pool, email)
+export const startDemo = async (pool: Pool, email?: string): Promise<StartedDemo> => demoFrom(pool, await acceptedRequest(pool, email))
+/** The demo a form gets for the right code. */
+export async function demoFrom(pool: Pool, request: { requestId: string; email: string }): Promise<StartedDemo> {
   await storeCode(pool, request.email)
   const outcome = await verifyCode(pool, request)
   if (outcome.outcome !== 'preparing') throw new Error(`expected a demo, got ${outcome.outcome}`)
