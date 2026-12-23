@@ -8,8 +8,8 @@
 
 export const TOOL_VERSION = '1'
 export const ARCHIVE_FORMAT = 'liwan-billing-archive/1'
-/** The newest migration this registry was written against (schema_099). A database on another version aborts the run. */
-export const SCHEMA_VERSION = 99
+/** The newest migration this registry was written against. A database on another version aborts the run. */
+export const SCHEMA_VERSION = 101
 
 /** Why a row is left out of an archive table. A row matching none of its table's exclusions is archived. */
 export type Exclusion = { reason: string; where: string; listIds?: boolean }
@@ -33,8 +33,11 @@ export type Col = {
   needs?: [table: string, column: string][]
 }
 export type Withheld = { column: string; reason: string }
-/** A reference the closure check follows: every non-NULL value of `column` must be a key of one of `to`, or an excluded row, or it is an anomaly. */
-export type Ref = { column: string; to: string[] }
+/**
+ * A reference the closure check follows: every non-NULL value of `column` must be a key of one of `to`, or an excluded row, or it is an anomaly.
+ * `when` limits it to the rows whose column holds that value: elsewhere `column` names something the archive has no table for.
+ */
+export type Ref = { column: string; to: string[]; when?: { column: string; value: string } }
 
 export type TableSpec = {
   name: string
@@ -103,6 +106,16 @@ const OUTBOX_PAYLOAD: Tree = {
   order_id: true, attempt_id: true, payment_id: true, event_id: true, duplicate: true, automatic: true, reference: true, adjustment_id: true,
   requested_by: true, reason: true, refunded: MONEY, had_error: true,
 }
+/** A Liwan subscription snapshot (events/catalogue.ts subscriptionSnapshotSchema) once SOURCE_SNAPSHOT_WITHHELD is removed in SQL: who is billed for what, and until when. */
+const SOURCE_SNAPSHOT: Tree = {
+  id: true, revision: true, external_ref: true, customer: { id: true, external_ref: true },
+  company_profile: { name: true, legal_name: true, tax_number: true, commercial_registration: true },
+  lines: { product_code: true, quantity: true, free_until: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
+  delivery_state: true, updated_at: true,
+}
+/** The detail of a billing-source issue (billing-source/issues.ts): codes, counts, dates and fixed error classes, so `code`, `error` and `to` are named here past the deny list. */
+const ISSUE_DETAIL: Tree = Object.fromEntries(['attempts', 'cause', 'code', 'count', 'error', 'failures', 'from', 'hold', 'product_code', 'pulled', 'releases', 'revision',
+  'since', 'stored', 'subscription', 'to', 'valid_until', 'writeback'].map(key => [key, true]))
 const BILLING_SETTINGS_VIEW = ['refund_window_days', 'onboarding_fee_minor', 'onboarding_currency', 'onboarding_exponent', 'bank_account_name', 'bank_account_number',
   'bank_iban', 'bank_instructions_ar', 'bank_instructions_en', 'seller_legal_name_ar', 'seller_legal_name_en', 'seller_commercial_registration', 'seller_address',
   'seller_city', 'seller_country', 'seller_email', 'seller_phone', 'transfer_activation']
@@ -112,7 +125,8 @@ const SETTINGS_BEFORE_AFTER: Tree = Object.fromEntries([...BILLING_SETTINGS_VIEW
 /** Keys of `audit_events.metadata` the archive keeps (ids, amounts and states). Every other key is dropped and counted in manifest.redactions. */
 export const AUDIT_METADATA_KEYS = ['attempt_id', 'event_id', 'refunded_minor', 'order_id', 'invoice_id', 'receipt_id', 'subscription_id', 'customer_id', 'adjustment_id',
   'amount_minor', 'currency', 'exponent', 'provider', 'mode', 'status', 'outcome', 'kind', 'cause', 'reason_code', 'payment_method_id', 'terms_revision_id',
-  'plan_revision_id', 'quote_id', 'release_id', 'payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id']
+  'plan_revision_id', 'quote_id', 'release_id', 'payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id',
+  'source', 'from_source', 'replaced', 'apps', 'digest', 'valid_until', 'lifted_non_payment']
 /** The two actions whose metadata is the whole before/after of a settings row. */
 const SETTINGS_ACTIONS = ['billing.settings_updated', 'ai_billing.settings_updated']
 const sqlList = (values: string[]): string => values.map(value => `'${value.replace(/'/g, "''")}'`).join(', ')
@@ -136,13 +150,14 @@ export const DENIED_KEYS = new Set(['client_address', 'to', 'email', 'recipient'
 
 /** The families of audit action that belong to billing. An action in a family that the list below does not know aborts the run. */
 export const BILLING_ACTION_PREFIXES = ['payment.', 'payment_method.', 'payment_token.', 'invoice.', 'invoices.', 'transfer.', 'receipt.', 'order.', 'ai_topup.', 'ai_billing.',
-  'billing.', 'customer_terms.', 'subscription.', 'trial.', 'auto_renew.', 'free_base_lock.', 'plan.', 'bundle.']
+  'billing.', 'customer_terms.', 'subscription.', 'trial.', 'auto_renew.', 'free_base_lock.', 'plan.', 'bundle.',
+  'entitlement.', 'tenant.billing_source_', 'tenant.vendor_']
 /** Every billing action the control plane writes (packages/commercial-contracts audit.ts AUDIT_ACTIONS, the billing families). A test keeps the two lists equal. */
 export const BILLING_ACTIONS = [
   'ai_billing.settings_updated', 'ai_topup.refunded', 'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated', 'customer_terms.created',
   'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
-  'free_base_lock.failed', 'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported',
+  'entitlement.manual_granted', 'free_base_lock.failed', 'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported',
   'order.accepted', 'order.cancelled',
   'payment.bank_transfer_duplicate', 'payment.bank_transfer_received', 'payment.card_not_saved', 'payment.direct_payment_missing', 'payment.duplicate_charge', 'payment.duplicate_refunded',
   'payment.form_attempt_closed', 'payment.form_attempt_needs_review', 'payment.form_declined', 'payment.form_hint_rejected', 'payment.form_payment_refunded', 'payment.form_payment_rejected',
@@ -150,8 +165,9 @@ export const BILLING_ACTIONS = [
   'payment.refund_hold_released', 'payment.refund_rechecked', 'payment.refund_rejected', 'payment.saved_card_charge_refused', 'payment.saved_card_declined',
   'payment.saved_card_needs_customer_action', 'payment.saved_card_unusable', 'payment.token_orphan_deleted', 'payment.webhook_verification',
   'payment_method.removed', 'payment_method.saved', 'payment_token.delete_adapter_unavailable',
-  'receipt.uploaded', 'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed',
+  'receipt.uploaded', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated', 'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed',
   'subscription.resumed', 'subscription.suspended',
+  'tenant.billing_source_adopted', 'tenant.vendor_resumed', 'tenant.vendor_suspended',
   'transfer.approved', 'transfer.recorded', 'transfer.rejected',
   'trial.conversion_reverted', 'trial.converted', 'trial.ended', 'trial.expiry_push_failed', 'trial.extended', 'trial.lapsed', 'trial.policy_bootstrap_queued', 'trial.reopened', 'trial.started',
 ]
@@ -179,6 +195,17 @@ const CREDENTIAL = 'a credential or a provider secret: it is never archived'
 const INFRA = 'infrastructure state of the tenant, not a billing record'
 const OPERATIONAL = 'operational bookkeeping of a worker, not a billing record'
 const PERSONAL = 'names a person; the archive keeps no personal contact data'
+
+/** The keys of a stored Liwan snapshot that never leave the database: the portal link carries the customer's portal token. */
+const SOURCE_SNAPSHOT_WITHHELD: Withheld[] = [
+  { column: 'snapshot.customer_portal_url', reason: 'a link that carries the customer\'s portal token: a credential, never archived' },
+  { column: 'snapshot.admin', reason: PERSONAL },
+  ...withheld('contact data of the customer; the archive keeps the legal identity only', 'snapshot.company_profile.address', 'snapshot.company_profile.phone', 'snapshot.company_profile.email',
+    'snapshot.company_profile.logo_url'),
+]
+/** The SQL of a JSON column without its withheld paths (`<column>.<key>.<key>`). */
+const stripped = (column: string, paths: Withheld[]): string => `(${[column, ...paths.map(w => `'{${w.column.split('.').slice(1).join(',')}}'`)].join(' #- ')})::text`
+const WRITEBACK_WITHHELD = withheld(INFRA, 'body.workspace_url')
 
 export const TABLES: TableSpec[] = [
   // Tier A: the financial record
@@ -318,11 +345,37 @@ export const TABLES: TableSpec[] = [
     refs: [{ column: 'request_id', to: ['tenant_deletion_requests.id'] }] },
   { name: 'entitlement_releases', tier: 'B', key: ['id'],
     columns: [...cols('id:uuid control_tenant_id:uuid source:text revision_id:uuid'), json('entitlement', ENTITLEMENT), ...cols('authorized:bool applied_at:ts created_at:ts')],
-    withheld: [], refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }, { column: 'revision_id', to: ['subscription_revisions.id'] }] },
+    withheld: [], refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }, { column: 'revision_id', to: ['subscription_revisions.id'], when: { column: 'source', value: 'billing' } }],
+    note: 'revision_id names a subscription revision only in a release of the source billing; the other sources give every release a fresh id of its own.' },
   { name: 'entitlement_state', tier: 'B', key: ['control_tenant_id'],
-    columns: cols('control_tenant_id:uuid applied_release_id:uuid status:text suspension_reason:text ended_at:ts coverage_revision:int'),
+    columns: cols('control_tenant_id:uuid applied_release_id:uuid status:text suspension_reason:text ended_at:ts coverage_revision:int source:text'),
     withheld: withheld('retry bookkeeping of the status push to the tenant, not a billing record', 'status_pushed', 'suspension_reason_pushed', 'status_failures', 'status_next_at', 'status_pending_since'),
     refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }, { column: 'applied_release_id', to: ['entitlement_releases.id'] }] },
+  { name: 'entitlement_source_switches', tier: 'B', key: ['id'],
+    columns: cols('id:uuid control_tenant_id:uuid from_source:text to_source:text actor:text reason:text created_at:ts'),
+    withheld: [], refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }] },
+  { name: 'billing_source_subscriptions', tier: 'B', key: ['subscription_id'],
+    columns: [...cols('subscription_id:bigint revision:int'), { name: 'snapshot', type: 'json', json: { tree: SOURCE_SNAPSHOT }, sql: stripped('snapshot', SOURCE_SNAPSHOT_WITHHELD) },
+      ...cols('origin:text stored_at:ts pull_seen_revision:int external_ref:text customer_ref:text status:text control_tenant_id:uuid bound_at:ts hold:text held_since:ts')],
+    withheld: [...SOURCE_SNAPSHOT_WITHHELD, ...withheld(OPERATIONAL, 'evaluated_at', 'delivery_attempts', 'delivery_attempts_key')],
+    refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }],
+    note: 'The latest snapshot of each subscription of the Liwan instance, which bills these customers. Its ids are that instance\'s, not subscriptions.id.' },
+  { name: 'billing_source_activations', tier: 'B', key: ['id'],
+    columns: cols('id:uuid subscription_id:bigint kind:text actor:text reason:text revision:int valid_until:date created_at:ts ended_at:ts end_cause:text ended_by:text'),
+    withheld: [], refs: [{ column: 'subscription_id', to: ['billing_source_subscriptions.subscription_id'] }] },
+  { name: 'billing_source_pack_credits', tier: 'B', key: ['invoice_id', 'line_no'],
+    columns: cols('invoice_id:bigint line_no:int customer_ref:text product_code:text quantity:numeric state:text cause:text kind:text amount:bigint control_tenant_id:uuid created_at:ts credited_at:ts'),
+    withheld: [], refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }],
+    note: 'invoice_id is the id of a paid invoice in the Liwan instance, not invoices.id. amount is AI cost units (kind ai) or MB of storage (kind storage).' },
+  { name: 'billing_source_writebacks', tier: 'B', key: ['subscription_id', 'kind'],
+    columns: [...cols('subscription_id:bigint kind:text'), { name: 'body', type: 'json', json: { tree: { state: true, reason: true } }, sql: stripped('body', WRITEBACK_WITHHELD) }, ...cols('reported_at:ts acknowledged_at:ts')],
+    withheld: [...WRITEBACK_WITHHELD, ...withheld(OPERATIONAL, 'attempts', 'next_attempt_at', 'last_error')],
+    exclusions: [{ reason: 'usage_report', where: "kind = 'usage'" }],
+    refs: [{ column: 'subscription_id', to: ['billing_source_subscriptions.subscription_id'] }],
+    note: 'Only delivery rows are archived: what the Liwan instance was told about the delivery it bills for (a failed first delivery starts its refund clock). Usage rows are telemetry, overwritten every hour.' },
+  { name: 'billing_source_issues', tier: 'B', key: ['id'],
+    columns: [...cols('id:uuid kind:text subject:text'), json('detail', ISSUE_DETAIL), ...cols('opened_at:ts resolved_at:ts')],
+    withheld: [], note: 'Resolved issues are deleted 90 days after they were resolved.' },
   { name: 'commercial_outbox', tier: 'B', key: ['id'],
     columns: [...cols('id:uuid kind:text aggregate_id:text dedupe_key:text'),
       { name: 'payload', type: 'json', json: { tree: OUTBOX_PAYLOAD },
@@ -364,6 +417,7 @@ export const NOT_BILLING: { name: string; reason: string }[] = [
   ...['vendor_account_roles', 'vendor_accounts', 'vendor_auth_attempts', 'vendor_auth_challenges', 'vendor_passkeys', 'vendor_recovery_codes', 'vendor_sessions', 'vendor_totp']
     .map(name => ({ name, reason: 'operator accounts and their sign-in material: credentials' })),
   ...['ai_model', 'ai_provider', 'ai_provider_config', 'ai_route'].map(name => ({ name, reason: 'the AI router configuration, with provider keys: credentials and platform settings' })),
+  { name: 'billing_source_pull_state', reason: 'the cursor, watermark and failure count of the reconciliation pull: worker state, with no customer, amount or date of cover' },
   { name: 'catalog_entries', reason: 'catalog source documents of the engine; the release rows keep their digests' },
   { name: 'control_plane_state', reason: 'platform markers of the control plane (only restored_at is read, for the manifest)' },
   ...['operations', 'operation_events', 'restore_approvals', 'tenant_storage', 'usage_collection_attempts', 'usage_snapshots'].map(name => ({ name, reason: 'tenant operations and usage telemetry' })),

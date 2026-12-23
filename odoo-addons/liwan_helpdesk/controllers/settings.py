@@ -25,7 +25,7 @@ from odoo.addons.liwan_helpdesk.serializers.ticket import PRIORITIES as PRIORITY
 SETTINGS_WRITE_FIELDS = frozenset({
     'revision', 'preset', 'visibility', 'default_team_id', 'default_priority', 'reference_prefix',
     'reopen_days', 'first_response_hours', 'resolution_hours', 'portal_enabled', 'customer_stage_mail',
-    'auto_close_days', 'auto_close_stage_ids',
+    'requester_ack_mail', 'requester_reply_mail', 'auto_close_days', 'auto_close_stage_ids',
 })
 
 
@@ -50,6 +50,8 @@ def dump_settings(row):
         'resolution_hours': row.resolution_hours,
         'portal_enabled': row.portal_enabled,
         'customer_stage_mail': row.customer_stage_mail,
+        'requester_ack_mail': row.requester_ack_mail,
+        'requester_reply_mail': row.requester_reply_mail,
         'auto_close_days': row.auto_close_days,
         'auto_close_stage_ids': row.auto_close_stage_ids.ids,
         'options': {
@@ -94,7 +96,7 @@ def parse_settings(payload):
         values['reference_prefix'] = prefix.strip()
     if 'customer_stage_mail' in values and values['customer_stage_mail'] not in dict(CUSTOMER_STAGE_MAIL):
         raise ApiError(422, 'invalid', 'unknown customer stage mail policy', field='customer_stage_mail')
-    for key in ('portal_enabled',):
+    for key in ('portal_enabled', 'requester_ack_mail', 'requester_reply_mail'):
         if key in values and values[key] not in (True, False):
             raise ApiError(422, 'invalid', 'must be true or false', field=key)
     if 'auto_close_stage_ids' in values:

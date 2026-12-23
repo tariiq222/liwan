@@ -249,6 +249,10 @@
       },
       "portalEnabled": "صفحة العميل",
       "portalEnabledHint": "رابط يقرأ به العميل تذكرته ويرد ويغلقها دون حساب.",
+      "requesterAckMail": "رسالة استلام الطلب",
+      "requesterAckMailHint": "تصل صاحب الطلب عند إنشاء تذكرته، وفيها رقمها والخطوة التالية ورابط المتابعة.",
+      "requesterReplyMail": "رسالة رد الموظف",
+      "requesterReplyMailHint": "تصل صاحب الطلب عندما يرد الموظف ردًا عامًا، وفيها الرد ورقم التذكرة ورابط المتابعة.",
       "customerStageMail": "إيميل للعميل عند تغيّر حالة التذكرة",
       "customerStageMailHint": "متى يصل العميل إيميل عن حالة تذكرته.",
       "stageMail": {

@@ -1,4 +1,5 @@
 import { tenantRetiringSql } from './tenant-deletion-read.js'
+import { billingFedSql } from '../entitlements/billing-fed.js'
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
@@ -101,7 +102,7 @@ export async function armRefundLock(client: PoolClient, input: { subscription_id
 export async function armCancellationLocks(pool: Pool, input: { now: Date; subscription_id?: string }) {
   const today = riyadhDate(input.now)
   const due = (await pool.query(`SELECT s.id FROM subscriptions s WHERE s.cancel_requested_at IS NOT NULL AND s.state IN ('active','past_due')
-    AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.renewal_at <= $1::date AND NOT ${holdsFreeBaseLockSql('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
+    AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.renewal_at <= $1::date AND NOT ${holdsFreeBaseLockSql('s')} AND NOT ${tenantRetiringSql('s.customer_id')} AND ${billingFedSql('s')}
     AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [today, input.subscription_id ?? null])).rows
   const failures: unknown[] = []
   // One subscription that cannot be armed is reported after the others were: it never stops their locks.
@@ -163,8 +164,8 @@ export async function rearmUnpaidTrialLock(client: PoolClient, subscriptionId: s
 export async function processFreeBaseLocks(pool: Pool, input: { now: Date; adapter?: PaymentAdapter; subscription_id?: string }) {
   const failures: unknown[] = []
   try { await armCancellationLocks(pool, input) } catch (error) { failures.push(error) }
-  const due = (await pool.query(`SELECT subscription_id FROM free_base_locks WHERE state IN ('pending','ordered')
-    AND next_attempt_at <= $1 AND ($2::uuid IS NULL OR subscription_id=$2) ORDER BY subscription_id`,
+  const due = (await pool.query(`SELECT l.subscription_id FROM free_base_locks l JOIN subscriptions s ON s.id=l.subscription_id WHERE l.state IN ('pending','ordered')
+    AND l.next_attempt_at <= $1 AND ($2::uuid IS NULL OR l.subscription_id=$2) AND ${billingFedSql('s')} ORDER BY l.subscription_id`,
   [input.now, input.subscription_id ?? null])).rows
   for (const { subscription_id: id } of due) {
     try {
