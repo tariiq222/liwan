@@ -137,6 +137,6 @@ describe('the session record', () => {
   })
 
   it('names the seventeen events a seller\'s bell can carry', () => {
-    expect(SubscriptionNoticeEventSchema.options).toHaveLength(17)
+    expect(SubscriptionNoticeEventSchema.options).toHaveLength(19)
   })
 })

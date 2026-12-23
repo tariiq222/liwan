@@ -4,8 +4,9 @@ The Subscriptions application (rank 4). A subscription is one customer's plan: t
 state machine that follows its payments. This document describes what the code does today.
 
 Depends on `liwan_api`, `liwan_customers` (the customer is picked through the customer service), `liwan_products` (lines are
-picked through the product service), `liwan_notify` (the seller's bell and the customer's mail) and `liwan_integrations_sa`
-(the outbox its events go to, and the registry of its event types and key scopes; a shared service, rank 3).
+picked through the product service), `liwan_notify` (the seller's bell and the customer's mail), `liwan_integrations_sa`
+(the outbox its events go to, and the registry of its event types and key scopes; a shared service, rank 3) and
+`liwan_payments` (the saved card the invoice of a renewal is charged to; a shared service, rank 3).
 
 ## Days and periods
 
@@ -245,6 +246,47 @@ charge marked `paid_on_ended` is not refunded, `delivery_failed` while `refund_d
 (`after_founding`). They are judged in that order: `payment_on_ended`, `within_founding`, `delivery_failed`. The founding window never moves with a
 re-anchor.
 
+## Automatic charge of a renewal
+
+When the bridge reports the invoice of a **renewal** (the subscription is active and its renewal is not stopped), the charge
+row is queued and its invoice is charged **once** to the customer's saved card through
+`liwan.payments.service._liwan_charge_invoice` (`models/subscription_autocharge.py`). The first invoice of a founding or
+suspended subscription is never charged. There is no setting: without a saved card nothing happens and nobody is told.
+Whatever the outcome, nothing here changes a status, a grace day or a suspension: a charge that is not paid leaves the
+invoice to its ordinary pay link, and the coverage moves only when the bridge reports the invoice paid.
+
+`autocharge_state` of the charge row, with `autocharge_reason` and `autocharge_tx_id` (the attempt):
+
+| State | Meaning | Leaves it |
+| --- | --- | --- |
+| null | not a candidate | an invoice of a renewal is reported: `due` |
+| `due` | waits for its charge | voided: null; claimed: `requested`; settled, not active or renewal stopped: `skipped` |
+| `requested` | claimed and committed, then the service is called | an attempt exists: `pending`; a passing refusal (`busy`, another payment on its way): `due`; any other refusal: `skipped`; no invoice left: null; an earlier invoice is gone (`invoice_missing`): `unknown` |
+| `pending` | an attempt waits for its outcome | `paid`, `failed` or `unknown` |
+| `paid` | the attempt paid | final |
+| `failed` | the attempt ended (`declined`, `authentication_required`, `gateway_refused`, `not_resent`) | final, but a capture that arrives after `authentication_required` makes it `paid` |
+| `unknown` | the outcome cannot be known (`key_replaced`, `invoice_missing`) | final, but a capture that arrives after `key_replaced` makes it `paid` |
+| `skipped` | nothing was attempted (the refusal is the reason) | a new invoice of the row is reported: `due` |
+
+- **One attempt per period.** Only null and `skipped` are queued. Before anything else a run looks for an off-session attempt
+  on every invoice the row ever carried (the log keeps the voided ones), by whoever made it; when there is one it is followed
+  and the service is never called again. So a void and a new invoice, a run that died anywhere, or two runs at once cannot
+  make a second one.
+- **The outcome is the stored attempt.** The service's answer gives only the attempt's id: the state comes from
+  `_liwan_charge_report` of the stored attempt, in a new transaction, by one mapping for the first run and every later one.
+  The payments cron is what asks the gateway about an open attempt.
+- **It waits** (`due` stays) before `due_on`, while `payments.enabled` is not writable or the tenant may not act outward, and
+  while a posted credit note of the invoice is not reconciled. Outcomes are recorded behind those two gates all the same;
+  while `subscriptions.enabled` is closed nothing runs.
+- **The run.** An hourly cron (`base.user_root`), also triggered when a row is queued. Each row has an advisory lock on a cursor
+  of its own and each step a new cursor opened after it; the claim is committed and no row is locked while the gateway is
+  asked. A state changes only under `_liwan_try_lock` of the subscription, else the row waits for the next run. An error
+  is logged and costs one row its turn.
+- **Notices**, keyed by `due_on` and the row, in the transaction of the state they tell of: `charge_failed` rings the seller;
+  `charge_unknown` tells the team (bell and mail) for `unknown`, for a `pending` one that is overdue (no outcome for a day, or
+  money received and not recorded for an hour), and for a late capture of a period settled another way. The team is told once
+  per row, so a later reason only adds its `alert` row to the log. The log names the invoice id and the reason code.
+
 ## Timers
 
 `_liwan_timer_decision(today)` is a pure read of the stored facts and answers at most one due step:
@@ -272,9 +314,10 @@ outward, the setting is on and the customer has a deliverable address: `founding
 day), `payment_overdue` (when the grace date is set), `suspended`, `suspension_ending` (two steps) and `ended` (also sent by
 the cron for subscriptions ended in the last three days whose mail a closed outward door held back). The seller gets a bell of
 the kind `subscriptions.notice` whose `event` is one of: those five, `activated`, `payment_on_ended`, `await_invoice`,
-`period_mismatch`, `void_after_settlement`, `unknown_payment`, `double_payment`, `refund_ignored`, `refund_old_period`. The team
+`period_mismatch`, `void_after_settlement`, `unknown_payment`, `double_payment`, `refund_ignored`, `refund_old_period`,
+`charge_failed`. The team
 (audience `team`: the seller and the holders of `subscriptions.manage`) gets a bell each and one mail for `delivery_failed`,
-`refund_due` and `delivery_unpaid` (see the refund clock). A seller
+`refund_due` and `delivery_unpaid` (see the refund clock) and for `charge_unknown` (see the automatic charge). A seller
 alert the system found (a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, a missing
 invoice) also writes one `alert` row in the log.
 
@@ -293,7 +336,8 @@ All models are company scoped except the settings (one per tenant).
 - `liwan.subscription.line`: product (a variant, with a code), `quantity` (>= 1), `unit_price` (per unit per cycle, tax
   exclusive), `free_until`, `usage_used`, `usage_limit` (numbers >= 0). One line per product.
 - `liwan.subscription.charge`: `sequence`, `period_start`, `period_end`, `due_on`, `invoice_id` (opaque), `invoiced_on`,
-  `settlement`, `settled_on`, `refunded_on`, `paid_on_ended`, and its frozen `liwan.subscription.charge.line` rows.
+  `settlement`, `settled_on`, `refunded_on`, `paid_on_ended`, `autocharge_state`, `autocharge_reason`, `autocharge_tx_id` (the
+  attempt; a reader sees it without any right on the payments), and its frozen `liwan.subscription.charge.line` rows.
 - `liwan.subscription.log`: append only, no exemption for anyone: `kind`, `from_status`, `to_status`, `old_date`, `new_date`,
   `detail`, `trigger` (`seller`, `timer`, `invoice_paid`, `system`), `reason` (required for a seller), `user_id`, `at`,
   `charge_id`, `invoice_id` (voided numbers), `revision_after`. Money edits keep their old and new values; an edit of the
