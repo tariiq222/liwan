@@ -4,7 +4,9 @@
   "set": {
    "secrets.oci_naming_key.file": "/srv/liwan/control/tenant-storage/oci_naming_key",
    "secrets.oci_provision_key.file": "/srv/liwan/control/tenant-storage/oci_provision_key",
+   "services.ai.volumes[3].source": "/srv/liwan/control/state/demo-registry",
    "services.guard.volumes[1].source": "/srv/liwan/control/state/restore-registry",
+   "services.guard.volumes[2].source": "/srv/liwan/control/state/demo-registry",
    "services.odoo.volumes[2].source": "/srv/liwan/control/state/classifications",
    "services.proxy.environment.DOMAIN": "http://example.test, http://*.example.test",
    "services.proxy.environment.LIWAN_AUTO_HTTPS": "off",
@@ -16,7 +18,8 @@
    "services.proxy.ports[1].published": "18080",
    "services.proxy.volumes[6].source": "/srv/liwan/release-proof",
    "services.web.volumes[1].source": "/srv/liwan/control/state/restore-registry",
-   "services.web.volumes[3].source": "/srv/liwan/state/feedback-keys"
+   "services.web.volumes[3].source": "/srv/liwan/state/feedback-keys",
+   "services.web.volumes[4].source": "/srv/liwan/control/state/demo-registry"
   }
  },
  "shared": {
@@ -39,7 +42,11 @@
    "secrets.oci_naming_key.name": "golden_oci_naming_key",
    "secrets.oci_provision_key.name": "golden_oci_provision_key",
    "services.ai-egress.mem_limit": "134217728",
+   "services.ai.environment.LIWAN_DEMO_REGISTRY_PATH": "/etc/liwan-demo/registry.json",
    "services.ai.mem_limit": "536870912",
+   "services.ai.volumes[3].read_only": true,
+   "services.ai.volumes[3].target": "/etc/liwan-demo",
+   "services.ai.volumes[3].type": "bind",
    "services.db.command[2]": "max_connections=491",
    "services.db.command[6]": "shared_buffers=12GB",
    "services.db.command[8]": "effective_cache_size=24576MB",
@@ -69,7 +76,12 @@
    "services.feedback-egress.tmpfs[1]": "/var/spool/squid:uid=13,gid=13,mode=0750",
    "services.feedback-egress.tmpfs[2]": "/var/log/squid:uid=13,gid=13,mode=0750",
    "services.feedback-egress.user": "proxy",
+   "services.guard.environment.LIWAN_DEMO_EXPIRED_URL": "",
+   "services.guard.environment.LIWAN_DEMO_REGISTRY_PATH": "/etc/liwan-demo/registry.json",
    "services.guard.mem_limit": "268435456",
+   "services.guard.volumes[2].read_only": true,
+   "services.guard.volumes[2].target": "/etc/liwan-demo",
+   "services.guard.volumes[2].type": "bind",
    "services.odoo-egress.environment.AI_EGRESS_HOSTS": "api.authentica.sa,graph.facebook.com,lookaside.fbsbx.com,business-api.tiktok.com,.tiktokcdn.com,.tiktokcdn-us.com,.tiktokv.com,api.twilio.com,lookups.twilio.com,messaging.twilio.com,mms.twiliocdn.com,content.twilio.com,ksa.paymob.com,uae.paymob.com,accept.paymob.com,oman.paymob.com,api.moyasar.com,gw-fatoora.zatca.gov.sa,challenges.cloudflare.com,ctrl.email.me-jeddah-1.oci.oraclecloud.com,logging.me-jeddah-1.oci.oraclecloud.com",
    "services.odoo-egress.mem_limit": "134217728",
    "services.odoo-mail.environment.ODOO_MAIL_RESERVED_DOMAINS": "REPLACE_WITH_RESERVED_MAIL_DOMAINS",
@@ -166,6 +178,9 @@
    "services.tiktok-relay.mem_limit": "268435456",
    "services.web.depends_on.feedback-egress.condition": "service_started",
    "services.web.depends_on.feedback-egress.required": true,
+   "services.web.environment.LIWAN_DEMO_REGISTRY_PATH": "/etc/liwan-demo/registry.json",
+   "services.web.environment.NUXT_DEMO_EXPIRED_URL": "",
+   "services.web.environment.NUXT_DEMO_SITE_URL": "",
    "services.web.environment.NUXT_FEEDBACK_INTAKE_PROXY_URL": "http://feedback-egress:3128",
    "services.web.environment.NUXT_SESSION_CHECK_CONCURRENCY": "4",
    "services.web.environment.NUXT_SESSION_CHECK_TIMEOUT_MS": "",
@@ -173,7 +188,10 @@
    "services.web.networks.feedback_egress": null,
    "services.web.volumes[3].read_only": true,
    "services.web.volumes[3].target": "/etc/liwan-feedback",
-   "services.web.volumes[3].type": "bind"
+   "services.web.volumes[3].type": "bind",
+   "services.web.volumes[4].read_only": true,
+   "services.web.volumes[4].target": "/etc/liwan-demo",
+   "services.web.volumes[4].type": "bind"
   }
  },
  "staging": {
@@ -181,11 +199,14 @@
   "set": {
    "secrets.oci_naming_key.file": "/srv/liwan-staging/control/tenant-storage/oci_naming_key",
    "secrets.oci_provision_key.file": "/srv/liwan-staging/control/tenant-storage/oci_provision_key",
+   "services.ai.volumes[3].source": "/srv/liwan-staging/control/state/demo-registry",
    "services.guard.volumes[1].source": "/srv/liwan-staging/control/state/restore-registry",
+   "services.guard.volumes[2].source": "/srv/liwan-staging/control/state/demo-registry",
    "services.odoo.volumes[2].source": "/srv/liwan-staging/control/state/classifications",
    "services.proxy.volumes[6].source": "/srv/liwan-staging/release-proof",
    "services.web.volumes[1].source": "/srv/liwan-staging/control/state/restore-registry",
-   "services.web.volumes[3].source": "/srv/liwan-staging/state/feedback-keys"
+   "services.web.volumes[3].source": "/srv/liwan-staging/state/feedback-keys",
+   "services.web.volumes[4].source": "/srv/liwan-staging/control/state/demo-registry"
   }
  }
 }

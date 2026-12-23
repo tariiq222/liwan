@@ -26,6 +26,20 @@ export function isRestoreHost(host: unknown): boolean {
   return typeof host === 'string' && restoreHostPattern.test(host.toLowerCase())
 }
 
+// A demo workspace: one random 12-hex id binds its host, tenant id, database and filestore. Demo hosts live in the
+// separate demo registry, and only a request for a host of this shape ever reads it.
+const demoHostPattern = /^demo-([a-f0-9]{12})\.[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
+
+export function isDemoHost(host: unknown): boolean {
+  return typeof host === 'string' && demoHostPattern.test(host.toLowerCase())
+}
+
+/** Whether a binding is a demo workspace: the same 12 hex in all four names, so no paying tenant's binding ever is. */
+export function isDemoTarget(target: Partial<Pick<TenantHostTarget, 'host' | 'tenantId' | 'database' | 'filestore'>>): boolean {
+  const id = demoHostPattern.exec(target.host?.toLowerCase() ?? '')?.[1]
+  return id !== undefined && target.tenantId === `demo_${id}` && target.database === `liwan_demo_${id}` && target.filestore === target.database
+}
+
 function canonicalHost(value: unknown): string {
   if (typeof value !== 'string' || !/^[\x00-\x7F]*$/.test(value)) throw new Error('tenant_host_unavailable')
   const name = value.toLowerCase()

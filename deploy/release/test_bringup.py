@@ -45,7 +45,8 @@ REQUIRED_VALUES = (f'LIWAN_SECRET_KEYS={SECRET_RING}\nLIWAN_SECRET_KEY_ID=k1\nOD
                    'ODOO_MAIL_RESERVED_DOMAINS=example.test\nODOO_MAIL_UPSTREAM_HOST=smtp.example.test\n'
                    f'ODOO_MAIL_UPSTREAM_USER=relay-user\nODOO_MAIL_UPSTREAM_PASSWORD={SECRET}relay\n'
                    f'LIWAN_AUTHENTICA_API_KEY={SECRET}sms\nLIWAN_AUTHENTICA_TEMPLATE_ID=501234\n'
-                   f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry\nAI_TOKEN_KEY={SECRET}ai\n')
+                   f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry\n'
+                   f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry\nAI_TOKEN_KEY={SECRET}ai\n')
 SHARED_TEXT = (f'LIWAN_CONTROL_CONFIG_DIR={SRV}/control/config\nLIWAN_CONTROL_PRIVATE_DIR={SRV}/control/private\n'
                f'LIWAN_CONTROL_STATE_DIR={SRV}/control/state\n'
                f'LIWAN_TENANT_REGISTRY_DIR={SRV}/state/registry\nLIWAN_AI_PLATFORM_DIR={SRV}/control/state/ai-platform\n'
@@ -1550,6 +1551,27 @@ class PostRunTest(unittest.TestCase):
         sql = next(call for call in host.calls if call[:2] == ['docker', 'exec'] and '-c' in call)[-1]
         self.assertIn("ARRAY['tenant_a', 'tenant_b']", sql)
 
+    def test_runtime_role_counts_a_published_demo_as_bound_and_an_untrusted_demo_registry_as_none(self):
+        with tempfile.TemporaryDirectory() as raw:
+            registry = Path(raw) / 'registry.json'
+
+            def bound() -> str:
+                host = self.post_host()
+                host.files[f'{SRV}/shared.env'].text = host.files[f'{SRV}/shared.env'].text.replace(
+                    f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry', f'LIWAN_DEMO_REGISTRY_DIR={raw}')
+                host.overrides = [(lambda argv: argv[0] == 'node', (0, 'tenant_a\n'))]
+                self.assertEqual('ok', self.post(host, 'post-run-runtime-role'))
+                sql = next(call for call in host.calls if call[:2] == ['docker', 'exec'] and '-c' in call)[-1]
+                return re.search(r'ARRAY\[(.*?)\]', sql).group(1)
+
+            self.assertEqual("'tenant_a'", bound())  # nothing was ever published
+            target = {'host': 'demo-0123456789ab.example.test', 'tenantId': 'demo_0123456789ab', 'database': 'liwan_demo_0123456789ab',
+                      'filestore': 'liwan_demo_0123456789ab', 'enabled': True, 'registryRevision': 1}
+            registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [target]}))
+            self.assertEqual("'tenant_a', 'liwan_demo_0123456789ab'", bound())
+            registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [{**target, 'database': 'stray_db'}]}))
+            self.assertEqual("'tenant_a'", bound())
+
     def test_runtime_role_row_names_an_unbound_granted_database(self):
         host = self.post_host()
         host.overrides = [(lambda argv: argv[0] == 'node', (0, 'tenant_a\n')),
@@ -1607,7 +1629,12 @@ class PostRunTest(unittest.TestCase):
                  'MISSING'),
                 ('restore registry outside the state dir', 'LIWAN_RESTORE_REGISTRY_DIR',
                  SHARED_TEXT.replace(f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry',
-                                     f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/data/restore-registry'), 'MISSING')):
+                                     f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/data/restore-registry'), 'MISSING'),
+                ('absent demo registry', 'LIWAN_DEMO_REGISTRY_DIR',
+                 SHARED_TEXT.replace(f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry\n', ''), 'MISSING'),
+                ('demo registry is the restore registry', 'LIWAN_DEMO_REGISTRY_DIR',
+                 SHARED_TEXT.replace(f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry',
+                                     f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/restore-registry'), 'MISSING')):
             with self.subTest(name):
                 host = seeded_host()
                 host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)

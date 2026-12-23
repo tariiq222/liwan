@@ -41,6 +41,7 @@ def _config(root: Path) -> dict:
     compose.write_text('{}', encoding='utf-8')
     envfile.write_text('', encoding='utf-8')
     state.mkdir(exist_ok=True)
+    (state / demo_template.TEMPLATE_LOCK_FILE).touch(mode=0o640)  # init-host.sh creates it on a host; nothing else does
     return {
         'schemaVersion': 1,
         'projectName': 'liwan-shared-test',
@@ -667,8 +668,7 @@ class TemplateBuildLockTests(unittest.TestCase):
 
     def test_a_waiter_gives_up_after_one_build_and_the_lock_is_released_on_every_exit(self):
         (self.state / 'classifications').mkdir(exist_ok=True)
-        (self.state / 'demo-template.lock').write_text('stray', encoding='utf-8')  # a leftover file locks nothing
-        holder = os.open(self.state / 'classifications', os.O_RDONLY | os.O_DIRECTORY)
+        holder = os.open(self.state / demo_template.TEMPLATE_LOCK_FILE, os.O_RDONLY)
         self.addCleanup(lambda: os.close(holder) if holder is not None else None)
         fcntl.flock(holder, fcntl.LOCK_EX)
         ticks = []
