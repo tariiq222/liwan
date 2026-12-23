@@ -4,6 +4,7 @@ import type { LockedAudience, LockedCause } from '@/utils/lockedApplication'
 // The page a closed application shows in place of its content. It states the cause as far as the data tells, gives a
 // subscription manager one way forward, and keeps the user's existing data reachable while the application is readable.
 // A member and a `non_saas` company never see a plan or payment link; a demo visitor gets the quote request instead.
+// An application outside the plan can also be asked for as a trial from the Liwan team.
 const props = withDefaults(defineProps<{
   /** The application's localized name, or null when the path belongs to no application. */
   application: string | null
@@ -52,5 +53,6 @@ onMounted(() => headingEl.value?.focus())
         :aria-label="t('subscription.locked.actions.openDataLabel', { app })"
       />
     </div>
+    <ShellTeamRequestEntry v-if="cause === 'not_in_plan' && application" :key="application" :kinds="['app_trial']" :application="application" />
   </section>
 </template>

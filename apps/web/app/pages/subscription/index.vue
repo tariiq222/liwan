@@ -38,6 +38,12 @@ const display = computed(() => {
 // An unpaid trial that lapsed leaves the workspace on the free base: nothing renews and the one next step is to subscribe.
 const onFreeBase = computed(() => data.value?.sub?.on_free_base === true && display.value === 'active')
 const stateBadge = computed(() => (display.value ? (onFreeBase.value ? FREE_BASE_BADGE : subscriptionStateBadge(display.value)) : null))
+// Cancellation can be asked for only while there is a paid subscription still running.
+const requestKinds = computed(() => {
+  const sub = data.value?.sub
+  const cancellable = sub && !sub.cancellation && sub.state !== 'cancelled' && !sub.on_free_base
+  return cancellable ? ['subscription_change', 'subscription_cancel'] as const : ['subscription_change'] as const
+})
 const needsAction = computed(() => display.value === 'awaiting_payment' || display.value === 'failed')
 const entitlement = computed(() => data.value?.sub?.applied?.entitlement ?? null)
 const trialEndsAt = computed(() => data.value?.sub?.trial_ends_at ?? null)
@@ -122,6 +128,7 @@ definePageMeta({ middleware: 'customer-commercial' })
           <p class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>
           <UButton v-if="can('subscription.manage')" class="mt-3" to="/subscription/change" :disabled="!hydrated">{{ t('subscription.trial.startSetup') }}</UButton>
         </SharedRecordSection>
+        <ShellTeamRequestEntry :kinds="requestKinds" />
       </div>
       <div v-else-if="data && data.sub" class="grid gap-(--liwan-gap-card)">
         <UAlert v-if="readOnly" color="info" variant="subtle" :title="t('subscription.trialEnd.accountReadOnly')" />
@@ -187,6 +194,7 @@ definePageMeta({ middleware: 'customer-commercial' })
           <SubscriptionCancelPanel :cancellation="data.sub.cancellation ?? null" :cancellable="data.sub.cancellable ?? false" :renewal-on="data.sub.renewal_at" :can-manage="can('subscription.manage')"
             :pending="cancelBusy" :hydrated="hydrated" :error="cancelError" @cancel="changeCancellation('cancel', $event)" @resume="changeCancellation('resume')" />
         </SharedRecordSection>
+        <ShellTeamRequestEntry :kinds="requestKinds" />
         <SharedRecordSection variant="panel" :title="t('subscription.paymentMethod.title')" data-testid="payment-method">
           <SubscriptionPaymentMethodPanel :card="data.sub.auto_renew.payment_method" :auto-renew="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :pending="removeBusy" :hydrated="hydrated" :remove-failure="removeFailure" @remove="removeCard">
             <SubscriptionAutoRenewControl :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
