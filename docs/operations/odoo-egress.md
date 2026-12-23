@@ -41,11 +41,24 @@ page describes the route and how to add a host. It states what the files do; it 
 | `gw-fatoora.zatca.gov.sa` | stock `l10n_sa_edi/models/account_journal.py` (`sandbox`, `preprod` simulation and `prod` Fatoora phase 2 gateway, called via `liwan_finance`) |
 | `ctrl.email.me-jeddah-1.oci.oraclecloud.com` | `liwan_notify` tenant mail domain verification (OCI Email control API: create the email domain, DKIM and return path, read their status) |
 | `logging.me-jeddah-1.oci.oraclecloud.com` | `liwan_notify` tenant mail domain verification (create the per-domain email log, read delivery status with SearchLogs) |
+| receiver hosts of tenant outbound event endpoints | `odoo-addons/liwan_integrations_sa/models/webhook_sender.py` (customer-chosen, so none is in the built-in list; see the next section) |
 
 `www.tiktok.com` (`AUTHORIZE_URL`, `odoo-addons/liwan_integrations_sa/providers/tiktok.py:13`) is a browser redirect, not an Odoo call. The code tuple
 `MEDIA_DOMAINS` (tiktok.py:47) also contains the bare suffix `tiktok.com`, but the deploy allowlist
 (`deploy/stack/compose.yml`, the built-in `ODOO_EGRESS_HOSTS` default) does not include `tiktok.com` or `.tiktok.com`,
 so media served from that bare domain is refused by the proxy until the operator adds it to `ODOO_EGRESS_HOSTS`.
+
+## Outbound event endpoints (`liwan_integrations_sa`)
+
+The signed events the integrations service sends go to a receiver URL the customer chooses, so no receiver host is in
+the built-in list and the list is not opened to everything. Each receiver host an operator wants to allow (for example
+the control plane's event host in the Liwan instance, or a tenant's own receiver) is added to `ODOO_EGRESS_HOSTS` by the
+"Add a host" steps below: exact host names only, reachable by `CONNECT` to port 443 only.
+
+- A host that is not on the list, or that resolves into a private range, makes the attempt fail. The delivery log shows
+  the error class `connect` (the proxy answers `403` to the `CONNECT`) or `blocked_address`.
+- The sender itself refuses a private, loopback, link-local, CGNAT, multicast, reserved or cloud-metadata address before it
+  sends anything (error class `blocked_address`), whatever the proxy would do.
 
 ## Add a host
 

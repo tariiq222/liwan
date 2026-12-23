@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_api.controllers.vat import check_vat
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.res_partner import FINANCE_PARTNER_MARKER
@@ -24,6 +25,9 @@ from odoo.addons.liwan_finance.serializers.partner import (
 PARTNER_KINDS = {'customer': 'customer_rank', 'vendor': 'supplier_rank'}
 # What liwan.customers.service writes of a partner; Finance writes the rest under its own marker.
 IDENTITY_KEYS = ('name', 'is_company')
+# The company documents Finance accepts, as liwan.customers.service names them (the state has no such key).
+DOCUMENT_WIRE_KEYS = {'vat': 'tax_number', 'company_registry': 'commercial_registration'}
+ADDRESS_WIRE_KEYS = ('street', 'city', 'country_id')
 
 
 def company_partners_domain(company=None):
@@ -77,6 +81,60 @@ def _identity(parsed):
     return {key: parsed[key] for key in IDENTITY_KEYS if key in parsed}
 
 
+def _without_unchanged_documents(partner, parsed):
+    """``parsed`` of a contact without the document and address keys that equal what it already shows.
+
+    A form resends every field on each save; a contact shows its company's documents, so an unchanged resend writes
+    nothing (and starts no stock sync). Texts compare trimmed and as empty when null, relations by id.
+    """
+    if not partner.parent_id:
+        return parsed
+    shown = {key: (partner[key] or '').strip() for key in (*DOCUMENT_WIRE_KEYS, 'street', 'city')}
+    shown.update({key: partner[key].id for key in ('state_id', 'country_id')})
+    return {
+        key: value for key, value in parsed.items()
+        if key not in shown or (value or type(shown[key])()) != shown[key]
+    }
+
+
+def _finance_field(service_field, address_keys):
+    """The Finance key of a field named by the customers service: ``address`` is the first address key given and
+    ``address.<key>`` is that key itself."""
+    wire_fields = {wire: key for key, wire in DOCUMENT_WIRE_KEYS.items()}
+    if address_keys:
+        wire_fields['address'] = address_keys[0]
+    field = service_field.removeprefix('address.')
+    return wire_fields.get(field, field)
+
+
+def _refuse_contact_documents(partner, parsed):
+    """A contact keeps no company document or address of its own: stock would push the value up onto its parent company.
+
+    liwan.customers.service owns that rule and its message; it is asked about the keys of ``parsed`` under its own
+    names, and its refusal is re-raised on Finance's own field name.
+    """
+    if not partner.parent_id:
+        return
+    documents = {wire: parsed[key] for key, wire in DOCUMENT_WIRE_KEYS.items() if key in parsed}
+    address_keys = [key for key in ADDRESS_WIRE_KEYS if key in parsed]
+    if address_keys:
+        documents['address'] = {key: parsed[key] for key in address_keys}
+    try:
+        request.env['liwan.customers.service']._liwan_document_values(documents, request.env.company, partner)
+    except LiwanAccessRule as refusal:
+        raise ApiError(
+            refusal.status, refusal.code, refusal.message, field=_finance_field(refusal.field, address_keys),
+        ) from refusal
+    if 'state_id' in parsed:
+        raise ApiError(422, 'invalid', 'state_id belongs to the commercial party, not to a contact', field='state_id')
+
+
+def _require_taxes_authority(parsed):
+    """Setting or clearing the manual fiscal position needs finance.taxes.manage besides partners.manage (even on null)."""
+    if 'fiscal_position_id' in parsed:
+        require_capability('finance.taxes.manage')
+
+
 def _partner_values(parsed, partner=None):
     """The accounting values of the parsed keys, which Finance writes itself.
 
@@ -84,8 +142,6 @@ def _partner_values(parsed, partner=None):
     the state must belong to the partner's country. The company of a new partner is the customers service's.
     """
     if 'fiscal_position_id' in parsed:
-        # Setting or clearing the manual override requires both partners.manage and taxes.manage (even on null clear).
-        require_capability('finance.taxes.manage')
         if partner and partner.commercial_partner_id != partner:
             raise ApiError(
                 422, 'invalid',
@@ -202,6 +258,7 @@ class FinancePartnerController(http.Controller):
     def create_partner(self, **payload):
         require_capability('finance.partners.manage')
         parsed = parse_partner_create(payload)
+        _require_taxes_authority(parsed)
         values = _partner_values(parsed)
         identity = _identity(parsed)
         partner = request.env['liwan.customers.service']._liwan_create(identity)
@@ -218,7 +275,9 @@ class FinancePartnerController(http.Controller):
         require_capability('finance.partners.manage')
         partner = find_partner(partner_id)
         require_nonempty(payload)
-        parsed = parse_partner_patch(payload)
+        parsed = _without_unchanged_documents(partner, parse_partner_patch(payload))
+        _require_taxes_authority(parsed)
+        _refuse_contact_documents(partner, parsed)
         values = _partner_values(parsed, partner)
         identity = _identity(parsed)
         request.env['liwan.customers.service']._liwan_update(partner, identity)

@@ -1,0 +1,71 @@
+<script setup lang="ts">
+import type { Subscription } from '@liwan/contracts'
+import { saveErrorMessage } from '@/utils/formFeedback'
+import type { SubscriptionReasonAction } from '@/composables/subscriptions/subscriptionsActions'
+import { SUBSCRIPTION_REASON_MAX } from '@/composables/subscriptions/subscriptionsDraft'
+import { subscriptionFormField, subscriptionRefusalKey } from '@/composables/subscriptions/subscriptionsErrors'
+import { useSubscriptionAction, type SubscriptionActionRequest } from '@/composables/subscriptions/useSubscriptions'
+
+// One of the seller's moves that needs a reason, asked inline on the record page: moving the first billing day, stopping or
+// resuming the renewal, settling by hand (activate, cover) and ending. The reason is kept in the activity log. Ending says it is
+// final. The server judges the state, so a refusal is shown in simple words here and nothing changes. `done` fires after the
+// server accepted the move and the record is already replaced.
+const props = defineProps<{ subscription: Subscription; kind: SubscriptionReasonAction | 'foundingEnd' }>()
+const emit = defineEmits<{ done: []; cancel: [] }>()
+const { t } = useI18n()
+const { mutateAsync: run, isPending } = useSubscriptionAction()
+const reason = ref('')
+const day = ref<string | null>(null)
+const failure = ref<unknown>(null)
+
+const color = computed(() => props.kind === 'end' ? 'error' : 'primary')
+const reasonReady = computed(() => reason.value.trim().length > 0)
+// The first billing day must change, and it is never before today.
+const dayReady = computed(() => props.kind !== 'foundingEnd' || (!!day.value && day.value !== props.subscription.founding_ends_on))
+const message = computed(() => {
+  const key = subscriptionRefusalKey(failure.value)
+  return key ? t(key) : saveErrorMessage(failure.value, t('errors.generic'), t('errors.saveUncertain'))
+})
+const refusedAt = computed(() => subscriptionFormField(failure.value))
+watch([reason, day], () => { failure.value = null })
+
+function request(): SubscriptionActionRequest {
+  const id = props.subscription.id
+  const trimmed = reason.value.trim()
+  if (props.kind === 'foundingEnd') return { id, action: 'foundingEnd', body: { reason: trimmed, founding_ends_on: day.value! } }
+  return { id, action: props.kind, body: { reason: trimmed } }
+}
+
+async function proceed() {
+  if (isPending.value || !reasonReady.value || !dayReady.value) return
+  failure.value = null
+  try {
+    await run(request())
+    emit('done')
+  } catch (error) { failure.value = error }
+}
+</script>
+
+<template>
+  <SharedInlineConfirm
+    :color="color"
+    :title="t(`subscriptions.panels.${props.kind}.title`)"
+    :description="t(`subscriptions.panels.${props.kind}.description`)"
+    :confirm-label="t(`subscriptions.panels.${props.kind}.confirm`)"
+    :pending="isPending"
+    :disabled="!reasonReady || !dayReady"
+    :data-testid="`subscriptions-panel-${props.kind}`"
+    @confirm="proceed"
+    @cancel="emit('cancel')"
+  >
+    <div class="mt-3 grid gap-3">
+      <UFormField v-if="props.kind === 'foundingEnd'" :label="t('subscriptions.panels.foundingEnd.date')" :help="t('subscriptions.panels.foundingEnd.dateHint')" :error="refusedAt === 'founding_ends_on' ? message : undefined" required>
+        <SharedDateField v-model="day" :min-value="props.subscription.today" :disabled="isPending" data-testid="subscriptions-panel-date" />
+      </UFormField>
+      <UFormField :label="t('subscriptions.panels.reason')" :help="t('subscriptions.panels.reasonHint')" :error="refusedAt === 'reason' ? message : undefined" required>
+        <UTextarea v-model="reason" class="w-full" :rows="2" autoresize :maxlength="SUBSCRIPTION_REASON_MAX" :disabled="isPending" data-testid="subscriptions-panel-reason" />
+      </UFormField>
+      <p v-if="failure && !refusedAt" role="alert" class="text-sm text-error" data-testid="subscriptions-panel-error">{{ message }}</p>
+    </div>
+  </SharedInlineConfirm>
+</template>

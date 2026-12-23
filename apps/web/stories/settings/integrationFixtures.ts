@@ -9,6 +9,11 @@ import {
   IntegrationMessageStateViewSchema,
   IntegrationConnectionListSchema,
   IntegrationConnectionSchema,
+  IntegrationDeliveryListSchema,
+  IntegrationDeliverySchema,
+  IntegrationEndpointListSchema,
+  IntegrationEndpointSchema,
+  IntegrationEventTypeListSchema,
   IntegrationKeyBindingOptionListSchema,
   IntegrationKeyListSchema,
   IntegrationKeySchema,
@@ -164,3 +169,46 @@ export const keyScopes = IntegrationKeyScopeListSchema.parse({
 export const keyBindingOptions = IntegrationKeyBindingOptionListSchema.parse({ items: [{ id: 4, name: 'نموذج الموقع الرئيسي' }, { id: 5, name: 'نموذج صفحة الهبوط' }], total: 2 })
 
 export const KEY_VALUE = `liwan_sk_${'AbCdEfGh'.repeat(5)}iJk`
+
+export const ENDPOINT_SECRET = `whsec_${'AbCdEfGh'.repeat(5)}iJk`
+
+export const activeEndpoint = IntegrationEndpointSchema.parse({
+  id: 1, company_id: 1, name: 'نظام المحاسبة', url: 'https://accounting.example.com/liwan/events', event_types: ['finance.invoice.paid', 'subscription.created'],
+  active: true, state: 'active', consecutive_failures: 0, last_success_at: '2030-01-15T10:00:00Z', disabled_at: null,
+})
+
+export const failingEndpoint = IntegrationEndpointSchema.parse({
+  id: 2, company_id: 1, name: 'لوحة المبيعات', url: 'https://sales.example.com/hooks/liwan', event_types: ['crm.lead.created'],
+  active: false, state: 'disabled_failing', consecutive_failures: 14, last_success_at: '2030-01-12T08:00:00Z', disabled_at: '2030-01-14T08:05:00Z',
+})
+
+export const disabledEndpoint = IntegrationEndpointSchema.parse({
+  id: 3, company_id: 1, name: 'بيئة التجربة', url: 'https://staging.example.com/liwan', event_types: ['subscription.updated', 'subscription.ended'],
+  active: false, state: 'disabled', consecutive_failures: 0, last_success_at: null, disabled_at: '2030-01-13T09:00:00Z',
+})
+
+export const endpoints = IntegrationEndpointListSchema.parse({ items: [activeEndpoint, failingEndpoint, disabledEndpoint], total: 3 })
+
+export const eventTypes = IntegrationEventTypeListSchema.parse({
+  items: [
+    { type: 'subscription.created', owner: 'liwan_subscriptions' },
+    { type: 'subscription.updated', owner: 'liwan_subscriptions' },
+    { type: 'subscription.ended', owner: 'liwan_subscriptions' },
+    { type: 'finance.invoice.paid', owner: 'liwan_finance' },
+    { type: 'crm.lead.created', owner: 'liwan_crm' },
+  ],
+  total: 5,
+})
+
+const delivery = (fields: Record<string, unknown>) => IntegrationDeliverySchema.parse({
+  event_id: '3f2b8c4e-1d5a-4e7b-9c3a-2b6d8e0f1a47', endpoint_id: 1, event_type: 'finance.invoice.paid', attempt: 1, manual: false,
+  attempted_at: '2030-01-15T10:00:00Z', status: 'delivered', http_status: 200, duration_ms: 142, error: null, next_attempt_at: null, ...fields,
+})
+
+export const deliveryDelivered = delivery({ id: 1 })
+export const deliveryRetrying = delivery({ id: 2, event_id: '7a1c9d2e-5b3f-4a8d-8e6c-0f4b2a9d7c15', event_type: 'subscription.created', status: 'failed', http_status: 503, duration_ms: 310, error: 'http_503', next_attempt_at: '2030-01-15T10:05:00Z' })
+export const deliveryTimeout = delivery({ id: 3, event_id: '7a1c9d2e-5b3f-4a8d-8e6c-0f4b2a9d7c15', event_type: 'subscription.created', attempt: 2, status: 'failed', http_status: null, duration_ms: 10000, error: 'timeout', next_attempt_at: '2030-01-15T10:35:00Z', attempted_at: '2030-01-15T10:05:00Z' })
+export const deliveryBlocked = delivery({ id: 4, endpoint_id: 2, event_id: 'c8e5a1b7-6d2f-4c90-a3b1-9e7f5d3c1b28', event_type: 'crm.lead.created', status: 'failed', http_status: null, duration_ms: 3, error: 'blocked_address', attempted_at: '2030-01-14T08:00:00Z' })
+export const deliveryManual = delivery({ id: 5, endpoint_id: 2, event_id: 'c8e5a1b7-6d2f-4c90-a3b1-9e7f5d3c1b28', event_type: 'crm.lead.created', attempt: 2, manual: true, attempted_at: '2030-01-14T09:00:00Z' })
+
+export const deliveries = IntegrationDeliveryListSchema.parse({ items: [deliveryManual, deliveryBlocked, deliveryTimeout, deliveryRetrying, deliveryDelivered], total: 5 })

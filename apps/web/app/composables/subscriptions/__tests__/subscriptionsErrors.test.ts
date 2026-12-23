@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest'
+import { ApiError } from '../../useApi'
+import { subscriptionFormField, subscriptionRefusalKey } from '../subscriptionsErrors'
+
+const conflict = (reason: string) => new ApiError(409, 'conflict', 'conflict', undefined, { reason })
+
+describe('subscriptionRefusalKey', () => {
+  it('words a state conflict by its reason, and any other conflict in general terms', () => {
+    expect(subscriptionRefusalKey(conflict('nothing_due'))).toBe('subscriptions.errors.conflict.nothing_due')
+    expect(subscriptionRefusalKey(conflict('customer_has_live_subscription'))).toBe('subscriptions.errors.conflict.customer_has_live_subscription')
+    expect(subscriptionRefusalKey(conflict('illegal_transition'))).toBe('subscriptions.errors.conflict.other')
+    expect(subscriptionRefusalKey(new ApiError(409, 'conflict', 'x'))).toBe('subscriptions.errors.conflict.other')
+  })
+
+  it('words a bad value by its reason when the reason says more than the field, else by its field', () => {
+    expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'cycle', { reason: 'unchanged' }))).toBe('subscriptions.errors.invalid.unchanged')
+    expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'lines', { reason: 'product_code_missing' }))).toBe('subscriptions.errors.invalid.product_code_missing')
+    expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'admin_login'))).toBe('subscriptions.errors.field.admin_login')
+    expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'something_else'))).toBeNull()
+  })
+
+  it('words a refused right, a missing feature and a missing record', () => {
+    expect(subscriptionRefusalKey(new ApiError(403, 'forbidden', 'x'))).toBe('subscriptions.errors.forbidden')
+    expect(subscriptionRefusalKey(new ApiError(403, 'feature_not_included', 'x'))).toBe('subscriptions.errors.featureNotIncluded')
+    expect(subscriptionRefusalKey(new ApiError(404, 'not_found', 'x'))).toBe('subscriptions.errors.notFound')
+  })
+
+  it('leaves any other failure to the generic message', () => {
+    expect(subscriptionRefusalKey(new ApiError(503, 'unavailable', 'x'))).toBeNull()
+    expect(subscriptionRefusalKey(null)).toBeNull()
+  })
+})
+
+describe('subscriptionFormField', () => {
+  it('names the field of a 422 only, and only a field of this application', () => {
+    expect(subscriptionFormField(new ApiError(422, 'invalid', 'x', 'customer_id'))).toBe('customer_id')
+    expect(subscriptionFormField(new ApiError(422, 'invalid', 'x', 'nothing'))).toBeNull()
+    expect(subscriptionFormField(new ApiError(409, 'conflict', 'x', 'customer_id'))).toBeNull()
+    expect(subscriptionFormField(undefined)).toBeNull()
+  })
+})

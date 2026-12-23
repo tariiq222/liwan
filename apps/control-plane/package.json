@@ -7,6 +7,7 @@
     "dev": "tsx src/main.ts",
     "worker": "tsx src/worker-main.ts",
     "admin": "tsx src/admin.ts",
+    "billing-archive": "tsx src/billing-archive/main.ts",
     "migrate": "tsx src/migrate.ts",
     "reseal": "tsx src/reseal-main.ts",
     "build": "tsc --noEmit",

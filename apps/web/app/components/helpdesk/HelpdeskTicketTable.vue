@@ -46,6 +46,7 @@ const slaLabel = (row: HelpdeskTicketRow) => row.sla.state === 'none' ? t('helpd
         <NuxtLink :to="props.recordTo(row.original)" :class="SUBJECT_LINK" data-testid="helpdesk-ticket-link">{{ row.original.subject }}</NuxtLink>
         <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted">
           <SharedRecordNumber :value="row.original.number" />
+          <SharedStatusBadge v-if="row.original.request_type" tone="info" :label="t(`helpdesk.requestTypes.${row.original.request_type}`)" size="sm" data-testid="helpdesk-request-type-badge" />
         </div>
       </template>
       <template #requester-cell="{ row }">{{ row.original.requester.name }}</template>

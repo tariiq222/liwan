@@ -22,7 +22,8 @@
         "workflow": "Workflow",
         "sales": "Sales",
         "privacy": "Privacy",
-        "label": "CRM settings sections"
+        "label": "CRM settings sections",
+        "intake": "Intake"
       },
       "preset": {
         "title": "Preset",
@@ -175,6 +176,101 @@
       "customFields": {
         "title": "Custom fields",
         "hint": "Extra fields saved with every opportunity of the company. Presets do not change them; agents fill them on each opportunity."
+      },
+      "intakes": {
+        "title": "Lead intake",
+        "hint": "The ways a prospect reaches the CRM from outside: from your own server, or from a form on your site.",
+        "add": "Add an intake",
+        "editTitle": "Edit intake",
+        "empty": "No intakes yet",
+        "emptyHint": "Add one so requests from your site or system reach the CRM.",
+        "active": "Active",
+        "inactive": "Off",
+        "activeSwitch": "Turn {name} on or off",
+        "separator": ", ",
+        "saved": "Intake saved",
+        "conflict": "Someone else changed this intake before you. Load the current values and edit again.",
+        "reload": "Load current values",
+        "mode": {
+          "server": "From a server",
+          "web_form": "From a website form"
+        },
+        "modeHint": {
+          "server": "Your system sends the request from its server with a secret key. Never use it in a page.",
+          "web_form": "A visitor fills in a form on your site. It needs a publishable key and a check that the visitor is human."
+        },
+        "dedup": {
+          "email_or_phone": "Email or phone",
+          "email": "Email only",
+          "phone": "Phone only"
+        },
+        "errors": {
+          "nameRequired": "Enter a name for the intake.",
+          "sourceRequired": "Choose the source.",
+          "limitRange": "Enter a number within the allowed range."
+        },
+        "form": {
+          "details": "Intake details",
+          "name": "Name",
+          "nameHint": "Say where the requests come from, for example the website form.",
+          "mode": "How requests arrive",
+          "modeFixed": "Cannot change after it is created",
+          "active": "Intake is on",
+          "activeHint": "While it is off, new requests are refused and the existing leads stay as they are.",
+          "routing": "What happens to a request",
+          "routingHint": "Every request becomes a lead with this source and this owner.",
+          "source": "Source",
+          "sourceHint": "Used in reports. The intake's manager sets it, never the sender.",
+          "chooseSource": "Choose a source",
+          "owner": "Owner of the request",
+          "ownerHint": "Left empty, the request follows the distribution rules in the CRM settings.",
+          "assigned": "Team and tags",
+          "screening": "Checking the request",
+          "screeningHint": "How a repeat is recognized and what is refused before it enters the system.",
+          "dedup": "Matching a repeat request",
+          "dedupHint": "A request that matches an open lead adds its details to it, and no new lead is made.",
+          "businessEmail": "Business email only",
+          "businessEmailHint": "A request is refused when the email is from a free service such as Gmail.",
+          "humanCheck": "Checking the visitor",
+          "humanCheckHint": "Every request from the form passes a Turnstile check before it is counted or saved.",
+          "turnstileMissing": "Turnstile is not connected yet",
+          "turnstileMissingHint": "Connect it in Integrations. Until then every request from this form is refused.",
+          "turnstileReady": "Turnstile is connected and working.",
+          "turnstileNeeded": "The form needs a Turnstile account connected in Integrations.",
+          "connectTurnstile": "Connect Turnstile",
+          "limits": "Limits",
+          "rateLimit": "Requests per minute for the intake",
+          "rateLimitHint": "From 1 to 600. Above it a request is refused for a moment.",
+          "perClientLimit": "Requests per minute for one visitor",
+          "perClientLimitHint": "From 1 to 60. Protects the form from a visitor who keeps sending."
+        },
+        "keys": {
+          "title": "Keys",
+          "hintSecret": "A secret key your server puts in its requests. Never put it in a page or an app.",
+          "hintPublishable": "A publishable key placed in your site's page. It works only from the origins you list.",
+          "forbidden": "Seeing the keys needs permission to read Integrations.",
+          "empty": "This intake has no key",
+          "emptyHint": "Make a key so requests can start to arrive.",
+          "new": "New key",
+          "create": "Create key",
+          "noScope": "The scope that creates leads is not offered for keys. Check that CRM is on."
+        },
+        "snippet": {
+          "title": "A form to paste into your site",
+          "hint": "Copy the code into your page and put the publishable key in place of YOUR_PUBLISHABLE_KEY.",
+          "endpoint": "Sends to:",
+          "noSiteKey": "There is no Turnstile site key",
+          "noSiteKeyHint": "Connect Turnstile in Integrations and reopen this page; the key then appears in the code.",
+          "copy": "Copy the code",
+          "copied": "Code copied",
+          "name": "Name",
+          "email": "Email",
+          "phone": "Phone number",
+          "message": "Your message",
+          "submit": "Send",
+          "sent": "We got your request and will be in touch soon.",
+          "failed": "The request could not be sent. Try again."
+        }
       }
     },
     "opportunities": {

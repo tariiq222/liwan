@@ -8,7 +8,7 @@ const serve = (body: unknown, status = 200) => ({ msw: { handlers: { integration
 
 const meta = {
   title: 'Settings/IntegrationConnectionsCard', component: IntegrationConnectionsCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:39', 'بطاقة الحسابات المربوطة: كل حساب بحالته والتطبيقات التي تستخدمه.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:43', 'بطاقة الحسابات المربوطة: كل حساب بحالته والتطبيقات التي تستخدمه.') },
   render: () => ({ components: { IntegrationConnectionsCard }, template: '<div class="max-w-2xl"><IntegrationConnectionsCard /></div>' }),
 } satisfies Meta<typeof IntegrationConnectionsCard>
 export default meta

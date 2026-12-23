@@ -138,6 +138,156 @@ class TestFinancePartnerParties(LiwanFinanceWriteCase):
                 self.assertEqual(patched.status_code, 200, patched.text)
                 self.assertEqual((contact.street, contact.city), ('Olaya Street', 'Riyadh'))
 
+    def _documented_family(self, tag):
+        """A company party carrying its documents and address, with one contact under it."""
+        company, contact = self._family(tag)
+        self.env['liwan.customers.service']._liwan_update(company, {
+            'tax_number': '399999999900003', 'commercial_registration': '1010123456', 'legal_name': 'Family Legal',
+            'address': {'street': 'Olaya Street', 'city': 'Riyadh', 'country_id': self.env.ref('base.sa').id},
+        })
+        company.state_id = self.env['res.country.state'].search([('country_id', '=', self.env.ref('base.sa').id)], limit=1)
+        return company, contact
+
+    def _company_documents(self, company):
+        company.invalidate_recordset()
+        return (
+            company.vat, company.company_registry, company.liwan_legal_name, company.street, company.city,
+            company.country_id, company.state_id,
+        )
+
+    def test_a_contact_refuses_every_changed_document_key_on_its_own_field_and_leaves_its_company_untouched(self):
+        state = self.env['res.country.state'].search([('country_id', '=', self.env.ref('base.sa').id)], limit=2)[1]
+        uae = self.env.ref('base.ae').id
+        every = {
+            'vat': '300000000000003', 'company_registry': '2020202020', 'street': 'Elsewhere Street', 'city': 'Jeddah',
+            'country_id': uae, 'state_id': state.id,
+        }
+        bodies = (
+            ({'vat': '300000000000003'}, 'vat'), ({'vat': ''}, 'vat'),
+            ({'company_registry': '2020202020'}, 'company_registry'), ({'company_registry': ''}, 'company_registry'),
+            ({'street': 'Elsewhere Street'}, 'street'), ({'street': ''}, 'street'),
+            ({'city': 'Jeddah'}, 'city'), ({'city': ''}, 'city'),
+            ({'country_id': uae}, 'country_id'), ({'country_id': None}, 'country_id'),
+            ({'state_id': state.id}, 'state_id'), ({'state_id': None}, 'state_id'),
+            ({'city': 'Jeddah', 'country_id': uae}, 'city'), ({'country_id': uae, 'street': 'Elsewhere Street'}, 'street'),
+            (every, 'vat'),
+        )
+        for login, password in self._as_each_finance_manager():
+            self.authenticate(login, password)
+            company, contact = self._documented_family(login)
+            documents = self._company_documents(company)
+            for body, field in bodies:
+                with self.subTest(login=login, body=body):
+                    result = self.api('PATCH', f'{PARTNERS}/{contact.id}', json=body)
+                    self.assertEqual(result.status_code, 422, result.text)
+                    self.assertEqual((result.json()['code'], result.json().get('field')), ('invalid', field), result.text)
+                    self.assertEqual(self._company_documents(company), documents)
+                    contact.invalidate_recordset()
+                    self.assertEqual((contact.vat, contact.street, contact.city), (company.vat, company.street, company.city))
+
+    def _unchanged_document_body(self, company):
+        return {
+            'vat': company.vat, 'company_registry': company.company_registry, 'street': company.street,
+            'city': company.city, 'country_id': company.country_id.id, 'state_id': company.state_id.id,
+        }
+
+    def test_a_contact_saved_with_its_unchanged_documents_resent_writes_only_what_changed(self):
+        for login, password in self._as_each_finance_manager():
+            with self.subTest(login=login):
+                self.authenticate(login, password)
+                company, contact = self._documented_family(login)
+                documents = self._company_documents(company)
+                body = {'name': 'Renamed contact', **self._unchanged_document_body(company)}
+                result = self.api('PATCH', f'{PARTNERS}/{contact.id}', json=body)
+                self.assertEqual((result.status_code, result.json()['name']), (200, 'Renamed contact'), result.text)
+                self.assertEqual(self._company_documents(company), documents)
+                cleared = {**body, 'company_registry': '', 'street': ''}
+                refused = self.api('PATCH', f'{PARTNERS}/{contact.id}', json=cleared)
+                self.assertEqual((refused.status_code, refused.json().get('field')), (422, 'company_registry'), refused.text)
+                self.assertEqual(self._company_documents(company), documents)
+
+    def test_a_contact_resending_all_documents_with_exactly_one_changed_is_refused_on_that_one(self):
+        state = self.env['res.country.state'].search([('country_id', '=', self.env.ref('base.sa').id)], limit=1)
+        changes = (
+            ('vat', '300000000000003'), ('company_registry', '2020202020'), ('street', 'Elsewhere Street'),
+            ('city', 'Jeddah'), ('country_id', self.env.ref('base.ae').id),
+        )
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        company, contact = self._documented_family('one-changed')
+        documents = self._company_documents(company)
+        for key, value in changes:
+            with self.subTest(key=key):
+                body = {'name': 'Same contact', **self._unchanged_document_body(company), key: value}
+                result = self.api('PATCH', f'{PARTNERS}/{contact.id}', json=body)
+                self.assertEqual((result.status_code, result.json().get('field')), (422, key), result.text)
+                self.assertEqual(self._company_documents(company), documents)
+        self.assertEqual(company.state_id, state)
+
+    def test_a_contact_with_empty_documents_resending_empty_values_is_saved_and_leaves_its_company_untouched(self):
+        for login, password in self._as_each_finance_manager():
+            with self.subTest(login=login):
+                self.authenticate(login, password)
+                company, contact = self._family(login)
+                documents = self._company_documents(company)
+                texts = ('vat', 'company_registry', 'street', 'city')
+                relations = {'state_id': None, 'country_id': None}
+                for _pass in range(2):
+                    resent = {**dict.fromkeys(texts, ''), **relations}
+                    result = self.api('PATCH', f'{PARTNERS}/{contact.id}', json={**resent, 'name': 'Same contact'})
+                    self.assertEqual(result.status_code, 200, result.text)
+                    self.assertEqual(self._company_documents(company), documents)
+
+    def test_a_contact_refuses_an_invalid_document_on_the_finance_key_it_was_sent_under(self):
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        company, contact = self._documented_family('invalid-documents')
+        documents = self._company_documents(company)
+        bodies = (
+            ({'country_id': 99999999}, 'country_id'), ({'street': 'x' * 129}, 'street'),
+            ({'city': 'x' * 129}, 'city'), ({'vat': '1' * 33}, 'vat'),
+        )
+        for body, field in bodies:
+            with self.subTest(body=list(body)):
+                result = self.api('PATCH', f'{PARTNERS}/{contact.id}', json=body)
+                self.assertEqual(result.status_code, 422, result.text)
+                self.assertEqual((result.json()['code'], result.json().get('field')), ('invalid', field), result.text)
+                self.assertEqual(self._company_documents(company), documents)
+
+    def test_a_contact_resending_its_padded_stored_street_trimmed_is_saved(self):
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        company, contact = self._documented_family('padded')
+        with marked(self.env, {FINANCE_PARTNER_MARKER: (company | contact).ids}):
+            company.write({'street': '  Olaya Street  '})
+        contact.invalidate_recordset(['street'])
+        self.assertEqual(contact.street, '  Olaya Street  ')
+        result = self.api('PATCH', f'{PARTNERS}/{contact.id}', json={'name': 'Padded contact', 'street': 'Olaya Street'})
+        self.assertEqual((result.status_code, result.json()['name']), (200, 'Padded contact'), result.text)
+        company.invalidate_recordset(['street'])
+        self.assertEqual(company.street, '  Olaya Street  ')
+
+    def test_a_contact_keeps_its_name_and_kind_through_finance_and_its_company_keeps_the_address_edit(self):
+        for login, password in self._as_each_finance_manager():
+            with self.subTest(login=login):
+                self.authenticate(login, password)
+                company, contact = self._documented_family(login)
+                renamed = self.api('PATCH', f'{PARTNERS}/{contact.id}', json={'name': 'Renamed contact', 'customer': True})
+                self.assertEqual((renamed.status_code, renamed.json()['name'], renamed.json()['customer']), (200, 'Renamed contact', True), renamed.text)
+                edited = self.api('PATCH', f'{PARTNERS}/{company.id}', json={'street': 'King Fahd Road', 'city': 'Dammam'})
+                self.assertEqual(edited.status_code, 200, edited.text)
+                contact.invalidate_recordset()
+                self.assertEqual((company.street, company.city, contact.street, contact.city), ('King Fahd Road', 'Dammam') * 2)
+
+    def test_a_delivery_child_refuses_the_document_keys_like_a_contact(self):
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        company, contact = self._documented_family('delivery')
+        contact.write({'type': 'delivery'})
+        documents = self._company_documents(company)
+        for body in ({'vat': '300000000000003'}, {'street': 'Elsewhere Street'}, {'street': ''}, {'state_id': None}):
+            with self.subTest(body=body):
+                result = self.api('PATCH', f'{PARTNERS}/{contact.id}', json=body)
+                self.assertEqual(result.status_code, 422, result.text)
+                self.assertEqual(result.json()['code'], 'invalid', result.text)
+                self.assertEqual(self._company_documents(company), documents)
+
     def test_finance_code_cannot_write_a_party_name_outside_the_service(self):
         for user in (self.manager, self.admin):
             as_user = self.partner.with_user(user).with_company(self.company)

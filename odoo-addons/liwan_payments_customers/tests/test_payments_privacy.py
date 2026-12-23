@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The privacy hooks of the payments bridge: orders and transactions are kept, the payer's copy and saved methods go."""
 import io
+from unittest.mock import patch
 
 import openpyxl
 
@@ -10,7 +11,15 @@ from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_customers.models import privacy_hooks
+from odoo.addons.liwan_payments.models.payment_token import CardRemovalFailed
 from odoo.addons.liwan_payments.tests.common import LiwanPaymentsCase, branch_values
+from odoo.addons.liwan_payments.tests.test_moyasar import CREDENTIALS
+from odoo.addons.liwan_payments.tests.test_saved_cards import (
+    CONSENT,
+    TOKEN_ID,
+    FakeGateway,
+    gateway_token,
+)
 from odoo.addons.liwan_payments_customers.models import privacy_hooks as payments_hooks
 
 NAME = 'Hind Alotaibi'
@@ -47,7 +56,7 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
         cls.tx.write({'partner_address': 'Olaya 12', 'partner_city': 'Riyadh', 'partner_zip': '12211', 'state': 'done'})
         cls.token = cls.env['payment.token'].create({
             'provider_id': cls.paymob.id, 'payment_method_id': cls.card.id, 'payment_details': '4242',
-            'partner_id': cls.customer.id, 'provider_ref': 'gateway-token-1',
+            'partner_id': cls.customer.id, 'provider_ref': 'gateway-token-1', 'liwan_consent_at': fields.Datetime.now(),
         })
 
     def chatter(self, *records):
@@ -132,6 +141,33 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
         self.assertEqual(self.order.state, 'sale')
         self.assertFalse(self.order.signed_by)
         self.assertFalse(self.order.signature)
+
+    def saved_moyasar_card(self):
+        moyasar = self.env['payment.provider'].search([('code', '=', 'moyasar'), ('company_id', '=', self.env.company.id)], limit=1)
+        moyasar.sudo().write({**CREDENTIALS, 'state': 'enabled', 'is_published': True})
+        return self.env['payment.token']._liwan_save_card(self.customer, moyasar, gateway_token(), CONSENT)
+
+    def test_an_erase_deletes_a_saved_gateway_card_at_the_gateway_first(self):
+        card = self.saved_moyasar_card()
+        gateway = FakeGateway()
+        gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        preview = self.service._liwan_erase_preview(self.customer.id)['token']
+        with patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=gateway):
+            self.service._liwan_erase(self.customer.id, preview, NAME, 'Request')
+        self.assertEqual(gateway.sent, [('DELETE', f'/tokens/{TOKEN_ID}', None)])
+        card = card.with_context(active_test=False)
+        self.assertEqual((card.active, card.provider_ref), (False, f'erased-{card.id}'))
+
+    def test_an_erase_is_refused_while_the_gateway_still_holds_a_saved_card(self):
+        card = self.saved_moyasar_card()
+        gateway = FakeGateway()
+        gateway.on('DELETE', '/tokens/', lambda _path, _body: (500, {}))
+        preview = self.service._liwan_erase_preview(self.customer.id)['token']
+        with patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=gateway):
+            with self.assertRaises(CardRemovalFailed), self.env.cr.savepoint():
+                self.service._liwan_erase(self.customer.id, preview, NAME, 'Request')
+        self.env.invalidate_all()
+        self.assertEqual((card.active, card.provider_ref, self.customer.name), (True, TOKEN_ID, NAME))
 
     def test_a_caller_who_cannot_see_the_transactions_is_refused_and_nothing_is_written(self):
         self.env['ir.rule'].create({

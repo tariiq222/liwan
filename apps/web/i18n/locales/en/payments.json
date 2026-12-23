@@ -37,6 +37,7 @@
       "paymob_secret_key": "Secret key",
       "paymob_hmac_key": "HMAC secret",
       "paymob_api_key": "API key",
+      "moyasar_publishable_key": "Publishable key",
       "moyasar_secret_key": "Secret key",
       "moyasar_webhook_secret": "Webhook secret token"
     },

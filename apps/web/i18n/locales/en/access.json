@@ -269,7 +269,8 @@
         "tasks": "Personal tasks",
         "telephony": "Telephony",
         "tenant": "Tenant data",
-        "purchase": "Purchasing"
+        "purchase": "Purchasing",
+        "subscriptions": "Subscriptions"
       },
       "descriptions": {
         "employee": "Basic access for signing in and using the platform.",
@@ -304,7 +305,8 @@
         "telephony_manager": "Manages telephony settings, views the company call log and listens to recordings.",
         "purchase_buyer": "Prepares and manages purchase orders and confirms them.",
         "purchase_receiver": "Receives goods and services on confirmed purchase orders.",
-        "purchase_manager": "Manages purchasing, approves orders, receives goods and sets purchasing settings."
+        "purchase_manager": "Manages purchasing, approves orders, receives goods and sets purchasing settings.",
+        "subscriptions_manager": "Manages customer subscriptions, changes their dates and lines, settles by hand, ends them and sets the subscriptions settings."
       },
       "clone": "Clone",
       "rowActions": "Actions for role {name}",

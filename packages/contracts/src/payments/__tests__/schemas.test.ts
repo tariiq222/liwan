@@ -67,6 +67,13 @@ describe('PaymentProviderUpdateSchema', () => {
     expect(() => PaymentProviderUpdateSchema.parse({ name: 'x' })).toThrow()
     expect(() => PaymentProviderUpdateSchema.parse({ credentials: { paymob_api_key: '  ' } })).toThrow()
   })
+
+  it('takes remove_cards only as a boolean next to a change', () => {
+    expect(PaymentProviderUpdateSchema.parse({ state: 'test', remove_cards: true }))
+      .toEqual({ state: 'test', remove_cards: true })
+    expect(() => PaymentProviderUpdateSchema.parse({ remove_cards: true })).toThrow()
+    expect(() => PaymentProviderUpdateSchema.parse({ state: 'test', remove_cards: 'yes' })).toThrow()
+  })
 })
 
 describe('PaymentProviderSyncSchema', () => {

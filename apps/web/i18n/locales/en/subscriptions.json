@@ -1,0 +1,312 @@
+{
+  "subscriptions": {
+    "title": "Subscriptions",
+    "recordTitle": "Subscription",
+    "new": "New subscription",
+    "search": "Search by reference or customer",
+    "empty": "No subscriptions yet",
+    "clear": "Clear search",
+    "footer": "Showing {shown} of 1 subscription | Showing {shown} of {total} subscriptions",
+    "overdue": "Payment overdue",
+    "renewalStopped": "Renewal stopped",
+    "status": {
+      "label": "Subscription status",
+      "all": "All",
+      "founding": "Founding",
+      "active": "Active",
+      "suspended": "Suspended",
+      "ended": "Ended"
+    },
+    "cycle": {
+      "monthly": "Monthly",
+      "quarterly": "Quarterly",
+      "yearly": "Yearly"
+    },
+    "columns": {
+      "reference": "Reference",
+      "customer": "Customer",
+      "status": "Status",
+      "cycle": "Cycle",
+      "amount": "Amount per cycle"
+    },
+    "dates": {
+      "foundingEnds": "Founding ends",
+      "coveredUntil": "Covered until",
+      "renewal": "Next renewal",
+      "graceEnds": "Grace ends",
+      "suspensionEnds": "Suspension ends",
+      "endedOn": "Ended on"
+    },
+    "form": {
+      "header": "Customer and seller",
+      "headerHint": "Who the subscription is for and who follows it.",
+      "customer": "Customer",
+      "customerRequired": "Choose the customer.",
+      "seller": "Salesperson",
+      "sellerHint": "Left empty, the salesperson is you.",
+      "sellerPlaceholder": "You",
+      "plan": "Cycle and founding period",
+      "planHint": "How often the subscription is billed and when the first billing day is.",
+      "cycle": "Billing cycle",
+      "cycleHint": "Prices are per unit for one cycle.",
+      "foundingEnds": "Founding period ends",
+      "foundingEndsHint": "Leave empty to start billing in 1 day | Leave empty to start billing in {days} days",
+      "admin": "Customer's administrator",
+      "adminHint": "The person who receives and manages the customer's workspace.",
+      "adminName": "Administrator name",
+      "adminNameRequired": "Enter the administrator name.",
+      "adminLogin": "Login",
+      "adminLoginHint": "One word without spaces, or an email address.",
+      "adminLoginRequired": "Enter a login of one word without spaces.",
+      "lines": "Lines",
+      "linesHint": "The products the customer subscribes to and their quantities. A blank price is read from the product.",
+      "create": "Create subscription",
+      "errorSummary": "Review these fields",
+      "saveError": "The subscription could not be created"
+    },
+    "lines": {
+      "heading": "Line {number}",
+      "add": "Add line",
+      "price": "Agreed unit price",
+      "priceHint": "For one cycle. Leave empty to use the product price.",
+      "priceOf": "Unit price of line {number}",
+      "freeUntil": "Free until",
+      "freeUntilHint": "Optional: the last free day of this line.",
+      "freeUntilOf": "Last free day of line {number}",
+      "errors": {
+        "none": "Add at least one line.",
+        "product": "Choose the product.",
+        "duplicate": "This product is repeated. A product appears once in a subscription.",
+        "quantity": "The quantity is a whole number of 1 or more.",
+        "price": "The price is a number of zero or more."
+      }
+    },
+    "record": {
+      "lines": "Subscription lines",
+      "charges": "Charges",
+      "log": "Activity log",
+      "details": "Details",
+      "delivery": "Workspace delivery",
+      "freeUntil": "Free until",
+      "perCycle": "Amount per cycle ({cycle})",
+      "seller": "Salesperson",
+      "noSeller": "No salesperson",
+      "adminName": "Administrator",
+      "adminLogin": "Login",
+      "externalRef": "External reference",
+      "createdAt": "Created"
+    },
+    "charges": {
+      "empty": "No charges yet. A charge appears when the period's invoice is reported or when it is settled by hand.",
+      "standing": {
+        "refunded": "Refunded",
+        "paid": "Paid",
+        "manual": "Settled by hand",
+        "free": "Free",
+        "invoiced": "Invoiced",
+        "planned": "Planned"
+      },
+      "dueOn": "Due on",
+      "invoice": "Invoice",
+      "invoicedOn": "issued on",
+      "settledOn": "Settled on",
+      "refundedOn": "Refunded on"
+    },
+    "delivery": {
+      "state": "State",
+      "pending": "Pending",
+      "delivered": "Delivered",
+      "failed": "Failed",
+      "reason": "Reason",
+      "workspace": "Workspace link"
+    },
+    "refund": {
+      "title": "Refund",
+      "allowed": "Refund allowed",
+      "notAllowed": "No refund",
+      "reason": {
+        "payment_on_ended": "The payment arrived after the subscription ended, so it is refunded.",
+        "within_founding": "It is before the first billing day, so what was paid can be refunded.",
+        "after_founding": "Billing has started, so what was paid is not refunded."
+      }
+    },
+    "log": {
+      "empty": "No activity recorded yet.",
+      "footer": "Showing {shown} of 1 entry | Showing {shown} of {total} entries",
+      "reason": "Reason",
+      "kind": {
+        "created": "Subscription created",
+        "status": "Status changed",
+        "founding_end": "Founding end changed",
+        "renewal": "Renewal",
+        "cycle": "Cycle changed",
+        "line": "Line changed",
+        "edit": "Details edited",
+        "grace": "Grace period",
+        "payment": "Payment",
+        "manual_cover": "Covered by hand",
+        "void": "Invoice voided",
+        "refund": "Refund",
+        "invoice": "Invoice",
+        "alert": "Alert"
+      },
+      "trigger": {
+        "seller": "Seller",
+        "timer": "Automatic timer",
+        "invoice_paid": "Invoice paid",
+        "system": "System"
+      }
+    },
+    "actions": {
+      "foundingEnd": "Change founding end",
+      "stopRenewal": "Stop renewal",
+      "resumeRenewal": "Resume renewal",
+      "cycle": "Change cycle",
+      "lines": "Edit lines",
+      "activate": "Activate by hand",
+      "cover": "Cover the due period",
+      "end": "End subscription"
+    },
+    "panels": {
+      "reason": "Reason",
+      "reasonHint": "Kept in the activity log.",
+      "foundingEnd": {
+        "title": "Change the end of the founding period",
+        "description": "Extend the period or end it early; the first billing day moves with it. Not possible once the first charge exists.",
+        "confirm": "Save the date",
+        "date": "New end of the founding period",
+        "dateHint": "Not before today, and different from the current date."
+      },
+      "stopRenewal": {
+        "title": "Stop renewal",
+        "description": "The subscription will not renew and ends when its coverage ends. Renewal can be resumed before then.",
+        "confirm": "Stop renewal"
+      },
+      "resumeRenewal": {
+        "title": "Resume renewal",
+        "description": "The subscription renews again after its coverage ends.",
+        "confirm": "Resume renewal"
+      },
+      "activate": {
+        "title": "Activate the subscription by hand",
+        "description": "The subscription is activated without waiting for payment and the settlement is recorded as manual. Allowed after the founding period or for a suspended subscription.",
+        "confirm": "Activate"
+      },
+      "cover": {
+        "title": "Cover the due period",
+        "description": "The overdue period is covered without waiting for payment and the settlement is recorded as manual.",
+        "confirm": "Cover the period"
+      },
+      "end": {
+        "title": "End the subscription",
+        "description": "Ending is final: this subscription cannot be reopened or changed afterwards. If the customer returns, a new subscription is created.",
+        "confirm": "End permanently"
+      },
+      "cycle": {
+        "title": "Change the billing cycle",
+        "description": "Possible during the founding period only. Prices are per unit for one cycle, so enter the new price of each line.",
+        "next": "New cycle",
+        "priceOf": "New price: {product}",
+        "confirm": "Save cycle and prices"
+      },
+      "lines": {
+        "title": "Edit the subscription lines",
+        "description": "What the editor holds is the subscription lines after saving: a line you delete is removed.",
+        "activeHint": "The subscription is active, so the change applies from the next invoice. Invoices already issued stay as they are.",
+        "confirm": "Save lines"
+      }
+    },
+    "errors": {
+      "conflict": {
+        "founding_not_ended": "The founding period has not ended, so there is no manual activation before the first billing day.",
+        "not_activatable": "Manual activation is for a founding or suspended subscription only.",
+        "not_active": "Covering by hand is for an active subscription only.",
+        "nothing_due": "No payment is due now.",
+        "period_mismatch": "The charge is not the period after the coverage. Refresh the page and check the charges.",
+        "external_ref_taken": "Another live subscription uses the same external reference.",
+        "customer_has_live_subscription": "This customer already has a live subscription, and the setting allows one live subscription per customer.",
+        "charge_invoiced": "The first charge already has an invoice, so this change is not possible.",
+        "not_founding": "This change is possible during the founding period only.",
+        "ended": "The subscription has ended and accepts no change.",
+        "not_billing": "Stopping or resuming renewal is for a founding or active subscription only.",
+        "already_stopped": "Renewal is already stopped.",
+        "overdue": "A payment is overdue. Settle it first, then stop renewal.",
+        "not_stopped": "Renewal is not stopped.",
+        "not_editable": "Lines change in a founding or active subscription only.",
+        "other": "The current status of the subscription does not allow this. Refresh the page and check its status."
+      },
+      "invalid": {
+        "unchanged": "This is the current value. Choose a different one.",
+        "customer_not_commercial": "Choose the company itself, not one of its contacts.",
+        "product_code_missing": "A product has no code. Add one from the products page and try again."
+      },
+      "field": {
+        "customer_id": "The customer does not exist or is not valid.",
+        "lines": "Review the lines: at least one, one product per line, and every product needs a code.",
+        "admin_name": "The administrator name is required.",
+        "admin_login": "The login is one word without spaces, and an email address if it has an {'@'}.",
+        "cycle": "Choose a valid cycle.",
+        "founding_ends_on": "The date is not before today.",
+        "user_id": "The salesperson does not exist.",
+        "prices": "Enter a new price for every line and add no other product.",
+        "reason": "The reason is required."
+      },
+      "featureNotIncluded": "This application is not included in your plan.",
+      "forbidden": "You do not have permission for this action.",
+      "notFound": "The subscription does not exist."
+    },
+    "settings": {
+      "readOnlyTitle": "The settings are read-only",
+      "readOnly": "The subscriptions settings are changed by someone with the subscriptions settings right in the main company.",
+      "numberRequired": "Enter a number.",
+      "numberInvalid": "Enter a whole number from {min} to {max}.",
+      "defaults": {
+        "title": "Defaults",
+        "hint": "What a new subscription starts with. They apply to subscriptions created after the change, and the seller can change them on each subscription.",
+        "cycle": "Default billing cycle",
+        "cycleHint": "Used when the seller does not choose a cycle.",
+        "foundingDays": "Founding period days",
+        "foundingDaysHint": "The days before the first billing day. 0 means billing starts today.",
+        "oneLive": "One live subscription per customer",
+        "oneLiveHint": "When on, no new subscription is created for a customer who has one that has not ended."
+      },
+      "lifecycle": {
+        "title": "Grace and suspension",
+        "hint": "How long an unpaid subscription waits. Dates already set on a subscription do not move when these numbers change.",
+        "graceDays": "Grace days",
+        "graceDaysHint": "After a payment falls due and before the subscription is suspended.",
+        "suspensionDays": "Suspension days",
+        "suspensionDaysHint": "After them a suspended subscription ends by itself."
+      },
+      "notices": {
+        "title": "Customer notices",
+        "hint": "Emails sent to the customer before the founding period ends and before a suspension ends, each at two moments counted in days before. The seller's own alerts do not follow this switch.",
+        "enabled": "Send notices to the customer",
+        "enabledHint": "When off, the customer gets none of these emails.",
+        "foundingFirst": "Founding end notice: first",
+        "foundingSecond": "Founding end notice: second",
+        "foundingHint": "In days before the founding period ends. A second of 0 means no second notice.",
+        "suspensionFirst": "Suspension end notice: first",
+        "suspensionSecond": "Suspension end notice: second",
+        "suspensionHint": "In days before the suspension ends. A second of 0 means no second notice.",
+        "order": "The first notice is earlier than the second."
+      }
+    },
+    "bell": {
+      "founding_ending": "Founding period ending soon",
+      "payment_overdue": "Payment overdue, grace period started",
+      "suspended": "Subscription suspended for non-payment",
+      "suspension_ending": "Suspended subscription about to end",
+      "ended": "Subscription ended",
+      "activated": "Subscription activated after payment",
+      "payment_on_ended": "Payment arrived on an ended subscription, review the refund",
+      "await_invoice": "No invoice for the period that is due",
+      "period_mismatch": "The period does not fit the billing calendar",
+      "void_after_settlement": "An invoice was voided after its period was settled",
+      "unknown_payment": "A payment arrived for a voided invoice",
+      "double_payment": "Double payment: the period was covered by hand, then its invoice was paid",
+      "refund_ignored": "Refund of an unpaid invoice ignored",
+      "refund_old_period": "Refund of an older period, the subscription continues"
+    }
+  }
+}

@@ -201,6 +201,18 @@
       "features": [
         "boolean:inventory.enabled"
       ]
+    },
+    {
+      "id": "subscriptions",
+      "name": "Subscriptions",
+      "description": "The Subscriptions application.",
+      "sellable": false,
+      "modules": [
+        "liwan_subscriptions"
+      ],
+      "features": [
+        "boolean:subscriptions.enabled"
+      ]
     }
   ]
 }

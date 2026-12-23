@@ -184,6 +184,7 @@ const HELPDESK_TICKETS = [
     requester: { kind: 'customer', id: 201, name: 'شركة الرواد للتجارة' },
     category: HELPDESK_REFERENCE.categories[1],
     type: HELPDESK_REFERENCE.types[0],
+    request_type: 'issue',
     channel: HELPDESK_REFERENCE.channels[0],
     tags: [HELPDESK_REFERENCE.tags[0], HELPDESK_REFERENCE.tags[1]],
     sla: {
@@ -205,6 +206,7 @@ const HELPDESK_TICKETS = [
     requester: { kind: 'employee', id: 12, name: 'سلمان الدوسري' },
     category: HELPDESK_REFERENCE.categories[0],
     type: HELPDESK_REFERENCE.types[2],
+    request_type: null,
     channel: HELPDESK_REFERENCE.channels[1],
     tags: [HELPDESK_REFERENCE.tags[2]],
     sla: {
@@ -226,6 +228,7 @@ const HELPDESK_TICKETS = [
     requester: { kind: 'customer', id: 202, name: 'مؤسسة النخيل للخدمات' },
     category: HELPDESK_REFERENCE.categories[2],
     type: HELPDESK_REFERENCE.types[0],
+    request_type: null,
     channel: HELPDESK_REFERENCE.channels[0],
     tags: [],
     sla: {
@@ -247,6 +250,7 @@ const HELPDESK_TICKETS = [
     requester: { kind: 'guest', name: 'ماجد السبيعي' },
     category: HELPDESK_REFERENCE.categories[0],
     type: HELPDESK_REFERENCE.types[1],
+    request_type: null,
     channel: HELPDESK_REFERENCE.channels[2],
     tags: [],
     sla: { state: 'none', deadline: null, rows: [] },
@@ -264,6 +268,7 @@ const HELPDESK_TICKETS = [
     requester: { kind: 'employee', id: 15, name: 'ريم الزهراني' },
     category: HELPDESK_REFERENCE.categories[0],
     type: HELPDESK_REFERENCE.types[2],
+    request_type: null,
     channel: HELPDESK_REFERENCE.channels[1],
     tags: [HELPDESK_REFERENCE.tags[2]],
     sla: { state: 'none', deadline: null, rows: [] },
@@ -418,12 +423,14 @@ function filterHelpdeskTickets(url) {
   const stage = url.searchParams.get('stage')
   const priority = url.searchParams.get('priority')
   const assignee = url.searchParams.get('assignee')
+  const requestType = url.searchParams.get('request_type')
   return HELPDESK_TICKETS.filter(ticket => {
     if (state === 'open' && ticket.stage.closed) return false
     if (state === 'closed' && !ticket.stage.closed) return false
     if (team && ticket.team?.id !== Number(team)) return false
     if (stage && ticket.stage.id !== Number(stage)) return false
     if (priority && ticket.priority !== priority) return false
+    if (requestType && ticket.request_type !== requestType) return false
     if (assignee === 'me' && ticket.assignee?.id !== 1) return false
     if (assignee === 'none' && ticket.assignee !== null) return false
     if (assignee && assignee !== 'me' && assignee !== 'none' && ticket.assignee?.id !== Number(assignee)) return false

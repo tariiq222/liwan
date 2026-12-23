@@ -1,0 +1,136 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import { renderToString } from 'vue/server-renderer'
+import ts from 'typescript'
+import * as Vue from 'vue'
+import { describe, expect, it } from 'vitest'
+import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
+import { vueBindings } from '../../../../tests/vueBindings'
+import { activeSubscription, endedSubscription, foundingSubscription, overdueSubscription, subscriptionRows, suspendedSubscription } from '../../../../stories/subscriptions/subscriptionsFixtures'
+import * as status from '../../../composables/subscriptions/subscriptionsStatus'
+
+// The compiled component with its script's imports supplied by name, so it runs without Nuxt's auto-imports.
+function compile(file: string) {
+  const filename = resolve(import.meta.dirname, `../${file}`)
+  const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
+  const script = compileScript(descriptor, { id: file, inlineTemplate: true }).content
+    .replace(/^import\s*\{([^}]*)\}\s*from\s*['"]vue['"];?\s*$/gm, (_, names: string) => `const {${names.replace(/ as /g, ': ')}} = Vue`)
+    .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
+  return ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
+}
+
+const globals = {
+  Vue, ...vueBindings, ...status, formatDate, formatDateTime,
+  useI18n: () => ({ locale: Vue.ref('en'), t: (key: string, params?: Record<string, string | number>) => params ? `${key} ${Object.values(params).join(' ')}` : key }),
+  formatCurrency: (amount: number, currency: string) => `${amount.toFixed(2)} ${currency}`,
+}
+
+function stubs(app: Vue.App) {
+  const section = (name: string) => Vue.defineComponent({ name, props: ['title', 'variant', 'tone', 'label', 'value'], setup: (props, { slots, attrs }) => () => Vue.h('section', { 'data-testid': attrs['data-testid'], 'data-tone': props.tone }, [props.title, props.label, props.value, slots.default?.()]) })
+  for (const name of ['SharedRecordSection', 'SharedPropertiesPanel']) app.component(name, section(name))
+  app.component('SharedStatusBadge', Vue.defineComponent({ props: ['label', 'tone'], setup: (props, { attrs }) => () => Vue.h('span', { 'data-testid': attrs['data-testid'], 'data-tone': props.tone }, props.label) }))
+  app.component('SharedPropertyRow', Vue.defineComponent({ props: ['label', 'value'], setup: (props, { slots, attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.label, ' ', props.value, slots.default?.()]) }))
+  return app
+}
+
+async function render(file: string, props: Record<string, unknown>) {
+  const component = new Function(...Object.keys(globals), compile(file))(...Object.values(globals))
+  // The date helpers wrap each date in a left-to-right isolate; the text is read without it.
+  return (await renderToString(stubs(Vue.createSSRApp(component, props)))).replace(/[\u2066\u2069]/g, '')
+}
+
+describe('SubscriptionsStatusTags', () => {
+  it('shows the status, and the overdue and stopped-renewal facts only when they hold', async () => {
+    const plain = await render('SubscriptionsStatusTags.vue', { subscription: { status: 'active', overdue: false, renewal_stopped: false } })
+    expect(plain).toContain('subscriptions.status.active')
+    expect(plain).toContain('data-tone="success"')
+    expect(plain).not.toContain('subscriptions.overdue')
+    expect(plain).not.toContain('subscriptions.renewalStopped')
+    const both = await render('SubscriptionsStatusTags.vue', { subscription: { status: 'suspended', overdue: true, renewal_stopped: true } })
+    expect(both).toContain('data-tone="warning"')
+    expect(both).toContain('subscriptions.overdue')
+    expect(both).toContain('subscriptions.renewalStopped')
+  })
+
+  it('reads every status of the list rows', async () => {
+    for (const row of subscriptionRows) expect(await render('SubscriptionsStatusTags.vue', { subscription: row })).toContain(`subscriptions.status.${row.status}`)
+  })
+})
+
+describe('SubscriptionsCharges', () => {
+  it('says there is no charge yet before an invoice is reported', async () => {
+    const html = await render('SubscriptionsCharges.vue', { subscription: foundingSubscription })
+    expect(html).toContain('subscriptions.charges.empty')
+    expect(html).not.toContain('subscriptions-charge-')
+  })
+
+  it('lists a charge with its period, its total, its invoice and how it was settled', async () => {
+    const html = await render('SubscriptionsCharges.vue', { subscription: activeSubscription })
+    expect(html).toContain('data-testid="subscriptions-charge-31"')
+    expect(html).toContain('01/11/2026 - 30/11/2026')
+    expect(html).toContain('1300.00 SAR')
+    expect(html).toContain('#9001')
+    expect(html).toContain('subscriptions.charges.standing.paid')
+  })
+
+  it('shows an invoiced charge not settled yet as invoiced', async () => {
+    const html = await render('SubscriptionsCharges.vue', { subscription: overdueSubscription })
+    expect(html).toContain('subscriptions.charges.standing.invoiced')
+  })
+})
+
+describe('SubscriptionsDelivery', () => {
+  it('shows the state, the reason of a failure and the refund the server allows', async () => {
+    const failed = await render('SubscriptionsDelivery.vue', { subscription: suspendedSubscription })
+    expect(failed).toContain('subscriptions.delivery.failed')
+    expect(failed).toContain('data-testid="subscriptions-delivery-reason"')
+    expect(failed).toContain('subscriptions.refund.notAllowed')
+    expect(failed).toContain('subscriptions.refund.reason.after_founding')
+    const ended = await render('SubscriptionsDelivery.vue', { subscription: endedSubscription })
+    expect(ended).toContain('subscriptions.refund.allowed')
+    expect(ended).toContain('subscriptions.refund.reason.payment_on_ended')
+  })
+
+  it('links the workspace only when it is an https address', async () => {
+    const link = await render('SubscriptionsDelivery.vue', { subscription: activeSubscription })
+    expect(link).toContain('href="https://alnakheel.example.test"')
+    expect(link).toContain('rel="noopener noreferrer"')
+    const plain = await render('SubscriptionsDelivery.vue', { subscription: { ...activeSubscription, workspace_url: 'javascript:alert(1)' } })
+    expect(plain).not.toContain('href=')
+    expect(plain).toContain('javascript:alert(1)')
+    const none = await render('SubscriptionsDelivery.vue', { subscription: foundingSubscription })
+    expect(none).not.toContain('subscriptions.delivery.workspace')
+  })
+})
+
+describe('SubscriptionsDetails', () => {
+  it('lists only the dates the subscription has', async () => {
+    const founding = await render('SubscriptionsDetails.vue', { subscription: foundingSubscription })
+    expect(founding).toContain('data-testid="subscriptions-date-foundingEnds"')
+    expect(founding).toContain('data-testid="subscriptions-date-renewal"')
+    for (const absent of ['coveredUntil', 'graceEnds', 'suspensionEnds', 'endedOn']) expect(founding).not.toContain(`subscriptions-date-${absent}`)
+    const suspended = await render('SubscriptionsDetails.vue', { subscription: suspendedSubscription })
+    expect(suspended).toContain('subscriptions-date-suspensionEnds')
+    const ended = await render('SubscriptionsDetails.vue', { subscription: endedSubscription })
+    expect(ended).toContain('subscriptions-date-endedOn')
+    expect(ended).not.toContain('subscriptions-date-renewal')
+  })
+
+  it('names the seller, or says there is none', async () => {
+    expect(await render('SubscriptionsDetails.vue', { subscription: foundingSubscription })).toContain('مها الثبيتي')
+    expect(await render('SubscriptionsDetails.vue', { subscription: { ...foundingSubscription, seller: null } })).toContain('subscriptions.record.noSeller')
+  })
+})
+
+describe('SubscriptionsLinesPanel', () => {
+  it('shows each line with its quantity, its agreed price and its trial end, and the amount per cycle', async () => {
+    const html = await render('SubscriptionsLinesPanel.vue', { subscription: activeSubscription })
+    expect(html).toContain('LIWAN-CRM')
+    expect(html).toContain('900.00 SAR')
+    expect(html).toContain('subscriptions.record.freeUntil')
+    expect(html).toContain('31/12/2026')
+    expect(html).toContain('data-testid="subscriptions-amount"')
+    expect(html).toContain('1300.00 SAR')
+  })
+})

@@ -8,7 +8,7 @@ const serve = (body: unknown, status = 200) => ({ msw: { handlers: { integration
 
 const meta = {
   title: 'Settings/IntegrationKeysCard', component: IntegrationKeysCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:41', 'بطاقة مفاتيح التكامل: الاسم والنوع والبادئة المقنّعة والنطاقات والسجل المربوط والمصادر وحد الطلبات وآخر استخدام.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:44', 'بطاقة مفاتيح التكامل: الاسم والنوع والبادئة المقنّعة والنطاقات والسجل المربوط والمصادر وحد الطلبات وآخر استخدام.') },
   render: () => ({ components: { IntegrationKeysCard }, template: '<div class="max-w-2xl"><IntegrationKeysCard /></div>' }),
 } satisfies Meta<typeof IntegrationKeysCard>
 export default meta
