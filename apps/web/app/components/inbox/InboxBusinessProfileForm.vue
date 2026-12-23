@@ -10,7 +10,7 @@ import { useSaveInboxBusinessProfile, useUploadInboxProfilePicture } from '@/com
 // The WhatsApp business profile as a form with live counters, a picture upload and a preview. It edits a draft of the
 // profile read from Meta, sends only the changed fields, and is protected against leaving with unsaved changes. The
 // picture is uploaded on its own (it goes to Meta at once) and never disturbs the text being edited.
-const props = defineProps<{ channelId: number; channelName: string; connectionId?: number; appId: string | null; profile: InboxBusinessProfile }>()
+const props = defineProps<{ channelId: number; channelName: string; connectionId?: number; appId: string | null; profile: InboxBusinessProfile; readonly?: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -31,7 +31,7 @@ watch(() => props.profile, (next) => {
 
 const { mutate: save, isPending: saving } = useSaveInboxBusinessProfile(() => props.channelId)
 const { mutate: upload, isPending: uploading } = useUploadInboxProfilePicture(() => props.channelId)
-const busy = computed(() => !hydrated.value || saving.value || uploading.value)
+const busy = computed(() => !hydrated.value || saving.value || uploading.value || props.readonly)
 const changed = computed(() => changedProfileFields(base.value, draft.value))
 const dirty = computed(() => changed.value.length > 0)
 const errors = computed(() => profileErrors(base.value, draft.value))
@@ -86,12 +86,12 @@ function onPicture(event: Event) {
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-4">
             <UAvatar :src="profile.picture_url ?? undefined" icon="i-lucide-store" size="3xl" :alt="t('inbox.profile.picture.aria')" />
-            <SharedFileField ref="picker" accept="image/jpeg,image/png" :label="t('inbox.profile.picture.choose')" :aria-label="t('inbox.profile.picture.choose')" :disabled="busy || !appId" data-testid="inbox-profile-picture" @change="onPicture" />
+            <SharedFileField v-if="!props.readonly" ref="picker" accept="image/jpeg,image/png" :label="t('inbox.profile.picture.choose')" :aria-label="t('inbox.profile.picture.choose')" :disabled="busy || !appId" data-testid="inbox-profile-picture" @change="onPicture" />
             <span v-if="uploading" class="text-sm text-muted" role="status">{{ t('inbox.profile.picture.uploading') }}</span>
           </div>
           <p v-if="pictureError" role="alert" class="text-sm text-error" data-testid="inbox-profile-picture-error">{{ pictureError }}</p>
           <UAlert
-            v-if="!appId" color="info" variant="subtle" icon="i-lucide-info" :title="t(connectionId ? 'inbox.profile.picture.needsAppId' : 'inbox.settings.channels.twilio.pictureHint')" data-testid="inbox-profile-needs-app-id"
+            v-if="!appId && !props.readonly" color="info" variant="subtle" icon="i-lucide-info" :title="t(connectionId ? 'inbox.profile.picture.needsAppId' : 'inbox.settings.channels.twilio.pictureHint')" data-testid="inbox-profile-needs-app-id"
             :actions="connectionId ? [{ label: t('inbox.profile.picture.appIdLink'), to: connectionPagePath(connectionId), color: 'neutral', variant: 'outline' }] : undefined"
           />
         </div>
@@ -121,7 +121,7 @@ function onPicture(event: Event) {
             <UFormField :label="t('inbox.profile.fields.vertical')">
               <USelect :model-value="draft.vertical || NONE" :items="verticalItems" class="w-full" :disabled="busy" data-testid="inbox-profile-vertical" @update:model-value="onVertical" />
             </UFormField>
-            <div class="flex flex-wrap justify-end gap-2">
+            <div v-if="!props.readonly" class="flex flex-wrap justify-end gap-2">
               <UButton type="button" color="neutral" variant="ghost" :disabled="busy || !dirty" :label="t('inbox.profile.reset')" data-testid="inbox-profile-reset" @click="discard" />
               <UButton type="submit" :loading="saving" :disabled="busy || !dirty || errors.size > 0" :label="t('inbox.profile.save')" data-testid="inbox-profile-save" />
             </div>
