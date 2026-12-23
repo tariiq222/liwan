@@ -100,6 +100,8 @@ class LiwanSubscriptionsCase(LiwanApiCase):
         self.patch(type(self.env['liwan.subscription']), '_liwan_today', lambda model, company=None: case.today)
         self.patch(type(self.env['liwan.subscription']), '_liwan_now', lambda model: case.moment)
         self.patch(type(self.env['liwan.entitlement.service']), '_liwan_may_act_outward', lambda model: case.outward)
+        # An installed billing bridge answers True; a test of the linked behaviour patches it back.
+        self.patch(type(self.env['liwan.subscription']), '_liwan_invoicing_linked', lambda record: False)
 
         def send(model, record_model, res_id, kind, recipients, subject, body, *args, **kwargs):
             case.mails.append({'res_id': res_id, 'recipients': list(recipients), 'subject': subject, 'body': str(body)})
