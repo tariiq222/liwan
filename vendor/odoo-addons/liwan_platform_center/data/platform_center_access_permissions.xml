@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The platform center capabilities: the nine names of the Platform API, namespaced with platform_center. All sensitive,
+<!-- The platform center capabilities: the ten names of the Platform API, namespaced with platform_center. All sensitive,
      all custom-role capable. -->
 <odoo>
     <data noupdate="1">
@@ -31,6 +31,16 @@
             <field name="description_ar">سحب طلب حذف مساحة عمل نيابة عن العميل</field>
             <field name="description_en">Withdraw a workspace deletion request on the customer behalf</field>
             <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_workspaces_deletion_withdraw</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_workspaces_admin_contact_manage" model="liwan.access.permission">
+            <field name="key">platform_center.workspaces.admin_contact.manage</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">workspaces.admin_contact</field><field name="action">manage</field>
+            <field name="name_ar">إدارة عنوان مدير المساحة</field><field name="name_en">Manage the workspace admin contact</field>
+            <field name="description_ar">تغيير عنوان بريد مدير مساحة العميل وإعادة إرسال دعوته</field>
+            <field name="description_en">Change the admin address of a customer workspace and resend its invitation</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_workspaces_admin_contact_manage</field>
             <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
         </record>
         <record id="permission_platform_center_operations_manage" model="liwan.access.permission">

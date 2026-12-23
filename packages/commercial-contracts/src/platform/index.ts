@@ -1,8 +1,11 @@
 import { z } from 'zod'
 
+export * from './actions.js'
+export * from './admin-contact.js'
+
 /** What a Liwan user may be granted on the platform API. The control plane stores the grants; the Liwan instance only names the acting user. */
 export const PLATFORM_CAPABILITIES = [
-  'workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'operations.manage', 'releases.read', 'backups.read', 'health.read', 'ai_provider.manage', 'audit.read',
+  'workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'workspaces.admin_contact.manage', 'operations.manage', 'releases.read', 'backups.read', 'health.read', 'ai_provider.manage', 'audit.read',
 ] as const
 export const platformCapabilitySchema = z.enum(PLATFORM_CAPABILITIES)
 export type PlatformCapability = z.infer<typeof platformCapabilitySchema>

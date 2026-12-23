@@ -17,7 +17,7 @@ export async function sourceOf(client: Queryable, tenantId: string): Promise<Ten
 /**
  * Names the writer of the status writes that follow in this transaction (`liwan.entitlement_writer`, read by the
  * database guard). It is a guard against a writer's mistake, not a security boundary: every writer is control-plane code.
- * `switch` is the one writer that may change `source` itself; `operator` (the host CLI) may only enter or leave a vendor suspension.
+ * `switch` is the one writer that may change `source` itself; `operator` (the host CLI and the platform API) may only enter or leave a vendor suspension.
  */
 export async function declareWriter(client: Queryable, writer: TenantSource | 'switch' | 'operator'): Promise<void> {
   await client.query("SELECT set_config('liwan.entitlement_writer',$1,true)", [writer])

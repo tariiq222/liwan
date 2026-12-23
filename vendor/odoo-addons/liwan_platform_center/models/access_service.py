@@ -9,6 +9,7 @@ PLATFORM_CAPABILITY_KEYS = (
     'platform_center.workspaces.read',
     'platform_center.workspaces.suspend',
     'platform_center.workspaces.deletion.withdraw',
+    'platform_center.workspaces.admin_contact.manage',
     'platform_center.operations.manage',
     'platform_center.releases.read',
     'platform_center.backups.read',
@@ -21,6 +22,7 @@ CAPABILITY_KEYS = {key.removeprefix(f'{CAPABILITY_NAMESPACE}.'): key for key in 
 PERMISSION_DEPENDENCIES = {
     CAPABILITY_KEYS['workspaces.suspend']: {CAPABILITY_KEYS['workspaces.read']},
     CAPABILITY_KEYS['workspaces.deletion.withdraw']: {CAPABILITY_KEYS['workspaces.read']},
+    CAPABILITY_KEYS['workspaces.admin_contact.manage']: {CAPABILITY_KEYS['workspaces.read']},
 }
 ADMIN_ROLE = 'liwan_platform_center.role_platform_center_admin'
 
@@ -43,7 +45,7 @@ class LiwanPlatformCenterAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_builtin_role_grants(self):
-        # Only this role holds the nine. No other role, legacy group or administrator role is extended with them.
+        # Only this role holds the ten. No other role, legacy group or administrator role is extended with them.
         grants = super()._liwan_builtin_role_grants()
         grants[ADMIN_ROLE] = grants.get(ADMIN_ROLE, set()) | set(CAPABILITY_KEYS.values())
         return grants
