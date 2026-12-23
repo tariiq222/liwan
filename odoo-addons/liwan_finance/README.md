@@ -1581,6 +1581,9 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   deposited, although Odoo reports it as `paid` from the recording on. `account.move.line._reconcile_post_hook` asks again
   when the cheque's transit line, or the entry of its deposit, is matched. An invoice waits for every cheque reconciled with
   it (other payments included), and a bounce announces nothing. The cheques section of the settings plays no part.
+- Current limit: a final invoice that deducts a down payment is announced when it is paid (or at posting if its total is
+  zero) even while the down payment invoice's cheque is uncollected or that invoice is unpaid, because only cheques
+  reconciled with the invoice itself are waited for.
 - `data` is exactly `{invoice_id, customer_external_ref, lines: [{product_code, quantity}]}`: the `res.partner.ref` of the
   commercial party (or null), and one entry per product line with a quantity above zero in sequence order (a line without
   a product or without a code is sent with a null `product_code`). No totals, number or currency.

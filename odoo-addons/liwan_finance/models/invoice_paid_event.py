@@ -22,7 +22,7 @@ class AccountMove(models.Model):
     duplicate or a reversal does not inherit it.
 
     An invoice that is unreconciled after the announcement keeps it: the event is not retracted and a second payment
-    emits nothing. A refund is its own later fact, announced by its own event.
+    emits nothing. A credit note posted after the announcement sends nothing and corrects nothing.
     """
     _inherit = 'account.move'
 
