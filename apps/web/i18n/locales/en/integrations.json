@@ -10,7 +10,8 @@
       "moyasar": "Moyasar",
       "zatca": "ZATCA (Zakat, Tax and Customs Authority)",
       "twilio": "Twilio",
-      "unifonic": "Unifonic"
+      "unifonic": "Unifonic",
+      "turnstile": "Cloudflare Turnstile"
     },
     "use": {
       "inbox": {
@@ -34,6 +35,9 @@
       },
       "unifonic": {
         "messaging": "SMS through Unifonic"
+      },
+      "crm": {
+        "turnstile": "CRM: website form check"
       }
     },
     "auth": {
@@ -99,10 +103,12 @@
       "labelHint": "A name that helps you tell accounts apart. Optional.",
       "appIdHint": "Optional if you have your own app at the provider.",
       "externalIdOf": {
-        "unifonic": "Application name"
+        "unifonic": "Application name",
+        "turnstile": "Site key"
       },
       "externalIdHintOf": {
-        "unifonic": "The name you gave the application in the Unifonic console, in English letters and digits. It tells this account apart in the message log."
+        "unifonic": "The name you gave the application in the Unifonic console, in English letters and digits. It tells this account apart in the message log.",
+        "turnstile": "The public key of the Turnstile widget, as the Cloudflare dashboard shows it."
       }
     },
     "attribute": {
@@ -113,7 +119,8 @@
       "app_secret": "App secret",
       "verify_token": "Webhook verify token",
       "auth_token": "Auth Token",
-      "app_sid": "Application ID (AppSid)"
+      "app_sid": "Application ID (AppSid)",
+      "secret_key": "Secret key"
     },
     "record": {
       "back": "Integrations",

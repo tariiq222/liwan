@@ -60,7 +60,7 @@ class LiwanHelpdeskIntake(models.Model):
         company = self.company_id
         settings = self.env['liwan.helpdesk.settings']._liwan_for(company)
         team = self._liwan_route_team(request_type)
-        return self.env['helpdesk.ticket'].create({
+        ticket = self.env['helpdesk.ticket'].create({
             'name': values['subject'],
             'description': plaintext2html(values['body']),
             'company_id': company.id,
@@ -78,3 +78,5 @@ class LiwanHelpdeskIntake(models.Model):
             'liwan_request_page': values['page'],
             'liwan_request_application': values.get('application'),
         })
+        self.env['liwan.helpdesk.service']._liwan_mail_ack(ticket)
+        return ticket

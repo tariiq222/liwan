@@ -115,6 +115,19 @@ class PoolsTest(unittest.TestCase):
         self.assertEqual(pool.marker, self.root / 'pools/a/state/maintenance/active')
         self.assertEqual(pool.current, self.root / 'pools/a/current')
 
+    # --- the host platforms of a pool ------------------------------------------------------------------
+    def test_a_customer_pool_runs_on_amd64_only_and_the_vendor_pool_on_either(self):
+        self.assertEqual(pools.allowed_platforms(pools.CUSTOMER_SET), ('linux/amd64',))
+        self.assertEqual(pools.allowed_platforms(pools.VENDOR_SET), ('linux/amd64', 'linux/arm64'))
+        for image_set, host in ((pools.CUSTOMER_SET, 'linux/amd64'), (pools.VENDOR_SET, 'linux/amd64'), (pools.VENDOR_SET, 'linux/arm64')):
+            with self.subTest(image_set=image_set, host=host):
+                pools.require_platform(image_set, host, 'default')
+
+    def test_a_pool_on_a_platform_its_set_does_not_allow_is_refused(self):
+        for image_set, host in ((pools.CUSTOMER_SET, 'linux/arm64'), (pools.CUSTOMER_SET, 'linux/riscv64'), (pools.VENDOR_SET, 'linux/s390x'), (pools.VENDOR_SET, '')):
+            with self.subTest(image_set=image_set, host=host):
+                self.refused('pool_platform_refused', pools.require_platform, image_set, host, 'default')
+
     # --- the one capacity number ------------------------------------------------------------------------
     def test_the_capacity_is_the_one_number_of_the_sizing_plan(self):
         self.assertEqual(pools.capacity({}), odoo_sizing.DEFAULT_TENANT_CAPACITY)
