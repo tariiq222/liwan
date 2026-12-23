@@ -4,9 +4,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Pool } from 'pg'
-import { migrate } from '../db.js'
+import { migrate, transaction } from '../db.js'
+import { liveAiFeatures } from '../commercial/ai-ledger.js'
 import { acceptObservation, collectUsage, type UsageObserveRunner } from '../commercial/usage-collector.js'
 import { sharedRuntimeBusy } from '../commercial/scheduler.js'
+import { writeSourceStatus, type WantedStatus } from '../entitlements/lifecycle.js'
+import { insertRelease, markApplied } from '../entitlements/store.js'
+import { seedTenant } from '../billing-source/__tests__/support.js'
 import { REGISTRY_ADVISORY_LOCK } from '../shared/registry-store.js'
 import { url } from './commercial-helpers.js'
 
@@ -288,5 +292,99 @@ suite('usage collector (scratch control database)', () => {
     stop.abort()
     await run
     expect(sig?.aborted).toBe(true)
+  })
+
+  describe('a workspace without a billing subscription', () => {
+    /** A workspace the billing source feeds: a customer linked by customers.tenant_id, a delivered release and no `subscriptions` row. */
+    async function unbilled(opts: { delivered?: boolean; linked?: boolean } = {}) {
+      const id = await seedTenant(pool), customer = randomUUID()
+      await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Unbilled',$2)", [customer, opts.linked === false ? null : id])
+      if (opts.delivered !== false) {
+        const release = randomUUID()
+        await insertRelease(pool, { id: release, tenantId: id, source: 'billing_source', revisionId: randomUUID(),
+          entitlement: { modules: ['liwan_core'], features: { 'tasks.enabled': true }, digest: '1'.repeat(64), compiler_version: 1 } })
+        await markApplied(pool, release)
+      }
+      const database = (await pool.query('SELECT database_name FROM shared_registry_bindings WHERE control_tenant_id=$1', [id])).rows[0].database_name as string
+      return { id, customer, database }
+    }
+    const lifecycle = { post_trial_supported: true, excess_supported: true, storage_bytes: 10, over_limit_storage_bytes: 0, branches: [] }
+    /** One collector pass in which only the given workspace answers, holding the given AI values. */
+    async function observe(target: { id: string; database: string }, held: Record<string, number>) {
+      const lines: string[] = []
+      const result = await collectUsage(pool, { runner: async ({ tenant_id, database }) => tenant_id === target.id ? ok(database, { features: held, ...lifecycle }) as never : null,
+        now: () => NOW, limit: 1000, log: line => lines.push(line) })
+      return { result, lines: lines.filter(line => line.includes(target.id)) }
+    }
+    const pushes = async (id: string) => (await pool.query("SELECT state,payload->'authority'->'entitlement'->'features' AS features FROM shared_jobs WHERE control_tenant_id=$1", [id])).rows
+    const flags = async (id: string) => (await pool.query('SELECT post_trial_supported,excess_supported FROM tenants WHERE id=$1', [id])).rows[0]
+    const seenIn = async (options: { limit: number }) => {
+      const seen: string[] = []
+      await collectUsage(pool, { runner: async ({ tenant_id }) => { seen.push(tenant_id); throw Error('x') }, now: () => NOW, limit: options.limit, log: () => {} })
+      return seen
+    }
+
+    it('has its AI balance swept: one correction however often the same values are observed, and nothing billing reads is written', async () => {
+      const t = await unbilled()
+      const live = await liveAiFeatures(pool, t.customer)
+      const stale = { ...live, 'ai.balance.granted': 7 }
+      const before = await flags(t.id)
+      const first = await observe(t, stale)
+      expect(first.lines).toEqual([expect.stringContaining('ai.balance.granted')])
+      expect(first.result.recorded).toBe(0)
+      await observe(t, stale)
+      expect(await pushes(t.id)).toEqual([{ state: 'queued', features: { 'tasks.enabled': true, ...live } }])
+      expect(await count(t.id)).toBe(0)
+      expect(await flags(t.id)).toEqual(before)
+      expect((await pool.query('SELECT 1 FROM subscriptions WHERE tenant_id=$1 OR customer_id=$2', [t.id, t.customer])).rowCount).toBe(0)
+    })
+
+    it('queues nothing when it holds the live values', async () => {
+      const t = await unbilled()
+      expect((await observe(t, await liveAiFeatures(pool, t.customer))).lines).toEqual([])
+      expect(await pushes(t.id)).toEqual([])
+    })
+
+    it('is observed under the rules of every other workspace: active, operational, bound, delivered, owned and not being deleted', async () => {
+      const usable = await unbilled(), undelivered = await unbilled({ delivered: false }), unowned = await unbilled({ linked: false })
+      const status = async (wanted: WantedStatus) => {
+        const t = await unbilled()
+        expect(await transaction(pool, client => writeSourceStatus(client, 'billing_source', t.id, wanted))).toBe(true)
+        return t
+      }
+      const suspended = await status({ status: 'suspended', reason: 'non_payment' }), ended = await status({ status: 'ended' })
+      const changed = async (sql: string) => { const t = await unbilled(); await pool.query(sql, [t.id]); return t }
+      const off = await changed('UPDATE tenants SET operations_enabled=false WHERE id=$1')
+      const deleting = await changed("UPDATE tenants SET status='deleting' WHERE id=$1")
+      const disabled = await changed('UPDATE shared_registry_bindings SET enabled=false,registry_revision=registry_revision+1 WHERE control_tenant_id=$1')
+      const seen = await seenIn({ limit: 1000 })
+      expect(seen).toContain(usable.id)
+      for (const t of [undelivered, unowned, suspended, ended, off, deleting, disabled]) expect(seen).not.toContain(t.id)
+    })
+
+    it('takes its turn with the billed workspaces, the least recently attempted first', async () => {
+      await pool.query('DELETE FROM usage_collection_attempts')
+      const billed = await tenant(), unbilledOld = await unbilled(), billedOld = await tenant(), unbilledNew = await unbilled()
+      await pool.query(`INSERT INTO usage_collection_attempts(tenant_id,attempted_at) SELECT control_tenant_id,now() FROM shared_registry_bindings`)
+      for (const [t, hours] of [[unbilledOld, 4], [billedOld, 3], [unbilledNew, 2], [billed, 1]] as const)
+        await pool.query("UPDATE usage_collection_attempts SET attempted_at=now()-make_interval(hours => $2) WHERE tenant_id=$1", [t.id, hours])
+      expect(await seenIn({ limit: 1 })).toEqual([unbilledOld.id])
+      expect(await seenIn({ limit: 3 })).toEqual([billedOld.id, unbilledNew.id, billed.id])
+    })
+
+    it('records no usage for a workspace that only the stray billing subscription of another customer names', async () => {
+      const id = await seedTenant(pool, 'billing'), owner = randomUUID(), other = randomUUID(), subscription = randomUUID(), revision = randomUUID(), release = randomUUID()
+      await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Owner',$2),($3,'Other',NULL)", [owner, id, other])
+      await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [subscription, other, id])
+      await pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,'{}'::jsonb,$3)", [revision, subscription, randomUUID()])
+      await insertRelease(pool, { id: release, tenantId: id, source: 'billing', revisionId: revision,
+        entitlement: { modules: ['liwan_core'], features: {}, digest: '1'.repeat(64), compiler_version: 1 } })
+      await markApplied(pool, release)
+      await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=1 WHERE id=$1', [subscription, revision])
+      const seen: string[] = []
+      await collectUsage(pool, { runner: async ({ tenant_id, database }) => { seen.push(tenant_id); return ok(database) as never }, now: () => NOW, limit: 1000, log: () => {} })
+      expect(seen).toContain(id)
+      expect(await count(id)).toBe(0)
+    })
   })
 })
