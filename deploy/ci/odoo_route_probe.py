@@ -16,6 +16,9 @@ company calls, through the real HTTP dispatch (ir.http guard, feature and capabi
 - the routes of LIWAN_PROBE_OFF, which must own at least one boolean feature and must refuse with 403 ``feature_not_included`` (nothing leaks);
 - the routes of LIWAN_PROBE_CALM modules, which may refuse but must not fail with a 5xx.
 
+A route with ``auth='integration_key'`` is for a key, never for a session: in each of the three lists above it must
+answer the probe user 404, and it never counts as a route that answered 2xx.
+
 With LIWAN_PROBE_ACCOUNTS=1 (the foundation-alone run) the probe user also creates an account with the
 foundation contract (name, login, password, assignments: no HR employee), disables and reactivates it; each
 step must answer 2xx.
@@ -59,7 +62,7 @@ def endpoint_module(endpoint):
 
 
 def probed_routes(env, modules):
-    """Sorted (module, path) of the parameterless GET /api/v1 routes the modules serve."""
+    """Sorted (module, path, auth) of the parameterless GET /api/v1 routes the modules serve."""
     routes = set()
     for rule in env['ir.http'].routing_map().iter_rules():
         if rule.arguments or not rule.rule.startswith('/api/v1/'):
@@ -70,7 +73,7 @@ def probed_routes(env, modules):
             continue
         module = endpoint_module(rule.endpoint)
         if module in modules:
-            routes.add((module, rule.rule))
+            routes.add((module, rule.rule, routing.get('auth')))
     return sorted(routes)
 
 
@@ -143,10 +146,12 @@ def session_cookie(env, user):
     return f'session_id={session.sid}'
 
 
-def verdict(expectation, status, body):
+def verdict(expectation, auth, status, body):
     refused = 'feature_not_included' in body
     if status >= 500:
         return f'server error {status}'
+    if auth == 'integration_key':
+        return None if status == 404 else f'answered a session {status} instead of 404 on a key-only route'
     # 400/422 is a route that needs a query input the probe does not invent; its own validation answered.
     if expectation == 'answer' and not (200 <= status < 300 or status in NEEDS_INPUT):
         return f'did not answer ({status}{", feature_not_included" if refused else ""})'
@@ -202,13 +207,13 @@ def run(env):
     answered = set()
     for expectation, modules in plan:
         routes = probed_routes(env, set(modules))
-        served = {owner for owner, _path in routes}
+        served = {owner for owner, _path, _auth in routes}
         failures += [f'{module}: no parameterless GET /api/v1 route to probe' for module in required
                      if expectation == 'answer' and module not in served]
-        for module, path in routes:
+        for module, path, auth in routes:
             response = client.get(path, headers={'Cookie': cookie, 'Accept': 'application/json'})
             body = response.get_data(as_text=True)
-            problem = verdict(expectation, response.status_code, body)
+            problem = verdict(expectation, auth, response.status_code, body)
             print(f'{expectation:6} {response.status_code} {module} GET {path}' + (f'  <- {problem}' if problem else ''))
             if problem:
                 failures.append(f'{module} GET {path}: {problem}: {body[:300]}')
