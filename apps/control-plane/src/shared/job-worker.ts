@@ -7,7 +7,7 @@ import type { SharedJob } from '@liwan/commercial-contracts/shared'
 import { isTransientDatabaseError, transaction } from '../db.js'
 import { resolveProvisionTarget } from './onboarding.js'
 import { observeTenantNext } from '../commercial/ai-ledger.js'
-import { findBlockingJob, lockTenantJobs, requireJobAuthority } from './job-store.js'
+import { findBlockingJob, lockTenantJobs, requireJobAuthority, requireJobRequestAuthority } from './job-store.js'
 import { bindJob, businessKey, payloadDigest, reconcileSharedJob, verifiedReceipt } from './provisioning.js'
 import { commercialRestoreGate, finalizeVerifiedRestore, revalidateCommercialRestorePublication } from './shared-backup.js'
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
@@ -77,7 +77,7 @@ export async function recoverSharedJob(pool: Pool, id: string, actor: { issuer: 
     const result = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND state='needs_intervention' FOR UPDATE", [id])
     if (!result.rowCount) throw new Error('shared_job_not_recoverable')
     const row = result.rows[0]
-    await requireJobAuthority(client,row.control_tenant_id,actor)
+    await requireJobRequestAuthority(client,row.control_tenant_id,actor)
     const fence = Number(row.fence)
     if (!Number.isSafeInteger(fence) || fence < 0) throw new Error('shared_fence_invalid')
     const job = bindJob(row.payload)

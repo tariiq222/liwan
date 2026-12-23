@@ -1,15 +1,17 @@
 name: publish
 
-# Builds the production images for linux/amd64 (every LiwanOS server is x86_64) and publishes the release document of a
-# release tag to the private GitHub container registry (ghcr.io/tariiq222); it deploys nothing itself, it only tells an
-# environment that a commit is ready.
+# Builds the production images for linux/amd64 and linux/arm64 and publishes the release document of a release tag to the
+# private GitHub container registry (ghcr.io/tariiq222); it deploys nothing itself, it only tells an environment that a
+# commit is ready. Customers run linux/amd64; the Liwan host may run linux/arm64 (owner decision 2026-12-22).
 #
 # It runs for a release/19.0.X.Y.Z tag only; a push to main starts no publish run. For a tag whose commit is in main it builds
-# the nine images once, natively on an x86_64 runner (nothing is emulated), scans them with deploy/ci/image.sh (a fixable
-# CRITICAL or HIGH finding stops the run) and pushes them under <commit>. Only when the build succeeded does the release job
-# write liwan-release:<commit> and tell staging; a failed build leaves no release document and no staging call. A tag whose
-# commit already has a valid release document rebuilds nothing, leaves the document as it is and only tells staging again
-# (deploy/ci/publish.sh, `check`). Nothing here targets a live customer environment.
+# the nine images once per platform, in two parallel jobs, each natively on a runner of that architecture (amd64 on
+# ubuntu-24.04, arm64 on ubuntu-24.04-arm; nothing is emulated), scans them with deploy/ci/image.sh (a fixable
+# CRITICAL or HIGH finding stops the run) and pushes them under <commit> (amd64) and <commit>-arm64. Only when both jobs
+# succeeded does the release job write liwan-release:<commit>, recording both platforms for every image, and tell staging;
+# a failed leg leaves no release document and no staging call. A tag whose commit already has a valid release document
+# rebuilds nothing, leaves the document as it is and only tells staging again (deploy/ci/publish.sh, `check`). Nothing here
+# targets a live customer environment.
 #
 # Runners are GitHub-hosted only (the repository is public). The registry is written with the
 # workflow token (packages: write on the jobs that push); no registry secret is stored.
@@ -72,7 +74,8 @@ jobs:
         run: docker logout ghcr.io > /dev/null 2>&1 || true
 
   build:
-    # One native job on an x86_64 runner; publish.sh refuses any other machine. The release job below needs it.
+    # The linux/amd64 leg, native on an x86_64 runner; publish.sh takes the platform from the machine and pushes
+    # <image>:<commit>. It runs in parallel with build-arm64 and shares nothing with it; the release job below needs both.
     needs: plan
     if: needs.plan.outputs.state == 'build'
     runs-on: ubuntu-24.04
@@ -115,10 +118,57 @@ jobs:
           docker buildx rm --force liwan-publish >/dev/null 2>&1 || true
           docker logout ghcr.io >/dev/null 2>&1 || true
 
+  build-arm64:
+    # The linux/arm64 leg, native on a GitHub-hosted arm64 runner (free for a public repository); publish.sh takes the
+    # platform from the machine and pushes <image>:<commit>-arm64. It runs in parallel with build and shares nothing with it.
+    needs: plan
+    if: needs.plan.outputs.state == 'build'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    services:
+      postgres:
+        image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U odoo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sign in to the registry
+        run: deploy/ci/publish.sh login
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and scan the images
+        run: deploy/ci/publish.sh build
+        env:
+          LIWAN_IMAGE_BLOCK_HIGH: '1'
+      - name: Push the images
+        run: deploy/ci/publish.sh push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Clean up
+        if: always()
+        run: |
+          docker buildx rm --force liwan-publish >/dev/null 2>&1 || true
+          docker logout ghcr.io >/dev/null 2>&1 || true
+
   release:
-    # Writes the release document once the build job pushed every image.
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.outputs.state == 'build' && needs.build.result == 'success' }}
+    # Writes the release document once both legs pushed every image.
+    needs: [plan, build, build-arm64]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.state == 'build' && needs.build.result == 'success'
+      && needs.build-arm64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

@@ -1,4 +1,5 @@
 import { tenantRetiringSql } from './tenant-deletion-read.js'
+import { billingFedSql } from '../entitlements/billing-fed.js'
 import type { Pool, PoolClient } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
@@ -10,7 +11,7 @@ import { trialCheckoutOn, voidTrialCheckoutOn } from './trial-checkout.js'
 export async function expireTrials(pool: Pool, input: { now: Date; subscription_id?: string }) {
   const lapsed: string[] = [], deferred: string[] = [], failures: unknown[] = []
   const due = (await pool.query(`SELECT s.id FROM subscriptions s
-    WHERE s.state='trialing' AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at <= $1 AND NOT ${tenantRetiringSql('s.customer_id')} AND NOT ${trialHeldSql('s.id')}
+    WHERE s.state='trialing' AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at <= $1 AND NOT ${tenantRetiringSql('s.customer_id')} AND NOT ${trialHeldSql('s.id')} AND ${billingFedSql('s')}
       AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [input.now, input.subscription_id ?? null])).rows
   for (const { id } of due) {
     try {

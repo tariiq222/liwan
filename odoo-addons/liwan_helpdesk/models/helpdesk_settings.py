@@ -56,6 +56,7 @@ PRESET_VALUES = {
 }
 DEFAULTS = {
     **PRESET_VALUES['general'], 'preset': 'general', 'reference_prefix': 'HD', 'customer_stage_mail': 'every_change',
+    'requester_ack_mail': True, 'requester_reply_mail': True,
 }
 INTEGER_RANGES = {
     'reopen_days': (0, 90),
@@ -95,6 +96,9 @@ class LiwanHelpdeskSettings(models.Model):
     portal_enabled = fields.Boolean(default=True)
     # When the customer is emailed about their ticket's stage: every change, only the closing, or never.
     customer_stage_mail = fields.Selection(CUSTOMER_STAGE_MAIL, default='every_change', required=True)
+    # Whether the requester is emailed when the ticket is created (the acknowledgement) and when an agent replies publicly.
+    requester_ack_mail = fields.Boolean(default=True)
+    requester_reply_mail = fields.Boolean(default=True)
     # Automatic closing of an inactive ticket: 0 keeps it off; the stages it applies to are its own list.
     auto_close_days = fields.Integer(default=0, required=True)
     auto_close_stage_ids = fields.Many2many('helpdesk.ticket.stage', string='Auto-close stages')

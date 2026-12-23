@@ -11,7 +11,7 @@ import { PENDING_STATUS_SQL, recordStatusPushFailure, recordStatusPushed, status
 export type TenantStatusRunner = (input: { tenant_id: string; status: TenantStatus; suspension_reason: SuspensionReason | null }) => Promise<unknown>
 
 /** States a vendor may suspend: the tenant is in use and not already stopped. */
-const SUSPENDABLE = ['active', 'past_due', 'trialing']
+export const SUSPENDABLE = ['active', 'past_due', 'trialing']
 
 /** Vendor action: stop the tenant now. A payment does not lift it; only `resumeSubscription` does. */
 export async function suspendSubscription(pool: Pool, input: { subscription_id: string; reason: string; actor: string }) {

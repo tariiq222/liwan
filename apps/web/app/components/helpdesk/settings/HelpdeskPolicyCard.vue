@@ -22,7 +22,7 @@ const { mutateAsync: saveSettings } = useSaveHelpdeskSettings()
 type Draft = Pick<HelpdeskSettings,
   | 'preset' | 'visibility' | 'default_team_id' | 'default_priority'
   | 'reference_prefix' | 'reopen_days' | 'first_response_hours' | 'resolution_hours'
-  | 'portal_enabled' | 'customer_stage_mail' | 'auto_close_days' | 'auto_close_stage_ids'
+  | 'portal_enabled' | 'customer_stage_mail' | 'requester_ack_mail' | 'requester_reply_mail' | 'auto_close_days' | 'auto_close_stage_ids'
 >
 
 const readDraft = (source: HelpdeskSettings): Draft => ({
@@ -36,6 +36,8 @@ const readDraft = (source: HelpdeskSettings): Draft => ({
   resolution_hours: source.resolution_hours,
   portal_enabled: source.portal_enabled,
   customer_stage_mail: source.customer_stage_mail,
+  requester_ack_mail: source.requester_ack_mail,
+  requester_reply_mail: source.requester_reply_mail,
   auto_close_days: source.auto_close_days,
   auto_close_stage_ids: [...source.auto_close_stage_ids],
 })
@@ -111,6 +113,12 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
     </div>
     <SharedSettingRow :label="t('helpdesk.settings.portalEnabled')" :description="t('helpdesk.settings.portalEnabledHint')">
       <USwitch v-model="draft.portal_enabled" :aria-label="t('helpdesk.settings.portalEnabled')" :disabled="locked" data-testid="helpdesk-settings-portal" />
+    </SharedSettingRow>
+    <SharedSettingRow :label="t('helpdesk.settings.requesterAckMail')" :description="t('helpdesk.settings.requesterAckMailHint')">
+      <USwitch v-model="draft.requester_ack_mail" :aria-label="t('helpdesk.settings.requesterAckMail')" :disabled="locked" data-testid="helpdesk-settings-ack-mail" />
+    </SharedSettingRow>
+    <SharedSettingRow :label="t('helpdesk.settings.requesterReplyMail')" :description="t('helpdesk.settings.requesterReplyMailHint')">
+      <USwitch v-model="draft.requester_reply_mail" :aria-label="t('helpdesk.settings.requesterReplyMail')" :disabled="locked" data-testid="helpdesk-settings-reply-mail" />
     </SharedSettingRow>
   </SharedSettingsCard>
 </template>
