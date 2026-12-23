@@ -4,12 +4,12 @@ import { Pool } from 'pg'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
 import { changeAdminLogin } from '../commercial/admin-login.js'
 import { invitationVendorHttp } from '../commercial/invitation-http.js'
-import { withTenantInvitationLock } from '../commercial/invitations.js'
+import { onSubscriptionActivated, withTenantInvitationLock } from '../commercial/invitations.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
 
-describe.skipIf(!url)('the vendor resends an invitation (live PostgreSQL)', () => {
+describe.skipIf(!url)('issuing an invitation: the vendor resend and the first issue (live PostgreSQL)', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
   beforeAll(async () => { await migrate(pool) })
   afterAll(async () => { await pool.end() })
@@ -26,7 +26,7 @@ describe.skipIf(!url)('the vendor resends an invitation (live PostgreSQL)', () =
       await pool.query("INSERT INTO entitlement_releases(id,control_tenant_id,source,revision_id,entitlement,authorized,applied_at) VALUES($1,$2,'billing',$3,$4,true,now())", [randomUUID(), tenant, revision, entitlement])
       await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE id=$1', [subscription, revision])
     }
-    return { customer, tenant, address }
+    return { customer, tenant, subscription, address }
   }
   const accepted = (customer: string, tenant: string, address: string) => pool.query(
     "INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,consumed_at) VALUES($1,$2,$3,$4,$5,now()+interval '1 day',now())", [randomUUID(), customer, tenant, address, randomUUID()])
@@ -74,14 +74,8 @@ describe.skipIf(!url)('the vendor resends an invitation (live PostgreSQL)', () =
     }
   })
 
-  it('a resend that starts while the address is being changed invites the new address, never the old one', async () => {
-    const { customer, tenant, address: old } = await workspace()
-    // A manager activated the workspace under an earlier address, so the address may change and the one on record was never accepted.
-    await accepted(customer, tenant, `first-${customer}@example.test`)
-    expect(await resend(customer)).toMatchObject({ status: 202 })
-    expect(await live(customer)).toMatchObject([{ admin_login: old }])
-
-    const next = `next-${customer}@example.test`
+  /** Changes the address and starts `issue` while that change waits, uncommitted, for the tenant lock: an address read outside the lock is still the old one. */
+  async function issueDuringChange<T>({ customer, tenant }: { customer: string; tenant: string }, next: string, issue: () => Promise<T>): Promise<T> {
     let holderPid = 0, release = () => {}
     const released = new Promise<void>(resolve => { release = () => resolve() })
     const holder = withTenantInvitationLock(pool, tenant, async c => { holderPid = (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid; await released })
@@ -95,13 +89,31 @@ describe.skipIf(!url)('the vendor resends an invitation (live PostgreSQL)', () =
       await queued(0)
       calls.push(changeAdminLogin(pool, { customer_id: customer, admin_login: next, reason: 'The manager left', actor: 'test:operator', client_address: null }))
       await queued(1)
-      // The change is not committed yet: a resend that reads the address now, outside the lock, still finds the old one.
-      calls.push(resend(customer))
+      calls.push(issue())
       await queued(2)
     } finally { release() }
-    const [, changed, resent] = await Promise.all(calls) as [void, { admin_login: string }, Awaited<ReturnType<typeof resend>>]
-    expect(changed).toMatchObject({ admin_login: next, previous_admin_login: old })
+    const [, changed, issued] = await Promise.all(calls)
+    expect(changed).toMatchObject({ admin_login: next })
+    return issued as T
+  }
+
+  // In both, a manager activated the workspace under an earlier address, so the address may change and the one on record was never accepted.
+  it('a resend that starts while the address is being changed invites the new address, never the old one', async () => {
+    const f = await workspace()
+    await accepted(f.customer, f.tenant, `first-${f.customer}@example.test`)
+    expect(await resend(f.customer)).toMatchObject({ status: 202 })
+    expect(await live(f.customer)).toMatchObject([{ admin_login: f.address }])
+    const next = `next-${f.customer}@example.test`
+    const resent = await issueDuringChange(f, next, () => resend(f.customer))
     expect(resent).toMatchObject({ status: 202 })
-    expect(await live(customer)).toEqual([{ id: resent.data.id, admin_login: next }])
+    expect(await live(f.customer)).toEqual([{ id: resent.data.id, admin_login: next }])
+  })
+
+  it('a first issue that starts while the address is being changed invites the new address, never the old one', async () => {
+    const f = await workspace()
+    await accepted(f.customer, f.tenant, `first-${f.customer}@example.test`)
+    const next = `next-${f.customer}@example.test`
+    const id = await issueDuringChange(f, next, () => onSubscriptionActivated(pool, f.subscription))
+    expect(await live(f.customer)).toEqual([{ id, admin_login: next }])
   })
 })
