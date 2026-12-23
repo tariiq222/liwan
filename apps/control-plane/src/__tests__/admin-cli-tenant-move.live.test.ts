@@ -381,13 +381,15 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
       const everything = async () => ({ tenant: (await production.pool.query('SELECT * FROM tenants WHERE id=$1', [w.id])).rows, state: await state(production, w), releases: (await production.pool.query('SELECT * FROM entitlement_releases WHERE control_tenant_id=$1', [w.id])).rows,
         binding: { ...await binding(production, w), registry_revision: null }, target: { ...await publishedTarget(w), registryRevision: null } })
       const before = await everything(), revision = (await published()).snapshotRevision
+      const keepClosed = 'reminder: CONNECT on the old database must be revoked from the runtime roles; never drop that database because of database_unbound\n'
+      const openAgain = 'reminder: the runtime roles need CONNECT on the database again before you resume the tenant\n'
       const hostingCli = (to: string, ...rest: string[]) => run(production, ['tenant-hosting', w.id, '--to', to, ...cliWho, ...rest])
 
       await unchangedBy(production, async () => {
-        expect(await hostingCli('dedicated', '--dry-run')).toEqual({ code: 0, stderr: '', stdout: `dry run: tenant ${w.id} would be hosted elsewhere\n` })
+        expect(await hostingCli('dedicated', '--dry-run')).toEqual({ code: 0, stderr: '', stdout: `dry run: tenant ${w.id} would be hosted elsewhere\n${keepClosed}` })
         expect(await hostingCli('shared')).toEqual({ code: 0, stderr: '', stdout: `already hosted here: tenant ${w.id}\n` })
       })
-      expect(await hostingCli('dedicated')).toEqual({ code: 0, stderr: '', stdout: `tenant ${w.id} is now hosted elsewhere\n` })
+      expect(await hostingCli('dedicated')).toEqual({ code: 0, stderr: '', stdout: `tenant ${w.id} is now hosted elsewhere\n${keepClosed}` })
       expect(await hosting(production, w)).toBe('dedicated_managed')
       expect(await binding(production, w)).toMatchObject({ enabled: false, retired: false, registry_revision: 2 })
       expect((await published()).snapshotRevision).toBe(revision + 1)
@@ -397,10 +399,10 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
 
       await unchangedBy(production, async () => {
         expect(await hostingCli('dedicated')).toEqual({ code: 0, stderr: '', stdout: `already hosted elsewhere: tenant ${w.id}\n` })
-        expect(await hostingCli('shared', '--dry-run')).toEqual({ code: 0, stderr: '', stdout: `dry run: tenant ${w.id} would be hosted here\n` })
+        expect(await hostingCli('shared', '--dry-run')).toEqual({ code: 0, stderr: '', stdout: `dry run: tenant ${w.id} would be hosted here\n${openAgain}` })
         await expect(exportTenant(production.pool, w.id)).rejects.toMatchObject({ code: 'tenant_hosted_elsewhere' })
       })
-      expect(await hostingCli('shared')).toEqual({ code: 0, stderr: '', stdout: `tenant ${w.id} is now hosted here\n` })
+      expect(await hostingCli('shared')).toEqual({ code: 0, stderr: '', stdout: `tenant ${w.id} is now hosted here\n${openAgain}` })
       expect(await everything()).toEqual(before)
       expect(await binding(production, w)).toMatchObject({ enabled: true, registry_revision: 3 })
       expect((await production.pool.query("SELECT actor,reason,metadata FROM audit_events WHERE subject=$1 AND action='tenant.hosting_changed' ORDER BY created_at", [w.id])).rows).toEqual([
@@ -416,7 +418,8 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
 
     it.each<[string, string, (w: Workspace) => Promise<unknown>]>([
       ['workspace_deletion_open', 'its deletion is requested', async w => production.pool.query("INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by) VALUES($1,$2,'requested',now(),'t')", [randomUUID(), await customerOf(production, w)])],
-      ['tenant_source_not_manual', 'another source feeds it', w => transaction(production.pool, client => switchSource(client, { tenantId: w.id, to: 'billing_source', actor: 'cli:alice', reason: 'Another source' }))],
+      // No writer switches the source of a workspace hosted elsewhere, so the row is written past them.
+      ['tenant_source_not_manual', 'another source feeds it', w => transaction(production.pool, async client => { await declareWriter(client, 'switch'); await client.query("UPDATE entitlement_state SET source='billing_source' WHERE control_tenant_id=$1", [w.id]) })],
       ['tenant_suspension_unconfirmed', 'its suspension is not confirmed', w => production.pool.query('UPDATE entitlement_state SET status_pushed=NULL WHERE control_tenant_id=$1', [w.id])],
       ['tenant_hosting_inconsistent', 'its route is enabled', w => production.pool.query('UPDATE shared_registry_bindings SET enabled=true,registry_revision=registry_revision+1 WHERE control_tenant_id=$1', [w.id])],
       ['tenant_hosting_inconsistent', 'the customer hosts it', w => production.pool.query("UPDATE tenants SET hosting_model='customer_hosted' WHERE id=$1", [w.id])],
@@ -459,6 +462,68 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
         expect((await published()).targets).toHaveLength(1)
         await unchangedBy(production, async () => { for (const dryRun of [false, true]) await expect(move(production, w, 'dedicated', { dryRun })).rejects.toMatchObject({ code: 'registry_would_be_empty' }) })
       } finally { await production.pool.query("UPDATE tenants SET hosting_model='shared_managed' WHERE id=ANY($1)", [others]) }
+    })
+
+    /** Resolves once a statement that starts with `query` waits for a lock another transaction holds. */
+    const waitsForLock = (query: string) => vi.waitFor(async () => expect((await production.pool.query(`SELECT 1 FROM pg_stat_activity
+      WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE $1||'%'`, [query])).rowCount).toBe(1), { timeout: 10_000 })
+    /** The pool, except that a transaction on it stops at its COMMIT until `release` is called. */
+    function heldAtCommit(pool: Pool) {
+      let reached!: () => void, release!: () => void
+      const atCommit = new Promise<void>(resolve => { reached = resolve }), released = new Promise<void>(resolve => { release = resolve })
+      const held = { connect: async () => {
+        const client = await pool.connect()
+        const query = client.query
+        client.query = (async (...args: unknown[]) => {
+          if (args[0] === 'COMMIT') { reached(); await released }
+          return Reflect.apply(query, client, args)
+        }) as PoolClient['query']
+        return client
+      } } as unknown as Pool
+      return { held, atCommit, release }
+    }
+
+    it.each<[string, (w: Workspace) => Promise<unknown>]>([
+      ['resume', w => vendorMove(production, w, 'resume')],
+      ['suspend', w => vendorMove(production, w, 'suspend')],
+      ['switch of source', w => transaction(production.pool, client => switchSource(client, { tenantId: w.id, to: 'billing_source', actor: 'cli:bob', reason: 'Another source' }))],
+    ])('refuses a %s that started before the hand-over committed, and leaves the entitlement as the hand-over left it', async (_name, command) => {
+      const w = await movable()
+      await workspace(production)
+      const before = await state(production, w)
+      const { held, atCommit, release } = heldAtCommit(production.pool)
+      const handOver = changeHosting(held, registry, { ...who, tenantId: w.id, to: 'dedicated' })
+      let late: Promise<unknown>
+      try {
+        await Promise.race([atCommit, handOver])
+        // The hand-over is not committed: whatever the command reads first is a shared workspace, then it waits for the state row the hand-over holds.
+        late = command(w).then(outcome => outcome, error => error)
+        await waitsForLock('SELECT source,status')
+        expect(await hosting(production, w)).toBe('shared_managed')
+      } finally { release() }
+      expect(await handOver).toBe('moved')
+      expect(await late).toMatchObject({ message: 'tenant_hosted_elsewhere' })
+      expect(await state(production, w)).toEqual(before)
+      expect((await production.pool.query("SELECT action FROM audit_events WHERE subject=$1 ORDER BY created_at", [w.id])).rows.map(row => row.action)).toEqual(['entitlement.manual_granted', 'tenant.vendor_suspended', 'tenant.hosting_changed'])
+      // Nothing is stuck: the workspace can still be taken back.
+      expect(await move(production, w, 'shared')).toBe('moved')
+    })
+
+    it('waits for a storage request that is being written and refuses the hand-over it makes due', async () => {
+      const w = await movable()
+      await workspace(production)
+      await production.pool.query("INSERT INTO tenant_storage(control_tenant_id,state,stage,next_run_at) VALUES($1,'active','verified',NULL)", [w.id])
+      const asking = await production.pool.connect()
+      try {
+        await asking.query('BEGIN')
+        await asking.query("UPDATE tenant_storage SET operation='rotate',next_run_at=clock_timestamp() WHERE control_tenant_id=$1", [w.id])
+        const handOver = move(production, w, 'dedicated').then(outcome => outcome, error => error)
+        await waitsForLock('SELECT 1 FROM tenant_storage')
+        await asking.query('COMMIT')
+        expect(await handOver).toMatchObject({ code: 'tenant_job_open' })
+      } finally { asking.release() }
+      expect(await hosting(production, w)).toBe('shared_managed')
+      await noBarrier()
     })
 
     it('stops every production path for a workspace handed over: suspend, resume, grant, job, registry mutation and deletion; the backup list leaves it out', async () => {

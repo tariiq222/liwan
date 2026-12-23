@@ -6,9 +6,8 @@ import { sharedReconfigureJobSchema } from '@liwan/commercial-contracts/shared'
 import { recordCliAudit } from '../admin-cli/audit.js'
 import { OPEN_DELETION_STATES } from '../commercial/tenant-deletion-read.js'
 import { transaction } from '../db.js'
-import { declareWriter } from '../entitlements/source.js'
+import { declareWriter, onSharedRuntime } from '../entitlements/source.js'
 import { insertRelease, markApplied, releaseOf, type ReleaseEntitlement } from '../entitlements/store.js'
-import { onSharedRuntime } from '../entitlements/vendor-suspension.js'
 import { lockTenantJobs } from './job-store.js'
 import { hostOperatorActor, publishTenantMove, RegistryError, registryTargetSchema } from './registry-store.js'
 
@@ -199,8 +198,11 @@ function hostingOf(facts: Facts): Hosting {
 }
 
 /**
- * The facts with every row they come from locked, in the order of the other writers: tenant, customer, entitlement state, the tenant's jobs,
- * its status push, binding. The tenant row takes the weaker lock its own update takes, because a grant holds the key share of a foreign key on it.
+ * The facts with every row that decides them locked. The tenant row takes the weaker lock its own update takes, because a grant holds the key
+ * share of a foreign key on it. A grant takes the entitlement state before the tenant's job lock and an enqueue the tenant row before it, and so
+ * does this; the claim of a queued job takes the job lock first and then the tenant row, so the two can deadlock. PostgreSQL then aborts one of
+ * them with nothing written (the publication barrier comes later): run the command again. The storage row comes last: a writer of it waits for
+ * no other row here, and a claim skips it while it is held.
  */
 async function lockedFacts(client: PoolClient, tenantId: string): Promise<Facts> {
   await client.query('SELECT 1 FROM tenants WHERE id=$1 FOR NO KEY UPDATE', [tenantId])
@@ -209,6 +211,7 @@ async function lockedFacts(client: PoolClient, tenantId: string): Promise<Facts>
   await lockTenantJobs(client, tenantId)
   const pushRunning = await statusPushRunning(client, tenantId)
   await client.query('SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 FOR UPDATE', [tenantId])
+  await client.query('SELECT 1 FROM tenant_storage WHERE control_tenant_id=$1 FOR UPDATE', [tenantId])
   return readFacts(client, tenantId, pushRunning)
 }
 
