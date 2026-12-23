@@ -175,6 +175,17 @@ const secondaryActions = computed<RowAction[]>(() => {
     <template v-if="ticket" #aside>
       <SharedPropertiesPanel :title="t('helpdesk.record.details')" data-testid="helpdesk-details">
         <SharedPropertyRow :label="t('helpdesk.record.requester')" :value="ticket.requester.name" />
+        <template v-if="ticket.request_type">
+          <SharedPropertyRow :label="t('helpdesk.columns.requestType')" :value="t(`helpdesk.requestTypes.${ticket.request_type}`)" data-testid="helpdesk-request-type" />
+          <SharedPropertyRow v-if="ticket.request_requester" :label="t('helpdesk.record.requestRequester')" data-testid="helpdesk-request-requester">
+            {{ ticket.request_requester.name }}
+            <bdi dir="ltr" class="block text-xs text-muted">{{ ticket.request_requester.email }} · {{ ticket.request_requester.login }}</bdi>
+          </SharedPropertyRow>
+          <SharedPropertyRow v-if="ticket.request_application" :label="t('helpdesk.record.requestApplication')" :value="ticket.request_application" />
+          <SharedPropertyRow v-if="ticket.request_page" :label="t('helpdesk.record.requestPage')">
+            <bdi dir="ltr" class="break-all">{{ ticket.request_page }}</bdi>
+          </SharedPropertyRow>
+        </template>
         <SharedPropertyRow :label="t('helpdesk.record.assignee')" :value="ticket.assignee?.name ?? t('helpdesk.unassigned')" />
         <SharedPropertyRow :label="t('helpdesk.columns.team')" :value="ticket.team?.name" />
         <SharedPropertyRow :label="t('helpdesk.record.category')" :value="ticket.category?.name" />

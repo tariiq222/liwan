@@ -7,6 +7,7 @@ from odoo.exceptions import ValidationError
 from odoo.tools import urls
 
 from .payer_service import OPEN_CHECKOUT
+from .payment_provider_moyasar import is_text
 from odoo.addons.liwan_payments.controllers.moyasar import FETCH_FAILURES, RETURN_PATH
 from odoo.addons.payment import utils as payment_utils
 
@@ -17,22 +18,20 @@ METADATA_REFERENCE = 'liwan_reference'
 CAPTURED = ('paid', 'captured')
 DECLINED = ('failed', 'expired')
 REVERSED = ('refunded', 'voided')
+# The payment statuses an off-session charge acts on; ``initiated`` is a payment waiting for the payer's 3-D Secure.
+CHARGE_STATUSES = (*CAPTURED, 'authorized', *DECLINED, *REVERSED, 'initiated')
 # The states of an earlier checkout whose hosted invoice may still take the payer's money.
 PAYABLE_STATES = ('draft', 'pending', 'error')
-
-
-def _is_text(value):
-    return isinstance(value, str) and bool(value)
 
 
 def _is_payment(payment, invoice_id):
     """Whether ``payment`` has the fields settlement reads, of the right types, and belongs to ``invoice_id``."""
     return (
         isinstance(payment, dict)
-        and _is_text(payment.get('id'))
-        and _is_text(payment.get('status'))
+        and is_text(payment.get('id'))
+        and is_text(payment.get('status'))
         and type(payment.get('amount')) is int and payment['amount'] >= 0
-        and _is_text(payment.get('currency'))
+        and is_text(payment.get('currency'))
         and payment.get('invoice_id') in (None, invoice_id)
     )
 
@@ -50,7 +49,7 @@ class PaymentTransaction(models.Model):
             invoice = self._send_api_request('POST', '/invoices', json=self._liwan_moyasar_invoice_payload())
         except (ValidationError, ValueError):
             invoice = None
-        if not (isinstance(invoice, dict) and _is_text(invoice.get('id')) and _is_text(invoice.get('url'))
+        if not (isinstance(invoice, dict) and is_text(invoice.get('id')) and is_text(invoice.get('url'))
                 and invoice['url'].startswith('https://')):
             self._set_error(self.env._("Moyasar could not start the payment."))
             return {}
@@ -70,9 +69,7 @@ class PaymentTransaction(models.Model):
         tells the return which checkout to fetch from Moyasar. No ``callback_url`` is sent: Moyasar POSTs the
         invoice there unauthenticated; the webhook, which carries the shared secret, notifies instead.
         """
-        return_url = (
-            f"{urls.urljoin(self.get_base_url(), RETURN_PATH)}?{urlencode({'reference': self.reference})}"
-        )
+        return_url = self._liwan_moyasar_return_url()
         expires = fields.Datetime.now() + OPEN_CHECKOUT
         return {
             'amount': payment_utils.to_minor_currency_units(self.amount, self.currency_id),
@@ -83,6 +80,10 @@ class PaymentTransaction(models.Model):
             'expired_at': expires.strftime('%Y-%m-%dT%H:%M:%SZ'),
             'metadata': {METADATA_REFERENCE: self.reference},
         }
+
+    def _liwan_moyasar_return_url(self):
+        """Where Moyasar sends the payer back; the reference only tells the return which checkout to fetch."""
+        return f"{urls.urljoin(self.get_base_url(), RETURN_PATH)}?{urlencode({'reference': self.reference})}"
 
     @api.model
     def _liwan_release_earlier_checkouts(self, transactions):
@@ -215,7 +216,7 @@ class PaymentTransaction(models.Model):
             return 'invalid_response'
         metadata, payments = invoice.get('metadata'), invoice.get('payments')
         if (
-            not _is_text(invoice.get('id'))
+            not is_text(invoice.get('id'))
             or not isinstance(metadata, dict)
             or not isinstance(payments, list)
             or not all(_is_payment(payment, invoice['id']) for payment in payments)
@@ -227,10 +228,115 @@ class PaymentTransaction(models.Model):
 
     def _liwan_moyasar_amount_rejection(self, record):
         """Whether an invoice or a payment carries another amount or currency than this transaction."""
-        if type(record.get('amount')) is not int or not _is_text(record.get('currency')):
+        if type(record.get('amount')) is not int or not is_text(record.get('currency')):
             return 'invalid_response'
         if record['currency'] != self.currency_id.name:
             return 'currency_mismatch'
         if record['amount'] != payment_utils.to_minor_currency_units(self.amount, self.currency_id):
             return 'amount_mismatch'
         return None
+
+    # === Off-session charge by a saved card (``liwan.payments.service._liwan_charge_invoice``) ===
+
+    def _liwan_moyasar_charge_payload(self, token_ref, callback_url):
+        """The charge request of this attempt: its exact amount in halalas, its reference and its idempotency key.
+
+        3-D Secure is off: the payer is not there to complete it, and an active token is not asked for it by default.
+        """
+        self.ensure_one()
+        return {
+            'given_id': self.liwan_given_id,
+            'amount': payment_utils.to_minor_currency_units(self.amount, self.currency_id),
+            'currency': self.currency_id.name,
+            'description': self.reference,
+            'callback_url': callback_url,
+            'metadata': {METADATA_REFERENCE: self.reference},
+            'source': {'type': 'token', 'token': token_ref, '3ds': False},
+        }
+
+    def _liwan_moyasar_charge_rejection(self, payment):
+        """A reason code when ``payment`` is not this attempt's payment: other id, reference, amount or currency."""
+        if not (
+            isinstance(payment, dict) and is_text(payment.get('id')) and is_text(payment.get('status'))
+            and isinstance(payment.get('metadata'), dict)
+        ):
+            return 'invalid_response'
+        if (
+            payment['id'] != self.liwan_given_id
+            or payment['metadata'].get(METADATA_REFERENCE) != self.reference
+            or payment.get('invoice_id') is not None
+        ):
+            return 'order_mismatch'
+        return self._liwan_moyasar_amount_rejection(payment)
+
+    @staticmethod
+    def _liwan_moyasar_decline_code(payment):
+        """The numeric response code of a declined payment (the issuer's reason), or ``None``."""
+        source = payment.get('source')
+        code = source.get('response_code') if isinstance(source, dict) else None
+        if isinstance(code, int) and not isinstance(code, bool):
+            code = str(code)
+        return code if isinstance(code, str) and code.isdigit() else None
+
+    @staticmethod
+    def _liwan_moyasar_demands_authentication(payment):
+        """Whether ``payment`` carries the page of a 3-D Secure demand (the page address itself is never read further)."""
+        source = payment.get('source')
+        return isinstance(source, dict) and is_text(source.get('transaction_url'))
+
+    def _liwan_moyasar_settle_charge(self, payment, ended_reason=None):
+        """Apply Moyasar's answer to this off-session charge, once it proves to be this attempt's payment.
+
+        A paid payment confirms the money and a failed one ends the attempt as ``declined``. A payment that is still
+        ``initiated`` is not final and nobody completes a 3-D Secure here: it changes nothing but a hint
+        (``authentication_required``) when its answer carries the page of a 3-D Secure demand, which the caller then
+        voids; the page address is never kept. ``ended_reason`` is that caller's, after the void (an attempt that carries the
+        hint has it too, whoever asks): a payment that is failed, voided, refunded or expired ends the attempt with it.
+        An attempt already ended (for 3-D Secure, or by a key change) is still recorded when a capture arrives (``paid_after_ended``: the money is due back); any other answer leaves it as it
+        is. An answer that is not this attempt's payment, or a status it does not know, changes nothing.
+
+        :return: whether the answer was this attempt's payment, in a status it acts on.
+        """
+        self.ensure_one()
+        reason = self._liwan_moyasar_charge_rejection(payment)
+        if reason:
+            _logger.warning('The Moyasar answer to the charge of transaction %s was not used: %s', self.reference, reason)
+            return False
+        status = payment['status']
+        if status not in CHARGE_STATUSES:
+            _logger.info('Moyasar payment of transaction %s is %s; nothing changes.', self.reference, status)
+            return False
+        ended = self.state == 'error'
+        if not ended_reason and self.state == 'draft' and self.liwan_charge_reason == 'authentication_required':
+            ended_reason = 'authentication_required'  # A void the gateway confirms only now (the cron) ends it the same way.
+        if status == 'initiated':
+            # Written only when it changes: a rewrite of the same value still moves ``write_date``, and a caller on an
+            # older snapshot (the key change) could no longer lock the row.
+            if (
+                not ended and self._liwan_moyasar_demands_authentication(payment)
+                and self.liwan_charge_reason != 'authentication_required'
+            ):
+                self.liwan_charge_reason = 'authentication_required'
+            return True
+        if ended and status not in (*CAPTURED, 'authorized'):
+            return True
+        if ended_reason and status in (*DECLINED, *REVERSED):
+            self.liwan_gateway_checked_at = fields.Datetime.now()  # The cron asks again an hour from now, not at once.
+            self._liwan_charge_fail(ended_reason, self.env._("The card asked for authentication, which a saved card cannot give."))
+            return True
+        self.provider_reference = payment['id']
+        self._process('moyasar', {
+            'reference': self.reference,
+            'payment_id': payment['id'],
+            'status': status,
+            'amount': payment['amount'],
+            'currency': payment['currency'],
+        })
+        if ended:
+            if self.state != 'error':
+                self.liwan_charge_reason = 'paid_after_ended'
+        elif self.state == 'error':
+            self.liwan_charge_reason = 'declined' if status in DECLINED else 'gateway_refused'
+        elif self.state != 'draft':
+            self.liwan_charge_reason = False
+        return True

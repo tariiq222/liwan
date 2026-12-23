@@ -1,8 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import io
 import re
 from pathlib import Path
 
-from odoo.tests import tagged
+import openpyxl
+
+from odoo.tests import new_test_user, tagged
 
 from .common import LiwanSubscriptionsCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -75,6 +78,40 @@ class TestPrivacyAndExport(LiwanSubscriptionsCase):
         self.assertEqual((subscription.admin_name, subscription.admin_login), (f'Erased {subscription.id}', f'erased-{subscription.id}'))
         # Two revisions (the customer's own data, then the administrator), told in one event.
         self.assertEqual((subscription.status, subscription.revision), ('ended', revision + 2))
+
+    def test_a_privacy_caller_without_subscriptions_read_is_answered_and_told_what_is_missing(self):
+        """A system administrator holds the privacy capabilities and no Subscriptions one."""
+        subscription = self.make()
+        subscription._liwan_end('over')
+        admin = new_test_user(
+            self.env, login='subscriptions_privacy_admin', password='subscriptions_privacy_admin_pass_123',
+            name='Privacy administrator', groups='liwan_core.group_employee',
+        )
+        self.env['liwan.access.service']._liwan_replace_assignments(
+            admin, [{'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.company.id}],
+        )
+        customer = subscription.partner_id
+        privacy = f'/api/v1/customers/{customer.id}/privacy'
+        missing = {'key': 'subscriptions', 'owner': 'liwan_subscriptions', 'reason': 'caller_cannot_reach_all_records'}
+
+        preview = self.call(admin, 'POST', f'{privacy}/erase-preview')
+        self.assertIn(missing, preview['incomplete'])
+        item = next(item for item in preview['items'] if item['key'] == 'subscriptions')
+        self.assertEqual((item['count'], item['complete']), (0, False))
+
+        export = self.api_as(admin, 'POST', f'{privacy}/export', json={'reason': 'Access request'})
+        self.assertEqual(export.status_code, 200, export.text)
+        workbook = openpyxl.load_workbook(io.BytesIO(export.content))
+        self.assertIn(tuple(missing.values()), list(workbook['Not included'].values))
+        self.assertEqual(len(list(workbook['Subscriptions'].values)), 1, 'the header only')
+
+        refusal = self.call(
+            admin, 'POST', f'{privacy}/erase',
+            json={'token': preview['token'], 'confirmation': customer.name, 'reason': 'Request'}, expect=409,
+        )
+        self.assertEqual(refusal['code'], 'erase_incomplete', refusal)
+        subscription.invalidate_recordset()
+        self.assertEqual((subscription.admin_name, subscription.admin_login), ('Sara', 'sara@rowad.example.sa'))
 
     def test_the_tenant_export_has_a_dataset_for_each_model_and_names_the_notice_log(self):
         export = self.env['liwan.tenant.export.hooks']

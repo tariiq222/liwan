@@ -119,6 +119,13 @@ class TestCrmPrivacy(LiwanCrmCase):
         self.assertEqual((call.name, call.partner_id.id, call.opportunity_id), ('First call', customer.id, self.lead))
         self.assertEqual(customer.with_context(active_test=False).name, privacy_hooks.ERASED_NAME % customer.id)
 
+    def test_erase_clears_the_digest_of_the_last_intake_submission(self):
+        self.lead.liwan_intake_digest = 'a' * 64
+        token = self.service._liwan_erase_preview(self.customer.id)['token']
+        self.service._liwan_erase(self.customer.id, token, 'Ahmed Alharbi', 'Request')
+        self.env.invalidate_all()
+        self.assertFalse(self.lead.with_context(active_test=False).liwan_intake_digest)
+
     def test_erase_replaces_the_lead_name_with_the_customer_erase_placeholder(self):
         customer = self.env['res.partner'].browse(self.customer.id)
         preview = self.service._liwan_erase_preview(customer.id)

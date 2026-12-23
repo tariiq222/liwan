@@ -24,6 +24,12 @@
       "routes": [
         "liwan_ai/controllers/ai.py:record_usage_service"
       ]
+    },
+    {
+      "reason": "The integration_key auth method checks the key's scope, its owner feature crm.enabled and the bound intake before the handler runs and answers the single 404 otherwise (AGENTS.md, Product contracts).",
+      "routes": [
+        "liwan_crm/controllers/lead_intake.py:create_lead"
+      ]
     }
   ],
   "no_capability": [
@@ -164,6 +170,10 @@
     {
       "reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies.",
       "routes": [
+        "liwan_payments/controllers/cards.py:begin_invoice_card",
+        "liwan_payments/controllers/cards.py:begin_order_card",
+        "liwan_payments/controllers/cards.py:finish_invoice_card",
+        "liwan_payments/controllers/cards.py:finish_order_card",
         "liwan_payments/controllers/payer.py:get_invoice",
         "liwan_payments/controllers/payer.py:get_order",
         "liwan_payments/controllers/payer.py:start_invoice_payment",
@@ -264,6 +274,18 @@
       "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with.",
       "routes": [
         "liwan_subscriptions/controllers/integration.py:pull_subscriptions"
+      ]
+    },
+    {
+      "reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the key's bound intake, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404.",
+      "routes": [
+        "liwan_crm/controllers/lead_intake.py:create_lead"
+      ]
+    },
+    {
+      "reason": "The tenant's ticket intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `helpdesk.tickets.create`, the key's company, the bound intake and the feature before the handler runs, and the machine identity holds a create-only ACL on tickets; no user capability applies. Every refusal is the same 404.",
+      "routes": [
+        "liwan_helpdesk/controllers/intake.py:create_ticket"
       ]
     }
   ]

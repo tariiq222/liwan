@@ -115,6 +115,8 @@ def refuse(env, purpose, token):
 
 def check_sealed_declarations(env):
     expected = {
+        ('liwan.integration.endpoint', 'secret_current_enc'),
+        ('liwan.integration.endpoint', 'secret_previous_enc'),
         ('liwan.integration.secret', 'value_enc'),
         ('payment.provider', 'liwan_paymob_secret_key_enc'),
         ('payment.provider', 'liwan_paymob_hmac_key_enc'),

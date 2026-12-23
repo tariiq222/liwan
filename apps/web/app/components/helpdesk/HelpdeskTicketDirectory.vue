@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { HelpdeskTicketRow } from '@liwan/contracts'
+import { REQUEST_TYPE_CODES, type HelpdeskTicketRow } from '@liwan/contracts'
 import { HELPDESK_LIST_KEYS, HELPDESK_LIST_PATH, HELPDESK_PAGE_SIZE, parseHelpdeskListQuery } from '@/composables/helpdesk/helpdeskKeys'
 import { useHelpdeskReference, useHelpdeskTickets } from '@/composables/helpdesk/useHelpdesk'
 import { listLocation, safeListReturnTo, useLastPageClamp, useRouteListFilters } from '@/composables/useRouteListFilters'
@@ -28,6 +28,7 @@ const backTo = computed(() => listLocation(HELPDESK_LIST_PATH, HELPDESK_LIST_KEY
 const recordTo = (ticket: HelpdeskTicketRow) => ({ path: `${HELPDESK_LIST_PATH}/${ticket.id}`, query: { returnTo: backTo.value } })
 const activeCount = computed(() => Number(Boolean(state.value.q)) + Number(state.value.team !== null)
   + Number(state.value.stage !== null) + Number(state.value.priority !== null) + Number(state.value.assignee !== null)
+  + Number(state.value.requestType !== null)
   + Number(state.value.sla !== null))
 
 const queueItems = computed(() => [
@@ -48,6 +49,10 @@ const priorityItems = computed(() => [
   { value: ANY, label: t('helpdesk.filters.anyPriority') },
   ...(['urgent', 'high', 'medium', 'low'] as const).map(value => ({ value, label: t(`helpdesk.priority.${value}`) })),
 ])
+const requestTypeItems = computed(() => [
+  { value: ANY, label: t('helpdesk.filters.anyRequestType') },
+  ...REQUEST_TYPE_CODES.map(value => ({ value, label: t(`helpdesk.requestTypes.${value}`) })),
+])
 const assigneeItems = computed(() => [
   { value: ANY, label: t('helpdesk.filters.anyAssignee') },
   { value: 'me', label: t('helpdesk.filters.mine') },
@@ -58,7 +63,7 @@ function setQueue(value: string) {
 }
 function clearFilters() {
   search.value = ''
-  void update({ q: undefined, team: undefined, stage: undefined, priority: undefined, assignee: undefined, sla: undefined, page: undefined })
+  void update({ q: undefined, team: undefined, stage: undefined, priority: undefined, assignee: undefined, requestType: undefined, sla: undefined, page: undefined })
 }
 const emptyText = computed(() => t(activeCount.value ? 'app.noResults' : 'helpdesk.empty'))
 </script>
@@ -81,6 +86,7 @@ const emptyText = computed(() => t(activeCount.value ? 'app.noResults' : 'helpde
           <USelect :model-value="state.stage === null ? ANY : String(state.stage)" :items="stageItems" :aria-label="t('helpdesk.columns.stage')" :disabled="!hydrated" data-testid="helpdesk-stage" @update:model-value="value => update({ stage: value === ANY ? undefined : String(value), page: undefined })" />
           <USelect :model-value="state.priority ?? ANY" :items="priorityItems" :aria-label="t('helpdesk.columns.priority')" :disabled="!hydrated" data-testid="helpdesk-priority" @update:model-value="value => update({ priority: value === ANY ? undefined : String(value), page: undefined })" />
           <USelect :model-value="state.assignee ?? ANY" :items="assigneeItems" :aria-label="t('helpdesk.columns.assignee')" :disabled="!hydrated" data-testid="helpdesk-assignee" @update:model-value="value => update({ assignee: value === ANY ? undefined : String(value), page: undefined })" />
+          <USelect :model-value="state.requestType ?? ANY" :items="requestTypeItems" :aria-label="t('helpdesk.columns.requestType')" :disabled="!hydrated" data-testid="helpdesk-request-type" @update:model-value="value => update({ requestType: value === ANY ? undefined : String(value), page: undefined })" />
           <template v-if="state.sla" #active>
             <SharedFilterChip :label="t('helpdesk.filters.overdue')" @remove="update({ sla: undefined, page: undefined })" />
           </template>

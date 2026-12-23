@@ -1,4 +1,4 @@
-import { MeSchema, type CustomerPick, type HelpdeskAttachment, type HelpdeskCategoryResource, type HelpdeskMessage, type HelpdeskReference, type HelpdeskResource, type HelpdeskSlaPolicy, type HelpdeskStageResource, type HelpdeskTeamResource, type HelpdeskTicket, type HelpdeskTicketRow } from '@liwan/contracts'
+import { MeSchema, type CustomerPick, type HelpdeskAttachment, type HelpdeskCategoryResource, type HelpdeskMessage, type HelpdeskReference, type HelpdeskResource, type HelpdeskSlaPolicy, type HelpdeskStageResource, type HelpdeskTeamResource, type HelpdeskTicket, type HelpdeskTicketRow, type Intake, type RequestType } from '@liwan/contracts'
 import { me } from '../fixtures/pmo'
 
 // The wire shapes of the Support Desk stories: the tenant's reference lists, the queue's ticket rows, one ticket with its
@@ -106,7 +106,7 @@ export const tickets: HelpdeskTicketRow[] = [
     team: teamOf(1), stage: stageOf(12), priority: 'urgent',
     assignee: { id: 7, name: 'سارة القحطاني' },
     requester: { kind: 'customer', id: 21, name: 'مؤسسة النخيل' },
-    category: refOf(categoryRefs, 31), type: refOf(typeRefs, 41), channel: refOf(channelRefs, 51),
+    category: refOf(categoryRefs, 31), type: refOf(typeRefs, 41), request_type: 'issue', channel: refOf(channelRefs, 51),
     tags: [refOf(tagRefs, 61)],
     sla: slaOverdue, created_at: '2026-11-15T06:40:00Z', last_activity_at: '2026-11-17T07:20:00Z',
   },
@@ -116,7 +116,7 @@ export const tickets: HelpdeskTicketRow[] = [
     team: teamOf(1), stage: stageOf(11), priority: 'medium',
     assignee: null,
     requester: { kind: 'employee', id: 2, name: 'Admin' },
-    category: refOf(categoryRefs, 31), type: refOf(typeRefs, 42), channel: refOf(channelRefs, 51),
+    category: refOf(categoryRefs, 31), type: refOf(typeRefs, 42), request_type: null, channel: refOf(channelRefs, 51),
     tags: [],
     sla: slaOnTrack, created_at: '2026-11-16T09:05:00Z', last_activity_at: '2026-11-16T09:05:00Z',
   },
@@ -126,7 +126,7 @@ export const tickets: HelpdeskTicketRow[] = [
     team: teamOf(2), stage: stageOf(13), priority: 'high',
     assignee: { id: 9, name: 'محمد العتيبي' },
     requester: { kind: 'guest', name: 'زائر من الموقع' },
-    category: null, type: refOf(typeRefs, 41), channel: refOf(channelRefs, 52),
+    category: null, type: refOf(typeRefs, 41), request_type: null, channel: refOf(channelRefs, 52),
     tags: [],
     sla: slaDueSoon, created_at: '2026-11-17T05:25:00Z', last_activity_at: '2026-11-17T06:15:00Z',
   },
@@ -136,7 +136,7 @@ export const tickets: HelpdeskTicketRow[] = [
     team: teamOf(3), stage: stageOf(12), priority: 'medium',
     assignee: { id: 7, name: 'سارة القحطاني' },
     requester: { kind: 'customer', id: 22, name: 'منى العتيبي' },
-    category: refOf(categoryRefs, 32), type: refOf(typeRefs, 42), channel: refOf(channelRefs, 51),
+    category: refOf(categoryRefs, 32), type: refOf(typeRefs, 42), request_type: null, channel: refOf(channelRefs, 51),
     tags: [refOf(tagRefs, 62)],
     sla: slaOnTrack, created_at: '2026-11-16T11:45:00Z', last_activity_at: '2026-11-17T04:30:00Z',
   },
@@ -146,7 +146,7 @@ export const tickets: HelpdeskTicketRow[] = [
     team: teamOf(3), stage: stageOf(14), priority: 'low',
     assignee: { id: 9, name: 'محمد العتيبي' },
     requester: { kind: 'customer', id: 21, name: 'مؤسسة النخيل' },
-    category: null, type: null, channel: refOf(channelRefs, 52),
+    category: null, type: null, request_type: null, channel: refOf(channelRefs, 52),
     tags: [],
     sla: slaNone, created_at: '2026-11-10T10:00:00Z', last_activity_at: '2026-11-13T09:20:00Z',
   },
@@ -156,7 +156,7 @@ export const tickets: HelpdeskTicketRow[] = [
     team: teamOf(1), stage: stageOf(11), priority: 'high',
     assignee: null,
     requester: { kind: 'employee', id: 7, name: 'سارة القحطاني' },
-    category: refOf(categoryRefs, 31), type: refOf(typeRefs, 41), channel: refOf(channelRefs, 51),
+    category: refOf(categoryRefs, 31), type: refOf(typeRefs, 41), request_type: null, channel: refOf(channelRefs, 51),
     tags: [],
     sla: slaOnTrack, created_at: '2026-11-17T07:55:00Z', last_activity_at: '2026-11-17T07:55:00Z',
   },
@@ -188,6 +188,9 @@ export const ticketDetail: HelpdeskTicket = {
   assigned_at: '2026-11-15T06:45:00Z',
   closed_at: null,
   attachments: threadAttachments,
+  request_requester: { name: 'منى الشمري', email: 'mona@alnakheel.example', login: 'mona.alshammari' },
+  request_page: '/billing/invoices/118',
+  request_application: 'billing',
   portal_link: null,
 }
 
@@ -195,4 +198,20 @@ export const slaPolicies: HelpdeskSlaPolicy[] = [
   { id: 81, name: 'الرد الأول خلال أربع ساعات', active: true, days: 0, hours: 4, stage_id: 12, team_ids: [1], category_ids: [], tag_ids: [], ignore_stage_ids: [13], ticket_count: 18 },
   { id: 82, name: 'حلّ أعطال الأنظمة في يوم عمل', active: true, days: 1, hours: 0, stage_id: 14, team_ids: [1, 2], category_ids: [31], tag_ids: [61], ignore_stage_ids: [], ticket_count: 7 },
   { id: 83, name: 'اتفاقية الربع الماضي', active: false, days: 2, hours: 12, stage_id: 14, team_ids: [], category_ids: [], tag_ids: [], ignore_stage_ids: [], ticket_count: 0 },
+]
+
+/** The doorways integration keys open tickets through: one with its own routing, one on the settings' defaults, one switched off. */
+export const intakeRows: Intake[] = [
+  { id: 91, name: 'تطبيق الفوترة', enabled: true, team: teamOf(1), category: refOf(categoryRefs, 32), priority: '2' },
+  { id: 92, name: 'بوابة العملاء', enabled: true, team: null, category: null, priority: null },
+  { id: 93, name: 'تطبيق قديم', enabled: false, team: teamOf(2), category: null, priority: '1' },
+]
+
+/** Always the five kinds, with the declared defaults where the tenant changed nothing. */
+export const requestTypeRows: RequestType[] = [
+  { code: 'feedback', team: null, next_step_ar: 'شكرًا لملاحظاتك. وصلت إلى فريق الدعم وسنراجعها.', next_step_en: 'Thank you for your feedback. It reached our support team and we will review it.' },
+  { code: 'issue', team: teamOf(1), next_step_ar: 'استلمنا بلاغك وسيتواصل معك فريق الدعم قريبًا.', next_step_en: 'We received your report and our support team will contact you soon.' },
+  { code: 'app_trial', team: null, next_step_ar: 'استلمنا طلب تجربة التطبيق وسنتواصل معك لتفعيلها.', next_step_en: 'We received your application trial request and will contact you to activate it.' },
+  { code: 'subscription_change', team: teamOf(2), next_step_ar: 'استلمنا طلب تغيير الاشتراك وسنراجعه ونتواصل معك.', next_step_en: 'We received your subscription change request and will review it and contact you.' },
+  { code: 'subscription_cancel', team: null, next_step_ar: 'استلمنا طلب إلغاء الاشتراك وسنتواصل معك لتأكيده.', next_step_en: 'We received your subscription cancellation request and will contact you to confirm it.' },
 ]
