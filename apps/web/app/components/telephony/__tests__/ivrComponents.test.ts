@@ -130,7 +130,7 @@ describe('IVR editor draft interactions',()=>{
  it('keeps listening to a menu greeting while the draft is locked',async()=>{
   const screen=mountEditor(undefined,{disabled:true,readonly:true})
   byId(screen.root,'select-menu').props.onClick();await Vue.nextTick()
-  const listen=all(screen.root).find(item=>item.type==='button'&&item.children.some(child=>child.text==='telephony.ivr.prompts.listen'))!
+  const listen=all(screen.root).find(item=>item.type==='button'&&item.text==='telephony.ivr.prompts.listen')!
   expect(listen.props.disabled).toBe(false)
   expect(byId(screen.root,'ivr-add-option')).toBeUndefined()
   screen.app.unmount()

@@ -10,13 +10,13 @@ import * as helpers from '../../../components/telephony/queueReport'
 
 const pass = Vue.defineComponent({ setup(_, { slots }) { return () => Vue.h('div', [slots.actions?.(), slots.filters?.(), slots.default?.()]) } })
 const empty = Vue.defineComponent({ render: () => null })
-async function reportPage(query: Record<string, unknown>, action?: 'queue' | 'clear', cachedReport: unknown = null) {
+async function reportPage(query: Record<string, unknown>, action?: 'queue' | 'clear', cachedReport: unknown = null, platform?: { readable_features: string[]; writable_features: string[] }) {
   const queueEnabled: boolean[] = []
   const requests: Record<string, unknown>[] = []
   const navigations: { query: Record<string, unknown> }[] = []
   const html = await renderShared(resolve(import.meta.dirname, '../reports.vue'), {}, {}, {
     globals: {
-      useI18n: () => ({ t: (key: string, params?: { company?: string }) => params?.company ? `${key} ${params.company}` : key, n: (value: number) => String(value) }), useMe: () => ({ me: Vue.ref({ tz: 'UTC', company: { id: 1 }, companies: [{ id: 1, name: 'Company 1' }, { id: 2, name: 'Company 2' }] }) }),
+      useI18n: () => ({ t: (key: string, params?: { company?: string }) => params?.company ? `${key} ${params.company}` : key, n: (value: number) => String(value) }), useMe: () => ({ me: Vue.ref({ tz: 'UTC', company: { id: 1 }, companies: [{ id: 1, name: 'Company 1' }, { id: 2, name: 'Company 2' }], capabilities: ['telephony.use', 'telephony.supervise'], platform }) }),
       useRoute: () => ({ query }), useRouter: () => ({ replace: (value: { query: Record<string, unknown> }) => navigations.push(value) }),
       useApi: () => ({ $api: (_path: string, options: { query: Record<string, unknown> }) => { requests.push(options.query); return Promise.resolve({}) } }),
     },
@@ -37,6 +37,11 @@ async function reportPage(query: Record<string, unknown>, action?: 'queue' | 'cl
 }
 
 describe('scheduled report calendar context', () => {
+  it('reads the report while telephony is readable and not writable', async () => {
+    const screen = await reportPage({}, undefined, null, { readable_features: ['telephony.enabled', 'telephony.queues'], writable_features: [] })
+    expect(screen.requests).toHaveLength(1)
+    expect(screen.html).not.toContain('telephony.reports.forbidden')
+  })
   it('sends and displays the explicit timezone from a direct report URL', async () => {
     const screen = await reportPage({ from: '2026-12-01', to: '2026-12-11', timeZone: 'Asia/Riyadh', queueId: '8' })
     expect(screen.requests).toContainEqual({ from: '2026-12-01', to: '2026-12-11', timeZone: 'Asia/Riyadh', queueId: 8, user_id: undefined })

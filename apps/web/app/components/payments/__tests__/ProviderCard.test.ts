@@ -8,7 +8,7 @@ import * as formFeedback from '../../../utils/formFeedback'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 import { ApiError } from '../../../composables/useApi'
 
-const provider = { id: 3, code: 'moyasar', name: 'Moyasar', state: 'disabled', configured: false, account_country: null, countries: [], credentials: [], methods: [] }
+const provider = { id: 3, code: 'moyasar', name: 'Moyasar', state: 'disabled', configured: false, account_country: null, account_country_options: [], credentials: [], methods: [] }
 const nothing = Vue.defineComponent({ inheritAttrs: false, render: () => null })
 const card = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', [slots.actions?.(), slots.default?.()]) })
 const button = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('button', String(attrs.label)) })

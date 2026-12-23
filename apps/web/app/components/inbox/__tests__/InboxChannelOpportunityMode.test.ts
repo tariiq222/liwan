@@ -68,7 +68,7 @@ describe('InboxChannelOpportunityMode', () => {
   })
 })
 
-function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true) {
+function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true, view = manage) {
   const kind = provider === 'tiktok' ? 'tiktok' : 'whatsapp'
   const mutation = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
   const query = () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() })
@@ -81,7 +81,10 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
     globals: {
       useRoute: () => ({ params: { id: '4' } }),
       useToast: () => ({ add: vi.fn() }),
-      useAccess: () => ({ can: (capability: string) => capability !== 'inbox.channels.manage' || manage }),
+      useAccess: () => ({
+        can: (capability: string) => capability !== 'inbox.channels.manage' || manage,
+        canView: (capability: string) => capability !== 'inbox.channels.manage' || view,
+      }),
     },
     modules: {
       '@liwan/contracts': { InboxChannelPatchSchema },
@@ -142,5 +145,11 @@ describe('the channel page', () => {
     const html = await renderChannelPage('meta', undefined, false)
     expect(html).not.toContain('data-testid="inbox-channel-test"')
     expect(html).not.toContain('data-testid="inbox-channel-opportunity-mode"')
+  })
+
+  it('keeps the navigation of a read-only inbox and offers no change', async () => {
+    const html = await renderChannelPage('meta', undefined, false, true)
+    for (const action of ['templates', 'flows', 'commerce']) expect(html).toContain(`data-testid="inbox-channel-${action}"`)
+    for (const action of ['test', 'opportunity-mode', 'toggle', 'delete']) expect(html).not.toContain(`data-testid="inbox-channel-${action}"`)
   })
 })

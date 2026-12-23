@@ -197,7 +197,8 @@ describe('business-hours settings API integration', () => {
   it('keeps users without management permission read-only', async () => {
     const screen = await mountCard(false)
     expect(field(screen.root, 'telephony-hours-timezone').props.disabled).toBe(true)
-    field(screen.root, 'telephony-hours-weekly-add-0').props.onClick(); await Vue.nextTick()
+    expect(field(screen.root, 'telephony-hours-exception-date-0').props.disabled).toBe(true)
+    for (const id of ['weekly-add-0', 'add-exception', 'exception-add-window-0', 'exception-remove-0']) expect(byTestId(screen.root, `telephony-hours-${id}`), id).toBeUndefined()
     field(screen.root, 'save').props.onClick(); await Vue.nextTick()
     expect(screen.$api.mock.calls.filter(call => call[1].method === 'PUT')).toEqual([])
     screen.app.unmount()
