@@ -129,7 +129,6 @@ definePageMeta({ middleware: 'customer-commercial' })
           <p class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>
           <ShellTeamRequestEntry class="mt-3" :kinds="['app_trial']" />
         </SharedRecordSection>
-        <ShellTeamRequestEntry :kinds="requestKinds" />
       </div>
       <div v-else-if="data && data.sub" class="grid gap-(--liwan-gap-card)">
         <UAlert v-if="readOnly" color="info" variant="subtle" :title="t('subscription.trialEnd.accountReadOnly')" />

@@ -97,14 +97,13 @@ describe('what the customer may ask the Liwan team', () => {
   it('offers a trial request in place of a link to start one when there is no subscription', async () => {
     const { html } = await mountPage(null)
     expect(html).toContain('data-kinds="app_trial"')
-    expect(html).not.toContain('startSetup')
+    expect(html).not.toContain('startSetup'); expect(html).not.toContain('subscription_change')
   })
   it('offers a change and a cancellation for a running subscription', async () => {
     const { html } = await mountPage(sub())
     expect(html).toContain('data-kinds="subscription_change,subscription_cancel"')
   })
   it.each([
-    ['no subscription', null],
     ['a first order never paid', sub({ state: 'pending', applied: null })],
     ['a cancelled subscription', sub({ state: 'cancelled' })],
     ['a scheduled cancellation', sub({ cancellation: { effective_on: '2026-12-01' } })],
