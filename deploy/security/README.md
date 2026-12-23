@@ -22,6 +22,8 @@ Start Odoo in a fresh process through `odoo_secure.py`. Pass an absolute officia
 
 The launcher preserves pypdf's bounded decompressor after Odoo's import-time patch, rejects PyPDF2 precedence and retains the root during Odoo restart/gevent spawning. Do not pre-import Odoo before invoking the launcher. It does not claim that all Odoo/PDF paths are resource-bounded or that the entire application is vulnerability-free.
 
+The launcher also wraps Odoo's `OdooPdfFileWriter._set_id` (`odoo/tools/pdf/__init__.py`). That method stores the PDF identifier in `self._ID`, which pypdf 7.2.0 renamed to `_file_identifiers`, so without the wrapper `convert_to_pdfa()` (ZATCA and Factur-X invoices) writes a PDF/A file with no trailer `/ID` and raises nothing. The wrapper calls Odoo's method first and writes the identifier only when that call did not; a cloned document now keeps the source `/ID` unless `convert_to_pdfa()` replaces it. The launcher refuses to start when the method or pypdf's attribute no longer has the expected shape, and a test fails once stock Odoo writes `/ID` by itself. When Odoo or pypdf changes this, remove the code and follow Odoo. Both launcher workarounds are listed in [the Odoo update reference](../../docs/odoo-update-assessment.md). Scripts that generate PDFs through `odoo-bin` directly, without this launcher, do not get either one.
+
 Tests require an installed official Odoo checkout and this environment; `LIWAN_ODOO_ROOT` is required and the test fails without it. CI runs them in the `odoo` stage (`deploy/ci/odoo.sh`) with that stage's checkout and virtualenv:
 
 ```sh

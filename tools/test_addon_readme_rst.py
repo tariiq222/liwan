@@ -51,7 +51,7 @@ def rendering_messages(source: str) -> list[tuple[int | None, str, str]]:
 @unittest.skipIf(publish_string is None and not os.environ.get('GITHUB_ACTIONS'), 'docutils is not installed')
 class AddonReadmeRstTests(unittest.TestCase):
     def test_docutils_is_available(self):
-        self.assertIsNotNone(publish_string, 'install docutils==0.20.1 (the version in Odoo requirements.txt)')
+        self.assertIsNotNone(publish_string, 'install docutils==0.23.1 (the pin in deploy/odoo/requirements-python312-linux.txt)')
 
     def test_messages_are_reported_with_their_line(self):
         self.assertEqual(rendering_messages('| x |\n|---|\n'), [
