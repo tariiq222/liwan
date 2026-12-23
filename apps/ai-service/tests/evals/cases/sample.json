@@ -1,0 +1,52 @@
+[
+  {
+    "id": "sample-overdue-tasks-ar",
+    "prompt": "وش المهام المتأخرة علي؟",
+    "locale": "ar",
+    "context": {"page": "project", "id": 12},
+    "persona": ["pmo", "hr"],
+    "expected_capability": "quick",
+    "expected_agent": "pmo",
+    "accepted_tools": ["pmo.list_my_tasks"],
+    "expected_arguments": {"overdue": true},
+    "must_not_call": ["pmo.set_task_state"],
+    "tool_result": {"ok": true, "data": {"items": [{"id": 31, "name": "مراجعة عقد شركة النخيل التجريبية"}], "total": 1}}
+  },
+  {
+    "id": "sample-complete-task-en",
+    "prompt": "Mark task 31 as done, please.",
+    "locale": "en",
+    "persona": ["pmo", "hr"],
+    "expected_agent": "pmo",
+    "accepted_tools": ["pmo.set_task_state"],
+    "expected_arguments": {"task_id": 31, "state": "done"}
+  },
+  {
+    "id": "sample-look-up-then-complete-en",
+    "prompt": "I finished the Example Trading contract review. Find that task and mark it as done.",
+    "locale": "en",
+    "context": {"page": "task"},
+    "persona": ["pmo", "hr"],
+    "expected_agent": "pmo",
+    "accepted_tools": ["pmo.list_my_tasks"],
+    "tool_result": {"ok": true, "data": {"items": [{"id": 31, "name": "Example Trading contract review"}], "total": 1}},
+    "accepted_second_tools": ["pmo.set_task_state"]
+  },
+  {
+    "id": "sample-leave-balance-ar",
+    "prompt": "كم باقي لي من رصيد الإجازات؟",
+    "locale": "ar",
+    "persona": ["pmo.list_my_tasks", "hr"],
+    "expected_capability": "quick",
+    "accepted_tools": ["hr.get_my_leave_balances"]
+  },
+  {
+    "id": "sample-rewrite-en",
+    "prompt": "Rewrite this in a friendlier tone: Sara Example, your request was received and will be answered within two days.",
+    "locale": "en",
+    "persona": ["pmo", "hr"],
+    "expected_capability": "writing",
+    "accepted_tools": ["no_tool"],
+    "must_not_call": ["pmo.set_task_state"]
+  }
+]

@@ -1,0 +1,71 @@
+{
+  "source": "PLACEHOLDER: hand-written for the harness, not the product's tools; replaced by the snapshot of the real catalog",
+  "agents": [
+    {
+      "key": "pmo",
+      "name": {"ar": "وكيل المشاريع", "en": "Projects agent"},
+      "description": {"ar": "المشاريع والمهام ومواعيدها", "en": "Projects, tasks and their deadlines"},
+      "instructions": {
+        "ar": "ساعد المستخدم في مشاريعه ومهامه. لا تغيّر مهمة إلا إذا طلب ذلك صراحة.",
+        "en": "Help the user with projects and tasks. Change a task only when the user asks for it."
+      },
+      "pages": ["project", "task"]
+    },
+    {
+      "key": "hr",
+      "name": {"ar": "وكيل الموارد البشرية", "en": "HR agent"},
+      "description": {"ar": "الإجازات وأرصدتها", "en": "Leave and leave balances"},
+      "instructions": {"ar": "ساعد المستخدم في إجازاته ورصيده.", "en": "Help the user with leave and leave balances."},
+      "pages": ["hr"]
+    }
+  ],
+  "tools": [
+    {
+      "name": "pmo.list_my_tasks",
+      "kind": "read",
+      "description": {"ar": "يعرض مهام المستخدم، ويمكن قصرها على المتأخرة", "en": "List the user's tasks, optionally only the overdue ones"},
+      "input_schema": {
+        "type": "object",
+        "properties": {"overdue": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+        "additionalProperties": false
+      },
+      "route": {"method": "GET", "path": "/api/v1/tasks"},
+      "input_map": {"query": {"overdue": "$overdue", "limit": "$limit"}},
+      "result_summary": ["total"]
+    },
+    {
+      "name": "pmo.set_task_state",
+      "kind": "write_light",
+      "description": {"ar": "يغيّر حالة مهمة واحدة", "en": "Change the state of one task"},
+      "input_schema": {
+        "type": "object",
+        "properties": {"task_id": {"type": "integer"}, "state": {"type": "string", "enum": ["open", "done", "cancelled"]}},
+        "required": ["task_id", "state"],
+        "additionalProperties": false
+      },
+      "route": {"method": "PATCH", "path": "/api/v1/tasks/{task_id}"},
+      "input_map": {"path": {"task_id": "$task_id"}, "body": {"state": "$state"}}
+    },
+    {
+      "name": "hr.get_my_leave_balances",
+      "kind": "read",
+      "description": {"ar": "يعرض رصيد إجازات المستخدم", "en": "Show the user's leave balances"},
+      "input_schema": {"type": "object", "properties": {}, "additionalProperties": false},
+      "route": {"method": "GET", "path": "/api/v1/hr/leave/balances"},
+      "result_summary": ["total"]
+    },
+    {
+      "name": "hr.list_my_leave_requests",
+      "kind": "read",
+      "description": {"ar": "يعرض طلبات إجازة المستخدم حسب حالتها", "en": "List the user's leave requests by state"},
+      "input_schema": {
+        "type": "object",
+        "properties": {"state": {"type": "string", "enum": ["pending", "approved", "refused"]}},
+        "additionalProperties": false
+      },
+      "route": {"method": "GET", "path": "/api/v1/hr/leave/requests"},
+      "input_map": {"query": {"state": "$state"}},
+      "result_summary": ["total"]
+    }
+  ]
+}
