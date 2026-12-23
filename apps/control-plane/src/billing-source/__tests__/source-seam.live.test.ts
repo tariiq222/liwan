@@ -106,6 +106,14 @@ suite('entitlement source guards (schema_100)', () => {
       await expect(switchTo(tenant, 'manual')).rejects.toThrow('entitlement_source_switch_refused')
     })
 
+    it.each(['dedicated_managed', 'customer_hosted'])('refuses a %s tenant and changes nothing', async hosting => {
+      const tenant = await seedTenant(pool, 'manual')
+      await pool.query('UPDATE tenants SET hosting_model=$2 WHERE id=$1', [tenant, hosting])
+      await expect(switchTo(tenant, 'billing_source')).rejects.toThrow('tenant_hosted_elsewhere')
+      expect(await sourceOf(pool, tenant)).toBe('manual')
+      expect((await pool.query('SELECT 1 FROM entitlement_source_switches WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(0)
+    })
+
     it('never returns to billing, and changes the source only under the writer switch', async () => {
       const tenant = await seedTenant(pool, 'manual')
       await expect(pool.query("UPDATE entitlement_state SET source='billing_source' WHERE control_tenant_id=$1", [tenant])).rejects.toThrow('entitlement_source_switch_refused')

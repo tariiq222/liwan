@@ -34,6 +34,7 @@ export const AUDIT_ACTIONS = [
   'shared_onboarding.reserved', 'shared_restore.completed',
   'subscription.billing_source_activated', 'subscription.billing_source_deactivated', 'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed', 'subscription.resumed', 'subscription.suspended',
   'tenant.billing_source_adopted', 'tenant.operations.disabled', 'tenant.operations.enabled', 'tenant.registered', 'tenant.vendor_resumed', 'tenant.vendor_suspended',
+  'tenant.adopted', 'tenant.hosting_changed',
   'tenant_deletion.armed', 'tenant_deletion.card_not_deleted', 'tenant_deletion.code_invalidated', 'tenant_deletion.code_sent', 'tenant_deletion.committed', 'tenant_deletion.confirmed', 'tenant_deletion.deleted',
   'tenant_deletion.deleting', 'tenant_deletion.disarmed', 'tenant_deletion.due', 'tenant_deletion.hold_extended', 'tenant_deletion.hold_rearmed', 'tenant_deletion.hold_rearmed_after_restore', 'tenant_deletion.marker_stamped',
   'tenant_deletion.plan_refrozen', 'tenant_deletion.requested', 'tenant_deletion.returned_to_hold_after_restore', 'tenant_deletion.stuck', 'tenant_deletion.withdrawn',

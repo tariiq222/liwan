@@ -895,7 +895,9 @@
           "suspended": "Subscription suspended"
         },
         "tenant": {
+          "adopted": "Installation adopted from another control plane",
           "billing_source_adopted": "Installation linked to the billing source (Liwan)",
+          "hosting_changed": "Installation hosting changed",
           "operations": {
             "disabled": "Installation operations disabled",
             "enabled": "Installation operations enabled"

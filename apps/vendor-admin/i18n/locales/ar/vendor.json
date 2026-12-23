@@ -895,7 +895,9 @@
           "suspended": "تعليق اشتراك"
         },
         "tenant": {
+          "adopted": "استلام مساحة من خادم آخر",
           "billing_source_adopted": "ربط مساحة بمصدر الفوترة (ليوان)",
+          "hosting_changed": "تغيير مكان استضافة المساحة",
           "operations": {
             "disabled": "تعطيل عمليات النسخة",
             "enabled": "تفعيل عمليات النسخة"
