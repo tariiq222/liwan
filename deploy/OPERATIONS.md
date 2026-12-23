@@ -1127,9 +1127,13 @@ applies, `database_owner_rejected` and `unbound_database_granted` in `deploy/rel
 every database the registry binds, retired tenants included (`node deploy/shared/backup-binding.mjs --databases "$registry"`).
 It names a database only once it was first seen longer ago than its worst case, because provisioning clones and grants a tenant database before
 the registry is published: `PROVISIONING_WORST_CASE_SECONDS` (`deploy/host_checks.py`, 1005 seconds, about 17 minutes: the clone, two Odoo shells, the password check and the AI setup, each at its timeout) for any database, and for a template build (`liwan_template_*_build`) the build's worst case (`BUILD_WORST_CASE_SECONDS`,
-about 45 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
+about 45 minutes). The build of a golden demo template (`liwan_demo_template_*_build`) has `DEMO_BUILD_WORST_CASE_SECONDS` (`deploy/release/demo_template.py`, about 85 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
 so an older one is a stray like any other. It clears when the databases are gone. A registry or a query that cannot be read is `check_failed` (`bound_databases` or `unbound_databases`) and
-fails the run, never a clean result. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
+fails the run, never a clean result. A live 24-hour demo (`liwan_demo_<12 hex>`) is bound by the demo registry, which the checks read when
+`LIWAN_DEMO_REGISTRY_PATH` is set in `host-checks.env`: it raises no alert, an orphan demo database does, and no other check looks at a demo.
+An orphan is found by its name too, so one whose drop stopped halfway (closed, its grants revoked) is still reported.
+The example file sets the variable; add it to an older `host-checks.env` before demos are turned on, or every live demo is reported. A demo registry that is there and cannot be trusted
+is `check_failed` (`demo_registry`); it binds nothing and stops no other check. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
 
 The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
 service. `python3 -B -m deploy.host_checks watch`, started by `liwan-host-watch.timer` on the OTHER host,
@@ -1171,6 +1175,8 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
    shows `postgres` and the databases of every tenant; those are expected.
 2. Confirm it is not a tenant: no tenant in the registry names it, and it is not the database of a tenant that is being
    provisioned right now. A database that appears in the registry later is no longer reported.
+   A `liwan_demo_<12 hex>` or `liwan_demo_template_*_build` database is what a killed demo effect or template build left behind. It
+   holds sample data only, and the next release drops it with its files ("24-hour demos" in the release README).
 3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
    (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
    release or the alert pass: it would then be served and run cron like a tenant.
