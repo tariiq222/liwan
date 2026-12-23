@@ -4,15 +4,19 @@ import { commercialProvisionAuthoritySql } from './commercial-enrollment-authori
 import { recoverCommercialSystemJobs } from './commercial-recovery.js'
 import { releaseSinks } from '../entitlements/providers.js'
 import { blockingJobSql } from './job-store.js'
-import { expireSharedLeases, runSharedJob, type SharedFencedAdapter } from './job-worker.js'
+import { expireSharedLeases, runSharedJob, type CaptureSlot, type SharedFencedAdapter } from './job-worker.js'
 
 // A queued `capture` is picked whatever its grant, tenant or binding now says: its claim checks them and closes a refused one as failed, so
-// it never waits in the queue for a grant that will not come back.
-export const NEXT_SHARED_JOB_SQL = `SELECT queued.id FROM shared_jobs queued
+// it never waits in the queue for a grant that will not come back. Only a running job of its workspace makes it wait: behind one that needs an
+// operator, which can take days, it is picked too and closed. One backup runs at a time in all: while one does, the others stay queued and the
+// pick goes on to the next job of another kind.
+const CAPTURE_PICK_SQL = `(queued.payload->>'operation'='capture' AND NOT EXISTS (
+      SELECT 1 FROM shared_jobs capturing WHERE capturing.state='running' AND capturing.payload->>'operation'='capture'))`
+const nextSharedJobSql = (captures: boolean) => `SELECT queued.id FROM shared_jobs queued
     JOIN tenants tenant ON tenant.id=queued.control_tenant_id
     JOIN shared_registry_bindings binding ON binding.control_tenant_id=queued.control_tenant_id
     WHERE queued.state='queued' AND (queued.lease_until IS NULL OR queued.lease_until<=now())
-    AND (queued.payload->>'operation'='capture' OR (tenant.commercial_mode='saas'
+    AND (${captures ? CAPTURE_PICK_SQL : 'false'} OR (tenant.commercial_mode='saas'
     AND tenant.operations_enabled=true AND (binding.enabled=true OR EXISTS (
       SELECT 1 FROM shared_onboardings onboarding WHERE onboarding.control_tenant_id=queued.control_tenant_id
       AND onboarding.job_id=queued.id AND onboarding.job_digest=queued.payload_digest
@@ -34,13 +38,17 @@ export const NEXT_SHARED_JOB_SQL = `SELECT queued.id FROM shared_jobs queued
     ) OR queued.payload->>'restore'='true'))))) AND NOT EXISTS (
       SELECT 1 FROM shared_jobs unresolved
       WHERE unresolved.control_tenant_id=queued.control_tenant_id
-      AND ${blockingJobSql('unresolved', "queued.payload->'authority'->>'ai_push'='true'")}
+      AND ${blockingJobSql('unresolved', "(queued.payload->'authority'->>'ai_push'='true' OR queued.payload->>'operation'='capture')")}
     ) ORDER BY queued.created_at,queued.id LIMIT 1`
+export const NEXT_SHARED_JOB_SQL = nextSharedJobSql(true)
+/** The same pick for a worker that can start no backup now: none has a place, its own still runs, or it is stopping. */
+const NEXT_OTHER_JOB_SQL = nextSharedJobSql(false)
 
 /** Single scheduler tick. Selecting an ID is not claiming it: runSharedJob owns
  * the row lock, tenant exclusion and current authorization checks. No production
- * adapter is provided here; dedicated worker-main remains unchanged. `stopping` fires when the worker stops or a release fences it. */
-export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapter, stopping?: AbortSignal) {
+ * adapter is provided here; dedicated worker-main remains unchanged. Every job is run to its end here, except an
+ * on-demand backup: it is claimed here and then runs in `captures`, beside the jobs that follow. */
+export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapter, captures?: CaptureSlot) {
   if (!adapter) throw new Error('shared_adapter_unavailable')
   await expireSharedLeases(pool)
   if (adapter.subscriptionRunner) {
@@ -48,10 +56,10 @@ export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapt
     // A claim that expired before anything was recorded goes back through normal dispatch.
     for (const sink of releaseSinks()) await sink.requeueUnstarted?.(pool)
   }
-  const next = await pool.query(NEXT_SHARED_JOB_SQL)
+  const next = await pool.query(captures?.free() ? NEXT_SHARED_JOB_SQL : NEXT_OTHER_JOB_SQL)
   if (!next.rows.length) return { state: 'idle' }
   try {
-    const result = await runSharedJob(pool, next.rows[0].id, adapter, stopping)
+    const result = await runSharedJob(pool, next.rows[0].id, adapter, captures)
     // A job closed as failed is settled and audited. The loop has no such outcome: it only looks for the next job.
     return result.state === 'failed' ? { ...result, state: 'contended' } : result
   }

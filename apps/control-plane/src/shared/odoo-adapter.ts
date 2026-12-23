@@ -10,7 +10,7 @@ import type { Config } from '../config.js'
 import { isTransientDatabaseError,transaction } from '../db.js'
 import { businessKey,payloadDigest } from './provisioning.js'
 import { loadSharedRuntimeConfig } from './runtime-config.js'
-import type { SharedFencedAdapter } from './job-worker.js'
+import { CAPTURE_LEASE_MS, type SharedFencedAdapter } from './job-worker.js'
 import { PROVISION_ERROR_CODES } from './job-quarantine.js'
 import { provisionAdmin, requireOnboardingAuthority } from './onboarding.js'
 import { requireJobAuthority } from './job-store.js'
@@ -50,6 +50,10 @@ export function reconcileAfterFailure(operation:SharedJob['operation'],error:unk
 const EFFECT_SILENCE_MS=30*60*1000
 /** The longest an on-demand backup may say nothing: it uploads a whole workspace and reports that it still moves. */
 const CAPTURE_SILENCE_MS=30*60*1000
+/** The longest an on-demand backup may take in all. The host ends its own capture at the time its size allows, `ceiling_seconds` of
+ * `deploy/backup/watch.py`: an hour and one more second for each 2 MiB. The worker does not know the size, so this backstop is that ceiling
+ * for the workspace the file works out, 10 GiB of files and a 2 GiB database: 2 hours and 42 minutes. */
+const CAPTURE_LIMIT_MS=(3600+12*1024/2)*1000
 /** How often a running backup proves its lease, its person's grant and its tenant again. */
 const CAPTURE_HEARTBEAT_MS=15_000
 /** The gate's answer to a finished backup (`tenant_backup_effect`). */
@@ -211,14 +215,12 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     return result.state
   }
   /** One workspace's scheduled capture, run now by the gate's backup instance. The stream is closed, which stops the capture, when the
-   * job is no longer this worker's to run, when the worker stops (`signal`) and when a release fences it (`input.stopping`, which carries both). */
-  const capture:NonNullable<SharedFencedAdapter['capture']>=async input=>{
-    const {job,assertOwned}=input
+   * job is no longer this worker's to run, when `stopping` fires and when it takes longer than any capture may. */
+  const capture:NonNullable<SharedFencedAdapter['capture']>=async({job,assertOwned,stopping})=>{
     if(!config.backupSocket)throw Error('backup_unavailable')
-    const stopping=input.stopping?AbortSignal.any([signal,input.stopping]):signal
-    const stopped=()=>Error(signal.aborted?'shared_worker_stopping':'release_in_progress')
+    let ownedAt=Date.now()
     await assertOwned()
-    if(stopping.aborted)throw stopped()
+    stopping.throwIfAborted()
     return new Promise<{capturedAt:string}>((resolve,reject)=>{
       let capturedAt:string|undefined,failure:Error|undefined,checking=false
       const fail=(error:Error)=>{if(!failure){failure=error;channel.stop()}}
@@ -236,18 +238,23 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
           }catch{fail(Error('shared_protocol_invalid'))}
         },
         onClose:code=>{
-          clearTimeout(silence);clearInterval(heartbeat);stopping.removeEventListener('abort',stop)
+          clearTimeout(silence);clearTimeout(limit);clearInterval(heartbeat);stopping.removeEventListener('abort',stop)
           if(failure)reject(failure)
           else if(code!==0 || capturedAt===undefined)reject(Error('shared_effect_unverified'))
           else resolve({capturedAt})
         }})
       const silence=setTimeout(()=>fail(Error('shared_effect_timeout')),CAPTURE_SILENCE_MS)
+      const limit=setTimeout(()=>fail(Error('stage_ceiling')),CAPTURE_LIMIT_MS)
       const heartbeat=setInterval(()=>{
-        if(checking || failure)return
+        if(failure)return
+        if(Date.now()-ownedAt>=CAPTURE_LEASE_MS)return fail(Error('shared_lease_lost'))
+        if(checking)return
         checking=true
-        assertOwned().catch(fail).finally(()=>{checking=false})
+        const askedAt=Date.now()
+        // A database that is briefly away is asked again at the next beat, while the lease of the last proof still stands.
+        assertOwned().then(()=>{ownedAt=askedAt},(error:Error)=>{if(!isTransientDatabaseError(error))fail(error)}).finally(()=>{checking=false})
       },CAPTURE_HEARTBEAT_MS)
-      const stop=()=>fail(stopped())
+      const stop=()=>fail(stopping.reason)
       stopping.addEventListener('abort',stop,{once:true})
     })
   }

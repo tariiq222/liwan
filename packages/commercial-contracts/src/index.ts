@@ -141,7 +141,7 @@ export const sharedOperationFeedSchema = operationSchema.extend({
   type: z.enum(['provision', 'backup', 'capture', 'restore', 'reconfigure', 'unknown']),
   status: z.enum(['queued', 'running', 'verified', 'needs_intervention', 'failed']),
   stage: z.enum(['queued', 'running', 'prepared', 'started', 'verified', 'needs_intervention', 'failed']),
-  reason: z.enum(['shared_execution_pending', 'shared_execution_verified', 'shared_execution_needs_attention', 'shared_execution_abandoned']),
+  reason: z.enum(['shared_execution_pending', 'shared_execution_verified', 'shared_execution_needs_attention', 'shared_execution_abandoned', 'shared_execution_failed']),
   /** The operator's latest request to abandon the job, when there was one. */
   abandonment: abandonmentSchema.nullable().optional(),
   /** The operator's latest request to recover the job, when there was one. */

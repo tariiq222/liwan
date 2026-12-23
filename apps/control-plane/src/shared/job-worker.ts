@@ -23,8 +23,9 @@ export interface SharedFencedAdapter extends SubscriptionAdapter {
   /** An observation that cannot be made is `unknown`; `onFailure` receives why. */
   observe(job: SharedJob, onFailure?: (error: unknown) => void): Promise<unknown>
   applyFenced(input: { job: SharedJob; attemptId: string; fence: number; assertOwned: () => Promise<void> }): Promise<void>
-  /** Captures the workspace now and answers when the copy was taken (an ISO instant). Rejects with the code of what stopped it; `stopping` stops it. */
-  capture?(input: { job: CaptureJob; assertOwned: () => Promise<void>; stopping?: AbortSignal }): Promise<{ capturedAt: string }>
+  /** Captures the workspace now and answers when the copy was taken (an ISO instant). Rejects with the code of what stopped it. `stopping`
+   * stops it, and its reason is the error that says why. */
+  capture?(input: { job: CaptureJob; assertOwned: () => Promise<void>; stopping: AbortSignal }): Promise<{ capturedAt: string }>
 }
 export type CaptureJob = Extract<SharedJob, { operation: 'capture' }>
 async function requireWorkerAuthority(client: PoolClient, row: Record<string, any>) {
@@ -131,7 +132,7 @@ export async function recoverSharedJob(pool: Pool, id: string, actor: { issuer: 
 /** What stops an on-demand backup, beside `QUARANTINE_CODES`: the answers of the gate's backup instance, then the worker's own. */
 const CAPTURE_ERROR_CODES: ReadonlySet<string> = new Set([
   'workspace_held', 'backup_in_progress', 'workspace_not_bound', 'workspace_retired', 'provider_unavailable', 'backup_failed',
-  'backup_unavailable', 'release_in_progress', 'tenant_retiring', 'tenant_binding_unavailable',
+  'backup_unavailable', 'release_in_progress', 'tenant_retiring', 'tenant_binding_unavailable', 'shared_reconciliation_required',
 ])
 /** The known code of what stopped a backup; any other text is never passed on (`quarantineCode`). */
 function captureCode(error: unknown): string {
@@ -166,20 +167,47 @@ async function failCapture(pool: Pool, id: string, attempt: { attemptId: string;
   return { state: 'failed', reason: code }
 }
 /**
- * An on-demand backup from its claim to its end. It is never observed, repeated or quarantined: the gate's answer is the outcome, and
- * whatever stops it ends it as `failed`, so it never holds back the tenant's other jobs. Only a transient database error leaves it as it
- * is: still queued, or running until the lease sweep closes it. It records nothing in `shared_backups`.
+ * The place of the one on-demand backup a worker runs beside its serial jobs. The worker that owns it stops it with the code of what
+ * stops the worker and waits for it (`settled`) before it exits.
  */
-async function runCaptureJob(pool: Pool, id: string, adapter: SharedFencedAdapter, stopping?: AbortSignal) {
-  let claim: { job: CaptureJob; attemptId: string; fence: number }
+export function createCaptureSlot() {
+  const halt = new AbortController()
+  let running: Promise<void> | null = null
+  return {
+    stopping: halt.signal,
+    /** Whether a backup may start now: none runs here and the worker is not stopping. */
+    free: () => running === null && !halt.signal.aborted,
+    stop: (code: string) => halt.abort(new Error(code)),
+    /** Never rejects: a backup whose end could not be recorded stays `running` until the lease sweep closes it as failed. */
+    start(run: () => Promise<unknown>) {
+      running = run().then(() => undefined, error => { console.error('[shared-worker] workspace backup not closed, its lease will expire: %s', captureCode(error)) })
+        .finally(() => { running = null })
+    },
+    settled: async () => { await running },
+  }
+}
+export type CaptureSlot = ReturnType<typeof createCaptureSlot>
+type CaptureClaim = { job: CaptureJob; attemptId: string; fence: number }
+
+/**
+ * Claims an on-demand backup and starts it in `captures`, without waiting for its end. The claim is one short transaction. A running job of
+ * the workspace, or a backup of any workspace, is over within hours, so the backup waits for it; a job that needs an operator may stand
+ * for days, so behind one the backup is closed instead, as it is when its grant, tenant or binding refuses it.
+ */
+async function startCaptureJob(pool: Pool, id: string, adapter: SharedFencedAdapter, captures: CaptureSlot) {
+  if (!captures.free()) return { state: 'contended', reason: 'capture_running' }
+  let claim: CaptureClaim | null
   try {
     claim = await transaction(pool, async client => {
       const found = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND state='queued' FOR UPDATE", [id])
       if (!found.rowCount) throw new Error('shared_job_not_claimable')
       const row = found.rows[0]
       await lockTenantJobs(client, row.control_tenant_id)
-      if (await findBlockingJob(client, row.control_tenant_id, { id, aiPush: false })) throw new Error('shared_reconciliation_required')
+      // Two workers never both see that no backup runs.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('workspace-backup-claim',0))")
+      if ((await client.query("SELECT 1 FROM shared_jobs WHERE state='running' AND (control_tenant_id=$1 OR payload->>'operation'='capture') LIMIT 1", [row.control_tenant_id])).rowCount) return null
       const job = await requireCaptureOwned(client, row)
+      if (await findBlockingJob(client, row.control_tenant_id, { id, aiPush: false })) throw new Error('shared_reconciliation_required')
       const attemptId = randomUUID(), fence = Number(row.fence) + 1
       await client.query("UPDATE shared_jobs SET state='running',attempt_id=$1,fence=$2,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$3", [attemptId, fence, id])
       await client.query("INSERT INTO shared_job_events(job_id,attempt_id,fence,sequence,stage,evidence) VALUES($1,$2,$3,1,'started','{}')", [id, attemptId, fence])
@@ -188,11 +216,25 @@ async function runCaptureJob(pool: Pool, id: string, adapter: SharedFencedAdapte
       return { job, attemptId, fence }
     })
   } catch (error) {
-    const contended = error instanceof Error && ['shared_job_not_claimable', 'shared_reconciliation_required'].includes(error.message)
-    if (contended || isTransientDatabaseError(error)) throw error
+    if ((error instanceof Error && error.message === 'shared_job_not_claimable') || isTransientDatabaseError(error)) throw error
     return failCapture(pool, id, null, error)
   }
-  const { job, attemptId, fence } = claim
+  if (!claim) return { state: 'contended', reason: 'shared_job_running' }
+  const claimed = claim
+  captures.start(() => runClaimedCapture(pool, id, adapter, claimed, captures.stopping))
+  return { state: 'contended', reason: 'capture_started' }
+}
+
+/** The lease a proof renews. After this long without one a backup stops, and the end of a captured one is no longer tried. */
+export const CAPTURE_LEASE_MS = 120_000
+const CAPTURE_FINISH_RETRY_MS = 1_000
+
+/**
+ * A claimed backup to its end. It is never observed, repeated or quarantined: the gate's answer is the outcome, and whatever stops it ends
+ * it as `failed`. The tenant's other jobs run beside it (`blockingJobSql`). No transaction or lock is held while the capture runs. It
+ * records nothing in `shared_backups`.
+ */
+async function runClaimedCapture(pool: Pool, id: string, adapter: SharedFencedAdapter, { job, attemptId, fence }: CaptureClaim, stopping: AbortSignal) {
   const owned = <T>(action: (client: PoolClient) => Promise<T>) => transaction(pool, async client => {
     const current = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() FOR UPDATE", [id, attemptId, fence])
     if (!current.rowCount) throw new Error('shared_lease_lost')
@@ -202,24 +244,31 @@ async function runCaptureJob(pool: Pool, id: string, adapter: SharedFencedAdapte
   const assertOwned = () => owned(async client => {
     await client.query("UPDATE shared_jobs SET lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1", [id])
   })
+  const finish = (capturedAt: string) => owned(async client => {
+    const receipt = sharedReceiptSchema.parse({ schemaVersion: 1, operation: job.operation, binding: job.binding, businessKey: businessKey(job), payloadDigest: payloadDigest(job), attemptId, sequence: 2, status: 'verified' })
+    await client.query("INSERT INTO shared_job_events(job_id,attempt_id,fence,sequence,stage,evidence) VALUES($1,$2,$3,2,'verified',$4)", [id, attemptId, fence, { capturedAt }])
+    await auditCapture(client, 'workspace_backup.finished', id, 'captured')
+    await client.query("UPDATE shared_jobs SET state='verified',lease_until=NULL,receipt=$1,journal=$2 WHERE id=$3", [receipt, { schemaVersion: 1, attemptId, sequence: 2, stage: 'verified', captured_at: capturedAt }, id])
+  })
   try {
     if (!adapter.capture) throw new Error('backup_unavailable')
     const { capturedAt } = await adapter.capture({ job, assertOwned, stopping })
-    return await owned(async client => {
-      const receipt = sharedReceiptSchema.parse({ schemaVersion: 1, operation: job.operation, binding: job.binding, businessKey: businessKey(job), payloadDigest: payloadDigest(job), attemptId, sequence: 2, status: 'verified' })
-      await client.query("INSERT INTO shared_job_events(job_id,attempt_id,fence,sequence,stage,evidence) VALUES($1,$2,$3,2,'verified',$4)", [id, attemptId, fence, { capturedAt }])
-      await auditCapture(client, 'workspace_backup.finished', id, 'captured')
-      await client.query("UPDATE shared_jobs SET state='verified',lease_until=NULL,receipt=$1,journal=$2 WHERE id=$3", [receipt, { schemaVersion: 1, attemptId, sequence: 2, stage: 'verified', captured_at: capturedAt }, id])
-      return { state: 'verified', receipt }
-    })
+    // The copy is made: a database that is briefly away must not turn it into a failure.
+    for (const deadline = Date.now() + CAPTURE_LEASE_MS; ;) {
+      try { return await finish(capturedAt) }
+      catch (error) {
+        if (!isTransientDatabaseError(error) || Date.now() >= deadline) throw error
+        await new Promise(resolve => setTimeout(resolve, CAPTURE_FINISH_RETRY_MS))
+      }
+    }
   } catch (error) {
-    return failCapture(pool, id, { attemptId, fence }, error)
+    await failCapture(pool, id, { attemptId, fence }, error)
   }
 }
 const MAX_WRITER_RETRIES = 20
 const LEASE_RENEWAL_MS = 15_000
-/** `stopping` reaches an on-demand backup only: every other admitted job is drained by a release, not stopped. */
-export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFencedAdapter, stopping?: AbortSignal) {
+/** Runs one job to its end; an on-demand backup is only started, in `captures`, and is claimable by nobody who brings no place for it. */
+export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFencedAdapter, captures?: CaptureSlot) {
   if (!adapter) throw new Error('shared_adapter_unavailable')
   z.uuid().parse(id)
   // Preflight only on the subscription-capable path; legacy adapters (no
@@ -303,7 +352,10 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     await client.query("UPDATE shared_jobs SET state='running',attempt_id=$1,fence=$2,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$3", [attemptId,fence,id])
     return { row,job,attemptId,fence }
   })
-  if (claim === 'capture') return runCaptureJob(pool, id, adapter, stopping)
+  if (claim === 'capture') {
+    if (!captures) throw new Error('shared_job_not_claimable')
+    return startCaptureJob(pool, id, adapter, captures)
+  }
   if (!claim) return { state: 'needs_intervention', reason: 'enrollment_authority_invalid' }
   const owned = async <T>(action: (client: PoolClient, row: Record<string, any>) => Promise<T>) => transaction(pool, async client => {
     const current = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() FOR UPDATE", [id,claim.attemptId,claim.fence])

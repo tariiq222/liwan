@@ -67,7 +67,8 @@ const posInt = (v: string | undefined, d: number) => { const n = Number(v); retu
 
 /** True while the shared runtime is owned by someone else: the runtime-gate directory exists, or a shared
  * provision/backup/restore job is claimed (state 'running'), whose effect refuses to release the gate beside another
- * effect container. A running `reconfigure` makes no such check and holds back its own tenant only (`tenantId`).
+ * effect container. A running `reconfigure` makes no such check and holds back its own tenant only (`tenantId`). A running `capture` holds
+ * back nobody: like the scheduled backup it runs outside the shared runtime and its gate, beside whatever the tenant does.
  * Reads only; a read failure counts as busy. */
 export function sharedRuntimeBusy(pool: Pool, config: Config, log?: (message: string, error?: unknown) => void): (tenantId?: string) => Promise<boolean> {
   return async tenantId => {
@@ -78,7 +79,7 @@ export function sharedRuntimeBusy(pool: Pool, config: Config, log?: (message: st
       catch (error) { try { log?.('invalid shared runtime config; usage collection stays paused', error) } catch { /* never throw */ } return true }
       if (existsSync(join(stateDir, 'runtime-gate'))) return true
     }
-    return ((await pool.query("SELECT 1 FROM shared_jobs WHERE state='running' AND (payload->>'operation' IS DISTINCT FROM 'reconfigure' OR control_tenant_id=$1) LIMIT 1", [tenantId ?? null])).rowCount ?? 0) > 0
+    return ((await pool.query("SELECT 1 FROM shared_jobs WHERE state='running' AND payload->>'operation' IS DISTINCT FROM 'capture' AND (payload->>'operation' IS DISTINCT FROM 'reconfigure' OR control_tenant_id=$1) LIMIT 1", [tenantId ?? null])).rowCount ?? 0) > 0
   }
 }
 

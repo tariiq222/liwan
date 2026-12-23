@@ -648,7 +648,8 @@
         "shared_execution_pending": "العملية في الانتظار أو قيد التنفيذ.",
         "shared_execution_verified": "تم التحقق من تنفيذ العملية.",
         "shared_execution_needs_attention": "تحتاج العملية مراجعة من المشغّل قبل متابعة التغييرات.",
-        "shared_execution_abandoned": "تخلّى مشغّل عن العملية وأُغلقت كفاشلة."
+        "shared_execution_abandoned": "تخلّى مشغّل عن العملية وأُغلقت كفاشلة.",
+        "shared_execution_failed": "لم تكتمل العملية وأُغلقت كفاشلة."
       },
       "abandon": {
         "title": "التخلي عن هذه العملية",

@@ -2,7 +2,7 @@ import type { Pool } from 'pg'
 import { isTransientDatabaseError } from '../db.js'
 import { dispatchSharedOnce } from './job-dispatcher.js'
 import { runSharedLoop } from './job-loop.js'
-import type { SharedFencedAdapter } from './job-worker.js'
+import { createCaptureSlot, type SharedFencedAdapter } from './job-worker.js'
 import type { ReleaseAdmission } from './release-admission.js'
 
 /** Explicit composition root for an operator-owned shared worker process.
@@ -26,14 +26,24 @@ export async function runSharedWorker(input: {
     const timer = setTimeout(done, ms)
     signal.addEventListener('abort', done, { once: true })
   }))
-  await runSharedLoop({
-    dispatch: async () => {
-      const result = await dispatchSharedOnce(pool, adapter, signal)
-      if (!isStopping()) await input.afterDispatch?.()
-      return result
-    },
-    isStopping,
-    isTransient: isTransientDatabaseError,
-    wait,
-  })
+  // The one job that is not awaited: an on-demand backup can take hours and must not hold back payments, suspensions or any other job. A
+  // stop or a release fence ends it, and so does a loop that fails; the worker leaves only after it has ended.
+  const captures = createCaptureSlot()
+  input.signal.addEventListener('abort', () => captures.stop('shared_worker_stopping'), { once: true })
+  admission?.signal.addEventListener('abort', () => captures.stop('release_in_progress'), { once: true })
+  try {
+    await runSharedLoop({
+      dispatch: async () => {
+        const result = await dispatchSharedOnce(pool, adapter, captures)
+        if (!isStopping()) await input.afterDispatch?.()
+        return result
+      },
+      isStopping,
+      isTransient: isTransientDatabaseError,
+      wait,
+    })
+  } finally {
+    captures.stop('shared_worker_stopping')
+    await captures.settled()
+  }
 }

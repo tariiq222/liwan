@@ -10,7 +10,9 @@ const SHARED_FIELDS = `j.id,j.control_tenant_id AS tenant_id,
   CASE WHEN j.state IN ('verified','needs_intervention','queued','failed') THEN j.state ELSE COALESCE(e.stage,j.state) END AS stage,
   (j.payload->>'requestId')::uuid AS request_id,
   CASE j.state WHEN 'needs_intervention' THEN 'shared_execution_needs_attention'
-    WHEN 'verified' THEN 'shared_execution_verified' WHEN 'failed' THEN 'shared_execution_abandoned' ELSE 'shared_execution_pending' END AS reason,
+    WHEN 'verified' THEN 'shared_execution_verified'
+    WHEN 'failed' THEN CASE WHEN j.payload->>'operation'='capture' THEN 'shared_execution_failed' ELSE 'shared_execution_abandoned' END
+    ELSE 'shared_execution_pending' END AS reason,
   NULL::jsonb AS result,j.created_at,NULL::timestamptz AS updated_at,'shared'::text AS source,e.created_at AS last_event_at`
 const SHARED_FROM = `shared_jobs j LEFT JOIN LATERAL (
   SELECT stage,created_at FROM shared_job_events WHERE job_id=j.id ORDER BY sequence DESC LIMIT 1

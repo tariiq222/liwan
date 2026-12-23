@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { Pool, type PoolClient } from 'pg'
 import { PLATFORM_CAPABILITIES } from '@liwan/commercial-contracts/platform'
 import { vendorActorIssuer } from '../../admin-auth/grants.js'
+import { deletionPrechecks } from '../../commercial/tenant-deletion-plan.js'
 import type { Config } from '../../config.js'
 import { migrate, transaction } from '../../db.js'
 import { sharedOperationDetail } from '../../operation-feed.js'
@@ -17,7 +18,7 @@ import { dispatchSharedOnce } from '../../shared/job-dispatcher.js'
 import { requestSharedJobRecovery } from '../../shared/job-recovery.js'
 import { runSharedWorker } from '../../shared/job-runner.js'
 import { enqueueSharedJob, requireCaptureGrant, requireJobAuthority, requireJobRequestAuthority } from '../../shared/job-store.js'
-import { expireSharedLeases, type SharedFencedAdapter } from '../../shared/job-worker.js'
+import { createCaptureSlot, expireSharedLeases, runSharedJob, type SharedFencedAdapter } from '../../shared/job-worker.js'
 import { createOdooAdapter } from '../../shared/odoo-adapter.js'
 import { approveOdooRestore } from '../../shared/odoo-backup.js'
 import { requireOnboardingAuthority } from '../../shared/onboarding.js'
@@ -26,6 +27,7 @@ import { hostOperatorActor } from '../../shared/registry-store.js'
 import { createReleaseAdmission } from '../../shared/release-admission.js'
 import type { SharedRuntimeConfig } from '../../shared/runtime-config.js'
 import { url } from '../../__tests__/commercial-helpers.js'
+import { insertRestoreApproval } from '../../__tests__/helpers/restore-approval.js'
 import { sharedTenantWithBinding, stuckBackupJob } from '../../__tests__/helpers/stuck-shared-job.js'
 import { vendorAccount } from '../../__tests__/helpers/vendor-session.js'
 import { grantPlatformActor, platformJobActor, revokePlatformActor } from '../actors.js'
@@ -40,6 +42,8 @@ const GATE_CODES = [
   'workspace_held', 'backup_in_progress', 'workspace_not_bound', 'workspace_retired', 'storage_insufficient', 'artifact_stalled', 'stage_ceiling', 'artifact_limit',
   'object_storage_unsupported', 'provider_unavailable', 'backup_failed',
 ]
+/** What a dispatch answers once it has started a backup; its end is on the job. */
+const STARTED = { state: 'contended', reason: 'capture_started' }
 const CAPTURED = [{ progress: true }, { result: { state: 'captured', capturedAt: '2026-12-23T09:30:00+00:00' } }, { exit: 0 }]
 
 describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
@@ -48,19 +52,20 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
   let root: string, permit: string, server: Server
   /** What the gate does with one connection; null holds it open without an answer. */
   let answer: unknown[] | null = CAPTURED
-  let connections: { lines: unknown[]; closed: Promise<void> }[] = []
+  let connections: { lines: unknown[]; closed: Promise<void>; reply: (lines: unknown[]) => void }[] = []
   let connected: (() => void) | undefined
 
   function serve(socket: Socket) {
     const lines: unknown[] = []
     let buffer = ''
-    connections.push({ lines, closed: new Promise(resolve => socket.on('close', () => resolve())) })
+    const reply = (answers: unknown[]) => { socket.end(answers.map(line => `${JSON.stringify(line)}\n`).join('')) }
+    connections.push({ lines, reply, closed: new Promise(resolve => socket.on('close', () => resolve())) })
     socket.on('error', () => {})
     socket.on('data', chunk => {
       buffer += String(chunk)
       for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) { lines.push(JSON.parse(buffer.slice(0, end))); buffer = buffer.slice(end + 1) }
       if (lines.length < 2) return
-      if (answer) socket.end(answer.map(line => `${JSON.stringify(line)}\n`).join(''))
+      if (answer) reply(answer)
       connected?.()
     })
   }
@@ -97,7 +102,28 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     return { observe: never, applyFenced: never, capture: createOdooAdapter(pool, config, signal).capture }
   }
   const captureBy = (capture: SharedFencedAdapter['capture']): SharedFencedAdapter => ({ observe: never, applyFenced: never, capture })
+  /** One pick of the dispatcher; a backup it started has ended when this answers. */
+  async function tick(adapter = worker()) {
+    const captures = createCaptureSlot()
+    const result = await dispatchSharedOnce(pool, adapter, captures)
+    await captures.settled()
+    return result
+  }
+  /** The database as the worker sees it while `away()` is true: every new connection is refused as a lost one is. */
+  const flaky = (away: () => boolean) => new Proxy(pool, { get(target, property) {
+    if (property === 'connect') return async () => { if (away()) throw Object.assign(new Error('synthetic disconnect'), { code: '57P01' }); return target.connect() }
+    const value = Reflect.get(target, property)
+    return typeof value === 'function' ? value.bind(target) : value
+  } })
   const workspace = () => sharedTenantWithBinding(pool, vendorOperator, 'platbackup')
+  async function insertCustomer(tenant: string) {
+    const customer = randomUUID()
+    await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Backup customer',$2)", [customer, tenant])
+    return customer
+  }
+  /** The customer's deletion, past its hold: access to the workspace is being stopped. */
+  const insertDeletion = (customer: string) => pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
+    VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),'{}'::jsonb,$3,'not_cancellable','no_subscription')`, [randomUUID(), customer, 'a'.repeat(64)])
   const starter = () => grantedActor(pool, 'backups.start')
   const path = (id: string, tail: 'start' | 'state') => `/v1/platform/workspaces/${id}/backup/${tail}`
   const start = (actor: number, id: string, request_id: string = randomUUID()) => askAs(pool, actor, path(id, 'start'), { request_id, reason })
@@ -185,12 +211,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
   })
 
   describe('refusals leave the queue unchanged, and the state names the same code', () => {
-    const retire = async (tenant: string) => {
-      const customer = randomUUID()
-      await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Backup customer',$2)", [customer, tenant])
-      await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
-        VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),'{}'::jsonb,$3,'not_cancellable','no_subscription')`, [randomUUID(), customer, 'a'.repeat(64)])
-    }
+    const retire = async (tenant: string) => insertDeletion(await insertCustomer(tenant))
     const set = (sql: string) => async (tenant: string) => { await pool.query(sql, [tenant]) }
     it.each<[string, (tenant: string) => unknown]>([
       ['shared_execution_unavailable', () => vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated')],
@@ -249,7 +270,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     it('answers a repeated request after the workspace reached its bound, without counting it', async () => {
       const { tenant, actor, job } = await queued()
       const request = (await row(job)).payload.requestId
-      await dispatchSharedOnce(pool, worker())
+      await tick()
       for (const hours of [0.1, 0.2]) await asked(tenant, 'failed', hours)
       expect(await start(actor, tenant)).toEqual(refusal(429, 'backup_rate_limited'))
       expect(await start(actor, tenant, request)).toEqual({ status: 200, data: { operation_id: job, state: 'verified', replay: true } })
@@ -257,11 +278,10 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     })
 
     it('lets a suspended workspace be backed up', async () => {
-      const tenant = await workspace(), customer = randomUUID()
-      await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Suspended customer',$2)", [customer, tenant])
+      const tenant = await workspace(), customer = await insertCustomer(tenant)
       await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state,manual_suspension) VALUES($1,$2,$3,'suspended',true)", [randomUUID(), customer, tenant])
       const { job } = await queued(tenant)
-      await dispatchSharedOnce(pool, worker())
+      await tick()
       expect((await row(job)).state).toBe('verified')
     })
   })
@@ -270,7 +290,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     it('runs the queued backup over the backup socket and closes it as verified', async () => {
       const { tenant, actor, job } = await queued()
       const slug = (await pool.query('SELECT tenant_id FROM shared_registry_bindings WHERE control_tenant_id=$1', [tenant])).rows[0].tenant_id
-      expect(await dispatchSharedOnce(pool, worker())).toMatchObject({ state: 'verified' })
+      expect(await tick()).toEqual(STARTED)
       const done = await row(job)
       expect(connections.map(connection => connection.lines)).toEqual([[{ effect: 'tenant_backup_effect' }, { schemaVersion: 1, tenantId: slug, requestId: done.payload.requestId }]])
       expect(done).toMatchObject({ state: 'verified', issuer: 'platform', actor_uid: String(actor), lease_until: null, receipt: { operation: 'capture', status: 'verified', payloadDigest: done.payload_digest } })
@@ -282,16 +302,16 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       expect((await pool.query('SELECT 1 FROM shared_backups WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(0)
       expect((await state(tenant)).data).toEqual({ start: { allowed: true, reason: null, operation_id: null },
         latest: { operation_id: job, state: 'verified', requested_at: done.created_at.toISOString(), captured_at: CAPTURED_AT, error_code: null, requested_by_user_id: actor } })
-      expect(await dispatchSharedOnce(pool, worker())).toEqual({ state: 'idle' })
+      expect(await tick()).toEqual({ state: 'idle' })
     })
 
     it('closes a backup whose grant was revoked in the queue, and the other workspaces go on', async () => {
       const refused = await queued(), kept = await queued()
       await revokePlatformActor(pool, { user_id: refused.actor, capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
-      expect(await dispatchSharedOnce(pool, worker())).toEqual({ state: 'contended', reason: 'shared_job_forbidden' })
+      expect(await tick()).toEqual({ state: 'contended', reason: 'shared_job_forbidden' })
       await failedWith(refused.job, 'shared_job_forbidden')
       expect(connections).toEqual([])
-      expect(await dispatchSharedOnce(pool, worker())).toMatchObject({ state: 'verified' })
+      expect(await tick()).toEqual(STARTED)
       expect((await row(kept.job)).state).toBe('verified')
       expect((await state(refused.tenant)).data).toMatchObject({ start: { allowed: true }, latest: { state: 'failed', error_code: 'shared_job_forbidden', captured_at: null } })
     })
@@ -303,16 +323,40 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     ])('closes a queued backup when %s', async (_name, sql, code) => {
       const { tenant, job } = await queued()
       await pool.query(sql, [tenant])
-      expect(await dispatchSharedOnce(pool, worker())).toEqual({ state: 'contended', reason: code })
+      expect(await tick()).toEqual({ state: 'contended', reason: code })
       await failedWith(job, code)
       expect(connections).toEqual([])
-      expect(await dispatchSharedOnce(pool, worker())).toEqual({ state: 'idle' })
+      expect(await tick()).toEqual({ state: 'idle' })
+    })
+
+    it.each([
+      ['with its grant', false, 'shared_reconciliation_required'], ['with its grant revoked', true, 'shared_job_forbidden'],
+    ])('closes a queued backup %s behind a job of its workspace that needs an operator', async (_name, revoked, code) => {
+      const { tenant, actor, job } = await queued()
+      const stuck = await stuckBackupJob(pool, tenant, vendorOperator)
+      if (revoked) await revokePlatformActor(pool, { user_id: actor, capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
+      expect(await tick()).toEqual({ state: 'contended', reason: code })
+      await failedWith(job, code)
+      expect((await row(stuck)).state).toBe('needs_intervention')
+      expect(connections).toEqual([])
+      expect((await state(tenant)).data).toMatchObject({ start: { allowed: false, reason: 'shared_reconciliation_required', operation_id: stuck }, latest: { state: 'failed', error_code: code } })
+    })
+
+    it('leaves a queued backup waiting behind a running job of its workspace, and runs it after', async () => {
+      const { tenant, job } = await queued()
+      const { id } = await enqueueSharedJob(pool, tenant, vendorOperator, { schemaVersion: 1, operation: 'backup', requestId: randomUUID() }, 'Running backup')
+      await pool.query("UPDATE shared_jobs SET state='running',attempt_id=$2,fence=1,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1", [id, randomUUID()])
+      expect(await tick()).toEqual({ state: 'idle' })
+      expect(await runSharedJob(pool, job, worker(), createCaptureSlot())).toEqual({ state: 'contended', reason: 'shared_job_running' })
+      expect((await row(job)).state).toBe('queued')
+      await pool.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [id])
+      expect(await tick()).toEqual(STARTED)
     })
 
     it.each(GATE_CODES)('ends as failed on the answer %s, which blocks no other job of the workspace', async code => {
       answer = [{ progress: true }, { error_code: code }, { exit: 1 }]
       const { tenant, job } = await queued()
-      expect(await dispatchSharedOnce(pool, worker())).toEqual({ state: 'contended', reason: code })
+      expect(await tick()).toEqual(STARTED)
       await failedWith(job, code)
       expect((await enqueueSharedJob(pool, tenant, vendorOperator, { schemaVersion: 1, operation: 'backup', requestId: randomUUID() }, 'After a failed backup')).state).toBe('queued')
     })
@@ -326,19 +370,19 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     ])('ends as failed on %s', async (_name, lines, code) => {
       answer = lines
       const { job } = await queued()
-      await dispatchSharedOnce(pool, worker())
+      await tick()
       await failedWith(job, code)
     })
 
     it('ends as failed when the worker has no backup socket or no such effect', async () => {
       const { job } = await queued()
-      await dispatchSharedOnce(pool, captureBy(undefined))
+      await tick(captureBy(undefined))
       await failedWith(job, 'backup_unavailable')
     })
 
     it('ends as failed when the lease is lost while it runs', async () => {
       const { job } = await queued()
-      await dispatchSharedOnce(pool, captureBy(async ({ assertOwned }) => {
+      await tick(captureBy(async ({ assertOwned }) => {
         await pool.query("UPDATE shared_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [job])
         await assertOwned()
         return { capturedAt: CAPTURED_AT }
@@ -348,7 +392,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
 
     it('ends as failed when the grant is revoked while it runs, even with the copy already taken', async () => {
       const { actor, job } = await queued()
-      await dispatchSharedOnce(pool, captureBy(async () => {
+      await tick(captureBy(async () => {
         await revokePlatformActor(pool, { user_id: actor, capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
         return { capturedAt: CAPTURED_AT }
       }))
@@ -390,6 +434,168 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     })
   })
 
+  describe('beside the other jobs', () => {
+    /** An adapter that also carries out a vendor's `backup` job, one after another. */
+    function serial(): SharedFencedAdapter {
+      const done = new Set<string>()
+      let running = 0
+      return { ...worker(),
+        observe: async job => done.has(job.requestId) ? { state: 'present', binding: job.binding, businessKey: businessKey(job), payloadDigest: payloadDigest(job), verified: true } : { state: 'absent' },
+        applyFenced: async ({ job }) => { expect(++running).toBe(1); await new Promise(resolve => setTimeout(resolve, 5)); running--; done.add(job.requestId) },
+      }
+    }
+    const vendorBackup = (tenant: string) => enqueueSharedJob(pool, tenant, vendorOperator, { schemaVersion: 1, operation: 'backup', requestId: randomUUID() }, 'Vendor backup')
+
+    it('lets the worker go on with other workspaces and its maintenance, and holds no transaction or lock meanwhile', async () => {
+      answer = null
+      const { job } = await queued()
+      const controller = new AbortController(), opened = new Promise<void>(resolve => { connected = resolve })
+      const maintenance = vi.fn(async () => {})
+      const run = runSharedWorker({ pool, adapter: serial(), signal: controller.signal, afterDispatch: maintenance, wait: () => new Promise(resolve => setTimeout(resolve, 10)) })
+      try {
+        await opened
+        const others = [await vendorBackup(await workspace()), await vendorBackup(await workspace())]
+        for (const { id } of others) await vi.waitFor(async () => expect((await row(id)).state).toBe('verified'))
+        const passes = maintenance.mock.calls.length
+        await vi.waitFor(() => expect(maintenance.mock.calls.length).toBeGreaterThan(passes + 3))
+        expect((await row(job)).state).toBe('running')
+        await vi.waitFor(async () => {
+          const held = await pool.query(`SELECT (SELECT count(*)::int FROM pg_stat_activity WHERE datname=current_database() AND state LIKE 'idle in transaction%') AS transactions,
+            (SELECT count(*)::int FROM pg_locks l JOIN pg_database d ON d.oid=l.database WHERE d.datname=current_database() AND l.locktype='advisory') AS locks`)
+          expect(held.rows[0]).toEqual({ transactions: 0, locks: 0 })
+        })
+        connections[0]!.reply(CAPTURED)
+        await vi.waitFor(async () => expect((await row(job)).state).toBe('verified'))
+      } finally { controller.abort(); await run }
+    })
+
+    it('runs a backup and a restore of its own workspace beside it, as beside the scheduled capture', async () => {
+      answer = null
+      const { tenant, job } = await queued()
+      const captures = createCaptureSlot(), opened = new Promise<void>(resolve => { connected = resolve })
+      const adapter = serial()
+      expect(await dispatchSharedOnce(pool, adapter, captures)).toEqual(STARTED)
+      await opened
+      const backup = await vendorBackup(tenant)
+      expect(await dispatchSharedOnce(pool, adapter, captures)).toMatchObject({ state: 'verified' })
+      // The restore reads a finished artifact into a new database: neither side touches what the other uses.
+      const { tenant_id, database_name } = (await pool.query('SELECT tenant_id,database_name FROM shared_registry_bindings WHERE control_tenant_id=$1', [tenant])).rows[0]
+      const backupId = randomUUID()
+      await pool.query(`INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by)
+        VALUES($1,$2,$3,$4,$4,'{}',$5,$6,'/fixture','verified','fixture')`, [backupId, tenant, tenant_id, database_name, 'a'.repeat(64), 'b'.repeat(64)])
+      const approvalId = await insertRestoreApproval(pool, { backupId, controlTenantId: tenant, targetDatabase: `liwan_scratch_${randomUUID().replaceAll('-', '')}`, actor: vendorOperator })
+      const restore = await enqueueSharedJob(pool, tenant, vendorOperator, { schemaVersion: 1, operation: 'restore', requestId: randomUUID(), approvalId }, 'Restore beside a backup')
+      expect(await dispatchSharedOnce(pool, adapter, captures)).toMatchObject({ state: 'verified' })
+      expect([(await row(backup.id)).state, (await row(restore.id)).state, (await row(job)).state]).toEqual(['verified', 'verified', 'running'])
+      connections[0]!.reply(CAPTURED)
+      await captures.settled()
+      expect((await row(job)).state).toBe('verified')
+    })
+
+    it('still allows one running job of any other kind for a workspace, beside its backup', async () => {
+      const { tenant, job } = await queued()
+      const running = (id: string) => pool.query("UPDATE shared_jobs SET state='running',attempt_id=$2,fence=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1", [id, randomUUID()])
+      const first = await vendorBackup(tenant), second = await vendorBackup(tenant)
+      await running(job)
+      await running(first.id)
+      await expect(running(second.id)).rejects.toMatchObject({ code: '23505', constraint: 'shared_jobs_one_running' })
+    })
+
+    it('makes a deletion of its workspace wait for it, and one that began anyway stops it', async () => {
+      const { tenant, job } = await queued()
+      const customer = await insertCustomer(tenant)
+      const waits = async () => {
+        const { checks } = await transaction(pool, client => deletionPrechecks(client, { id: randomUUID(), customer_id: customer, due_marked_at: new Date() }, tenant))
+        return checks.find(check => check.code === 'no_shared_job')!.ok === false
+      }
+      expect(await waits()).toBe(true)
+      await tick(captureBy(async ({ assertOwned }) => {
+        expect(await waits()).toBe(true)
+        await insertDeletion(customer)
+        await assertOwned()
+        return { capturedAt: CAPTURED_AT }
+      }))
+      await failedWith(job, 'tenant_retiring')
+      expect(await waits()).toBe(false)
+    })
+
+    it('runs one backup at a time over all workspaces and workers; the next one waits and does not hold up the queue', async () => {
+      answer = null
+      const first = await queued(), second = await queued()
+      const captures = createCaptureSlot(), opened = new Promise<void>(resolve => { connected = resolve })
+      expect(await dispatchSharedOnce(pool, serial(), captures)).toEqual(STARTED)
+      await opened
+      const later = await vendorBackup(await workspace())
+      expect(await dispatchSharedOnce(pool, serial(), captures)).toMatchObject({ state: 'verified' })
+      expect((await row(later.id)).state).toBe('verified')
+      expect(await dispatchSharedOnce(pool, serial(), captures)).toEqual({ state: 'idle' })
+      // Another worker has a place of its own; the running job is what refuses it.
+      expect(await dispatchSharedOnce(pool, serial(), createCaptureSlot())).toEqual({ state: 'idle' })
+      expect(await runSharedJob(pool, second.job, worker(), createCaptureSlot())).toEqual({ state: 'contended', reason: 'shared_job_running' })
+      expect(await runSharedJob(pool, second.job, worker(), captures)).toEqual({ state: 'contended', reason: 'capture_running' })
+      expect((await row(second.job)).state).toBe('queued')
+      expect(connections).toHaveLength(1)
+      connections[0]!.reply(CAPTURED)
+      await captures.settled()
+      answer = CAPTURED
+      expect(await tick()).toEqual(STARTED)
+      expect([(await row(first.job)).state, (await row(second.job)).state]).toEqual(['verified', 'verified'])
+    })
+
+    it('starts one of two backups two workers claim at once', async () => {
+      const first = await queued(), second = await queued()
+      const slots = [createCaptureSlot(), createCaptureSlot()]
+      answer = null
+      const results = await Promise.all([runSharedJob(pool, first.job, worker(), slots[0]), runSharedJob(pool, second.job, worker(), slots[1])])
+      expect(results.map(result => (result as { reason?: string }).reason).sort()).toEqual(['capture_started', 'shared_job_running'])
+      for (const slot of slots) slot.stop('shared_worker_stopping')
+      await Promise.all(slots.map(slot => slot.settled()))
+    })
+
+    it('does not start a second backup after its worker died: the lease holds it first, then the refusal of the host', async () => {
+      const { tenant, job } = await queued(), other = await queued()
+      await pool.query("UPDATE shared_jobs SET state='running',attempt_id=$2,fence=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1", [job, randomUUID()])
+      expect(await tick()).toEqual({ state: 'idle' })
+      expect(await start(await starter(), tenant)).toEqual(refusal(409, 'shared_backup_in_progress'))
+      expect((await row(other.job)).state).toBe('queued')
+      await pool.query("UPDATE shared_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [job])
+      expect(await tick()).toEqual(STARTED)
+      await failedWith(job, 'lease_expired')
+      expect((await row(other.job)).state).toBe('verified')
+      // The dead worker's unit still runs on the host: the new request reaches the gate, which refuses it.
+      answer = [{ error_code: 'backup_in_progress' }, { exit: 1 }]
+      const again = await queued(tenant)
+      expect(await tick()).toEqual(STARTED)
+      await failedWith(again.job, 'backup_in_progress')
+    })
+
+    it('records a copy that was made once the database is back, instead of failing it', async () => {
+      const { job } = await queued()
+      let refused = 0, captured = false
+      const captures = createCaptureSlot()
+      const db = flaky(() => captured && ++refused <= 2)
+      expect(await dispatchSharedOnce(db, captureBy(async ({ assertOwned }) => { await assertOwned(); captured = true; return { capturedAt: CAPTURED_AT } }), captures)).toEqual(STARTED)
+      await captures.settled()
+      expect(refused).toBe(3)
+      expect(await row(job)).toMatchObject({ state: 'verified', journal: { captured_at: CAPTURED_AT } })
+      expect((await audited(job)).map(event => event.action)).toEqual(['workspace_backup.requested', 'workspace_backup.started', 'workspace_backup.finished'])
+    })
+
+    it('survives a database that is away when a backup ends: nothing is thrown, and the lease sweep closes the job', async () => {
+      const { job } = await queued(), next = await queued()
+      let away = false
+      const captures = createCaptureSlot()
+      await dispatchSharedOnce(flaky(() => away), captureBy(async () => { away = true; throw new Error('workspace_held') }), captures)
+      await expect(captures.settled()).resolves.toBeUndefined()
+      expect((await row(job)).state).toBe('running')
+      expect(captures.free()).toBe(true)
+      await pool.query("UPDATE shared_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [job])
+      expect(await tick()).toEqual(STARTED)
+      await failedWith(job, 'lease_expired')
+      expect((await row(next.job)).state).toBe('verified')
+    })
+  })
+
   describe('authority', () => {
     it('refuses the platform actor every other operation, though it holds backups.start', async () => {
       const tenant = await workspace()
@@ -412,7 +618,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       const forged = { ...capture.payload, operation: 'backup' }
       await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1,$2,$3,$4,$5,$6,$7,'Forged')",
         [randomUUID(), capture.control_tenant_id, businessKey(forged), forged, payloadDigest(forged), capture.issuer, capture.actor_uid])
-      expect(await dispatchSharedOnce(pool, worker())).toEqual({ state: 'idle' })
+      expect(await tick()).toEqual({ state: 'idle' })
     })
 
     it('refuses an on-demand backup to a vendor account and to the host operator', async () => {
@@ -442,7 +648,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     const request = (await row(job)).payload.requestId
     const answers = [await state(tenant), await start(actor, tenant)]
     answer = [{ error_code: `lost ${database_name} at ${host}` }, { exit: 1 }]
-    await dispatchSharedOnce(pool, worker())
+    await tick()
     answers.push(await state(tenant), await start(actor, tenant, request))
     expectNoMarker({ answers, audit: await audited(job), calls: await auditRows(pool, actor) }, [tenant_id, host, database_name, root, reason])
   })

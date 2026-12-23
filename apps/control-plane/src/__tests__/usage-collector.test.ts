@@ -89,7 +89,7 @@ describe('usage collector yields to shared runtime jobs (no database)', () => {
       const configPath = join(dir, 'runtime.json')
       writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, projectName: 'liwan-shared-test', composeFile: join(dir, 'compose.yml'), envFile: join(dir, 'env'), stateDir: state, domainSuffix: 'example.test' }))
       let running = 0
-      const pool = { query: async (sql: string) => { expect(sql).toContain("state='running'"); return { rows: [], rowCount: running } } }
+      const pool = { query: async (sql: string) => { expect(sql).toContain("state='running' AND payload->>'operation' IS DISTINCT FROM 'capture'"); return { rows: [], rowCount: running } } }
       const busy = sharedRuntimeBusy(pool as never, { sharedRuntimeConfigPath: configPath } as never)
       expect(await busy()).toBe(false)
       mkdirSync(join(state, 'runtime-gate'))

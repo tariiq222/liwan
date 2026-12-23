@@ -58,10 +58,10 @@ describe('an on-demand backup', () => {
   const job: CaptureJob = { schemaVersion: 1, operation: 'capture', requestId, binding: { tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1 } }
 
   /** A running backup whose gate is the mocked channel; `ended` is its answer or the message of what stopped it. */
-  async function capturing(assertOwned = vi.fn(async () => {}), signal = new AbortController().signal, backupSocket = '/run/backup.sock', stopping?: AbortSignal) {
+  async function capturing(assertOwned = vi.fn(async () => {}), stopping = new AbortController().signal, backupSocket = '/run/backup.sock') {
     vi.mocked(openEffectChannel).mockClear()
     const config = { sharedRuntimeConfigPath: join(root, 'config.json'), tenantRegistryPath: join(root, 'registry.json'), backupSocket } as Parameters<typeof createOdooAdapter>[1]
-    const ended = createOdooAdapter({} as Pool, config, signal).capture!({ job, assertOwned, stopping }).catch((error: Error) => error.message)
+    const ended = createOdooAdapter({} as Pool, config, new AbortController().signal).capture!({ job, assertOwned, stopping }).catch((error: Error) => error.message)
     await vi.advanceTimersByTimeAsync(0)
     return { ended, assertOwned }
   }
@@ -70,16 +70,16 @@ describe('an on-demand backup', () => {
     const { ended, assertOwned } = await capturing()
     expect(channel).toMatchObject({ effect: 'tenant_backup_effect', scope: 'backup', request: { schemaVersion: 1, tenantId: 'a', requestId } })
     expect(JSON.stringify(channel.request)).not.toContain('db_a')
-    for (let spent = 0; spent < 180; spent += 20) {
+    for (let spent = 0; spent < 160; spent += 20) {
       await vi.advanceTimersByTimeAsync(20 * MINUTE)
       channel.onLine('{"progress":true}')
     }
-    expect(assertOwned).toHaveBeenCalledTimes(1 + 9 * 20 * 4)
+    expect(assertOwned).toHaveBeenCalledTimes(1 + 8 * 20 * 4)
     channel.onLine('{"result":{"state":"captured","capturedAt":"2026-12-23T12:30:00+03:00"}}')
     channel.onClose(0)
     expect(await ended).toEqual({ capturedAt: '2026-12-23T09:30:00.000Z' })
     await vi.advanceTimersByTimeAsync(MINUTE)
-    expect(assertOwned).toHaveBeenCalledTimes(1 + 9 * 20 * 4)
+    expect(assertOwned).toHaveBeenCalledTimes(1 + 8 * 20 * 4)
   })
 
   it('stops when it says nothing for half an hour', async () => {
@@ -96,20 +96,52 @@ describe('an on-demand backup', () => {
     expect(await ended).toBe(code)
   })
 
-  it('stops as soon as a release fences the worker, and does not start behind the fence', async () => {
-    const fence = new AbortController()
-    const { ended } = await capturing(undefined, undefined, undefined, fence.signal)
-    fence.abort()
-    expect(await ended).toBe('release_in_progress')
-    expect(await (await capturing(undefined, undefined, undefined, fence.signal)).ended).toBe('release_in_progress')
+  const databaseAway = () => Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' })
+  it('goes on after a database that was away for some proofs, and its lease counts from the last one', async () => {
+    const assertOwned = vi.fn(async () => {})
+    const { ended } = await capturing(assertOwned)
+    for (let outage = 0; outage < 3; outage++) {
+      for (let missed = 0; missed < 6; missed++) assertOwned.mockRejectedValueOnce(databaseAway())
+      await vi.advanceTimersByTimeAsync(7 * 15_000)
+    }
+    expect(assertOwned).toHaveBeenCalledTimes(1 + 21)
+    channel.onLine('{"result":{"state":"captured","capturedAt":"2026-12-23T09:30:00Z"}}')
+    channel.onClose(0)
+    expect(await ended).toEqual({ capturedAt: '2026-12-23T09:30:00.000Z' })
+  })
+
+  it.each<[string, () => Promise<void>]>([['stays away', async () => { throw databaseAway() }], ['never answers', () => new Promise<void>(() => {})]])('stops when the lease ends because the database %s', async (_name, proof) => {
+    const assertOwned = vi.fn(async () => {})
+    const settled = vi.fn()
+    const { ended } = await capturing(assertOwned)
+    void ended.then(settled)
+    assertOwned.mockImplementation(proof)
+    await vi.advanceTimersByTimeAsync(119_000)
+    expect(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await ended).toBe('shared_lease_lost')
+  })
+
+  it('stops after 2 hours and 42 minutes in all, however much it still moves', async () => {
+    const { ended } = await capturing()
+    const settled = vi.fn()
+    void ended.then(settled)
+    for (let minute = 0; minute < 162; minute++) { await vi.advanceTimersByTimeAsync(MINUTE); channel.onLine('{"progress":true}') }
+    expect(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(await ended).toBe('stage_ceiling')
+  })
+
+  it.each(['release_in_progress', 'shared_worker_stopping'])('stops at once with the reason %s, and does not start behind it', async code => {
+    const halt = new AbortController()
+    const { ended } = await capturing(undefined, halt.signal)
+    halt.abort(new Error(code))
+    expect(await ended).toBe(code)
+    expect(await (await capturing(undefined, halt.signal)).ended).toBe(code)
     expect(openEffectChannel).not.toHaveBeenCalled()
   })
 
-  it('stops with the worker, and opens nothing without a socket or once the lease is gone', async () => {
-    const controller = new AbortController()
-    const { ended } = await capturing(undefined, controller.signal, undefined, controller.signal)
-    controller.abort()
-    expect(await ended).toBe('shared_worker_stopping')
+  it('opens nothing without a socket or once the lease is gone', async () => {
     expect(await (await capturing(undefined, undefined, '')).ended).toBe('backup_unavailable')
     expect(await (await capturing(vi.fn(async (): Promise<void> => { throw new Error('shared_lease_lost') }))).ended).toBe('shared_lease_lost')
     expect(openEffectChannel).not.toHaveBeenCalled()

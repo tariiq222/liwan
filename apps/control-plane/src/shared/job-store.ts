@@ -81,13 +81,14 @@ export async function lockTenantJobs(client: Pick<PoolClient, 'query'>, controlT
 /**
  * The one rule for what blocks a job from running: a `running` job of the same tenant always does; a job in
  * `needs_intervention` does too, except for an AI push, which writes only the three derived AI values on the already
- * applied revision and must not wait for an operator. SQL fragment over the blocking row alias and a boolean SQL
+ * applied revision and must not wait for an operator. An on-demand backup (`capture`) blocks nothing: it is the scheduled capture run now,
+ * and that one runs beside every job of the tenant without the control plane knowing. SQL fragment over the blocking row alias and a boolean SQL
  * expression that says whether the candidate job is an AI push.
  */
 // Safe by construction: the tenant effect refuses an `ai_push` (stale_target) unless the tenant is already on the target
 // revision with its digest, and then rewrites only the three AI keys (tools/shared_saas_lifecycle/subscription_effect.py).
 export const blockingJobSql = (blocker: string, candidateIsAiPush: string) =>
-  `(${blocker}.state='running' OR (${blocker}.state='needs_intervention' AND NOT COALESCE(${candidateIsAiPush},false)))`
+  `(${blocker}.payload->>'operation' IS DISTINCT FROM 'capture' AND (${blocker}.state='running' OR (${blocker}.state='needs_intervention' AND NOT COALESCE(${candidateIsAiPush},false))))`
 /** The id of a job that blocks the candidate (null when none does). `exceptId` is the candidate itself. */
 export async function findBlockingJob(client: Pick<PoolClient, 'query'>, controlTenantId: string, candidate: { id?: string; aiPush: boolean }): Promise<string | null> {
   const found = await client.query(`SELECT blocker.id FROM shared_jobs blocker WHERE blocker.control_tenant_id=$1 AND blocker.id IS DISTINCT FROM $2::uuid AND ${blockingJobSql('blocker', '$3::boolean')} LIMIT 1`,

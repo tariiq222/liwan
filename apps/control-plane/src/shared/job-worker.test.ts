@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
-import { recoverSharedJob, expireSharedLeases, runSharedJob } from './job-worker.js'
+import { createCaptureSlot, recoverSharedJob, expireSharedLeases, runSharedJob } from './job-worker.js'
 import { businessKey, payloadDigest } from './provisioning.js'
 const id = 'ad03d956-efef-4f80-baf3-9c23ea46e945'
 function fixture() {
@@ -62,12 +62,34 @@ it('persists intent before effect and completes receipt only after exact readbac
   expect(result.state).toBe('verified'); expect(effects).toBe(1)
   expect(f.events).toEqual(['prepared','started','verified']); expect(f.row.receipt.binding).toEqual(f.job.binding)
 })
-it('drains any other admitted job to its end under a release fence: only an on-demand backup is stopped by it', async () => {
+it('runs any other job to its end in the call itself, beside a running backup and under a release fence', async () => {
   const f=fixture(); let applied=false
+  const captures=createCaptureSlot(); let end!:()=>void
+  captures.start(()=>new Promise<void>(resolve=>{end=resolve})); captures.stop('release_in_progress')
   const applyFenced=vi.fn(async()=>{applied=true})
-  const result=await runSharedJob(f.pool,id,{observe:async()=>applied ? f.present : {state:'absent'},applyFenced},AbortSignal.abort())
+  const result=await runSharedJob(f.pool,id,{observe:async()=>applied ? f.present : {state:'absent'},applyFenced},captures)
   expect(result.state).toBe('verified'); expect(f.events).toEqual(['prepared','started','verified'])
   expect(applyFenced).toHaveBeenCalledExactlyOnceWith({job:f.job,attemptId:expect.any(String),fence:1,assertOwned:expect.any(Function)})
+  expect(captures.free()).toBe(false); end(); await captures.settled()
+})
+it('claims no on-demand backup for a caller that brings no place for it', async () => {
+  const f=fixture(); f.row.payload={...f.job,operation:'capture'}
+  const capture=vi.fn()
+  await expect(runSharedJob(f.pool,id,{observe:vi.fn(),applyFenced:vi.fn(),capture})).rejects.toThrow('shared_job_not_claimable')
+  expect(f.row.state).toBe('queued'); expect(capture).not.toHaveBeenCalled()
+})
+it('has one place for a backup, frees it at its end, takes none once stopped and never rejects', async () => {
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{})
+  const captures=createCaptureSlot()
+  expect(captures.free()).toBe(true)
+  captures.start(async()=>{throw Object.assign(new Error('synthetic disconnect postgres://secret@host'),{code:'08006'})})
+  expect(captures.free()).toBe(false)
+  await expect(captures.settled()).resolves.toBeUndefined()
+  expect(captures.free()).toBe(true)
+  expect(log.mock.calls).toEqual([['[shared-worker] workspace backup not closed, its lease will expire: %s','database_unavailable']])
+  captures.stop('release_in_progress'); captures.stop('shared_worker_stopping')
+  expect(captures.free()).toBe(false); expect(captures.stopping.reason.message).toBe('release_in_progress')
+  log.mockRestore()
 })
 it('renews the lease all the while an observation outlasts it', async () => {
   vi.useFakeTimers()

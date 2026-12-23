@@ -648,7 +648,8 @@
         "shared_execution_pending": "The operation is queued or running.",
         "shared_execution_verified": "The operation execution was verified.",
         "shared_execution_needs_attention": "An operator must review this operation before continuing changes.",
-        "shared_execution_abandoned": "The operation was abandoned by an operator and closed as failed."
+        "shared_execution_abandoned": "The operation was abandoned by an operator and closed as failed.",
+        "shared_execution_failed": "The operation did not complete and was closed as failed."
       },
       "abandon": {
         "title": "Abandon this operation",

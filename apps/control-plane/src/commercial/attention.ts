@@ -133,13 +133,14 @@ const subjectsSql = `WITH latest AS (
   ORDER BY op.tenant_id, op.created_at DESC, op.id
 ), failed_jobs AS (
   -- A job on the shared runtime that is stuck (needs_intervention) or was abandoned (failed), until a later job of the workspace verifies.
-  -- An AI balance push that failed is not listed: it blocks nothing and the periodic sweep re-sends it.
+  -- An AI balance push that failed is not listed: it blocks nothing and the periodic sweep re-sends it. Nor is an on-demand backup, which
+  -- its person asks for again, and a backup that verifies says nothing about the job that failed before it.
   SELECT DISTINCT ON (j.control_tenant_id) j.id, j.control_tenant_id AS tenant_id, j.payload->>'operation' AS type,
     COALESCE(e.created_at, j.created_at) AS at, t.name, c.id AS customer_id
   FROM shared_jobs j JOIN tenants t ON t.id=j.control_tenant_id LEFT JOIN customers c ON c.tenant_id=j.control_tenant_id
   LEFT JOIN LATERAL (SELECT created_at FROM shared_job_events WHERE job_id=j.id ORDER BY sequence DESC LIMIT 1) e ON true
-  WHERE j.state IN ('failed','needs_intervention') AND COALESCE(j.payload->'authority'->>'ai_push','') <> 'true'
-    AND NOT EXISTS (SELECT 1 FROM shared_jobs later WHERE later.control_tenant_id=j.control_tenant_id AND later.created_at>j.created_at AND later.state='verified')
+  WHERE j.state IN ('failed','needs_intervention') AND COALESCE(j.payload->'authority'->>'ai_push','') <> 'true' AND j.payload->>'operation' IS DISTINCT FROM 'capture'
+    AND NOT EXISTS (SELECT 1 FROM shared_jobs later WHERE later.control_tenant_id=j.control_tenant_id AND later.created_at>j.created_at AND later.state='verified' AND later.payload->>'operation' IS DISTINCT FROM 'capture')
   ORDER BY j.control_tenant_id, j.created_at DESC, j.id
 ), onboarding_quarantined AS (
   -- A quarantine the readiness recheck wrote on the onboarding row and its tenant, which the verified job's immutable receipt
