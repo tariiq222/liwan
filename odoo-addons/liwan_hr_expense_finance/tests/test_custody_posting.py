@@ -218,25 +218,31 @@ class TestCustodyPosting(ExpenseFinanceCase):
         as_support = custody.with_user(support).with_company(self.company)
 
         def assert_support_refused(step, *args):
-            # The issue and return routes also need a finance right support does not hold, so the model is asked itself.
             with self.assertRaises(LiwanAccessRule) as caught:
                 getattr(as_support, step)(custody.revision, *args)
             self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_decide', 403))
+
+        def assert_route_refused(path, **body):
+            refused = self.book(support, f'custody/{custody.id}/{path}', custody, **body)
+            self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_decide'), refused.text)
 
         def shown_actions():
             return self.call(support, 'GET', f'{API}/custody/{custody.id}').json()['allowed_actions']
 
         self.assertEqual(shown_actions(), ['edit'])
         assert_support_refused('action_issue', self.bank_journal, DAY)
+        # Support holds no finance permission either: the routes still answer why it is refused.
+        booking = {'journal_id': self.bank_journal.id, 'date': DAY.isoformat()}
+        assert_route_refused('issue', **booking)
         self.assertEqual(self._issue(custody).status_code, 200)
         custody.invalidate_recordset()
         self.assertEqual(shown_actions(), [])
         assert_support_refused('action_return', self.bank_journal, DAY, 500.0)
+        assert_route_refused('returns', **booking, amount=500.0)
         self.assertEqual(self._return(custody, 500.0).status_code, 200)
         custody.invalidate_recordset()
         self.assertEqual(shown_actions(), [])
         assert_support_refused('action_close')
-        refused = self.book(support, f'custody/{custody.id}/close', custody)
-        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_decide'), refused.text)
+        assert_route_refused('close')
         closed = self._close(custody)
         self.assertEqual((closed.status_code, closed.json()['state']), (200, 'closed'), closed.text)

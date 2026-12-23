@@ -5,6 +5,7 @@ from odoo.tests import new_test_user, tagged
 
 from .approval_common import LiwanPurchaseApprovalCase
 from .common import LiwanPurchaseCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_purchase.models.access_service import PERMISSIONS
 
@@ -88,6 +89,13 @@ class TestPurchaseSupportDecidesNothing(LiwanPurchaseApprovalCase):
         self.assertEqual((seen['state'], seen['actions']['approve'], seen['actions']['reject']), ('pending_approval', False, False))
         self.refused(sent, 'approval/approve', self.support, 403, 'support_cannot_decide')
         self.refused(sent, 'approval/reject', self.support, 403, 'support_cannot_decide', comment='No')
+        # The generic actions of the request, which nobody may call directly, give support the same reason.
+        request = self.request_of(sent)
+        as_support = request.with_user(self.support).with_company(self.company)
+        for action in ('action_approve', 'action_reject', 'action_return'):
+            with self.subTest(action=action), self.assertRaises(LiwanAccessRule) as caught:
+                getattr(as_support, action)(request.revision, 'No')
+            self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_decide', 403))
         self.assertEqual(self.request_of(sent).state, 'pending')
         self.assertTrue(self.get_order(sent, user=self.approver)['actions']['approve'])
         self.assertEqual(self.approve(sent)['state'], 'approved')

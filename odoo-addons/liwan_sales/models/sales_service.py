@@ -388,7 +388,10 @@ class LiwanSalesService(models.AbstractModel):
         lines. Every product line write carries ``price_unit`` (D6): stock would otherwise reprice it from the list
         price on a quantity change."""
         limit = self.env['liwan.sales.settings']._liwan_current().discount_limit_percent
-        approves = DISCOUNTS_APPROVE in self.env['liwan.sales.visibility']._liwan_keys(self.env.user, company)
+        approves = (
+            DISCOUNTS_APPROVE in self.env['liwan.sales.visibility']._liwan_keys(self.env.user, company)
+            and self.env['liwan.access.service']._liwan_may_decide()
+        )
         plan = []
         seen = set()
         for sequence, entry in enumerate(entries):

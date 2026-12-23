@@ -104,6 +104,7 @@ class HrExpenseOperationsRequest(models.Model):
         return super().action_update(revision, name, description)
 
     def action_return(self, revision, comment):
+        self.env['liwan.access.service']._liwan_require_decider()
         if self.execution_kind == KIND:
             raise AccessError(self.env._('An expense claim cannot be returned for editing.'))
         return super().action_return(revision, comment)

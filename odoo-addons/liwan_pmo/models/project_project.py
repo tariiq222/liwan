@@ -285,6 +285,7 @@ class ProjectProject(models.Model):
             for project in projects:
                 if project.liwan_completion_approval == 'specific_user':
                     project._liwan_check_approver_eligible(project.liwan_completion_approver_id)
+            projects._liwan_check_deciding_manager({})
         return projects
 
     def _liwan_write_vals(self, vals):
@@ -339,6 +340,8 @@ class ProjectProject(models.Model):
             pending.invalidate_recordset()
         if policy_changed:
             self._liwan_check_completion_policy_vals(vals)
+        if policy_changed or manager_changed:
+            self._liwan_check_deciding_manager(vals)
         self._liwan_prepare_charter_vals(vals, records=self)
         reopen = self._liwan_charter_guard(vals)
         if restored:

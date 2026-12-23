@@ -3,6 +3,7 @@ from odoo.tests import tagged
 
 from .common import live_support_user
 from .expense_claim_case import CLAIMS, ExpenseClaimCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 CUSTODY = '/api/v1/hr/expenses/custody'
 SUPPORT_CODE = 'support_cannot_decide'
@@ -46,6 +47,9 @@ class TestSupportDecidesNoExpense(ExpenseClaimCase):
             with self.subTest(action=action):
                 decision = {'action': action, 'revision': claim['revision'], 'reason': 'No'}
                 self.refused(self.call(self.support, 'POST', path, decision), 403, SUPPORT_CODE)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            request.with_user(self.support).action_return(request.revision, 'Again')
+        self.assertEqual((caught.exception.code, caught.exception.status), (SUPPORT_CODE, 403))
         self.assertEqual(request.state, 'pending')
         self.assertTrue(self.get(self.manager, claim['id'])['approval']['can_review'])
         self.ok(self.call(self.manager, 'POST', path, {'action': 'approve', 'revision': claim['revision']}))

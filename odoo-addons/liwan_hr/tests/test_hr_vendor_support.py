@@ -109,7 +109,14 @@ class TestHrVendorSupport(LeaveApprovalCase):
         """Provisioning hands base.user_admin to the customer: without the support group it is an officer like any other."""
         admin = self.seeded_support
         support_group = self.env.ref('liwan_core.group_vendor_support')
+        # The provisioning steps: the customer's administrator roles, then the support group goes. Stock reads as
+        # officers of a type only the users who hold its time-off group, which the HR role brings.
+        for role in ('liwan_core.role_system_admin', 'liwan_hr.role_hr_manager'):
+            self.env['liwan.access.assignment'].create({
+                'user_id': admin.id, 'role_id': self.env.ref(role).id, 'company_id': self.env.company.id,
+            })
         admin._liwan_access_write({'group_ids': [Command.unlink(support_group.id)]}, 'access.users.assign_roles')
+        admin._liwan_sync_capability_groups()
         officers = admin | self.officer
         self.annual.responsible_ids = officers
         types = self.env['hr.leave.type'].with_context(active_test=False).search([])
@@ -164,6 +171,25 @@ class TestHrVendorSupport(LeaveApprovalCase):
         told = leave.message_notify(body='Refused', partner_ids=partners.ids)
         self.assertEqual(told.partner_ids, self.officer.partner_id)
         self.assertFalse(leave.message_notify(body='Refused', partner_ids=self.support.partner_id.ids))
+
+    def test_a_support_account_named_time_off_approver_follows_no_leave(self):
+        self.name_support_as_manager()
+        # Stock subscribes the named approver of a type its approver alone validates. LiwanOS stores no such type any
+        # more, so the row is written the way an older database holds it.
+        self.annual.flush_recordset()
+        self.env.cr.execute("UPDATE hr_leave_type SET leave_validation_type = 'manager' WHERE id = %s", [self.annual.id])
+        self.annual.invalidate_recordset()
+        start = next_monday(4)
+        leave = self.env['hr.leave'].create({
+            'employee_id': self.staff.id, 'holiday_status_id': self.annual.id,
+            'request_date_from': start, 'request_date_to': start,
+        })
+        self.assertIn(self.employee.partner_id, leave.message_partner_ids)
+        self.assertNotIn(self.support.partner_id, leave.message_partner_ids)
+        leave.message_subscribe(partner_ids=(self.support.partner_id | self.officer.partner_id).ids)
+        leave.invalidate_recordset()
+        self.assertIn(self.officer.partner_id, leave.message_partner_ids)
+        self.assertNotIn(self.support.partner_id, leave.message_partner_ids)
 
     def test_an_expense_claim_falls_back_to_the_approvers_when_the_manager_is_support(self):
         self.name_support_as_manager()

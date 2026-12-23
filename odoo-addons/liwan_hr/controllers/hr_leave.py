@@ -80,6 +80,11 @@ def _require_no_fields(payload):
         raise ApiError(422, 'invalid', f"field {field!r} is not writable", field=field)
 
 
+def _require_decider():
+    """Asked before anything about the record, so vendor support always meets the reason it is refused."""
+    request.env['liwan.access.service']._liwan_require_decider()
+
+
 def _reject_self_decision(leave):
     """Segregation of duties: nobody decides their own request."""
     if _is_own(leave):
@@ -175,6 +180,7 @@ def _current_allocation(allocation_id):
 
 def _changeable_allocation(allocation_id):
     """A managed allocation the caller may change: never one's own, never a refused one."""
+    _require_decider()
     allocation = _current_allocation(allocation_id)
     if allocation.employee_id.user_id == request.env.user:
         raise ApiError(403, 'forbidden', 'an allocation cannot be changed by its own employee')
@@ -297,6 +303,7 @@ class HrLeaveController(http.Controller):
     @requires_feature('hr.enabled', operation='write')
     def approve_request(self, leave_id, **payload):
         _require('hr.leave.approve')
+        _require_decider()
         _require_no_fields(payload)
         leave = _current_leave(leave_id)
         _reject_governed(leave)
@@ -312,6 +319,7 @@ class HrLeaveController(http.Controller):
     @requires_feature('hr.enabled', operation='write')
     def refuse_request(self, leave_id, reason=None, **payload):
         _require('hr.leave.approve')
+        _require_decider()
         _require_no_fields(payload)
         reason = parse_cancel_reason(reason)
         leave = _current_leave(leave_id)
@@ -411,6 +419,7 @@ class HrLeaveController(http.Controller):
         second step here. Nobody grants days to their own employee record.
         """
         _require('hr.leave.manage')
+        _require_decider()
         vals = parse_allocation(payload)
         employee = _company_employee(vals['employee_id'])
         if employee.user_id == request.env.user:

@@ -10,6 +10,12 @@ class HrLeave(models.Model):
         service = self.env['liwan.access.service']
         return super()._get_responsible_for_approval().filtered(lambda user: not service._liwan_is_vendor_support(user))
 
+    def message_subscribe(self, partner_ids=None, subtype_ids=None):
+        """Stock makes the named approver a follower, who then hears of every step of the leave."""
+        support = self.env['liwan.access.service']._liwan_vendor_support_users().partner_id
+        followers = [partner_id for partner_id in partner_ids or [] if partner_id not in support.ids]
+        return super().message_subscribe(partner_ids=followers, subtype_ids=subtype_ids)
+
     def message_notify(self, *, partner_ids=False, **kwargs):
         """Stock tells the named approvers of a refusal or a cancellation here, past `_get_responsible_for_approval`."""
         named = self.employee_id.leave_manager_id | self.holiday_status_id.responsible_ids

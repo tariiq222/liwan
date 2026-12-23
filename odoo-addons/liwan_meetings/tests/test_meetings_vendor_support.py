@@ -57,6 +57,10 @@ class TestMeetingsVendorSupport(LiwanMeetingsCase):
         self.assertFalse(foreign.exists())
 
     def test_support_edits_a_draft_and_leaves_its_confirmation_to_the_organizer(self):
+        # The organizer reads meetings through the employee role, as every member of a tenant does.
+        self.env['liwan.access.service']._liwan_replace_assignments(self.manager, [{
+            'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id,
+        }])
         meeting = self.env['liwan.meeting.minute'].create({
             'name': 'Review', 'organizer_id': self.manager.id, 'meeting_date': fields.Date.today(),
         })

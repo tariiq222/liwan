@@ -7,6 +7,7 @@ from odoo.tests import tagged
 from .common import live_support_user
 from .leave_approval_case import LEAVES, LeaveApprovalCase
 from .leave_cancellation_case import LeaveCancellationCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 ALLOCATIONS = '/api/v1/hr/leave/allocations'
 SUPPORT_CODE = 'support_cannot_decide'
@@ -61,10 +62,14 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
         self.assert_support_refused(self.api('POST', f'{LEAVES}/{leave.id}/refuse', {}))
         self.assert_support_refused(self.api('POST', f'{LEAVES}/{leave.id}/cancel', {'reason': 'Direct'}))
         self.assertEqual(leave.state, 'validate')
+        # The reason is the same where the state would refuse anybody.
+        self.assert_support_refused(self.api('POST', f'{LEAVES}/{leave.id}/approve', {}))
         self._as_manager()
         self.assertTrue(self.shown(leave)['can_cancel'])
         cancelled = self.api('POST', f'{LEAVES}/{leave.id}/cancel', {'reason': 'Direct'})
         self.assertEqual((cancelled.status_code, cancelled.json()['state']), (200, 'cancel'), cancelled.text)
+        self._as_support()
+        self.assert_support_refused(self.api('POST', f'{LEAVES}/{leave.id}/refuse', {}))
 
     def test_a_cancellation_request_is_decided_by_the_customer(self):
         leave = self._approved_leave()
@@ -127,6 +132,9 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
         self.assertEqual(self.api('GET', path).json()['number_of_days'], 5)
         self.assertEqual(self.api('PATCH', path, {'number_of_days': 9}).status_code, 200)
         self.assertEqual(self.api('POST', f'{path}/revoke', {}).json()['state'], 'refuse')
+        self._as_support()
+        self.assert_support_refused(self.api('PATCH', path, {'number_of_days': 9}))
+        self.assert_support_refused(self.api('POST', f'{path}/revoke', {}))
 
     # --- the pickers -------------------------------------------------------------------------------------
 
@@ -165,7 +173,13 @@ class TestSupportDecidesNoLeaveWorkflow(LeaveApprovalCase):
         for action in ('approve', 'reject'):
             refused = self.api('POST', path, {'action': action, 'revision': seen.json()['revision'], 'comment': 'No'})
             self.assertEqual((refused.status_code, refused.json()['code']), (403, SUPPORT_CODE), refused.text)
+        for action, body in (('approve', {}), ('refuse', {'reason': 'No'})):
+            governed = self.api('POST', f'{LEAVES}/{leave.id}/{action}', body)
+            self.assertEqual((governed.status_code, governed.json()['code']), (403, SUPPORT_CODE), governed.text)
         record = self.approval_request(leave)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            record.with_user(self.support).action_return(record.revision, 'Again')
+        self.assertEqual((caught.exception.code, caught.exception.status), (SUPPORT_CODE, 403))
         self.approve(record, self.manager_user)
         self.approve(record, self.officer)
         leave.invalidate_recordset()

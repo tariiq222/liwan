@@ -70,6 +70,11 @@ class LiwanHrPlanRun(models.Model):
         """The run's checklist activities, archived (done) ones included."""
         return self.with_context(active_test=False).activity_ids
 
+    def _liwan_may_complete_steps(self):
+        """Whether the caller is one of the people who may finish a step here: vendor support clears no departing employee."""
+        self.ensure_one()
+        return self.hr_purpose != 'offboarding' or self.env['liwan.access.service']._liwan_may_decide()
+
     def _liwan_notify_step_assignees(self):
         """A bell row for each person a step of this run is assigned to, never for the launcher."""
         self.ensure_one()
