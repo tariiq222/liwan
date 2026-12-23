@@ -140,6 +140,7 @@ class TestDemoSeedReadOnlyApplications(unittest.TestCase):
     def test_the_sample_rows_are_those_of_the_design(self):
         customers = {spec['key'] for spec in seed_demo.DEMO_CUSTOMERS}
         self.assertEqual(len(seed_demo.DEMO_CONVERSATIONS), 4)
+        self.assertEqual(seed_demo.EXPECTED_MINIMUM_COUNTS['inbox_cycles'], len(seed_demo.DEMO_CONVERSATIONS))
         self.assertLessEqual({key for key, _messages in seed_demo.DEMO_CONVERSATIONS}, customers)
         self.assertEqual(
             sum(len(messages) for _key, messages in seed_demo.DEMO_CONVERSATIONS),

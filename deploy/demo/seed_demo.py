@@ -599,6 +599,7 @@ EXPECTED_MINIMUM_COUNTS = {
     'inbox_channels': 1,
     'inbox_conversations': 4,
     'inbox_messages': 8,
+    'inbox_cycles': 4,
     'telephony_lines': 1,
     'telephony_extensions': 3,
     'telephony_queues': 1,
@@ -2151,6 +2152,9 @@ def _step_inbox(env, root, customers, users):
             'company_id': root.id, 'channel_id': channel.id, 'contact_id': contact.id, 'identity_id': identity.id,
             'assignee_id': users['admin'].id,
         })
+        # Opened before the messages, as an inbound delivery does: the admin's reply then stamps the first response.
+        first_inbound = max(minutes_ago for direction, minutes_ago, _body in messages if direction == 'in')
+        env['liwan.inbox.conversation.cycle']._liwan_open_for(conversation, now - timedelta(minutes=first_inbound))
         env['liwan.inbox.message'].create([{
             'company_id': root.id,
             'conversation_id': conversation.id,
@@ -2334,6 +2338,7 @@ def _verify_seeded_state(env, profile, admin, *, initial_base_url=None):
         'inbox_channels': env['liwan.inbox.channel'].search_count([]),
         'inbox_conversations': env['liwan.inbox.conversation'].search_count([]),
         'inbox_messages': env['liwan.inbox.message'].search_count([]),
+        'inbox_cycles': env['liwan.inbox.conversation.cycle'].search_count([]),
         'telephony_lines': env['liwan.telephony.line'].search_count([]),
         'telephony_extensions': env['liwan.telephony.extension'].search_count([]),
         'telephony_queues': env['liwan.telephony.queue'].search_count([]),
