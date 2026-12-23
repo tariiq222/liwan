@@ -44,7 +44,7 @@ class TestPlatformCenterRoute(PlatformCenterCase):
         )
         self.assertEqual(merged, ['hr.enabled'])
 
-    def test_the_holder_of_every_capability_gets_all_nine_in_the_platform_order(self):
+    def test_the_holder_of_every_capability_gets_all_ten_in_the_platform_order(self):
         switch_center_feature(self, True)
         response = self.read_as(self.center_admin)
         self.assertEqual(response.status_code, 200, response.text)

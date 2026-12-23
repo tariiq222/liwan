@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
+import { PLATFORM_CAPABILITIES } from '@liwan/commercial-contracts/platform'
 import { migrate } from '../../db.js'
 import { url } from '../../__tests__/commercial-helpers.js'
 import { actorHasCapability, grantPlatformActor, listPlatformActors, revokePlatformActor } from '../actors.js'
@@ -79,6 +80,19 @@ describe.skipIf(!url)('platform actors (live PostgreSQL)', () => {
     await grant(user)
     await expect(pool.query("UPDATE platform_actors SET revoked_at=now() WHERE user_id=$1", [user])).rejects.toThrow()
     await expect(pool.query("INSERT INTO platform_actors(id,user_id,capability,granted_by,grant_reason) VALUES($1,$2,'audit.read','x','duplicate')", [randomUUID(), user])).rejects.toThrow()
+  })
+
+  it('the database allows exactly the contract\'s capabilities, in the grants and in the audit rows', async () => {
+    const user = freshUser()
+    const store = {
+      platform_actors: (capability: string) => pool.query("INSERT INTO platform_actors(id,user_id,capability,granted_by,grant_reason) VALUES($1,$2,$3,'x','Allowed names')", [randomUUID(), user, capability]),
+      platform_audit_events: (capability: string) => pool.query("INSERT INTO platform_audit_events(id,actor_user_id,capability,method,route,result) VALUES($1,$2,$3,'POST','names','authorized')", [randomUUID(), user, capability]),
+    }
+    expect(PLATFORM_CAPABILITIES).toContain('workspaces.admin_contact.manage')
+    for (const [table, insert] of Object.entries(store)) {
+      for (const capability of PLATFORM_CAPABILITIES) expect((await insert(capability)).rowCount, `${table} ${capability}`).toBe(1)
+      for (const unknown of ['everything', 'workspaces.admin_contact', 'workspaces.admin_contact.read']) await expect(insert(unknown), `${table} ${unknown}`).rejects.toMatchObject({ code: '23514', constraint: `${table}_capability_check` })
+    }
   })
 
   it('keeps the per-call audit rows as history: no update, no delete, only known results and capabilities', async () => {
