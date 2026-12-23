@@ -116,8 +116,9 @@ class CrmLeadIntake(models.Model):
         """The ``crm.lead`` model in this intake's company, with the mail side effects of a visitor's lead switched off.
 
         The machine identity of the key (``group_integration_key``) holds read, create and write rows on ``crm.lead``
-        (no delete) and a record rule that shows it the OPEN leads of the request's company only
-        (``security/crm_rules.xml``), so a repeat submission is matched, and merged into its lead, without elevation.
+        (no delete) and a record rule that shows it the OPEN leads of the request's company, and lets it read, never
+        write, the closed ones an intake created or matched (``security/crm_rules.xml``), so a repeat submission is
+        matched, and merged into its lead, without elevation.
         """
         self.ensure_one()
         return self.env['crm.lead'].with_company(self.company_id).with_context(
@@ -144,6 +145,17 @@ class CrmLeadIntake(models.Model):
             *(['|'] if len(matches) == 2 else []), *matches,
         ]
         return self._liwan_leads().search(domain, order='id', limit=1)
+
+    def _liwan_touched_lead(self, lead_id):
+        """The lead ``lead_id`` of the company that this intake created or matched, open or closed, or none.
+
+        A lost lead is archived, so the archive filter is off.
+        """
+        self.ensure_one()
+        return self.env['crm.lead'].with_context(active_test=False).search([
+            ('id', '=', lead_id), ('company_id', '=', self.company_id.id),
+            '|', ('liwan_intake_id', '=', self.id), ('liwan_matched_intake_ids', 'in', self.ids),
+        ], limit=1)
 
     def _liwan_newest_open_with_email(self, env, email):
         """The id (in a list) of the newest OPEN lead of the company with this normalized email, as seen by ``env``."""
@@ -176,9 +188,10 @@ class CrmLeadIntake(models.Model):
     def _liwan_merge(self, lead_id, submission):
         """Fill the empty fields of the open lead ``lead_id`` from ``submission`` and append the submission to it.
 
-        A field that is set is never overwritten. The text goes in as a plain-text message (escaped here), so what a
-        visitor typed is never markup. A submission whose text is the one the lead took last adds no second note, so a
-        visitor who repeats the same text cannot flood the lead's chatter.
+        A field that is set is never overwritten; the lead keeps this intake as one that matched it and gains the
+        intake's tags. The text goes in as a plain-text message (escaped here), so what a visitor typed is never markup.
+        A submission whose text is the one the lead took last adds no second note, so a visitor who repeats the same
+        text cannot flood the lead's chatter.
         """
         lead = self._liwan_leads().browse(lead_id)
         wanted = {
@@ -190,6 +203,7 @@ class CrmLeadIntake(models.Model):
         vals = {name: value for name, value in wanted.items() if value and not lead[name]}
         for name, value in vals.items():
             self._liwan_fill(lead, name, value)
+        self._liwan_mark_match(lead)
         text = submission_text(submission)
         digest = text_digest(text)
         if lead.liwan_intake_digest != digest:
@@ -200,6 +214,16 @@ class CrmLeadIntake(models.Model):
             )
             lead.liwan_intake_digest = digest
         return lead
+
+    def _liwan_mark_match(self, lead):
+        """Record this intake on a lead it matched (its creator is in ``liwan_intake_id`` already) and add its tags."""
+        links = {}
+        if self != lead.liwan_intake_id and self not in lead.liwan_matched_intake_ids:
+            links['liwan_matched_intake_ids'] = [Command.link(self.id)]
+        if missing_tags := self.tag_ids - lead.tag_ids:
+            links['tag_ids'] = [Command.link(tag.id) for tag in missing_tags]
+        if links:
+            lead.write(links)
 
     def _liwan_fill(self, lead, name, value):
         """Write one empty field. A phone another open lead holds stays empty: one phone per open lead."""

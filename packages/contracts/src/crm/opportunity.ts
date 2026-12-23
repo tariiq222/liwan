@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { CustomerLinkRefSchema } from '../customers'
 import { CustomFieldValuesSchema, CustomFieldWithValueSchema } from '../common/customFields'
+import { CrmLeadReferenceSchema } from './reference'
 
 const NAME_MAX = 200
 const EMAIL_MAX = 254
@@ -50,6 +51,8 @@ export const CrmOpportunitySchema = z.strictObject({
   created_at: IsoDateTimeSchema,
   // The company's custom fields, in its order, each with this opportunity's value.
   properties: z.array(CustomFieldWithValueSchema),
+  // The external records integration keys attached to the opportunity, ordered by `kind`.
+  references: z.array(CrmLeadReferenceSchema),
 })
 
 export const CrmOpportunityListSchema = z.strictObject({

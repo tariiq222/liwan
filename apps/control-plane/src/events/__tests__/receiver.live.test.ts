@@ -102,10 +102,10 @@ else describe('Liwan event receiver', () => {
     vi.restoreAllMocks()
   })
 
-  it('answers 200 to every fixture, handles the known types and records the provisional one as ignored', async () => {
+  it('answers 200 to every fixture and handles each of them', async () => {
     const origin = await start()
     for (const item of FIXTURES) expect(await deliver(origin, item)).toMatchObject({ status: 200, body: { received: true }, cacheControl: 'no-store' })
-    expect(await rows()).toEqual(FIXTURES.map(item => ({ id: item.event.id, type: item.event.type, status: item.event.type === 'crm.lead.created' ? 'ignored' : 'handled', reason: null })).sort((a, b) => (a.id < b.id ? -1 : 1)))
+    expect(await rows()).toEqual(FIXTURES.map(item => ({ id: item.event.id, type: item.event.type, status: 'handled', reason: null })).sort((a, b) => (a.id < b.id ? -1 : 1)))
     expect(calls).toHaveLength(4)
   })
 
