@@ -205,6 +205,14 @@ The logger `odoo.addons.liwan_integrations_sa.integration_audit` records every u
 path, `ok` / `refused` / `rate_limited` / `preflight`); a key value, its hash or the `Authorization` header is never
 logged.
 
+### Pull routes and write bodies
+
+An application does not import another one to read a machine request: `controllers/pull.py` owns the shared rules.
+`refuse_bound_key()` answers the single refusal to a bound key, for scopes that take no binding, and is called before
+the body or query is read. `parse_pull_query(request.httprequest.args)` returns `(updated_since, after_id, limit)` of
+the keyset pull (422 naming the field otherwise; `limit` 1 to 200, default 100). Write bodies use
+`refuse_unknown_fields(payload, allowed)` and `parse_utc_timestamp(value, field)`.
+
 ### Settings routes
 
 `/api/v1/integrations/` `keys` (`GET` list, `POST` create: 201 with the value), `keys/<id>` (`PATCH`: name, limit,
