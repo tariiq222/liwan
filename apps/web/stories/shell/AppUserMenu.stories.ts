@@ -20,7 +20,7 @@ const openMenu = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
   canvasElement.querySelector<HTMLButtonElement>('[data-testid="account-menu"]')?.click()
 }
 export const Open: Story = {
-  name: 'مفتوح: حسابي والوضع الداكن واللغة وتسجيل الخروج',
+  name: 'مفتوح: حسابي والملاحظات والوضع الداكن واللغة وتسجيل الخروج',
   loaders: [at('/tasks')],
   render,
   play: openMenu,

@@ -360,6 +360,8 @@ async function main() {
         NUXT_ODOO_URL: backend.url,
         NUXT_ODOO_DB: backend.db,
         NUXT_PUBLIC_WS_URL: `${backend.url.replace('http', 'ws')}/websocket`,
+        // The feedback form's intake is the mock itself; the odoo stack has no intake, so the form stays off there.
+        ...(stack === 'mock' ? { NUXT_FEEDBACK_INTAKE_URL: backend.url, NUXT_FEEDBACK_INTAKE_KEYS_FILE: join(WEB, 'e2e', 'feedback-intake-keys.json') } : {}),
       },
       logFile: nuxtLog,
     })

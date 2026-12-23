@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Client } from 'pg'
 import { exportArchive } from '../billing-archive/export.js'
 import { dataChecksum, hashFile, listFiles, MANIFEST_FILE, referenceClosure, SUMS_FILE, sumsText } from '../billing-archive/manifest.js'
+import { SCHEMA_VERSION } from '../billing-archive/registry.js'
 import { verifyAgainstLive, verifyArchive } from '../billing-archive/verify.js'
 import { createFixtureDb, hasDatabase, ID, type FixtureDb } from './billing-archive-fixtures.js'
 
@@ -176,7 +177,7 @@ suite('billing archive verify', () => {
     await editManifest(dir, manifest => { manifest.tables.payment_methods.columns_excluded = []; manifest.source.schema_version = 97 })
     const failures = await failuresOf(dir)
     expect(failures).toContain("payment_methods: columns_excluded differs from the registry's withheld columns")
-    expect(failures).toContain("manifest.json: source.schema_version is not the registry's 99")
+    expect(failures).toContain(`manifest.json: source.schema_version is not the registry's ${SCHEMA_VERSION}`)
   })
 
   it('recomputes the anomalies from the data files: an entry deleted from the manifest fails, and so does one added', async () => {

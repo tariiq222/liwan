@@ -31,8 +31,10 @@ from .access_service import (
     REQUESTS_READ,
     WRITE,
 )
+from .helpdesk_request_type import ARABIC, ENGLISH
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
+from odoo.addons.liwan_notify.models.mail_send import deliverable_email
 
 _logger = logging.getLogger(__name__)
 MAX_SUBJECT = 200
@@ -41,6 +43,7 @@ MAX_COMMENT = 5000
 PRIORITIES = ('0', '1', '2', '3')
 ASSIGNED_KIND = 'helpdesk.assigned'
 REPLY_MAIL_KIND = 'helpdesk.reply'
+ACK_MAIL_KIND = 'helpdesk.ack'
 STAGE_MAIL_KIND = 'helpdesk.stage_changed'
 CLOSED_MAIL_KIND = 'helpdesk.closed'
 NOT_FOUND = 'not_found'
@@ -242,6 +245,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         # not write it later, so a link is never a request that mutates the record it displays.
         ticket_values['liwan_portal_token'] = secrets.token_urlsafe(32)
         ticket = self.env['helpdesk.ticket'].create(ticket_values)
+        self._liwan_mail_ack(ticket)
         if ticket.user_id:
             self._liwan_notify(ticket, ticket.user_id, self.env._(
                 '%(actor)s assigned you the ticket %(ticket)s',
@@ -440,36 +444,95 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_mail_reply(self, ticket, message):
-        """Email an agent's public reply to the ticket's customer."""
-        customer = ticket.partner_id.name or ticket.partner_name or ''
+        """Email an agent's public reply to the requester, when the company's ``requester_reply_mail`` is on.
+
+        The text carries the ticket number, the reply itself and the page link, and never the ticket's subject or
+        description.
+        """
+        if not self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).requester_reply_mail:
+            return self.env['mail.mail']
+        greet_ar, greet_en = self._liwan_greeting(ticket)
         company = ticket.company_id.name
         return self._liwan_mail_customer(
             ticket, REPLY_MAIL_KIND,
             f'رد على طلبك {ticket.number} / Reply to your request {ticket.number}',
-            f'مرحبًا {customer}، رد جديد من {company} على طلبك {ticket.number}: {ticket.name}',
-            f'Hello {customer}, {company} replied to your request {ticket.number}: {ticket.name}',
+            f'{greet_ar} رد جديد من {company} على طلبك {ticket.number}.',
+            f'{greet_en} {company} replied to your request {ticket.number}.',
             content=Markup(html_sanitize(message.body)),
         )
+
+    @api.model
+    def _liwan_mail_ack(self, ticket):
+        """Email the requester that the ticket was created, when the company's ``requester_ack_mail`` is on.
+
+        Called once by each path that creates a ticket for somebody else (``_liwan_create`` and the intake), right
+        after the create and in the same transaction, so a rolled-back ticket leaves no queued mail. An employee's own
+        request is not mailed (``_liwan_mail_customer`` skips an internal user). The text holds the ticket number, the
+        "what happens next" of the ticket's request type when it has one, and the page link; never its subject or
+        description.
+        """
+        if not self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).requester_ack_mail:
+            return self.env['mail.mail']
+        greet_ar, greet_en = self._liwan_greeting(ticket)
+        company = ticket.company_id.name
+        next_ar = next_en = ''
+        if ticket.liwan_request_type:
+            row = self.env['liwan.helpdesk.request.type']._liwan_for(ticket.company_id, ticket.liwan_request_type)
+            next_ar, next_en = f' {row._liwan_next_step(ARABIC)}', f' {row._liwan_next_step(ENGLISH)}'
+        return self._liwan_mail_customer(
+            ticket, ACK_MAIL_KIND,
+            f'استلمنا طلبك {ticket.number} / We received your request {ticket.number}',
+            f'{greet_ar} استلمت {company} طلبك ورقمه {ticket.number}.{next_ar}',
+            f'{greet_en} {company} received your request {ticket.number}.{next_en}',
+        )
+
+    @api.model
+    def _liwan_greeting(self, ticket):
+        """The Arabic and English openings of a customer mail.
+
+        A ticket an integration key opened (it holds the requester's email) goes to an address the caller chose, so it
+        is greeted by no name: none of the caller's free text may reach that address.
+        """
+        name = not ticket.liwan_requester_email and (ticket.partner_id.name or ticket.partner_name)
+        return (f'مرحبًا {name}،', f'Hello {name},') if name else ('مرحبًا،', 'Hello,')
+
+    @api.model
+    def _liwan_requester_address(self, ticket):
+        """The normalized address the customer mails go to, or ``None`` when there is none.
+
+        A ticket an integration key opened (it holds the requester's email) mails that person only: an address that
+        is not one deliverable address as typed (letter case aside) means no mail, never the customer contact's
+        address. Any other ticket mails the contact's, else the ticket's own, when that is deliverable.
+        """
+        raw = ticket.liwan_requester_email
+        if raw:
+            # Normalizing extracts an address out of a longer string; mail only the one that was typed.
+            address = email_normalize(raw)
+            return address if deliverable_email(address) and address.lower() == raw.strip().lower() else None
+        address = email_normalize(ticket.partner_id.email or '' if ticket.partner_id else ticket.partner_email or '')
+        return address if deliverable_email(address) else None
 
     @api.model
     def _liwan_mail_stage(self, ticket):
         """Email the customer that the ticket moved to its current stage, as the company's ``customer_stage_mail`` allows.
 
         ``every_change`` mails any move, ``closed_only`` only a move into a closed stage, ``off`` none. A closed stage is
-        the ``helpdesk.closed`` kind and any other stage ``helpdesk.stage_changed``.
+        the ``helpdesk.closed`` kind and any other stage ``helpdesk.stage_changed``. The text names the ticket's subject,
+        except on a ticket an integration key opened, whose subject is the caller's text.
         """
         policy = self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).customer_stage_mail
         if policy == 'off' or (policy == 'closed_only' and not ticket.stage_id.closed):
             return self.env['mail.mail']
-        customer = ticket.partner_id.name or ticket.partner_name or ''
+        greet_ar, greet_en = self._liwan_greeting(ticket)
+        reference = ticket.number if ticket.liwan_requester_email else f'{ticket.number}: {ticket.name}'
         company, stage = ticket.company_id.name, ticket.stage_id.name
         closed = ticket.stage_id.closed
         return self._liwan_mail_customer(
             ticket, CLOSED_MAIL_KIND if closed else STAGE_MAIL_KIND,
             (f'تم إغلاق طلبك {ticket.number} / Your request {ticket.number} is closed' if closed
              else f'تغيّرت حالة طلبك {ticket.number} / Your request {ticket.number} changed status'),
-            f'مرحبًا {customer}، أصبحت حالة طلبك {ticket.number}: {ticket.name} لدى {company} «{stage}».',
-            f'Hello {customer}, the status of your request {ticket.number}: {ticket.name} at {company} is now "{stage}".',
+            f'{greet_ar} أصبحت حالة طلبك {reference} لدى {company} «{stage}».',
+            f'{greet_en} the status of your request {reference} at {company} is now "{stage}".',
         )
 
     @api.model
@@ -478,16 +541,24 @@ class LiwanHelpdeskService(models.AbstractModel):
 
         ``ar`` then ``en``, each followed by ``content`` (sanitized HTML) and the customer's own page link when the page
         is on, never an Odoo link. Nothing is queued, and the caller's operation is never refused, when the application
-        is off, the ticket has no customer address (the contact's, else the ticket's own), the customer is an internal
-        user, or the tenant has no sender or may not send now. The caller has checked the capability.
+        is off, the ticket has no address (the requester's when an integration key named one, else the contact's, else the ticket's own), the customer is an internal
+        user, the workspace may not act outward (not paid up, suspended or expired), or the tenant has no sender or may
+        not send now. The caller has checked the capability.
         """
         send = self.env['liwan.mail.send']
         none = send.env['mail.mail']
-        address = email_normalize(ticket.partner_id.email or '' if ticket.partner_id else ticket.partner_email or '')
-        if not address or ticket.partner_id.user_ids or not send._liwan_sender_or_refusal()[0]:
+        address = self._liwan_requester_address(ticket)
+        if not address:
+            return none
+        # An address an integration key named belongs to that person, not to the customer contact: the contact's
+        # users are then not read (the key's machine identity may not), and no internal user is mailed this way.
+        if not ticket.liwan_requester_email and ticket.partner_id.user_ids:
+            return none
+        entitlement = self.env['liwan.entitlement.service'].with_company(ticket.company_id)
+        if not entitlement._liwan_may_act_outward() or not send._liwan_sender_or_refusal()[0]:
             return none
         try:
-            self.env['liwan.entitlement.service'].with_company(ticket.company_id).require_read('helpdesk.enabled')
+            entitlement.require_read('helpdesk.enabled')
             link = self.env['liwan.helpdesk.portal']._liwan_link(ticket)
         except MissingError:
             link = None
