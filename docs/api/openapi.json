@@ -116946,7 +116946,8 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
-                "crm.leads.reference.write"
+                "crm.leads.reference.write",
+                "finance.paid_invoices.read"
               ],
               "type": "string"
             },
@@ -117105,7 +117106,8 @@
                       "subscriptions.read",
                       "subscriptions.delivery.write",
                       "subscriptions.usage.write",
-                      "crm.leads.reference.write"
+                      "crm.leads.reference.write",
+                      "finance.paid_invoices.read"
                     ],
                     "type": "string"
                   },
@@ -117278,7 +117280,8 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
-                "crm.leads.reference.write"
+                "crm.leads.reference.write",
+                "finance.paid_invoices.read"
               ],
               "type": "string"
             },
@@ -117333,7 +117336,8 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
-                    "crm.leads.reference.write"
+                    "crm.leads.reference.write",
+                    "finance.paid_invoices.read"
                   ],
                   "type": "string"
                 },
@@ -117388,7 +117392,8 @@
               "subscriptions.read",
               "subscriptions.delivery.write",
               "subscriptions.usage.write",
-              "crm.leads.reference.write"
+              "crm.leads.reference.write",
+              "finance.paid_invoices.read"
             ],
             "type": "string"
           },
@@ -117412,7 +117417,8 @@
           "subscriptions.read",
           "subscriptions.delivery.write",
           "subscriptions.usage.write",
-          "crm.leads.reference.write"
+          "crm.leads.reference.write",
+          "finance.paid_invoices.read"
         ],
         "type": "string"
       },
@@ -117580,7 +117586,8 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
-                    "crm.leads.reference.write"
+                    "crm.leads.reference.write",
+                    "finance.paid_invoices.read"
                   ],
                   "type": "string"
                 },
@@ -134956,6 +134963,195 @@
                 "id",
                 "name",
                 "href"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PaidInvoicePullItemSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "announced_at": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "customer_external_ref": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "invoice_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "lines": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "product_code": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "quantity": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "product_code",
+                    "quantity"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "invoice_id",
+              "customer_external_ref",
+              "lines"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "announced_at",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PaidInvoicePullQuerySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "after_id": {
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "updated_since": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "updated_since",
+          "after_id",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "PaidInvoicePullResponseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "announced_at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "customer_external_ref": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "invoice_id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "lines": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "product_code": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "quantity": {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "product_code",
+                          "quantity"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "invoice_id",
+                    "customer_external_ref",
+                    "lines"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "announced_at",
+                "data"
               ],
               "type": "object"
             },
