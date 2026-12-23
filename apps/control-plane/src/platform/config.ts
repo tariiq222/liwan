@@ -2,7 +2,7 @@ import { BlockList, isIP } from 'node:net'
 import { EFFECT_ISSUER } from '../shared/internal-effect-protocol.js'
 import { parseKeyring } from '../shared/keyring.js'
 
-/** The platform API is the Liwan instance's channel into the control plane: its own issuer and key, and optionally the addresses it may call from. */
+/** The platform API is the Liwan instance's channel into the control plane: its own issuer and key, and the addresses it may call from (required where the API is served in production). */
 export type PlatformConfig = { issuer: string; key: string; allowlist?: BlockList }
 
 const ISSUER = /^[a-zA-Z0-9._-]{1,128}$/
@@ -30,9 +30,22 @@ function reservedSecrets(env: Record<string, string | undefined>): Buffer[] {
   return [...keys, ...rings]
 }
 
-/** `PLATFORM_API_ALLOWED_ADDRESSES`: comma-separated IPv4 or IPv6 addresses or CIDR ranges. Unset or empty: any address may try, and the signature decides. */
+/** The entries of `PLATFORM_API_ALLOWED_ADDRESSES`; a list of only commas and spaces has none. */
+function allowlistEntries(value: string | undefined): string[] {
+  return (value ?? '').split(',').map(entry => entry.trim()).filter(Boolean)
+}
+
+/** The control API alone calls this, after `platformConfig` accepted the entries: in production it serves the platform API only with an allowlist that holds no /0 range. The CLI and the workers read the same environment and are not refused. */
+export function requireProductionAllowlist(platform: PlatformConfig | undefined, env: Record<string, string | undefined>): void {
+  if (env.NODE_ENV !== 'production' || !platform) return
+  const entries = allowlistEntries(env.PLATFORM_API_ALLOWED_ADDRESSES)
+  if (!entries.length) throw new Error('PLATFORM_API_ALLOWED_ADDRESSES is required in production when the platform API is on')
+  if (entries.some(entry => /\/0+$/.test(entry))) throw new Error('PLATFORM_API_ALLOWED_ADDRESSES must not list a /0 range in production')
+}
+
+/** `PLATFORM_API_ALLOWED_ADDRESSES`: comma-separated IPv4 or IPv6 addresses or CIDR ranges. Without an entry any address may try, and the signature decides. */
 function allowlistOf(value: string | undefined): BlockList | undefined {
-  const entries = (value ?? '').split(',').map(entry => entry.trim()).filter(Boolean)
+  const entries = allowlistEntries(value)
   if (!entries.length) return undefined
   const list = new BlockList()
   for (const entry of entries) {

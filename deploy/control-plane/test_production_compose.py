@@ -32,7 +32,7 @@ ENV_READS = (
     re.compile(r'(?:process\.env|\benv)\.([A-Z][A-Z0-9_]+)'),
     re.compile(r"\benv\[\s*['\"]([A-Z][A-Z0-9_]+)['\"]\s*\]"),
     re.compile(r"\b(?:required|need)\(\s*['\"]([A-Z][A-Z0-9_]+)['\"]"),
-    re.compile(r"['\"]((?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN)_[A-Z0-9_]*[A-Z0-9])['\"]"),
+    re.compile(r"['\"]((?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN|PLATFORM)_[A-Z0-9_]*[A-Z0-9])['\"]"),
 )
 NOT_ENVIRONMENT = {'CONTROL_TEST_DATABASE_URL'}
 
@@ -51,7 +51,7 @@ def variables_read_by_the_code() -> set[str]:
         for pattern in ENV_READS:
             found.update(pattern.findall(text))
     found = {name for name in found if '_' in name or name == 'NODE_ENV'} - NOT_ENVIRONMENT
-    return {name for name in found if re.match(r'^(?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN|NODE_ENV)', name)}
+    return {name for name in found if re.match(r'^(?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN|PLATFORM|NODE_ENV)', name)}
 
 
 def assigned_names(path: Path) -> dict[str, str]:
@@ -272,12 +272,21 @@ class EnvTemplates(unittest.TestCase):
         self.assertIn('CONTROL_DATABASE_URL', read)
         self.assertLessEqual({'PAYMENT_TOKEN_KEYS', 'PAYMENT_TOKEN_KEY_ID'}, read)
         self.assertIn('LIWAN_ALERT_TELEGRAM_BOT_TOKEN', read)
+        self.assertLessEqual({'PLATFORM_SERVICE_ISSUER', 'PLATFORM_SERVICE_KEY', 'PLATFORM_API_ALLOWED_ADDRESSES'}, read)
         self.assertEqual(sorted(read - documented), [], 'document these variables in an env template')
 
     def test_payment_token_ring_is_declared_for_every_control_plane_process(self):
         # Not control-migrate: it reads the ring only while it seals text tokens, and its own env file is pinned to the owner's URL.
         for template in (CONTROL / 'env.production.example', CONTROL / 'shared-worker.env.example', CONTROL / 'env.example'):
             self.assertLessEqual({'PAYMENT_TOKEN_KEYS', 'PAYMENT_TOKEN_KEY_ID'}, assigned_names(template).keys())
+
+    def test_the_platform_allowlist_rule_is_stated(self):
+        for template in (CONTROL / 'env.production.example', CONTROL / 'env.example'):
+            text = template.read_text(encoding='utf-8')
+            with self.subTest(template=template.name):
+                self.assertIn('Required for the control API when NODE_ENV=production and the issuer and key are set: '
+                              'it refuses to start without it, and refuses a /0 range.', text)
+                self.assertIn('The CLI and the workers are not refused. Optional outside production.', text)
 
     def test_no_secret_has_a_value(self):
         for template in ENV_TEMPLATES:
