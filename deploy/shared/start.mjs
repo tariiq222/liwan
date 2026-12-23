@@ -22,6 +22,10 @@ const server = createGuard({
   restoreRegistryPath: process.env.LIWAN_RESTORE_REGISTRY_PATH || undefined,
   restoreOdooUrl: process.env.LIWAN_GUARD_RESTORE_ODOO_URL || undefined,
   restoreWsUrl: process.env.LIWAN_GUARD_RESTORE_WS_URL || undefined,
+  // Optional and unvalidated at start for the same reason: the control plane's demo registry, which only demo hosts read, and the site page
+  // a visitor of an ended demo is sent to.
+  demoRegistryPath: process.env.LIWAN_DEMO_REGISTRY_PATH || undefined,
+  demoExpiredUrl: process.env.LIWAN_DEMO_EXPIRED_URL || undefined,
   releaseRoutesDir: process.env.LIWAN_RELEASE_ROUTES_DIR,
   releaseAssetsDir: process.env.LIWAN_RELEASE_ASSETS_DIR,
   proxyToken: process.env.LIWAN_SHARED_PROXY_TOKEN,

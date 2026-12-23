@@ -800,7 +800,9 @@ IDLE_SWEEP_SECONDS = 60
 async def open_runtime_state(settings: Settings) -> tuple[TenantStates, ControlState]:
     """Open the release control state; tenant states open lazily, one pool per tenant database."""
     control = await open_control(settings.database_url)
-    directory = directory_for(settings.database_url, settings.tenancy_mode, settings.tenant_database, settings.tenant_registry_path)
+    directory = directory_for(
+        settings.database_url, settings.tenancy_mode, settings.tenant_database, settings.tenant_registry_path, settings.demo_registry_path,
+    )
     states = TenantStates(directory, settings.database_url, build_graph)
     return states, control
 

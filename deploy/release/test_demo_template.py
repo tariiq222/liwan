@@ -6,6 +6,7 @@ import fcntl
 import io
 import json
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -344,11 +345,8 @@ class CommandLineTests(unittest.TestCase):
         demo_name = demo_template.demo_template_name(IMAGE, MODULES)
         stale = demo_template.demo_template_name(OTHER_IMAGE, MODULES)
         with tempfile.TemporaryDirectory() as raw:
-            classifications = Path(raw) / 'classifications'
-            classifications.mkdir()
-            seed = Path(raw) / 'seed_demo.py'
-            seed.write_text('# synthetic demo seed\n', encoding='utf-8')
-            args = ['build', *self.ARGUMENTS, '--classification-dir', str(classifications), '--modules', 'liwan_core,liwan_api', '--seed-script', str(seed)]
+            classifications, _ = self.host_state(raw)
+            args = self.build_arguments(raw, classifications)
             self.assertEqual(self.main(args, FakeStack(databases=[base_name])), (0, f'{demo_name} built\n', ''))
             self.assertEqual(self.main(args, FakeStack(databases=[demo_name])), (0, f'{demo_name} exists\n', ''))
         stack = FakeStack(
@@ -357,18 +355,27 @@ class CommandLineTests(unittest.TestCase):
         )
         self.assertEqual(self.main(['prune', *self.ARGUMENTS, '--keep-tag', 'c' * 40], stack), (0, f'{stale} dropped\n', ''))
 
-    def test_build_waits_on_the_classification_directory_lock_the_effect_uses_and_gives_up_after_one_build(self):
+    def host_state(self, raw: str) -> tuple[Path, Path]:
+        """A control state directory as ``init-host.sh`` leaves it: the classification directory and the lock file beside it."""
+        classifications = Path(raw) / 'classifications'
+        classifications.mkdir()
+        lock = Path(raw) / 'demo-template.lock'
+        lock.touch()
+        lock.chmod(0o640)
+        return classifications, lock
+
+    def build_arguments(self, raw: str, classifications: Path) -> list[str]:
+        seed = Path(raw) / 'seed_demo.py'
+        seed.write_text('# synthetic demo seed\n', encoding='utf-8')
+        return ['build', *self.ARGUMENTS, '--classification-dir', str(classifications),
+                '--modules', 'liwan_core,liwan_api', '--seed-script', str(seed)]
+
+    def test_build_waits_on_the_lock_file_the_effect_uses_and_gives_up_after_one_build(self):
         base_name = tenant_template.template_name(IMAGE, MODULES)
         with tempfile.TemporaryDirectory() as raw:
-            state = Path(raw)
-            classifications = state / 'classifications'
-            classifications.mkdir()
-            seed = state / 'seed_demo.py'
-            seed.write_text('# synthetic demo seed\n', encoding='utf-8')
-            args = ['build', *self.ARGUMENTS, '--classification-dir', str(classifications),
-                    '--modules', 'liwan_core,liwan_api', '--seed-script', str(seed)]
-            (state / 'demo-template.lock').write_text('stray', encoding='utf-8')  # a leftover file locks nothing
-            holder = os.open(classifications, os.O_RDONLY | os.O_DIRECTORY)
+            classifications, lock = self.host_state(raw)
+            args = self.build_arguments(raw, classifications)
+            holder = os.open(lock, os.O_RDONLY)
             try:
                 fcntl.flock(holder, fcntl.LOCK_EX)  # a lazy effect build is running
                 stack = FakeStack(databases=[base_name])
@@ -380,32 +387,59 @@ class CommandLineTests(unittest.TestCase):
                 os.close(holder)
             self.assertEqual(self.main(args, FakeStack(databases=[base_name]))[0], 0)  # free again, and released after
 
-    def test_a_stray_lock_file_does_not_block_a_build(self):
+    def test_a_lock_held_on_the_classification_directory_blocks_nothing(self):
+        # Any local account can open that directory, so holding it must not delay a build.
         base_name = tenant_template.template_name(IMAGE, MODULES)
         with tempfile.TemporaryDirectory() as raw:
-            classifications = Path(raw) / 'classifications'
-            classifications.mkdir()
-            (Path(raw) / 'demo-template.lock').write_text('stray', encoding='utf-8')
-            os.chmod(Path(raw) / 'demo-template.lock', 0)
-            seed = Path(raw) / 'seed_demo.py'
-            seed.write_text('# synthetic demo seed\n', encoding='utf-8')
-            args = ['build', *self.ARGUMENTS, '--classification-dir', str(classifications), '--modules', 'liwan_core,liwan_api', '--seed-script', str(seed)]
-            self.assertEqual(self.main(args, FakeStack(databases=[base_name]))[0], 0)
+            classifications, _ = self.host_state(raw)
+            holder = os.open(classifications, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, holder)
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            with mock.patch.object(demo_template, 'DEMO_BUILD_WORST_CASE_SECONDS', 0):
+                self.assertEqual(self.main(self.build_arguments(raw, classifications), FakeStack(databases=[base_name]))[0], 0)
 
-    def test_the_lock_refuses_a_relative_missing_or_non_directory_path(self):
+    def test_a_missing_lock_file_refuses_the_build_and_is_never_created(self):
         with tempfile.TemporaryDirectory() as raw:
-            plain = Path(raw) / 'file'
-            plain.write_text('', encoding='utf-8')
-            link = Path(raw) / 'link'
-            link.symlink_to(raw)
-            for bad in (Path('classifications'), Path(raw) / 'missing', plain, link):
-                with self.subTest(path=str(bad)), self.assertRaisesRegex(TemplateError, '^template_lock_unavailable$'):
-                    with demo_template.build_lock(bad):
-                        self.fail('the lock must not be taken')
+            classifications, lock = self.host_state(raw)
+            lock.unlink()
+            stack = FakeStack(databases=[tenant_template.template_name(IMAGE, MODULES)])
+            code, out, err = self.main(self.build_arguments(raw, classifications), stack)
+            self.assertEqual((code, out, stack.calls), (1, '', []))
+            self.assertRegex(err, r'^demo template: template_lock_unavailable \(.*init-host\.sh\)\n$')
+            self.assertFalse(lock.exists())
 
-    def test_two_holders_of_one_directory_contend_and_the_lock_is_released_after_each(self):
+    def test_the_lock_refuses_an_entry_that_is_not_a_regular_file_closed_to_other_accounts(self):
+        def refused(directory):
+            with self.assertRaisesRegex(TemplateError, '^template_lock_unavailable$'):
+                with demo_template.build_lock(directory):
+                    self.fail('the lock must not be taken')
+
+        def link(lock, target):
+            target.touch()
+            target.chmod(0o640)
+            lock.symlink_to(target)
+
+        refused(Path('classifications'))  # a relative path names no host directory
+        for label, plant in (
+            ('symbolic link', lambda lock: link(lock, lock.with_name('elsewhere'))),
+            ('directory', lambda lock: lock.mkdir(mode=0o750)),
+            ('fifo', lambda lock: os.mkfifo(lock, 0o640)),
+        ):
+            with self.subTest(entry=label), tempfile.TemporaryDirectory() as raw:
+                classifications, lock = self.host_state(raw)
+                lock.unlink()
+                plant(lock)
+                refused(classifications)
+        for mode in (0o644, 0o642, 0o641):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as raw:
+                classifications, lock = self.host_state(raw)
+                lock.chmod(mode)
+                refused(classifications)
+                self.assertEqual(stat.S_IMODE(lock.stat().st_mode), mode)  # never repaired
+
+    def test_two_holders_contend_and_the_lock_is_released_after_each(self):
         with tempfile.TemporaryDirectory() as raw:
-            directory = Path(raw)
+            directory, _ = self.host_state(raw)
             ticks = []
             with mock.patch.object(demo_template, 'DEMO_BUILD_WORST_CASE_SECONDS', 0.05), \
                     mock.patch.object(demo_template, 'TEMPLATE_LOCK_POLL_SECONDS', 0.01):
@@ -419,8 +453,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_failed_build_exits_1_with_closed_code(self):
         with tempfile.TemporaryDirectory() as raw:
-            classifications = Path(raw) / 'classifications'
-            classifications.mkdir()
+            classifications, _ = self.host_state(raw)
             args = ['build', *self.ARGUMENTS, '--classification-dir', str(classifications), '--modules', 'liwan_core', '--seed-script', str(Path(raw) / 'absent.py')]
             self.assertEqual(self.main(args, FakeStack()), (1, '', 'demo template: demo_seed_script_missing\n'))
 

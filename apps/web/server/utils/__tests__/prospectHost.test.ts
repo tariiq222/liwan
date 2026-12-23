@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { isFindWorkspacePage, isProspectLogin, isProspectRequest } from '../prospectHost'
+import { isDemoHostPath, isFindWorkspacePage, isProspectLogin, isProspectRequest } from '../prospectHost'
 
 const TOKEN = 'p'.repeat(40)
 const config = { customerCommercialEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' }
@@ -49,6 +49,24 @@ describe('browser error reports on the LiwanOS public host', () => {
   it('still needs the host and the proxy token', () => {
     expect(isProspectRequest(request({ pathname: '/api/error-reports', method: 'POST', host: 'acme.liwan.example' }), config)).toBe(false)
     expect(isProspectRequest(request({ pathname: '/api/error-reports', method: 'POST', proxyToken: undefined }), config)).toBe(false)
+  })
+})
+
+describe('the demo form of the marketing site on the LiwanOS public host', () => {
+  it.each(['start', 'resend', 'verify', 'status'])('admits POST and the preflight of /api/commercial/demo/%s', action => {
+    const pathname = `/api/commercial/demo/${action}`
+    for (const method of ['POST', 'OPTIONS']) expect(isProspectRequest(request({ pathname, method }), config)).toBe(true)
+    for (const method of ['GET', 'HEAD', 'PUT', undefined]) expect(isProspectRequest(request({ pathname, method }), config)).toBe(false)
+    expect(isProspectRequest(request({ pathname, method: 'POST', host: 'acme.liwan.example' }), config)).toBe(false)
+    expect(isProspectRequest(request({ pathname, method: 'POST', proxyToken: undefined }), config)).toBe(false)
+    expect(isProspectRequest(request({ pathname, method: 'POST' }), { ...config, customerCommercialEnabled: false })).toBe(false)
+  })
+  it.each(['/api/commercial/demo/enter', '/api/commercial/demo/quote', '/api/commercial/demo', '/api/commercial/demo/start/', '/api/commercial/demo/redeem', '/demo', '/demo/enter', '/demo/quote'])('leaves %s to the tenant boundary', pathname => {
+    expect(isProspectRequest(request({ pathname, method: 'POST' }), config)).toBe(false)
+  })
+  it('names the paths of a demo workspace in every spelling a router may match', () => {
+    for (const path of ['/demo/enter', '/demo/quote', '/demo/enter/', '/Demo/Enter', '/demo/%65nter', '//demo//quote', '/api/commercial/demo/enter', '/api/commercial/demo/quote/']) expect(isDemoHostPath(path)).toBe(true)
+    for (const path of ['/demo', '/demo/enters', '/demo/enter/x', '/x/demo/enter', '/api/commercial/demo/start', '/api/demo/enter', '/demo/%']) expect(isDemoHostPath(path)).toBe(false)
   })
 })
 
