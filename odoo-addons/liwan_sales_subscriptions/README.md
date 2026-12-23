@@ -126,9 +126,10 @@ quotations.
 - A customer who opens only the link of the quotation sees neither the billing cycle nor the first billing day: the public page
   does not carry them, because `dump_public_quotation` has no hook for a bridge, and only the PDF states them. Terms should not
   be offered to customers before that page carries them.
-- Finance refuses to reset or cancel an invoice that has payments (422 `has_payments`). An accountant who first unallocates the
-  prepayment of a paid invoice, then resets, edits or posts it again, gets it unpaid: it is not reported created a second time.
-  The payment stays marked for the subscription: the accountant allocates it again in Finance, else the next invoice takes it.
+- Finance refuses to reset or cancel an invoice that has payments (422 `has_payments`), but an accountant may unallocate,
+  cancel or reset the prepayment itself. The paid invoice is then unpaid, and posting it again does not take the money back,
+  because it is not reported created a second time. A posted prepayment stays marked for the subscription: the accountant
+  allocates it again in Finance, else the next invoice takes it. A cancelled one settles nothing.
 - The money is settled only on the receivable account it was recorded on; an invoice on another one is refused at posting.
 
 ## Both modes
