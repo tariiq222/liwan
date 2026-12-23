@@ -15,7 +15,8 @@
    "services.proxy.ports[1].host_ip": "127.0.0.1",
    "services.proxy.ports[1].published": "18080",
    "services.proxy.volumes[6].source": "/srv/liwan/release-proof",
-   "services.web.volumes[1].source": "/srv/liwan/control/state/restore-registry"
+   "services.web.volumes[1].source": "/srv/liwan/control/state/restore-registry",
+   "services.web.volumes[3].source": "/srv/liwan/state/feedback-keys"
   }
  },
  "shared": {
@@ -31,6 +32,8 @@
   "set": {
    "configs.pgbouncer_ini.content": "[databases]\npostgres = host=db port=5432 auth_user=odoo pool_mode=session pool_size=3\n* = host=db port=5432 auth_user=odoo\n\n[pgbouncer]\nlisten_addr = 0.0.0.0\nlisten_port = 5432\nunix_socket_dir =\nuser = postgres\nauth_file = /etc/pgbouncer/userlist.txt\nauth_type = scram-sha-256\nignore_startup_parameters = extra_float_digits\npool_mode = transaction\nmax_client_conn = 140\ndefault_pool_size = 4\nreserve_pool_size = 2\nmax_db_connections = 180\n",
    "configs.pgbouncer_ini.name": "golden_pgbouncer_ini",
+   "networks.feedback_egress.internal": true,
+   "networks.feedback_egress.name": "golden_feedback_egress",
    "networks.tenant_storage.internal": true,
    "networks.tenant_storage.name": "golden_tenant_storage",
    "secrets.oci_naming_key.name": "golden_oci_naming_key",
@@ -43,6 +46,29 @@
    "services.db.mem_limit": "18253611008",
    "services.db.mem_reservation": "18253611008",
    "services.db.oom_score_adj": -900,
+   "services.feedback-egress.build.context": "<ROOT>/deploy/ai-egress",
+   "services.feedback-egress.build.dockerfile": "Dockerfile",
+   "services.feedback-egress.cap_drop[0]": "ALL",
+   "services.feedback-egress.command": null,
+   "services.feedback-egress.entrypoint": null,
+   "services.feedback-egress.environment.AI_EGRESS_HOSTS": "",
+   "services.feedback-egress.environment.AI_TENANT_EGRESS_DIR": "",
+   "services.feedback-egress.environment.EGRESS_DENY_PRIVATE": "yes",
+   "services.feedback-egress.expose[0]": "3128",
+   "services.feedback-egress.image": "liwan-ai-egress:release-placeholder",
+   "services.feedback-egress.logging.driver": "json-file",
+   "services.feedback-egress.logging.options.max-file": "5",
+   "services.feedback-egress.logging.options.max-size": "10m",
+   "services.feedback-egress.mem_limit": "134217728",
+   "services.feedback-egress.networks.edge": null,
+   "services.feedback-egress.networks.feedback_egress": null,
+   "services.feedback-egress.read_only": true,
+   "services.feedback-egress.restart": "unless-stopped",
+   "services.feedback-egress.security_opt[0]": "no-new-privileges:true",
+   "services.feedback-egress.tmpfs[0]": "/run:uid=13,gid=13,mode=0750",
+   "services.feedback-egress.tmpfs[1]": "/var/spool/squid:uid=13,gid=13,mode=0750",
+   "services.feedback-egress.tmpfs[2]": "/var/log/squid:uid=13,gid=13,mode=0750",
+   "services.feedback-egress.user": "proxy",
    "services.guard.mem_limit": "268435456",
    "services.odoo-egress.environment.AI_EGRESS_HOSTS": "api.authentica.sa,graph.facebook.com,lookaside.fbsbx.com,business-api.tiktok.com,.tiktokcdn.com,.tiktokcdn-us.com,.tiktokv.com,api.twilio.com,lookups.twilio.com,messaging.twilio.com,mms.twiliocdn.com,content.twilio.com,ksa.paymob.com,uae.paymob.com,accept.paymob.com,oman.paymob.com,api.moyasar.com,gw-fatoora.zatca.gov.sa,ctrl.email.me-jeddah-1.oci.oraclecloud.com,logging.me-jeddah-1.oci.oraclecloud.com",
    "services.odoo-egress.mem_limit": "134217728",
@@ -138,9 +164,16 @@
    "services.tenant-storage.volumes[0].target": "/opt/liwan/oci_provision.py",
    "services.tenant-storage.volumes[0].type": "bind",
    "services.tiktok-relay.mem_limit": "268435456",
+   "services.web.depends_on.feedback-egress.condition": "service_started",
+   "services.web.depends_on.feedback-egress.required": true,
+   "services.web.environment.NUXT_FEEDBACK_INTAKE_PROXY_URL": "http://feedback-egress:3128",
    "services.web.environment.NUXT_SESSION_CHECK_CONCURRENCY": "4",
    "services.web.environment.NUXT_SESSION_CHECK_TIMEOUT_MS": "",
-   "services.web.mem_limit": "1073741824"
+   "services.web.mem_limit": "1073741824",
+   "services.web.networks.feedback_egress": null,
+   "services.web.volumes[3].read_only": true,
+   "services.web.volumes[3].target": "/etc/liwan-feedback",
+   "services.web.volumes[3].type": "bind"
   }
  },
  "staging": {
@@ -151,7 +184,8 @@
    "services.guard.volumes[1].source": "/srv/liwan-staging/control/state/restore-registry",
    "services.odoo.volumes[2].source": "/srv/liwan-staging/control/state/classifications",
    "services.proxy.volumes[6].source": "/srv/liwan-staging/release-proof",
-   "services.web.volumes[1].source": "/srv/liwan-staging/control/state/restore-registry"
+   "services.web.volumes[1].source": "/srv/liwan-staging/control/state/restore-registry",
+   "services.web.volumes[3].source": "/srv/liwan-staging/state/feedback-keys"
   }
  }
 }
