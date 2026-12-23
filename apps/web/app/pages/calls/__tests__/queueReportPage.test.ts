@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import * as dates from '@liwan/ui/app/utils/formatDate'
 import * as registry from '../../../modules/registry'
+import * as accessPolicy from '../../../utils/accessPolicy'
 import * as helpers from '../../../components/telephony/queueReport'
 
 const pass = Vue.defineComponent({ setup(_, { slots }) { return () => Vue.h('div', [slots.actions?.(), slots.filters?.(), slots.default?.()]) } })
@@ -20,7 +21,7 @@ async function reportPage(query: Record<string, unknown>, action?: 'queue' | 'cl
       useApi: () => ({ $api: (_path: string, options: { query: Record<string, unknown> }) => { requests.push(options.query); return Promise.resolve({}) } }),
     },
     modules: {
-      '@liwan/contracts': contracts, '@/modules/registry': registry, '@liwan/ui/app/utils/formatDate': dates, '@/components/telephony/queueReport': helpers,
+      '@liwan/contracts': contracts, '@/modules/registry': registry, '@/utils/accessPolicy': accessPolicy, '@liwan/ui/app/utils/formatDate': dates, '@/components/telephony/queueReport': helpers,
       '@/components/telephony/TelephonyQueueReportTable.vue': { __esModule: true, default: Vue.defineComponent({ render: () => Vue.h('p', 'report-data-visible') }) }, '@/components/telephony/TelephonyReportSchedulesCard.vue': { __esModule: true, default: Vue.defineComponent({ render: () => Vue.h('p', 'schedules-visible') }) },
       '@/composables/telephony/queuePresentation': { TELEPHONY_QUEUES_FEATURE: 'telephony.queues', useTelephonyQueuesQuery: (enabled: { value: boolean }) => { queueEnabled.push(enabled.value); return { data: Vue.ref({ items: [] }) } } },
       '@/composables/telephony/useReportSchedules': { useReportScheduleAccess: () => Vue.ref(true) }, '@/utils/saveBlob': { saveBlob: () => {} },

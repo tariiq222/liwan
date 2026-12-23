@@ -5,7 +5,7 @@ import { storyContext } from '../support/context'
 const queue = { queue: { id: 4, name: 'خدمة العملاء' }, state: 'ready' as const, measuredAt: '2026-12-12T08:00:00Z', waitingSeconds: [42, 18], activeCalls: [{ agent: { id: 8, name: 'سارة' }, connectedSeconds: 60 }] }
 const meta = {
   title: 'Telephony/QueueOverview', component: TelephonyQueueOverview,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/calls/agents.vue:113', 'قياسات الطوابير دون بيانات العملاء.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/calls/agents.vue:114', 'قياسات الطوابير دون بيانات العملاء.') },
   args: { snapshot: { items: [queue], total: 1, cellState: 'ready' }, loading: false, error: false, now: Date.parse('2026-12-12T08:00:10Z') },
 } satisfies Meta<typeof TelephonyQueueOverview>
 export default meta

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appRootFallback, canReachPath, firstAllowedPath } from '../../../utils/accessPolicy'
+import { appRootFallback, canReach, canReachPath, firstAllowedPath, planDenialCode } from '../../../utils/accessPolicy'
 import manifest from '../manifest'
 import ar from '../../../../i18n/locales/ar/inbox.json'
 import en from '../../../../i18n/locales/en/inbox.json'
@@ -275,5 +275,38 @@ describe('inbox landing and root fallback for single-capability roles', () => {
     const identity = withFeatures([capability], features)
     expect(appRootFallback(identity, '/inbox')).toBeNull()
     expect(firstAllowedPath(identity)).toBe(expectedFirst)
+  })
+})
+
+describe.each([false, true])('a tenant that can only read the inbox (demo %s)', (is_demo) => {
+  const CAPABILITIES = [
+    'inbox.conversations.read', 'inbox.conversations.reply', 'inbox.settings.manage', 'inbox.channels.manage', 'inbox.campaigns.manage',
+    'inbox.templates.manage', 'inbox.flows.manage', 'inbox.automation.manage', 'inbox.catalog.manage', 'inbox.reports.read',
+  ]
+  const FEATURES = ['inbox.enabled', 'inbox.campaigns', 'inbox.templates', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports']
+  const reader = { capabilities: CAPABILITIES, platform: { readable_features: FEATURES, writable_features: [], is_demo } }
+
+  it.each([
+    '/inbox', '/inbox/5', '/inbox/5/info', '/inbox/campaigns', '/inbox/campaigns/3', '/inbox/campaigns/audiences', '/inbox/campaigns/audiences/3',
+    '/inbox/templates', TEMPLATES, `${TEMPLATES}/9`, '/inbox/flows', '/inbox/flows/channels/4', '/inbox/flows/channels/4/9', '/inbox/flows/9',
+    '/inbox/canned-replies', '/inbox/catalog', '/inbox/catalog/2', '/inbox/catalog/2/items/7', '/inbox/rules', '/inbox/rules/3', '/inbox/reports', '/inbox/orders',
+    '/settings/apps/inbox', '/settings/apps/inbox/working-hours', '/settings/apps/inbox/auto-messages/4', CHANNEL, `${CHANNEL}/health`,
+    `${CHANNEL}/profile`, `${CHANNEL}/automation`, `${CHANNEL}/shortcuts`, `${CHANNEL}/import`,
+  ])('opens %s', (path) => {
+    expect(canReachPath(reader, path)).toBe(true)
+    expect(planDenialCode(reader, path)).toBeNull()
+  })
+
+  it.each([
+    '/inbox/campaigns/new', '/inbox/campaigns/audiences/new', `${TEMPLATES}/new`, '/inbox/flows/channels/4/new', '/inbox/canned-replies/new',
+    '/inbox/canned-replies/3/edit', '/inbox/catalog/new', '/inbox/catalog/2/items/new', '/inbox/rules/new',
+    '/settings/apps/inbox/channels/new', '/settings/apps/inbox/departments/new', '/settings/apps/inbox/departments/3/edit',
+  ])('closes %s', (path) => {
+    expect(canReachPath(reader, path)).toBe(false)
+    expect(planDenialCode(reader, path)).toBe('feature_not_included')
+  })
+
+  it('offers no change through any capability', () => {
+    for (const capability of CAPABILITIES.filter(key => !key.endsWith('.read'))) expect(canReach(reader, capability), capability).toBe(false)
   })
 })

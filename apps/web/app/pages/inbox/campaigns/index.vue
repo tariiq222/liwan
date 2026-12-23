@@ -7,7 +7,8 @@ import { useInboxCampaignKpis } from '@/composables/inbox/useInboxKpis'
 const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const createTo = computed(() => ({ path: '/inbox/campaigns/new', query: route.query }))
+const { can } = useAccess()
+const createTo = computed(() => can('inbox.campaigns.manage') ? { path: '/inbox/campaigns/new', query: route.query } : undefined)
 // The summary strip counts the whole list under the search and the channel; each tile adds its own state.
 const { shown: kpisShown } = useKpiVisibility()
 const filters = computed(() => parseCampaignListRoute(route.query))

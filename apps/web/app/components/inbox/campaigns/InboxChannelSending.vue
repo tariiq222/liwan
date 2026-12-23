@@ -6,7 +6,7 @@ import { useInboxChannelSending, usePatchInboxChannelSending, useRefreshInboxCha
 // the whole business account), and whether marketing templates go through the Marketing Messages API. On the channel page
 // the tier and quality are the tiles above, so only the budget and the API choice are added; a campaign page also shows
 // them. Only a channel manager changes the API; whoever runs campaigns may refresh from Meta.
-const props = defineProps<{ channelId: number; canEdit: boolean; showHealth?: boolean }>()
+const props = defineProps<{ channelId: number; canEdit: boolean; showHealth?: boolean; readonly?: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -29,7 +29,7 @@ function runRefresh() {
 
 <template>
   <SharedRecordSection variant="panel" :title="t('inbox.campaigns.sending.title')" :description="t('inbox.campaigns.sending.description')" data-testid="inbox-channel-sending">
-    <template #actions>
+    <template v-if="!props.readonly" #actions>
       <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-refresh-cw" :loading="refreshing" :disabled="off" :label="t('inbox.health.refresh')" data-testid="inbox-sending-refresh" @click="runRefresh" />
     </template>
     <SharedLoadingSkeleton v-if="query.isPending.value" />

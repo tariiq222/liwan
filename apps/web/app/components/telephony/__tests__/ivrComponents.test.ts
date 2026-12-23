@@ -50,7 +50,7 @@ import * as contracts from '@liwan/contracts'
 import { ApiError } from '../../../composables/useApi'
 import * as routing from '../../../composables/telephony/ivrRouting'
 import { vi } from 'vitest'
-function mountPrompts() {
+function mountPrompts(locks:{disabled?:boolean;readonly?:boolean}={}) {
  const filename=new URL('../TelephonyPromptManager.vue',import.meta.url).pathname
  const code=ts.transpileModule(compileScript(parse(readFileSync(filename,'utf8'),{filename}).descriptor,{id:'prompts',inlineTemplate:true}).content,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
  const api=vi.fn(async()=>({contentBase64:'UklGRg=='}))
@@ -59,7 +59,7 @@ function mountPrompts() {
  const modules:Record<string,unknown>={'vue':Vue,'@liwan/contracts':contracts,'../../composables/telephony/ivrRouting':routing,'../../composables/useApi':{ApiError}}
  new Function('require','exports',...Object.keys(globals),code)((name:string)=>{if(name in modules)return modules[name];throw new Error(name)},exports,...Object.values(globals))
  const configs=[{menus:[],bindings:[],closedPromptId:7}]
- const app=renderer.createApp({render:()=>Vue.h(exports.default!,{prompts:[{id:7,name:'Closed',durationMs:5000},{id:8,name:'Welcome',durationMs:2000}],configs,disabled:false})})
+ const app=renderer.createApp({render:()=>Vue.h(exports.default!,{prompts:[{id:7,name:'Closed',durationMs:5000},{id:8,name:'Welcome',durationMs:2000}],configs,disabled:false,...locks})})
  const container=Vue.defineComponent({setup(_,{slots}){return()=>Vue.h('div',null,slots.default?.())}})
  for(const name of ['SharedRecordSection','SharedSubCard','UFormField','UAlert'])app.component(name,container)
  app.component('UButton',Vue.defineComponent({props:['label','disabled'],setup(props,{attrs}){return()=>Vue.h('button',{...attrs,disabled:props.disabled},props.label)}}))
@@ -74,6 +74,16 @@ describe('IVR prompt media management',()=>{
   const screen=mountPrompts()
   expect(byId(screen.root,'prompt-delete-7').props.disabled).toBe(true)
   expect(byId(screen.root,'prompt-delete-8').props.disabled).toBe(false)
+  byId(screen.root,'prompt-preview-8').props.onClick()
+  await new Promise(resolve=>setTimeout(resolve));await Vue.nextTick()
+  expect(byId(screen.root,'prompt-audio').props.src).toBe('data:audio/wav;base64,UklGRg==')
+  screen.app.unmount()
+ })
+ it('still plays a recording in a read-only workspace and offers no upload or delete',async()=>{
+  const screen=mountPrompts({disabled:true,readonly:true})
+  expect(byId(screen.root,'prompt-upload')).toBeUndefined()
+  expect(byId(screen.root,'prompt-delete-8')).toBeUndefined()
+  expect(byId(screen.root,'prompt-preview-8').props.disabled).toBe(false)
   byId(screen.root,'prompt-preview-8').props.onClick()
   await new Promise(resolve=>setTimeout(resolve));await Vue.nextTick()
   expect(byId(screen.root,'prompt-audio').props.src).toBe('data:audio/wav;base64,UklGRg==')
@@ -101,7 +111,7 @@ describe('IVR prompt media management',()=>{
  })
 })
 import * as destinations from '../../../composables/telephony/destinationDraft'
-function mountEditor(initial?: contracts.TelephonyIvrConfig) {
+function mountEditor(initial?: contracts.TelephonyIvrConfig, locks:{disabled?:boolean;readonly?:boolean}={}) {
  const filename=new URL('../TelephonyIvrEditor.vue',import.meta.url).pathname
  const code=ts.transpileModule(compileScript(parse(readFileSync(filename,'utf8'),{filename}).descriptor,{id:'editor',inlineTemplate:true}).content,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
  const exports:{default?:Vue.Component}={}
@@ -109,7 +119,7 @@ function mountEditor(initial?: contracts.TelephonyIvrConfig) {
  const globals={ref:Vue.ref,computed:Vue.computed,watch:Vue.watch,useHydrated:()=>Vue.ref(true),useI18n:()=>({t:(key:string)=>key})}
  new Function('require','exports',...Object.keys(globals),code)((name:string)=>{if(name in modules)return modules[name];throw new Error(name)},exports,...Object.values(globals))
  const value=Vue.ref<contracts.TelephonyIvrConfig>(initial ?? {menus:[{key:'main',name:'Main',promptId:4,timeoutSeconds:5,attempts:2,options:[{digit:'1',destination:{type:'extension',extensionId:9}}],fallback:{type:'hangup'}}],bindings:[{lineId:2,number:'+966111111111',menuKey:'main'}],closedPromptId:null})
- const app=renderer.createApp({render:()=>Vue.h(exports.default!,{modelValue:value.value,active:JSON.parse(JSON.stringify(value.value)),lines:[{id:2,name:'Main',numbers:[{number:'+966111111111',followBusinessHours:false,destination:null}]}],hours:undefined,prompts:[{id:4,name:'Welcome',durationMs:1000}],extensions:[{value:'9',label:'1009'}],queues:[],disabled:false,'onUpdate:modelValue':(next:contracts.TelephonyIvrConfig)=>{value.value=next}})})
+ const app=renderer.createApp({render:()=>Vue.h(exports.default!,{modelValue:value.value,active:JSON.parse(JSON.stringify(value.value)),lines:[{id:2,name:'Main',numbers:[{number:'+966111111111',followBusinessHours:false,destination:null}]}],hours:undefined,prompts:[{id:4,name:'Welcome',durationMs:1000}],extensions:[{value:'9',label:'1009'}],queues:[],disabled:false,...locks,'onUpdate:modelValue':(next:contracts.TelephonyIvrConfig)=>{value.value=next}})})
  const container=Vue.defineComponent({setup(_,{slots}){return()=>Vue.h('div',null,slots.default?.())}})
  for(const name of ['SharedRecordSection','SharedSubCard','UFormField','UAlert','SharedEmptyState'])app.component(name,container)
  app.component('UButton',Vue.defineComponent({props:['label','disabled'],setup(props,{attrs}){return()=>Vue.h('button',{...attrs,disabled:props.disabled},props.label)}}))
@@ -117,6 +127,14 @@ function mountEditor(initial?: contracts.TelephonyIvrConfig) {
  const root=node();app.mount(root);return{app,root,value}
 }
 describe('IVR editor draft interactions',()=>{
+ it('keeps listening to a menu greeting while the draft is locked',async()=>{
+  const screen=mountEditor(undefined,{disabled:true,readonly:true})
+  byId(screen.root,'select-menu').props.onClick();await Vue.nextTick()
+  const listen=all(screen.root).find(item=>item.type==='button'&&item.children.some(child=>child.text==='telephony.ivr.prompts.listen'))!
+  expect(listen.props.disabled).toBe(false)
+  expect(byId(screen.root,'ivr-add-option')).toBeUndefined()
+  screen.app.unmount()
+ })
  it('restores direct routing by removing only a draft number binding',async()=>{
   const screen=mountEditor()
   byId(screen.root,'select-number').props.onClick();await Vue.nextTick()
@@ -156,7 +174,7 @@ describe('IVR editor draft interactions',()=>{
 })
 
 import { useIvrWorkspace } from '../../../composables/telephony/useIvrWorkspace'
-async function mountWorkspacePage(allowed = true, conflict = false) {
+async function mountWorkspacePage(allowed = true, conflict = false, writable = allowed) {
  const filename=new URL('../TelephonyIvrWorkspace.vue',import.meta.url).pathname
  const code=ts.transpileModule(compileScript(parse(readFileSync(filename,'utf8'),{filename}).descriptor,{id:'workspace-page',inlineTemplate:true}).content,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
  const initial={revision:3,draft:routing.emptyIvr(),active:routing.emptyIvr(),pending:false}
@@ -180,7 +198,7 @@ async function mountWorkspacePage(allowed = true, conflict = false) {
  }
  const editor=Vue.defineComponent({props:['modelValue','disabled'],emits:['update:modelValue'],setup(props,{emit}){return()=>Vue.h('button',{'data-testid':'edit-draft',disabled:props.disabled,onClick:()=>emit('update:modelValue',{...props.modelValue,closedPromptId:7})})}})
  const exports:{default?:Vue.Component}={}
- const globals={ref:Vue.ref,computed:Vue.computed,watch:Vue.watch,useI18n:()=>({t:(key:string)=>key}),useHydrated:()=>Vue.ref(true),useAccess:()=>({can:()=>allowed}),useMe:()=>({me:Vue.ref({})}),useApi:()=>({$api:api})}
+ const globals={ref:Vue.ref,computed:Vue.computed,watch:Vue.watch,useI18n:()=>({t:(key:string)=>key}),useHydrated:()=>Vue.ref(true),useAccess:()=>({can:()=>writable,canView:()=>allowed}),useMe:()=>({me:Vue.ref({})}),useApi:()=>({$api:api})}
  vi.stubGlobal('useI18n',globals.useI18n)
  const modules:Record<string,unknown>={'vue':Vue,'@liwan/contracts':contracts,'@tanstack/vue-query':{useQuery,useQueryClient:()=>({setQueryData:(key:unknown,value:any)=>{cache.get(JSON.stringify(key))!.value=value;stored.value=value}})},'@/modules/registry':{hasFeature:(_me:unknown,key:string)=>key==='telephony.ivr'},'@/composables/telephony/ivrRouting':routing,'@/composables/telephony/useIvrWorkspace':{useIvrWorkspace},'@/composables/telephony/linePresentation':{TELEPHONY_LINES_KEY:['telephony','lines'],TELEPHONY_EXTENSIONS_KEY:['telephony','extensions']},'@/composables/telephony/queuePresentation':{TELEPHONY_QUEUES_KEY:['telephony','queues']},'@/composables/telephony/destinationDraft':destinations,'./TelephonyIvrReview.vue':Vue.defineComponent({render:()=>Vue.h('div')}),'@/components/telephony/TelephonyIvrEditor.vue':editor,'@/components/telephony/TelephonyPromptManager.vue':Vue.defineComponent({render:()=>Vue.h('div')})}
  new Function('require','exports',...Object.keys(globals),code)((name:string)=>{if(name in modules)return modules[name];throw new Error(name)},exports,...Object.values(globals))
@@ -244,6 +262,14 @@ describe('routed IVR workspace API integration',()=>{
   expect(Boolean(byId(screen.root,'forbidden'))).toBe(true)
   expect(Boolean(byId(screen.root,'edit-draft'))).toBe(false)
   expect(screen.api).not.toHaveBeenCalled()
+  screen.app.unmount()
+ })
+ it('shows the menus of a read-only telephony with no save or activate control',async()=>{
+  const screen=await mountWorkspacePage(true,false,false)
+  expect(Boolean(byId(screen.root,'forbidden'))).toBe(false)
+  expect(byId(screen.root,'edit-draft').props.disabled).toBe(true)
+  expect(byId(screen.root,'ivr-save')).toBeUndefined()
+  expect(byId(screen.root,'ivr-activate')).toBeUndefined()
   screen.app.unmount()
  })
 })
