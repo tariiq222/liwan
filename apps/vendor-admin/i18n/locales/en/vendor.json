@@ -769,6 +769,10 @@
         "customer_terms": {
           "created": "Customer terms saved"
         },
+        "demo": {
+          "dropped": "Temporary demo ended",
+          "extended": "Temporary demo extended"
+        },
         "entitlement": {
           "manual_granted": "Permanent entitlement granted by hand"
         },
@@ -889,7 +893,9 @@
           "suspended": "Subscription suspended"
         },
         "tenant": {
+          "adopted": "Installation adopted from another control plane",
           "billing_source_adopted": "Installation linked to the billing source (Liwan)",
+          "hosting_changed": "Installation hosting changed",
           "operations": {
             "disabled": "Installation operations disabled",
             "enabled": "Installation operations enabled"
@@ -987,6 +993,7 @@
         "plan": "Plan",
         "bundle": "Add-on",
         "catalog": "Applications release",
+        "demo": "Temporary demo",
         "other": "Record",
         "lead": "Lead"
       },

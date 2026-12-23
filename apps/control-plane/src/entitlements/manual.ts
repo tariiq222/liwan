@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { MAX_ENTITLEMENT_LIMIT, MAX_USERS, type CatalogRelease } from '@liwan/commercial-contracts'
+import { canonicalJson, MAX_ENTITLEMENT_LIMIT, MAX_USERS, type CatalogRelease } from '@liwan/commercial-contracts'
 import { CommercialError, compileEntitlements, DERIVED_LIMIT_KEYS, isSellable, limitScopes } from '@liwan/commercial-contracts/server'
 import { assertBillingSettled, parkBillingSubscription } from '../commercial/billing-handover.js'
 import { deliveredEntitlement, inJobKeyOrder } from '../commercial/ai-ledger.js'
@@ -62,6 +62,16 @@ async function compileInternal(client: PoolClient, apps: ManualGrantInput['apps'
   }
 }
 
+/**
+ * Whether two entitlements are the same grant: the modules, every feature and limit, and the version of the compiler that wrote them. Not
+ * the digest: it also covers the id of the catalog release, which every control database draws at random, so the same grant on a
+ * workspace adopted from another control database has another digest.
+ */
+function sameGrant(a: ReleaseEntitlement, b: ReleaseEntitlement): boolean {
+  const granted = ({ modules, features, compiler_version }: ReleaseEntitlement) => canonicalJson({ modules, features, compiler_version })
+  return granted(a) === granted(b)
+}
+
 /** The state of the newest non-AI reconfigure job of the tenant that is queued, running or waiting for the operator, or undefined. */
 async function deliveryInFlight(client: PoolClient, tenantId: string): Promise<{ state: string; releaseId: string } | undefined> {
   const job = (await client.query(`SELECT state,payload#>>'{authority,order_id}' AS release_id FROM shared_jobs WHERE control_tenant_id=$1
@@ -103,13 +113,13 @@ async function prepare(client: PoolClient, input: ManualGrantInput): Promise<Pla
     const flight = await deliveryInFlight(client, tenantId)
     if (flight) {
       const queued = await releaseOf(client, flight.releaseId)
-      if (queued?.source === 'manual' && queued.entitlement.digest === entitlement.digest && queued.authorized && flight.state !== 'needs_intervention') return { outcome: 'already_queued', digest: entitlement.digest }
+      if (queued?.source === 'manual' && sameGrant(queued.entitlement, entitlement) && queued.authorized && flight.state !== 'needs_intervention') return { outcome: 'already_queued', digest: queued.entitlement.digest }
       throw new Error(`a delivery to this tenant is ${flight.state}; finish or cancel it first (operation-retry, operation-cancel)`)
     }
     // Granted already only when nothing authorized waits behind it: an unapplied release left by a failed delivery is replaced by this grant.
     const unapplied = await client.query("SELECT 1 FROM entitlement_releases WHERE control_tenant_id=$1 AND source='manual' AND authorized AND applied_at IS NULL", [tenantId])
     const applied = state.applied_release_id ? await releaseOf(client, state.applied_release_id) : undefined
-    if (!unapplied.rowCount && applied?.source === 'manual' && applied.entitlement.digest === entitlement.digest) return { outcome: 'already_granted', digest: entitlement.digest }
+    if (!unapplied.rowCount && applied?.source === 'manual' && sameGrant(applied.entitlement, entitlement)) return { outcome: 'already_granted', digest: applied.entitlement.digest }
   }
   return { binding, customerId, entitlement, apps, source, liftNonPayment: state.status === 'suspended' && state.suspension_reason === 'non_payment' }
 }

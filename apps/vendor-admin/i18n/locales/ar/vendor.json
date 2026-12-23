@@ -769,6 +769,10 @@
         "customer_terms": {
           "created": "حفظ شروط عميل"
         },
+        "demo": {
+          "dropped": "إنهاء تجربة مؤقتة",
+          "extended": "تمديد تجربة مؤقتة"
+        },
         "entitlement": {
           "manual_granted": "منح استحقاق دائم يدويًا"
         },
@@ -889,7 +893,9 @@
           "suspended": "تعليق اشتراك"
         },
         "tenant": {
+          "adopted": "استلام مساحة من خادم آخر",
           "billing_source_adopted": "ربط مساحة بمصدر الفوترة (ليوان)",
+          "hosting_changed": "تغيير مكان استضافة المساحة",
           "operations": {
             "disabled": "تعطيل عمليات النسخة",
             "enabled": "تفعيل عمليات النسخة"
@@ -987,6 +993,7 @@
         "plan": "باقة",
         "bundle": "إضافة",
         "catalog": "إصدار تطبيقات",
+        "demo": "تجربة مؤقتة",
         "other": "سجل",
         "lead": "استفسار"
       },

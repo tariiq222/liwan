@@ -9,7 +9,7 @@
 export const TOOL_VERSION = '1'
 export const ARCHIVE_FORMAT = 'liwan-billing-archive/1'
 /** The newest migration this registry was written against. A database on another version aborts the run. */
-export const SCHEMA_VERSION = 101
+export const SCHEMA_VERSION = 104
 
 /** Why a row is left out of an archive table. A row matching none of its table's exclusions is archived. */
 export type Exclusion = { reason: string; where: string; listIds?: boolean }
@@ -421,6 +421,8 @@ export const NOT_BILLING: { name: string; reason: string }[] = [
   { name: 'catalog_entries', reason: 'catalog source documents of the engine; the release rows keep their digests' },
   { name: 'control_plane_state', reason: 'platform markers of the control plane (only restored_at is read, for the manifest)' },
   ...['operations', 'operation_events', 'restore_approvals', 'tenant_storage', 'usage_collection_attempts', 'usage_snapshots'].map(name => ({ name, reason: 'tenant operations and usage telemetry' })),
+  ...['demo_claims', 'demo_codes', 'demo_deliveries', 'demo_handoffs', 'demo_quotes', 'demo_registry_state', 'demo_requests', 'demo_sessions']
+    .map(name => ({ name, reason: "disposable demos: visitors' requests and worker state, no customer and no billing record" })),
   { name: 'platform_actors', reason: 'which Liwan user holds which platform capability: access grants of staff' },
   { name: 'platform_audit_events', reason: 'the log of platform API calls (actor, capability, route, result): staff activity, not billing records' },
   { name: 'public_contact_requests', reason: 'site contact requests: personal data of leads' },

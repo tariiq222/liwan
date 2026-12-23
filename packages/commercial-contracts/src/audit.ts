@@ -18,7 +18,7 @@ export const AUDIT_ACTIONS = [
   'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated',
   'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'catalog.imported', 'catalog.publish', 'catalog.sync_failed', 'catalog.validate', 'catalog_release.created', 'catalog_release.entitlement_incompatible',
-  'customer.admin_login_changed', 'customer_terms.created', 'entitlement.manual_granted', 'free_base_lock.failed', 'invitation.reissued',
+  'customer.admin_login_changed', 'customer_terms.created', 'demo.dropped', 'demo.extended', 'entitlement.manual_granted', 'free_base_lock.failed', 'invitation.reissued',
   'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported', 'lead.updated', 'order.accepted', 'order.cancelled',
   'payment.bank_transfer_duplicate', 'payment.bank_transfer_received', 'payment.card_not_saved', 'payment.direct_payment_missing', 'payment.duplicate_charge', 'payment.duplicate_refunded',
   'payment.form_attempt_closed', 'payment.form_attempt_needs_review', 'payment.form_declined', 'payment.form_hint_rejected', 'payment.form_payment_refunded', 'payment.form_payment_rejected',
@@ -34,6 +34,7 @@ export const AUDIT_ACTIONS = [
   'shared_onboarding.reserved', 'shared_restore.completed',
   'subscription.billing_source_activated', 'subscription.billing_source_deactivated', 'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed', 'subscription.resumed', 'subscription.suspended',
   'tenant.billing_source_adopted', 'tenant.operations.disabled', 'tenant.operations.enabled', 'tenant.registered', 'tenant.vendor_resumed', 'tenant.vendor_suspended',
+  'tenant.adopted', 'tenant.hosting_changed',
   'tenant_deletion.armed', 'tenant_deletion.card_not_deleted', 'tenant_deletion.code_invalidated', 'tenant_deletion.code_sent', 'tenant_deletion.committed', 'tenant_deletion.confirmed', 'tenant_deletion.deleted',
   'tenant_deletion.deleting', 'tenant_deletion.disarmed', 'tenant_deletion.due', 'tenant_deletion.hold_extended', 'tenant_deletion.hold_rearmed', 'tenant_deletion.hold_rearmed_after_restore', 'tenant_deletion.marker_stamped',
   'tenant_deletion.plan_refrozen', 'tenant_deletion.requested', 'tenant_deletion.returned_to_hold_after_restore', 'tenant_deletion.stuck', 'tenant_deletion.withdrawn',
@@ -65,7 +66,7 @@ export const auditListQuerySchema = z.strictObject({
 }).refine(query => !query.from || !query.to || query.from <= query.to, { path: ['to'], message: 'The end day precedes the start day' })
 export type AuditListQuery = z.infer<typeof auditListQuerySchema>
 
-export const auditSubjectKindSchema = z.enum(['account', 'customer', 'tenant', 'order', 'subscription', 'invoice', 'adjustment', 'lead', 'shared_job', 'plan', 'bundle', 'catalog', 'other'])
+export const auditSubjectKindSchema = z.enum(['account', 'customer', 'tenant', 'order', 'subscription', 'invoice', 'adjustment', 'lead', 'shared_job', 'plan', 'bundle', 'catalog', 'demo', 'other'])
 export type AuditSubjectKind = z.infer<typeof auditSubjectKindSchema>
 
 /** What the stored subject string refers to; `name` is resolved server-side and null when the record is gone or unnamed. */
