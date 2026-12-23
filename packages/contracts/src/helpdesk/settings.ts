@@ -17,6 +17,8 @@ export const HelpdeskSettingsSchema = z.object({
   resolution_hours: z.number().int().nonnegative(),
   portal_enabled: z.boolean(),
   customer_stage_mail: CustomerStageMailSchema,
+  requester_ack_mail: z.boolean(),
+  requester_reply_mail: z.boolean(),
   auto_close_days: z.number().int().nonnegative(),
   auto_close_stage_ids: z.array(z.number().int().positive()),
   options: z.object({
@@ -42,6 +44,8 @@ export const HelpdeskSettingsPatchSchema = z.object({
   resolution_hours: z.number().int().min(0).max(8760).optional(),
   portal_enabled: z.boolean().optional(),
   customer_stage_mail: CustomerStageMailSchema.optional(),
+  requester_ack_mail: z.boolean().optional(),
+  requester_reply_mail: z.boolean().optional(),
   auto_close_days: z.number().int().min(0).max(365).optional(),
   auto_close_stage_ids: z.array(z.number().int().positive()).optional(),
 }).strict()

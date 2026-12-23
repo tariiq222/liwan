@@ -118,10 +118,12 @@ adjustment kind:    credit_note (money owed back to the customer), debit_note.
 adjustment status:  pending, applied, refunded, void.  cause: why it was raised (vendor_refund, duplicate_payment, provider_refund, payment_after_cancellation, automatic_refund, fulfillment_failure, transfer_rejected).
 attempt status:     created, redirected, pending, succeeded, failed, canceled, unknown.  attempt kind: hosted_invoice, form, saved_card, bank_transfer.
 order payment_state: not_required, awaiting_payment, paid, refund_pending, refunded, reversed.
+entitlement source: billing (this control plane's own billing engine), billing_source (the Liwan instance bills the customer), manual (granted by the team). entitlement_source_switches has one row per change.
+pack credit state:  unmapped (product code not known yet), held (waiting, see cause), credited, refused (see cause).
 
 What is not in the archive
 --------------------------
-Card tokens (not even whether a saved card has one), provider secrets and payer links, confirmation codes, and the contact names and logins of administrators are never archived.
+Card tokens (not even whether a saved card has one), provider secrets, payer links and customer portal links, confirmation codes, and the contact names and logins of administrators are never archived.
 schema.json lists, per table, the columns that are withheld and why. Free-form operational detail (error texts, details of deletion steps) is withheld too; manifest.json counts what was dropped.
 
 Checking an archive

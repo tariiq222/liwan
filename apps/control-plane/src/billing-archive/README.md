@@ -28,21 +28,21 @@ anomalies and file paths, never customer data (workspace slugs are counted, not 
 
 The registry (`registry.ts`) is the single list. Every run proves it against `pg_catalog` (not `information_schema`,
 which hides what the role cannot access): a table or column that is not declared, a registry column that does not
-exist or sits on another type, a schema version other than 99, a table outside the archive with a foreign key into an
+exist or sits on another type, a schema version other than the registry's `SCHEMA_VERSION`, a table outside the archive with a foreign key into an
 archived one (customers and tenants are anchors and exempt), or a column the role cannot read aborts the run.
 
 | Tier | Tables |
 | --- | --- |
 | A, the financial record | invoices, invoice_lines, invoice_adjustments, invoice_due_extensions, payment_attempts, payment_events, payment_methods, payment_receipts, bank_transfer_claims, orders, customers, tenants, billing_settings |
-| B, what it points at and the process around it | subscriptions, subscription_revisions, commercial_quotes, renewals, ai_topups, free_base_locks, customer_terms_revisions, pricing_policy_revisions, plan_revisions, bundle_revisions, commercial_plans, commercial_bundles, revision_references, catalog_releases, fulfillment_effects, commercial_branches, branch_quote_requests, ai_billing_settings, tenant_deletion_steps, tenant_deletion_requests, entitlement_releases, entitlement_state, commercial_outbox (kinds reconcile.refund and payment.intervention), audit_events, workspace_slugs, shared_onboardings, schema_migrations, invoice_number_seq (state: last_value, is_called) |
+| B, what it points at and the process around it | subscriptions, subscription_revisions, commercial_quotes, renewals, ai_topups, free_base_locks, customer_terms_revisions, pricing_policy_revisions, plan_revisions, bundle_revisions, commercial_plans, commercial_bundles, revision_references, catalog_releases, fulfillment_effects, commercial_branches, branch_quote_requests, ai_billing_settings, tenant_deletion_steps, tenant_deletion_requests, entitlement_releases, entitlement_state, entitlement_source_switches, billing_source_subscriptions, billing_source_activations, billing_source_pack_credits, billing_source_writebacks (kind delivery), billing_source_issues, commercial_outbox (kinds reconcile.refund and payment.intervention), audit_events, workspace_slugs, shared_onboardings, schema_migrations, invoice_number_seq (state: last_value, is_called) |
 
 Every other table is declared `not_billing` with a reason (operator accounts, platform API grants and call log, AI
-router, shared hosting registry, telemetry, site leads, deduplication ledgers, id sequences of those).
+router, shared hosting registry, telemetry, site leads, deduplication ledgers, the cursor of the billing-source pull, id sequences of those).
 
 Rows are selected by table, never by a join from invoices, so orphans are kept (orders with no invoice, events with no
 attempt, renewals with no invoice or order, methods with no source attempt, quotes whose customer is plain text).
 Left out: draft invoices (`status = 'draft'`) with the rows that point at one (lines, adjustments, extensions,
-attempts and their events, receipts, claims, renewals), draft plan and bundle revisions, outbox rows of other kinds and
+attempts and their events, receipts, claims, renewals), draft plan and bundle revisions, outbox rows of other kinds, usage write-backs and
 audit rows that name no customer, invoice or receipt and are not a billing action. Each is counted per table under
 `excluded_rows` and listed in `manifest.exclusions`. Voided, credit_pending, unpaid, superseded, cancelled and removed
 rows are archived. Receipts whose file was deleted with the customer are archived with `file: null` and listed as
@@ -65,12 +65,15 @@ Each is listed with its reason in `manifest.json` (`tables.<t>.columns_excluded`
 | fulfillment_effects | job_id, operation_id, receipt | host identifiers and the host's receipt; `observed_digest` stays |
 | commercial_branches | odoo_company_id, operation_id | infrastructure |
 | entitlement_state | status_pushed, suspension_reason_pushed, status_failures, status_next_at, status_pending_since | retry bookkeeping |
+| billing_source_subscriptions.snapshot | customer_portal_url, admin, company_profile address, phone, email and logo_url | the link carries the customer's portal token; the rest is personal or contact data. The company's names, tax number and commercial registration (who was billed) are kept |
+| billing_source_subscriptions | evaluated_at, delivery_attempts, delivery_attempts_key | worker bookkeeping, rewritten on every pass |
+| billing_source_writebacks | body.workspace_url, attempts, next_attempt_at, last_error | infrastructure and retry bookkeeping |
 | commercial_outbox.payload | error, token | free text of failures and sealed card tokens; `had_error` is kept |
 | audit_events.metadata | every key outside the allow-list (`AUDIT_METADATA_KEYS`) | operator-only detail; dropped and counted in `manifest.redactions`. `billing.settings_updated` and `ai_billing.settings_updated` keep `before` and `after` whole |
 
 JSON columns carry a key allow-list tree in the registry. An unknown key aborts naming table, column and key path
 (never the value); `client_address` and the personal keys of a closed deletion record are denied in every JSON column
-unless the column's tree names the key itself (the invoice's seller block does, for its own email and phone). Every
+unless the column's tree names the key itself (the invoice's seller block does, for its own email and phone; the detail of a billing-source issue does, for its fixed codes and error classes). Every
 emitted string is scanned (case-insensitively where case carries no meaning) for `sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`, `whsec_`,
 `Bearer `, JWTs, PEM headers and the shape of a sealed box; keys are matched as own keys of the tree, so `constructor` or `toString`
 in a JSON column is an unknown key, not a pass; a hit aborts naming table, column and key only. bytea never reaches a data file.
@@ -98,8 +101,8 @@ Folders are created `0700` and files `0600` (owner only), because the archive ho
 
 1. Every file listed in `SHA256SUMS` exists and matches; no file is unlisted; `manifest.files` and `data_checksum` agree.
 2. Per table: line count is `archived_rows`, `source_rows` is `archived_rows` plus the excluded rows, the lines carry the registry's columns, `columns_excluded` is the registry's withheld list, and `source.schema_version` is the registry's. `manifest.totals` (tables, rows, receipts, receipt bytes) is recounted from the line counts and the receipt files.
-3. Control totals recomputed from the NDJSON on BigInt: invoices per (currency, exponent, status) for subtotal, tax and total; per invoice the non-tax lines add to subtotal, the tax lines to tax and total is their sum; adjustments per (kind, cause, status, currency); attempts per (provider, mode, kind, status, currency); events per (status, outcome, currency); AI top-ups refunded or not. The export computes the same figures in SQL inside the snapshot and aborts when they differ from the files.
-4. Reference closure: every non-NULL reference resolves inside the archive, to an excluded draft row (`excluded_reference`), or is an anomaly (`unresolved_reference`). NULL values of nullable references are data, not anomalies: they are counted per `table.column` in `manifest.null_references`. `manifest.anomalies` holds real problems only and must equal what the data files give: the two reference kinds, and `invoice_lines_do_not_add_up` equal to `control_totals.invoice_line_mismatches`; any other kind fails. `(provider, provider_ref)` is not unique (rejected transfers) and is not asserted.
+3. Control totals recomputed from the NDJSON on BigInt: invoices per (currency, exponent, status) for subtotal, tax and total; per invoice the non-tax lines add to subtotal, the tax lines to tax and total is their sum; adjustments per (kind, cause, status, currency); attempts per (provider, mode, kind, status, currency); events per (status, outcome, currency); AI top-ups refunded or not; pack credits of the billing source per (kind, state). The export computes the same figures in SQL inside the snapshot and aborts when they differ from the files.
+4. Reference closure: every non-NULL reference resolves inside the archive, to an excluded draft row (`excluded_reference`), or is an anomaly (`unresolved_reference`). `entitlement_releases.revision_id` is followed for the source `billing` only: the other sources give each release an id of its own. NULL values of nullable references are data, not anomalies: they are counted per `table.column` in `manifest.null_references`. `manifest.anomalies` holds real problems only and must equal what the data files give: the two reference kinds, and `invoice_lines_do_not_add_up` equal to `control_totals.invoice_line_mismatches`; any other kind fails. `(provider, provider_ref)` is not unique (rejected transfers) and is not asserted.
 5. Receipt files: sha256 and size recomputed from the bytes against the row; every file in `receipts/` is named by a row.
 6. Invoice numbers: the suffix is one global sequence across every `NSQ-YYYY-` prefix. Per year: count, lowest and highest suffix. Globally: every suffix from 1 to the larger of the highest suffix and the sequence's last issued value that no archived invoice carries, as ranges (at most 200 ranges, with the full count). `invoice_number_seq.last_value` is read inside the snapshot but sequences are non-transactional, so it is not snapshot-consistent: it can be ahead of the invoices (a number taken by a transaction that rolled back or was not yet visible) and it can differ again at `--against`.
 7. Index pages: `index.txt` and `index.html` equal the pages rebuilt from the archived tables, byte for byte; the manifest's exclusion records equal `excluded_rows` and the number of listed ids.
@@ -114,7 +117,7 @@ on `payment_receipts`, `SELECT (restored_at)` on `control_plane_state` and `SELE
 list comes from the registry, and the tests build their role from exactly this output. `CREATE ROLE` and `GRANT CONNECT` are not
 printed: they are in the runbook. `has_column_privilege` is checked before the first row is read, so a missing grant stops the run naming `table.column`.
 
-The role can read two JSON columns whole, because the strip happens in the export's SQL and not in a grant: `commercial_outbox.payload` and
-`audit_events.metadata`. The outbox payload of a `payment_token.delete` row (a kind the tool never selects) may carry a sealed token box; the key
+The role can read four JSON columns whole, because the strip happens in the export's SQL and not in a grant: `commercial_outbox.payload`,
+`audit_events.metadata`, `billing_source_writebacks.body` and `billing_source_subscriptions.snapshot`, which holds the customers' portal links with their tokens. The outbox payload of a `payment_token.delete` row (a kind the tool never selects) may carry a sealed token box; the key
 to open it is never given to the role. `grants` refuses to print when any other withheld JSON path sits under a column it would grant. Drop the role
 right after the archive is verified.

@@ -125,7 +125,7 @@ PLAN_DERIVED_SERVICES = ('odoo', 'db')
 class PlanService:
     """A container whose memory limit the plan sets: the one table the reservation, the memory table and the compose
     variables are all built from. ``runs`` says when it is on the host: always, with the ``ai`` profile, with the
-    named optional service (``OPTIONAL_SERVICES``, selected by ``LIWAN_SIZING_SERVICES``; see the comment below)."""
+    ``feedback_egress`` assumption, with the named optional service (``OPTIONAL_SERVICES``, selected by ``LIWAN_SIZING_SERVICES``; see the comment below)."""
 
     name: str
     field: str
@@ -139,6 +139,7 @@ PLAN_SERVICES = (
     PlanService('web', 'web_rss_mib', 'LIWAN_WEB_MEM_LIMIT'),
     PlanService('pgbouncer', 'pgbouncer_mib', 'LIWAN_PGBOUNCER_MEM_LIMIT'),
     PlanService('odoo-egress', 'egress_mib', 'LIWAN_EGRESS_MEM_LIMIT'),
+    PlanService('feedback-egress', 'egress_mib', 'LIWAN_EGRESS_MEM_LIMIT', 'feedback'),
     PlanService('ai', 'ai_mib', 'LIWAN_AI_MEM_LIMIT', 'ai'),
     PlanService('ai-egress', 'egress_mib', 'LIWAN_EGRESS_MEM_LIMIT', 'ai'),
     PlanService('tiktok-relay', 'tiktok_relay_mib', 'LIWAN_TIKTOK_RELAY_MEM_LIMIT', 'tiktok'),
@@ -278,9 +279,12 @@ class Assumptions:
     proxy_mib: int = 256
     guard_mib: int = 256
     ai_mib: int = 512
-    # `pgbouncer` and the egress proxies (`odoo-egress`, and `ai-egress` beside the AI service): small proxies. Assumed (H12).
+    # `pgbouncer` and the egress proxies (`odoo-egress`, `feedback-egress`, and `ai-egress` beside the AI service): small
+    # proxies. Assumed (H12).
     pgbouncer_mib: int = 128
     egress_mib: int = 128
+    # `feedback-egress` is on every host of a release that carries it; a host kept on an older release has none.
+    feedback_egress: bool = True
     # The optional services, reserved only when the shared env file names them (`LIWAN_SIZING_SERVICES`, see `OPTIONAL_SERVICES`).
     tiktok_relay: bool = False
     tenant_storage: bool = False
@@ -349,6 +353,8 @@ BOX_PROFILES: dict[str, BoxProfile] = {
             # No one-off run slot here: the planned over-commit already takes the whole swap (4096 = 4096) and one-off runs
             # are not serialized, so a run is served from the 1024 MiB reserve, not from the swap.
             one_off_slot=False,
+            # That host stays on release 22 (amd64-only tags), which has no `feedback-egress`.
+            feedback_egress=False,
         ),
     ),
 }
@@ -571,6 +577,8 @@ def plan_service_runs(assumptions: Assumptions, service: PlanService) -> bool:
         return True
     if service.runs == 'ai':
         return assumptions.ai_state_processes > 0
+    if service.runs == 'feedback':
+        return assumptions.feedback_egress
     return bool(getattr(assumptions, OPTIONAL_SERVICES[service.runs]))
 
 

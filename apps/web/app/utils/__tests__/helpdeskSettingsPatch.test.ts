@@ -5,7 +5,7 @@ import { buildHelpdeskSettingsPatch } from '../helpdeskSettingsPatch'
 const draft = {
   preset: 'it', visibility: 'team' as const, default_team_id: null, default_priority: '1' as const,
   reference_prefix: 'HD', reopen_days: 7, first_response_hours: 8, resolution_hours: 72,
-  portal_enabled: true, customer_stage_mail: 'closed_only' as const, auto_close_days: 0, auto_close_stage_ids: [],
+  portal_enabled: true, customer_stage_mail: 'closed_only' as const, requester_ack_mail: true, requester_reply_mail: false, auto_close_days: 0, auto_close_stage_ids: [],
 }
 
 describe('buildHelpdeskSettingsPatch', () => {

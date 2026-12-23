@@ -178,6 +178,14 @@ class RebuildTest(unittest.TestCase):
                 self.assertEqual(self.case.result(), 'refused tag_not_allowed')
 
     # --- the host must be one a rebuild is for ------------------------------------------------------------------------
+    def test_a_customer_pool_on_an_arm64_host_is_refused_before_any_command(self):
+        self.case.machine = 'aarch64'
+        mark = len(self.case.runner.calls)
+        self.assertEqual(self.rebuild(), release.EXIT_REFUSED)
+        self.assertEqual(self.case.result(), 'refused pool_platform_refused')
+        self.assertEqual(self.case.runner.calls[mark:], [])
+        self.assertFalse((self.case.state / 'run.json').exists())
+
     def test_a_host_that_serves_a_release_is_refused(self):
         self.case.serve(OLD)  # served.json, release.env and the pool's link, as a host that serves has them
         mark = len(self.case.runner.calls)
