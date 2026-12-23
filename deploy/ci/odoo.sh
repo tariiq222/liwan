@@ -38,6 +38,9 @@ if [ -z "$SHARD" ] || [ "${SHARD%/*}" = 1 ]; then
   # The stock signatures behind our private-method overrides of stock models (tools/odoo_override_signatures.json) need this
   # stage's pinned Odoo checkout; the static stage skips that test. With the variable set, a missing or wrong checkout fails.
   LIWAN_REQUIRE_ODOO_SIGNATURES=1 "$ODOO_PYTHON" -B -m unittest discover -s tools -p 'test_odoo_override_signatures.py' -v
+  # Check the file-tag selector form against this stage's pinned Odoo. With the variable set, a missing checkout or a selector
+  # that cannot be imported fails instead of skipping.
+  LIWAN_REQUIRE_ODOO_SELECTOR=1 "$ODOO_PYTHON" -B -m unittest discover -s tools -p 'test_odoo_shards.py' -v
 fi
 SCRATCH_ROOT="$(mktemp -d)"
 mkdir -p "$SCRATCH_ROOT/data" "$SCRATCH_ROOT/logs"
@@ -72,14 +75,14 @@ run_tests() {
     && grep -Eq 'odoo.tests.result: 0 failed, 0 error\(s\) of [1-9][0-9]* tests when loading database' "$log" \
     || { echo "$label: odoo exited $odoo_rc or did not report 0 failures; errors and last log lines:" >&2; grep -E ' (ERROR|CRITICAL) ' "$log" | head -n 40 >&2 || true; tail -n 80 "$log" >&2; exit 1; }
   echo "$label: $(grep -E "odoo.tests.result: " "$log" | tail -n 1 | sed -E "s/.*odoo.tests.result: //")"
+  # Print Odoo's per-module test statistics from the log so the job log shows where the time went.
+  grep -E 'odoo\.tests\.stats' "$log" | sed -E 's/^.*odoo\.tests\.stats: //' || true
 }
 run_tests "shard ${SHARD:-all}" "$SCRATCH_DB" "$MODULES" "$TAGS"
-# liwan_registry_probe is test-only: it adds a capability and a feature to the registries, so it must never share the
-# database of the release tests or the release module list (tools/catalog_check.py TEST_ONLY_MODULES). Its tests need
-# their own database; one run is enough, so only the extras shard (the one `tools/odoo_shards.py extras-shard` names: shard 2, never the liwan_finance shard, or shard 1
-# of a single-shard run) executes it, which keeps the heaviest shard (liwan_finance) free of the extra installs.
+# liwan_registry_probe is test-only (tools/catalog_check.py TEST_ONLY_MODULES) and adds registry entries, so its tests need their own database.
+# Only the extras shard (the lightest shard of the plan, named by tools/odoo_shards.py extras-shard, or shard 1 of a single-shard run) runs them.
 EXTRAS_SHARD=1
-[ -z "$SHARD" ] || EXTRAS_SHARD="$(python3 -B tools/odoo_shards.py extras-shard "${SHARD#*/}")"
+[ -z "$SHARD" ] || EXTRAS_SHARD="$(python3 -B tools/odoo_shards.py extras-shard "${SHARD#*/}" ${ODOO_TEST_MODULES:+--modules "$ODOO_TEST_MODULES"})"
 if [ -z "$SHARD" ] || [ "${SHARD%/*}" = "$EXTRAS_SHARD" ]; then
   run_tests "registry-probe" "$PROBE_DB" liwan_registry_probe /liwan_registry_probe
   # liwan_platform_center is a vendor addon (vendor/odoo-addons): it never enters the release database or module list,
