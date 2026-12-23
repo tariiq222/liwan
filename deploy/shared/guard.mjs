@@ -5,7 +5,7 @@ import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readTenantRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
-import { isRestoreHost, resolveTenantHost } from '../../apps/web/server/utils/tenantHostResolver.ts'
+import { isDemoHost, isDemoTarget, isRestoreHost, resolveTenantHost } from '../../apps/web/server/utils/tenantHostResolver.ts'
 import { orderedReleaseLeases, readReleaseRoute } from '../../apps/web/server/utils/releaseRouting.ts'
 import { readdirSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,10 +14,13 @@ import { applyDocumentHeaders } from './securityHeaders.mjs'
 // The visitor's address as the edge derived it from the socket peer (deploy/stack/Caddyfile), never as the client sent it:
 // read only on the routes below and in the prospect plan, so the control plane can budget each real visitor.
 const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-// The routes whose visitor address the edge sets and the guard passes to Nuxt: checking and accepting an invitation and the
-// workspace-deletion steps (the web server signs the address for the control plane), and the payment return (the web server keys its own budget on it).
+// The routes whose visitor address the edge sets and the guard passes to Nuxt: checking and accepting an invitation, the
+// workspace-deletion steps and a demo workspace's entry and quote request (the web server signs the address for the control plane), and the
+// payment return (the web server keys its own budget on it).
 const paymentCallbackApi = '/api/commercial/payment-callback'
-const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
+const demoEnterApi = '/api/commercial/demo/enter'
+const demoQuoteApi = '/api/commercial/demo/quote'
+const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw', demoEnterApi, demoQuoteApi])
 // The integration namespace (singular; `/api/v1/integrations/` is the session settings API). Its callers are servers and browsers on
 // other origins holding a publishable key: they send `Authorization: Bearer <key>` and no cookie, and the edge sets the visitor address.
 const INTEGRATION_PREFIX = '/api/v1/integration/'
@@ -77,7 +80,12 @@ export function hostPrefixedCookie(cookie) {
   const lifetime = attributes.filter(part => /^(?:max-age|expires)=/i.test(part))
   return [`${HOST_PREFIX}${first}`, 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax', ...lifetime].join('; ')
 }
-const sessionCookie = (prefix, value) => `${prefix}${sessionCookieName}${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${value ? 3600 : 0}`
+// How long a sealed session and its cookie live. A demo workspace lasts one day and its visitor enters it once, by a one-time link.
+const SESSION_TTL = 3600
+const DEMO_SESSION_TTL = 86400
+const sessionTtl = tenant => isDemoTarget(tenant) ? DEMO_SESSION_TTL : SESSION_TTL
+const sessionCookie = (prefix, value, maxAge) => `${prefix}${sessionCookieName}${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`
+const clearedSessionCookie = prefix => sessionCookie(prefix, '', 0)
 const deviceToken = /^[A-Za-z0-9_-]{20,256}$/
 const deviceMaxAge = 30 * 24 * 60 * 60
 const selectors = /^(db|database|session_id|sid)$/i
@@ -89,6 +97,8 @@ const acquireInternalBody = createBodyAdmission('session')
 const publicAuthBodyLimits = { '/api/auth/login': 64 * 1024 }
 // Every other public auth body is a code, a channel or a device name (MAX_PUBLIC_MFA_BODY in the BFF).
 const PUBLIC_AUTH_BODY_LIMIT = 1024
+// Every demo call a visitor makes before or without a session, on the common host and inside a demo workspace: the largest valid form is above 4 KiB.
+const DEMO_BODY_LIMIT = 8192
 // How often an open websocket's tenant, session and release route are checked again.
 const SOCKET_RECHECK_MS = 30_000
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
@@ -106,14 +116,14 @@ export function sessionCodec(keys, activeKid, now = () => Math.floor(Date.now() 
   return {
     seal(sid, tenant) {
       if (!/^[a-zA-Z0-9_-]{1,256}$/.test(sid)) throw Error('invalid_sid')
-      const payload = Buffer.from(JSON.stringify([1, activeKid, tenant.tenantId, tenant.registryRevision, now() + 3600, sid])).toString('base64url')
+      const payload = Buffer.from(JSON.stringify([1, activeKid, tenant.tenantId, tenant.registryRevision, now() + sessionTtl(tenant), sid])).toString('base64url')
       return `${payload}.${mac(payload, activeKid)}`
     },
     open(value, tenant) {
       if (typeof value !== 'string' || value.length > 2048 || !/^[\w-]+\.[\w-]+$/.test(value)) throw Error('invalid_session')
       const [payload, sig] = value.split('.')
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString())
-      if (!Array.isArray(data) || data.length !== 6 || data[0] !== 1 || !Object.hasOwn(keys, data[1]) || !equal(sig, mac(payload, data[1])) || data[2] !== tenant.tenantId || data[3] !== tenant.registryRevision || !Number.isSafeInteger(data[4]) || data[4] <= now() || data[4] > now() + 3600 || !/^[a-zA-Z0-9_-]{1,256}$/.test(data[5])) throw Error('invalid_session')
+      if (!Array.isArray(data) || data.length !== 6 || data[0] !== 1 || !Object.hasOwn(keys, data[1]) || !equal(sig, mac(payload, data[1])) || data[2] !== tenant.tenantId || data[3] !== tenant.registryRevision || !Number.isSafeInteger(data[4]) || data[4] <= now() || data[4] > now() + sessionTtl(tenant) || !/^[a-zA-Z0-9_-]{1,256}$/.test(data[5])) throw Error('invalid_session')
       return data[5]
     },
   }
@@ -128,12 +138,17 @@ const findWorkspaceApi = '/api/invitations/find-workspace'
 const humanCheckApi = '/api/commercial/public/human-check'
 // The marketing site's contact form (CORS preflight included); the form needs the visitor address like find-workspace.
 const publicContactApi = '/api/commercial/public/contact'
+// The marketing site's demo form (CORS preflights included), addressed like the contact form. Its `status` call names the demo session it
+// asks about in a field called `session_id`, the one selector name any body may carry, there alone.
+const publicDemoApi = /^\/api\/commercial\/demo\/(?:start|resend|verify|status)$/
+const demoStatusApi = '/api/commercial/demo/status'
 const prospectRoutes = [
   [/^\/(?:payment-done|find-workspace|login)\/?$/, ['GET', 'HEAD']],
   [/^\/api\/invitations\/find-workspace$/, ['POST']],
   [/^\/api\/commercial\/public\/human-check$/, ['POST']],
   [/^\/api\/commercial\/payment-callback$/, ['GET', 'POST']],
   [/^\/api\/commercial\/public\/contact$/, ['POST', 'OPTIONS']],
+  [publicDemoApi, ['POST', 'OPTIONS']],
   [/^\/_nuxt\/[A-Za-z0-9._\-/]+$/, ['GET', 'HEAD']],
   [/^\/(?:fonts\/[A-Za-z0-9-]+\.woff2|favicon\.(?:ico|svg)|email\/(?:mark|sadu-tile)\.png)$/, ['GET', 'HEAD']],
   [/^\/_i18n\/[a-f0-9]{8,64}\/(?:ar|en)\/messages\.json$/, ['GET', 'HEAD']],
@@ -146,19 +161,20 @@ export function prospectPlan(req, prospectHost, token) {
   const method = req.method ?? 'GET'
   if (url.pathname.includes('..') || !prospectRoutes.some(([pattern, methods]) => pattern.test(url.pathname) && methods.includes(method))) throw Error('forbidden_route')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
-  const contact = url.pathname === publicContactApi
-  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (contact && method === 'POST')
+  const demo = publicDemoApi.test(url.pathname)
+  const siteForm = demo || url.pathname === publicContactApi
+  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (siteForm && method === 'POST')
   const headers = { ...req.headers }
   for (const key of Object.keys(headers)) {
     if (!forbidden.test(key)) continue
     // Forwarding headers are dropped silently (owner decision 2026-12-08: TLS-inspection proxies add them).
     if (forwardingHeader.test(key)) { delete headers[key]; continue }
     // Any other routing header the edge did not set for this route is a forgery: refused.
-    // The contact form's preflight needs no address: one that arrives with it is dropped with the rest.
-    if (!browserHeaders.has(key) && !((addressed || contact) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
+    // A site form's preflight needs no address: one that arrives with it is dropped with the rest.
+    if (!browserHeaders.has(key) && !((addressed || siteForm) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
     delete headers[key]
   }
-  if (url.pathname === humanCheckApi && url.search) throw Error('forbidden_route')
+  if ((demo || url.pathname === humanCheckApi) && url.search) throw Error('forbidden_route')
   if (addressed) {
     const ip = req.headers[CLIENT_ADDRESS_HEADER]
     // The payment return names its attempt in the query; the other addressed routes take none.
@@ -182,27 +198,47 @@ export function prospectPlan(req, prospectHost, token) {
  *   filestore also present in the tenant registry): `restore_registry_unavailable`, denied like any boundary refusal.
  * It is read per request, with no cache, so a republished file is seen by the next request.
  */
-function readRestoreTargets(restoreRegistryPath, mainTargets, host) {
-  if (!restoreRegistryPath || !isRestoreHost(host)) return []
+function readRestoreTargets(restoreRegistryPath, mainTargets) {
+  return readSideTargets(restoreRegistryPath, target => isRestoreHost(target.host), () => mainTargets, 'restore_registry_unavailable')
+}
+/**
+ * Demo workspaces live in a third file (`LIWAN_DEMO_REGISTRY_PATH`, written by the control plane's demo worker), under the restore
+ * registry's rules: only a demo host (`demo-<12 hex>.<domain>`) that the tenant registry does not name reads it, an absent file means no
+ * demos, and anything else that is wrong with it, a target that is not one demo identity or that clashes with a tenant or a restore target
+ * included, is `demo_registry_unavailable` for demo hosts alone.
+ */
+function readDemoTargets(demoRegistryPath, restoreRegistryPath, mainTargets) {
+  return readSideTargets(demoRegistryPath, isDemoTarget, () => [...mainTargets, ...readRestoreTargets(restoreRegistryPath, mainTargets)], 'demo_registry_unavailable')
+}
+/** The targets of an optional registry file: none when no path is set or the file is absent. `others` is read only when there is a target to compare. */
+function readSideTargets(path, belongs, others, unavailable) {
+  if (!path) return []
   try {
-    const { targets } = readTenantRegistry(restoreRegistryPath)
-    const clashes = target => ['host', 'tenantId', 'database', 'filestore'].some(key => mainTargets.some(main => main[key] === target[key]))
-    if (targets.some(target => !isRestoreHost(target.host) || clashes(target))) throw Error('restore_registry_invalid')
+    const { targets } = readTenantRegistry(path)
+    const taken = targets.length ? others() : []
+    const clashes = target => ['host', 'tenantId', 'database', 'filestore'].some(key => taken.some(other => other[key] === target[key]))
+    if (targets.some(target => !belongs(target) || clashes(target))) throw Error('side_registry_invalid')
     return targets
   } catch (error) {
     if (error.code === 'ENOENT') return []
-    throw Error('restore_registry_unavailable')
+    throw Error(unavailable)
   }
 }
-/** The tenant registry plus, for a restore host, the restore registry: one resolution over both, globally unique. */
-export function readRegistries({ registryPath, restoreRegistryPath }, host) {
+/** The tenant registry plus, for a restore or a demo host, that host's own registry: one resolution over both, globally unique.
+ * `expiredDemo`: a demo host that no enabled demo target serves, read from a demo registry that is usable or absent. */
+export function readRegistries({ registryPath, restoreRegistryPath, demoRegistryPath }, host) {
   const registry = readTenantRegistry(registryPath)
   // Stock Odoo's filestore directory is named after its database.
   if (registry.targets.some(t => t.database !== t.filestore)) throw Error('filestore_binding_invalid')
-  const restoreTargets = readRestoreTargets(restoreRegistryPath, registry.targets, host)
+  const restoreTargets = isRestoreHost(host) ? readRestoreTargets(restoreRegistryPath, registry.targets) : []
+  const isNamed = targets => targets.some(target => target.host === host.toLowerCase())
+  const demoHost = isDemoHost(host) && !isNamed(registry.targets)
+  const demoTargets = demoHost ? readDemoTargets(demoRegistryPath, restoreRegistryPath, registry.targets) : []
+  const sideTargets = [...restoreTargets, ...demoTargets]
   return {
-    registry: restoreTargets.length ? { ...registry, targets: [...registry.targets, ...restoreTargets] } : registry,
+    registry: sideTargets.length ? { ...registry, targets: [...registry.targets, ...sideTargets] } : registry,
     restoreTenantIds: new Set(restoreTargets.map(t => t.tenantId)),
+    expiredDemo: demoHost && !isNamed(demoTargets.filter(target => target.enabled)),
   }
 }
 /** Pipe an upstream reply to the caller, releasing the lease before the last byte: a caller that saw the response
@@ -241,7 +277,8 @@ export function admitOdooRoute(req, url, internal) {
 }
 export function requestPlan(req, registry, token, codec) {
   const host = req.headers.host
-  const tenant = resolveTenantHost(host, registry.targets)
+  const tenant = { ...resolveTenantHost(host, registry.targets), host }
+  const demo = isDemoTarget(tenant)
   const internal = equal(req.headers['x-liwan-proxy-token'], token)
   if (!token || token.length < 32) throw Error('invalid_proxy_token')
   for (const name of Object.keys(req.headers)) {
@@ -289,7 +326,8 @@ export function requestPlan(req, registry, token, codec) {
       const method = req.method ?? 'GET'
       const recovery = !internal && !odoo && req.url.split('?')[0] === url.pathname && !req.url.includes('#') && (
         (url.pathname === '/login' && ['GET', 'HEAD'].includes(method)) ||
-        (['/api/auth/login', '/api/auth/logout'].includes(url.pathname) && method === 'POST')
+        (['/api/auth/login', '/api/auth/logout'].includes(url.pathname) && method === 'POST') ||
+        (demo && ((url.pathname === '/demo/enter' && ['GET', 'HEAD'].includes(method)) || (url.pathname === demoEnterApi && method === 'POST')))
       )
       if (!recovery) throw error
       clearSession = true
@@ -305,7 +343,8 @@ export function requestPlan(req, registry, token, codec) {
   const verifyPath = internal ? '/api/v1/auth/verify' : '/api/auth/verify'
   const readDevice = exact && ((method === 'POST' && url.pathname === devicePath)
     || (method === 'DELETE' && url.pathname === forgetPath))
-  const writeDevice = exact && method === 'POST' && [devicePath, verifyPath].includes(url.pathname)
+  // The one-time link into a demo workspace signs in on both hops at once, so its answer carries the device cookie too.
+  const writeDevice = exact && method === 'POST' && ([devicePath, verifyPath].includes(url.pathname) || (demo && !internal && url.pathname === demoEnterApi))
   const devices = cookies.filter(value => value.startsWith(deviceCookieName))
   const device = readDevice && devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length))
     ? devices[0] : null
@@ -324,7 +363,7 @@ export function requestPlan(req, registry, token, codec) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)
   }
-  return { tenant, internal, odoo, websocket, headers, path: url.pathname + url.search, clearSession, writeDevice }
+  return { tenant, demo, internal, odoo, websocket, headers, path: url.pathname + url.search, clearSession, writeDevice }
 }
 /** The Set-Cookie list of one reply: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
 function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = false, internal = false } = {}) {
@@ -337,17 +376,17 @@ function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = 
       const token = first.slice(deviceCookieName.length)
       const deletion = !token && /;\s*max-age=0(?:;|$)/i.test(cookie)
       if (!deletion && !deviceToken.test(token)) return null
-      return `${prefix}${first}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${deletion ? 0 : deviceMaxAge}`
+      return `${prefix}${first}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${deletion ? 0 : isDemoTarget(tenant) ? DEMO_SESSION_TTL : deviceMaxAge}`
     }
     const session = first.startsWith(sessionCookieName)
     if (!odoo && !session) return cookie
     if (!session) return null // no unreviewed Odoo cookie scope
     const value = first.slice(sessionCookieName.length)
-    if (!value || /max-age=0(?:;|$)/i.test(cookie)) return sessionCookie(prefix, '')
-    if (odoo) return sessionCookie(prefix, codec.seal(value, tenant))
+    if (!value || /max-age=0(?:;|$)/i.test(cookie)) return clearedSessionCookie(prefix)
+    if (odoo) return sessionCookie(prefix, codec.seal(value, tenant), sessionTtl(tenant))
     // The web server relays the envelope this guard sealed on its Odoo hop; anything else it sets under that name is not a session.
     try { codec.open(value, tenant) } catch { return null }
-    return sessionCookie(prefix, value)
+    return sessionCookie(prefix, value, sessionTtl(tenant))
   }).filter(Boolean)
 }
 // One audit line per refused request: reason code, method, path and tenant host only.
@@ -381,7 +420,17 @@ export function refusalResponse(error) {
   }
   return { statusCode: 403, contentType: 'text/plain; charset=utf-8', body: 'tenant_boundary_rejected' }
 }
-export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken, prospectHost = '', keys, activeKid, odooUrl, webUrl, wsUrl = odooUrl, restoreOdooUrl = '', restoreWsUrl = restoreOdooUrl, releaseRoutesDir, releaseAssetsDir, socketRecheckMs = SOCKET_RECHECK_MS }) {
+/** Where a visitor of an ended demo is sent, exactly as configured; '' keeps the ordinary refusal. An unusable value is reported once
+ * and ignored: it must not stop the guard for every tenant. */
+function expiredDemoLocation(value) {
+  if (!value) return ''
+  if (/^https:\/\/[\x21-\x7e]+$/.test(value) && URL.canParse(value)) return value
+  console.error(JSON.stringify({ event: 'demo_expired_url_invalid', reason: 'LIWAN_DEMO_EXPIRED_URL must be an absolute https URL' }))
+  return ''
+}
+/** A browser's own visit: not a forwarded hop and not an upgrade. */
+const isPlainVisit = req => ['GET', 'HEAD'].includes(req.method ?? 'GET') && req.headers['x-liwan-proxy-token'] === undefined && req.headers.upgrade === undefined
+export function createGuard({ registryPath, restoreRegistryPath = '', demoRegistryPath = '', demoExpiredUrl = '', proxyToken, prospectHost = '', keys, activeKid, odooUrl, webUrl, wsUrl = odooUrl, restoreOdooUrl = '', restoreWsUrl = restoreOdooUrl, releaseRoutesDir, releaseAssetsDir, socketRecheckMs = SOCKET_RECHECK_MS }) {
   if (releaseAssetsDir !== undefined) {
     if (!releaseRoutesDir) throw Error('release_assets_require_routes')
     validateAssetStore(releaseAssetsDir)
@@ -392,15 +441,19 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
   if (restoreRegistryPath && !restoreOdooUrl) throw Error('restore_upstream_required')
   const restoreUpstreams = restoreRegistryPath ? [restoreOdooUrl, webUrl, restoreWsUrl].map(v => new URL(v)) : upstreams
   if ([...upstreams, ...restoreUpstreams].some(u => u.protocol !== 'http:' || u.username || u.password)) throw Error('private_http_upstreams_required')
+  const expiredLocation = expiredDemoLocation(demoExpiredUrl)
+  const registryPaths = { registryPath, restoreRegistryPath, demoRegistryPath }
   const createReleaseLease = orderedReleaseLeases()
   const plan = async req => {
     const prospect = prospectPlan(req, prospectHost, proxyToken)
     if (prospect) return prospect
-    const { registry, restoreTenantIds } = readRegistries({ registryPath, restoreRegistryPath }, req.headers.host)
+    const { registry, restoreTenantIds, expiredDemo } = readRegistries(registryPaths, req.headers.host)
+    if (expiredDemo && expiredLocation && isPlainVisit(req)) return { redirect: expiredLocation }
     const p = requestPlan(req, registry, proxyToken, codec)
     p.restore = restoreTenantIds.has(p.tenant.tenantId)
-    // A restore target has no release route; with release routing on it is refused rather than leased.
+    // Neither a restore target nor a demo has a release route; with release routing on it is refused rather than leased.
     if (p.restore && releaseRoutesDir) throw Error('restore_release_routes_unsupported')
+    if (p.demo && releaseRoutesDir) throw Error('demo_release_routes_unsupported')
     if (!releaseRoutesDir) return p
     if (p.internal && p.path === '/_liwan/release-status') return { ...p, status: true }
     const pinHeaders = ['x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence']
@@ -425,7 +478,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
   // release routing, the route generation its lease names (a barrier or a new generation ends it, so a migration never waits on a socket).
   const socketStillAllowed = (req, p) => {
     try {
-      const { registry } = readRegistries({ registryPath, restoreRegistryPath }, req.headers.host)
+      const { registry } = readRegistries(registryPaths, req.headers.host)
       const current = requestPlan(req, registry, proxyToken, codec).tenant
       if (current.tenantId !== p.tenant.tenantId || current.registryRevision !== p.tenant.registryRevision) return false
       if (!p.release) return true
@@ -436,6 +489,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
   const server = http.createServer(async (req, res) => {
     let p
     try { p = await plan(req) } catch (error) { refuse(req, res, error); return }
+    if (p.redirect) { res.writeHead(302, { location: p.redirect, 'cache-control': 'no-store' }); res.end(); return }
     // The bus is served by the upgrade handler only; a request that did not upgrade never reaches Odoo.
     if (p.websocket) { p.closeLease?.(); refuse(req, res, Error('forbidden_websocket')); return }
     if (p.status) {
@@ -465,7 +519,8 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     let releaseBody = () => {}
     // H3/radix accepts one trailing slash on these BFF routes. Bound the same aliases.
     const publicPath = p.path.split('?')[0].replace(/\/$/, '')
-    const publicBodyLimit = p.prospect && publicPath === humanCheckApi ? 4096 : p.internal ? undefined
+    const demoCall = p.prospect ? publicDemoApi.test(publicPath) : p.demo && [demoEnterApi, demoQuoteApi].includes(publicPath)
+    const publicBodyLimit = p.prospect && publicPath === humanCheckApi ? 4096 : p.internal ? undefined : demoCall ? DEMO_BODY_LIMIT
       : publicAuthBodyLimits[publicPath] ?? (publicPath.startsWith('/api/auth/') ? PUBLIC_AUTH_BODY_LIMIT : undefined)
     if ((p.odoo || publicBodyLimit !== undefined || p.path.startsWith('/api/auth/')) && !['GET', 'HEAD'].includes(req.method)) {
       try {
@@ -480,10 +535,12 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
         } else if (body.length) {
           if (!String(req.headers['content-type']).startsWith('application/json')) throw Error()
           const json = JSON.parse(body.toString())
+          const namesDemoSession = p.prospect && publicPath === demoStatusApi
           const inspect = (value, path = '') => {
             if (!value || typeof value !== 'object') return
             for (const [key, val] of Object.entries(value)) {
-              if (selectors.test(key) && !(p.internal && p.path === '/web/session/authenticate' && path === 'params' && key === 'db' && val === p.tenant.database)) throw Error()
+              const allowed = (namesDemoSession && value === json && key === 'session_id') || (p.internal && p.path === '/web/session/authenticate' && path === 'params' && key === 'db' && val === p.tenant.database)
+              if (selectors.test(key) && !allowed) throw Error()
               inspect(val, path ? `${path}.${key}` : key)
             }
           }
@@ -514,7 +571,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
         headers['cache-control'] = 'no-store'
         // A successful login may already replace the rejected cookie; never delete its replacement.
         if (!(headers['set-cookie'] ?? []).some(cookie => cookie.startsWith(HOST_PREFIX + sessionCookieName))) {
-          headers['set-cookie'] = [...(headers['set-cookie'] ?? []), sessionCookie(HOST_PREFIX, '')]
+          headers['set-cookie'] = [...(headers['set-cookie'] ?? []), clearedSessionCookie(HOST_PREFIX)]
         }
       }
       res.writeHead(reply.statusCode, headers); pipeReplyReleasingLease(reply, res, p.closeLease)

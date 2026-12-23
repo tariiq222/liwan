@@ -45,7 +45,8 @@ REQUIRED_VALUES = (f'LIWAN_SECRET_KEYS={SECRET_RING}\nLIWAN_SECRET_KEY_ID=k1\nOD
                    'ODOO_MAIL_RESERVED_DOMAINS=example.test\nODOO_MAIL_UPSTREAM_HOST=smtp.example.test\n'
                    f'ODOO_MAIL_UPSTREAM_USER=relay-user\nODOO_MAIL_UPSTREAM_PASSWORD={SECRET}relay\n'
                    f'LIWAN_AUTHENTICA_API_KEY={SECRET}sms\nLIWAN_AUTHENTICA_TEMPLATE_ID=501234\n'
-                   f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry\nAI_TOKEN_KEY={SECRET}ai\n')
+                   f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry\n'
+                   f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry\nAI_TOKEN_KEY={SECRET}ai\n')
 SHARED_TEXT = (f'LIWAN_CONTROL_CONFIG_DIR={SRV}/control/config\nLIWAN_CONTROL_PRIVATE_DIR={SRV}/control/private\n'
                f'LIWAN_CONTROL_STATE_DIR={SRV}/control/state\n'
                f'LIWAN_TENANT_REGISTRY_DIR={SRV}/state/registry\nLIWAN_AI_PLATFORM_DIR={SRV}/control/state/ai-platform\n'
@@ -1607,7 +1608,12 @@ class PostRunTest(unittest.TestCase):
                  'MISSING'),
                 ('restore registry outside the state dir', 'LIWAN_RESTORE_REGISTRY_DIR',
                  SHARED_TEXT.replace(f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry',
-                                     f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/data/restore-registry'), 'MISSING')):
+                                     f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/data/restore-registry'), 'MISSING'),
+                ('absent demo registry', 'LIWAN_DEMO_REGISTRY_DIR',
+                 SHARED_TEXT.replace(f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry\n', ''), 'MISSING'),
+                ('demo registry is the restore registry', 'LIWAN_DEMO_REGISTRY_DIR',
+                 SHARED_TEXT.replace(f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry',
+                                     f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/restore-registry'), 'MISSING')):
             with self.subTest(name):
                 host = seeded_host()
                 host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)

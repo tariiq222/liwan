@@ -127,7 +127,7 @@ SWAP_MARGIN_MIB = 96
 BYTES_PER_MIB = 1024 * 1024
 # A4.16 to A4.23: the operator values a served stack uses, which an env template carries as a REPLACE_WITH placeholder.
 # Empty is not a neutral default: secret storage raises at the first stored secret, the mail relay refuses every message,
-# sign-in offers email only, web refuses every AI conversation request (503), and the restore registry mounts a
+# sign-in offers email only, web refuses every AI conversation request (503), and the restore and demo registries mount a
 # directory inside the per-commit checkout. A value that still carries the placeholder counts as empty.
 PLACEHOLDER_PREFIX = 'REPLACE_WITH'
 ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID = 'LIWAN_SECRET_KEYS', 'LIWAN_SECRET_KEY_ID'
@@ -136,14 +136,13 @@ ODOO_SECRET_MIN_BYTES = 32
 REQUIRED_SHARED_KEYS = (
     ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID, 'ODOO_MAIL_SENDER', 'ODOO_MAIL_RESERVED_DOMAINS', 'ODOO_MAIL_UPSTREAM_HOST',
     'ODOO_MAIL_UPSTREAM_USER', 'ODOO_MAIL_UPSTREAM_PASSWORD', 'LIWAN_AUTHENTICA_API_KEY', 'LIWAN_AUTHENTICA_TEMPLATE_ID',
-    'LIWAN_RESTORE_REGISTRY_DIR', 'AI_TOKEN_KEY',
+    'LIWAN_RESTORE_REGISTRY_DIR', 'LIWAN_DEMO_REGISTRY_DIR', 'AI_TOKEN_KEY',
 )
-# The two values a shape decides: the sign-in gateway uses the SMS account only for an all-digit template id, and the
-# restore registry is the control plane's own directory under LIWAN_CONTROL_STATE_DIR.
+# The values a shape decides: the sign-in gateway uses the SMS account only for an all-digit template id, and the
+# restore and demo registries are the control plane's own directories under LIWAN_CONTROL_STATE_DIR.
 AUTHENTICA_TEMPLATE_KEY = 'LIWAN_AUTHENTICA_TEMPLATE_ID'
 CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
-RESTORE_REGISTRY_KEY = 'LIWAN_RESTORE_REGISTRY_DIR'
-RESTORE_REGISTRY_NAME = 'restore-registry'
+CONTROL_REGISTRY_DIRS = {'LIWAN_RESTORE_REGISTRY_DIR': 'restore-registry', 'LIWAN_DEMO_REGISTRY_DIR': 'demo-registry'}
 # A3.6, A6.1: the units and where systemd reads them.
 SYSTEMD_DIR = Path('/etc/systemd/system')
 FIREWALL_UNIT = 'liwan-firewall.service'
@@ -1719,9 +1718,11 @@ def required_value_problem(shared: dict[str, str]) -> str:
     template = shared.get(AUTHENTICA_TEMPLATE_KEY, '').strip()
     if template and not (template.isascii() and template.isdigit()):
         problems.append(f'{AUTHENTICA_TEMPLATE_KEY} is not the all-digit id of an approved SMS template')
-    state, registry = shared.get(CONTROL_STATE_KEY, '').strip().rstrip('/'), shared.get(RESTORE_REGISTRY_KEY, '').strip().rstrip('/')
-    if state and registry and registry != f'{state}/{RESTORE_REGISTRY_NAME}':
-        problems.append(f'{RESTORE_REGISTRY_KEY} is not {CONTROL_STATE_KEY}/{RESTORE_REGISTRY_NAME}')
+    state = shared.get(CONTROL_STATE_KEY, '').strip().rstrip('/')
+    for key, name in CONTROL_REGISTRY_DIRS.items():
+        registry = shared.get(key, '').strip().rstrip('/')
+        if state and registry and registry != f'{state}/{name}':
+            problems.append(f'{key} is not {CONTROL_STATE_KEY}/{name}')
     return '; '.join(problems)
 
 
@@ -2015,7 +2016,7 @@ REGISTRY: list[Item] = [
          'replace every REPLACE_WITH placeholder in the shared env file with a real value: LIWAN_SECRET_KEYS and '
          'LIWAN_SECRET_KEY_ID (use the original master key as k1 on upgrade), the '
          '`odoo-mail` relay (sender, reserved domains, upstream host and credentials), the Authentica pair (the template '
-         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and AI_TOKEN_KEY (A4.16 to A4.23)'),
+         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and demo-registry, and AI_TOKEN_KEY (A4.16 to A4.23)'),
     Item('shared-worker-unit', check_worker_unit, f'install and enable {SHARED_WORKER_UNIT} without starting it (A6.1)',
          apply_worker_unit),
     Item('alert-channel', check_alert_channel,

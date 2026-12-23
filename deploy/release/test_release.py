@@ -22,7 +22,7 @@ from unittest import mock
 
 from deploy.backup import lock as backup_lock
 from deploy.backup.errors import BackupHeldError
-from deploy.release import databases, pools, proof, release
+from deploy.release import databases, demo_state, demo_template, pools, proof, release
 from deploy.stack import render as stack_render
 from deploy.release.common import CommandFailed, Runner, make_log, read_env_file, sensitive_values, unsafe_shared_file
 from deploy.release.test_image_prune import FakeDocker, image_id
@@ -206,6 +206,8 @@ class FakePostgres:
                 self.acls[names[0]] = None
             return error
         if statement.startswith('DROP DATABASE IF EXISTS'):
+            if names[0] in case.undroppable:
+                return f'database "{names[0]}" is used by an active logical replication slot'
             self.databases.discard(names[0])
             return None
         if statement.startswith('DROP DATABASE'):
@@ -226,7 +228,8 @@ class FakePostgres:
             if case.runtime_role_violation:
                 return 'privileged_or_missing_role: odoo'
             bound = set(re.findall(r"'([^']+)'", re.search(r'ARRAY\[(.*?)\]', statement).group(1)))
-            stray = sorted(case.stray_databases - bound) if 'unbound_database_granted' in statement else []
+            granted = case.stray_databases | set(filter(demo_state.is_ephemeral, self.databases))  # odoo holds CONNECT on every open demo
+            stray = sorted(granted - bound) if 'unbound_database_granted' in statement else []
             return f'unbound_database_granted: {", ".join(stray)}' if stray else None
         if statement.startswith(('GRANT', 'REVOKE')):
             return self.require(names[0], True) or self.change_acl(statement, names)
@@ -238,7 +241,9 @@ class FakePostgres:
                 return 'division by zero'
             output.append('1')
             return None
-        if 'pg_database_size' in statement:
+        if statement + ';\n' == demo_state.DEMO_DATABASES_SQL:
+            output.extend(name for name in sorted(self.databases) if name.startswith('liwan_demo_'))
+        elif 'pg_database_size' in statement:
             if 'IN (' in statement:
                 for name in re.findall(r"'([^']+)'", statement):
                     output.append(f'{name}|{self.SIZES[name]}')
@@ -428,6 +433,8 @@ class FakeRunner:
             Path(argv[argv.index('--output') + 1]).write_text(json.dumps({'services': {}, 'imageTag': tag}))
             failing = {NEW: case.fail_render, OLD: case.fail_restore_render}
             return (1, 'render failed') if failing.get(tag) else (0, '')
+        if 'demo-drain' in argv:
+            return (1, 'unknown command: demo-drain') if case.fail_demo_drain else (0, '')
         if 'catalog-sync' in argv:
             return (1, 'catalog sync failed') if case.fail_catalog_sync else (0, '')
         if release.RELEASE_MODULES_SCRIPT in joined:
@@ -437,6 +444,11 @@ class FakeRunner:
             if argv[3] == 'build':
                 return (1, 'tenant template: template_modules_not_installed\n') if case.fail_template_build else (0, 'liwan_template_x built\n')
             return (1, 'tenant template: template_command_failed\n') if case.fail_template_prune else (0, 'liwan_template_y dropped\n')
+        if release.DEMO_TEMPLATE_SCRIPT in joined:
+            case.demo_template_calls.append(argv)
+            if case.fail_demo_template:
+                return 1, 'demo template: template_lock_unavailable\n'
+            return 0, 'liwan_demo_template_x built\n' if argv[3] == 'build' else 'liwan_demo_template_y dropped\n'
         if '--initialize-control' in argv:
             return (1, 'AI initialization failed') if case.fail_ai_initialization else (0, '')
         if argv[0] == 'npm':  # npm writes its hidden lockfile last, so it marks a complete install
@@ -499,9 +511,13 @@ class FakeRunner:
             if case.admin_password_wrong and argv[argv.index('-U') + 1] == 'postgres':
                 return 2, ('psql: error: connection to server at "127.0.0.1", port 15433 failed: FATAL:  '
                            'password authentication failed for user "postgres"')
+            if case.database_down and argv[argv.index('-U') + 1] == 'postgres':
+                return 1, 'service "db" is not running'
             case.sql.append(stdin)
             return case.postgres.run(stdin, case)
         if argv[:2] == ['docker', 'compose'] and any(word in argv for word in ('up', 'ps', 'stop')):
+            if 'up' in argv and argv[-1] == 'db':
+                case.database_down = False
             result = self.compose_runtime(argv)
             if 'up' in argv and case.fail_health and argv[-1] == 'guard':
                 case.fail_health = False  # only the new release's guard fails; the previous one starts healthy
@@ -744,6 +760,11 @@ class ReleaseTest(unittest.TestCase):
         self.template_calls = []
         self.fail_template_build = False
         self.fail_template_prune = False
+        self.demo_template_calls = []
+        self.fail_demo_template = False
+        self.fail_demo_drain = False
+        self.undroppable = set()
+        self.database_down = False  # the tenant `db` service, as a failed start or a reboot leaves it
         self.worker_started_after_served = []
         self.expected_worker_commit = NEW
         self.tenant_entry = None
@@ -3684,6 +3705,7 @@ class ReleaseTest(unittest.TestCase):
         self.fail_health = True
         self.main()
         self.assertEqual(self.up_projects(), ['liwan', 'liwan-control', 'liwan', 'liwan',
+                                              'liwan',  # the database, which the swap reads
                                               'liwan', 'liwan-control', 'liwan', 'liwan', 'liwan'])
         self.assertEqual(self.runner.up_events[-1][:2], ('rolled_back', ['proxy']))
 
@@ -4611,8 +4633,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), NEW)
         self.assertFalse(self.compose_stops() or self.commands('capture'))
-        self.assertEqual(len(self.sql), 1)  # only the runtime role assertion, run before any application starts
-        self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role: %', offenders", self.sql[0])
+        # Only the look for demos and the runtime role assertion, run before any application starts.
+        self.assertEqual((len(self.sql), self.sql[0]), (2, demo_state.DEMO_DATABASES_SQL))
+        self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role: %', offenders", self.sql[1])
         (migration,) = self.control_migrations()
         self.assertEqual(migration[-3:], ['-e', 'CONTROL_ALLOW_EMPTY_DATABASE=1', 'control-migrate'])
         (roles,) = self.role_calls  # no capture on a first deploy, so the roles are made once, before the migration that needs them
@@ -4735,6 +4758,248 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.result(), f'committed {NEW}')
         self.assertIn('tenant templates were not pruned', self.log_stream.getvalue())
+
+    # --- the 24-hour demos ---------------------------------------------------------------------------------
+    DEMO, OTHER_DEMO = 'liwan_demo_0123456789ab', 'liwan_demo_fedcba987654'
+    DEMO_SEALED = 'liwan_demo_template_' + 'a' * 16 + '_' + 'b' * 16
+    DEMO_BUILD = DEMO_SEALED + '_build'
+    # Not one of these is a live demo or a half-built demo template, however close the name is.
+    DEMO_LOOKALIKES = (DEMO_SEALED, 'liwan_demo_manual', 'liwan_demo_0123456789abc', 'liwan_demo_0123456789AB', 'liwan_demo_template_manual_build')
+
+    def demo_registry(self):
+        return self.root / 'control-state/demo-registry/registry.json'
+
+    def make_demos(self, *names):
+        """The databases with their filestores and classifications, and a registry that names them, as the worker leaves it."""
+        targets = []
+        for name in names:
+            self.postgres.databases.add(name)
+            (self.filestore(name) / 'ab').mkdir(parents=True)
+            (self.filestore(name) / 'ab/file').write_text('demo')
+            (self.root / f'control-state/classifications/{name}.json').write_text('{}')
+            match = demo_state.DEMO_DATABASE.fullmatch(name)
+            if match:
+                targets.append({'host': f'demo-{match.group(1)}.example.test', 'tenantId': f'demo_{match.group(1)}', 'database': name,
+                                'filestore': name, 'enabled': True, 'registryRevision': 1})
+        self.demo_registry().parent.mkdir(exist_ok=True)
+        self.demo_registry().write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 5, 'targets': targets}))
+
+    def assert_no_demo_left(self, *names):
+        for name in names:
+            self.assertNotIn(name, self.postgres.databases)
+            self.assertFalse(self.filestore(name).exists())
+            self.assertFalse((self.root / f'control-state/classifications/{name}.json').exists())
+        self.assertEqual(self.demo_registry().read_text(), demo_state.EMPTY_SNAPSHOT)
+        self.assertEqual(stat.S_IMODE(self.demo_registry().stat().st_mode), 0o644)
+
+    def call_index(self, matches):
+        return next(index for index, call in enumerate(self.runner.calls) if matches(call, self.runner.stdins[index] or ''))
+
+    def test_a_host_without_demos_is_only_asked_for_them_and_nothing_else_happens(self):
+        for registry in (None, demo_state.EMPTY_SNAPSHOT):
+            with self.subTest(registry=registry):
+                self.setUp()
+                if registry is not None:
+                    self.demo_registry().parent.mkdir()
+                    self.demo_registry().write_text(registry)
+                    before = self.demo_registry().stat()
+                self.postgres.databases.update(self.DEMO_LOOKALIKES)
+                self.assertEqual(self.main(), release.EXIT_OK)
+                self.assertEqual(self.commands('demo-drain'), [])
+                self.assertLessEqual(set(self.DEMO_LOOKALIKES), self.postgres.databases)
+                self.assertFalse([sql for sql in self.sql if 'DROP DATABASE' in sql and 'liwan_demo_' in sql])
+                self.assertNotIn('demo database', self.log_stream.getvalue())
+                if registry is None:
+                    self.assertFalse(self.demo_registry().parent.exists())
+                else:
+                    after = self.demo_registry().stat()
+                    self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+
+    def test_a_release_drops_every_live_demo_and_half_built_demo_template_before_the_inventory(self):
+        self.make_demos(self.DEMO, self.OTHER_DEMO, self.DEMO_BUILD)
+        pending = self.demo_registry().with_name('registry.json.pending')
+        pending.touch()
+        for name in self.DEMO_LOOKALIKES:
+            self.postgres.databases.add(name)
+            self.filestore(name).mkdir(exist_ok=True)  # one differs from the demo by case only, which some file systems fold
+        self.filestore(self.DEMO + '.deleting-' + '0' * 8).mkdir()  # an interrupted removal by the effect
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assertFalse(pending.exists())
+        self.assertFalse(self.filestore(self.DEMO + '.deleting-' + '0' * 8).exists())
+        self.assert_no_demo_left(self.OTHER_DEMO, self.DEMO_BUILD)
+        self.assertNotIn(self.DEMO, self.postgres.databases)
+        self.assertLessEqual(set(self.DEMO_LOOKALIKES), self.postgres.databases)
+        for name in (self.DEMO_SEALED, 'liwan_demo_manual', 'liwan_demo_0123456789abc', 'liwan_demo_template_manual_build', 'tenant_one'):
+            self.assertTrue(self.filestore(name).is_dir(), name)
+        (drain,) = self.commands('demo-drain')  # the served release's image: the control schema is still its own
+        self.assertEqual(drain[:4], ['docker', 'compose', '-p', 'liwan-control'])
+        self.assertEqual(drain[drain.index('-f') + 1], str((self.paths.releases / OLD).resolve() / 'deploy/control-plane/compose.production.yml'))
+        self.assertEqual(drain[drain.index('--profile'):],
+                         ['--profile', 'admin', 'run', '--rm', '--pull', 'never', '-T', 'control-admin', 'demo-drain',
+                          '--reason', f'release {NEW}', '--operator', 'release'])
+        self.assertEqual(self.runner.timeouts[self.runner.calls.index(drain)], release.DEMO_DRAIN_TIMEOUT_SECONDS)
+        stopped = self.runner.calls.index(['systemctl', 'stop', release.SHARED_WORKER_UNIT])
+        dropped = self.call_index(lambda call, sql: f'DROP DATABASE IF EXISTS "{self.DEMO}"' in sql)
+        inventory = next(index for index, call in enumerate(self.runner.calls) if index > stopped and call[0] == 'node')
+        self.assertLess(stopped, self.runner.calls.index(drain))
+        self.assertLess(self.runner.calls.index(drain), dropped)
+        self.assertLess(dropped, inventory)
+        self.assertFalse([call for call in self.commands('capture') if 'liwan_demo_' in ' '.join(call)])  # never backed up
+        self.assertNotIn('liwan_demo_', json.dumps(self.grace()))  # nor snapshotted or counted as a tenant
+
+    def test_a_demo_drain_that_fails_is_logged_and_the_demos_still_go(self):
+        self.make_demos(self.DEMO)
+        self.fail_demo_drain = True
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assert_no_demo_left(self.DEMO)
+        self.assertIn('demo sessions were not drained (exit 1)', self.log_stream.getvalue())
+
+    def test_a_demo_that_cannot_be_dropped_ends_the_run_before_any_capture_and_the_worker_goes_back(self):
+        self.make_demos(self.DEMO)
+        self.undroppable = {self.DEMO}
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back demo_drop_failed')
+        self.assertIn(f'the demo database {self.DEMO} could not be dropped', self.log_stream.getvalue())
+        self.assertEqual((self.commands('capture'), self.compose_stops()), ([], []))
+        self.assertTrue(self.filestore(self.DEMO).is_dir())  # the files of a database that is still there stay
+        self.assertEqual(release.read_json(self.permit)['commit'], OLD)
+        self.assertTrue(self.worker_running)
+
+    def test_a_demo_registry_that_cannot_be_reset_never_stops_a_release_and_is_never_written_through(self):
+        for planted in ('file', 'directory'):
+            with self.subTest(link=planted):
+                self.setUp()
+                self.make_demos(self.DEMO)
+                elsewhere = self.root / 'elsewhere'
+                elsewhere.mkdir()
+                victim = elsewhere / 'registry.json'
+                victim.write_text('victim')
+                if planted == 'file':
+                    self.demo_registry().unlink()
+                    self.demo_registry().symlink_to(victim)
+                else:
+                    shutil.rmtree(self.demo_registry().parent)
+                    self.demo_registry().parent.symlink_to(elsewhere)
+                self.assertEqual(self.main(), release.EXIT_OK)
+                self.assertEqual((victim.read_text(), sorted(path.name for path in elsewhere.iterdir())), ('victim', ['registry.json']))
+                self.assertNotIn(self.DEMO, self.postgres.databases)
+                if planted == 'file':  # the link itself is replaced by the empty snapshot
+                    self.assertFalse(self.demo_registry().is_symlink())
+                    self.assert_no_demo_left(self.DEMO)
+                else:
+                    self.assertIn('demo-registry was not reset', self.log_stream.getvalue())
+
+    def test_a_rollback_whose_database_service_is_down_starts_it_drops_the_demos_and_completes(self):
+        self.interrupted('starting')
+        self.make_demos(self.DEMO, self.DEMO_BUILD)
+        self.database_down = True
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.served(), OLD)
+        self.assert_no_demo_left(self.DEMO, self.DEMO_BUILD)
+        dropped = self.call_index(lambda call, sql: f'DROP DATABASE IF EXISTS "{self.DEMO}"' in sql)
+        swapped = self.call_index(lambda call, sql: self.renames_served_database(sql))
+        self.assertLess(dropped, swapped)
+        self.assertTrue(self.worker_running)
+
+    def test_a_rollback_that_cannot_drop_a_demo_halts_before_any_database_is_swapped(self):
+        self.interrupted('starting')
+        self.make_demos(self.DEMO)
+        self.undroppable = {self.DEMO}
+        self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted demo_drop_failed')
+        self.assertEqual(self.renames(), [])
+        self.undroppable = set()
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assert_no_demo_left(self.DEMO)
+
+    def test_a_resumed_rolled_back_run_drops_the_demos_its_worker_made_meanwhile(self):
+        self.interrupted('starting')
+        self.worker_ready = False  # the permit is written and the worker started, but it does not settle
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.phase_record()['phase'], 'rolled_back')
+        self.make_demos(self.DEMO)
+        self.database_down = self.worker_ready = True  # then the host rebooted
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assert_no_demo_left(self.DEMO)
+
+    def test_an_incomplete_commit_whose_worker_made_a_demo_recovers_after_its_ingress_failed(self):
+        self.serve(NEW)
+        self.interrupted('cleanup')
+        self.reboot_worker()
+        self.runner.reachable.pop('guard')
+        self.make_demos(self.DEMO)
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+        self.assertIn(self.DEMO, self.postgres.databases)
+        before = len(self.runner.calls)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assert_no_demo_left(self.DEMO)
+        dropped = self.call_index(lambda call, sql: f'DROP DATABASE IF EXISTS "{self.DEMO}"' in sql)
+        self.assertIn(['systemctl', 'stop', release.SHARED_WORKER_UNIT], self.runner.calls[before:dropped])  # drained first
+
+    def test_a_live_demo_does_not_refuse_the_emergency_restore(self):
+        self.committed()
+        self.make_demos(self.DEMO, self.OTHER_DEMO)
+        before = len(self.runner.calls)
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        self.assertEqual(self.served(), OLD)
+        self.assert_no_demo_left(self.DEMO, self.OTHER_DEMO)
+        (drain,) = [call for call in self.runner.calls[before:] if 'demo-drain' in call]  # the committed release migrated the control schema
+        self.assertEqual(drain[drain.index('-f') + 1], str((self.paths.releases / NEW).resolve() / 'deploy/control-plane/compose.production.yml'))
+
+    def test_the_emergency_restore_is_refused_when_a_demo_cannot_be_dropped_and_the_worker_goes_back(self):
+        self.committed()
+        self.make_demos(self.DEMO)
+        self.undroppable = {self.DEMO}
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed demo_drop_failed')
+        self.assertEqual(self.served(), NEW)
+        self.assertFalse((self.state / 'run.json').exists() or self.pool.marker.exists())
+        self.assertEqual(release.read_json(self.permit)['commit'], NEW)
+        self.assertTrue(self.worker_running)
+
+    def test_the_demo_template_is_built_after_the_tenant_template_and_before_the_worker_starts(self):
+        self.assertEqual(self.main(), release.EXIT_OK)
+        build, prune = self.demo_template_calls
+        self.assertEqual(build, ['python3', '-B', str(self.paths.releases / NEW / release.DEMO_TEMPLATE_SCRIPT), 'build',
+                                 '--project', 'liwan', '--compose-file', f'{self.root}/shared.compose.json',
+                                 '--env-file', f'{self.root}/shared.env',
+                                 '--classification-dir', f'{self.root}/control-state/classifications',
+                                 '--modules', 'liwan_api,liwan_core'])
+        calls = self.runner.calls
+        started = len(calls) - 1 - calls[::-1].index(['systemctl', 'start', release.SHARED_WORKER_UNIT])
+        self.assertLess(calls.index(self.template_call('build')), calls.index(build))
+        self.assertLess(calls.index(build), started)
+        self.assertGreater(self.runner.timeouts[calls.index(build)], demo_template.DEMO_BUILD_WORST_CASE_SECONDS)
+        self.assertEqual(prune[2:4], [str(self.paths.releases / NEW / release.DEMO_TEMPLATE_SCRIPT), 'prune'])
+        self.assertEqual(prune[-4:], ['--keep-tag', OLD, '--keep-tag', NEW])
+        self.assertIn('demo template: liwan_demo_template_x built', self.log_stream.getvalue())
+        self.assertIn('demo template: liwan_demo_template_y dropped', self.log_stream.getvalue())
+        demo_template.parse_args(build[3:])  # the script accepts what the release passes
+        demo_template.parse_args(prune[3:])
+
+    def test_the_demo_templates_are_pruned_while_the_images_they_are_named_from_are_still_there(self):
+        FakeDocker().attach(self.runner).image('liwan-odoo', ANCIENT, '1')
+        (self.paths.releases / ANCIENT).mkdir()
+        release.write_json(self.state / f'releases/{ANCIENT}.json', {'images': [f'liwan-odoo:{ANCIENT}']})
+        self.assertEqual(self.main(), release.EXIT_OK)
+        prune = self.demo_template_calls[-1]
+        self.assertNotIn(ANCIENT, prune)
+        self.assertLess(self.runner.calls.index(prune), self.runner.calls.index(['docker', 'image', 'rm', f'liwan-odoo:{ANCIENT}']))
+
+    def test_a_failed_demo_template_build_or_prune_never_fails_the_release(self):
+        self.fail_demo_template = True
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual((self.result(), self.alerts), (f'committed {NEW}', []))
+        self.assertEqual(self.worker_started_after_served, [True])
+        self.assertIn('demo template: not built; the first demo builds it', self.log_stream.getvalue())
+        self.assertIn('demo templates were not pruned; the next release prunes them', self.log_stream.getvalue())
 
     def test_commit_prunes_the_rendered_stacks_of_older_and_refused_releases_with_their_odoo_conf(self):
         for name in (ANCIENT, 'c' * 40):  # an old release and a candidate that was refused earlier

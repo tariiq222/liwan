@@ -29,10 +29,13 @@ Rules, each with a test that fails when it is removed:
   every other alert is withheld for that run (the checks still run and count), because nothing could remember them.
 * ``database_unbound`` names a database only once it was first seen longer ago than its worst case: a tenant database
   ``PROVISIONING_WORST_CASE_SECONDS`` (it is cloned and granted before the registry is published), a template build
-  ``tenant_template.BUILD_WORST_CASE_SECONDS`` (the release builds it while customers are served). The memory holds when each
-  database was first seen, because PostgreSQL keeps no creation time and the host-checks role cannot read file times, and it
-  clears when they are gone. A registry or
-  a query that cannot be read is a failed check, never a clean one.
+  ``tenant_template.BUILD_WORST_CASE_SECONDS`` (the release builds it while customers are served), a demo template build
+  ``demo_template.DEMO_BUILD_WORST_CASE_SECONDS``. The memory holds when each database was first seen, because PostgreSQL keeps
+  no creation time and the host-checks role cannot read file times, and it clears when they are gone. A registry or a query
+  that cannot be read is a failed check, never a clean one.
+* The live 24-hour demos (the optional ``LIWAN_DEMO_REGISTRY_PATH``) count as bound databases and as nothing else: a demo is no
+  tenant, so no queue, cron, checkout or backup check ever runs for one. A demo registry that cannot be trusted is its own
+  failed check (``demo_registry``) and binds nothing; every check of the paying tenants still runs.
 * After the first database timeout of a run the remaining database checks are not run: a dead database costs one wait.
 
 Environment (names only; see ``host-checks.env.example`` and ``host-watch.env.example``). Exit codes: 0 every check ended
@@ -59,7 +62,7 @@ from deploy import alerts
 from deploy.backup import cli, reports, schedule
 from deploy.backup.errors import BackupError
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE, require_tenant
-from deploy.release import tenant_postgres, tenant_template
+from deploy.release import demo_state, demo_template, tenant_postgres, tenant_template
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -99,6 +102,7 @@ ENV_INODES_PATH = 'LIWAN_HOST_CHECKS_INODES_PATH'
 ENV_PSQL = 'LIWAN_HOST_CHECKS_PSQL'
 ENV_HEARTBEAT_URL = 'LIWAN_HOST_CHECKS_HEARTBEAT_URL'
 ENV_STATE_FILE = 'LIWAN_HOST_CHECKS_STATE_FILE'
+ENV_DEMO_REGISTRY = 'LIWAN_DEMO_REGISTRY_PATH'
 ENV_WATCH_NAME = 'LIWAN_HOST_WATCH_NAME'
 ENV_WATCH_URLS = 'LIWAN_HOST_WATCH_URLS'
 ENV_WATCH_SOURCES = 'LIWAN_HOST_WATCH_BACKUP_SOURCES'
@@ -113,7 +117,9 @@ REASON_STATE_UNWRITABLE = 'the state file cannot be written, so other alerts are
 REASON_FRESHNESS = 'the freshness check could not run'
 REASON_BOUND_DATABASES = 'the databases the registry binds could not be read'
 REASON_UNBOUND_DATABASES = 'the databases granted to the runtime role could not be read'
+REASON_DEMO_REGISTRY = 'the registry of the 24-hour demos could not be trusted, so no demo counts as bound'
 TARGET_REGISTRY = 'tenant-registry'
+TARGET_DEMO_REGISTRY = 'demo-registry'
 CODE_TENANT_LIST = 'tenant_list'
 CODE_TENANT_BINDING = 'tenant_binding'
 CODE_HTTPS_PROBE = 'https_probe'
@@ -122,6 +128,7 @@ CODE_BACKUP_COVERAGE = 'backup_coverage'
 CODE_BACKUP_EVIDENCE = 'backup_watch_evidence'
 CODE_BOUND_DATABASES = 'bound_databases'
 CODE_UNBOUND_DATABASES = 'unbound_databases'
+CODE_DEMO_REGISTRY = 'demo_registry'
 CODE_STATE_FILE = 'state_file'
 CHECK_FAILED_PREFIX = f'{alerts.AlertEvent.CHECK_FAILED.value.name}.'
 STATE_CHECK = f'{CHECK_FAILED_PREFIX}{CODE_STATE_FILE}'
@@ -248,9 +255,9 @@ class Announcements:
     def stray_databases(self, names: Iterable[str]) -> list[str]:
         """The databases to announce out of the ones seen now, sorted; remembers when each was first seen and forgets the
         ones gone. A database is announced only once it is older than its worst case: a template build's
-        ``tenant_template.BUILD_WORST_CASE_SECONDS`` (a failed build drops its own database, so an older one is a stray), any
-        other database's ``PROVISIONING_WORST_CASE_SECONDS`` (a tenant database is cloned and granted before the registry
-        publishes it)."""
+        ``tenant_template.BUILD_WORST_CASE_SECONDS`` or, for a demo template, ``demo_template.DEMO_BUILD_WORST_CASE_SECONDS``
+        (a failed build drops its own database, so an older one is a stray), any other database's
+        ``PROVISIONING_WORST_CASE_SECONDS`` (a tenant database is cloned and granted before the registry publishes it)."""
         seen = set(names)
         for name in [name for name in self.sightings if name not in seen]:
             del self.sightings[name]
@@ -480,18 +487,33 @@ def registered_tenants() -> list[str]:
 
 
 def registered_databases() -> list[str]:
-    """Every database the registry binds, retired tenants included (a retired tenant keeps its database until the drop step)."""
-    return cli.registry_databases(cli.registry_path())
+    """Every database a registry binds: the tenants', retired ones included (a retired tenant keeps its database until the drop
+    step), and the live demos'. A demo registry that cannot be trusted binds nothing here and is reported by
+    ``check_demo_registry``, so it never costs the paying tenants this check."""
+    bound = cli.registry_databases(cli.registry_path())
+    try:
+        return bound + registered_demos()
+    except demo_state.DemoRegistryError:
+        return bound
+
+
+def registered_demos() -> list[str]:
+    """The databases of the live 24-hour demos; none on a host that names no demo registry or has not published one."""
+    registry = optional(os.environ, ENV_DEMO_REGISTRY)
+    return demo_state.published_databases(Path(registry)) if registry else []
 
 
 def worst_case_seconds(database: str) -> int:
     """How long ``database`` may exist unbound without being a stray."""
+    if demo_state.is_template_build(database):
+        return demo_template.DEMO_BUILD_WORST_CASE_SECONDS
     return tenant_template.BUILD_WORST_CASE_SECONDS if is_template_build(database) else PROVISIONING_WORST_CASE_SECONDS
 
 
 def is_template_build(database: str) -> bool:
-    """A template database that is being installed, which the release builds while customers are served."""
-    return bool(tenant_template.TEMPLATE_DATABASE.fullmatch(database)) and database.endswith(tenant_template.BUILD_SUFFIX)
+    """A template database, of the tenants or of the demos, that is being built while customers are served."""
+    tenant_build = bool(tenant_template.TEMPLATE_DATABASE.fullmatch(database)) and database.endswith(tenant_template.BUILD_SUFFIX)
+    return tenant_build or demo_state.is_template_build(database)
 
 
 def unbound_databases(psql: str, bound: list[str], probes: alerts.Probes = alerts.Probes()) -> list[str]:
@@ -508,6 +530,15 @@ def unbound_databases(psql: str, bound: list[str], probes: alerts.Probes = alert
         message = 'psql answered something that is not a list of database names'
         raise alerts.CheckError(message)
     return sorted(name for name in names if name not in bound)
+
+
+def check_demo_registry(session: Session, demos: Callable[[], list[str]]) -> None:
+    try:
+        demos()
+    except UNEXPECTED_FAILURE as error:
+        session.failed(CODE_DEMO_REGISTRY, TARGET_DEMO_REGISTRY, REASON_DEMO_REGISTRY, error)
+    else:
+        session.passed(CODE_DEMO_REGISTRY, TARGET_DEMO_REGISTRY)
 
 
 def check_unbound_databases(session: Session, config: HostChecksConfig, *,
@@ -539,6 +570,7 @@ def run(config: HostChecksConfig, dispatch: Dispatch, memory: Announcements, *,
         tenants: Callable[[], list[str]] = registered_tenants,
         binding: Callable[[str], dict[str, object]] = cli.registry_binding,
         databases: Callable[[], list[str]] = registered_databases,
+        demos: Callable[[], list[str]] = registered_demos,
         unbound: Callable[[str, list[str]], list[str]] = unbound_databases,
         heartbeat: Callable[[str], None] = send_heartbeat) -> int:
     """Run every check, and call the heartbeat only when all of them ended well."""
@@ -562,6 +594,7 @@ def run(config: HostChecksConfig, dispatch: Dispatch, memory: Announcements, *,
         session.passed(CODE_TENANT_BINDING, tenant)
         for argv in config.tenant_commands(database):
             session.check(argv)
+    check_demo_registry(session, demos)
     check_unbound_databases(session, config, databases=databases, unbound=unbound)
 
     code = session.finish()
