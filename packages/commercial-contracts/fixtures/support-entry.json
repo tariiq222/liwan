@@ -690,6 +690,13 @@
       "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgXHVkODAwIn0sImVudHJ5X2lkIjoiMGQ5YjdlNTItM2MxZi00Yjg2LWE1ZTAtN2Y0MmM2ZDgxYTM1IiwiZXhwIjoxODAwMDAwMDYwLCJpYXQiOjE4MDAwMDAwMDAsIndvcmtzcGFjZV9pZCI6IjZmMWMzZDhlLTBiNTItNGE3ZS05ZDM0LTJjOGY1ZTdhMWI5MCJ9.Xw0WSZ5vbtvgGa0BrxZhgWv_a5IEBWzMkCG4lpUyXGekRsWuMA_6hKficTEgYKGkRJzK2aamxtfwlWnM8v2uBA"
     },
     {
+      "name": "JSON: lone surrogate, U+DFFF",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "non_canonical",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgXHVkZmZmIn0sImVudHJ5X2lkIjoiMGQ5YjdlNTItM2MxZi00Yjg2LWE1ZTAtN2Y0MmM2ZDgxYTM1IiwiZXhwIjoxODAwMDAwMDYwLCJpYXQiOjE4MDAwMDAwMDAsIndvcmtzcGFjZV9pZCI6IjZmMWMzZDhlLTBiNTItNGE3ZS05ZDM0LTJjOGY1ZTdhMWI5MCJ9.0DavbpA9WsHvXMQ3QZllobE-sQSWsTOhZl0KFDBcKz4JDrOhR7wFVg4x8aweIam3sRnYbfPaci45s8kq1yAGDg"
+    },
+    {
       "name": "JSON: time written 1.0 style",
       "now": 1800000005,
       "verdict": "invalid",
@@ -900,6 +907,27 @@
       "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYLwn5mC8J-ZgvCfmYIifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.L-5eUX_mNWF9uG7XosSk3W9XYNTeVxXh8YP7TzzFpe8gscwRLgvsTWbUixuD_6kV-IRkrAxhY1Coq2xw3oE8Cw"
     },
     {
+      "name": "employee name: first C0 control character, U+0000",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmFcdTAwMDBBaG1lZCJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.IJpEaFknccGpW0tWizjyWArWIeO3ZrsTLCjVxQuLGNIYeIq7Gds71X6mSg6K4VIw3lyvTGSTcEVsQcvuTdSsDw"
+    },
+    {
+      "name": "employee name: last C0 control character, U+001F",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmFcdTAwMWZBaG1lZCJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.NaiiThr3XIAkjpyjd6IHdKjlEs6M_JMfrLQejsKxtwbRlxum_wnlyG2x9xCprVg67C2EWt9i4hicxIxql6WXDg"
+    },
+    {
+      "name": "employee name: last C1 control character, U+009F",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmHCn0FobWVkIn0sImVudHJ5X2lkIjoiMGQ5YjdlNTItM2MxZi00Yjg2LWE1ZTAtN2Y0MmM2ZDgxYTM1IiwiZXhwIjoxODAwMDAwMDYwLCJpYXQiOjE4MDAwMDAwMDAsIndvcmtzcGFjZV9pZCI6IjZmMWMzZDhlLTBiNTItNGE3ZS05ZDM0LTJjOGY1ZTdhMWI5MCJ9.MoaYGfw4HJvoVbMnoXBSYlvj_6fr3WL8KmCRU3xu7kThsHAVm7pVRVhJ1nsUsSqxC7-TlcNAH7XrfSZVzAK7Dg"
+    },
+    {
       "name": "employee name: C0 control character",
       "now": 1800000005,
       "verdict": "invalid",
@@ -963,25 +991,32 @@
       "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmHigKlBaG1lZCJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.qesCKJlGLoYn6fvdsiFiP38NA-uA1qf5soEpS0zxaMvtwe14HAxuXh3EPyO1gOUqwdBFlC-p1Am9DJVkBn2XDQ"
     },
     {
-      "name": "employee name: bidirectional embedding",
+      "name": "employee name: bidirectional embedding, U+202A",
       "now": 1800000005,
       "verdict": "invalid",
       "reason": "bad_claims",
-      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEg4oCqQWhtZWTigKwifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.3w8vHBj9PmXKWmpK8gAEFTobOc40ttCLnx_Cgv1ar_b8FXhjf7uFwhtvqjp8IO9mISKrWdcsbm8gWaRX5QiyCg"
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEg4oCqQWhtZWQifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.-jF2g0C1JSdB2SefQmQo5Ey97xBCx0ysSKG8xVT29gNDhS_dUjUvA7gmkyvijBUxB2kRBS8uNEmtWK441R8_Dw"
     },
     {
-      "name": "employee name: bidirectional override",
+      "name": "employee name: bidirectional override, U+202E",
       "now": 1800000005,
       "verdict": "invalid",
       "reason": "bad_claims",
       "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEg4oCuQWhtZWQifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.Zrzr7P-P7BIIszSL0fUQ8WRq85P-CGwSiVGEBFWYUSmZt-g9qVAeLZRaYOvz0rW9C15cffPo43j5ywNVGZFDCQ"
     },
     {
-      "name": "employee name: bidirectional isolate",
+      "name": "employee name: first bidirectional isolate, U+2066",
       "now": 1800000005,
       "verdict": "invalid",
       "reason": "bad_claims",
-      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEg4oGmQWhtZWTigakifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0._rDJ7txFIYUh1mIArHGcoEXShK6UA-xZy381lECar2_LcVv8jiSjJ_OeCJ4WczDPkEh3_ofOa20eL0Xp9KdBCQ"
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEg4oGmQWhtZWQifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.NGEqDvbNBfVGazQHZALcDHJA3PA23WkrqakgZtl3svJh_XZauvzUp4N-2yfJ1MeFKzNDlB6uHxV53jB6EUJ9BQ"
+    },
+    {
+      "name": "employee name: last bidirectional isolate, U+2069",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgQWhtZWTigakifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.tHfPIu9oxb83okuGGsG3VBIktG0mwlNa-5AIW7ELJgST1ujN2je_xxDtU7paLkDvDA51x8KxlsTkVhl9VngdBw"
     },
     {
       "name": "id: uppercase workspace id",

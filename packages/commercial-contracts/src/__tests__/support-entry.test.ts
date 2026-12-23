@@ -139,12 +139,16 @@ describe('support entry fixtures', () => {
     ['a time that is not an integer', 'non_canonical', ({ token }) => /"iat":\d+\.5/.test(payloadText(token))],
     ['the unknown key reason', 'bad_claims', ({ token }) => payloadText(token).includes('"reason":"Customer')],
     ['the unknown key __proto__', 'bad_claims', ({ token }) => payloadText(token).startsWith('{"__proto__":')],
-    ['a bidirectional override in a name', 'bad_claims', ({ token }) => payloadText(token).includes('\u202e')],
-    ['a bidirectional isolate in a name', 'bad_claims', ({ token }) => payloadText(token).includes('\u2066')],
-    ['a line separator in a name', 'bad_claims', ({ token }) => payloadText(token).includes('\u2028')],
     ['a name of invisible characters', 'bad_claims', ({ token }) => payloadText(token).includes('"name":"\u200c\u200d')],
   ])('hold %s', (_, reason, matches) => {
     expect(cases.filter(entry => entry.reason === reason && matches(entry))).not.toHaveLength(0)
+  })
+
+  // One refused character per name, so a verifier whose range is one short at either end accepts a case it must refuse.
+  it.each(REFUSED_IN_NAME.flat().map(point => [point.toString(16).padStart(4, '0'), point] as const))('hold a name whose one refused character is U+%s', (_, point) => {
+    const reason = isSurrogate(point) ? 'non_canonical' : 'bad_claims'
+    const refusedIn = (entry: Case) => codePoints(String(JSON.parse(payloadText(entry.token))?.employee?.name)).filter(character => within(REFUSED_IN_NAME, character))
+    expect(cases.filter(entry => entry.reason === reason && refusedIn(entry).join() === String(point))).not.toHaveLength(0)
   })
 
   it.each(cases)('$name: $verdict $reason', ({ token, now, verdict, reason }) => {
@@ -213,6 +217,7 @@ describe('source modules', () => {
   const importsOf = (source: string) => [...source.matchAll(/(?:(?<!\.)\bfrom|\bimport\s*\(?|\brequire\s*\()\s*(['"`])(.+?)\1/g)].map(match => match[2])
 
   it('import only what the package split allows', async () => {
+    expect(importsOf(await sourceOf('canonical-json'))).toEqual([])
     expect(importsOf(await sourceOf('support-entry'))).toEqual(['zod'])
     expect(importsOf(await sourceOf('support-entry-server'))).toEqual(['node:crypto', './canonical-json.js', './support-entry.js'])
   })

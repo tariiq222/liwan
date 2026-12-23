@@ -40,10 +40,10 @@
  *     key of the fixtures under any kid. Compare the public key by value (the control plane derives it from the seed):
  *     KU1RwJo9y_Qkrx28M0uaV4bmXkNtMf8LWbGjgU4ncys. `createSupportEntrySigner` itself accepts both, because the tests sign with them.
  *   - The workspace's loader also refuses a public key of small order. Anyone can make signatures that verify against such a
- *     key, without a private key, and a library may accept it: OpenSSL 4.0 under Python's `cryptography` does. To test for it,
- *     clear the top bit of the last byte, read the 32 bytes as a little-endian integer and reduce it modulo 2^255-19. The key is
- *     of small order when the result is 0 (32 zero bytes are such a key), 1, 2^255-20, or one of these two, given as
- *     little-endian bytes in hex:
+ *     key, without a private key, and a library may accept it: under Python's `cryptography`, OpenSSL 3.2 (`cryptography` 42,
+ *     Odoo's environment) and OpenSSL 4.0 accepted forged signatures for all 14 encodings. To test for it, clear the top bit
+ *     of the last byte, read the 32 bytes as a little-endian integer and reduce it modulo 2^255-19. The key is of small order
+ *     when the result is 0 (32 zero bytes are such a key), 1, 2^255-20, or one of these two, given as little-endian bytes in hex:
  *       26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05
  *       c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a
  *   `public_keys_no_deployment_may_configure` in the fixtures lists the test key and all 14 encodings of small order.
