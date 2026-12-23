@@ -1,17 +1,21 @@
 import { expect, test } from '@playwright/test'
 import { collectBrowserErrors, heading, MOCK_STACK_ONLY, trackRefusedRequests } from './support/mock-pages'
+import { login } from './support/tasmim6'
 
 test.skip(process.env.E2E_PROJECT_POPUPS !== '1', MOCK_STACK_ONLY)
 
-// The customer's statement portal against payments-mock-routes.mjs: public, so no test signs in. Statement 3 has the
-// access token `tok-3`, a payable invoice 2, a paid invoice 4 and one saved card.
+// The customer's statement portal against payments-mock-routes.mjs: public, so every visitor step runs signed out (only
+// the mock's reset needs a session). Statement 3 has the access token `tok-3`, a payable invoice 2, a paid invoice 4 and
+// one saved card.
 const PORTAL = '/pay/statement/3?access_token=tok-3'
 
 let errors: string[]
 
 test.beforeEach(async ({ page }) => {
   errors = collectBrowserErrors(page)
+  await login(page)
   expect((await page.request.post('/api/v1/__mock/reset-payments', { data: {} })).status()).toBe(200)
+  await page.context().clearCookies()
 })
 
 test.afterEach(() => {

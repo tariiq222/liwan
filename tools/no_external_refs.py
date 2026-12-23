@@ -17,10 +17,10 @@ URL_RE = re.compile(r'(?:https?:)?//([a-z0-9.-]+\.[a-z]{2,})', re.IGNORECASE)
 # debt: packages/ui/app/utils/sanitize.ts
 # debt: apps/web/app/components/charts/utils.ts
 ALLOWED_HOSTS = frozenset({
-    # Shown as text in the CRM lead-intake website snippet the customer pastes on their own site;
-    # the LiwanOS web app itself never loads it.
     # The statement card page posts the card there from the browser, only when the tenant's own Moyasar saves cards.
     'api.moyasar.com',
+    # Shown as text in the CRM lead-intake website snippet the customer pastes on their own site;
+    # the LiwanOS web app itself never loads it.
     'challenges.cloudflare.com',
     'custom.example',
     'evil.com',

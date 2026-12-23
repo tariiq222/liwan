@@ -26,23 +26,26 @@ export type StatementLinkAction = 'issue' | 'rotate' | 'revoke'
 
 /**
  * A customer's statement link as staff manage it. `shown` is for a user who holds `payments.links.manage` with the
- * payments feature on; `writable` adds that both are open for writing. The server has the last word (it also needs the
- * invoices of the root company, or its system administrator setting).
+ * payments feature on, until the server refuses the read for lack of access; `writable` adds that both are open for
+ * writing. The server has the last word (it also needs the invoices of the root company, or its system administrator
+ * setting).
  */
 export function useStatementLink(customerId: MaybeRefOrGetter<number>) {
   const { $api } = useApi()
   const { me } = useMe()
   const qc = useQueryClient()
-  const shown = computed(() => canReach(me.value, LINKS_MANAGE) && hasFeature(me.value, PAYMENTS_FEATURE))
+  const reachable = computed(() => canReach(me.value, LINKS_MANAGE) && hasFeature(me.value, PAYMENTS_FEATURE))
   const writable = computed(() => canUse(me.value, LINKS_MANAGE, true) && hasFeature(me.value, PAYMENTS_FEATURE, true))
   const key = computed(() => statementLinkKeys.record(me.value?.company?.id, toValue(customerId)))
   const path = () => `/api/v1/payments/statements/${toValue(customerId)}`
   const query = useQuery({
     queryKey: key,
-    enabled: shown,
+    enabled: reachable,
     queryFn: () => $api(path(), { schema: StatementLinkSchema }),
     retry: false,
   })
+  // A refusal of the first read hides the card; once a link was read, a later refusal is told on it.
+  const shown = computed(() => reachable.value && !(!query.data.value && (query.error.value as { code?: unknown } | null)?.code === 'link_access_required'))
   const write = useMutation({
     mutationFn: (action: StatementLinkAction) => $api(action === 'rotate' ? `${path()}/rotate` : path(), {
       method: action === 'revoke' ? 'DELETE' : 'POST', schema: StatementLinkSchema,
