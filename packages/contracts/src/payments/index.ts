@@ -1,6 +1,9 @@
 import { z } from 'zod'
+import { PayableStatusSchema, PaymentCompanyContactSchema } from './document'
 
 export * from './cards'
+export * from './document'
+export * from './statement'
 
 export const PaymentProviderCodeSchema = z.enum(['paymob', 'moyasar'])
 export const PaymentProviderStateSchema = z.enum(['disabled', 'test', 'enabled'])
@@ -76,14 +79,6 @@ export const PaymentOptionSchema = z.object({
 
 /** The two documents a pay link names: a posted customer invoice, or an order the customer pays online. */
 export const PayDocumentKindSchema = z.enum(['invoice', 'order'])
-
-export const PayableStatusSchema = z.enum(['payable', 'processing', 'paid', 'not_payable'])
-
-/** Public merchant contact details shown on the pay page. */
-export const PaymentCompanyContactSchema = z.object({
-  phone: z.string().nullable(),
-  email: z.string().nullable(),
-}).strict()
 
 /** Settled payment receipt details shown once the document is paid online. */
 export const PaymentReceiptSchema = z.object({
@@ -161,9 +156,7 @@ export const PaymentLinkSchema = z.object({
 
 export type PaymentOption = z.infer<typeof PaymentOptionSchema>
 export type PayDocumentKind = z.infer<typeof PayDocumentKindSchema>
-export type PaymentCompanyContact = z.infer<typeof PaymentCompanyContactSchema>
 export type PaymentReceipt = z.infer<typeof PaymentReceiptSchema>
-export type PayableStatus = z.infer<typeof PayableStatusSchema>
 export type PayableInvoice = z.infer<typeof PayableInvoiceSchema>
 export type PayableOrder = z.infer<typeof PayableOrderSchema>
 export type PaymentStart = z.infer<typeof PaymentStartSchema>
@@ -195,6 +188,9 @@ export const RefundAmountsSchema = z.enum(['due', 'any'])
  * the company's invoices create their payment links. `refund_policy` (default `full`) and `refund_amounts` (default `due`)
  * are the refund rules of the company's products that keep the company default. Whether the company charges
  * tax and whether a price includes it are the establishment's tax choice (company settings), not payments settings.
+ * `statement_portal` (default on) and `statement_cards` (default off) belong to the root company, are shown to its
+ * branches and are changed from the root company only (422 `root_company_required`): whether statement links open, and
+ * whether a customer may save a new card there; listing and removing saved cards always works.
  * `revision` is the company's saved revision, 0 while it uses the defaults.
  */
 export const PaymentSettingsSchema = z.object({
@@ -203,6 +199,8 @@ export const PaymentSettingsSchema = z.object({
   refund_policy: CompanyRefundPolicySchema,
   refund_amounts: RefundAmountsSchema,
   system_admin_links: z.boolean(),
+  statement_portal: z.boolean(),
+  statement_cards: z.boolean(),
   revision: z.number().int().nonnegative(),
 }).strict()
 
@@ -214,6 +212,8 @@ export const PaymentSettingsUpdateSchema = z.object({
   refund_policy: CompanyRefundPolicySchema.optional(),
   refund_amounts: RefundAmountsSchema.optional(),
   system_admin_links: z.boolean().optional(),
+  statement_portal: z.boolean().optional(),
+  statement_cards: z.boolean().optional(),
 }).strict()
 
 export type RefundPolicy = z.infer<typeof RefundPolicySchema>
@@ -323,28 +323,54 @@ export type PaymentRefundCreate = z.infer<typeof PaymentRefundCreateSchema>
 
 /**
  * The payer's way back from the gateway. Before leaving for the gateway page, the pay page stores
- * `<kind>.<document id>.<access token>` in this cookie (path `/payment`, one hour); the gateway's
- * return lands on `/payment/<code>/return`, where the server reads it to send the payer to the
- * status page of that document.
+ * `<kind>.<document id>.<access token>` in this cookie (path `/payment`, one hour), or
+ * `statement.<statement id>.<access token>.<invoice id>` when the invoice was opened from a statement portal; the
+ * gateway's return lands on `/payment/<code>/return`, where the server reads it to send the payer back
+ * (`payReturnPath`).
  */
 export const PAY_RETURN_COOKIE = 'liwan_pay_return'
 export const PAY_RETURN_COOKIE_PATH = '/payment'
 export const PAY_RETURN_MAX_AGE_SECONDS = 3600
-const PAY_RETURN_VALUE = /^(invoice|order)\.(\d{1,12})\.([A-Za-z0-9_-]{1,128})$/
+const PAY_RETURN_DOCUMENT = /^(invoice|order)\.(\d{1,12})\.([A-Za-z0-9_-]{1,128})$/
+const PAY_RETURN_STATEMENT = /^statement\.(\d{1,12})\.([A-Za-z0-9_-]{1,128})\.(\d{1,12})$/
 
 /** The document a pay page names: its kind, id and access token. */
-export interface PayReturn {
+export interface PayReturnDocument {
   kind: PayDocumentKind
   id: number
   accessToken: string
 }
 
-export function encodePayReturn(back: PayReturn): string {
-  return `${back.kind}.${back.id}.${back.accessToken}`
+/** An invoice paid from a statement portal: the statement's id and access token, and the invoice. */
+export interface PayReturnStatement {
+  kind: 'statement'
+  id: number
+  accessToken: string
+  invoiceId: number
 }
 
-/** The document of a well-formed cookie value, or null. */
+export type PayReturn = PayReturnDocument | PayReturnStatement
+
+export function encodePayReturn(back: PayReturn): string {
+  const value = `${back.kind}.${back.id}.${back.accessToken}`
+  return back.kind === 'statement' ? `${value}.${back.invoiceId}` : value
+}
+
+/** The document or statement invoice of a well-formed cookie value, or null. */
 export function decodePayReturn(value: string | undefined | null): PayReturn | null {
-  const match = value ? PAY_RETURN_VALUE.exec(value) : null
-  return match ? { kind: match[1] as PayDocumentKind, id: Number(match[2]), accessToken: match[3]! } : null
+  if (!value) return null
+  const statement = PAY_RETURN_STATEMENT.exec(value)
+  if (statement) {
+    return { kind: 'statement', id: Number(statement[1]), accessToken: statement[2]!, invoiceId: Number(statement[3]) }
+  }
+  const document = PAY_RETURN_DOCUMENT.exec(value)
+  return document ? { kind: document[1] as PayDocumentKind, id: Number(document[2]), accessToken: document[3]! } : null
+}
+
+/** The page the payer returns to: the document's status page, or the invoice inside its statement portal. */
+export function payReturnPath(back: PayReturn): string {
+  const token = encodeURIComponent(back.accessToken)
+  return back.kind === 'statement'
+    ? `/pay/statement/${back.id}/invoices/${back.invoiceId}?access_token=${token}&returned=1`
+    : `/pay/${back.kind}/${back.id}/status?access_token=${token}`
 }
