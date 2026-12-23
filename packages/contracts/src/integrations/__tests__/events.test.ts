@@ -53,7 +53,7 @@ const LINE_KEYS = ['free_until', 'product_code', 'quantity']
 
 describe('event fixtures', () => {
   it('has one fixture per catalogue v1 type, and each parses with EventV1Schema', () => {
-    expect(TYPES).toEqual(['subscription.created', 'subscription.updated', 'subscription.ended', 'finance.invoice.paid', 'crm.lead.created'])
+    expect(TYPES).toEqual(['subscription.created', 'subscription.updated', 'subscription.ended', 'finance.invoice.paid'])
     for (const type of TYPES) {
       const { event, signed } = fixtures[type]!
       expect(event.type).toBe(type)
@@ -115,7 +115,7 @@ describe('signature', () => {
   })
 
   it('accepts a rotation header where only the second v1 matches', () => {
-    const { secret, t, body, header } = fixtures['crm.lead.created']!.signed
+    const { secret, t, body, header } = fixtures['finance.invoice.paid']!.signed
     const v1 = header.split('v1=')[1]!
     expect(verify(secret, Buffer.from(body, 'utf8'), `t=${t},v1=${'0'.repeat(64)},v1=${v1}`, t)).toBe(true)
   })
@@ -174,7 +174,7 @@ describe('integration keys', () => {
   it('lists exactly the v1 scopes of the spec and one browser-safe scope', () => {
     expect(IntegrationKeyScopeSchema.options).toEqual([
       'crm.leads.create', 'helpdesk.tickets.create', 'subscriptions.read', 'subscriptions.delivery.write',
-      'subscriptions.usage.write', 'crm.leads.reference.write',
+      'subscriptions.usage.write', 'crm.leads.reference.write', 'finance.paid_invoices.read',
     ])
     expect(BROWSER_SAFE_SCOPES).toEqual(['crm.leads.create'])
   })

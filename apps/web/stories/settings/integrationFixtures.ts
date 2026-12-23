@@ -178,7 +178,7 @@ export const activeEndpoint = IntegrationEndpointSchema.parse({
 })
 
 export const failingEndpoint = IntegrationEndpointSchema.parse({
-  id: 2, company_id: 1, name: 'لوحة المبيعات', url: 'https://sales.example.com/hooks/liwan', event_types: ['crm.lead.created'],
+  id: 2, company_id: 1, name: 'لوحة المبيعات', url: 'https://sales.example.com/hooks/liwan', event_types: ['subscription.created'],
   active: false, state: 'disabled_failing', consecutive_failures: 14, last_success_at: '2030-01-12T08:00:00Z', disabled_at: '2030-01-14T08:05:00Z',
 })
 
@@ -195,9 +195,8 @@ export const eventTypes = IntegrationEventTypeListSchema.parse({
     { type: 'subscription.updated', owner: 'liwan_subscriptions' },
     { type: 'subscription.ended', owner: 'liwan_subscriptions' },
     { type: 'finance.invoice.paid', owner: 'liwan_finance' },
-    { type: 'crm.lead.created', owner: 'liwan_crm' },
   ],
-  total: 5,
+  total: 4,
 })
 
 const delivery = (fields: Record<string, unknown>) => IntegrationDeliverySchema.parse({
@@ -208,7 +207,7 @@ const delivery = (fields: Record<string, unknown>) => IntegrationDeliverySchema.
 export const deliveryDelivered = delivery({ id: 1 })
 export const deliveryRetrying = delivery({ id: 2, event_id: '7a1c9d2e-5b3f-4a8d-8e6c-0f4b2a9d7c15', event_type: 'subscription.created', status: 'failed', http_status: 503, duration_ms: 310, error: 'http_503', next_attempt_at: '2030-01-15T10:05:00Z' })
 export const deliveryTimeout = delivery({ id: 3, event_id: '7a1c9d2e-5b3f-4a8d-8e6c-0f4b2a9d7c15', event_type: 'subscription.created', attempt: 2, status: 'failed', http_status: null, duration_ms: 10000, error: 'timeout', next_attempt_at: '2030-01-15T10:35:00Z', attempted_at: '2030-01-15T10:05:00Z' })
-export const deliveryBlocked = delivery({ id: 4, endpoint_id: 2, event_id: 'c8e5a1b7-6d2f-4c90-a3b1-9e7f5d3c1b28', event_type: 'crm.lead.created', status: 'failed', http_status: null, duration_ms: 3, error: 'blocked_address', attempted_at: '2030-01-14T08:00:00Z' })
-export const deliveryManual = delivery({ id: 5, endpoint_id: 2, event_id: 'c8e5a1b7-6d2f-4c90-a3b1-9e7f5d3c1b28', event_type: 'crm.lead.created', attempt: 2, manual: true, attempted_at: '2030-01-14T09:00:00Z' })
+export const deliveryBlocked = delivery({ id: 4, endpoint_id: 2, event_id: 'c8e5a1b7-6d2f-4c90-a3b1-9e7f5d3c1b28', event_type: 'subscription.created', status: 'failed', http_status: null, duration_ms: 3, error: 'blocked_address', attempted_at: '2030-01-14T08:00:00Z' })
+export const deliveryManual = delivery({ id: 5, endpoint_id: 2, event_id: 'c8e5a1b7-6d2f-4c90-a3b1-9e7f5d3c1b28', event_type: 'subscription.created', attempt: 2, manual: true, attempted_at: '2030-01-14T09:00:00Z' })
 
 export const deliveries = IntegrationDeliveryListSchema.parse({ items: [deliveryManual, deliveryBlocked, deliveryTimeout, deliveryRetrying, deliveryDelivered], total: 5 })
