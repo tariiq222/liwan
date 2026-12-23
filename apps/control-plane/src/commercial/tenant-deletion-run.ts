@@ -32,6 +32,11 @@ export const FINAL_MAIL_DAYS = 7
 /** A last call is not sent for a hold with less than this left; the preflight then extends the hold so the notice is delivered its full 24 hours before. */
 export const LAST_CALL_MIN_REMAINING_HOURS = 2
 const OFFSITE_SETTLE_SECONDS = 60
+/**
+ * How long after access was stopped a backup capture that began before it may still upload: longer than any capture may live (`MAXIMUM_JOB_SECONDS` in
+ * `deploy/backup/watch.py`, 24 hours). `deploy/test_backup_deletion_drain.py` compares the two.
+ */
+const CAPTURE_DRAIN_SECONDS = 25 * 3600
 const KILL_SWITCH_OFF = 'kill_switch_off'
 const DRY_RUN_EVERY_HOURS = 1
 /** Keys of a closed outbox payload or an audit record that name a recipient, a person or a secret code. */
@@ -635,8 +640,18 @@ async function purgeLocalBackups(ctx: Ctx): Promise<Outcome> {
   return { evidence: { ...staged, artifacts: files.removed, records_purged: purged } }
 }
 
+/**
+ * S10: the off-site prefix is purged and proven empty, but not before every capture that could have started before access was stopped is over. A capture reads
+ * `retired` once, before its dump, and uploads much later: a purge that ran earlier could answer `empty` and the upload land after it, where nothing looks again.
+ * The wait runs on the database clock from the end of `stop_access`, so neither a restart nor a retry shortens it.
+ */
 async function purgeOffsite(ctx: Ctx): Promise<Outcome> {
   const row = await currentRow(ctx)
+  const drain = (await ctx.pool.query(`SELECT until,(now() >= until) AS over FROM (SELECT finished_at + make_interval(secs => $2) AS until
+    FROM tenant_deletion_steps WHERE request_id=$1 AND step='stop_access') stopped`, [ctx.id, CAPTURE_DRAIN_SECONDS])).rows[0]
+  // No recorded end of `stop_access`: nothing says since when captures are refused, so nothing is purged.
+  if (!drain?.until) throw Error('access_not_stopped')
+  if (!drain.over) return { defer: 'captures_draining', bounded: true, evidence: { until: drain.until.toISOString() } }
   return { evidence: await ctx.effects.purgeOffsite({ tenantId: planOf(row).offsite.prefix, requestId: planOf(row).effect.requestId, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: false, assertOwned: ownership(ctx, row.plan_digest, true) }) }
 }
 
