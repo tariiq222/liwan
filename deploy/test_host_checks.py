@@ -644,8 +644,7 @@ class TestTheUnboundQuery(unittest.TestCase):
         seen: list[str] = []
         names = host_checks.unbound_databases('psql', [], self.probes(f'{build}\ncap_tpl\n', seen))
         self.assertEqual(names, sorted([build, 'cap_tpl']))
-        self.assertEqual(len(seen), 1)
-        self.assertNotIn('pg_stat_file', seen[0])
+        self.assertNotIn('pg_stat_file', ''.join(seen))
 
 
     def test_an_answer_that_is_not_a_list_of_names_is_a_failed_check(self):
@@ -802,6 +801,21 @@ class TestDemoDatabases(HostRunCase):
         self.assertEqual(calls[-1], ['database_unbound', '--host', 'app-1', '--databases', ORPHAN_DEMO])
         self.assertEqual([call[2] for call in calls if call[0] in TENANT_COMMANDS], ['liwan_acme'] * 3)
         self.assertNotIn(DEMO, json.dumps(calls))
+
+    def test_an_orphan_whose_drop_stopped_after_it_was_closed_and_revoked_is_still_a_stray(self):
+        def closed(psql, database, sql):  # no rule of the runtime role names it any more; only the list of databases does
+            sealed = 'liwan_demo_template_' + 'a' * 16 + '_' + 'b' * 16
+            return f'{DEMO}\n{ORPHAN_DEMO}\n{sealed}\nliwan_demo_manual\n' if sql == demo_state.DEMO_DATABASES_SQL else ''
+
+        def stray_calls(now):
+            recorder = Recorder()
+            self.quietly(lambda: host_checks.run(
+                CONFIG, recorder, self.memory(now), heartbeat=lambda url: None,
+                unbound=lambda psql, bound: host_checks.unbound_databases(psql, bound, alerts.Probes(query=closed))))
+            return [call for call in recorder.calls if call[0] == 'database_unbound']
+
+        self.assertEqual(stray_calls(NOW), [])  # a drop that is running now looks the same
+        self.assertEqual(stray_calls(AGED), [['database_unbound', '--host', 'app-1', '--databases', ORPHAN_DEMO]])
 
     def test_an_unset_path_a_missing_file_an_empty_snapshot_and_a_pending_publication_name_no_demo(self):
         pending = self.demo_registry.with_name('registry.json.pending')
@@ -1156,6 +1170,14 @@ class TestUnits(unittest.TestCase):
                 with self.subTest(file=name, variable=variable):
                     self.assertIn(variable, text)
             self.assertNotRegex(text, r'(?m)^[A-Z_0-9]*(PASSWORD|TOKEN|SECRET_KEY|HEARTBEAT_URL)=\S')
+
+    def test_the_example_names_the_registries_the_staging_stack_mounts(self):
+        def values(path):
+            return dict(line.split('=', 1) for line in path.read_text(encoding='utf-8').splitlines() if '=' in line and not line.startswith('#'))
+
+        example, staging = values(HERE / 'host-checks.env.example'), values(HERE.parent / 'environments/staging.env.example')
+        self.assertEqual(example['LIWAN_TENANT_REGISTRY_PATH'], staging['LIWAN_TENANT_REGISTRY_DIR'] + '/registry.json')
+        self.assertEqual(example[host_checks.ENV_DEMO_REGISTRY], staging['LIWAN_DEMO_REGISTRY_DIR'] + '/registry.json')
 
 
 if __name__ == '__main__':

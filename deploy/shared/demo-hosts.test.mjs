@@ -1,7 +1,8 @@
 import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createGuard, prospectPlan, readRegistries, requestPlan, sessionCodec } from './guard.mjs'
@@ -123,6 +124,29 @@ test('a broken or clashing demo registry denies demo hosts and never a paying te
   writeFileSync(`${pending.demoRegistryPath}.pending`, '')
   assert.throws(() => readRegistries(pending, one.host), /demo_registry_unavailable/)
   assert.equal(readRegistries(pending, tenant.host).registry.targets.length, 1)
+})
+
+test('a side registry that is no regular file of a sane size denies its own hosts at once and never holds a paying tenant', () => {
+  const plant = {
+    fifo: path => execFileSync('mkfifo', [path]), // an ordinary read of it would wait for a writer and freeze every tenant
+    directory: path => mkdirSync(path),
+    device_link: path => symlinkSync('/dev/zero', path),
+    link_to_a_good_registry: path => { write(`${path}.elsewhere`, published(demo(1))); symlinkSync(`${path}.elsewhere`, path) },
+    huge: path => { write(path, published(demo(1))); truncateSync(path, 2 ** 40) }, // sparse: refused by its size, before any read
+  }
+  for (const [name, make] of Object.entries(plant)) {
+    const paths = stack()
+    make(paths.demoRegistryPath)
+    make(paths.restoreRegistryPath)
+    // In a child with a deadline: a blocking read would hang this process and its test runner with it.
+    const script = `import { readRegistries } from ${JSON.stringify(new URL('./guard.mjs', import.meta.url).href)}
+      const [paths, ...hosts] = JSON.parse(process.argv[1])
+      const answer = host => { try { return readRegistries(paths, host).registry.targets.length } catch (error) { return error.message } }
+      process.stdout.write(JSON.stringify(hosts.map(answer)))`
+    const answers = execFileSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify([paths, demo(1).host, restore().host, tenant.host])],
+      { timeout: 20_000, killSignal: 'SIGKILL', encoding: 'utf8' })
+    assert.deepEqual(JSON.parse(answers), ['demo_registry_unavailable', 'restore_registry_unavailable', 1], name)
+  }
 })
 
 test('a demo target that a tenant or a restore target already binds is refused', () => {

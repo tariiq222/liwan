@@ -1551,6 +1551,27 @@ class PostRunTest(unittest.TestCase):
         sql = next(call for call in host.calls if call[:2] == ['docker', 'exec'] and '-c' in call)[-1]
         self.assertIn("ARRAY['tenant_a', 'tenant_b']", sql)
 
+    def test_runtime_role_counts_a_published_demo_as_bound_and_an_untrusted_demo_registry_as_none(self):
+        with tempfile.TemporaryDirectory() as raw:
+            registry = Path(raw) / 'registry.json'
+
+            def bound() -> str:
+                host = self.post_host()
+                host.files[f'{SRV}/shared.env'].text = host.files[f'{SRV}/shared.env'].text.replace(
+                    f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry', f'LIWAN_DEMO_REGISTRY_DIR={raw}')
+                host.overrides = [(lambda argv: argv[0] == 'node', (0, 'tenant_a\n'))]
+                self.assertEqual('ok', self.post(host, 'post-run-runtime-role'))
+                sql = next(call for call in host.calls if call[:2] == ['docker', 'exec'] and '-c' in call)[-1]
+                return re.search(r'ARRAY\[(.*?)\]', sql).group(1)
+
+            self.assertEqual("'tenant_a'", bound())  # nothing was ever published
+            target = {'host': 'demo-0123456789ab.example.test', 'tenantId': 'demo_0123456789ab', 'database': 'liwan_demo_0123456789ab',
+                      'filestore': 'liwan_demo_0123456789ab', 'enabled': True, 'registryRevision': 1}
+            registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [target]}))
+            self.assertEqual("'tenant_a', 'liwan_demo_0123456789ab'", bound())
+            registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [{**target, 'database': 'stray_db'}]}))
+            self.assertEqual("'tenant_a'", bound())
+
     def test_runtime_role_row_names_an_unbound_granted_database(self):
         host = self.post_host()
         host.overrides = [(lambda argv: argv[0] == 'node', (0, 'tenant_a\n')),

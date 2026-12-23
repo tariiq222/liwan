@@ -480,7 +480,7 @@ class FakeRunner:
         if argv[:2] == ['systemctl', 'show']:
             if '--property=LoadState,NeedDaemonReload,RequiresMountsFor' in argv:
                 return 0, f'LoadState=loaded\nNeedDaemonReload=no\nRequiresMountsFor={case.worker_mount}\n'
-            return 0, 'ActiveState=inactive\nResult=success\n'
+            return 0, f'ActiveState=inactive\nResult={case.worker_result}\n'
         if argv[0] == 'busctl':
             conditions = [['ConditionPathExists', False, False, str(case.permit), 0]] if case.loaded_worker_fence else []
             return 0, json.dumps({'type': 'a(sbbsi)', 'data': conditions})
@@ -754,6 +754,7 @@ class ReleaseTest(unittest.TestCase):
         self.worker_mount = self.permit.parent
         self.loaded_worker_fence = True
         self.stop_times_out = False
+        self.worker_result = 'success'  # what systemd says of the worker's last stop
         self.proxy_refuses_stop = self.fail_previous_ingress = False
         self.mount_binding = 'correct'
         self.maintenance_headers = True
@@ -4941,6 +4942,30 @@ class ReleaseTest(unittest.TestCase):
         self.assert_no_demo_left(self.DEMO)
         dropped = self.call_index(lambda call, sql: f'DROP DATABASE IF EXISTS "{self.DEMO}"' in sql)
         self.assertIn(['systemctl', 'stop', release.SHARED_WORKER_UNIT], self.runner.calls[before:dropped])  # drained first
+
+    def test_a_worker_that_cannot_be_proven_drained_never_keeps_a_committed_release_down(self):
+        for phase in ('committed', 'cleanup'):
+            for uncertain in ('leftover gate', 'worker result'):
+                with self.subTest(phase=phase, uncertain=uncertain):
+                    self.setUp()
+                    self.serve(NEW)
+                    self.interrupted(phase)
+                    self.reboot_worker()
+                    self.runner.reachable.pop('guard')
+                    self.assertEqual(self.main(), release.EXIT_FAILED)
+                    self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+                    if uncertain == 'leftover gate':
+                        (self.root / 'control-state/runtime-gate').touch()
+                    else:
+                        self.worker_result = 'exit-code'
+                    before = len(self.runner.calls)
+                    self.assertEqual(self.main(), release.EXIT_OK)
+                    self.assertEqual(self.result(), f'committed {NEW}')
+                    self.assertEqual(self.runner.tenant_request(), 200)
+                    self.assertIn('the worker was not proven drained (worker_drain_uncertain)', self.log_stream.getvalue())
+                    later = self.runner.calls[before:]  # still stopped before the database starts
+                    started = next(index for index, call in enumerate(later) if 'up' in call and call[-1] == 'db')
+                    self.assertIn(['systemctl', 'stop', release.SHARED_WORKER_UNIT], later[:started])
 
     def test_a_live_demo_does_not_refuse_the_emergency_restore(self):
         self.committed()

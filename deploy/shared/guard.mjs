@@ -3,11 +3,11 @@ import http from 'node:http'
 import { createBodyAdmission, destroyUpstreamWhenCallerCloses, readBodyBytes } from '../../apps/web/server/utils/bufferAdmission.mjs'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { readTenantRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
+import { readTenantRegistry, validateRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
 import { isDemoHost, isDemoTarget, isRestoreHost, resolveTenantHost } from '../../apps/web/server/utils/tenantHostResolver.ts'
 import { orderedReleaseLeases, readReleaseRoute } from '../../apps/web/server/utils/releaseRouting.ts'
-import { readdirSync, existsSync, readFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
@@ -210,11 +210,36 @@ function readRestoreTargets(restoreRegistryPath, mainTargets) {
 function readDemoTargets(demoRegistryPath, restoreRegistryPath, mainTargets) {
   return readSideTargets(demoRegistryPath, isDemoTarget, () => [...mainTargets, ...readRestoreTargets(restoreRegistryPath, mainTargets)], 'demo_registry_unavailable')
 }
+// Far above any real side registry; a larger file is refused before a byte of it is read.
+const SIDE_REGISTRY_LIMIT = 1 << 20
+/**
+ * A side registry read like `readTenantRegistry` (the `.pending` barrier before and after, the same validation), from a directory the
+ * control plane's worker may write. The read is synchronous and every tenant shares this process, so what is opened is checked first:
+ * `O_NONBLOCK` keeps a FIFO from blocking the open, and only a regular file under the limit, never a link, is read, up to its size.
+ */
+function readSideRegistry(path) {
+  const requirePublished = () => {
+    if (lstatSync(`${path}.pending`, { throwIfNoEntry: false })) throw Error('side_registry_pending')
+  }
+  requirePublished()
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+  let raw
+  try {
+    const info = fstatSync(file)
+    if (!info.isFile() || info.size > SIDE_REGISTRY_LIMIT) throw Error('side_registry_invalid')
+    raw = Buffer.alloc(info.size)
+    let filled = 0
+    for (let read = -1; read !== 0 && filled < raw.length; filled += read) read = readSync(file, raw, filled, raw.length - filled, null)
+  } finally { closeSync(file) }
+  const registry = validateRegistry(JSON.parse(raw.toString('utf8')))
+  requirePublished()
+  return registry
+}
 /** The targets of an optional registry file: none when no path is set or the file is absent. `others` is read only when there is a target to compare. */
 function readSideTargets(path, belongs, others, unavailable) {
   if (!path) return []
   try {
-    const { targets } = readTenantRegistry(path)
+    const { targets } = readSideRegistry(path)
     const taken = targets.length ? others() : []
     const clashes = target => ['host', 'tenantId', 'database', 'filestore'].some(key => taken.some(other => other[key] === target[key]))
     if (targets.some(target => !belongs(target) || clashes(target))) throw Error('side_registry_invalid')

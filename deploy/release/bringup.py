@@ -41,7 +41,7 @@ sys.path.insert(0, str(ROOT))
 from deploy import alerts, odoo_sizing  # noqa: E402 - path set just above
 from deploy.backup import cli  # noqa: E402 - path set above
 from deploy.backup.errors import BackupError  # noqa: E402 - path set above
-from deploy.release import common, pools, proof  # noqa: E402
+from deploy.release import common, demo_state, pools, proof  # noqa: E402
 from deploy.release.release import (  # noqa: E402
     CONFIG_KEYS, CONTROL_DB_PORT, PROOF_DIR_KEY, PROOF_KEY_FILE_KEY, PROOF_PUBLIC_KEY_KEY, PROOF_URL_KEY, RELEASE_FOLDER,
     SHARED_WORKER_UNIT, TENANT_DB_PORT, Paths)
@@ -1620,9 +1620,19 @@ RUNTIME_ROLE_REASONS = tuple(reason for reason, _ in RUNTIME_ROLE_RULES)
 PSQL_REFUSAL = re.compile(r'^(?:psql:.*)?ERROR:\s+(\S.*)$', re.MULTILINE)
 
 
+def published_demos(shared: dict) -> list[str]:
+    """The databases of the live 24-hour demos. A demo registry that cannot be trusted names none, so the row then reports them."""
+    directory = shared.get('LIWAN_DEMO_REGISTRY_DIR')
+    try:
+        return demo_state.published_databases(Path(directory) / demo_state.REGISTRY_FILE) if directory else []
+    except demo_state.DemoRegistryError:
+        return []
+
+
 def check_runtime_role(ctx: Context) -> Status:
     """A4.4a: ``odoo`` is a plain login role owning no database, with CONNECT on no database the tenant registry does not
-    bind (the registry's list, retired tenants included, is read first); runs as the admin in database ``postgres``."""
+    bind (the registry's list, retired tenants included, is read first) and no live 24-hour demo owns; runs as the admin in
+    database ``postgres``."""
     config = ctx.config()
     if config is None:
         return NEEDS_CONFIG
@@ -1634,7 +1644,7 @@ def check_runtime_role(ctx: Context) -> Status:
         names = cli.registry_databases(registry, run=ctx.host.run)
     except BackupError:
         return missing(f'cannot read the bound databases of {registry}: the registry is unreadable or names an invalid database')
-    sql = runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, names) + ';'
+    sql = runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, names + published_demos(shared)) + ';'
     code, output = ctx.host.run(['docker', 'exec', f'{config["LIWAN_RELEASE_PROJECT"]}-db-1', 'psql', '-U', POSTGRES_ADMIN_ROLE,
                                  '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql])
     if code == 0:

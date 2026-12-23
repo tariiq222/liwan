@@ -1064,7 +1064,8 @@ about 45 minutes). The build of a golden demo template (`liwan_demo_template_*_b
 so an older one is a stray like any other. It clears when the databases are gone. A registry or a query that cannot be read is `check_failed` (`bound_databases` or `unbound_databases`) and
 fails the run, never a clean result. A live 24-hour demo (`liwan_demo_<12 hex>`) is bound by the demo registry, which the checks read when
 `LIWAN_DEMO_REGISTRY_PATH` is set in `host-checks.env`: it raises no alert, an orphan demo database does, and no other check looks at a demo.
-Set the variable on a host before demos are turned on there, or every live demo is reported. A demo registry that is there and cannot be trusted
+An orphan is found by its name too, so one whose drop stopped halfway (closed, its grants revoked) is still reported.
+The example file sets the variable; add it to an older `host-checks.env` before demos are turned on, or every live demo is reported. A demo registry that is there and cannot be trusted
 is `check_failed` (`demo_registry`); it binds nothing and stops no other check. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
 
 The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted

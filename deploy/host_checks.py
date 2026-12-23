@@ -519,7 +519,9 @@ def is_template_build(database: str) -> bool:
 def unbound_databases(psql: str, bound: list[str], probes: alerts.Probes = alerts.Probes()) -> list[str]:
     """The databases the runtime role can be served (the release refuses the same two rules) that ``bound`` lacks, sorted.
 
-    The rules of ``tenant_postgres.RUNTIME_ROLE_RULES`` answer a comma-separated list of names, one row per name here.
+    The rules of ``tenant_postgres.RUNTIME_ROLE_RULES`` answer a comma-separated list of names, one row per name here. An
+    ephemeral demo database is listed whatever its grants: a drop closes it and revokes ``CONNECT`` first, so one that stopped
+    there is served to nobody and would otherwise stay on the host unseen.
     """
     offenders = ', '.join(f"({tenant_postgres.runtime_role_offenders_sql(reason, tenant_postgres.ODOO_RUNTIME_ROLE, bound)})"
                           for reason in UNBOUND_RULES)
@@ -529,7 +531,9 @@ def unbound_databases(psql: str, bound: list[str], probes: alerts.Probes = alert
     if not all(alerts.DATABASE_PATTERN.fullmatch(name) for name in names):
         message = 'psql answered something that is not a list of database names'
         raise alerts.CheckError(message)
-    return sorted(name for name in names if name not in bound)
+    demos = probes.query(psql, alerts.MAINTENANCE_DATABASE, demo_state.DEMO_DATABASES_SQL)
+    names.update(name for name in demos.splitlines() if demo_state.is_ephemeral(name))
+    return sorted(names.difference(bound))
 
 
 def check_demo_registry(session: Session, demos: Callable[[], list[str]]) -> None:

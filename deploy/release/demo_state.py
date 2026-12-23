@@ -5,8 +5,9 @@ The release command drops all of it (``Releaser.drop_ephemeral_demos``) and the 
 ``liwan_demo_<hex>`` for both the database and the filestore. No command is run and no database is opened here.
 
 The control plane worker publishes the registry in a directory its group may write, and both readers here run as root, so
-nothing follows a symbolic link: the directory is opened once with ``O_NOFOLLOW`` and every file is reached through that
-descriptor.
+no symbolic link is followed there: the directory is opened once with ``O_NOFOLLOW`` and the registry's files are reached
+through that descriptor. ``remove_files`` lists and unlinks the same way, and removes a directory by its path, because
+``shutil.rmtree`` takes a descriptor only since Python 3.11; ``rmtree`` itself refuses a path that is a link.
 """
 from __future__ import annotations
 

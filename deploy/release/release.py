@@ -2022,7 +2022,7 @@ class Releaser:
             raise ReleaseError('canary_probe_failed', detail=f'the {what} {reason}')
 
     def start_database(self, run: dict, checkout: Path, bound: list[str]) -> None:
-        """Every caller has drained the worker or never permitted it, so a demo found here has no owner left. A resumed run can
+        """Every caller has stopped the worker or never permitted it, so a demo found here has no owner left. A resumed run can
         find one: the worker of an earlier attempt had its permit until the ingress failed."""
         self.run_command(self.compose(checkout) + [*UP, 'db'])
         self.drop_ephemeral_demos(run, checkout)
@@ -2136,9 +2136,7 @@ class Releaser:
         checkout = self.checkout(run['commit'])
         try:
             if self.pool.marker.exists():
-                # The permit of `committed` or `cleanup` let the worker run before the ingress failed, so it may have made a demo.
-                self.fence_worker()
-                self.drain_worker()
+                self.quiet_worker()
                 self.start_private(checkout, run)
                 self.open(run)
                 self.reopen(run)
@@ -2154,6 +2152,16 @@ class Releaser:
             if isinstance(error, FencePersistenceError):
                 raise
             raise ReleaseError('candidate_ingress_not_ready') from error
+
+    def quiet_worker(self) -> None:
+        """Fence and stop the worker before a committed release starts again: its permit let it run before the ingress failed, so
+        it may have made a demo. A drain that cannot be proven is logged and no more: customers wait for this start, and
+        ``start_database`` still drops the demos and refuses any database the registry does not bind."""
+        self.fence_worker()
+        try:
+            self.drain_worker()
+        except ReleaseError as error:
+            self.log(f'the worker was not proven drained ({error.reason}); the committed release starts without that proof')
 
     def reopen(self, run: dict) -> None:
         """The phase is written before the marker goes, so a crash here never rolls back customers' new writes."""
