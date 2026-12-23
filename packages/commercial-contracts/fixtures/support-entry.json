@@ -1,10 +1,72 @@
 {
-  "notice": "TEST MATERIAL ONLY. The key pair below was generated for this file, is public, and must never be configured in any environment. Format and reason codes: src/support-entry.ts. Every case that fails at bad_payload or a later step carries a valid signature over its own bytes.",
+  "notice": "TEST MATERIAL ONLY. The key pair below was generated for this file, is public, and must never be configured in any environment. Tests read this file in place; never copy it into an addon. Format and reason codes: src/support-entry.ts. Every case that fails at bad_payload or a later step carries a valid signature over its own bytes.",
   "test_key_never_configure": {
     "kid": "test-support-entry",
     "private_key": "V9YoU4O5pn2N_BJmgCAxnnmTHit1U4cuKqLD5B1qwYs",
     "public_key": "KU1RwJo9y_Qkrx28M0uaV4bmXkNtMf8LWbGjgU4ncys"
   },
+  "public_keys_no_deployment_may_configure": [
+    {
+      "reason": "test_key",
+      "public_key": "KU1RwJo9y_Qkrx28M0uaV4bmXkNtMf8LWbGjgU4ncys"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "7f_______________________________________38"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "7f________________________________________8"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "7v_______________________________________38"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "7v________________________________________8"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_AU"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_IU"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA3o"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA_o"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "7P_______________________________________38"
+    },
+    {
+      "reason": "small_order",
+      "public_key": "7P________________________________________8"
+    }
+  ],
   "verifier": {
     "about": "What every case is verified with. The second key id maps to the same test key on purpose: it proves that the key id is signed.",
     "workspace_id": "6f1c3d8e-0b52-4a7e-9d34-2c8f5e7a1b90",
@@ -98,13 +160,13 @@
       "now": 1800000005,
       "verdict": "valid",
       "reason": null,
-      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgXCJTXCIgT1xcTi9BIOKAqCBlzIEifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.zPEAFSMA9Paa3-wtGFDsky-ZouFOparRCeDLb6ez-jGP6TPMbXsDhntKHiuSpwAnK49wEvppmmCvnYkn1rEmAw",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgXCJTXCIgT1xcTi9BIMKgIGXMgSJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.yfmX4_HhKJEL-Htl8dyBdRzICJYAG-5OUpf45XgmR8_jODYe_S1qEa8RK0A7AriAu7XHNMi778FafWfc6XuMCQ",
       "claims": {
         "entry_id": "0d9b7e52-3c1f-4b86-a5e0-7f42c6d81a35",
         "workspace_id": "6f1c3d8e-0b52-4a7e-9d34-2c8f5e7a1b90",
         "employee": {
           "id": 7,
-          "name": "Sara \"S\" O\\N/A   é"
+          "name": "Sara \"S\" O\\N/A   é"
         }
       },
       "payload": {
@@ -112,7 +174,32 @@
         "workspace_id": "6f1c3d8e-0b52-4a7e-9d34-2c8f5e7a1b90",
         "employee": {
           "id": 7,
-          "name": "Sara \"S\" O\\N/A   é"
+          "name": "Sara \"S\" O\\N/A   é"
+        },
+        "iat": 1800000000,
+        "exp": 1800000060
+      }
+    },
+    {
+      "name": "valid: Arabic-script name with a zero-width non-joiner and a right-to-left mark",
+      "now": 1800000005,
+      "verdict": "valid",
+      "reason": null,
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6Iti52YTbjOKAjNix2LbYpyDZhdit2YXYr9uM4oCPIn0sImVudHJ5X2lkIjoiMGQ5YjdlNTItM2MxZi00Yjg2LWE1ZTAtN2Y0MmM2ZDgxYTM1IiwiZXhwIjoxODAwMDAwMDYwLCJpYXQiOjE4MDAwMDAwMDAsIndvcmtzcGFjZV9pZCI6IjZmMWMzZDhlLTBiNTItNGE3ZS05ZDM0LTJjOGY1ZTdhMWI5MCJ9.06i_gBAqsZao3YdddnxpWbbtIezg0goZlE-WPCyR14dqb8q7hFHaR4YovzBfqH4RX-pUiT4-xz14uaNW13onAg",
+      "claims": {
+        "entry_id": "0d9b7e52-3c1f-4b86-a5e0-7f42c6d81a35",
+        "workspace_id": "6f1c3d8e-0b52-4a7e-9d34-2c8f5e7a1b90",
+        "employee": {
+          "id": 7,
+          "name": "علی‌رضا محمدی‏"
+        }
+      },
+      "payload": {
+        "entry_id": "0d9b7e52-3c1f-4b86-a5e0-7f42c6d81a35",
+        "workspace_id": "6f1c3d8e-0b52-4a7e-9d34-2c8f5e7a1b90",
+        "employee": {
+          "id": 7,
+          "name": "علی‌رضا محمدی‏"
         },
         "iat": 1800000000,
         "exp": 1800000060
@@ -309,6 +396,13 @@
       "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgQWhtZWQifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.Zq2UHfdAZUamCXGnw3MeZiDaDFUsyUMsO9ohrLckS_UCa6c-OVjOZved23SQNmSuzSaLTMw45IVBBHexMEsCCg=="
     },
     {
+      "name": "signature: non-ASCII character",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_encoding",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgQWhtZWQifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.Zq2UHfdAسZUamCXGnw3MeZiDaDFUsyUMsO9ohrLckS_UCa6c-OVjOZved23SQNmSuzSaLTMw45IVBBHexMEsCCg"
+    },
+    {
       "name": "signature: trailing newline",
       "now": 1800000005,
       "verdict": "invalid",
@@ -349,6 +443,13 @@
       "verdict": "invalid",
       "reason": "bad_encoding",
       "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgQWhtZWQifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn1.toZi3TGq_bC7FvpYklDmBB8I6HWKfhx9m2rsnX1bsBTgTOX-qErvoSU450wcPV28Pvb3LPkjO8Xn1IY7jQv7BQ"
+    },
+    {
+      "name": "payload: non-ASCII character, signed as it stands",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_encoding",
+      "token": "test-support-entry.eyJlbXBsسb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEgQWhtZWQifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.RDtg3gQH2_5QJs6atlUVw6QKLsLq3mT9hPIrSf6JBvg0MnQZCTv6WaOn8CcuvTIgFpcuYSNhKAK_BBxzqHUdCw"
     },
     {
       "name": "payload: foreign character, signed as it stands",
@@ -827,11 +928,60 @@
       "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IiAgICJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.bY6P8gWGNRE6IC_6YxV39hlAcP1DYuKg1WfH_1riQjzwT-9E9sYCaqGUjzr8wjV5SVbGGgvOPQi8eiB_soexCQ"
     },
     {
-      "name": "employee name: only spaces of every listed kind",
+      "name": "employee name: only spaces of every kind",
       "now": 1800000005,
       "verdict": "invalid",
       "reason": "bad_claims",
-      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IiDCoOGagOKAgOKAgeKAguKAg-KAhOKAheKAhuKAh-KAiOKAieKAiuKAi-KAqOKAqeKAr-KBn-OAgO-7vyJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.pwPT0MFRjbOmXqSA06uvc-jYAYe271fF8bhpi4d1YsCkgoCaYevT974MpJ16Q3QwEAWb43VkOO9bMdsiiHYHCA"
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IiDCoOGagOKAgOKAgeKAguKAg-KAhOKAheKAhuKAh-KAiOKAieKAiuKAr-KBn-OAgCJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.jRsM6ak33AwDckllw6QATv5F9CXg96OHPyF5EKQ0z6xkZpD9rhBh-hZpTvXsplQ8K7Q6VAHtzymUTzJfyc6FCA"
+    },
+    {
+      "name": "employee name: only joiners and direction marks",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IuKAjOKAjeKAjuKAj9icIn0sImVudHJ5X2lkIjoiMGQ5YjdlNTItM2MxZi00Yjg2LWE1ZTAtN2Y0MmM2ZDgxYTM1IiwiZXhwIjoxODAwMDAwMDYwLCJpYXQiOjE4MDAwMDAwMDAsIndvcmtzcGFjZV9pZCI6IjZmMWMzZDhlLTBiNTItNGE3ZS05ZDM0LTJjOGY1ZTdhMWI5MCJ9.03TTDtLO0SUs3d1irLCXHB-aTVPQcq87ha0GF93JhYsLenWAGbx4gxsMwIEJ11ZwVXc_UHM1L9scW4A5LCAxDQ"
+    },
+    {
+      "name": "employee name: only invisible characters, both ends of every listed range",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IiDCoMKtzY_YnOGFn-GFoOGagOGetOGeteGgi-Ggj-KAgOKAj-KAr-KBn-KBpeKBquKBr-KggOOAgOOFpO-4gO-4j--7v---oO-_sO-_u_CbsqDwm7Kj8J2Fs_CdhbrzoICA86C_vyJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.HYYFVtGwSKGFGEyboyHyc-H9aU-FRUo2iBXIPnDd6i_EE74q9mpelyQpRzxIDfprtr_2YV9ynO7dG-dsbIEyBQ"
+    },
+    {
+      "name": "employee name: line separator",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmHigKhBaG1lZCJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.ukwHHaSYhdn8g5zeZqRBaC8DPfeEyx6EwM_y6xUVwc7qCN5MOEYUiDSSZpax3DrxhumMjJboPk3up2LXmAiHBQ"
+    },
+    {
+      "name": "employee name: paragraph separator",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmHigKlBaG1lZCJ9LCJlbnRyeV9pZCI6IjBkOWI3ZTUyLTNjMWYtNGI4Ni1hNWUwLTdmNDJjNmQ4MWEzNSIsImV4cCI6MTgwMDAwMDA2MCwiaWF0IjoxODAwMDAwMDAwLCJ3b3Jrc3BhY2VfaWQiOiI2ZjFjM2Q4ZS0wYjUyLTRhN2UtOWQzNC0yYzhmNWU3YTFiOTAifQ.qesCKJlGLoYn6fvdsiFiP38NA-uA1qf5soEpS0zxaMvtwe14HAxuXh3EPyO1gOUqwdBFlC-p1Am9DJVkBn2XDQ"
+    },
+    {
+      "name": "employee name: bidirectional embedding",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEg4oCqQWhtZWTigKwifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.3w8vHBj9PmXKWmpK8gAEFTobOc40ttCLnx_Cgv1ar_b8FXhjf7uFwhtvqjp8IO9mISKrWdcsbm8gWaRX5QiyCg"
+    },
+    {
+      "name": "employee name: bidirectional override",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEg4oCuQWhtZWQifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0.Zrzr7P-P7BIIszSL0fUQ8WRq85P-CGwSiVGEBFWYUSmZt-g9qVAeLZRaYOvz0rW9C15cffPo43j5ywNVGZFDCQ"
+    },
+    {
+      "name": "employee name: bidirectional isolate",
+      "now": 1800000005,
+      "verdict": "invalid",
+      "reason": "bad_claims",
+      "token": "test-support-entry.eyJlbXBsb3llZSI6eyJpZCI6NywibmFtZSI6IlNhcmEg4oGmQWhtZWTigakifSwiZW50cnlfaWQiOiIwZDliN2U1Mi0zYzFmLTRiODYtYTVlMC03ZjQyYzZkODFhMzUiLCJleHAiOjE4MDAwMDAwNjAsImlhdCI6MTgwMDAwMDAwMCwid29ya3NwYWNlX2lkIjoiNmYxYzNkOGUtMGI1Mi00YTdlLTlkMzQtMmM4ZjVlN2ExYjkwIn0._rDJ7txFIYUh1mIArHGcoEXShK6UA-xZy381lECar2_LcVv8jiSjJ_OeCJ4WczDPkEh3_ofOa20eL0Xp9KdBCQ"
     },
     {
       "name": "id: uppercase workspace id",

@@ -3,13 +3,14 @@
  * The Liwan control plane signs a token that lets one named employee enter one customer workspace, once, within 60
  * seconds. That workspace verifies it with a public key and opens a support session. The signer is
  * `./support-entry-server.ts`. The verifier belongs to the workspace and is written from this text;
- * `fixtures/support-entry.json` holds the cases it must agree with, each with its verdict and reason code.
+ * `fixtures/support-entry.json` holds the cases it must agree with, each with its verdict and reason code. Tests read that file
+ * in place, Python tests included: never copy it into an addon, because addons ship in customer images.
  *
  * "Full match" below means the whole string, with nothing before or after. In Python use `re.fullmatch`: `$` with
  * `re.match` also accepts a trailing newline. Character classes are ASCII, exactly as written.
  *
  * 1. TOKEN
- *   token         = kid "." payload "." signature      exactly three parts, none empty, all ASCII
+ *   token         = kid "." payload "." signature      exactly three parts, none empty
  *   kid           = full match of [A-Za-z0-9_-]{1,32}
  *   payload       = base64url( UTF-8 bytes of the canonical JSON of section 3 )
  *   signature     = base64url( the 64-byte Ed25519 signature, RFC 8032, of the signing input )
@@ -19,7 +20,9 @@
  *   base64url     = RFC 4648 section 5 alphabet (A-Z a-z 0-9 - _) without padding, in canonical form: decoding a segment
  *                   and encoding the bytes again gives the identical segment. That one comparison refuses "=", "+", "/",
  *                   whitespace, any foreign character and non-zero trailing bits. Do it explicitly: common decoders
- *                   (Python `urlsafe_b64decode`, Node `Buffer`) silently skip or ignore all of these.
+ *                   (Python `urlsafe_b64decode`, Node `Buffer`) silently skip or ignore most of these.
+ *   A legal token is therefore ASCII. There is no separate ASCII check: section 6 refuses a non-ASCII character in the kid as
+ *   `malformed` and one in the payload or the signature as `bad_encoding`.
  *
  * 2. KEYS
  *   The private key is the raw 32-byte Ed25519 seed and the public key the raw 32-byte public key, both in canonical
@@ -27,15 +30,38 @@
  *   SUPPORT_ENTRY_SIGNING_KEY_ID (the kid). A verifier holds a map from kid to public key, so two keys can overlap
  *   during a rotation. Look the kid up among the configured entries only: "__proto__" is a well-formed kid.
  *
+ *   The two keys look identical. A seed pasted into a workspace's public-key setting is handed to that customer, who can then
+ *   sign entries to every workspace that trusts the pair, and the only symptom is `bad_signature`. Copy the public key from
+ *   the tool that derives it, and replace the pair if the seed was ever in the wrong setting. Every environment has its own pair.
+ *
+ *   Keys are checked when the configuration is loaded, before any token. A malformed or refused entry is a configuration
+ *   error that names the setting and never its value; it is not a token verdict and has no reason code.
+ *   - The workspace's loader and the control plane's settings reader both refuse a kid that starts with "test-", and the test
+ *     key of the fixtures under any kid. Compare the public key by value (the control plane derives it from the seed):
+ *     KU1RwJo9y_Qkrx28M0uaV4bmXkNtMf8LWbGjgU4ncys. `createSupportEntrySigner` itself accepts both, because the tests sign with them.
+ *   - The workspace's loader also refuses a public key of small order. Anyone can make signatures that verify against such a
+ *     key, without a private key, and a library may accept it: OpenSSL 4.0 under Python's `cryptography` does. To test for it,
+ *     clear the top bit of the last byte, read the 32 bytes as a little-endian integer and reduce it modulo 2^255-19. The key is
+ *     of small order when the result is 0 (32 zero bytes are such a key), 1, 2^255-20, or one of these two, given as
+ *     little-endian bytes in hex:
+ *       26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05
+ *       c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a
+ *   `public_keys_no_deployment_may_configure` in the fixtures lists the test key and all 14 encodings of small order.
+ *
  * 3. PAYLOAD
  *   {"employee":{"id":7,"name":"..."},"entry_id":"...","exp":1800000060,"iat":1800000000,"workspace_id":"..."}
  *   Every claim is required, and no other key may appear at either level ("reason" and "__proto__" included).
  *   employee.id    integer, 1 to 2^53-1: the employee's user id in Liwan's own workspace.
  *   employee.name  string of 1 to 120 Unicode code points (not UTF-16 units, not bytes, and not normalised or trimmed).
- *                  No control character (general category Cc: U+0000-001F and U+007F-009F), no surrogate code point
- *                  (U+D800-DFFF), and at least one character that is not a space. The spaces are exactly U+0020, U+00A0,
- *                  U+1680, U+2000-200B, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF. Test against this list:
- *                  JavaScript `trim` and Python `strip` each use a different one.
+ *                  The customer reads it in a list, so it must be visible and must not reorder the text around it. Both rules
+ *                  are lists of code points. Use these lists, not Unicode categories, `trim` or `strip`: those differ between
+ *                  languages and between Unicode versions.
+ *                  Refused anywhere: U+0000-001F and U+007F-009F (controls), U+2028-2029 (line and paragraph separators),
+ *                  U+202A-202E and U+2066-2069 (bidirectional embeddings, overrides and isolates), U+D800-DFFF (surrogates).
+ *                  Not visible: U+0020, U+00A0, U+00AD, U+034F, U+061C, U+115F-1160, U+1680, U+17B4-17B5, U+180B-180F,
+ *                  U+2000-200F, U+202F, U+205F-2065, U+206A-206F, U+2800, U+3000, U+3164, U+FE00-FE0F, U+FEFF, U+FFA0,
+ *                  U+FFF0-FFFB, U+1BCA0-1BCA3, U+1D173-1D17A, U+E0000-E0FFF. These are legal inside a name (Arabic and Persian
+ *                  names use U+200C, U+200D, U+200E, U+200F and U+061C), but at least one character must not be in this list.
  *   entry_id       this entry's own id, a full match of [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}.
  *   workspace_id   the workspace it opens (the audience), the same pattern.
  *   iat, exp       integers, 0 to 2^53-1: Unix seconds of issue and of expiry.
@@ -69,6 +95,8 @@
  *   Input: the token string, the kid to public key map, the workspace's own id and `now`. Run the steps in this order and
  *   stop at the first that fails: it fixes the reason code. An error raised by a decoder, a parser (a nesting limit
  *   included) or the signature library is that step's refusal, never a crash.
+ *   The signature check is RFC 8032 verification without the cofactor, as OpenSSL does it, with the scalar below the group order.
+ *   A verifier that follows ZIP 215 accepts more signatures and is not one for this format.
  *    1  too_long           more than 2048 code points
  *    2  malformed          splitting on "." does not give exactly three non-empty parts, or the kid does not match
  *    3  unknown_key        the kid is not configured
@@ -86,9 +114,15 @@
  *   11  not_yet_valid      iat > now + 30
  *       expired            now >= exp (both cannot hold at once, because exp > iat)
  *   The codes are for tests and logs. The workspace answers one public code for all of them, and logs no token.
+ *   A signed payload nested deeper than a parser allows may give bad_payload, non_canonical or bad_claims, depending on the
+ *   parser. It is refused either way, and only the key holder can make one, so the fixtures hold no such case.
  *
- *   A token that passes is authentic, not yet spent. Single use is the workspace's part: it records entry_id under a unique
- *   constraint in the transaction that opens the session. Key that record on entry_id, never on the token or its signature.
+ * 7. AFTER VERIFICATION
+ *   A token that passes is authentic; it does not open a session by itself. In one transaction the workspace also
+ *   - checks the customer's support switch in its own database, and refuses when it is off;
+ *   - records entry_id under a unique constraint, and refuses an id already recorded. That is what makes the token single use.
+ *     Key the record on entry_id, never on the token or its signature.
+ *   A record of a spent entry_id is kept at least until the token's exp has passed; removing it earlier reopens replay.
  */
 import { z } from 'zod'
 
@@ -111,13 +145,13 @@ export const supportEntryKeyIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/)
 
 const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
 const unixSeconds = z.number().int().min(0)
-// With the `u` flag a surrogate matches only when it stands alone; a pair is one character.
-const FORBIDDEN_IN_NAME = /[\p{Cc}\p{Cs}]/u
-const ONLY_SPACES = /^[\u0020\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]*$/
+// The two lists of section 3. With the `u` flag a surrogate matches only when it stands alone; a pair is one character.
+const FORBIDDEN_IN_NAME = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/u
+const VISIBLE = /[^\u0020\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u202f\u205f-\u2065\u206a-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/u
 const employeeName = z.string()
   .refine(name => [...name].length <= SUPPORT_ENTRY_NAME_MAX_LENGTH, { message: 'support_entry_name_too_long' })
   .refine(name => !FORBIDDEN_IN_NAME.test(name), { message: 'support_entry_name_forbidden_character' })
-  .refine(name => !ONLY_SPACES.test(name), { message: 'support_entry_name_empty' })
+  .refine(name => VISIBLE.test(name), { message: 'support_entry_name_not_visible' })
 
 /** What the caller of the signer supplies: who enters, which workspace, and the entry's own id. */
 export const supportEntryClaimsSchema = z.strictObject({

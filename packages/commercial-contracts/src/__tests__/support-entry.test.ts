@@ -21,19 +21,25 @@ const signer = createSupportEntrySigner({ key: privateKey, keyId: kid })
 // from the module, so a slip in either one shows up against the fixtures.
 const publicKeys = new Map(Object.entries(fixture.verifier.public_keys))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const SPACES = new Set([
-  0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x200b,
-  0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
-])
+type Range = readonly [first: number, last: number]
+const REFUSED_IN_NAME: Range[] = [[0, 0x1f], [0x7f, 0x9f], [0x2028, 0x2029], [0x202a, 0x202e], [0x2066, 0x2069], [0xd800, 0xdfff]]
+const NOT_VISIBLE: Range[] = [
+  [0x20, 0x20], [0xa0, 0xa0], [0xad, 0xad], [0x34f, 0x34f], [0x61c, 0x61c], [0x115f, 0x1160], [0x1680, 0x1680], [0x17b4, 0x17b5],
+  [0x180b, 0x180f], [0x2000, 0x200f], [0x202f, 0x202f], [0x205f, 0x2065], [0x206a, 0x206f], [0x2800, 0x2800], [0x3000, 0x3000],
+  [0x3164, 0x3164], [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff0, 0xfffb], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a],
+  [0xe0000, 0xe0fff],
+]
+const within = (ranges: Range[], point: number) => ranges.some(([first, last]) => point >= first && point <= last)
 const codePoints = (text: string) => [...text].map(character => character.codePointAt(0)!)
 const isSurrogate = (point: number) => point >= 0xd800 && point <= 0xdfff
-const isControl = (point: number) => point < 0x20 || (point >= 0x7f && point <= 0x9f)
 
 function byCodePoint(left: string, right: string): number {
   const [a, b] = [codePoints(left), codePoints(right)]
   const at = a.findIndex((point, index) => point !== b[index])
   return at === -1 ? a.length - b.length : a[at]! - (b[at] ?? -1)
 }
+
+const publicKeyOf = (x: string) => createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x }, format: 'jwk' })
 
 function decodeSegment(segment: string): Buffer | null {
   const bytes = Buffer.from(segment, 'base64url')
@@ -69,7 +75,7 @@ const isUuid = (value: unknown) => typeof value === 'string' && UUID.test(value)
 function isName(value: unknown): boolean {
   if (typeof value !== 'string') return false
   const points = codePoints(value)
-  return points.length >= 1 && points.length <= 120 && !points.some(isControl) && !points.every(point => SPACES.has(point))
+  return points.length >= 1 && points.length <= 120 && !points.some(point => within(REFUSED_IN_NAME, point)) && !points.every(point => within(NOT_VISIBLE, point))
 }
 
 function refusalOf(token: string, now: number): string | null {
@@ -82,8 +88,7 @@ function refusalOf(token: string, now: number): string | null {
   const bytes = decodeSegment(segment)
   const signature = decodeSegment(signatureSegment)
   if (!bytes || signature?.length !== 64) return 'bad_encoding'
-  const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: publicKey }, format: 'jwk' })
-  if (!verifySignature(null, Buffer.from(`liwan-support-entry\n${keyId}.${segment}`), key, signature)) return 'bad_signature'
+  if (!verifySignature(null, Buffer.from(`liwan-support-entry\n${keyId}.${segment}`), publicKeyOf(publicKey), signature)) return 'bad_signature'
   const parsed = parseStrictly(bytes)
   if (!parsed) return 'bad_payload'
   const canonical = canonicalText(parsed.value)
@@ -99,7 +104,7 @@ function refusalOf(token: string, now: number): string | null {
   return now >= exp ? 'expired' : null
 }
 
-const payloadBytes = (token: string) => Buffer.from(token.split('.')[1]!, 'base64url')
+const payloadText = (token: string) => Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')
 
 describe('support entry fixtures', () => {
   it('state the constants of the format', () => {
@@ -110,10 +115,36 @@ describe('support entry fixtures', () => {
     expect(kid).toMatch(/^test-/)
   })
 
-  it('cover every reason code and hold at least three valid tokens', () => {
-    expect(validCases.length).toBeGreaterThanOrEqual(3)
+  it('cover every reason code', () => {
     const reasons = new Set(cases.flatMap(entry => entry.reason ?? []))
     expect([...reasons].sort()).toEqual([...SUPPORT_ENTRY_REFUSALS].sort())
+  })
+
+  // Each required case is found by what its token holds, so renaming or emptying one does not keep the others passing for it.
+  const nameIn = (entry: Case) => JSON.parse(payloadText(entry.token)).employee.name as string
+  it.each<[string, string | null, (entry: Case) => boolean]>([
+    ['an ASCII name', null, entry => /^[A-Za-z ]+$/.test(nameIn(entry))],
+    ['an Arabic name', null, entry => /^[\u0621-\u064a ]+$/.test(nameIn(entry))],
+    ['the longest name', null, entry => codePoints(nameIn(entry)).length === 120 && Buffer.byteLength(nameIn(entry)) === 480],
+    ['a name with a joiner and a direction mark', null, entry => /\u200c.*\u200f/.test(nameIn(entry))],
+    ['a signature without the domain prefix', 'bad_signature', ({ token }) => {
+      const [keyId, segment, signature] = token.split('.') as [string, string, string]
+      return verifySignature(null, Buffer.from(`${keyId}.${segment}`), publicKeyOf(publicKeys.get(keyId)!), Buffer.from(signature, 'base64url'))
+    }],
+    ['a duplicate key', 'non_canonical', ({ token }) => payloadText(token).split('"exp":').length === 3],
+    ['another key order', 'non_canonical', ({ token }) => /"iat":.*"exp":/.test(payloadText(token))],
+    ['whitespace', 'non_canonical', ({ token }) => payloadText(token).includes('": ')],
+    ['an escaped printable character', 'non_canonical', ({ token }) => payloadText(token).includes('\\u0633')],
+    ['a lone surrogate', 'non_canonical', ({ token }) => payloadText(token).includes('\\ud800"')],
+    ['a time that is not an integer', 'non_canonical', ({ token }) => /"iat":\d+\.5/.test(payloadText(token))],
+    ['the unknown key reason', 'bad_claims', ({ token }) => payloadText(token).includes('"reason":"Customer')],
+    ['the unknown key __proto__', 'bad_claims', ({ token }) => payloadText(token).startsWith('{"__proto__":')],
+    ['a bidirectional override in a name', 'bad_claims', ({ token }) => payloadText(token).includes('\u202e')],
+    ['a bidirectional isolate in a name', 'bad_claims', ({ token }) => payloadText(token).includes('\u2066')],
+    ['a line separator in a name', 'bad_claims', ({ token }) => payloadText(token).includes('\u2028')],
+    ['a name of invisible characters', 'bad_claims', ({ token }) => payloadText(token).includes('"name":"\u200c\u200d')],
+  ])('hold %s', (_, reason, matches) => {
+    expect(cases.filter(entry => entry.reason === reason && matches(entry))).not.toHaveLength(0)
   })
 
   it.each(cases)('$name: $verdict $reason', ({ token, now, verdict, reason }) => {
@@ -123,14 +154,73 @@ describe('support entry fixtures', () => {
 
   it.each(validCases)('the signer reproduces the token of "$name"', ({ token, claims, payload }) => {
     expect(signer(claims!, payload!.iat)).toEqual({ token, payload })
-    expect(JSON.parse(payloadBytes(token).toString('utf8'))).toEqual(payload)
+    expect(JSON.parse(payloadText(token))).toEqual(payload)
   })
 
   it('the payload schema refuses exactly the payloads that fail as bad_claims', () => {
     const claimsStep = SUPPORT_ENTRY_REFUSALS.indexOf('bad_claims')
     const reached = cases.filter(entry => entry.reason === null || SUPPORT_ENTRY_REFUSALS.indexOf(entry.reason as SupportEntryRefusal) >= claimsStep)
-    const refused = reached.filter(entry => !supportEntryPayloadSchema.safeParse(JSON.parse(payloadBytes(entry.token).toString('utf8'))).success)
+    const refused = reached.filter(entry => !supportEntryPayloadSchema.safeParse(JSON.parse(payloadText(entry.token))).success)
     expect(refused.map(entry => entry.name)).toEqual(reached.filter(entry => entry.reason === 'bad_claims').map(entry => entry.name))
+  })
+})
+
+describe('public keys no deployment may configure', () => {
+  const P = 2n ** 255n - 19n
+  const modulo = (value: bigint) => ((value % P) + P) % P
+  function power(base: bigint, exponent: bigint): bigint {
+    let result = 1n
+    for (let square = base, rest = exponent; rest > 0n; rest >>= 1n, square = modulo(square * square)) if (rest & 1n) result = modulo(result * square)
+    return result
+  }
+  const divide = (a: bigint, b: bigint) => modulo(a * power(modulo(b), P - 2n))
+  const D = divide(-121665n, 121666n)
+  /** The y coordinate of 2P from that of P: x^2 follows from the curve equation -x^2 + y^2 = 1 + d x^2 y^2. */
+  function double(y: bigint): bigint {
+    const y2 = modulo(y * y)
+    const x2 = divide(y2 - 1n, D * y2 + 1n)
+    return divide(y2 + x2, 1n - D * x2 * y2)
+  }
+  /** Only the neutral point has y = 1, so the order divides 8 exactly when 8P has it. */
+  function hasSmallOrder(publicKey: string): boolean {
+    const y = BigInt(`0x${Buffer.from(publicKey, 'base64url').reverse().toString('hex')}`) & (2n ** 255n - 1n)
+    return double(double(double(modulo(y)))) === 1n
+  }
+  const listed = fixture.public_keys_no_deployment_may_configure
+  const keysOf = (reason: string) => listed.filter(entry => entry.reason === reason).map(entry => entry.public_key)
+
+  it('are the test key and the 14 encodings of small order', () => {
+    expect(keysOf('test_key')).toEqual([fixture.test_key_never_configure.public_key])
+    expect(new Set(keysOf('small_order')).size).toBe(14)
+    expect(listed).toHaveLength(15)
+    for (const { public_key: publicKey, reason } of listed) {
+      expect(decodeSegment(publicKey), publicKey).toHaveLength(32)
+      expect(hasSmallOrder(publicKey), publicKey).toBe(reason === 'small_order')
+    }
+    expect(keysOf('small_order')).toContain(Buffer.alloc(32).toString('base64url'))
+  })
+
+  it('cover every key the cases use, under key ids that start with test-', () => {
+    for (const [keyId, publicKey] of publicKeys) {
+      expect(keyId).toMatch(/^test-/)
+      expect(keysOf('test_key')).toContain(publicKey)
+    }
+  })
+})
+
+describe('source modules', () => {
+  const sourceOf = async (name: string) => ((await import(`../${name}.ts?raw`)) as { default: string }).default
+  const importsOf = (source: string) => [...source.matchAll(/(?:(?<!\.)\bfrom|\bimport\s*\(?|\brequire\s*\()\s*(['"`])(.+?)\1/g)].map(match => match[2])
+
+  it('import only what the package split allows', async () => {
+    expect(importsOf(await sourceOf('support-entry'))).toEqual(['zod'])
+    expect(importsOf(await sourceOf('support-entry-server'))).toEqual(['node:crypto', './canonical-json.js', './support-entry.js'])
+  })
+
+  it('keep the shared module free of Node globals and its specification naming the test key', async () => {
+    const [specification, code] = (await sourceOf('support-entry')).split(' */\nimport') as [string, string]
+    expect(code).not.toMatch(/\b(?:Buffer|process|globalThis)\b/)
+    expect(specification).toContain(fixture.test_key_never_configure.public_key)
   })
 })
 
@@ -148,11 +238,22 @@ describe('support entry claims', () => {
     expect(accepts('a'.repeat(SUPPORT_ENTRY_NAME_MAX_LENGTH + 1))).toBe(false)
   })
 
-  it('refuses an empty name, a control character, a lone surrogate and a name made only of spaces', () => {
-    for (const name of ['', 'Sara\u0000', 'Sara\n', 'Sara\u007f', 'Sara\u0085', 'Sara\ud83d', '\ude42Sara', ...[...SPACES].map(point => String.fromCodePoint(point))]) {
+  it('refuses an empty name, a control character and a lone surrogate', () => {
+    for (const name of ['', 'Sara\u0000', 'Sara\n', 'Sara\u007f', 'Sara\u0085', 'Sara\ud83d', '\ude42Sara']) {
       expect(accepts(name), JSON.stringify(name)).toBe(false)
     }
-    expect(accepts('\u00a0Sara\u3000')).toBe(true)
+  })
+
+  it('refuses exactly the listed characters anywhere, and a name made only of the invisible ones', () => {
+    const edges = [...REFUSED_IN_NAME, ...NOT_VISIBLE].flatMap(([first, last]) => [first - 1, last + 1]).filter(point => point >= 0)
+    const listed = [...REFUSED_IN_NAME, ...NOT_VISIBLE].flatMap(([first, last]) => Array.from({ length: last - first + 1 }, (_, index) => first + index))
+    const wrong = [...edges, ...listed].filter((point) => {
+      const character = String.fromCodePoint(point)
+      const refused = within(REFUSED_IN_NAME, point)
+      return accepts(`Sara${character}Ahmed`) === refused || accepts(character) === (refused || within(NOT_VISIBLE, point))
+    })
+    expect(wrong.map(point => point.toString(16))).toEqual([])
+    expect(accepts('\u200f\u200e \u00a0')).toBe(false)
   })
 })
 
@@ -168,7 +269,7 @@ describe('createSupportEntrySigner', () => {
     const name = 'سارة أحمد العتيبي'
     const { token } = signer({ ...claims, employee: { id: 7, name } }, now)
     expect(refusalOf(token, now)).toBeNull()
-    expect(payloadBytes(token).toString('utf8')).toContain(`"name":"${name}"`)
+    expect(payloadText(token)).toContain(`"name":"${name}"`)
   })
 
   it('refuses claims it does not own, a bad claim and a bad time', () => {
@@ -189,6 +290,29 @@ describe('createSupportEntrySigner', () => {
     expect(JSON.stringify({ token: 'a'.repeat(SUPPORT_ENTRY_TOKEN_MAX_LENGTH) }).length).toBeLessThan(4096 - 1024)
   })
 
+  it('writes nothing, whether it signs or refuses', () => {
+    const consoleMethods = ['log', 'info', 'warn', 'error', 'debug', 'trace', 'dir', 'table'] as const
+    const spies = [
+      ...consoleMethods.map(method => vi.spyOn(console, method).mockImplementation(() => {})),
+      ...[process.stdout, process.stderr].map(stream => vi.spyOn(stream, 'write').mockImplementation(() => true)),
+    ]
+    let written: number
+    try {
+      createSupportEntrySigner({ key: privateKey, keyId: kid })(claims, now)
+      expect(() => signer({ ...claims, entry_id: 'x' }, now)).toThrow()
+      expect(() => signer(claims, -1)).toThrow()
+      errorOf({ key: undefined, keyId: kid })
+      errorOf({ key: `${privateKey}=`, keyId: kid })
+      errorOf({ key: privateKey, keyId: undefined })
+      errorOf({ key: privateKey, keyId: 'liwan.2026' })
+    }
+    finally {
+      written = spies.reduce((total, spy) => total + spy.mock.calls.length, 0)
+      vi.restoreAllMocks()
+    }
+    expect(written).toBe(0)
+  })
+
   const errorOf = (settings: Parameters<typeof createSupportEntrySigner>[0]): Error => {
     try { createSupportEntrySigner(settings) }
     catch (error) { return error as Error }
@@ -204,6 +328,18 @@ describe('createSupportEntrySigner', () => {
     if (key) expect(`${error.stack}`).not.toContain(key.trim())
     expect(error.cause).toBeUndefined()
   })
+
+  it.each<[string, unknown]>([['a number', 918273645], ['an array', [918273645]], ['an object', { seed: 918273645 }], ['bytes', Buffer.from(privateKey, 'base64url')]])(
+    'names the setting and not its value when it is %s', (_, value) => {
+      const badKey = errorOf({ key: value as string, keyId: kid })
+      const badKeyId = errorOf({ key: privateKey, keyId: value as string })
+      expect(badKey.message).toMatch(/^SUPPORT_ENTRY_SIGNING_KEY must be/)
+      expect(badKeyId.message).toMatch(/^SUPPORT_ENTRY_SIGNING_KEY_ID must be/)
+      for (const error of [badKey, badKeyId]) {
+        expect(`${error.stack}`).not.toContain('918273645')
+        expect(error.cause).toBeUndefined()
+      }
+    })
 
   it.each([
     ['missing', undefined], ['empty', ''], ['too long', 'k'.repeat(33)], ['dotted', 'liwan.2026'], ['followed by a newline', 'liwan-2026\n'],

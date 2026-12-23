@@ -20,8 +20,9 @@ export type SupportEntrySigner = (claims: SupportEntryClaims, now?: number) => {
 
 function readKey(key: string | undefined): KeyObject {
   if (!key) throw new Error('SUPPORT_ENTRY_SIGNING_KEY is missing')
-  const seed = Buffer.from(key, 'base64url')
-  if (seed.length !== SEED_BYTES || seed.toString('base64url') !== key) {
+  // A setting of another type is refused by name here: Node's own type error would print its value.
+  const seed = typeof key === 'string' ? Buffer.from(key, 'base64url') : null
+  if (seed?.length !== SEED_BYTES || seed.toString('base64url') !== key) {
     throw new Error('SUPPORT_ENTRY_SIGNING_KEY must be a raw 32-byte Ed25519 seed in base64url without padding')
   }
   return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_HEADER, seed]), format: 'der', type: 'pkcs8' })
