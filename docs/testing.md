@@ -254,9 +254,10 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   `packages/contracts/`, `package.json`, an unmapped file) affects all modules. `ci_scope.py --pull-request
   --modules` prints the list (empty means all).
 - `odoo` still installs the whole release but runs only the affected modules' tests, split by test weight over
-  as few shards as the weight needs: one shard per sixth of the release's total test weight, up to 6
-  (`shard_count_for` in `tools/odoo_shards.py`). The scope job passes the list to the shards
-  as `ODOO_TEST_MODULES` (`ODOO_TEST_MODULES=a,b deploy/ci/odoo.sh --shard k/N`).
+  as few shards as the weight and planning units need: one shard per sixth of the release's total test weight, up to 6,
+  dividing any module heavier than the mean shard by test file (`shard_count_for` and `shard_numbers` in
+  `tools/odoo_shards.py`). The scope job passes the list to the shards as `ODOO_TEST_MODULES`
+  (`ODOO_TEST_MODULES=a,b deploy/ci/odoo.sh --shard k/N`).
 - `odoo-app-standalone` and `odoo-bridge` run only the applications and bridges among the affected modules
   (a bridge is affected through either side); with none, the stage is not selected, and `ci-result` does not
   expect it.
@@ -372,11 +373,20 @@ Removing the merged task's worktree, branch and scratch database is `python3 -B 
 The `odoo` stage covers the release modules and is a matrix of six shards (a job still named `odoo` to
 `ci-result`, so it stays one of the thirteen stages). Besides the release modules it tests `TESTED_DEPENDENCIES` in
 `tools/odoo_shards.py` (the vendored `base_tier_validation`, whose security tests are ours), which the release installs as
-a dependency. Shard 2 of any multi-shard run (shard 1 of a single-shard run; `tools/odoo_shards.py extras-shard`) also tests `liwan_registry_probe` on a database of its own (it adds a capability and a feature to the
-registries, so it never shares the release database or the release list) and the vendor addon `liwan_platform_center` (`vendor/odoo-addons/`, never in the release) the same way. Shard 1 also runs `tools/test_odoo_override_signatures.py` against the pinned Odoo checkout (it skips in `static`, which has none): it fails when the stock signature or body behind one of our private-method overrides of a stock model differs from `tools/odoo_override_signatures.json`, and the record is refreshed, reviewed in the diff, with `python3 -B tools/odoo_override_signatures.py --write`. Every shard installs the whole release module list on
-its own Postgres service and runs only its share of the module tests (`--test-tags`), so cross-module
-behaviour is exercised in each. `tools/odoo_shards.py` splits the release modules by their `def test_`
-counts times `COST_FACTOR` (seconds per test relative to the median module, measured for `liwan_finance`, `liwan_hr`, `liwan_pmo` and five bridges; the comment in `tools/odoo_shards.py` records how) (greedy, heaviest first; refit the factors when the shard times drift apart); `python3 -B tools/odoo_shards.py plan` shows the split and its weights. Run one shard
+a dependency. The lightest shard of the plan (shard 1 of a single-shard run; `tools/odoo_shards.py extras-shard N [--modules a,b]`) also tests `liwan_registry_probe` on a database of its own (it adds a capability and a feature to the
+registries, so it never shares the release database or the release list) and the vendor addon `liwan_platform_center` (`vendor/odoo-addons/`, never in the release) the same way. Shard 1 (or a single-shard run) also runs `tools/test_odoo_override_signatures.py` against the pinned Odoo checkout (it skips in `static`, which has none) and `tools/test_odoo_shards.py` to verify the file-tag selector against Odoo's real `TagsSelector`: the signature test fails when the stock signature or body behind one of our private-method overrides of a stock model differs from `tools/odoo_override_signatures.json`, and the record is refreshed, reviewed in the diff, with `python3 -B tools/odoo_override_signatures.py --write`. Every shard installs the whole release module list on
+its own Postgres service, runs only its share of the tests (`--test-tags`) so cross-module behaviour is exercised in
+each, and prints Odoo's per-module test statistics (`odoo.tests.stats` lines) to the job log after each test run.
+`tools/odoo_shards.py` weights modules and test files by their `def test_` counts times `COST_FACTOR` (seconds per
+test relative to the median module, measured for `liwan_finance`, `liwan_hr`, `liwan_pmo` and four bridges; the comment
+in `tools/odoo_shards.py` records how; refit the factors when the shard times drift apart), planning each unit as
+either a whole module or a test file (`<module>/tests/test_*.py`) of a split module. Any module heavier than the mean
+shard weight (total weight divided by the shard count) with at least two test files is cut automatically into the
+fewest balanced groups of whole test files that fit that mean (today dividing `liwan_finance` across two of the six
+`odoo` shards, while a single-shard run splits nothing), and those groups and remaining whole modules are assigned
+greedily, heaviest first, to the lightest shard; `python3 -B tools/odoo_shards.py plan` shows the split and its
+weights. A split module must collect its tests through `import_all_tests(__name__)` in `tests/__init__.py` with no
+tests outside `tests/test_*.py`, or `tools/odoo_shards.py` refuses with an error naming the module. Run one shard
 with `deploy/ci/odoo.sh --shard k/N`, all shards in parallel locally with `python3 -B tools/odoo_shards.py run`
 (same environment as `deploy/ci/odoo.sh`; shard k uses `ODOO_PORT + k - 1` and its own scratch database), and the
 unsharded full run with plain `deploy/ci/odoo.sh`. A template database does not help the shards: Odoo
@@ -504,12 +514,14 @@ parsed with their strict schema by `src/fixtures.test.ts`, which runs in `npm te
   of `npm test`.
 - CI runs the drift check on a push to `main` and a manual dispatch with `full: true`, as
   two jobs. `contract-fixtures-record` is a matrix of four shards: each installs every release module, runs the tests
-  of its share of the manifest addons alone (`deploy/ci/contract-fixtures.sh --shard k/4`) with
-  `LIWAN_CONTRACT_FIXTURES` set, marks the finished shard and uploads the recording. `contract-fixtures` downloads the
-  four recordings and runs `tools/contract_fixtures.py --compare DIR [DIR ...]`, which merges them and judges the
-  structure (key paths, JSON types, nullness) against the committed files. The compare fails closed: it needs exactly
-  the N directories whose `shard.txt` markers name finished shards 1..N.
-- `tools/contract_fixtures.py` owns the split: `--addons --shard k/N` prints the addons of a shard, `--mark k/N DIR` writes the marker. Sharding changes no result because the recorder keeps the largest
+  of its share of the manifest addons (`deploy/ci/contract-fixtures.sh --shard k/4`, printing Odoo's
+  `odoo.tests.stats` lines to the job log) with `LIWAN_CONTRACT_FIXTURES` set, marks the finished shard and uploads
+  the recording. `contract-fixtures` downloads the four recordings and runs `tools/contract_fixtures.py --compare DIR [DIR ...]`,
+  which merges them and judges the structure (key paths, JSON types, nullness) against the committed files. The compare
+  fails closed: it needs exactly the N directories whose `shard.txt` markers name finished shards 1..N.
+- `tools/contract_fixtures.py` owns the split: `--tags --shard k/N` prints the Odoo test tags of a shard using the same
+  `odoo_shards.planning_units` split (so a heavy manifest addon such as `liwan_finance` is divided by test file here
+  too), and `--mark k/N DIR` writes the marker. Sharding changes no result because the recorder keeps the largest
   response per route under a total order, `fixture_rank` in `odoo-addons/liwan_api/tests/common.py` (size, then the
   serialised text), the single source that the merge reuses; the maxima of the shards merged equal the single-run
   maximum. The recording must still stay apart from other addons' tests: mixing them changes the largest response

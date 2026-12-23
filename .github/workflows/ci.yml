@@ -281,7 +281,7 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo')
     runs-on: ubuntu-24.04
-    # liwan_finance is never split and fills shard 1 alone; it has taken 89 minutes (run 51161627664).
+    # A heavy module is divided by test file; the limit is kept until the new shard times are measured.
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -477,7 +477,7 @@ jobs:
     needs: scope
     if: inputs.full || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    # Shard 1 records liwan_finance alone: the same workload and limit as odoo shard 1 (89 minutes seen there).
+    # The recording shards use the same units and limit as the odoo job.
     timeout-minutes: 120
     strategy:
       fail-fast: false
