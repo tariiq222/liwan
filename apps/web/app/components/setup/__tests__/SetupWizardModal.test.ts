@@ -675,8 +675,9 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
       },
     })
     expect(html).toContain('data-testid="setup-capacity-recurring-totals"')
-    expect(html).toContain('data-testid="setup-capacity-done"')
-    expect(html).not.toContain('setup-capacity-start-trial')
+    // Every button or link the step offers: editing the apps, skipping and continuing.
+    const actions = [...html.matchAll(/<(?:button|a)\b[^>]*>([^<]*)</g)].map(match => match[1])
+    expect(actions).toEqual(['تعديل التطبيقات', 'تخطَّ', 'حفظ والمتابعة'])
   })
 })
 
