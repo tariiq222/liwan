@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Whoever may post or reconcile an invoice reports its payment, void or refund to the subscription that owns it, so the
+         stock invoicing group carries the technical billing group of Subscriptions (the same shape as the capability groups
+         of the account bridge). -->
+    <record id="account.group_account_invoice" model="res.groups">
+        <field name="implied_ids" eval="[Command.link(ref('liwan_subscriptions.group_subscriptions_billing'))]"/>
+    </record>
+</odoo>

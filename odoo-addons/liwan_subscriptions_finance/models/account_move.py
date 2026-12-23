@@ -1,0 +1,184 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""What happens to a subscription's invoice, told to the subscription.
+
+The invoice carries the subscription it bills (``liwan_subscription_id``). Posting it reports the invoice created, a
+payment that settles it in full reports it paid, resetting it to draft (or a credit note that cancels it) reports it
+voided, and a credit note paid out in money reports it refunded. Subscriptions decides what each fact means; nothing here
+judges a period, a grace day or a state of the subscription. Every report is idempotent on the Subscriptions side.
+"""
+from odoo import Command, fields, models
+from odoo.exceptions import UserError
+
+SUBSCRIPTION_MOVE = 'out_invoice'
+PAID_STATES = ('in_process', 'paid')
+# A line of the invoice is compared to a billed line at this many digits.
+DIGITS = 6
+
+
+def period_label(due):
+    """What ties an invoice to the one period it bills (``invoice_origin``)."""
+    return f"{due['subscription'].reference} {due['period_start']}/{due['period_end']}"
+
+
+class AccountMove(models.Model):
+    _inherit = 'account.move'
+
+    liwan_subscription_id = fields.Many2one(
+        'liwan.subscription', string='Subscription', check_company=True, copy=False, readonly=True,
+        index='btree_not_null', ondelete='restrict',
+    )
+
+    # ---- what the invoice bills ----
+
+    def _liwan_invoice_lines(self):
+        return self.invoice_line_ids.filtered(lambda line: line.display_type == 'product')
+
+    def _liwan_bills(self, due):
+        """Whether this invoice bills exactly ``due`` (a description from ``_liwan_due_charge``): the same period,
+        customer, company, currency, products, quantities and prices, no discount, and an untaxed total equal to the
+        charge."""
+        self.ensure_one()
+        subscription = due['subscription']
+        billed = sorted(
+            (item['product'].id, round(item['quantity'], DIGITS), round(item['unit_price'], DIGITS), 0.0) for item in due['lines']
+        )
+        invoiced = sorted(
+            (line.product_id.id, round(line.quantity, DIGITS), round(line.price_unit, DIGITS), round(line.discount, DIGITS))
+            for line in self._liwan_invoice_lines()
+        )
+        return (
+            self.invoice_origin == period_label(due)
+            and (self.partner_id, self.company_id, self.currency_id) == (subscription.partner_id, subscription.company_id, due['currency'])
+            and self.currency_id.compare_amounts(self.amount_untaxed, due['amount']) == 0
+            and billed == invoiced
+        )
+
+    def _liwan_subscription_values(self, due, journal):
+        """The values of the draft invoice of ``due``: the taxes are left to Finance, the day it is due is the day it is issued."""
+        subscription = due['subscription']
+        today = subscription._liwan_today(subscription.company_id)
+        period = f"{due['period_start']} - {due['period_end']}"
+        return {
+            'move_type': SUBSCRIPTION_MOVE, 'company_id': subscription.company_id.id, 'partner_id': subscription.partner_id.id,
+            'journal_id': journal.id, 'currency_id': due['currency'].id, 'liwan_subscription_id': subscription.id,
+            'invoice_date': today, 'invoice_date_due': today, 'invoice_payment_term_id': False,
+            'invoice_origin': period_label(due),
+            'invoice_line_ids': [
+                Command.create({
+                    'product_id': item['product'].id, 'quantity': item['quantity'], 'price_unit': item['unit_price'],
+                    'name': f"{item['product'].name} | {period}",
+                })
+                for item in due['lines']
+            ],
+        }
+
+    # ---- the taxes ----
+
+    def _prepare_product_base_line_for_taxes_computation(self, product_line):
+        """A subscription's price is tax exclusive whatever the price mode of the company or its tax: on its invoice and
+        the credit notes of that invoice, stock's own ``total_excluded`` mode adds a price-included tax on top instead of
+        taking it out of the price. The document decides, so a line typed again keeps the mode."""
+        base_line = super()._prepare_product_base_line_for_taxes_computation(product_line)
+        if self.liwan_subscription_id or self._liwan_credited_invoice().liwan_subscription_id:
+            base_line['special_mode'] = 'total_excluded'
+        return base_line
+
+    # ---- what money did ----
+
+    def _liwan_money(self):
+        """The payments and the bank statement lines settled against this document."""
+        self.ensure_one()
+        payments = self._get_reconciled_payments() | self.matched_payment_ids.filtered(lambda payment: payment.state in PAID_STATES)
+        return payments, self._get_reconciled_statement_lines()
+
+    def _liwan_paid_by_money(self):
+        """Whether the invoice is settled and a real payment or bank line did it: a write-off or a credit note alone is not
+        a payment."""
+        self.ensure_one()
+        return self.payment_state in ('paid', 'in_payment') and any(self._liwan_money())
+
+    def _liwan_money_returned(self):
+        """Whether this credit note was paid back to the customer by an outbound payment."""
+        self.ensure_one()
+        return self.payment_state in ('paid', 'in_payment') and bool(
+            self._liwan_money()[0].filtered(lambda payment: payment.payment_type == 'outbound'),
+        )
+
+    def _liwan_refunded_invoice(self):
+        """The subscription invoice this credit note has just given back in money, or empty: every posted credit note of
+        the invoice that was paid back in money adds up to its whole total. A credit that only corrects the books (reconciled
+        against the invoice, no money out) is not a refund."""
+        self.ensure_one()
+        invoice = self._liwan_credited_invoice()
+        if not (invoice.liwan_subscription_id and self._liwan_money_returned()):
+            return self.browse()
+        notes = self.search([('reversed_entry_id', '=', invoice.id), ('move_type', '=', 'out_refund'), ('state', '=', 'posted')])
+        returned = sum(note.amount_total for note in notes if note._liwan_money_returned())
+        return invoice if invoice.currency_id.compare_amounts(returned, invoice.amount_total) >= 0 else self.browse()
+
+    # ---- the facts, reported ----
+
+    def _liwan_subscription_invoices(self, state):
+        return self.filtered(lambda move: move.liwan_subscription_id and move.move_type == SUBSCRIPTION_MOVE and move.state == state)
+
+    def _post(self, soft=True):
+        """A draft invoice of a subscription posts only while it bills the charge due now, and reports itself created.
+
+        The subscription is locked before Finance posts, and the check runs under that lock; an invoice a charge already
+        carries (a settled one posted again) is neither checked nor reported. Only the moves Finance returned as posted
+        are reported, and a refusal of Subscriptions (409) undoes the post.
+        """
+        pending = self._liwan_subscription_invoices('draft')
+        if not pending:
+            return super()._post(soft)
+        pending.liwan_subscription_id._liwan_lock()
+        carried = set(self.env['liwan.subscription.charge'].search([('invoice_id', 'in', pending.ids)]).mapped('invoice_id'))
+        dues = {}
+        pending = pending.filtered(lambda move: move.id not in carried)
+        for move in pending:
+            subscription = move.liwan_subscription_id
+            due = subscription._liwan_due_charge(subscription._liwan_today(subscription.company_id))
+            if not due or not move._liwan_bills(due):
+                raise UserError(self.env._('This invoice no longer bills what its subscription has due. Cancel it.'))
+            dues[move.id] = due
+        posted = super()._post(soft)
+        for move in posted.filtered(lambda item: item.id in dues):
+            move.liwan_subscription_id._liwan_report_invoice_created(dues[move.id], move.id)
+        return posted
+
+    def _invoice_paid_hook(self):
+        """An invoice just paid: a subscription invoice settled by a real payment is reported paid, and a credit note paid
+        back in money that completes the refund of a subscription invoice reports it refunded."""
+        result = super()._invoice_paid_hook()
+        Subscription = self.env['liwan.subscription']
+        for move in self._liwan_subscription_invoices('posted'):
+            if move._liwan_paid_by_money():
+                Subscription._liwan_report_invoice_paid(move.id)
+        for note in self.filtered(lambda move: move.move_type == 'out_refund' and move.state == 'posted'):
+            invoice = note._liwan_refunded_invoice()
+            if invoice:
+                Subscription._liwan_report_invoice_refunded(invoice.id)
+        return result
+
+    def button_draft(self):
+        """A posted subscription invoice reset to draft (``button_cancel`` goes through here) is reported voided, after
+        its subscription was locked."""
+        posted = self._liwan_subscription_invoices('posted')
+        posted.liwan_subscription_id._liwan_lock()
+        result = super().button_draft()
+        for move in posted:
+            self.env['liwan.subscription']._liwan_report_invoice_voided(move.id)
+        return result
+
+
+class AccountMoveLine(models.Model):
+    _inherit = 'account.move.line'
+
+    def _reconcile_post_hook(self, data):
+        """An invoice settled in full by a credit note becomes ``reversed``, which stock does not pass to
+        ``_invoice_paid_hook``: its subscription is told it was voided."""
+        super()._reconcile_post_hook(data)
+        for invoice in data['not_paid_invoices']._liwan_subscription_invoices('posted').filtered(
+            lambda move: move.payment_state == 'reversed',
+        ):
+            self.env['liwan.subscription']._liwan_report_invoice_voided(invoice.id)

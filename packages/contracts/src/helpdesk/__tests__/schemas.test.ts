@@ -68,6 +68,8 @@ describe('helpdesk contracts', () => {
       resolution_hours: 72,
       portal_enabled: true,
       customer_stage_mail: 'every_change',
+      requester_ack_mail: true,
+      requester_reply_mail: true,
       auto_close_days: 0,
       auto_close_stage_ids: [],
       options: {

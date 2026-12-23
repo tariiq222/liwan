@@ -110,6 +110,7 @@ suite('schema_098 backfills the entitlement seam from billing', () => {
         tenant_status_pushed,tenant_suspension_reason_pushed,tenant_status_failures,tenant_status_next_at,tenant_status_pending_since
       FROM subscriptions s WHERE tenant_id IS NOT NULL`)).rows
 
+    // Later migrations run after schema_098 in the same call: the last one is the version reached.
     expect(await migrate(pool)).toEqual({ before: SEAM_VERSION - 1, after: Math.max(...(await loadMigrations()).keys()) })
 
     const releases = new Map((await pool.query('SELECT * FROM entitlement_releases')).rows.map(r => [r.id, r]))

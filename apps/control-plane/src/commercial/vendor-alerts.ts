@@ -57,6 +57,7 @@ const EVENTS = {
   webhook_verification: { title: 'مزود الدفع أرسل رمز تسجيل الـwebhook', plural: 'رموز تسجيل webhook', need: 'yes', collapsible: false, todo: 'أدخل الرمز في لوحة مزود الدفع خلال 30 دقيقة. بعد خمس محاولات خاطئة يُقفل التسجيل.' },
   form_rejection_suppressed: { title: 'سجل رفض دفعات البطاقة توقف لطلب واحد', plural: 'طلبات توقف سجل رفض دفعاتها', need: 'yes', collapsible: false, todo: 'تجاوز طلب واحد حدّ السجل في الساعة فلم تُكتب بقية الرفضات له. افتح صفحة العميل وراجع دفعاته عند مزود الدفع، فقد يكون أحدهم يرسل دفعات بالمفتاح العام.' },
   liwan_event_rejected: { title: 'حدث من ليوان رُفض ولم يُطبَّق', plural: 'أحداث من ليوان رُفضت', need: 'yes', collapsible: true, todo: 'راجع سبب الرفض المذكور وأصلح سببه في ليوان أو هنا. بعدها يعالج النظام الحدث من جديد عند إعادة إرساله من ليوان.' },
+  billing_source_issue: { title: 'مشكلة في اشتراك قادم من ليوان تحتاج مراجعة', plural: 'مشكلات في اشتراكات ليوان', need: 'yes', collapsible: true, todo: 'افتح قائمة المشكلات المفتوحة لمصدر الفوترة وأصلح سبب المشكلة. تُغلق المشكلة وحدها عند زوال سببها.' },
   attention: { title: 'يحتاج انتباهك', plural: 'بنود تحتاج انتباهك', need: 'yes', collapsible: true, todo: 'افتح قائمة الانتباه في لوحة التحكم.' },
 } as const satisfies Record<string, { title: string; plural: string; need: Need; collapsible: boolean; todo: string }>
 export type AlertEvent = keyof typeof EVENTS
@@ -231,6 +232,12 @@ async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candi
     WHERE status='rejected' AND updated_at >= $1`, [since])).rows)
     out.push({ key: `liwan-event:${row.id}:${row.at}`, event: 'liwan_event_rejected', customerId: null, name: 'Liwan', noCustomer: true,
       lines: [`معرّف الحدث: ${row.id}`, `النوع: ${cleanAlertText(row.type, 80)}`, `سبب الرفض: ${cleanAlertText(row.reason, 40)}`] })
+
+  // An issue of the billing source (src/billing-source): the kind and the subject name the fact, the detail holds codes and counts only.
+  for (const row of (await pool.query(`SELECT id::text AS id,kind,subject,detail FROM billing_source_issues WHERE opened_at >= $1`, [since])).rows)
+    out.push({ key: `billing-source-issue:${row.id}`, event: 'billing_source_issue', customerId: null, name: 'Liwan', noCustomer: true,
+      lines: [`النوع: ${cleanAlertText(row.kind, 40)}`, `الموضوع: ${cleanAlertText(row.subject, 80)}`,
+        ...Object.entries(row.detail as Record<string, unknown>).map(([k, v]) => `${cleanAlertText(k, 40)}: ${cleanAlertText(v, 80)}`)] })
 
   const notes = `SELECT n.id,n.amount_minor AS total_minor,n.currency,n.exponent,c.id AS customer_id,c.name FROM invoice_adjustments n JOIN customers c ON c.id=n.customer_id
     WHERE n.origin='vendor' AND n.cause='vendor_refund'`
