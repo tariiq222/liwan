@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import demoMessages from '../../../i18n/locales/ar/demo.json'
 import { dismissNotice, isNoticeDismissed, noticeId, selectNotice, type NoticeSubscription, type ShellNoticeInputs } from '../shellNotices'
 
 const NOW = new Date('2026-11-13T09:00:00Z')
 const day = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString()
 const sub = (over: Partial<NoticeSubscription> = {}): NoticeSubscription => ({ state: 'active', trial_ends_at: null, grace_ends_at: null, cancellation: null, pending_free_base_lock: null, ...over })
 const inputs = (over: Partial<ShellNoticeInputs> = {}): ShellNoticeInputs => ({
-  now: NOW, commercialMode: 'saas', platformState: 'active', userReadOnly: false, canManage: true, subscription: sub(), isDismissed: () => false, ...over,
+  now: NOW, commercialMode: 'saas', platformState: 'active', userReadOnly: false, canManage: true, subscription: sub(), isDismissed: () => false, demo: null, ...over,
 })
 const key = (over: Partial<ShellNoticeInputs>) => selectNotice(inputs(over))?.key ?? null
 const memoryStorage = () => {
@@ -121,6 +123,51 @@ describe('selectNotice priority and audience', () => {
     expect(key({ subscription: everything, isDismissed: n => n.key === 'payment_overdue' })).toBe('cancellation_scheduled')
     const early = sub({ state: 'past_due', grace_ends_at: day(6) })
     expect(key({ subscription: early, isDismissed: n => n.key === 'payment_overdue' })).toBeNull()
+  })
+})
+
+describe('the demo countdown', () => {
+  const after = (minutes: number, seconds = 0) => new Date(NOW.getTime() + minutes * 60_000 + seconds * 1000).toISOString()
+  const demo = (minutes: number, over: Partial<NonNullable<ShellNoticeInputs['demo']>> = {}) => ({ expiresAt: after(minutes), readOnlyApplication: false, ...over })
+
+  it('cannot be dismissed and offers the quote request', () => {
+    expect(selectNotice(inputs({ demo: demo(24 * 60) }))).toEqual({
+      key: 'demo_active', severity: 'info', dismissible: false, params: { time: '24:00' }, messageKey: 'demo.notice.active',
+      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' },
+    })
+    expect(isNoticeDismissed(memoryStorage(), selectNotice(inputs({ demo: demo(60) }))!, NOW)).toBe(false)
+  })
+
+  it('states the time left as HH:MM, rounded up to the minute, and never below zero', () => {
+    const time = (expiresAt: string) => selectNotice(inputs({ demo: { expiresAt, readOnlyApplication: false } }))!.params.time
+    expect(time(after(9 * 60 + 5))).toBe('09:05')
+    expect(time(after(0, 30))).toBe('00:01')
+    expect(time(after(0))).toBe('00:00')
+    expect(time(after(-90))).toBe('00:00')
+  })
+
+  it('turns to the warning tone in the last two hours', () => {
+    const severity = (minutes: number) => selectNotice(inputs({ demo: demo(minutes) }))!.severity
+    expect(severity(121)).toBe('info')
+    expect(severity(120)).toBe('warning')
+    expect(severity(1)).toBe('warning')
+  })
+
+  it('adds the read-only sentence on an application the demo only shows', () => {
+    expect(selectNotice(inputs({ demo: demo(60, { readOnlyApplication: true }) }))!.messageKey).toBe('demo.notice.activeReadOnly')
+  })
+
+  it('words the read-only message as the countdown sentence followed by its own', () => {
+    const { t } = createI18n({ legacy: false, locale: 'ar', messages: { ar: demoMessages } }).global
+    const countdown = t('demo.notice.active', { time: '01:20' })
+    expect(countdown).toContain('01:20')
+    expect(t('demo.notice.activeReadOnly', { time: '01:20' }).startsWith(`${countdown} `)).toBe(true)
+  })
+
+  it('outranks every subscription notice and shows in non_saas', () => {
+    const busy = { platformState: 'payment_suspended', userReadOnly: true, subscription: sub({ state: 'past_due', grace_ends_at: day(2) }) }
+    expect(key({ ...busy, demo: demo(60) })).toBe('demo_active')
+    expect(key({ ...busy, commercialMode: 'non_saas', demo: demo(60) })).toBe('demo_active')
   })
 })
 

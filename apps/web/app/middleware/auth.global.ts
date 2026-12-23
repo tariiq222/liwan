@@ -1,4 +1,7 @@
 import { appRootFallback, canReachPath, planDenialCode, postLoginPath } from '@/utils/accessPolicy'
+import { sessionEndLocation } from '@/utils/tenantSuspension'
+import { sessionEndReasonOfError } from '@/composables/useMe'
+import { useDemoSiteUrls } from '@/composables/useDemoSiteUrls'
 type ErrorShape = {
   statusCode?: number
   status?: number
@@ -32,6 +35,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const nuxtApp = useNuxtApp()
   const { $i18n } = nuxtApp
   const { me, error, ready, refresh } = useMe()
+  const demoSite = useDemoSiteUrls()
   // List debounce writers must pause before the awaited identity refresh can
   // leave an outgoing navigation pending. This notification never grants access.
   if (import.meta.client) await nuxtApp.callHook('liwan:navigation:start', to)
@@ -51,7 +55,11 @@ export default defineNuxtRouteMiddleware(async (to) => {
     if (me.value) return navigateTo(postLoginPath(me.value, to.query?.next))
     return
   }
-  if (!me.value && isTenantSuspendedError(error.value)) return navigateTo({ path: '/login', query: { reason: 'tenant_suspended' } })
+  const ended = sessionEndReasonOfError(error.value)
+  if (!me.value && ended) {
+    const location = sessionEndLocation(ended, demoSite.value.expiredUrl)
+    return typeof location === 'string' ? navigateTo(location, { external: true, replace: true }) : navigateTo(location)
+  }
   if (!me.value) return navigateTo({ path: '/login', query: to.fullPath === '/' ? {} : { next: to.fullPath } })
   const fallback = appRootFallback(me.value, to.path)
   if (fallback) return navigateTo(fallback, { replace: true })

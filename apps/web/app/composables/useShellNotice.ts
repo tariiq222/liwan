@@ -1,11 +1,16 @@
-import { computed, ref, type ComputedRef } from 'vue'
+import { computed, ref, watch, type ComputedRef } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useIntervalFn } from '@vueuse/core'
+import { featureForPath, hasFeature } from '../modules/registry'
 import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
 import { invoiceUnderReview } from '../utils/subscription'
 import { dismissNotice, isNoticeDismissed, noticeStorage, selectNotice, type NoticeSubscription, type ShellNotice } from '../utils/shellNotices'
+import { DEMO_EXPIRED, reportSessionEnd } from '../utils/tenantSuspension'
 
 const SUBSCRIPTION_STALE_MS = 5 * 60_000
 const SUBSCRIPTION_KEY = ['shell', 'subscription'] as const
+/** How often a demo's countdown is redrawn. */
+const DEMO_TICK_MS = 30_000
 
 /**
  * Re-read the subscription the shell notice is derived from. A page that changes the subscription (cancel, resume,
@@ -18,13 +23,16 @@ export function useRefreshShellNotice(): () => Promise<void> {
 }
 
 /**
- * The one subscription notice for the shell, or null. Inputs come from `/me`; the subscription view is read only for a
+ * The one notice for the shell, or null. Inputs come from `/me`; the subscription view is read only for a
  * user who derives `subscription.read`, only in `saas`, and only after hydration, so a plain member never causes the
  * request and the page never waits on it. The result is cached per user and company by the query client.
+ * A demo workspace counts down on a tick; at zero `/me` is read again, and a session the server no longer answers
+ * is reported as an expired demo.
  * The default layout renders `notice` (ShellNoticeBar) and calls `dismiss`.
  */
 export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dismiss: (notice: ShellNotice) => void } {
-  const { me } = useMe()
+  const { me, refresh } = useMe()
+  const route = useRoute()
   const hydrated = useHydrated()
   const api = useSubscriptionApi()
   const saas = computed(() => me.value !== null && me.value.commercial?.mode !== 'non_saas')
@@ -57,10 +65,28 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
     staleTime: SUBSCRIPTION_STALE_MS,
     retry: false,
   })
+  const demoExpiresAt = computed(() => (me.value?.platform?.is_demo ? me.value.platform.demo_expires_at : null))
+  // The clock is not reactive either: a counter redraws the time left.
+  const ticks = ref(0)
+  async function tick() {
+    ticks.value += 1
+    if (!demoExpiresAt.value || Date.parse(demoExpiresAt.value) > Date.now()) return
+    await refresh()
+    // A session the server still answers means this device's clock runs ahead: the next tick asks again.
+    if (!me.value) reportSessionEnd(DEMO_EXPIRED)
+  }
+  const countdown = useIntervalFn(tick, DEMO_TICK_MS, { immediate: false })
+  watch(() => hydrated.value && Boolean(demoExpiresAt.value), counting => (counting ? countdown.resume() : countdown.pause()), { immediate: true })
+  // An application a demo only shows: its pages are readable and nothing on them can be changed.
+  function isReadOnlyApplication(path: string): boolean {
+    const feature = featureForPath(path)
+    return feature !== null && hasFeature(me.value, feature) && !hasFeature(me.value, feature, true)
+  }
   // Local storage is not reactive: a counter makes a dismissal take effect at once.
   const dismissals = ref(0)
   const notice = computed(() => {
     void dismissals.value
+    void ticks.value
     if (!me.value || !hydrated.value) return null
     const storage = noticeStorage()
     const now = new Date()
@@ -72,6 +98,7 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
       canManage: canManage.value,
       subscription: canRead.value && saas.value ? subscription.data.value ?? null : null,
       isDismissed: candidate => isNoticeDismissed(storage, candidate, now),
+      demo: demoExpiresAt.value ? { expiresAt: demoExpiresAt.value, readOnlyApplication: isReadOnlyApplication(route.path) } : null,
     })
   })
   function dismiss(target: ShellNotice) {

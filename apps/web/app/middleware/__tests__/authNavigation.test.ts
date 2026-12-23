@@ -5,7 +5,8 @@ import { createFetch, FetchError } from 'ofetch'
 import ts from 'typescript'
 import { ref } from 'vue'
 import { expect, it, vi } from 'vitest'
-import { isSchemaError } from '../../composables/useMe'
+import { isSchemaError, sessionEndReasonOfError } from '../../composables/useMe'
+import { sessionEndLocation } from '../../utils/tenantSuspension'
 import { postLoginPath as realPostLoginPath, type AccessIdentity } from '../../utils/accessPolicy'
 
 function deferred() {
@@ -14,7 +15,7 @@ function deferred() {
   return { promise, resolve }
 }
 
-function loadGuard(client = true, suspended = false, hydrating = false, initialError: unknown = null) {
+function loadGuard(client = true, suspended = false, hydrating = false, initialError: unknown = null, demoExpiredUrl: string | null = null) {
   const ready = deferred()
   const notification = deferred()
   const me = ref<unknown>(suspended ? null : { id: 1 })
@@ -34,7 +35,9 @@ function loadGuard(client = true, suspended = false, hydrating = false, initialE
     planDenialCode,
     postLoginPath,
     isLoggedOutError: (cause: unknown) => suspended || [401, 403].includes((cause as { statusCode?: number } | null)?.statusCode ?? 0),
-    isTenantSuspendedError: () => suspended,
+    sessionEndReasonOfError,
+    sessionEndLocation,
+    useDemoSiteUrls: () => ref({ siteUrl: null, expiredUrl: demoExpiredUrl }),
     isSchemaError,
     createError: (input: object) => Object.assign(new Error(), input),
     navigateTo: vi.fn(),
@@ -103,6 +106,23 @@ it('sends a session the API ended for a suspended tenant to the login page with 
   view.ready.resolve()
   await view.guard({ path: '/projects', fullPath: '/projects?q=x' })
   expect(view.navigateTo).toHaveBeenCalledWith({ path: '/login', query: { reason: 'tenant_suspended' } })
+})
+
+it.each([false, true])('leaves an expired demo for the configured site page (client=%s)', async client => {
+  const url = 'https://site.example/demo-expired'
+  const view = loadGuard(client, false, false, { statusCode: 403, data: { code: 'demo_expired' } }, url)
+  view.me.value = null
+  view.ready.resolve(); view.notification.resolve()
+  await view.guard({ path: '/projects', fullPath: '/projects' })
+  expect(view.navigateTo).toHaveBeenCalledWith(url, { external: true, replace: true })
+})
+
+it('sends an expired demo to the login page with the reason when no site page is configured', async () => {
+  const view = loadGuard(false, false, false, { statusCode: 403, data: { data: { code: 'demo_expired' } } })
+  view.me.value = null
+  view.ready.resolve()
+  await view.guard({ path: '/projects', fullPath: '/projects' })
+  expect(view.navigateTo).toHaveBeenCalledWith({ path: '/login', query: { reason: 'demo_expired' } })
 })
 
 it('opens a public page without waiting for, or depending on, the identity', async () => {

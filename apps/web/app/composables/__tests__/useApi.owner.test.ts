@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSSRApp } from 'vue'
 import { QueryClient } from '@tanstack/vue-query'
-import { clearTenantSuspension, isTenantSuspended, onTenantSuspension } from '../../utils/tenantSuspension'
+import { clearSessionEnd, endedSessionReason, onSessionEnd } from '../../utils/tenantSuspension'
 import { useApi } from '../useApi'
 import { createSessionQueryScope, sessionQueryOwnerKey, sessionQueryScopeKey } from '../../lib/sessionQueryScope'
 
 const clients: QueryClient[] = []
-afterEach(() => { clients.splice(0).forEach(client => client.clear()); vi.unstubAllGlobals(); clearTenantSuspension() })
+afterEach(() => { clients.splice(0).forEach(client => client.clear()); vi.unstubAllGlobals(); clearSessionEnd() })
 function fixture(publicView = false, component = true) {
   const scope = createSessionQueryScope(() => { const client = new QueryClient(); clients.push(client); return client }, '7:1', publicView)
   const app = createSSRApp({ render: () => null })
@@ -44,7 +44,7 @@ it('does not publish a retired tenant suspension error into the current session'
   const view = fixture()
   vi.stubGlobal('window', {})
   const suspended = vi.fn()
-  onTenantSuspension(suspended)
+  onSessionEnd(suspended)
   const held = deferred<never>()
   vi.stubGlobal('$fetch', () => held.promise)
   const operation = view.$api('/api/v1/projects')
@@ -52,7 +52,7 @@ it('does not publish a retired tenant suspension error into the current session'
   held.reject({ statusCode: 403, data: { code: 'tenant_suspended', message: 'old suspended tenant' } })
   await expect(operation).rejects.toMatchObject({ name: 'AbortError' })
   expect(suspended).not.toHaveBeenCalled()
-  expect(isTenantSuspended()).toBe(false)
+  expect(endedSessionReason()).toBeNull()
 })
 it('keeps the captured public request owner valid across private identity changes', async () => {
   const view = fixture(true)
@@ -75,7 +75,7 @@ it('captures each root request independently and ignores a pending old root sess
   const view = fixture(false, false)
   vi.stubGlobal('window', {})
   const suspended = vi.fn()
-  onTenantSuspension(suspended)
+  onSessionEnd(suspended)
   const held = deferred<never>()
   const fetch = vi.fn().mockImplementationOnce(() => held.promise).mockResolvedValue({ company: 2 })
   vi.stubGlobal('$fetch', fetch)
@@ -118,7 +118,7 @@ it('ignores an old private root session error during a public actor change', asy
   const view = fixture(true, false)
   vi.stubGlobal('window', {})
   const suspended = vi.fn()
-  onTenantSuspension(suspended)
+  onSessionEnd(suspended)
   const held = deferred<never>()
   vi.stubGlobal('$fetch', () => held.promise)
   const old = view.$api('/api/v1/me/appearance', { method: 'PATCH', body: {} })
