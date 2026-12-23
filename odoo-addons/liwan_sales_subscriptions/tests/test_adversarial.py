@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Hostile sequences around one quotation with subscription terms: repeated and reordered answers and notifications,
-terms changed under money already received, a salesperson who is gone, strangers on the routes, and a year of billing."""
+terms changed under money already received, a salesperson who is gone, strangers on the routes, a year of billing and an
+accountant who takes the prepayment off its invoice."""
 from dateutil.relativedelta import relativedelta
 
 from odoo import Command
@@ -19,6 +20,8 @@ REFUNDER_KEYS = [
     'payments.refund',
 ]
 NO_TERMS = {'terms': None, 'problem': None, 'subscription': None}
+INVOICES = '/api/v1/finance/invoices'
+PAYMENTS = '/api/v1/finance/payments'
 
 
 class DealMoves:
@@ -30,8 +33,8 @@ class DealMoves:
         cls.refunder = cls.custom_user('deal_refunder', REFUNDER_KEYS)
 
     def checkout(self, order, amount):
-        """A gateway checkout of ``amount`` for ``order`` that was not notified yet."""
-        return self.paymob_transaction(amount, sale_order_ids=[Command.set(order.ids)])
+        """A gateway checkout of ``amount`` that the customer of ``order`` started and that was not notified yet."""
+        return self.paymob_transaction(amount, sale_order_ids=[Command.set(order.ids)], partner_id=order.partner_id.id)
 
     def notify(self, tx):
         """One delivery of the gateway's successful notification of ``tx``, processed as the relay does."""
@@ -65,12 +68,17 @@ class TestAdversarialAnswers(DealMoves, DealCase):
         return len(self.subscriptions_of(order))
 
     def test_answers_and_payments_in_every_order_open_at_most_one(self):
-        twice = self.deal()
-        self.accepted(twice)
-        self.assertEqual((self.accept(twice).status_code, self.count(twice)), (422, 1))
-        declined = self.anon('POST', f'{PUBLIC}/{twice.id}/decline', {'access_token': twice.access_token})
-        self.assertEqual((declined.status_code, self.count(twice)), (422, 1))
-        self.assertEqual(self.opened(twice).status, 'founding')
+        for confirms in (True, False):
+            with self.subTest(confirms=confirms):
+                twice = self.deal(confirms=confirms)
+                self.accepted(twice)
+                self.assertEqual((self.accept(twice).status_code, self.count(twice)), (422, int(confirms)))
+                declined = self.anon('POST', f'{PUBLIC}/{twice.id}/decline', {'access_token': twice.access_token})
+                self.assertEqual((declined.status_code, self.count(twice)), (422, int(confirms)))
+                if not confirms:
+                    self.act(self.boss, twice.id, 'confirm')
+                self.act(self.boss, twice.id, 'confirm', expect=403)
+                self.assertEqual((self.opened(twice).status, self.count(twice)), ('founding', 1))
 
         refused = self.deal()
         self.anon('POST', f'{PUBLIC}/{refused.id}/decline', {'access_token': refused.access_token})
@@ -112,9 +120,9 @@ class TestAdversarialAnswers(DealMoves, DealCase):
         self.assertFalse(subscription.liwan_prepayment_line_ids)
 
     def test_an_archived_salesperson_holds_the_deal_until_it_is_given_to_another(self):
-        for mode in ('off', 'full'):
-            with self.subTest(mode=mode):
-                order = self.deal(mode)
+        for mode, confirms in (('off', True), ('off', False), ('full', True)):
+            with self.subTest(mode=mode, confirms=confirms):
+                order = self.deal(mode, confirms=confirms)
                 self.seller.active = False
                 if mode == 'off':
                     self.accepted(order)
@@ -186,7 +194,7 @@ class TestAdversarialAnswers(DealMoves, DealCase):
 
     def test_cancel_and_refund_after_an_early_end_but_not_once_invoiced(self):
         order = self.deal('percent', 50)
-        self.pay(order, 150.0)
+        self.notify(self.checkout(order, 150.0))
         self.end_by_route(self.opened(order))
         self.act(self.boss, order.id, 'cancel')
         self.refund_by_route(order, 150.0)
@@ -196,7 +204,7 @@ class TestAdversarialAnswers(DealMoves, DealCase):
             ('partner_id', '=', order.partner_id.id), ('parent_state', '=', 'posted'),
             ('account_id.account_type', '=', 'asset_receivable'),
         ])
-        self.assertEqual(sum(lines.mapped('balance')), 0.0)
+        self.assertEqual(sorted(lines.mapped('balance')), [-150.0, 150.0])
 
         for mode, percent, amount in (('full', None, 300.0), ('percent', 50, 150.0)):
             with self.subTest(invoiced=mode):
@@ -228,7 +236,7 @@ class TestAdversarialAnswers(DealMoves, DealCase):
         scope = Scope(self.branch, seller, seller, seller)
         draft = self.make_order(seller, self.branch, lines=[self.deal_line(self.seats)], **self.terms())
         draft.partner_id.liwan_party = True
-        sent = self.sent('accept', scope=scope, lines=[self.deal_line(self.seats)], **self.terms())
+        sent = self.sent('accept', confirms=True, scope=scope, lines=[self.deal_line(self.seats)], **self.terms())
         subscription = self.opened(self.accepted(sent))
         self.set_visibility('all')
         for method, url, body in self.every_route(draft, subscription):
@@ -246,21 +254,70 @@ class TestAdversarialAnswers(DealMoves, DealCase):
             self.skipTest('liwan_sales_crm is not installed')
         set_probe_feature(self, key='crm.enabled', enabled=True)
         self.env['liwan.sales.settings']._liwan_current().opportunity_win = 'order_confirmed'
-        order = self.deal()
-        lead = self.env['crm.lead'].with_context(mail_auto_subscribe_no_notify=True).create({
-            'name': 'Rowad', 'contact_name': 'Rowad', 'type': 'opportunity', 'company_id': self.company.id,
-            'user_id': self.seller.id, 'partner_id': order.partner_id.id,
-        })
-        order.liwan_lead_id = lead
-        live = self.live_subscription(order)
-        self.accepted(order)
-        lead.invalidate_recordset()
-        self.assertEqual((order.state, lead.won_status), ('sent', 'pending'))
-        live.with_user(self.seller)._liwan_end('moved')
-        self.act(self.sales_boss, order.id, 'confirm')
-        self.opened(order)
-        lead.invalidate_recordset()
-        self.assertEqual((lead.won_status, lead.liwan_final_price), ('won', 300.0))
+        for confirms in (True, False):
+            with self.subTest(confirms=confirms):
+                order = self.deal(confirms=confirms)
+                lead = self.env['crm.lead'].with_context(mail_auto_subscribe_no_notify=True).create({
+                    'name': 'Rowad', 'contact_name': 'Rowad', 'type': 'opportunity', 'company_id': self.company.id,
+                    'user_id': self.seller.id, 'partner_id': order.partner_id.id,
+                })
+                order.liwan_lead_id = lead
+                # With the setting on, a live subscription holds the confirmation; off, the acceptance never confirms.
+                live = self.live_subscription(order) if confirms else None
+                self.accepted(order)
+                lead.invalidate_recordset()
+                self.assertEqual((order.state, lead.won_status), ('sent', 'pending'))
+                if live:
+                    live.with_user(self.seller)._liwan_end('moved')
+                self.act(self.sales_boss, order.id, 'confirm')
+                self.opened(order)
+                lead.invalidate_recordset()
+                self.assertEqual((lead.won_status, lead.liwan_final_price), ('won', 300.0))
+
+    def test_with_the_setting_off_a_salesperson_who_lost_the_right_is_judged_at_the_staff_confirm(self):
+        # One who still reads subscriptions can own one: only a colleague who manages them can then create it.
+        order = self.accepted(self.deal(confirms=False))
+        self.give_custom_role(self.seller, ['subscriptions.read'])
+        body = self.ask(self.sales_boss, 'POST', f'{ORDERS}/{order.id}/confirm', expect=422)
+        self.assertEqual((body['code'], body['details']), ('subscription_not_opened', {'reason': 'seller_not_allowed'}))
+        order.invalidate_recordset()
+        self.assertEqual(
+            (order.state, order.liwan_answer, order.liwan_subscription_admin_name, self.count(order)),
+            ('sent', 'accepted', 'Sara', 0),
+        )
+        self.act(self.boss, order.id, 'confirm')
+        subscription = self.opened(order)
+        self.assertEqual((subscription.create_uid, subscription.user_id, self.count(order)), (self.boss, self.seller, 1))
+
+        # One who reads them no more cannot own one, so no colleague opens it.
+        self.take_roles(self.seller, SALES_AGENT, MANAGER_ROLE)
+        other = self.accepted(self.deal(confirms=False))
+        self.take_roles(self.seller, SALES_AGENT)
+        for colleague in (self.sales_boss, self.boss):
+            body = self.ask(colleague, 'POST', f'{ORDERS}/{other.id}/confirm', expect=422)
+            self.assertEqual(body['details'], {'reason': 'seller_not_allowed'})
+        other.invalidate_recordset()
+        self.assertEqual((other.state, other.liwan_answer, self.count(other)), ('sent', 'accepted', 0))
+        self.take_roles(self.seller, SALES_AGENT, MANAGER_ROLE)
+        self.act(self.sales_boss, other.id, 'confirm')
+        subscription = self.opened(other)
+        self.assertEqual((subscription.create_uid, subscription.user_id, self.count(other)), (self.seller, self.seller, 1))
+
+    def test_with_the_setting_off_a_signed_quotation_reopened_and_signed_again_opens_the_last_terms_once(self):
+        order = self.accepted(self.deal(answer='accept_and_sign', confirms=False), self.sign_body())
+        self.act(self.boss, order.id, 'reopen')
+        order.invalidate_recordset()
+        self.assertEqual((order.state, order.liwan_answer, order.signed_by, self.count(order)), ('draft', False, False, 0))
+        self.ask(self.seller, 'PUT', self.terms_url(order), self.terms_body(cycle='yearly', admin_name='Huda'))
+        self.send_via_api(self.seller, order.id)
+        order.invalidate_recordset()
+        self.assertEqual((order.state, order.liwan_answer, self.count(order)), ('sent', False, 0))
+        self.accepted(order, self.sign_body())
+        self.assertEqual((order.state, order.liwan_answer, self.count(order)), ('sent', 'accepted', 0))
+        self.act(self.boss, order.id, 'confirm')
+        self.act(self.boss, order.id, 'confirm', expect=403)
+        subscription = self.opened(order)
+        self.assertEqual((subscription.cycle, subscription.admin_name, self.count(order)), ('yearly', 'Huda', 1))
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -396,3 +453,92 @@ class TestAdversarialBilling(DealMoves, FinanceDealCase):
                     self.assertEqual(tx.payment_id.liwan_subscription_id, subscription)
                 subscription, bill = self.first_bill(order)
                 self.assertEqual(bill.amount_residual, 345.0 if mode == 'off' else 0.0)
+
+    # ---- the accountant and the prepayment ----
+
+    def prepaid_bill(self):
+        """A deal its customer paid in full, its first invoice made by the run and settled by that payment."""
+        order = self.seats_deal()
+        tx = self.checkout(order, 345.0)
+        self.notify(tx)
+        subscription, bill = self.first_bill(order)
+        self.assertEqual((bill.amount_residual, subscription.status), (0.0, 'active'))
+        return tx.payment_id, subscription, bill
+
+    def by_accountant(self, url, body=None, expect=200, method='POST'):
+        answer = self.ask(self.accountant, method, url, body or {}, expect=expect)
+        self.env.invalidate_all()
+        return answer
+
+    def assert_money_kept(self, payment, subscription):
+        """The 345 paid is what the posted invoices took plus what is left open, and the payment stays the subscription's."""
+        self.env.invalidate_all()
+        line = payment.move_id.line_ids.filtered(lambda item: item.account_id.account_type == 'asset_receivable')
+        applied = sum(line.matched_debit_ids.mapped('amount'))
+        on_invoices = sum(move.amount_total - move.amount_residual for move in self.bills(subscription, ('posted',)))
+        self.assertAlmostEqual(applied, on_invoices, 2)
+        self.assertAlmostEqual(applied - line.amount_residual, 345.0, 2)
+        self.assertEqual(payment.liwan_subscription_id, subscription)
+        self.assertEqual(subscription.liwan_prepayment_line_ids, line.filtered('amount_residual'))
+
+    def test_a_prepaid_invoice_is_neither_reset_nor_cancelled_while_it_holds_the_payment(self):
+        payment, subscription, bill = self.prepaid_bill()
+
+        def picture():
+            return (
+                bill.state, bill.amount_total, bill.amount_residual, subscription.status, subscription.paid_until,
+                len(self.bills(subscription, ('draft', 'posted', 'cancel'))),
+            )
+
+        before = picture()
+        for action in ('reset-to-draft', 'cancel'):
+            with self.subTest(action=action):
+                body = self.by_accountant(f'{INVOICES}/{bill.id}/{action}', expect=422)
+                self.assertEqual(body['code'], 'has_payments')
+                self.assertEqual(picture(), before)
+                self.assert_money_kept(payment, subscription)
+
+    def test_an_unallocated_prepayment_is_taken_once_by_its_invoice_again_or_by_the_next_one(self):
+        for seats, allocates in ((4, True), (2, True), (4, False), (2, False)):
+            with self.subTest(seats=seats, allocates=allocates):
+                self.today = self.START
+                payment, subscription, bill = self.prepaid_bill()
+                paid_until = subscription.paid_until
+                total = seats * 115.0
+                self.by_accountant(f'{PAYMENTS}/{payment.id}/unallocate')
+                self.by_accountant(f'{INVOICES}/{bill.id}/reset-to-draft')
+                self.by_accountant(f'{INVOICES}/{bill.id}', {
+                    'lines': [{'name': 'Seats', 'quantity': seats, 'price_unit': 100.0, 'tax_ids': [self.vat.id]}],
+                }, method='PATCH')
+                self.by_accountant(f'{INVOICES}/{bill.id}/post')
+                self.run_billing()
+                self.assertEqual(self.bills(subscription, ('draft', 'posted', 'cancel')), bill)
+                self.assertEqual((bill.state, bill.amount_total, bill.amount_residual), ('posted', total, total))
+                self.assertEqual((subscription.status, subscription.paid_until), ('active', paid_until))
+                self.assertEqual(subscription.charge_ids.invoice_id, bill.id)
+                self.assert_money_kept(payment, subscription)
+
+                left = 345.0
+                if allocates:
+                    self.by_accountant(f'{PAYMENTS}/{payment.id}/allocate', {'invoice_ids': bill.ids})
+                    left = max(345.0 - total, 0.0)
+                    self.assertEqual(bill.amount_residual, max(total - 345.0, 0.0))
+                    self.assertEqual((subscription.status, subscription.paid_until), ('active', paid_until))
+                    self.assert_money_kept(payment, subscription)
+                still_owed = bill.amount_residual
+
+                self.today = subscription.renewal_date
+                self.run_billing()
+                self.run_billing()
+                second = self.bills(subscription, ('draft', 'posted', 'cancel')) - bill
+                self.assertEqual((len(second), second.state, second.amount_total), (1, 'posted', 345.0))
+                self.assertEqual((second.amount_residual, bill.amount_residual), (345.0 - left, still_owed))
+                # The next period is paid only when its invoice took the whole prepayment.
+                if allocates:
+                    self.assertEqual(subscription.paid_until, paid_until)
+                else:
+                    self.assertGreater(subscription.paid_until, paid_until)
+                self.assert_money_kept(payment, subscription)
+                body = self.by_accountant(f'{PAYMENTS}/{payment.id}/allocate', {'invoice_ids': bill.ids}, expect=422)
+                self.assertEqual(body['code'], 'nothing_to_allocate')
+                self.assert_money_kept(payment, subscription)
