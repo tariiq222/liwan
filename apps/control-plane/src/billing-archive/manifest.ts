@@ -28,6 +28,7 @@ export type ControlTotals = {
   attempts: Group[]
   events: Group[]
   ai_topups: Group[]
+  pack_credits: Group[]
 }
 /**
  * The numbers are one global sequence (NSQ-YYYY-NNNNNN, the suffix never restarts): `range.to` is the larger of the highest suffix and the last
@@ -98,6 +99,7 @@ export const GROUPS = {
   attempts: { keys: ['provider', 'mode', 'kind', 'status', 'currency'], sums: ['amount_minor'] },
   events: { keys: ['status', 'outcome', 'currency'], sums: ['amount_minor'] },
   ai_topups: { keys: ['refunded', 'currency'], sums: ['amount_minor', 'units'] },
+  pack_credits: { keys: ['kind', 'state'], sums: ['amount'] },
 } as const
 export type GroupName = keyof typeof GROUPS
 const sortGroups = (rows: Group[], keys: readonly string[]) => rows.sort((a, b) => compareText(keys.map(k => String(a[k])).join('\u0000'), keys.map(k => String(b[k])).join('\u0000')))
@@ -149,6 +151,7 @@ export async function totalsFromFiles(dir: string): Promise<ControlTotals> {
     invoices: invoices.result(), invoice_line_mismatches: mismatches,
     adjustments: await group('adjustments', 'invoice_adjustments'), attempts: await group('attempts', 'payment_attempts'), events: await group('events', 'payment_events'),
     ai_topups: await group('ai_topups', 'ai_topups', row => ({ refunded: String(row.refunded_at !== null) })),
+    pack_credits: await group('pack_credits', 'billing_source_pack_credits'),
   }
 }
 
@@ -184,6 +187,7 @@ export async function referenceClosure(dir: string, exclusions: ExclusionRecord[
     for await (const row of readRows(dir, spec.name)) {
       const pk = keyOf(spec, row)
       for (const ref of spec.refs) {
+        if (ref.when && row[ref.when.column] !== ref.when.value) continue
         const value = row[ref.column]
         if (value === null || value === undefined) { const name = `${spec.name}.${ref.column}`; nulls.set(name, (nulls.get(name) ?? 0) + 1); continue }
         if (ref.to.some(to => targets.get(to)!.has(String(value)))) continue
@@ -255,7 +259,7 @@ export function schemaDocument(externalReferences: { table: string; column: stri
       'Money is in minor units; the exponent next to it says how many decimals the major unit has.'],
     tables: Object.fromEntries(TABLES.map(spec => [spec.name, {
       tier: spec.tier, file: tableFile(spec.name), kind: spec.kind ?? 'table', key: spec.key, order: spec.key.length ? spec.key : ['(one row)'],
-      columns: [...spec.columns.map(col => ({ name: col.name, type: col.type, derived: col.sql !== undefined && !(col.name === 'payload' || col.name === 'metadata') ? true : undefined,
+      columns: [...spec.columns.map(col => ({ name: col.name, type: col.type, derived: col.needs !== undefined ? true : undefined,
         json_keys: col.json ? col.json.tree : undefined })), ...(spec.extra ?? []).map(name => ({ name, type: 'text', note: 'archive path of the receipt file, or null when the file was deleted' }))],
       withheld: spec.withheld, exclusions: (spec.exclusions ?? []).map(e => ({ reason: e.reason, where: e.where })), note: spec.note,
     }])),
