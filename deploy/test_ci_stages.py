@@ -715,6 +715,23 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         self.assertIn('| liwan-guard:ci-123 | 0 | 0 |', text)
         self.assertIn('liwan-web:ci-123: HIGH CVE-2099-0 libfake 1.0 -> fixed in 1.1', process.stderr)
 
+    def test_image_gate_appends_the_listed_findings_to_the_findings_file_when_set(self):
+        findings = self.root / 'scan-findings.txt'
+        self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('HIGH', 2)},
+                                                     'liwan-guard:ci-123': {'report': self.trivy_report('CRITICAL')}})
+        process = self.execute('image')
+        self.assertNotEqual(process.returncode, 0)
+        self.assertFalse(findings.exists())
+        self.environment['LIWAN_SCAN_FINDINGS'] = str(findings)
+        process = self.execute('image')
+        self.assertNotEqual(process.returncode, 0)
+        lines = ['liwan-web:ci-123: HIGH CVE-2099-0 libfake 1.0 -> fixed in 1.1',
+                 'liwan-web:ci-123: HIGH CVE-2099-1 libfake 1.0 -> fixed in 1.1',
+                 'liwan-guard:ci-123: CRITICAL CVE-2099-0 libfake 1.0 -> fixed in 1.1']
+        self.assertEqual(findings.read_text().splitlines(), lines)
+        for line in lines:
+            self.assertIn(line, process.stderr)
+
     def test_image_gate_fails_on_a_critical_finding_after_scanning_every_image(self):
         self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('CRITICAL')}})
         process = self.execute('image')

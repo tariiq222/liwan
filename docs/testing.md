@@ -357,10 +357,15 @@ A failed cache lookup reuses nothing. Pushes to `main` and manual runs execute e
 
 ### Red `main` alert
 
-On a push to `main`, the `main-alert` job (`deploy/ci/main-alert.sh`) reads `ci-result`. A red
+On a push to `main`, the `main-alert` job (`deploy/ci/main-alert.sh ci`) reads `ci-result`. A red
 result opens one issue titled `CI is red on main` (label `ci-red`) or, when one is open, comments the run URL and the
 failed jobs; a green result comments the green run URL on the open issue and closes it. `ci-result` does not depend on
 it, and a failing issue call fails the job so a broken alert is seen.
+
+The daily `image-scan` workflow raises the same kind of alert on `main` through its `scan-alert` job
+(`deploy/ci/main-alert.sh image-scan`): one issue titled `Image scan is red on main` (label `image-scan-red`) with the
+run URL and the vulnerability lines, or a note to read the run log when none was recorded (build or scanner failure).
+A later green run closes it. It has no head-of-main check; the workflow runs one at a time per ref.
 
 ### After the merge
 
@@ -441,7 +446,8 @@ workflow set; without it, as in the `ci` image job, they are listed in the job l
 failing. A scanner error (for example the vulnerability database download) fails the stage with a message instead of
 passing. All images are scanned before the stage fails. The scan covers OS and language packages known to the Trivy
 database at run time, not the application code, and it does not allowlist anything. The daily `image-scan` workflow
-runs the same stage on `main`, so an advisory published against an unchanged base image fails there before a release. The stage also
+runs the same stage on `main`, so an advisory published against an unchanged base image fails there before a release
+(see "Red `main` alert"). The stage also
 writes a CycloneDX SBOM (packages and licenses, from the pinned Trivy) for each image into `LIWAN_SBOM_DIR`; both the `ci` image
 job and the `image-scan` workflow upload them as the `image-sbom` artifact (30 days), and a generator error fails the stage.
 This stage publishes nothing. The `publish` workflow (`.github/workflows/publish.yml`, `deploy/ci/publish.sh`) runs on `release/**` tags only, never on pull requests or pushes to `main`. It builds and gates the images for linux/amd64 and linux/arm64 in two parallel native jobs; each pushes its image tags (`<commit>`, `<commit>-arm64`) after its scan passes, and only after both the per-commit release document is pushed to private GHCR; `deploy/image_pins.py` fails on a broken pin
