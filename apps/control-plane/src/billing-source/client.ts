@@ -1,0 +1,125 @@
+import { z } from 'zod'
+import { isLoopbackHost } from '../config.js'
+
+// The only reader of the integration key (`LIWAN_BILLING_SOURCE_KEY`): the three calls of contract section 10 against the Liwan
+// instance. Every failure becomes a fixed class; no response body, header or request option is ever logged, stored or put in an error.
+
+const TIMEOUT_MS = 10_000
+const MAX_BODY_BYTES = 8_000_000
+const API = '/api/v1/integration/subscriptions'
+const SUBSCRIPTION_ID = /^[1-9][0-9]{0,17}$/
+
+/** `http_<status>`, `timeout`, `tls`, `connect`, `dns` or `invalid_body`; the same text as `message`, so no error of this client can carry a secret. */
+export class SourceError extends Error {
+  readonly code: string
+  constructor(code: string) {
+    super(code)
+    this.name = 'SourceError'
+    this.code = code
+  }
+}
+
+export type DeliveryBody = { state: 'pending' | 'delivered' | 'failed'; reason?: string; workspace_url?: string }
+export type UsageLine = { product_code: string; used: number; limit?: number }
+export type UsageBody = { lines: UsageLine[] }
+export type PullQuery = { updatedSince: string; afterId: number; limit: number }
+
+export type SourceClient = {
+  /** One keyset page, the items still unparsed: the pass decides what a bad item means. */
+  pullPage(query: PullQuery): Promise<{ items: unknown[]; total: number }>
+  /** `true` when the instance applied the report, `false` when it already holds a newer `reported_at`. */
+  putDelivery(subscriptionId: string, body: DeliveryBody, reportedAt: string): Promise<boolean>
+  putUsage(subscriptionId: string, body: UsageBody, reportedAt: string): Promise<boolean>
+}
+
+export type SourceClientOptions = { sourceUrl: string; key: string; signal?: AbortSignal; fetch?: typeof fetch }
+
+const pageSchema = z.object({ items: z.array(z.unknown()), total: z.number().int().min(0) })
+const appliedSchema = z.object({ applied: z.boolean() })
+
+const DNS_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_NODATA', 'EAI_NONAME'])
+const TIMEOUT_CODES = new Set(['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ETIMEDOUT'])
+const TLS_CODE = /^(?:CERT_|ERR_TLS_|ERR_SSL_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_|HOSTNAME_MISMATCH|EPROTO)/
+
+/** The class of a transport failure, from the error's names and codes alone (never its message, which may quote the request). */
+export function classifyTransportError(error: unknown): string {
+  const name = (error as { name?: unknown } | null)?.name
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause
+  const code = String(cause?.code ?? (error as { code?: unknown } | null)?.code ?? '')
+  if (name === 'TimeoutError' || name === 'AbortError' || TIMEOUT_CODES.has(code)) return 'timeout'
+  if (DNS_CODES.has(code)) return 'dns'
+  if (TLS_CODE.test(code)) return 'tls'
+  return 'connect'
+}
+
+/** The body as text, read as a stream: past the cap the stream is cancelled and the read fails, so an oversized body is never held whole. */
+async function readCapped(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    received += value.byteLength
+    if (received > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {})
+      throw new SourceError('invalid_body')
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/** The instance base URL without a trailing slash; https, or http on this machine only. */
+function baseUrl(sourceUrl: string): string {
+  const url = URL.canParse(sourceUrl) ? new URL(sourceUrl) : undefined
+  if (!url || (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHost(url.hostname))) || url.username || url.password || url.search || url.hash) throw new Error('billing_source_url_invalid')
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+}
+
+export function createSourceClient(options: SourceClientOptions): SourceClient {
+  const base = baseUrl(options.sourceUrl)
+  const send = options.fetch ?? fetch
+  const { key } = options
+
+  async function request(method: 'GET' | 'PUT', path: string, body?: unknown): Promise<unknown> {
+    const signal = options.signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), options.signal]) : AbortSignal.timeout(TIMEOUT_MS)
+    let text: string
+    try {
+      const response = await send(`${base}${path}`, {
+        method, signal, redirect: 'manual',
+        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      if (response.status < 200 || response.status > 299) {
+        await response.body?.cancel().catch(() => {})
+        throw new SourceError(`http_${response.status}`)
+      }
+      if (Number(response.headers.get('content-length')) > MAX_BODY_BYTES) throw new SourceError('invalid_body')
+      text = await readCapped(response)
+    } catch (error) {
+      throw error instanceof SourceError ? error : new SourceError(classifyTransportError(error))
+    }
+    try { return JSON.parse(text) } catch { throw new SourceError('invalid_body') }
+  }
+
+  const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
+    const parsed = schema.safeParse(value)
+    if (!parsed.success) throw new SourceError('invalid_body')
+    return parsed.data
+  }
+  const write = async (kind: 'delivery' | 'usage', subscriptionId: string, body: DeliveryBody | UsageBody, reportedAt: string): Promise<boolean> => {
+    if (!SUBSCRIPTION_ID.test(subscriptionId)) throw new Error('billing_source_subscription_id_invalid')
+    return parse(appliedSchema, await request('PUT', `${API}/${subscriptionId}/${kind}`, { ...body, reported_at: reportedAt })).applied
+  }
+
+  return {
+    async pullPage({ updatedSince, afterId, limit }) {
+      const query = new URLSearchParams({ updated_since: updatedSince, after_id: String(afterId), limit: String(limit) })
+      return parse(pageSchema, await request('GET', `${API}?${query}`))
+    },
+    putDelivery: (subscriptionId, body, reportedAt) => write('delivery', subscriptionId, body, reportedAt),
+    putUsage: (subscriptionId, body, reportedAt) => write('usage', subscriptionId, body, reportedAt),
+  }
+}

@@ -5,7 +5,7 @@ import { ABANDONABLE_OPERATIONS } from '@liwan/commercial-contracts'
 import { sharedObservationSchema } from '@liwan/commercial-contracts/shared'
 import { isTransientDatabaseError, transaction } from '../db.js'
 import { actorLabel } from '../admin-auth/grants.js'
-import { requireJobAuthority } from './job-store.js'
+import { requireJobRequestAuthority } from './job-store.js'
 import { bindJob } from './provisioning.js'
 import type { SharedFencedAdapter } from './job-worker.js'
 import type { RegistryActor } from './registry-store.js'
@@ -39,11 +39,13 @@ const ABANDON_BATCH = 5
  * Operator action: ask for a stuck shared job to be closed as failed. Authority and the job's state are checked here;
  * the effect check needs the worker's Odoo adapter, so this only records the request for `processJobAbandonments`.
  * Asking again while a request is pending replays it; a request that ended can be made again while the job still stands.
+ * The one audit row names the actor, or `auditActor` when the caller (the host CLI) names its operator; the stored request
+ * keeps the actor either way.
  */
-export async function requestSharedJobAbandon(pool: Pool, controlTenantId: string, jobId: string, actor: RegistryActor, reason: string) {
+export async function requestSharedJobAbandon(pool: Pool, controlTenantId: string, jobId: string, actor: RegistryActor, reason: string, auditActor?: string) {
   z.uuid().parse(controlTenantId); z.uuid().parse(jobId); z.string().trim().min(3).max(1000).parse(reason)
   return transaction(pool, async client => {
-    await requireJobAuthority(client, controlTenantId, actor)
+    await requireJobRequestAuthority(client, controlTenantId, actor)
     const job = await client.query("SELECT state,payload->>'operation' AS operation FROM shared_jobs WHERE id=$1 AND control_tenant_id=$2 FOR UPDATE", [jobId, controlTenantId])
     if (job.rows[0]?.state !== 'needs_intervention') throw new Error('shared_job_not_abandonable')
     if (!isAbandonableOperation(job.rows[0].operation)) throw new UnsupportedAbandonOperation(job.rows[0].operation)
@@ -52,7 +54,7 @@ export async function requestSharedJobAbandon(pool: Pool, controlTenantId: strin
     await client.query(`INSERT INTO shared_job_abandonments(job_id,issuer,actor_uid,reason) VALUES($1,$2,$3,$4)
       ON CONFLICT (job_id) DO UPDATE SET issuer=$2,actor_uid=$3,reason=$4,state='pending',error=NULL,requested_at=clock_timestamp(),completed_at=NULL`,
     [jobId, actor.issuer, actor.actorUid, reason.trim()])
-    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), actorLabel(actor), 'shared_job.abandon_requested', jobId, reason.trim()])
+    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), auditActor ?? actorLabel(actor), 'shared_job.abandon_requested', jobId, reason.trim()])
     return { job_id: jobId, state: 'pending' as const, replay: false }
   })
 }
@@ -90,7 +92,7 @@ async function abandonOne(pool: Pool, request: Request, actor: RegistryActor, ad
       return { row, closed: true as const }
     }
     if (row?.state !== 'needs_intervention') throw new Error('shared_job_not_abandonable')
-    await requireJobAuthority(client, row.control_tenant_id, actor)
+    await requireJobRequestAuthority(client, row.control_tenant_id, actor)
     if (!isAbandonableOperation(row.payload?.operation)) throw new UnsupportedAbandonOperation(row.payload?.operation)
     return { row, closed: false as const, job: bindJob(row.payload) }
   }

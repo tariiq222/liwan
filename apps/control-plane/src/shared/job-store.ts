@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { sharedPolicySchema, type TenantBinding } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
 import { derivePolicy } from './catalog-features.js'
-import { resolveRegistryBinding, type RegistryActor } from './registry-store.js'
+import { isHostOperatorIdentity, resolveRegistryBinding, type RegistryActor } from './registry-store.js'
 import { bindJob, businessKey, payloadDigest, assertSameBinding } from './provisioning.js'
 import type { TenantStorage } from './fenced-adapter.js'
 import { assertRestoreTargetInspectable, assertRestoreTargetUnreserved } from './shared-backup.js'
@@ -40,6 +40,18 @@ export async function requireJobAuthority(client: PoolClient, controlTenantId: s
   else {
     if (!await actorHolds(client, actor, ['vendor.operations.run'], true)) throw new Error('shared_job_forbidden')
   }
+  await requireOperableTenant(client, controlTenantId)
+}
+/**
+ * The authority to ask for, and for the worker to carry out, a stuck shared job's recovery or abandonment. The host operator
+ * (the break-glass CLI, `isHostOperatorIdentity`) holds no vendor grant, so only the tenant is checked for it; every other
+ * actor goes through `requireJobAuthority`. Nothing else accepts the host operator: not enqueueing, onboarding or a restore.
+ */
+export async function requireJobRequestAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
+  if (!isHostOperatorIdentity(actor)) return requireJobAuthority(client, controlTenantId, actor)
+  await requireOperableTenant(client, controlTenantId)
+}
+async function requireOperableTenant(client: PoolClient, controlTenantId: string) {
   const tenant = await client.query("SELECT id FROM tenants WHERE id=$1 AND commercial_mode='saas' AND operations_enabled=true FOR SHARE", [controlTenantId])
   if (!tenant.rowCount) throw new Error('tenant_operations_unavailable')
 }
