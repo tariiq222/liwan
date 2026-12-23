@@ -13,7 +13,7 @@ import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 // A rule: when a customer message matches (its words, or the option they chose from an interactive message, optionally
 // only inside or outside working hours) the rule can reply, route the conversation, tag it, set its priority or
 // resolve it. At least one action is required; the contract decides what is valid, and the server checks the rest.
-const props = defineProps<{ rule?: InboxRule; backTo: string }>()
+const props = defineProps<{ rule?: InboxRule; backTo: string; readonly?: boolean }>()
 const emit = defineEmits<{ saved: [rule: InboxRule] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -26,11 +26,11 @@ const agents = useInboxAgents()
 
 const draft = reactive(props.rule ? ruleToDraft(props.rule) : emptyRuleDraft())
 const initial = JSON.stringify(ruleWriteCandidate(draft))
-const dirty = computed(() => !saved.value && JSON.stringify(ruleWriteCandidate(draft)) !== initial)
+const dirty = computed(() => !props.readonly && !saved.value && JSON.stringify(ruleWriteCandidate(draft)) !== initial)
 const saved = ref(false)
 const attempted = ref(false)
 const serverError = ref<{ field?: string; message: string } | null>(null)
-const off = computed(() => !hydrated.value || isPending.value)
+const off = computed(() => !hydrated.value || isPending.value || props.readonly)
 // Global rules run in their owning company. The picker also lists visible branches, so the server validates that scope.
 const twilio = computed(() => {
   const selected = channels.data.value?.items.find(channel => channel.id === draft.channelId)
@@ -231,7 +231,9 @@ async function submit() {
         <USwitch v-model="draft.replyEnabled" :disabled="off" data-testid="inbox-rule-reply-enabled" />{{ t('inbox.automation.rules.replyAction') }}
       </label>
       <template v-if="draft.replyEnabled">
-        <InboxAutoContentEditor v-model="draft.reply" :label="t('inbox.automation.rules.replyAction')" :channel-id="draft.channelId" :twilio="draft.active ? twilio : undefined" />
+        <fieldset class="min-w-0" :disabled="props.readonly">
+          <InboxAutoContentEditor v-model="draft.reply" :label="t('inbox.automation.rules.replyAction')" :channel-id="draft.channelId" :twilio="draft.active ? twilio : undefined" />
+        </fieldset>
         <UAlert v-if="draft.reply.mode === 'commerce' && !draft.channelId" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('inbox.catalog.picker.allChannelsWarning')" data-testid="inbox-rule-commerce-warning" />
         <p v-if="replyError ?? fieldError('reply')" class="text-sm text-error" role="alert">{{ replyError ?? fieldError('reply') }}</p>
       </template>
@@ -267,7 +269,7 @@ async function submit() {
       </label>
     </SharedSubCard>
 
-    <div class="flex justify-end gap-2">
+    <div v-if="!props.readonly" class="flex justify-end gap-2">
       <UButton :to="props.backTo" color="neutral" variant="outline" :disabled="off" :label="t('app.cancel')" />
       <UButton type="submit" :disabled="off" :loading="isPending" :label="props.rule ? t('app.save') : t('inbox.automation.rules.create')" data-testid="inbox-rule-submit" />
     </div>

@@ -32,6 +32,13 @@ const saved = ref(false)
 const serverError = ref<{ field?: string; message: string } | null>(null)
 const sampleState = reactive({ uploading: false, error: '' })
 const off = computed(() => !hydrated.value || isPending.value || !!props.readonly)
+// Why the template itself takes no edit. One locked only for the viewer (no right, or a read-only inbox) claims nothing.
+const readonlyReason = computed(() => {
+  if (!props.template) return undefined
+  if (!props.template.supported) return t('inbox.templates.unsupportedDescription')
+  if (props.twilio) return t('inbox.settings.channels.twilio.templateReadOnly')
+  return props.template.editable ? undefined : t('inbox.templates.readonlyDescription')
+})
 
 const standard = computed(() => draft.category !== 'authentication')
 const dirty = computed(() => !props.readonly && !saved.value && JSON.stringify(templateWriteCandidate(draft)) !== initial)
@@ -127,7 +134,7 @@ defineExpose({ draft })
     <SharedUnsavedChanges :dirty="dirty" />
     <div class="min-w-0 space-y-(--liwan-gap-section)" :class="{ 'order-2': !props.sideBySide }">
       <UAlert v-if="serverError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.templates.serverError')" :description="serverError.message" data-testid="inbox-template-server-error" />
-      <UAlert v-if="props.readonly && props.template" color="info" variant="subtle" icon="i-lucide-lock" :title="t('inbox.templates.readonlyTitle')" :description="t(!props.template.supported ? 'inbox.templates.unsupportedDescription' : props.twilio ? 'inbox.settings.channels.twilio.templateReadOnly' : 'inbox.templates.readonlyDescription')" data-testid="inbox-template-readonly" />
+      <UAlert v-if="props.readonly && props.template" color="info" variant="subtle" icon="i-lucide-lock" :title="t('inbox.templates.readonlyTitle')" :description="readonlyReason" data-testid="inbox-template-readonly" />
 
       <SharedFormSection panel :title="t('inbox.templates.form.identity')" :description="t('inbox.templates.form.identityHint')">
         <div class="grid gap-4">

@@ -7,6 +7,7 @@ import * as Vue from 'vue'
 const component = resolve(__dirname, '../LockedApplication.vue')
 const messages: Record<string, string> = {
   'subscription.locked.title.notInPlan': 'T-notInPlan {app}', 'subscription.locked.title.readOnly': 'T-readOnly {app}', 'subscription.locked.title.notEnabled': 'T-notEnabled {app}',
+  'subscription.locked.cause.demo': 'C-demo {app}', 'subscription.locked.actions.quote': 'quote',
   'subscription.locked.cause.notInPlan': 'C-notInPlan', 'subscription.locked.cause.paymentSuspended': 'C-paymentSuspended', 'subscription.locked.cause.readOnly': 'C-readOnly', 'subscription.locked.cause.notEnabled': 'C-notEnabled',
   'subscription.locked.readable': 'R-readable', 'subscription.locked.askAdmin': 'A-admin', 'subscription.locked.askSubscriptionManager': 'A-subscription',
   'subscription.locked.thisApplication': 'this application',
@@ -58,6 +59,15 @@ describe('LockedApplication', () => {
     expect(html).toContain('A-admin')
     expect(html).not.toContain('/subscription')
     expect(html).not.toContain('seePlans')
+  })
+
+  it.each(['manager', 'member'])('offers a demo %s the quote request and no plan, payment or ask-your-admin line', async (audience) => {
+    const html = await render({ cause: 'demo', audience, dataPath: '/inbox' })
+    expect(html).toContain('T-readOnly CRM')
+    expect(html).toContain('C-demo CRM')
+    expect(html).toContain('href="/demo/quote"')
+    expect(html).toContain('href="/inbox"')
+    for (const absent of ['/subscription', 'seePlans', 'A-admin', 'A-subscription', 'R-readable']) expect(html).not.toContain(absent)
   })
 
   it('falls back to a generic name and drops the heading on the standalone card', async () => {
