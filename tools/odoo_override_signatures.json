@@ -3083,6 +3083,136 @@
       ]
     },
     {
+      "addon": "liwan_subscriptions_finance",
+      "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
+      "line": 77,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_prepare_product_base_line_for_taxes_computation",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 1591,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, product_line",
+          "body_sha256": "ff10030840f158ec"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_subscriptions_finance",
+      "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
+      "line": 124,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_post",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 5575,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "614c0ce5b4c1cfed"
+        },
+        {
+          "module": "account_edi",
+          "file": "addons/account_edi/models/account_move.py",
+          "line": 233,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "ef48edb160cf5f5c"
+        },
+        {
+          "module": "l10n_sa",
+          "file": "addons/l10n_sa/models/account_move.py",
+          "line": 83,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "92d9d7459bae78e3"
+        },
+        {
+          "module": "purchase_stock",
+          "file": "addons/purchase_stock/models/account_invoice.py",
+          "line": 113,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "7e05506c9a90d12c"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/account_move.py",
+          "line": 120,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "6f25d525f3ecf3a4"
+        },
+        {
+          "module": "stock_account",
+          "file": "addons/stock_account/models/account_move.py",
+          "line": 29,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "84910d8a8a5cf6bd"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_subscriptions_finance",
+      "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
+      "line": 149,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_invoice_paid_hook",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 7365,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "4f53cda18c2baa0c"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/account_move.py",
+          "line": 135,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "2208e68002f1b5d5"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_subscriptions_finance",
+      "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
+      "line": 177,
+      "class": "AccountMoveLine",
+      "model": "account.move.line",
+      "method": "_reconcile_post_hook",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move_line.py",
+          "line": 2786,
+          "class": "AccountMoveLine",
+          "decorators": [],
+          "params": "self, data",
+          "body_sha256": "a2dbe3121eed0bd0"
+        }
+      ]
+    },
+    {
       "addon": "liwan_tasks",
       "file": "odoo-addons/liwan_tasks/models/project_task.py",
       "line": 120,
