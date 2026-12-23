@@ -7,3 +7,6 @@
 
 قبل تقييم أي تحديث لمحرك Odoo، اقرأ [مرجع تقييم تحديث محرك Odoo](odoo-update-assessment.md):
 فيه منهج القياس، ونقاط الاشتباك الحساسة، والبوابات الإلزامية، ولا يُنفّذ تحديثًا بنفسه.
+
+Before or after updating Odoo or pypdf: check the PDF `/ID` shim and remove it if upstream handles it
+([Local workarounds over Odoo](odoo-update-assessment.md#9-local-workarounds-over-odoo)).
