@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
+import { AI_UNITS_MAX } from '@liwan/commercial-contracts'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { setAiBillingSettings } from '../../commercial/ai-billing-settings.js'
 import { aiBillingSettings, grantedUnits, liveAiFeatures, pushAiEntitlement, pushAiIfStale, sweepAi } from '../../commercial/ai-ledger.js'
 import { createRelease } from '../../commercial/catalog-releases.js'
+import { collectUsage } from '../../commercial/usage-collector.js'
 import { setup, url } from '../../__tests__/commercial-helpers.js'
 import type { Config } from '../../config.js'
 import { transaction } from '../../db.js'
 import { writeSourceStatus } from '../../entitlements/lifecycle.js'
-import { switchSource } from '../../entitlements/source.js'
-import { insertRelease, markApplied, type ReleaseSource } from '../../entitlements/store.js'
+import { switchSource, type TenantSource } from '../../entitlements/source.js'
+import { insertRelease, markApplied } from '../../entitlements/store.js'
 import { fixture, FIXTURE_SECRET, signatureHeader } from '../../events/__tests__/fixtures.js'
 import { createEventReceiver } from '../../events/receiver.js'
 import { runSubscriptionReconfigure } from '../../shared/subscription-reconfigure.js'
@@ -35,7 +37,7 @@ suite('AI balance of a workspace without a billing subscription', () => {
   })
   afterAll(async () => { await pool.end() })
 
-  async function applyRelease(tenant: string, source: ReleaseSource, revisionId: string = randomUUID()) {
+  async function applyRelease(tenant: string, source: TenantSource, revisionId: string = randomUUID()) {
     const id = randomUUID()
     await insertRelease(pool, { id, tenantId: tenant, source, revisionId,
       entitlement: { modules: ['liwan_core'], features: { 'tasks.enabled': true }, digest: '1'.repeat(64), compiler_version: 1 } })
@@ -46,11 +48,11 @@ suite('AI balance of a workspace without a billing subscription', () => {
     await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'By tenant',$2)", [customer, tenant])
     return customer
   }
-  /** A workspace sold through the billing source: its customer is linked by customers.tenant_id and has no row in `subscriptions`. */
-  async function sourceFed() {
-    const tenant = await seedTenant(pool)
-    const customer = await customerOf(tenant)
-    await applyRelease(tenant, 'billing_source')
+  /** A workspace no billing subscription names: its customer is linked by customers.tenant_id (when `linked`) and has no row in `subscriptions`. */
+  async function sourceFed(source: TenantSource = 'billing_source', linked = true) {
+    const tenant = await seedTenant(pool, source)
+    const customer = await customerOf(linked ? tenant : null)
+    await applyRelease(tenant, source)
     return { tenant, customer }
   }
   /** A workspace billing feeds. Its applied release follows the revision its subscription applied, as billing's triggers keep it. */
@@ -66,12 +68,10 @@ suite('AI balance of a workspace without a billing subscription', () => {
     }
     return { tenant, customer }
   }
-  /** Stores a Liwan subscription of a new customer reference and binds it to the tenant. */
-  async function subscribe(tenant: string) {
-    const ref = `CUST-${randomUUID()}`, id = nextId(), customerId = nextId()
-    const store = (revision: number, status: 'active' | 'ended') => transaction(pool, client =>
-      applySnapshot(client, snapshotOf({ id, revision, status, customer: { id: customerId, external_ref: ref } }), 'event', ctx))
-    await store(1, 'active')
+  /** Stores a Liwan subscription of the customer reference (a new one by default) and binds it to the tenant. */
+  async function subscribe(tenant: string, ref = `CUST-${randomUUID()}`) {
+    const id = nextId()
+    await transaction(pool, client => applySnapshot(client, snapshotOf({ id, revision: 1, status: 'active', customer: { id: nextId(), external_ref: ref } }), 'event', ctx))
     await pool.query('UPDATE billing_source_subscriptions SET control_tenant_id=$2,bound_at=now() WHERE subscription_id=$1', [id, tenant])
     return { ref, id }
   }
@@ -83,6 +83,7 @@ suite('AI balance of a workspace without a billing subscription', () => {
   const resolve = (ref: string) => transaction(pool, client => resolveHeldCredits(client, ref, ctx))
   const credits = async (invoiceId: number) => (await pool.query('SELECT state,cause,amount::text AS amount,control_tenant_id FROM billing_source_pack_credits WHERE invoice_id=$1', [invoiceId])).rows
   const jobs = async (tenant: string) => (await pool.query('SELECT id,state,payload,journal FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenant])).rows
+  const states = async (tenant: string) => (await jobs(tenant)).map(job => job.state).sort()
   const billingRows = async (customer: string, tenant: string) => (await pool.query('SELECT 1 FROM subscriptions WHERE customer_id=$1 OR tenant_id=$2', [customer, tenant])).rowCount
 
   /** The tenant's side of a delivery: it confirms what it was handed, and what it was handed is kept. */
@@ -296,5 +297,139 @@ suite('AI balance of a workspace without a billing subscription', () => {
       expect(await jobs(unapplied.tenant)).toEqual([])
       expect(await jobs(undelivered)).toEqual([])
     } finally { await change(before.trial_allowance_minor) }
+  })
+
+  it('a changed allowance queues nothing for an ended workspace and does not count it, while another workspace is still pushed', async () => {
+    const live = await sourceFed(), ended = await sourceFed()
+    const before = await aiBillingSettings(pool)
+    const change = (trial_allowance_minor: number) => setAiBillingSettings(pool, { trial_allowance_minor, reason: 'Ended workspace allowance', operator: 'tester' })
+    const all = (await change(before.trial_allowance_minor + 500)).pushed_tenants
+    try {
+      expect(await states(live.tenant)).toEqual(['queued'])
+      expect(await states(ended.tenant)).toEqual(['queued'])
+      await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=ANY($1::uuid[])", [[live.tenant, ended.tenant]])
+      await transaction(pool, client => writeSourceStatus(client, 'billing_source', ended.tenant, { status: 'ended' }))
+      expect((await change(before.trial_allowance_minor + 1000)).pushed_tenants).toBe(all - 1)
+      expect(await states(live.tenant)).toEqual(['queued', 'verified'])
+      expect(await states(ended.tenant)).toEqual(['verified'])
+    } finally { await change(before.trial_allowance_minor) }
+  })
+
+  it('a changed allowance reaches a manual workspace with its own balance, and the push is delivered', async () => {
+    const manual = await sourceFed('manual')
+    const before = await aiBillingSettings(pool)
+    const change = (monthly_allowance_minor: number) => setAiBillingSettings(pool, { monthly_allowance_minor, reason: 'Manual workspace allowance', operator: 'tester' })
+    try {
+      await change(before.monthly_allowance_minor + 1000)
+      const queued = await jobs(manual.tenant)
+      expect(queued).toHaveLength(1)
+      expect(queued[0]!.payload.authority.ai_push).toBe(true)
+      const { handed, runner } = tenantRunner()
+      await runSubscriptionReconfigure(pool, queued[0]!.id, runner)
+      const features = handed[0]!.authority.entitlement.features
+      expect(features).toMatchObject({ 'ai.balance.granted': 0 })
+      expect(features['ai.allowance.monthly']).toBeGreaterThan(0)
+    } finally { await change(before.monthly_allowance_minor) }
+  })
+
+  it('two invoices of one customer arriving together both count, and the one delivery carries the sum', async () => {
+    const { tenant, customer } = await sourceFed()
+    const { ref } = await subscribe(tenant)
+    await Promise.all([buy(ref, 1), buy(ref, 3)])
+    expect(await grantedUnits(pool, customer)).toBe(4 * PACK)
+    expect(await deliverOnly(tenant)).toBe(4 * PACK)
+  })
+
+  it('two invoices that together pass the cap: one is credited, one refused, never more than the cap', async () => {
+    const { tenant, customer } = await sourceFed()
+    const { ref } = await subscribe(tenant)
+    const half = Math.floor(AI_UNITS_MAX / PACK / 2) + 1
+    const invoices = await Promise.all([buy(ref, half), buy(ref, half)])
+    expect((await Promise.all(invoices.map(credits))).flat().map(row => row.state).sort()).toEqual(['credited', 'refused'])
+    expect(await grantedUnits(pool, customer)).toBe(half * PACK)
+    await resolve(ref)
+    expect(await grantedUnits(pool, customer)).toBe(half * PACK)
+    expect(await states(tenant)).toEqual(['queued'])
+  })
+
+  it('one reference bound to a manual and a billing-source workspace credits only the billing-source one', async () => {
+    const manual = await sourceFed('manual'), fed = await sourceFed()
+    const { ref } = await subscribe(manual.tenant)
+    await subscribe(fed.tenant, ref)
+    expect(await credits(await buy(ref))).toMatchObject([{ state: 'credited', control_tenant_id: fed.tenant }])
+    expect(await grantedUnits(pool, manual.customer)).toBe(0)
+    expect(await grantedUnits(pool, fed.customer)).toBe(PACK)
+    expect(await jobs(manual.tenant)).toEqual([])
+  })
+
+  it('when the billing-source workspace has no customer, the manual one of the same reference is not credited instead', async () => {
+    const manual = await sourceFed('manual'), fed = await sourceFed('billing_source', false)
+    const { ref } = await subscribe(manual.tenant)
+    await subscribe(fed.tenant, ref)
+    expect(await credits(await buy(ref))).toMatchObject([{ state: 'held', cause: 'customer_missing' }])
+    expect(await grantedUnits(pool, manual.customer)).toBe(0)
+    expect([...await jobs(manual.tenant), ...await jobs(fed.tenant)]).toEqual([])
+  })
+
+  describe('the sweep', () => {
+    const zero = { 'ai.balance.granted': 0, 'ai.allowance.trial': 0, 'ai.allowance.monthly': 0 }
+    /** A credited pack whose delivery never reached the tenant: the sweep is the only thing that can correct it. */
+    async function missed() {
+      const workspace = await sourceFed()
+      await buy((await subscribe(workspace.tenant)).ref)
+      const [push] = await jobs(workspace.tenant)
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try { await expect(runSubscriptionReconfigure(pool, push!.id, async () => { throw Error('tenant_unreachable') })).rejects.toThrow('tenant_unreachable') } finally { log.mockRestore() }
+      return workspace
+    }
+    /** One collector pass that answers only for the tenant; every other target of the database fails its observation. */
+    async function observe(tenant: string, ai: Record<string, unknown>) {
+      let seen = 0
+      await pool.query('DELETE FROM usage_collection_attempts')
+      await collectUsage(pool, { limit: 10_000, log: () => {}, runner: async input => {
+        if (input.tenant_id !== tenant) throw Error('skip')
+        seen++
+        return { database: input.database, observed_at: new Date().toISOString(), usage: { 'users.limit': 1, 'storage.limit_mb': 1, 'branches.extra_limit': 0 },
+          limit_gates: { 'users.limit': [], 'storage.limit_mb': [], 'branches.extra_limit': [] }, features: ai, post_trial_supported: true, excess_supported: true }
+      } })
+      return seen
+    }
+
+    it('repeated observations queue one correction, one more while it runs, and none once the tenant holds the values', async () => {
+      const { tenant, customer } = await missed()
+      const flags = async () => (await pool.query('SELECT post_trial_supported,excess_supported FROM tenants WHERE id=$1', [tenant])).rows[0]
+      const queuedJob = async () => (await jobs(tenant)).find(job => job.state === 'queued')!.id as string
+      const before = await flags()
+      for (let i = 0; i < 3; i++) expect(await observe(tenant, zero)).toBe(1)
+      expect(await states(tenant)).toEqual(['failed', 'queued'])
+
+      let release!: () => void, started!: () => void
+      const gate = new Promise<void>(r => { release = r }), running = new Promise<void>(r => { started = r })
+      const { handed, runner } = tenantRunner()
+      const run = runSubscriptionReconfigure(pool, await queuedJob(), async input => { started(); await gate; return runner(input) })
+      await running
+      for (let i = 0; i < 3; i++) await observe(tenant, zero)
+      expect(await states(tenant)).toEqual(['failed', 'queued', 'running'])
+      release()
+      await run
+      await runSubscriptionReconfigure(pool, await queuedJob(), runner)
+      const held = handed.at(-1)!.authority.entitlement.features
+      expect(held['ai.balance.granted']).toBe(PACK)
+      await observe(tenant, held)
+      await observe(tenant, held)
+      expect(await states(tenant)).toEqual(['failed', 'verified', 'verified'])
+      expect(await billingRows(customer, tenant)).toBe(0)
+      expect((await pool.query('SELECT 1 FROM orders WHERE customer_id=$1', [customer])).rowCount).toBe(0)
+      expect((await pool.query('SELECT 1 FROM usage_snapshots WHERE tenant_id=$1', [tenant])).rowCount).toBe(0)
+      expect(await flags()).toEqual(before)
+    })
+
+    it('concurrent with a push, it queues one job', async () => {
+      const { tenant, customer } = await missed()
+      const { rows: [binding] } = await pool.query('SELECT database_name,registry_revision FROM shared_registry_bindings WHERE control_tenant_id=$1', [tenant])
+      const sweep = () => sweepAi(pool, { tenant_id: tenant, ...binding }, zero, () => {})
+      await Promise.all([sweep(), transaction(pool, client => pushAiEntitlement(client, customer)), sweep()])
+      expect(await states(tenant)).toEqual(['failed', 'queued'])
+    })
   })
 })

@@ -16,7 +16,7 @@ const allowanceUnits = (s: AiBillingSettings) => [sarMinorToAiUnits(s.trial_allo
  * alters what a tenant is delivered (an allowance or the rate that converts it) is pushed to the workspace of every customer
  * that runs an applied release, whatever source feeds it, inside the same transaction: one small job per tenant, so it
  * scales with the tenant count (thousands are cheap, tens of thousands would want a sweep worker). Tenants that cannot
- * receive it yet get it with their next delivery.
+ * receive it yet get it with their next delivery; one whose service ended gets no further delivery, so it is left out.
  */
 export async function setAiBillingSettings(pool: Pool, input: AiBillingSettingsInput & { operator: string }): Promise<AiBillingSettings & { pushed_tenants: number }> {
   const { operator, ...raw } = input
@@ -38,7 +38,7 @@ export async function setAiBillingSettings(pool: Pool, input: AiBillingSettingsI
     let pushed = 0
     if (allowanceUnits(view(before)).join() !== allowanceUnits(view(updated)).join()) {
       const customers = (await client.query(`SELECT c.id FROM customers c JOIN entitlement_state st ON st.control_tenant_id=c.tenant_id
-        WHERE st.applied_release_id IS NOT NULL ORDER BY c.id`)).rows
+        WHERE st.applied_release_id IS NOT NULL AND st.status<>'ended' ORDER BY c.id`)).rows
       for (const { id } of customers) if (await pushAiEntitlement(client, id)) pushed++
     }
     return { ...view(updated), pushed_tenants: pushed }

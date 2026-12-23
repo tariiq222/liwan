@@ -548,7 +548,7 @@ must subscribe to every event type of the company, or other types look like gaps
 | `events/handlers.ts` | `return context.config.billingSource ? billingSourceHandlers(context) : []` |
 | `events/store.ts`, `events/receiver.ts` | `EventRecord.sequence` (null for a malformed envelope), stored by `recordEvent`; the receiver passes `event.sequence` in its three calls. The data schemas of `catalogue.ts` are used as they are |
 | `shared/commercial-recovery.ts` | the stale sweep skips a job whose release exists with a source other than `billing` |
-| `shared/subscription-reconfigure.ts` | line 81: the superseded check of an AI push reads `appliedRevision(client, tenant)` from the seam |
+| `shared/subscription-reconfigure.ts` | the claim's superseded check of an AI push reads `appliedRevision(client, tenant)` from the seam |
 | `shared/subscription-reconcile.ts` | `reconcileAfterRestore` returns `{ ready: false, reason: 'commercial_reconcile_failed' }` when `sourceOf(tenant) <> 'billing'`, which quarantines the restore job (`job-worker.ts`) |
 | `commercial/ai-ledger.ts` | `grantedUnits` adds `packCreditTotal(db, customerId, 'ai')` |
 | `commercial/vendor-alerts.ts` | one `EVENTS` entry `billing_source_issue` and one loop in `factCandidates` over issues opened since the lookback |
