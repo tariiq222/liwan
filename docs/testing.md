@@ -365,7 +365,7 @@ it, and a failing issue call fails the job so a broken alert is seen.
 The daily `image-scan` workflow raises the same kind of alert on `main` through its `scan-alert` job
 (`deploy/ci/main-alert.sh image-scan`): one issue titled `Image scan is red on main` (label `image-scan-red`) with the
 run URL and the vulnerability lines, or a note to read the run log when none was recorded (build or scanner failure).
-A later green run closes it. It has no head-of-main check; the workflow runs one at a time per ref.
+A later green run closes it. It has no head-of-main check; the workflow runs one at a time per ref and scans the branch tip, also on a re-run.
 
 ### After the merge
 

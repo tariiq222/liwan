@@ -80,6 +80,16 @@ class ImageScanWiringTest(unittest.TestCase):
         self.assertIsNotNone(step)
         self.assertLess(int(step.group(1)), int(re.search(r'(?m)^    timeout-minutes: (\d+)$', job).group(1)))
 
+    def test_the_image_job_scans_the_branch_tip(self):
+        self.assertRegex(self.job('image'), r'actions/checkout@\S+ # \S+\n        with:\n          ref: \$\{\{ github\.ref \}\}\n')
+
+    def test_a_hung_checkout_or_upload_fails_the_job_too(self):
+        steps = re.split(r'(?m)^      (?=- |# )', self.job('image'))
+        for action in ('actions/checkout@', 'actions/upload-artifact@'):
+            with self.subTest(action=action):
+                step = next(step for step in steps if f'uses: {action}' in step)
+                self.assertIn('\n        timeout-minutes: 5\n', step)
+
     def test_runs_of_one_ref_are_queued_not_cancelled(self):
         self.assertIn('\nconcurrency:\n  group: image-scan-${{ github.ref }}\n  cancel-in-progress: false\n', self.workflow)
 
@@ -104,6 +114,10 @@ class ImageScanWiringTest(unittest.TestCase):
         self.assertRegex(lines[0], r'^findings<<findings-[0-9a-f]{32}$')
         self.assertEqual(lines[1:], ['one', 'two', '', lines[0].split('<<')[1]])
         self.assertEqual(self.collect(None), [])
+
+    def test_the_collect_step_cuts_a_long_output_and_still_closes_it(self):
+        lines = self.collect('a' * 150000)
+        self.assertEqual(lines[1:], ['a' * 100000, lines[0].split('<<')[1]])
 
 
 class ScriptTest(unittest.TestCase):
@@ -217,7 +231,9 @@ class ScriptTest(unittest.TestCase):
         create = calls[2]
         self.assertEqual(create[create.index('--title') + 1], 'Image scan is red on main')
         self.assertEqual(create[create.index('--label') + 1], 'image-scan-red')
-        self.assertEqual(self.body(create), f'The `image-scan` run is red: {RUN_URL}\n```\n{FINDING % 1}\n{FINDING % 2}\n```')
+        self.assertEqual(self.body(create), f'The `image-scan` run is red: {RUN_URL}\n```\n{FINDING % 1}\n{FINDING % 2}\n```\n'
+                         'The list covers only what was scanned before the run stopped: check the run log for a scanner, '
+                         'SBOM or time-limit error.')
 
     def test_red_scan_with_an_open_issue_only_comments(self):
         process, calls = self.run_scan('failure', open_issue='41', SCAN_FINDINGS=FINDING % 1)

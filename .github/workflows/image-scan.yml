@@ -48,7 +48,11 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
+      # The branch tip, not the run's commit: a re-run of an old run must not close the alert of a red main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+        timeout-minutes: 5
       # A step timeout fails the job (a job timeout cancels it, which raises no alert) and the findings are still collected.
       - run: deploy/ci/image.sh
         timeout-minutes: 60
@@ -63,6 +67,7 @@ jobs:
       - name: Upload the image SBOMs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
         with:
           name: image-sbom
           path: sbom/

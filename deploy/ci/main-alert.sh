@@ -8,7 +8,8 @@
 # closes it. Any other result changes nothing.
 # A `ci` run of a commit that is no longer the head of main changes nothing: pushes to main overlap, and an
 # older green run must not close the alert of a newer red one. `image-scan` has no such check: main moves during
-# the scan, and its concurrency group already applies the results in order.
+# the scan. Its concurrency group orders the runs, not their commits; the workflow checks out the branch tip, which
+# is what makes every result describe the current main.
 # A failing `gh` call fails the job on purpose: a broken alert must be seen.
 set -euo pipefail
 KIND="${1:-}"
@@ -41,7 +42,8 @@ scan_findings() {
   fi
   shown="$(awk -v lines="$MAX_LINES" -v chars="$MAX_CHARS" 'NR <= lines && (used += length($0) + 1) <= chars' <<< "$all")"
   left=$(($(awk 'END { print NR }' <<< "$all") - $(awk 'END { print NR }' <<< "$shown")))
-  printf '```\n%s\n```' "$shown"
+  printf '```\n%s\n```\n' "$shown"
+  printf '%s' 'The list covers only what was scanned before the run stopped: check the run log for a scanner, SBOM or time-limit error.'
   [ "$left" -eq 0 ] || printf '\nAt least %s more lines left out: read the run log.' "$left"
 }
 case "$KIND:$ALERT_RESULT" in
