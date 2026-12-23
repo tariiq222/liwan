@@ -1,14 +1,14 @@
+import { requireInvoiceCutoff } from '../config.js'
 import type { EventHandler, EventHandlerContext } from '../events/handler.js'
 import { invoicePaidSchema, subscriptionSnapshotSchema } from '../events/catalogue.js'
-import { recordPaidInvoice } from './credits.js'
-import type { BillingSourceContext } from './mapping.js'
+import { applyPaidInvoice, type PaidInvoiceContext } from './paid-invoices.js'
 import { applySnapshot } from './snapshot-store.js'
 
 const SUBSCRIPTION_EVENT_TYPES = ['subscription.created', 'subscription.updated', 'subscription.ended']
 
-function contextOf({ config }: EventHandlerContext): BillingSourceContext {
+function contextOf({ config }: EventHandlerContext): PaidInvoiceContext {
   if (!config.billingSource) throw new Error('billing source is not configured')
-  return { mapping: config.billingSource.mapping, now: () => new Date() }
+  return { mapping: config.billingSource.mapping, now: () => new Date(), invoicesFrom: requireInvoiceCutoff(config.billingSource) }
 }
 
 /**
@@ -25,7 +25,7 @@ export function billingSourceHandlers(context: EventHandlerContext): readonly Ev
     } satisfies EventHandler<typeof subscriptionSnapshotSchema._output>)),
     {
       type: 'finance.invoice.paid', data: invoicePaidSchema,
-      handle: (client, event) => recordPaidInvoice(client, event.data, ctx),
+      handle: async (client, event) => { await applyPaidInvoice(client, { at: event.occurred_at, invoice: event.data }, ctx) },
     } satisfies EventHandler<typeof invoicePaidSchema._output>,
   ]
 }
