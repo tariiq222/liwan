@@ -94,6 +94,8 @@ const integrationHookPath = /^\/api\/v1\/public\/integrations\/hooks\/[a-z][a-z0
 // Separate hop pools avoid a public BFF request deadlocking its internal continuation.
 const acquireExternalBody = createBodyAdmission('session')
 const acquireInternalBody = createBodyAdmission('session')
+// Demo calls are anonymous and their relay may last half a minute: a queue of their own bounds them and never holds a credit a sign-in waits for.
+const acquireDemoBody = createBodyAdmission('session')
 const publicAuthBodyLimits = { '/api/auth/login': 64 * 1024 }
 // Every other public auth body is a code, a channel or a device name (MAX_PUBLIC_MFA_BODY in the BFF).
 const PUBLIC_AUTH_BODY_LIMIT = 1024
@@ -549,7 +551,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
       : publicAuthBodyLimits[publicPath] ?? (publicPath.startsWith('/api/auth/') ? PUBLIC_AUTH_BODY_LIMIT : undefined)
     if ((p.odoo || publicBodyLimit !== undefined || p.path.startsWith('/api/auth/')) && !['GET', 'HEAD'].includes(req.method)) {
       try {
-        releaseBody = await (p.internal ? acquireInternalBody : acquireExternalBody)(req, res)
+        releaseBody = await (p.internal ? acquireInternalBody : demoCall ? acquireDemoBody : acquireExternalBody)(req, res)
         body = await readBodyBytes(req, res, publicBodyLimit ?? 16 * 1024 * 1024)
         // Provider callbacks (Twilio) post signed form bodies: inspect the keys, forward the raw bytes.
         const hookPath = p.path.split('?')[0]
