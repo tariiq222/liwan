@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PayDocumentKind } from '@liwan/contracts'
+import PayCompanyContact from '@/components/payments/PayCompanyContact.vue'
 import { formatPayAmount, formatPayDateTime, payDeadline, paymentMethodPresentation, paymentOrderRemainingMinutes, payViewerTimeZone, type PayableDocument } from '@/composables/paymentPay'
 
 // What the payer sees of an invoice or an online order: the amount due (or amount paid once settled), who it is owed to
@@ -18,7 +19,6 @@ const heroAmount = computed(() => (paid.value ? props.payable.amount_paid : prop
 // carries tax. A registered zero-rated document shows its tax lines at zero. The total is shown whenever it differs
 // from the hero amount (a part payment or a deposit), taxed or not.
 const taxed = computed(() => props.payable.tax_applies)
-const hasContact = computed(() => Boolean(props.payable.company_contact.phone || props.payable.company_contact.email))
 
 const nowMs = ref(0)
 let timer: ReturnType<typeof setInterval> | undefined
@@ -117,18 +117,6 @@ function printReceipt() {
       data-testid="pay-print-receipt"
       @click="printReceipt"
     />
-    <SharedSubCard v-if="hasContact" tone="tinted" class="grid gap-2 text-sm" data-testid="pay-company-contact">
-      <p class="font-medium text-highlighted">{{ t('payments.pay.contactTitle') }}</p>
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <a v-if="payable.company_contact.phone" :href="`tel:${payable.company_contact.phone}`" class="inline-flex items-center gap-1.5 text-primary hover:underline" data-testid="pay-company-phone">
-          <UIcon name="i-lucide-phone" class="size-4 shrink-0" aria-hidden="true" />
-          <bdi dir="ltr" class="tabular-nums">{{ payable.company_contact.phone }}</bdi>
-        </a>
-        <a v-if="payable.company_contact.email" :href="`mailto:${payable.company_contact.email}`" class="inline-flex items-center gap-1.5 text-primary hover:underline" data-testid="pay-company-email">
-          <UIcon name="i-lucide-mail" class="size-4 shrink-0" aria-hidden="true" />
-          <bdi dir="ltr">{{ payable.company_contact.email }}</bdi>
-        </a>
-      </div>
-    </SharedSubCard>
+    <PayCompanyContact :contact="payable.company_contact" />
   </div>
 </template>

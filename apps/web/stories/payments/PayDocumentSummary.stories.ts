@@ -29,7 +29,7 @@ const meta = {
   component: PayDocumentSummary,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/pay/[kind]/[id]/index.vue:71', 'ما يراه الدافع من الفاتورة أو الطلب في صفحة الدفع العامة: المبلغ المستحق والجهة والرقم وآخر موعد، وإجمالي المستند حين يختلف عن المستحق.'),
+    ...storyContext('apps/web/app/pages/pay/[kind]/[id]/index.vue:28', 'ما يراه الدافع من الفاتورة أو الطلب في صفحة الدفع العامة: المبلغ المستحق والجهة والرقم وآخر موعد، وإجمالي المستند حين يختلف عن المستحق.'),
   },
   args: { kind: 'invoice', payable: invoice },
 } satisfies Meta<typeof PayDocumentSummary>

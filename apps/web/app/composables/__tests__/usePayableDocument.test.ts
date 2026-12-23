@@ -52,6 +52,19 @@ describe('usePayableDocument', () => {
     expect(mocks.api).toHaveBeenCalledWith('/api/v1/public/payments/orders/17', { query: { access_token: 'tok-17' }, schema: PayableOrderSchema })
   })
 
+  it('reads an invoice of a statement portal through the statement route', async () => {
+    vi.stubGlobal('useRoute', () => ({ params: {}, query: {} }))
+    vi.stubGlobal('useApi', () => ({ $api: mocks.api }))
+    const target = { kind: 'statement', id: 3, invoiceId: 12, token: 'tok-3' } as const
+    const read = usePayableDocument({ target: () => target }) as unknown as Read
+    expect(read.kind.value).toBe('invoice')
+    expect(read.queryKey.value).toEqual(payableDocumentKeys.record(target))
+    expect(payableDocumentKeys.record(target)).not.toEqual(payableDocumentKeys.record({ ...target, invoiceId: 13 }))
+    mocks.api.mockResolvedValue({})
+    await read.queryFn().catch(() => undefined)
+    expect(mocks.api).toHaveBeenCalledWith('/api/v1/public/payments/statements/3/invoices/12', { query: { access_token: 'tok-3' }, schema: PayableInvoiceSchema })
+  })
+
   it('makes no request for an address without a usable kind, token or id', () => {
     expect(read({ kind: 'invoice', id: '42' }, {}).enabled.value).toBe(false)
     expect(read({ kind: 'invoice', id: 'x' }, { access_token: 'tok' }).enabled.value).toBe(false)

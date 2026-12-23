@@ -5,10 +5,12 @@ export interface OrderSettingsDraft {
   unpaid_order_expiry_minutes: number | null
   invoice_when_paid: boolean
   system_admin_links: boolean
+  statement_portal: boolean
+  statement_cards: boolean
 }
 
 export function draftOfSettings(settings: PaymentSettings): OrderSettingsDraft {
-  return { unpaid_order_expiry_minutes: settings.unpaid_order_expiry_minutes, invoice_when_paid: settings.invoice_when_paid, system_admin_links: settings.system_admin_links }
+  return { unpaid_order_expiry_minutes: settings.unpaid_order_expiry_minutes, invoice_when_paid: settings.invoice_when_paid, system_admin_links: settings.system_admin_links, statement_portal: settings.statement_portal, statement_cards: settings.statement_cards }
 }
 
 /** Whether an expiry is a whole number of minutes the server accepts. */
@@ -28,6 +30,8 @@ export function settingsUpdate(saved: PaymentSettings, draft: OrderSettingsDraft
   }
   if (draft.invoice_when_paid !== saved.invoice_when_paid) update.invoice_when_paid = draft.invoice_when_paid
   if (draft.system_admin_links !== saved.system_admin_links) update.system_admin_links = draft.system_admin_links
+  if (draft.statement_portal !== saved.statement_portal) update.statement_portal = draft.statement_portal
+  if (draft.statement_cards !== saved.statement_cards) update.statement_cards = draft.statement_cards
   return update
 }
 

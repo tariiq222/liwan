@@ -111,7 +111,8 @@
       },
       "errors": {
         "unavailable": "The payment gateway is not available now. Try again in a moment.",
-        "failed": "The payment could not be started. Try again."
+        "failed": "The payment could not be started. Try again.",
+        "busy": "Too many requests. Wait a minute and try again."
       },
       "invoice": {
         "title": "Pay invoice",
@@ -191,6 +192,14 @@
       "systemAdminLinks": {
         "label": "Payment links for system administrators",
         "hint": "A system administrator can create a pay link without invoice-read permission. Off by default."
+      },
+      "statementPortal": {
+        "label": "Customer statement links",
+        "hint": "Customers open their statement and pay invoices from their link. It applies to the whole account and is changed from the root company."
+      },
+      "statementCards": {
+        "label": "Saving customer cards",
+        "hint": "Lets customers save a new card from their statement. Listing and removing saved cards always works. Off by default; changed from the root company."
       }
     },
     "status": {
@@ -229,6 +238,112 @@
         "notPayable": "This invoice cannot be paid by link. Make sure it is posted and has an amount due.",
         "noGateway": "Switch a payment gateway to live first.",
         "accessRequired": "Creating a payment link needs the capability to read invoices (finance.invoices.read), or the company setting that lets a system administrator create links."
+      }
+    },
+    "statement": {
+      "title": "Account statement",
+      "customer": "Customer",
+      "nothingDue": "Nothing is due",
+      "openInvoices": "Open invoices",
+      "allInvoices": "All invoices",
+      "payments": "Payments",
+      "noOpenInvoices": "No open invoices",
+      "noInvoices": "No invoices yet",
+      "noPayments": "No payments yet",
+      "due": "Due {date}",
+      "ofTotal": "of",
+      "pay": "Pay",
+      "view": "View",
+      "payInvoice": "Pay invoice {number}",
+      "viewInvoice": "View invoice {number}",
+      "back": "Back to the statement",
+      "invoiceCount": "{count} invoice | {count} invoices",
+      "paymentCount": "{count} payment | {count} payments",
+      "status": {
+        "payable": "Due",
+        "processing": "Being confirmed",
+        "paid": "Paid",
+        "not_payable": "Not payable",
+        "overdue": "Overdue"
+      },
+      "kind": {
+        "payment": "Payment",
+        "refund": "Refund"
+      },
+      "online": "Online",
+      "forInvoices": "For invoices:",
+      "invalidLink": {
+        "title": "The statement link is not valid",
+        "body": "The link is wrong or was withdrawn. Ask the issuer for a new link."
+      },
+      "unavailable": {
+        "title": "The statement could not be loaded",
+        "body": "A temporary problem occurred. Try again in a moment."
+      },
+      "busy": {
+        "title": "Wait a minute",
+        "body": "Too many requests. Wait a minute and try again."
+      },
+      "cards": {
+        "title": "Saved cards",
+        "empty": "No saved cards",
+        "add": "Add a card",
+        "remove": "Remove card",
+        "removeCard": "Remove card {card}",
+        "confirmTitle": "Remove this card?",
+        "confirmBody": "Automatic charges on this card will stop.",
+        "notRemoved": "The card was not removed: the payment gateway could not delete it. Try again in a moment.",
+        "removeFailed": "The card could not be removed. Try again."
+      },
+      "card": {
+        "title": "Save a card",
+        "name": "Name on card",
+        "number": "Card number",
+        "month": "Month",
+        "year": "Year",
+        "cvc": "CVC",
+        "consent": "I agree that {merchant} may save this card and charge it later for amounts due.",
+        "save": "Save card",
+        "secure": "Card details go straight to the payment gateway, then you go to your bank to verify.",
+        "invalid": {
+          "name": "Enter the name as printed on the card.",
+          "number": "The card number is not valid.",
+          "month": "Month is 1 to 12.",
+          "year": "The year is not valid.",
+          "cvc": "The CVC is 3 or 4 digits."
+        },
+        "errors": {
+          "consent": "Agree to save the card first.",
+          "unavailable": "Saving cards is not available now.",
+          "refused": "The payment gateway did not accept the card. Check the details and try again."
+        },
+        "return": {
+          "saving": "Saving your card",
+          "lostTitle": "Reopen your statement link",
+          "lostBody": "This browser has no record of this setup. Open the link you received to see your cards.",
+          "pendingTitle": "The card is not confirmed yet",
+          "pendingBody": "If you finished the check with your bank, try again.",
+          "refusedTitle": "The card was not saved",
+          "refusedBody": "Start again from your statement."
+        }
+      }
+    },
+    "statementLink": {
+      "title": "Statement link",
+      "none": "No link has been created for this customer yet.",
+      "issuedAt": "Created {date}. Send it to the customer to see and pay invoices without an account.",
+      "issue": "Create link",
+      "copy": "Copy link",
+      "rotate": "Replace link",
+      "revoke": "Withdraw link",
+      "copied": "Statement link copied",
+      "rotateConfirm": "Replace the statement link?",
+      "revokeConfirm": "Withdraw the statement link?",
+      "stopsAtOnce": "The old link stops working at once.",
+      "errors": {
+        "accessRequired": "Managing the link needs the capability to read the root company’s invoices, or the system administrator links setting.",
+        "off": "Statement links are turned off in the payment settings.",
+        "conflict": "The link changed in another session. Try again."
       }
     }
   }

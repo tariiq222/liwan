@@ -8,15 +8,20 @@ import type { PayableInvoice, PayableOrder, PayDocumentKind } from '@liwan/contr
 import * as pay from '../../../composables/paymentPay'
 import { vueBindings } from '../../../../tests/vueBindings'
 
-// The summary component compiled with its template and rendered on the server, with the shared pieces stubbed to plain rows.
-async function render(payable: PayableInvoice | PayableOrder, kind: PayDocumentKind = 'invoice') {
-  const filename = new URL('../PayDocumentSummary.vue', import.meta.url).pathname
-  const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'PayDocumentSummary', inlineTemplate: true }).content
+// One component compiled with its template for a server render. `bindings` stand in for its imports.
+function compile(name: string, bindings: Record<string, unknown> = {}) {
+  const filename = new URL(`../${name}.vue`, import.meta.url).pathname
+  const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: name, inlineTemplate: true }).content
     .replace(/^import\s*\{([^}]*)\}\s*from\s*['"]vue['"];?\s*$/gm, (_, names: string) => `const {${names.replace(/ as /g, ': ')}} = Vue`)
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
-  const base = { Vue, ...vueBindings, useHydrated: () => Vue.ref(true), useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), ...pay }
+  const base = { Vue, ...vueBindings, useHydrated: () => Vue.ref(true), useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), ...pay, ...bindings }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
-  const component = new Function(...Object.keys(base), code)(...Object.values(base))
+  return new Function(...Object.keys(base), code)(...Object.values(base))
+}
+
+// The summary component rendered on the server, with the shared pieces stubbed to plain rows.
+async function render(payable: PayableInvoice | PayableOrder, kind: PayDocumentKind = 'invoice') {
+  const component = compile('PayDocumentSummary', { PayCompanyContact: compile('PayCompanyContact') })
   // Mirrors PropertyRow.vue: empty fallback renders only when no default slot is provided and value is null/empty.
   const row = Vue.defineComponent({
     props: { label: { type: String, default: '' }, value: { type: [String, Number], default: null } },
