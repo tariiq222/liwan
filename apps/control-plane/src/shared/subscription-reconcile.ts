@@ -6,6 +6,7 @@ import { enqueueReconfigureJob } from './job-store.js'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { listBranches } from '../commercial/branches.js'
 import { aiValuesCurrent, deliveredEntitlement } from '../commercial/ai-ledger.js'
+import { sourceOf } from '../entitlements/source.js'
 
 export type ObserveRunner = (input: {tenant_id:string;database:string;restore_id?:string;signal?:AbortSignal}) => Promise<{
   commercial_revision_id:string|null;commercial_digest:string|null;
@@ -20,6 +21,10 @@ export function fakeObserveRunner(result: Awaited<ReturnType<ObserveRunner>>): O
   return async () => structuredClone(result)
 }
 export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string;runner:ObserveRunner;restore_id?:string;target?:{database:string;filestore:string;host:string}}): Promise<{ready:boolean;job_id?:string;reason?:string}> {
+  // The rebuild below reads billing's applied revision. A tenant another source feeds is refused (the restore job is
+  // quarantined) until the reconcile reads the seam instead (a prerequisite of dropping billing's tables).
+  const source=await sourceOf(pool,input.tenant_id)
+  if(source && source!=='billing')return {ready:false,reason:'commercial_reconcile_failed'}
   const authorityQuery=`SELECT s.id,s.revision,st.status AS wanted_status,st.coverage_revision,s.applied_revision_id,r.snapshot,b.* FROM subscriptions s
     JOIN entitlement_state st ON st.control_tenant_id=s.tenant_id
     JOIN subscription_revisions r ON r.id=s.applied_revision_id JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id WHERE s.tenant_id=$1`

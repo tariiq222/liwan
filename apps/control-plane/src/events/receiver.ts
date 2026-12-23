@@ -89,7 +89,7 @@ async function refuseEnvelope(pool: Pool, value: unknown): Promise<EventAnswer> 
     try {
       await transaction(pool, async (client) => {
         await lockEvent(client, id)
-        await recordEvent(client, { id, type, status: 'rejected', reason: 'invalid_envelope' })
+        await recordEvent(client, { id, type, status: 'rejected', reason: 'invalid_envelope', sequence: null })
       })
     } catch (error) {
       logFailed(error, id)
@@ -105,7 +105,7 @@ async function handleEvent(client: PoolClient, registry: Registry, event: Envelo
   if (await storedStatus(client, event.id) === 'handled') return { status: 'duplicate' }
   const handler = registry.get(event.type)
   if (!handler) {
-    await recordEvent(client, { id: event.id, type: event.type, status: 'ignored', reason: null })
+    await recordEvent(client, { id: event.id, type: event.type, status: 'ignored', reason: null, sequence: event.sequence })
     return { status: 'ignored' }
   }
   const data = handler.data.safeParse(event.data)
@@ -118,12 +118,12 @@ async function handleEvent(client: PoolClient, registry: Registry, event: Envelo
     await client.query('ROLLBACK TO SAVEPOINT event_handler')
     return reject(client, event, error.reason)
   }
-  await recordEvent(client, { id: event.id, type: event.type, status: 'handled', reason: null })
+  await recordEvent(client, { id: event.id, type: event.type, status: 'handled', reason: null, sequence: event.sequence })
   return { status: 'handled' }
 }
 
 async function reject(client: PoolClient, event: Envelope, reason: string): Promise<Outcome> {
-  await recordEvent(client, { id: event.id, type: event.type, status: 'rejected', reason })
+  await recordEvent(client, { id: event.id, type: event.type, status: 'rejected', reason, sequence: event.sequence })
   return { status: 'rejected', reason }
 }
 
