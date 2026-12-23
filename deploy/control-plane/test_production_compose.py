@@ -285,7 +285,7 @@ class EnvTemplates(unittest.TestCase):
             text = template.read_text(encoding='utf-8')
             with self.subTest(template=template.name):
                 self.assertIn('Required for the control API when NODE_ENV=production and the issuer and key are set: '
-                              'it refuses to start without it, and refuses a /0 range.', text)
+                              'it refuses to start without it, and refuses a /0 range or an IPv6 range that holds all of ::ffff:0:0/96 (every IPv4 address).', text)
                 self.assertIn('The CLI and the workers are not refused. Optional outside production.', text)
 
     def test_no_secret_has_a_value(self):

@@ -30,17 +30,35 @@ function reservedSecrets(env: Record<string, string | undefined>): Buffer[] {
   return [...keys, ...rings]
 }
 
-/** The entries of `PLATFORM_API_ALLOWED_ADDRESSES`; a list of only commas and spaces has none. */
-function allowlistEntries(value: string | undefined): string[] {
-  return (value ?? '').split(',').map(entry => entry.trim()).filter(Boolean)
+type AllowlistEntry = { address: string; family: 'ipv4' | 'ipv6'; bits?: number }
+
+/** The entries of `PLATFORM_API_ALLOWED_ADDRESSES`, each an address with an optional CIDR prefix; a list of only commas and spaces has none. */
+function allowlistEntries(value: string | undefined): AllowlistEntry[] {
+  return (value ?? '').split(',').map(entry => entry.trim()).filter(Boolean).map(entry => {
+    const [address, prefix, ...rest] = entry.split('/')
+    const family = isIP(address ?? '')
+    const bits = prefix === undefined ? undefined : /^\d{1,3}$/.test(prefix) ? Number(prefix) : NaN
+    if (!family || rest.length || (bits !== undefined && !(bits <= (family === 4 ? 32 : 128)))) throw new Error('PLATFORM_API_ALLOWED_ADDRESSES must list IPv4 or IPv6 addresses or CIDR ranges')
+    return { address: address!, family: family === 4 ? 'ipv4' : 'ipv6', ...(bits === undefined ? {} : { bits }) }
+  })
 }
 
-/** The control API alone calls this, after `platformConfig` accepted the entries: in production it serves the platform API only with an allowlist that holds no /0 range. The CLI and the workers read the same environment and are not refused. */
+/** A /0 range, or an IPv6 range that holds all of ::ffff:0:0/96: an IPv4 caller matches an IPv4-mapped range, so it lets every IPv4 address in. */
+function isOpenRange({ address, family, bits }: AllowlistEntry): boolean {
+  if (bits === undefined) return false
+  if (bits === 0) return true
+  if (family !== 'ipv6' || bits > 96) return false
+  const range = new BlockList()
+  range.addSubnet(address, bits, family)
+  return range.check('::ffff:0:0', family)
+}
+
+/** The control API alone calls this, after `platformConfig` accepted the entries: in production it serves the platform API only with an allowlist that holds no open range. The CLI and the workers read the same environment and are not refused. */
 export function requireProductionAllowlist(platform: PlatformConfig | undefined, env: Record<string, string | undefined>): void {
   if (env.NODE_ENV !== 'production' || !platform) return
   const entries = allowlistEntries(env.PLATFORM_API_ALLOWED_ADDRESSES)
   if (!entries.length) throw new Error('PLATFORM_API_ALLOWED_ADDRESSES is required in production when the platform API is on')
-  if (entries.some(entry => /\/0+$/.test(entry))) throw new Error('PLATFORM_API_ALLOWED_ADDRESSES must not list a /0 range in production')
+  if (entries.some(isOpenRange)) throw new Error('PLATFORM_API_ALLOWED_ADDRESSES must not list a /0 range or an IPv6 range that holds every IPv4-mapped address in production')
 }
 
 /** `PLATFORM_API_ALLOWED_ADDRESSES`: comma-separated IPv4 or IPv6 addresses or CIDR ranges. Without an entry any address may try, and the signature decides. */
@@ -48,13 +66,9 @@ function allowlistOf(value: string | undefined): BlockList | undefined {
   const entries = allowlistEntries(value)
   if (!entries.length) return undefined
   const list = new BlockList()
-  for (const entry of entries) {
-    const [address, prefix, ...rest] = entry.split('/')
-    const family = isIP(address ?? '')
-    const bits = prefix === undefined ? undefined : /^\d{1,3}$/.test(prefix) ? Number(prefix) : NaN
-    if (!family || rest.length || (bits !== undefined && !(bits <= (family === 4 ? 32 : 128)))) throw new Error('PLATFORM_API_ALLOWED_ADDRESSES must list IPv4 or IPv6 addresses or CIDR ranges')
-    if (bits === undefined) list.addAddress(address!, family === 4 ? 'ipv4' : 'ipv6')
-    else list.addSubnet(address!, bits, family === 4 ? 'ipv4' : 'ipv6')
+  for (const { address, family, bits } of entries) {
+    if (bits === undefined) list.addAddress(address, family)
+    else list.addSubnet(address, bits, family)
   }
   return list
 }

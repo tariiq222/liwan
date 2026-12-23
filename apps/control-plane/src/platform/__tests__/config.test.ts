@@ -100,13 +100,13 @@ describe('platform allowlist in production', () => {
     expect(start({ ...base(), PLATFORM_API_ALLOWED_ADDRESSES: list })).toThrow(/PLATFORM_API_ALLOWED_ADDRESSES is required in production/)
   })
 
-  it.each(['0.0.0.0/0', '::/0', '10.0.0.0/00', '192.0.2.7/000', '10.0.0.0/8, ::/0, 192.0.2.7'])('refuses a /0 range in %s without printing an entry', list => {
+  it.each(['0.0.0.0/0', '::/0', '10.0.0.0/00', '192.0.2.7/000', '10.0.0.0/8, ::/0, 192.0.2.7', '::ffff:0:0/96', '0:0:0:0:0:ffff:0:0/96', '::/1', '::/8', '::/80', '10.0.0.0/8, ::/8'])('refuses the open range in %s without printing an entry', list => {
     const attempt = start({ ...base(), PLATFORM_API_ALLOWED_ADDRESSES: list })
-    expect(attempt).toThrow(/PLATFORM_API_ALLOWED_ADDRESSES must not list a \/0 range/)
+    expect(attempt).toThrow(/PLATFORM_API_ALLOWED_ADDRESSES must not list a \/0 range or an IPv6 range/)
     for (const entry of list.split(',')) expect(attempt).not.toThrow(entry.trim())
   })
 
-  it.each(['10.0.0.0/8', '172.16.0.0/12, 192.168.0.0/16, fd00::/8', '192.0.2.7, ::1', '10.0.0.0/10, 2001:db8::/120'])('accepts the list %s', list => {
+  it.each(['10.0.0.0/8', '172.16.0.0/12, 192.168.0.0/16, fd00::/8', '192.0.2.7, ::1', '10.0.0.0/10, 2001:db8::/120', 'fd00::/8, 2001:db8::/32', '::ffff:10.0.0.0/104', '::ffff:0:0/97', '::/81'])('accepts the list %s', list => {
     expect(start({ ...base(), PLATFORM_API_ALLOWED_ADDRESSES: list })).not.toThrow()
   })
 
@@ -116,7 +116,7 @@ describe('platform allowlist in production', () => {
   })
 
   it.each([undefined, 'development', 'test'])('leaves the allowlist optional when NODE_ENV is %s', mode => {
-    for (const list of [undefined, ' , ', '0.0.0.0/0, ::/0']) expect(start({ ...base(), NODE_ENV: mode, PLATFORM_API_ALLOWED_ADDRESSES: list })).not.toThrow()
+    for (const list of [undefined, ' , ', '0.0.0.0/0, ::/0', '::ffff:0:0/96']) expect(start({ ...base(), NODE_ENV: mode, PLATFORM_API_ALLOWED_ADDRESSES: list })).not.toThrow()
   })
 })
 
