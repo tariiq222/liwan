@@ -35,6 +35,7 @@ from . import (
     fx_settlement,
     idempotency,
     integration_registry,
+    invoice_paid_event,
     ir_attachment,
     ir_rule_finance_approval,
     line_payload,
