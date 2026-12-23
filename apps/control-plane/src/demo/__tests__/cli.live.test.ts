@@ -6,6 +6,8 @@ import { removeAuditEvents } from '../../__tests__/helpers/audit-events.js'
 import { RUNTIME_ROLE, roleUrl } from '../../__tests__/helpers/control-roles.js'
 import { listAudit } from '../../audit-feed.js'
 import { migrate } from '../../db.js'
+import { lockAllocation } from '../transitions.js'
+import { lockWaiters } from './support-engine.js'
 import { activeSession, receivedRequest, resetDemo, url } from './support-surface.js'
 
 const who = ['--reason', 'the visitor asked for more time', '--operator', 'alice']
@@ -99,5 +101,23 @@ describe.skipIf(!url)('demo operator commands on scratch PostgreSQL', { timeout:
     for (const one of demos) expect(await session(one.id)).toMatchObject({ state: 'dropping', end_reason: 'drained' })
     expect(await openClaims()).toBe(0)
     expect((await audit()).map(row => row.subject).sort()).toEqual(demos.map(one => one.slug).sort())
+  })
+
+  it('waits for a demo that is being made at the same moment and drains it too', async () => {
+    const request = await receivedRequest(pool, 'sara@company.example.com')
+    const verify = await pool.connect()
+    try {
+      await verify.query('BEGIN')
+      await lockAllocation(verify)
+      const made = await activeSession(verify, request)
+      const draining = run('demo-drain', ...who)
+      // The drain is a process of its own: it either waits for the lock or, without one, has already finished.
+      await Promise.race([lockWaiters(pool, 1, 30_000), draining])
+      await verify.query('COMMIT')
+      const drained = await draining
+      expect(drained.stdout, drained.stderr).toBe('1\n')
+      expect(await session(made.id)).toMatchObject({ state: 'dropping', end_reason: 'drained' })
+      expect(await openClaims()).toBe(0)
+    } finally { verify.release() }
   })
 })

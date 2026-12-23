@@ -51,7 +51,7 @@ export function createDemoEngine(deps: DemoEngineDeps): { tick(): Promise<void> 
   const steps: { name: string; run(): Promise<void> }[] = [
     { name: 'check', run: async () => {
       if (performance.now() - checkedAt < MAINTENANCE_EVERY_MS) return
-      await findMissingDatabases(pool, registryPath, deps.runtime.stateDir, mayAskAgain)
+      await findMissingDatabases(pool, deps.runtime.stateDir, mayAskAgain)
       stale = await registryIsStale(pool, registryPath)
       checkedAt = performance.now()
     } },

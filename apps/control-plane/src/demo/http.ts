@@ -16,9 +16,9 @@ import { contactRefusalCode } from '../public-site/contact-requests.js'
 import type { HumanCheck } from '../public-site/human-check.js'
 import type { SignedNonce } from '../service-nonces.js'
 import { registryTenantIdSchema } from '../shared/registry-store.js'
-import { sendCode, spendAttempt, type CodeOutcome } from './codes.js'
+import { codeAnswerFloor, sendCode, spendAttempt, type CodeOutcome } from './codes.js'
 import type { CrmClient } from './crm-client.js'
-import { addressKey, demoKeys, emailKey } from './crypto.js'
+import { addressKey, demoKeys, emailKey, exactEmailKey } from './crypto.js'
 import { createRequest, submitIntake } from './intake.js'
 import { allocate, demoStatus, redeem, requestQuote } from './service.js'
 import { INTAKE_WINDOW_HOURS, type DemoSettings } from './settings.js'
@@ -28,8 +28,9 @@ import { INTAKE_WINDOW_HOURS, type DemoSettings } from './settings.js'
 
 const PREFIX = '/v1/customer/demo/'
 export const DEMO_BODY_LIMIT = 8192
-/** Per signed visitor address. */
+/** Per signed visitor address, each route on its own. */
 export const DEMO_START_LIMIT = { max: 5, windowMs: 600_000 }
+export const DEMO_RESEND_LIMIT = { max: 5, windowMs: 600_000 }
 /** `start` and `resend` in flight at once; each one waits on outside services. */
 const MAX_IN_FLIGHT = 8
 const RESEND_AFTER_SECONDS = 60
@@ -53,6 +54,8 @@ const ANSWERS: Record<DemoRefusal, { status: number; message: string }> = {
 }
 
 type Answer = { status: number; data: unknown }
+/** The answer to a code that was mailed or withheld: it leaves no sooner than the floor counted from `since`. */
+type CodeAnswer = { answer: Answer; since: number }
 const refuse = (code: DemoRefusal): Answer => ({ status: ANSWERS[code].status, data: { code, message: ANSWERS[code].message } })
 const actionOf = (pathname: string): DemoAction | undefined => DEMO_ACTIONS.find(action => pathname === `${PREFIX}${action}`)
 export const isDemoEndpoint = (pathname: string): boolean => actionOf(pathname) !== undefined
@@ -94,10 +97,18 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
   const keys = demoKeys(o.settings.secret)
   let inFlight = 0
 
-  async function limited(work: () => Promise<Answer>): Promise<Answer> {
+  const overAddressLimit = (action: DemoAction, address: string, limit: { max: number; windowMs: number }): boolean =>
+    o.overLimit(`${PREFIX}${action}|${o.bucket(address)}`, limit)
+
+  /** The floor of a code answer is waited out after its place was given back, so a visitor who only waits keeps nobody else out. */
+  async function limited(work: () => Promise<Answer | CodeAnswer>): Promise<Answer> {
     if (inFlight >= MAX_IN_FLIGHT) return refuse('unavailable')
     inFlight++
-    try { return await work() } finally { inFlight-- }
+    let done: Answer | CodeAnswer
+    try { done = await work() } finally { inFlight-- }
+    if (!('since' in done)) return done
+    await codeAnswerFloor(done.since)
+    return done.answer
   }
 
   /** The request a code may still be asked for or typed against. */
@@ -107,17 +118,18 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
        AND created_at > now() - make_interval(hours => $2)`, [id, INTAKE_WINDOW_HOURS])).rows[0]
   }
 
-  async function mailCode(challengeId: string, email: string, key: Buffer, address: string, since: number): Promise<Answer> {
+  async function mailCode(challengeId: string, email: string, key: Buffer, address: string): Promise<Answer | CodeAnswer> {
+    const since = performance.now()
     const outcome: CodeOutcome = o.mail
-      ? await sendCode(pool, { keys, mail: o.mail, dailyLimit: o.settings.mailDailyLimit, emailKey: key, addressKey: addressKey(keys, o.bucket(address)), email, since })
+      ? await sendCode(pool, { keys, mail: o.mail, dailyLimit: o.settings.mailDailyLimit, emailKey: key, addressKey: addressKey(keys, o.bucket(address)), email })
       : 'unavailable'
     if (outcome === 'rate_limited' || outcome === 'unavailable') return refuse(outcome)
-    return { status: 200, data: { challenge_id: challengeId, resend_after_seconds: RESEND_AFTER_SECONDS } }
+    return { answer: { status: 200, data: { challenge_id: challengeId, resend_after_seconds: RESEND_AFTER_SECONDS } }, since }
   }
 
   const routes: Record<DemoAction, (raw: string, sender: Sender) => Promise<Answer>> = {
     async start(raw, { address }) {
-      if (o.overLimit(`${PREFIX}start|${o.bucket(address)}`, DEMO_START_LIMIT)) return refuse('rate_limited')
+      if (overAddressLimit('start', address, DEMO_START_LIMIT)) return refuse('rate_limited')
       return limited(async () => {
         const body = parse(raw, demoStartSchema)
         if ('refusal' in body) return body.refusal
@@ -127,16 +139,17 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
         const job = await createRequest(pool, key, body.input)
         const refusal = await submitIntake(pool, o.crm, o.settings.crmKey, job)
         if (refusal) return refuse(refusal)
-        return mailCode(job.requestId, body.input.email, key, address, performance.now())
+        return mailCode(job.requestId, body.input.email, key, address)
       })
     },
     async resend(raw, { address }) {
+      if (overAddressLimit('resend', address, DEMO_RESEND_LIMIT)) return refuse('rate_limited')
       return limited(async () => {
         const body = parse(raw, demoResendSchema)
         if ('refusal' in body) return body.refusal
         const request = await openRequest(body.input.challenge_id)
         if (!request) return refuse('not_found')
-        return mailCode(body.input.challenge_id, request.email, request.email_key, address, performance.now())
+        return mailCode(body.input.challenge_id, request.email, request.email_key, address)
       })
     },
     async verify(raw) {
@@ -144,10 +157,10 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
       if ('refusal' in body) return body.refusal
       const request = await openRequest(body.input.challenge_id)
       if (!request) return refuse('invalid_code')
-      const digest = await spendAttempt(pool, keys, request.email_key, body.input.code)
+      const digest = await spendAttempt(pool, keys, exactEmailKey(keys, request.email), body.input.code)
       if (!digest) return refuse('invalid_code')
       const granted = await allocate(pool, { keys, settings: o.settings, domainSuffix: o.domainSuffix() },
-        { requestId: body.input.challenge_id, emailKey: request.email_key, codeDigest: digest })
+        { requestId: body.input.challenge_id, email: request.email, emailKey: request.email_key, codeDigest: digest })
       if (granted.outcome === 'invalid_code') return refuse('invalid_code')
       return { status: 200, data: granted.outcome === 'preparing' ? { outcome: granted.outcome, session_id: granted.sessionId, status_secret: granted.statusSecret } : granted }
     },

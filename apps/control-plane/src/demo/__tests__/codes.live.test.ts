@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { migrate, transaction } from '../../db.js'
 import { sendCode, spendAttempt, type CodeRequest } from '../codes.js'
-import { addressKey, codeDigest, emailKey } from '../crypto.js'
+import { addressKey, codeDigest, emailKey, exactEmailKey } from '../crypto.js'
 import { demoHandler } from '../http.js'
 import { domainSuffix, fakeCrm, fakeMail, keys, resetDemo, service, settings, signed, url } from './support-surface.js'
 
@@ -15,10 +15,9 @@ describe.skipIf(!url)('demo codes and the mail budget on scratch PostgreSQL', { 
   beforeEach(async () => { await resetDemo(pool); mail = fakeMail() })
   afterAll(async () => { await resetDemo(pool); await pool.end() })
 
-  /** `since` in the past: the answer floor has already passed. */
   const request = (extra: Partial<CodeRequest> & { from?: string; to?: string } = {}): CodeRequest => ({
     keys, mail: mail.adapter, dailyLimit: 300, emailKey: emailKey(keys, extra.to ?? email), addressKey: addressKey(keys, extra.from ?? '203.0.113.10'),
-    email: extra.to ?? email, since: performance.now() - 10_000, ...extra })
+    email: extra.to ?? email, ...extra })
   const send = (extra?: Parameters<typeof request>[0]) => sendCode(pool, request(extra))
   const age = (interval: string) => pool.query('UPDATE demo_deliveries SET created_at = created_at - $1::interval', [interval])
   const budget = async () => (await pool.query('SELECT count(*)::int AS n FROM demo_deliveries')).rows[0].n
@@ -62,7 +61,20 @@ describe.skipIf(!url)('demo codes and the mail budget on scratch PostgreSQL', { 
     mail.failing = true
     expect(await send()).toBe('unavailable')
     expect(await budget()).toBe(1)
-    expect(await spendAttempt(pool, keys, emailKey(keys, email), first)).not.toBeNull()
+    expect(await spendAttempt(pool, keys, exactEmailKey(keys, email), first)).not.toBeNull()
+  })
+
+  it('counts every +tag of an address as one person, and gives each address its own code', async () => {
+    const tagged = 'sara+other@company.example.com'
+    await send()
+    const first = mail.code()
+    expect(await send({ to: tagged })).toBe('quiet')
+    await age('2 minutes')
+    expect(await send({ to: tagged })).toBe('sent')
+    const second = mail.code()
+    expect(await spendAttempt(pool, keys, exactEmailKey(keys, email), first)).not.toBeNull()
+    expect(await spendAttempt(pool, keys, exactEmailKey(keys, tagged), second)).not.toBeNull()
+    expect((await pool.query('SELECT attempts FROM demo_codes')).rows).toEqual([{ attempts: 1 }, { attempts: 1 }])
   })
 
   it('lets two sends at once take one place of the budget', async () => {
@@ -73,7 +85,7 @@ describe.skipIf(!url)('demo codes and the mail budget on scratch PostgreSQL', { 
 
   it('accepts five attempts and no sixth, also with the right code, and keeps them when a later step rolls back', async () => {
     await send()
-    const code = mail.code(), key = emailKey(keys, email)
+    const code = mail.code(), key = exactEmailKey(keys, email)
     const wrong = code === '000000' ? '000001' : '000000'
     for (let n = 0; n < 4; n++) expect(await spendAttempt(pool, keys, key, wrong)).toBeNull()
     expect(await spendAttempt(pool, keys, key, code)).toEqual(codeDigest(keys, key, code))

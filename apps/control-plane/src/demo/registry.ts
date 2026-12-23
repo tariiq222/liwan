@@ -76,13 +76,31 @@ async function removeTemporaryFiles(path: string): Promise<void> {
   }
 }
 
+/** Takes demos off the file until an effect has seen their database. */
+const awaitProbe = (client: Pick<PoolClient, 'query'>, sessionIds: string[]) => client.query(
+  "UPDATE demo_sessions SET database_verified_at=NULL, next_attempt_at=now() WHERE id = ANY($1::uuid[]) AND state='active'", [sessionIds])
+
+/**
+ * A host that was recorded as published and is no longer in the file was taken out by somebody else: a release drain resets the file and
+ * drops the databases. A demo whose own publication did not finish is not recorded yet, so it is not one of these.
+ */
+async function withdrawVanished(client: PoolClient, hosts: string[]): Promise<void> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM demo_sessions WHERE state='active' AND registry_published AND database_verified_at IS NOT NULL AND host <> ALL($1::text[])
+      ORDER BY slug FOR UPDATE`, [hosts])
+  if (rows.length) await awaitProbe(client, rows.map(row => row.id))
+}
+
 /**
  * Makes the file say what the rows say, reads it back, then records it. When this returns, a host that is not in the rows' set is not in the
  * file either; when it throws, no entry link became ready and the caller must not drop a database.
  */
 export async function publishRegistry(pool: Pool, path: string, leased: LeasedTransaction): Promise<void> {
+  // One reading for both decisions: a host is written again only when this same file still showed it or a probe has seen its database.
+  const published = await readTargets(path)
+  await leased(client => withdrawVanished(client, (published ?? []).map(target => target.host)))
   const targets = await publishableTargets(pool)
-  if (!await isPublished(path, targets)) {
+  if (await exists(`${path}.pending`) || !isDeepStrictEqual(published, targets)) {
     const revision = await leased(async client => Number(
       (await client.query<{ revision: string }>('UPDATE demo_registry_state SET revision = revision + 1 RETURNING revision')).rows[0]!.revision))
     await removeTemporaryFiles(path)
@@ -107,20 +125,15 @@ async function recordPublication(client: PoolClient, hosts: string[]): Promise<v
 }
 
 /**
- * Looks for signs that the database of a running demo is gone: its host left the file (a release drain resets it), or its classification
- * file, which goes with the database, is missing. Such a demo is taken off the file until an effect has seen its database.
+ * Looks for running demos whose classification file, which goes with the database, is missing. Such a demo is taken off the file until an
+ * effect has seen its database. The other sign, a host that left the file, is read by every publication.
  */
-export async function findMissingDatabases(pool: Pool, path: string, stateDir: string, mayAskAgain: (sessionId: string) => boolean): Promise<void> {
-  const { rows } = await pool.query<{ id: string; host: string; database_name: string; registry_published: boolean }>(
-    "SELECT id, host, database_name, registry_published FROM demo_sessions WHERE state='active' AND database_verified_at IS NOT NULL")
-  if (!rows.length) return
-  const hosts = new Set((await readTargets(path))?.map(target => target.host))
+export async function findMissingDatabases(pool: Pool, stateDir: string, mayAskAgain: (sessionId: string) => boolean): Promise<void> {
+  const { rows } = await pool.query<{ id: string; database_name: string }>(
+    "SELECT id, database_name FROM demo_sessions WHERE state='active' AND database_verified_at IS NOT NULL")
   const suspects: string[] = []
-  for (const row of rows) {
-    const unpublished = row.registry_published && !hosts.has(row.host)
-    if (unpublished || (await classificationIsGone(stateDir, row.database_name) && mayAskAgain(row.id))) suspects.push(row.id)
-  }
-  if (suspects.length) await pool.query("UPDATE demo_sessions SET database_verified_at=NULL, next_attempt_at=now() WHERE id = ANY($1::uuid[]) AND state='active'", [suspects])
+  for (const row of rows) if (await classificationIsGone(stateDir, row.database_name) && mayAskAgain(row.id)) suspects.push(row.id)
+  if (suspects.length) await awaitProbe(pool, suspects)
 }
 
 async function classificationIsGone(stateDir: string, database: string): Promise<boolean> {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { demoSignedBody, type DemoAction } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import type { MailAdapter, MailMessage } from '../../commercial/mail-adapter.js'
@@ -91,11 +91,11 @@ export async function receivedRequest(pool: Pool, email: string, leadId = 1): Pr
 }
 
 /** An active, published demo made from `requestId`. */
-export async function activeSession(pool: Pool, request: { id: string; emailKey: Buffer }): Promise<{ id: string; slug: string; tenantId: string }> {
+export async function activeSession(client: Pick<PoolClient, 'query'>, request: { id: string; emailKey: Buffer }): Promise<{ id: string; slug: string; tenantId: string }> {
   const id = randomUUID(), hex = id.replace(/-/g, '').slice(0, 12), slug = `demo-${hex}`
-  await pool.query(`INSERT INTO demo_sessions(id,request_id,email_key,slug,host,state,registry_published,database_verified_at,expires_at,applied_expires_at)
+  await client.query(`INSERT INTO demo_sessions(id,request_id,email_key,slug,host,state,registry_published,database_verified_at,expires_at,applied_expires_at)
     VALUES($1,$2,$3,$4,$5,'active',true,now(),date_trunc('second', now()) + interval '24 hours',date_trunc('second', now()) + interval '24 hours')`,
     [id, request.id, request.emailKey, slug, `${slug}.${domainSuffix}`])
-  await pool.query("INSERT INTO demo_claims(session_id,email_key,cooldown_until) VALUES($1,$2,now() + interval '30 days')", [id, request.emailKey])
+  await client.query("INSERT INTO demo_claims(session_id,email_key,cooldown_until) VALUES($1,$2,now() + interval '30 days')", [id, request.emailKey])
   return { id, slug, tenantId: `demo_${hex}` }
 }

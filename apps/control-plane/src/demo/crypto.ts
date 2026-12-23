@@ -25,17 +25,18 @@ const hmac = (key: Buffer, ...parts: (string | Buffer)[]): Buffer => {
   return mac.digest()
 }
 
-/** One key per mailbox: lowercase, and without the +tag of the local part. A local part that starts with + is kept as it is. */
+/** One key per exact address, lowercase: what a code belongs to. A `+tag` may be another person's mailbox, so it never opens what this one got. */
+export const exactEmailKey = (keys: DemoKeys, email: string): Buffer => hmac(keys.email, email.toLowerCase())
+/** One key per person, for the claims and the mail budget: without the +tag of the local part. A local part that starts with + is kept as it is. */
 export function emailKey(keys: DemoKeys, email: string): Buffer {
-  const address = email.toLowerCase()
-  const at = address.lastIndexOf('@')
-  const tag = address.indexOf('+')
-  return hmac(keys.email, tag > 0 && tag < at ? address.slice(0, tag) + address.slice(at) : address)
+  const at = email.lastIndexOf('@')
+  const tag = email.indexOf('+')
+  return exactEmailKey(keys, tag > 0 && tag < at ? email.slice(0, tag) + email.slice(at) : email)
 }
 /** `bucket` is the clientAddressBucket() of the visitor's address. */
 export const addressKey = (keys: DemoKeys, bucket: string): Buffer => hmac(keys.address, bucket)
 export const newCode = (): string => String(randomInt(10 ** CODE_DIGITS)).padStart(CODE_DIGITS, '0')
-export const codeDigest = (keys: DemoKeys, email: Buffer, code: string): Buffer => hmac(keys.code, email, code)
+export const codeDigest = (keys: DemoKeys, exactKey: Buffer, code: string): Buffer => hmac(keys.code, exactKey, code)
 export const statusDigest = (keys: DemoKeys, statusSecret: string): Buffer => hmac(keys.status, statusSecret)
 /** The token is 32 random bytes, so a plain digest is enough to look it up. */
 export const enterTokenHash = (token: string): Buffer => Buffer.from(hashToken(token), 'hex')

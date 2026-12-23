@@ -7,7 +7,7 @@ import { enterTokenHash, sealCredentials, sealEnterToken, type DemoKeys, type En
 import { DemoEffectFailure, type DemoEffects } from './effect-runner.js'
 import { publicationDue, publishRegistry, type LeasedTransaction } from './registry.js'
 import { DROP_ALERT_FAILURES, LEASE_HEARTBEAT_MS, LEASE_SECONDS, MAX_CLONE_FAILURES, ROTATE_GIVE_UP_MINUTES } from './settings.js'
-import { clearVisitorOf, endSession, failSession, setReference } from './transitions.js'
+import { clearVisitorOf, endReference, endSession, failSession, setReference } from './transitions.js'
 
 // One pass of the engine: publish what the rows say, run the one effect that is due, record it, publish again. The pass holds the lease of
 // demo_registry_state, so two workers never touch one demo database, also when one of them died while its effect was still being stopped.
@@ -186,7 +186,7 @@ async function sealPendingHandoffs(client: PoolClient, sessionId: string, keys: 
 async function settleDrop(client: PoolClient, due: DueEffect): Promise<void> {
   await client.query(`UPDATE demo_sessions SET state=CASE state WHEN 'dropping' THEN 'dropped' ELSE state END, dropped_at=now(), ${CLEAR_FAILURES} WHERE id=$1`, [due.id])
   if (due.state !== 'dropping') return
-  await setReference(client, due.request_id, 'ended')
+  await endReference(client, due.request_id)
   await clearVisitorOf(client, due.id)
 }
 

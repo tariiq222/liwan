@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { newToken } from '../admin-auth/crypto.js'
 import { enqueueOutbox } from '../commercial/outbox.js'
 import { transaction } from '../db.js'
-import { enterTokenHash, openCredentials, openEnterToken, statusDigest, type DemoKeys, type EntryCredentials } from './crypto.js'
+import { enterTokenHash, exactEmailKey, openCredentials, openEnterToken, statusDigest, type DemoKeys, type EntryCredentials } from './crypto.js'
 import { INTAKE_WINDOW_HOURS, MAX_QUOTES_PER_DEMO, SESSION_HOURS, STATUS_TTL_MINUTES, type DemoSettings } from './settings.js'
 import { DEMO_QUOTE_KIND, DEMO_REFERENCE_KIND, endSession, lockAllocation, setReference } from './transitions.js'
 
@@ -14,16 +14,17 @@ const SLUG_ID_BYTES = 6
 export type VerifyOutcome = { outcome: 'preparing'; sessionId: string; statusSecret: string } | { outcome: 'cooldown' } | { outcome: 'busy' } | { outcome: 'invalid_code' }
 type Granted = Exclude<VerifyOutcome, { outcome: 'invalid_code' }>
 type AllocationContext = { keys: DemoKeys; settings: DemoSettings; domainSuffix: string }
-type AllocationInput = { requestId: string; emailKey: Buffer; codeDigest: Buffer }
+/** `email` is the address the code was mailed to, `emailKey` the person it counts for. */
+type AllocationInput = { requestId: string; email: string; emailKey: Buffer; codeDigest: Buffer }
 
-/** The request went away between the route's check and the allocation; thrown so that nothing of the transaction stays. */
+/** The request went away between the route's check and the allocation, or has had its demo; thrown so that nothing of the transaction stays. */
 class RequestUnusable extends Error {}
 
 /** Turns a right code into a demo, a re-entry, or the reason there is none. One transaction: a failed one leaves the code usable. */
 export async function allocate(pool: Pool, ctx: AllocationContext, input: AllocationInput): Promise<VerifyOutcome> {
   try {
     return await transaction(pool, async (client): Promise<VerifyOutcome> => {
-      const code = await client.query('DELETE FROM demo_codes WHERE email_key=$1 AND code_digest=$2 AND expires_at > now()', [input.emailKey, input.codeDigest])
+      const code = await client.query('DELETE FROM demo_codes WHERE exact_email_key=$1 AND code_digest=$2 AND expires_at > now()', [exactEmailKey(ctx.keys, input.email), input.codeDigest])
       if (!code.rowCount) return { outcome: 'invalid_code' }
       await lockAllocation(client)
       const granted = await grant(client, ctx, input)
@@ -42,13 +43,21 @@ export async function allocate(pool: Pool, ctx: AllocationContext, input: Alloca
 
 /** Runs under the allocation lock: a slot is only ever freed outside it, so the count can be too high and never too low. */
 async function grant(client: PoolClient, ctx: AllocationContext, input: AllocationInput): Promise<Granted> {
-  const session = (await client.query<{ id: string; running: boolean }>(
-    `SELECT id, expires_at > now() AS running FROM demo_sessions WHERE email_key=$1 AND state IN ('provisioning', 'active') FOR UPDATE`, [input.emailKey])).rows[0]
-  if (session?.running) return addHandoff(client, ctx.keys, { sessionId: session.id, requestId: input.requestId, purpose: 'reenter' })
+  const session = (await client.query<{ id: string; running: boolean; email: string }>(
+    `SELECT s.id, s.expires_at > now() AS running, r.email FROM demo_sessions s JOIN demo_requests r ON r.id = s.request_id
+      WHERE s.email_key=$1 AND s.state IN ('provisioning', 'active') FOR UPDATE OF s`, [input.emailKey])).rows[0]
+  if (session?.running) {
+    // Only the exact address a demo was made with comes back into it: another +tag of it may be another person's mailbox.
+    if (!exactEmailKey(ctx.keys, session.email).equals(exactEmailKey(ctx.keys, input.email))) return { outcome: 'cooldown' }
+    return addHandoff(client, ctx.keys, { sessionId: session.id, requestId: input.requestId, purpose: 'reenter' })
+  }
   if (session) await endSession(client, session.id, { reason: 'expired', revokeClaim: false })
 
   await client.query('DELETE FROM demo_claims WHERE email_key=$1 AND cooldown_until <= now()', [input.emailKey])
   if ((await client.query('SELECT 1 FROM demo_claims WHERE email_key=$1 AND revoked_at IS NULL', [input.emailKey])).rowCount) return { outcome: 'cooldown' }
+
+  // A request makes one demo at most: this one's has ended, and a new form is needed for another.
+  if ((await client.query('SELECT 1 FROM demo_sessions WHERE request_id=$1', [input.requestId])).rowCount) throw new RequestUnusable()
 
   const held = (await client.query<{ slots: number }>('SELECT count(*)::int AS slots FROM demo_sessions WHERE dropped_at IS NULL')).rows[0]!.slots
   if (held >= ctx.settings.maxConcurrent) return { outcome: 'busy' }

@@ -1,6 +1,6 @@
 import { createHmac, hkdfSync } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { addressKey, codeDigest, demoKeys, emailKey, enterTokenHash, newCode, openCredentials, openEnterToken, sealCredentials, sealEnterToken, statusDigest } from '../crypto.js'
+import { addressKey, codeDigest, demoKeys, emailKey, enterTokenHash, exactEmailKey, newCode, openCredentials, openEnterToken, sealCredentials, sealEnterToken, statusDigest } from '../crypto.js'
 
 const SECRET = 'synthetic-demo-secret-'.repeat(3)
 const keys = demoKeys(SECRET)
@@ -14,7 +14,12 @@ describe('demo crypto', () => {
     expect(addressKey(keys, 'same')).not.toEqual(statusDigest(keys, 'same'))
   })
 
-  it('names a mailbox by the HMAC of its lowercase address without the tag', () => {
+  it('names an exact address by the HMAC of its lowercase form, tag included', () => {
+    expect(exactEmailKey(keys, 'Visitor+Demo@MAIL.example.test')).toEqual(createHmac('sha256', keys.email).update('visitor+demo@mail.example.test').digest())
+    expect(exactEmailKey(keys, 'visitor+demo@mail.example.test')).not.toEqual(exactEmailKey(keys, 'visitor@mail.example.test'))
+  })
+
+  it('names a person by the HMAC of the lowercase address without the tag', () => {
     const expected = createHmac('sha256', keys.email).update('visitor@mail.example.test').digest()
     for (const address of ['visitor@mail.example.test', 'Visitor@MAIL.example.test', 'visitor+demo@mail.example.test', 'visitor+a+b@mail.example.test']) expect(emailKey(keys, address)).toEqual(expected)
     for (const address of ['visitor2@mail.example.test', 'visitor@mail2.example.test', '+visitor@mail.example.test', '+tag@mail.example.test']) expect(emailKey(keys, address)).not.toEqual(expected)
@@ -23,7 +28,7 @@ describe('demo crypto', () => {
 
   it('makes six-digit codes and binds a digest to its address', () => {
     for (let draw = 0; draw < 200; draw++) expect(newCode()).toMatch(/^[0-9]{6}$/)
-    const [one, two] = [emailKey(keys, 'one@mail.example.test'), emailKey(keys, 'two@mail.example.test')]
+    const [one, two] = [exactEmailKey(keys, 'one@mail.example.test'), exactEmailKey(keys, 'two@mail.example.test')]
     expect(codeDigest(keys, one, '123456')).toEqual(codeDigest(keys, one, '123456'))
     expect(codeDigest(keys, one, '123456')).not.toEqual(codeDigest(keys, two, '123456'))
   })

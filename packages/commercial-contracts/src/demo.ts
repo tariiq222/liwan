@@ -15,8 +15,15 @@ const asciiDigits = (text: string) => text.replace(/[\u0660-\u0669\u06f0-\u06f9]
   const code = digit.charCodeAt(0)
   return String.fromCharCode(code - (code >= PERSIAN_ZERO ? PERSIAN_ZERO : ARABIC_ZERO) + ASCII_ZERO)
 })
-/** What demo_effect accepts as a display name: 1 to 120 characters, no control character. */
-const displayName = z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f\u007f]*$/)
+// What the CRM lead intake refuses in a text, checked before anything is trimmed (`_has_control_character` in
+// odoo-addons/liwan_crm/serializers/intake.py): control characters and lone surrogates; in one line also what breaks or reorders it.
+// A text that passes here and not there is lost after the visitor was told it arrived.
+const FORBIDDEN_IN_LINE = /[\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u
+const FORBIDDEN_IN_MESSAGE = /(?![\n\r\t])\p{Cc}|\p{Cs}/u
+const oneLine = z.string().refine(text => !FORBIDDEN_IN_LINE.test(text))
+const multiline = z.string().refine(text => !FORBIDDEN_IN_MESSAGE.test(text))
+/** What demo_effect accepts as a display name: 1 to 120 characters on one line. */
+const displayName = oneLine.trim().min(1).max(120)
 
 export const demoEmailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254))
 /** International format only: `+` or `00`, then the number. Spaces, dashes, dots and brackets are dropped. */
@@ -27,7 +34,7 @@ export const demoMobileSchema = z.string().max(40)
 export const demoStartSchema = z.strictObject({
   name: displayName, company: displayName, email: demoEmailSchema, mobile: demoMobileSchema,
   lang: z.enum(['ar', 'en']).default('ar'),
-  page_url: z.url().max(2048).refine(url => url.startsWith('https://')).optional(),
+  page_url: oneLine.pipe(z.url().max(2048).refine(url => url.startsWith('https://'))).optional(),
   turnstile_token: z.string().min(1).max(2048),
 })
 export type DemoStart = z.infer<typeof demoStartSchema>
@@ -39,7 +46,7 @@ export const demoVerifySchema = z.strictObject({
 const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const demoStatusSchema = z.strictObject({ session_id: z.uuid(), status_secret: secret })
 export const demoRedeemSchema = z.strictObject({ token: secret })
-export const demoQuoteSchema = z.strictObject({ message: z.string().trim().max(2000).optional() })
+export const demoQuoteSchema = z.strictObject({ message: multiline.trim().max(2000).optional() })
 
 export const demoChallengeAnswerSchema = z.strictObject({ challenge_id: z.uuid(), resend_after_seconds: z.number().int().positive() })
 export const demoVerifyAnswerSchema = z.discriminatedUnion('outcome', [

@@ -1,7 +1,7 @@
 import { parseArgs, type CliCommand } from '../admin-cli/args.js'
 import { recordCliAudit, runAudited } from '../admin-cli/audit.js'
 import { transaction } from '../db.js'
-import { endSession } from './transitions.js'
+import { endSession, lockAllocation } from './transitions.js'
 
 // The operator's commands for the disposable demos. They write the database only: the shared worker applies an extension and drops
 // what was ended here. An audit row holds the slug, the hours and the reason, so a reason must never name a visitor.
@@ -73,6 +73,8 @@ const demoDrop: CliCommand = async ({ pool, out }, args) => {
 const demoDrain: CliCommand = async ({ pool, out }, args) => {
   const parsed = parseArgs(args, { positional: [] })
   const count = await transaction(pool, async client => {
+    // First in the engine's lock order: a demo that is being made at this moment is committed, and so seen, before the list is read.
+    await lockAllocation(client)
     const live = (await client.query<{ id: string; slug: string }>("SELECT id, slug FROM demo_sessions WHERE state IN ('provisioning', 'active') ORDER BY slug FOR UPDATE")).rows
     if (parsed.dryRun) return live.length
     for (const session of live) {

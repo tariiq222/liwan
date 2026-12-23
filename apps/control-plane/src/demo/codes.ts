@@ -3,12 +3,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Pool } from 'pg'
 import type { MailAdapter } from '../commercial/mail-adapter.js'
 import { transaction } from '../db.js'
-import { codeDigest, newCode, type DemoKeys } from './crypto.js'
+import { codeDigest, exactEmailKey, newCode, type DemoKeys } from './crypto.js'
 import { sendDemoCode } from './mail.js'
 import { CODE_MAX_ATTEMPTS, CODE_TTL_MINUTES } from './settings.js'
 
-// The emailed code (design 1.3, C1 to C4). It belongs to the email, not to the request: a new form leaves the earlier code valid until
-// another one is mailed, and never adds attempts. C5, the consumption, is the first statement of the allocation.
+// The emailed code (design 1.3, C1 to C4). It belongs to the exact address, not to the request: a new form leaves the earlier code valid until
+// another one is mailed, and never adds attempts. The mail budget counts per person. C5, the consumption, is the first statement of the allocation.
 
 const EMAIL_LIMIT = { minute: 1, hour: 3, day: 5 }
 const ADDRESS_LIMIT = { hour: 10, day: 20 }
@@ -40,35 +40,34 @@ async function reserveDelivery(pool: Pool, input: { emailKey: Buffer; addressKey
   })
 }
 
-export type CodeRequest = {
-  keys: DemoKeys; mail: MailAdapter; dailyLimit: number; emailKey: Buffer; addressKey: Buffer; email: string
-  /** `performance.now()` when the answer's floor started. */
-  since: number
+/** Waits until a mailed or withheld code may be answered; `since` is `performance.now()` when the floor started. */
+export async function codeAnswerFloor(since: number): Promise<void> {
+  const early = CODE_ANSWER_FLOOR_MS - (performance.now() - since)
+  if (early > 0) await sleep(early)
 }
+
+export type CodeRequest = { keys: DemoKeys; mail: MailAdapter; dailyLimit: number; emailKey: Buffer; addressKey: Buffer; email: string }
 
 /** C1 to C3. The code is stored after the mail server took it, so a failed send gives the budget back and keeps the earlier code. */
 export async function sendCode(pool: Pool, request: CodeRequest): Promise<CodeOutcome> {
   const reserved = await reserveDelivery(pool, request)
-  if (reserved === 'rate_limited') return reserved
-  if (reserved !== 'quiet') {
-    const code = newCode()
-    if (!await sendDemoCode(request.mail, { to: request.email, deliveryId: reserved.id, code })) {
-      await pool.query('DELETE FROM demo_deliveries WHERE id=$1', [reserved.id])
-      return 'unavailable'
-    }
-    await pool.query(`INSERT INTO demo_codes(email_key,code_digest,attempts,expires_at) VALUES($1,$2,0,now() + make_interval(mins => $3))
-      ON CONFLICT (email_key) DO UPDATE SET code_digest=excluded.code_digest, attempts=0, expires_at=excluded.expires_at`,
-      [request.emailKey, codeDigest(request.keys, request.emailKey, code), CODE_TTL_MINUTES])
+  if (reserved === 'rate_limited' || reserved === 'quiet') return reserved
+  const code = newCode()
+  if (!await sendDemoCode(request.mail, { to: request.email, deliveryId: reserved.id, code })) {
+    await pool.query('DELETE FROM demo_deliveries WHERE id=$1', [reserved.id])
+    return 'unavailable'
   }
-  const early = CODE_ANSWER_FLOOR_MS - (performance.now() - request.since)
-  if (early > 0) await sleep(early)
-  return reserved === 'quiet' ? 'quiet' : 'sent'
+  const exactKey = exactEmailKey(request.keys, request.email)
+  await pool.query(`INSERT INTO demo_codes(exact_email_key,code_digest,attempts,expires_at) VALUES($1,$2,0,now() + make_interval(mins => $3))
+    ON CONFLICT (exact_email_key) DO UPDATE SET code_digest=excluded.code_digest, attempts=0, expires_at=excluded.expires_at`,
+    [exactKey, codeDigest(request.keys, exactKey, code), CODE_TTL_MINUTES])
+  return 'sent'
 }
 
 /** C4: the attempt is committed on its own before the compare. Returns the digest of a right code, for the allocation to consume. */
-export async function spendAttempt(pool: Pool, keys: DemoKeys, emailKey: Buffer, code: string): Promise<Buffer | null> {
-  const held = (await pool.query<{ code_digest: Buffer }>('UPDATE demo_codes SET attempts=attempts+1 WHERE email_key=$1 AND attempts<$2 AND expires_at>now() RETURNING code_digest',
-    [emailKey, CODE_MAX_ATTEMPTS])).rows[0]
-  const digest = codeDigest(keys, emailKey, code)
+export async function spendAttempt(pool: Pool, keys: DemoKeys, exactKey: Buffer, code: string): Promise<Buffer | null> {
+  const held = (await pool.query<{ code_digest: Buffer }>('UPDATE demo_codes SET attempts=attempts+1 WHERE exact_email_key=$1 AND attempts<$2 AND expires_at>now() RETURNING code_digest',
+    [exactKey, CODE_MAX_ATTEMPTS])).rows[0]
+  const digest = codeDigest(keys, exactKey, code)
   return held && timingSafeEqual(held.code_digest, digest) ? digest : null
 }

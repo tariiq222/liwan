@@ -6,7 +6,7 @@ import { Pool, type PoolClient } from 'pg'
 import type { Config } from '../../config.js'
 import { migrate, transaction } from '../../db.js'
 import type { SharedRuntimeConfig } from '../../shared/runtime-config.js'
-import { codeDigest, demoKeys, emailKey } from '../crypto.js'
+import { codeDigest, demoKeys, emailKey, exactEmailKey } from '../crypto.js'
 import { createDemoEngine, DemoEffectFailure, type DemoEffects, type LeadDelivery } from '../scheduler.js'
 import { allocate, type VerifyOutcome } from '../service.js'
 import type { DemoSettings } from '../settings.js'
@@ -41,23 +41,24 @@ export async function openDemoDatabase(): Promise<Pool> {
 }
 
 let leads = 0
-/** A form the CRM accepted. */
-export async function acceptedRequest(pool: Pool, email = `${randomUUID()}@visitor.example.test`): Promise<{ requestId: string; email: string }> {
+/** A form the CRM accepted, on a lead of its own unless one is named. */
+export async function acceptedRequest(pool: Pool, email = `${randomUUID()}@visitor.example.test`, leadId = ++leads): Promise<{ requestId: string; email: string }> {
   const requestId = randomUUID()
   await pool.query(
     `INSERT INTO demo_requests(id, email_key, name, company, email, mobile, lang, page_url, intake_state, lead_id) VALUES($1, $2, $3, $4, $5, $6, 'ar', $7, 'received', $8)`,
-    [requestId, emailKey(KEYS, email), VISITOR.name, VISITOR.company, email, VISITOR.mobile, VISITOR.pageUrl, ++leads])
+    [requestId, emailKey(KEYS, email), VISITOR.name, VISITOR.company, email, VISITOR.mobile, VISITOR.pageUrl, leadId])
   return { requestId, email }
 }
 export async function storeCode(pool: Pool, email: string, code = '123456'): Promise<void> {
-  const key = emailKey(KEYS, email)
+  const key = exactEmailKey(KEYS, email)
   await pool.query(
-    `INSERT INTO demo_codes(email_key, code_digest, expires_at) VALUES($1, $2, now() + interval '10 minutes')
-     ON CONFLICT (email_key) DO UPDATE SET code_digest=excluded.code_digest, attempts=0, expires_at=excluded.expires_at`, [key, codeDigest(KEYS, key, code)])
+    `INSERT INTO demo_codes(exact_email_key, code_digest, expires_at) VALUES($1, $2, now() + interval '10 minutes')
+     ON CONFLICT (exact_email_key) DO UPDATE SET code_digest=excluded.code_digest, attempts=0, expires_at=excluded.expires_at`, [key, codeDigest(KEYS, key, code)])
 }
 export function verifyCode(pool: Pool, request: { requestId: string; email: string }, options: { code?: string; settings?: Partial<DemoSettings> } = {}): Promise<VerifyOutcome> {
-  const key = emailKey(KEYS, request.email)
-  return allocate(pool, { ...CONTEXT, settings: { ...SETTINGS, ...options.settings } }, { requestId: request.requestId, emailKey: key, codeDigest: codeDigest(KEYS, key, options.code ?? '123456') })
+  const { requestId, email } = request
+  return allocate(pool, { ...CONTEXT, settings: { ...SETTINGS, ...options.settings } },
+    { requestId, email, emailKey: emailKey(KEYS, email), codeDigest: codeDigest(KEYS, exactEmailKey(KEYS, email), options.code ?? '123456') })
 }
 export type StartedDemo = { requestId: string; email: string; sessionId: string; statusSecret: string }
 /** A form, its code and the right answer to it. */
@@ -98,8 +99,8 @@ export async function holdAllocation(pool: Pool): Promise<() => Promise<void>> {
   return async () => { await client.query('COMMIT'); client.release() }
 }
 /** Returns once that many sessions of this database wait for a lock. */
-export async function lockWaiters(pool: Pool, waiting: number): Promise<void> {
-  const deadline = performance.now() + 5_000
+export async function lockWaiters(pool: Pool, waiting: number, timeoutMs = 5_000): Promise<void> {
+  const deadline = performance.now() + timeoutMs
   while (performance.now() < deadline) {
     const { rowCount } = await pool.query(
       'SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE NOT l.granted AND a.datname = current_database()')

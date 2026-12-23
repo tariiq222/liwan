@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import { emailKey } from '../crypto.js'
+import { exactEmailKey } from '../crypto.js'
 import { pendingReferenceAllowed } from '../transitions.js'
 import {
   acceptedRequest, claimOf, endDemo, handoffRows, holdAllocation, KEYS, lockWaiters, openDemoDatabase, queuedReferences, resetDemo, sessionRow, startDemo, storeCode, url, verifyCode,
@@ -13,7 +13,7 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
   afterAll(async () => { await resetDemo(pool); await pool.end() })
 
   const count = async (table: string) => (await pool.query<{ rows: number }>(`SELECT count(*)::int AS rows FROM ${table}`)).rows[0]!.rows
-  const codeLeft = async (email: string) => (await pool.query('SELECT 1 FROM demo_codes WHERE email_key=$1', [emailKey(KEYS, email)])).rowCount === 1
+  const codeLeft = async (email: string) => (await pool.query('SELECT 1 FROM demo_codes WHERE exact_email_key=$1', [exactEmailKey(KEYS, email)])).rowCount === 1
 
   it('gives a right code one demo with a slot, a claim and an entry link', async () => {
     const demo = await startDemo(pool)
@@ -65,14 +65,45 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
     expect(await verifyCode(pool, request, { settings: { maxConcurrent: 1 } })).toMatchObject({ outcome: 'preparing' })
   })
 
-  it('takes the same address back into its running demo, whatever its case or tag, with no new slot, claim or reference', async () => {
+  it('takes the same address back into its running demo, whatever its case, with no new slot, claim or reference', async () => {
     const first = await startDemo(pool, 'visitor@mail.example.test')
-    const again = await startDemo(pool, 'Visitor+second@Mail.example.test')
+    const again = await startDemo(pool, 'Visitor@Mail.example.test')
     expect(again.sessionId).toBe(first.sessionId)
     expect(again.statusSecret).not.toBe(first.statusSecret)
     expect((await handoffRows(pool, first.sessionId)).map(row => row.purpose)).toEqual(['initial', 'reenter'])
     expect([await count('demo_sessions'), await count('demo_claims')]).toEqual([1, 1])
     expect(await queuedReferences(pool, again.requestId)).toEqual([])
+  })
+
+  it('never hands a running demo to another +tag of its address, and still takes the exact address back', async () => {
+    const demo = await startDemo(pool, 'visitor+shop@mail.example.test')
+    for (const variant of ['visitor@mail.example.test', 'visitor+other@mail.example.test']) {
+      const request = await acceptedRequest(pool, variant)
+      await storeCode(pool, variant)
+      expect(await verifyCode(pool, request), variant).toEqual({ outcome: 'cooldown' })
+      expect(await queuedReferences(pool, request.requestId)).toEqual([])
+    }
+    expect(await handoffRows(pool, demo.sessionId)).toHaveLength(1)
+    expect([await count('demo_sessions'), await count('demo_claims')]).toEqual([1, 1])
+    expect((await startDemo(pool, demo.email)).sessionId).toBe(demo.sessionId)
+  })
+
+  it('takes a code for the exact address it was mailed to only', async () => {
+    const request = await acceptedRequest(pool, 'visitor@mail.example.test')
+    await storeCode(pool, 'visitor+other@mail.example.test')
+    expect(await verifyCode(pool, request)).toEqual({ outcome: 'invalid_code' })
+    expect(await codeLeft('visitor+other@mail.example.test')).toBe(true)
+  })
+
+  it('makes no second demo from a form whose demo is still being dropped, and leaves the code for a new form', async () => {
+    const demo = await startDemo(pool)
+    await endDemo(pool, demo.sessionId, 'operator', true)
+    await storeCode(pool, demo.email)
+    expect(await verifyCode(pool, demo)).toEqual({ outcome: 'invalid_code' })
+    expect(await verifyCode(pool, demo, { settings: { maxConcurrent: 1 } })).toEqual({ outcome: 'invalid_code' })
+    expect(await queuedReferences(pool, demo.requestId)).toEqual([])
+    expect([await count('demo_sessions'), await codeLeft(demo.email)]).toEqual([1, true])
+    expect(await verifyCode(pool, await acceptedRequest(pool, demo.email))).toMatchObject({ outcome: 'preparing' })
   })
 
   it('answers cooldown after the demo ended, until the cooldown is over or was lifted', async () => {

@@ -75,6 +75,20 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
     expect(await sessionRow(pool, sibling.sessionId)).toMatchObject({ state: 'active', registry_published: true })
   })
 
+  it('leaves the lead to a newer demo of it when the older one is dropped late', async () => {
+    const older = await runningDemo()
+    await endDemo(pool, older.sessionId, 'operator', true)
+    const { lead_id } = (await pool.query<{ lead_id: number }>('SELECT lead_id FROM demo_requests WHERE id=$1', [older.requestId])).rows[0]!
+    const newer = await acceptedRequest(pool, older.email, lead_id)
+    await storeCode(pool, newer.email)
+    expect(await verifyCode(pool, newer)).toMatchObject({ outcome: 'preparing' })
+    await runUntilIdle(pool, host)
+    expect(host.calls).toEqual(['clone', 'clone', 'drop'])
+    expect(await sessionRow(pool, older.sessionId)).toMatchObject({ state: 'dropped' })
+    expect(await queuedReferences(pool, older.requestId)).toEqual(['active'])
+    expect((await pool.query('SELECT id, reference_state FROM demo_requests ORDER BY reference_at DESC LIMIT 1')).rows).toEqual([{ id: newer.requestId, reference_state: 'active' }])
+  })
+
   it('drops nothing while the file cannot be published', async () => {
     const demo = await runningDemo()
     await endDemo(pool, demo.sessionId, 'operator')

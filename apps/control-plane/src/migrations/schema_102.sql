@@ -3,7 +3,7 @@
 -- privileges. Visitor data lives in demo_requests (and the text of a quote) only, and goes when the demo ends or a day after the request.
 
 -- One row per submitted form. `id` is the challenge id the site holds and the id of the reference on the CRM lead. `email_key` is an HMAC of
--- the lowercase address without its +tag: it outlives the visitor's fields and names nobody.
+-- the lowercase address without its +tag, one per person: it outlives the visitor's fields and names nobody.
 CREATE TABLE demo_requests (
   id uuid PRIMARY KEY,
   email_key bytea NOT NULL CHECK (octet_length(email_key) = 32),
@@ -27,8 +27,9 @@ CREATE INDEX demo_requests_lead ON demo_requests (lead_id, reference_at DESC) WH
 CREATE INDEX demo_requests_unpurged ON demo_requests (created_at) WHERE purged_at IS NULL;
 
 -- The one live code of an address, whichever request asked for it, so the five attempts belong to the code and a new form never adds more.
+-- `exact_email_key` is an HMAC of the lowercase address with its +tag: a code proves one address, never another variant of it.
 CREATE TABLE demo_codes (
-  email_key bytea PRIMARY KEY CHECK (octet_length(email_key) = 32),
+  exact_email_key bytea PRIMARY KEY CHECK (octet_length(exact_email_key) = 32),
   code_digest bytea NOT NULL CHECK (octet_length(code_digest) = 32),
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
   expires_at timestamptz NOT NULL

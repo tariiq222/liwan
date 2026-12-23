@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { migrate } from '../../db.js'
 import { CrmError } from '../crm-client.js'
-import { demoHandler, DEMO_START_LIMIT, type DemoHandlerOptions } from '../http.js'
+import { demoHandler, DEMO_RESEND_LIMIT, DEMO_START_LIMIT, type DemoHandlerOptions } from '../http.js'
 import { createLeadDelivery } from '../lead-delivery.js'
-import { domainSuffix, fakeCrm, fakeMail, resetDemo, service, settings, signed, url } from './support-surface.js'
+import { domainSuffix, fakeCrm, fakeMail, receivedRequest, resetDemo, service, settings, signed, url } from './support-surface.js'
 
 const form = { name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', mobile: '+966500000001', lang: 'ar', turnstile_token: 'good' }
 const running = new AbortController().signal
@@ -23,6 +23,10 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
   const start = (h: ReturnType<typeof handler>, body: Record<string, unknown> = form, ip?: string) => {
     const request = signed('start', body, { ip })
     return h('/v1/customer/demo/start', 'POST', request.raw, request.headers)
+  }
+  const resend = (h: ReturnType<typeof handler>, challenge_id: string, ip?: string) => {
+    const request = signed('resend', { challenge_id }, { ip })
+    return h('/v1/customer/demo/resend', 'POST', request.raw, request.headers)
   }
   const requests = async () => (await pool.query('SELECT * FROM demo_requests ORDER BY created_at')).rows
   const deliveries = async () => (await pool.query('SELECT count(*)::int AS n FROM demo_deliveries')).rows[0].n
@@ -131,20 +135,36 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
     expect((await start(h, {}, '203.0.113.11')).status).toBe(422)
   })
 
+  it('bounds the resends of one visitor address, apart from its forms', async () => {
+    const h = handler()
+    const unknown = '00000000-0000-4000-8000-000000000009'
+    for (let n = 0; n < DEMO_RESEND_LIMIT.max; n++) expect((await resend(h, unknown)).status).toBe(404)
+    expect(await resend(h, unknown)).toMatchObject({ status: 429, data: { code: 'rate_limited' } })
+    expect((await resend(h, unknown, '203.0.113.11')).status).toBe(404)
+    expect((await start(h, {})).status).toBe(422)
+  })
+
+  it('keeps no other visitor out while resends only wait for their answer', async () => {
+    const h = handler()
+    const waiting = await Promise.all(Array.from({ length: 8 }, (_, n) => receivedRequest(pool, `v${n}@company.example.com`, n + 100)))
+    const began = performance.now()
+    const resends = waiting.map(({ id }, n) => resend(h, id, `198.51.100.${n}`))
+    await vi.waitFor(async () => expect((await pool.query('SELECT 1 FROM demo_codes')).rowCount).toBe(8), { timeout: 10_000, interval: 10 })
+    expect(await start(h)).toMatchObject({ status: 200 })
+    expect((await Promise.all(resends)).map(answer => answer.status)).toEqual(Array(8).fill(200))
+    expect(performance.now() - began).toBeGreaterThanOrEqual(2000)
+  })
+
   it('resends to an accepted request only, within a day of it', async () => {
     const h = handler()
-    const resend = (challenge_id: string) => {
-      const request = signed('resend', { challenge_id })
-      return h('/v1/customer/demo/resend', 'POST', request.raw, request.headers)
-    }
     await start(h)
     const [row] = await requests()
     await pool.query("UPDATE demo_deliveries SET created_at = now() - interval '2 minutes'")
-    expect(await resend(row.id)).toEqual({ status: 200, data: { challenge_id: row.id, resend_after_seconds: 60 } })
+    expect(await resend(h, row.id)).toEqual({ status: 200, data: { challenge_id: row.id, resend_after_seconds: 60 } })
     expect(mail.sent).toHaveLength(2)
-    expect(await resend('00000000-0000-4000-8000-000000000009')).toMatchObject({ status: 404, data: { code: 'not_found' } })
+    expect(await resend(h, '00000000-0000-4000-8000-000000000009')).toMatchObject({ status: 404, data: { code: 'not_found' } })
     await pool.query("UPDATE demo_requests SET created_at = now() - interval '25 hours'")
-    expect(await resend(row.id)).toMatchObject({ status: 404 })
+    expect(await resend(h, row.id)).toMatchObject({ status: 404 })
     expect(mail.sent).toHaveLength(2)
   })
 })

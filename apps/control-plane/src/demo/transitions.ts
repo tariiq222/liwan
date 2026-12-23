@@ -28,6 +28,14 @@ export async function setReference(client: Db, requestId: string, state: Referen
   await enqueueOutbox(client, { kind: DEMO_REFERENCE_KIND, aggregate_id: requestId, dedupe_key: `${state}:${rows[0].since}`, payload: { request_id: requestId } })
 }
 
+/** The end of a demo is news for its lead only while no newer request of that lead has a state of its own there. */
+export async function endReference(client: Db, requestId: string): Promise<void> {
+  const { rows } = await client.query<{ superseded: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM demo_requests n WHERE n.lead_id = r.lead_id AND n.reference_state IS NOT NULL AND (n.created_at, n.id) > (r.created_at, r.id)) AS superseded
+       FROM demo_requests r WHERE r.id = $1`, [requestId])
+  if (!rows[0]!.superseded) await setReference(client, requestId, 'ended')
+}
+
 /** `pending` must not cover what a live demo, a cooldown or a newer form of the same address already says about the lead. */
 export async function pendingReferenceAllowed(client: Db, requestId: string): Promise<boolean> {
   const { rows } = await client.query<{ allowed: boolean }>(

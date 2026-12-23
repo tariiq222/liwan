@@ -45,6 +45,56 @@ describe.skipIf(!url)('a running demo whose database may be gone', { timeout: 60
     expect(await queuedReferences(pool, demo.requestId)).toEqual(['active', 'ended'])
   })
 
+  describe('while the worker runs, before its next look for missing databases', () => {
+    /** One process that has just looked, then a file that somebody reset, then the demo of another visitor. */
+    async function resetUnderWorker(lose: (database: string) => Promise<void> | void) {
+      const demo = await startDemo(pool)
+      const engine = engineOf(pool, host)
+      await engine.tick()
+      const session = await sessionRow(pool, demo.sessionId)
+      expect(await host.publishedHosts()).toEqual([session.host])
+      await lose(session.database_name)
+      await host.resetRegistry()
+      const other = await startDemo(pool)
+      const seen = watchFile()
+      for (let tick = 0; tick < 4; tick++) await engine.tick()
+      return { demo, session, seen, otherHost: (await sessionRow(pool, other.sessionId)).host }
+    }
+
+    it.each([
+      ['with its classification', (database: string) => host.loseDatabase(database)],
+      ['alone', (database: string) => { host.databases.delete(database) }],
+    ])('is not put back on a reset file by the publication of another demo when the database went %s', async (_name, lose) => {
+      const { demo, session, seen, otherHost } = await resetUnderWorker(lose)
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen.flat()).not.toContain(session.host)
+      expect(await host.publishedHosts()).toEqual([otherHost])
+      expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'dropped', end_reason: 'database_missing' })
+    })
+
+    it('comes back once a probe has seen its database', async () => {
+      const { demo, session, otherHost } = await resetUnderWorker(() => {})
+      expect(host.calls.filter(call => call === 'extend')).toHaveLength(1)
+      expect(await host.publishedHosts()).toEqual([session.host, otherHost].sort())
+      expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'active', registry_published: true })
+    })
+
+    it('is not put back either when the file is reset during the effect of another demo', async () => {
+      const demo = await startDemo(pool)
+      const engine = engineOf(pool, host)
+      await engine.tick()
+      const { host: name, database_name: database } = await sessionRow(pool, demo.sessionId)
+      const other = await startDemo(pool)
+      host.after = async () => { host.after = () => {}; await host.loseDatabase(database); await host.resetRegistry() }
+      await engine.tick()
+      expect(host.calls).toEqual(['clone', 'clone'])
+      expect(await host.publishedHosts()).toEqual([(await sessionRow(pool, other.sessionId)).host])
+      await engine.tick(); await engine.tick()
+      expect(await host.publishedHosts()).not.toContain(name)
+      expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ end_reason: 'database_missing' })
+    })
+  })
+
   it('is not published for the first time either when the worker died before it could be', async () => {
     const demo = await runningDemo()
     await host.resetRegistry()

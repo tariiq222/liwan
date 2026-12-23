@@ -91,6 +91,15 @@ describe('demo routes', () => {
     expect(db.statements).toEqual([])
   })
 
+  it('refuses a text the lead intake would refuse, before it reaches the database', async () => {
+    const h = handler()
+    for (const message of ['a\u0000b', 'a\u0085b', 'a\ud800b'])
+      expect(await call(h, 'quote', signed('quote', { message }, { tenant })), JSON.stringify(message)).toMatchObject({ status: 422, data: { code: 'validation_failed' } })
+    for (const bad of [{ page_url: 'https://site.example.test/a\u0000b' }, { name: 'Sara\u202e' }])
+      expect(await call(h, 'start', signed('start', { ...bodies.start, ...bad }))).toMatchObject({ status: 422, data: { code: 'validation_failed' } })
+    expect([db.statements, checked]).toEqual([[], 0])
+  })
+
   it('answers the fixed refusals of a demo that is not there', async () => {
     const h = handler()
     expect(await call(h, 'resend')).toMatchObject({ status: 404, data: { code: 'not_found' } })
