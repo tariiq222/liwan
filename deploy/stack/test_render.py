@@ -154,10 +154,32 @@ class PlatformSite(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(render.StackError, '^CONTROL_PLATFORM_DOMAIN must be one hostname'):
                 render.render_stack({**ENV_ON, render.PLATFORM_DOMAIN: value})
 
+    def test_a_label_caddy_reads_as_punycode_is_refused(self):
+        for value in ('xn--zz.test', 'xn--0.test', 'a.xn--b', 'XN--zz.test', 'ab--cd.test'):
+            with self.subTest(value=value), self.assertRaisesRegex(render.StackError, '^CONTROL_PLATFORM_DOMAIN must not have a label') as raised:
+                render.render_stack({**ENV_ON, render.PLATFORM_DOMAIN: value})
+            self.assertNotIn(value, str(raised.exception))
+        render.render_stack({**ENV_ON, render.PLATFORM_DOMAIN: 'a--b.example.test'})
+
+    def test_the_host_of_another_site_is_compared_without_its_scheme_port_and_path(self):
+        for address in ('p.test', 'P.test:443', 'https://p.test:443', 'http://p.test:80', 'p.test/', 'http://p.test/x', 'http://a.test,p.test:443',
+                        'http://a.test https://p.test/'):
+            for name in ('DOMAIN', *render.OTHER_SITES):
+                with self.subTest(name=name, address=address), self.assertRaisesRegex(render.StackError, f'must differ from the hosts of {name}:'):
+                    render.render_stack({**ENV_ON, render.PLATFORM_DOMAIN: 'p.test', name: address})
+        with self.assertRaisesRegex(render.StackError, 'must differ from the hosts of LIWAN_RESTORE_DOMAIN:'):
+            render.render_stack({**ENV_ON, render.PLATFORM_DOMAIN: 'p.test', 'LIWAN_RESTORE_DOMAIN': 'a.test p.test'})
+
+    def test_a_wildcard_a_parent_and_the_dotted_spelling_are_other_sites(self):
+        for name, address in (('DOMAIN', 'http://test, http://*.test'), ('DOMAIN', 'http://p.test.'), ('DOMAIN', 'http://a.p.test:443'),
+                              ('LIWAN_RESTORE_DOMAIN', 'p.test')):
+            with self.subTest(name=name, address=address):
+                render.render_stack({**ENV_ON, render.PLATFORM_DOMAIN: 'p.test', name: address})
+
     def test_a_host_another_site_of_the_edge_has_is_refused_naming_both_settings(self):
         for name, other in (('CONTROL_WEBHOOK_DOMAIN', 'Hooks.example.test'), ('ADMIN_DOMAIN', 'hooks.example.test'),
                             ('LIWAN_TIKTOK_RELAY_HOST', 'hooks.example.test'), ('DOMAIN', 'http://a.example.test, http://hooks.example.test')):
-            with self.subTest(name=name), self.assertRaisesRegex(render.StackError, f'^CONTROL_PLATFORM_DOMAIN must differ from {name}'):
+            with self.subTest(name=name), self.assertRaisesRegex(render.StackError, f'^CONTROL_PLATFORM_DOMAIN must differ from the hosts of {name}'):
                 render.render_stack({**ENV_ON, render.PLATFORM_DOMAIN: 'hooks.example.test', name: other})
         for name, reserved in render.OTHER_SITES.items():
             self.assertIn(f'{{{name}:-{reserved}}}', (render.STACK / 'compose.yml').read_text(encoding='utf-8'))
@@ -175,6 +197,48 @@ class EnvParsing(unittest.TestCase):
             self.assertEqual(values, read_env_file(path))
         self.assertEqual({'LIWAN_STACK_COMMERCIAL_EDGE': 'true', 'LIWAN_STACK_DB_HOST_LINK': 'false', 'PLAIN': 'a#b', 'QUOTED': 'a#b'}, values)
         self.assertEqual({True, False}, set(render.toggles_of(values).values()))
+
+
+class PlainPlatformLines(unittest.TestCase):
+    """Compose reads more env forms than the parser: a line only Compose reads would reach the proxy unchecked."""
+    BAD = {'LIWAN_PLATFORM_ALLOW': ('0.0.0.0/0', '8.8.8.8'), 'CONTROL_PLATFORM_DOMAIN': ('https://x.test/y', 'x.test')}
+
+    def write(self, directory, text):
+        path = Path(directory) / 'x.env'
+        path.write_bytes(text.encode('utf-8'))
+        return path
+
+    def test_every_form_but_one_plain_line_is_refused_by_name_without_echoing_it(self):
+        forms = ('export {n}={bad}', 'export\t{n}={bad}', '{n}: {bad}', '{n}={good}\n{n}: {bad}', '{n}={good}\nexport {n}={bad}', '{n}:{bad} = x',
+                 '{n}', '\ufeff{n}={bad}', 'X="a" {n}={bad}', '{n}={good}\x0c {bad}', '{n}={bad}\nX=1\r{n}={good}', '{n}={good}\x1c',
+                 '{n}={bad}\n# note\x85{n}={good}', '{n}={bad}\nX="\n{n}={good}\n"', '{n}={good} {n}={bad}', '\u00a0{n}={bad}')
+        with tempfile.TemporaryDirectory() as directory:
+            for name, (bad, good) in self.BAD.items():
+                for form in forms:
+                    path = self.write(directory, 'A=1\n' * (not form.startswith('\ufeff')) + form.format(n=name, bad=bad, good=good) + '\n')
+                    with self.subTest(name=name, form=form), self.assertRaisesRegex(render.StackError, f'^{name} must be set by one plain') as raised:
+                        render.read_env(path)
+                    self.assertNotIn(bad, str(raised.exception))
+
+    def test_the_forms_both_read_alike_and_comments_are_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, (_, good) in self.BAD.items():
+                for line in ('{n}={good}', '  {n} = {good} ', '{n}="{good}"', "{n}='{good}'", '{n}={good}\r', '# {n}: note\n#{n}=x\n{n}={good}',
+                             '# the caf\u00e9 of {n}\n{n}={good}'):
+                    with self.subTest(name=name, line=line):
+                        self.assertEqual(good, render.read_env(self.write(directory, line.format(n=name, good=good) + '\nMY_' + name + '_X: 1\n'))[name])
+            self.assertEqual({}, render.read_env(self.write(directory, '# export LIWAN_PLATFORM_ALLOW=0.0.0.0/0\n')))
+
+    def test_the_bundle_of_the_release_refuses_them_too(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch('sys.stderr', new_callable=io.StringIO) as stderr:
+            out = Path(directory) / 'out'
+            out.mkdir()
+            out.chmod(0o700)
+            extra = self.write(directory, 'export LIWAN_PLATFORM_ALLOW=0.0.0.0/0\n')
+            self.assertEqual(1, render.main(['bundle', '--env-file', str(Bundle.ENV), '--env-file', str(extra), '--out', str(out)]))
+            self.assertEqual([], list(out.iterdir()))
+        self.assertIn('LIWAN_PLATFORM_ALLOW', stderr.getvalue())
+        self.assertNotIn('0.0.0.0', stderr.getvalue())
 
 
 class Bundle(unittest.TestCase):

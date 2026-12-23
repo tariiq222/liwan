@@ -76,8 +76,24 @@ def read_env(*paths: Path) -> dict[str, str]:
     """Merge env files in order (later wins), parsed exactly as the release command parses them (``common.parse_env_text``)."""
     values: dict[str, str] = {}
     for path in paths:
-        values.update(parse_env_text(Path(path).read_text(encoding='utf-8')))
+        text = Path(path).read_bytes().decode('utf-8')  # the line ends as Compose sees them
+        for name in (PLATFORM_DOMAIN, PLATFORM_ALLOW):
+            require_plain_line(text, name)
+        values.update(parse_env_text(text))
     return values
+
+
+def require_plain_line(text: str, name: str) -> None:
+    """Refuse an env file that sets ``name`` in a way Compose reads and ``parse_env_text`` does not (``export``, a colon, a byte
+    order mark, a line of another variable, an exotic line break): Compose would hand the proxy a value never checked here. One
+    ``NAME=value`` line of printable ASCII is read alike by both; the line itself is never echoed."""
+    mention = re.compile(rf'(?<![A-Za-z0-9_]){name}(?![A-Za-z0-9_])')
+    plain = re.compile(rf'[ \t]*{name}[ \t]*=[ -~\t]*\r?')
+    comment = re.compile(r'[ \t]*#')
+    lines = [line for line in text.split('\n')
+             if mention.search(line) and not (comment.match(line) and len(line.splitlines()) == 1)]
+    if len(lines) > 1 or any(not plain.fullmatch(line) or len(mention.findall(line)) > 1 for line in lines):
+        raise StackError(f'{name} must be set by one plain {name}=value line of the env file')
 
 
 def toggles_of(env: dict[str, str]) -> dict[str, bool]:
@@ -165,16 +181,25 @@ def is_public_network(entry: str) -> bool:
     return not any(network.overlaps(item) for item in special)
 
 
+def site_hosts(addresses: str) -> list[str]:
+    """The hosts of a list of Caddy site addresses, whatever scheme, port or path each carries. A trailing dot is kept: Caddy serves
+    ``a.test.`` and ``a.test`` as two sites."""
+    return [address.split('://')[-1].split('/')[0].split(':')[0] for address in re.split(r'[,\s]+', addresses.lower())]
+
+
 def check_platform_site(env: dict[str, str]) -> None:
     """Refuse a host or an address list of the Liwan instance's edge site that is not what it must be; unset is valid (closed)."""
     domain = env.get(PLATFORM_DOMAIN, '')
     if domain and not (domain.isascii() and HOSTNAME.fullmatch(domain.lower())):
         raise StackError(f'{PLATFORM_DOMAIN} must be one hostname, without a scheme, port or path')
-    taken = {name: [env.get(name) or reserved] for name, reserved in OTHER_SITES.items()}
-    taken['DOMAIN'] = [address.split('://')[-1] for address in re.split(r'[,\s]+', env.get('DOMAIN', ''))]
-    for name, hosts in taken.items():
-        if domain and domain.lower() in (host.lower() for host in hosts):
-            raise StackError(f'{PLATFORM_DOMAIN} must differ from {name}: two sites of one host stop the edge')
+    # Caddy does not load a malformed `xn--` label; an encoded name is never needed here.
+    if any(label[2:4] == '--' for label in domain.split('.')):
+        raise StackError(f'{PLATFORM_DOMAIN} must not have a label with hyphens in its third and fourth place')
+    sites = {'DOMAIN': env.get('DOMAIN', ''), 'LIWAN_RESTORE_DOMAIN': f"*.restore.{env.get('LIWAN_RESTORE_DOMAIN', '')}",
+             **{name: env.get(name) or reserved for name, reserved in OTHER_SITES.items()}}
+    for name, addresses in sites.items():
+        if domain and domain.lower() in site_hosts(addresses):
+            raise StackError(f'{PLATFORM_DOMAIN} must differ from the hosts of {name}: two sites of one host stop the edge or hide one')
     for number, entry in enumerate(filter(None, env.get(PLATFORM_ALLOW, '').split(' ')), 1):
         if not is_public_network(entry):
             raise StackError(f'{PLATFORM_ALLOW} entry {number} is not a public address or CIDR range (separate entries with spaces, '
