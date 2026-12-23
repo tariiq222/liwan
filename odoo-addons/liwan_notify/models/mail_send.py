@@ -68,8 +68,10 @@ class LiwanMailSend(models.AbstractModel):
         Where the domain provider is configured it is ``"<Company name>" <local@verified-domain>`` from the tenant's
         ``liwan.mail.domain``, and a ``LiwanMailRefused`` (``mail_domain_unverified`` or ``mail_paused``) when that
         domain may not send. Where it is not configured (``non_saas``, or an installation without OCI) it is the
-        operator's sender, or ``None`` when none is configured (spec 5.6).
+        operator's sender, or ``None`` when none is configured (spec 5.6). A demo has no sender, whatever its domain.
         """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return None
         domains = self.env['liwan.mail.domain']
         if not domains._liwan_provider_configured():
             return self.env['liwan.outbound.mail']._liwan_sender()

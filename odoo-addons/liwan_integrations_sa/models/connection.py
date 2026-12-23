@@ -258,6 +258,8 @@ class LiwanIntegrationConnection(models.Model):
         authorization is not sent to the provider again. The administrator's test sets it.
         """
         self.ensure_one()
+        # Asked before the credentials are handed out, so a refused call leaves the connection as it was.
+        self.env['liwan.entitlement.service']._liwan_require_external_comms()
         if self._liwan_definition()['auth'] == AUTH_OAUTH:
             credentials = {'access_token': self._liwan_oauth_fresh(recheck_marked)}
         else:
