@@ -51,8 +51,13 @@ class AccountMove(models.Model):
         concurrent transaction that claimed the same invoice makes this write fail with a serialization error (Odoo
         retries the request, which then finds the claim and emits nothing), and a rollback undoes both the claim and
         the event. Each event belongs to the invoice's own company, not to the company of the user.
+
+        Elevated on purpose (one documented case in tools/arch_documented_sudo.json): stock's ``account.move.write``
+        reads the journal, and the event reads the products and the customer. A branch invoice may use those of its
+        parent company, which a payer scoped to the branch cannot read; the announcement must neither refuse the
+        payment nor depend on who paid.
         """
-        claimed = self.filtered(lambda move: move._liwan_paid_announceable()).sorted('id')
+        claimed = self.sudo().filtered(lambda move: move._liwan_paid_announceable()).sorted('id')
         if not claimed:
             return
         claimed.write({'liwan_paid_announced_at': fields.Datetime.now()})

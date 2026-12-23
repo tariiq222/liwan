@@ -167,6 +167,36 @@ class TestFinanceInvoicePaidEvent(LiwanFinanceWriteCase):
         self.assertEqual(self.api('POST', PAYMENTS, json=body).status_code, 201)
         self.assertEqual(self.data_of(self.only_event())['invoice_id'], move.id)
 
+    def test_a_branch_payer_announces_an_invoice_that_uses_the_records_of_the_parent(self):
+        """The payment is scoped to the branch: the invoice's journal and product belong to the parent, which the payer's
+        request cannot read, and neither may refuse the payment or empty the event."""
+        branch = self.env['res.company'].create({'name': 'Paid Event Branch', 'parent_id': self.company.id})
+        self.manager.company_ids = [Command.link(branch.id)]
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id, 'company_id': branch.id,
+        })
+        accounts = self.env['account.account'].search([('company_ids', 'in', self.company.ids)])
+        self.customer.with_company(branch).property_account_receivable_id = accounts.filtered(
+            lambda account: account.account_type == 'asset_receivable')[:1]
+        bank = self.env['account.journal'].with_company(branch).create({
+            'name': 'Paid Event Branch Bank', 'code': 'PEBB', 'type': 'bank', 'company_id': branch.id,
+        })
+        self.subscribe(branch)
+        self.crm.company_id = self.company
+        income = accounts.filtered(lambda account: account.account_type == 'income')[:1]
+        move = self.make_move(company=branch, lines=[self.line(self.crm, 5, account_id=income.id)])
+        self.assertEqual((move.company_id, move.journal_id.company_id), (branch, self.company))
+        paid = self.api('POST', PAYMENTS, json={
+            'invoice_ids': move.ids, 'amount': move.amount_residual, 'payment_date': '2026-11-01', 'journal_id': bank.id,
+        })
+        self.assertEqual(paid.status_code, 201, paid.text)
+        self.assertEqual(self.data_of(self.only_event(branch)), {
+            'invoice_id': move.id, 'customer_external_ref': CUSTOMER_REF,
+            'lines': [{'product_code': 'APP-CRM', 'quantity': 5}],
+        })
+        self.assertFalse(self.events(self.company))
+        self.assertEqual(move.write_uid, self.manager)
+
     def test_an_online_payment_transaction_announces_it_once(self):
         move = self.make_move()
         provider = self.env['payment.provider'].sudo().search([('code', '=', 'paymob'), ('company_id', '=', self.company.id)])

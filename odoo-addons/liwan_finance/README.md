@@ -1586,6 +1586,8 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   migration marks every already paid invoice). Odoo's REPEATABLE READ makes a concurrent claim fail with a serialization
   error that Odoo retries. A copy or a reversal does not inherit the mark. An invoice unreconciled and paid again is not
   announced again, and a refund is its own later fact.
+- The claim and the event data are elevated (documented `sudo()` case): a branch invoice may use the journal and products of
+  its parent company, which a payer scoped to the branch cannot read, and announcing must not refuse the payment.
 
 ## Fiscal positions and Saudi import VAT
 
