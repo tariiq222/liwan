@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
 import { tenantRetiringSql } from '../commercial/tenant-deletion-read.js'
+import { declareWriter, type TenantSource } from './source.js'
 
 type Queryable = Pick<PoolClient, 'query'>
 /**
@@ -51,4 +52,22 @@ export async function recordStatusPushFailure(client: Queryable, tenantId: strin
 /** The tenant's database may hold any status (provisioned or restored): the status is asserted again. */
 export async function forgetPushedStatus(client: Queryable, tenantId: string): Promise<void> {
   await client.query('UPDATE entitlement_state SET status_pushed=NULL,status_failures=0,status_next_at=NULL WHERE control_tenant_id=$1', [tenantId])
+}
+
+/** What a source asks for: active, suspended for non-payment, or ended (terminal). */
+export type WantedStatus = { status: 'active' } | { status: 'suspended'; reason: 'non_payment' } | { status: 'ended' }
+
+/**
+ * Writes the status a source wants for a tenant that source feeds, as the source. A change from the stored status and
+ * reason only (`false`: nothing changed, or the tenant is another source's or ended). The reason is NULL for `active` and
+ * `ended`; a `vendor` suspension is a lockout only the vendor lifts, so it yields to `ended` alone.
+ */
+export async function writeSourceStatus(client: Queryable, source: TenantSource, tenantId: string, wanted: WantedStatus): Promise<boolean> {
+  await declareWriter(client, source)
+  const reason = wanted.status === 'suspended' ? wanted.reason : null
+  const written = await client.query(`UPDATE entitlement_state SET status=$3::text,suspension_reason=$4::text,ended_at=CASE WHEN $3::text='ended' THEN now() END
+    WHERE control_tenant_id=$1 AND source=$2 AND status<>'ended'
+      AND (status,suspension_reason) IS DISTINCT FROM ($3::text,$4::text)
+      AND (suspension_reason IS DISTINCT FROM 'vendor' OR $3::text='ended')`, [tenantId, source, wanted.status, reason])
+  return written.rowCount === 1
 }

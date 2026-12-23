@@ -1,0 +1,115 @@
+# liwan_subscriptions_finance
+
+The bridge between Subscriptions and Finance (rank 5, `auto_install`). It makes the customer invoice of the period a
+subscription has due and tells Subscriptions what happens to that invoice. It defines no model, no route and no `sudo()`;
+all policy (what is due, what a payment, a void or a refund means, the grace and suspension clocks) stays in
+`liwan_subscriptions`. This document describes what the code does today.
+
+Depends on `liwan_subscriptions` and `liwan_finance`.
+
+## What it adds
+
+- `account.move.liwan_subscription_id`: the subscription an invoice bills (readonly, not copied, restrict on delete,
+  `check_company`). Nothing in the API writes it; only the hourly run sets it.
+- A subscription's unit price excludes tax, while a company (LiwanOS starts each at `tax_included`) may keep prices tax
+  included. On a subscription invoice and on the credit notes of that invoice the bridge asks stock's own `total_excluded`
+  computation for the lines (`_prepare_product_base_line_for_taxes_computation`), so the untaxed total is the charge exactly
+  and VAT is added on top. The document decides, not the line: lines that Finance rewrites on an edit keep the same mode.
+- `account.group_account_invoice` implies `liwan_subscriptions.group_subscriptions_billing`, so anyone who may post or
+  reconcile an invoice may report its facts. A seller with no Finance role holds only the Subscriptions groups.
+- An hourly `ir.cron` (`model._liwan_run_billing()`, as `base.user_root`, no `sudo()`).
+- Hooks: `liwan.subscription._liwan_invoicing_linked()` is true while `finance.enabled` can be read (included or retained),
+  so the grace clock waits for an invoice; `_liwan_on_ended()` calls `super()` and then triggers the hourly run.
+
+## The hourly run
+
+It does nothing unless `subscriptions.enabled` **and** `finance.enabled` are writable for the tenant. Each subscription is
+taken with `_liwan_try_lock` (one another transaction holds is skipped), works in its own savepoint in its own company
+(`with_company`), and its progress is committed before the next (`ir.cron._commit_progress`). One that fails is logged and
+the rest go on. In order:
+
+1. **Catch-up.** Every unsettled charge that has an invoice: an invoice that is gone, not posted any more or reversed is
+   reported voided; one settled by a real payment is reported paid. This repairs what a hook could not tell (a payment
+   cancelled in a way that fires no hook, a row changed outside the ORM).
+2. **Invoicing**, per live subscription and per ended one with an open invoice:
+
+   - the due charge is `liwan.subscription._liwan_due_charges()` (amount above 0, from the due day; no advance invoicing);
+   - the invoices left alone: one a charge carries, and a reversed one. On an ended subscription only the invoice of a
+     settled charge is left alone, so a period whose money came back (a bounced cheque, an unreconciled payment) keeps its
+     receivable;
+   - an invoice **bills** a due charge when its `invoice_origin` is `<reference> <period_start>/<period_end>`, and customer,
+     company, currency, products, quantities and prices match, with no discount and an untaxed total equal to the charge;
+   - an open one that bills the due charge is **adopted**: a posted one (paid or partly paid included) is reported created,
+     then paid when a payment or bank line settled it; a waiting draft that was never posted is posted. Any other draft or
+     unpaid invoice is **retired**: a draft never posted is deleted, anything else is cancelled, and the audit log gets
+     `invoice_deleted` or `invoice_cancelled`. A draft that was posted before is never deleted or posted by the run, only
+     cancelled when stale. An invoice with money on it that no longer bills the charge is left alone;
+   - a new invoice is made only when a charge is due, nothing was adopted and no posted, unreversed invoice carries that
+     period: the company's own sale journal, the company currency, `invoice_date` = the subscription's today, due date =
+     invoice date, no payment term, lines `product | quantity | price_unit` named `<product> | <period_start> - <period_end>`,
+     the taxes left to Finance (the key is omitted). The untaxed total must equal the charge or the draft is not kept. It is
+     then posted (`action_post`);
+   - an ended subscription is never invoiced; its unpaid invoices that no settled charge carries are cancelled, which
+     reports them voided. One that ZATCA made final stays open and is logged again in each run, for the accountant.
+
+A refusal of Finance (locked period, approval or segregation rule, ZATCA, a missing journal) leaves the draft as it is, with
+a warning in the log and no charge, so the grace clock does not start; the same draft is tried again in the next run.
+
+## Hooks on the invoice
+
+| Event | Hook | Report to Subscriptions |
+| --- | --- | --- |
+| A linked draft is posted | `_post` (the subscription is locked first, the due check runs under the lock) | `_liwan_report_invoice_created` for the moves Finance returned as posted; a refusal (409) undoes the post. A draft that does not bill the charge due today (not the next one) is refused. A charge that already carries the invoice (a settled one posted again) is neither checked nor reported |
+| The invoice is settled | `_invoice_paid_hook` | `_liwan_report_invoice_paid`, only when a payment or a bank statement line did it (not a write-off or a credit note alone); a partial payment fires nothing |
+| A posted invoice is reset or cancelled | `button_draft` (the subscription is locked first) | `_liwan_report_invoice_voided` |
+| A full credit note settles an unpaid invoice | `account.move.line._reconcile_post_hook` (payment state `reversed`) | `_liwan_report_invoice_voided` |
+| A credit note is paid back in money | `_invoice_paid_hook` of the credit note | `_liwan_report_invoice_refunded`, when the posted credit notes of the invoice that an outbound payment paid add up to its whole total |
+
+A credit-and-reissue correction (the credit note reconciled only against the invoice, no money out) reports nothing about
+the credit note; it only voids an unpaid invoice.
+
+## Sequences
+
+| # | Situation | What happens |
+| --- | --- | --- |
+| 1 | First invoice at the end of the founding period | on or after the first billing day: lock, due charge (sequence 0), create, amount check, post, `_post` reports created; the charge has the invoice and `invoiced_on` is the day. A second run changes nothing |
+| 2 | Invoice of the next cycle | the same, for the period after the coverage |
+| 3 | Late payment after a suspension | payment, `_invoice_paid_hook`, report paid: re-anchored, paid from today, active; a repeat answers `already` |
+| 4 | Payment after the subscription ended | ending triggers the run (nothing is voided in the seller's session); the run cancels the open unpaid invoice (voided). An invoice paid before that is kept and Subscriptions answers `ended_payment`, the charge is `paid_on_ended` and a refund is allowed |
+| 5 | A line added in the middle of a cycle | no call; a waiting draft goes stale and is rebuilt, a posted invoice keeps its frozen lines, the new line bills from the next charge |
+| 6 | The free days end | a free charge (amount 0) is never invoiced and the timers settle it as free; the first period after `free_until` bills the line in full |
+| 7 | Void | an unpaid invoice reset, cancelled or credited in full is reported voided; the charge keeps its row without an invoice and the next run adopts a live invoice that still matches or makes a new one |
+| 8 | Partial payment | no hook, no report; the clocks keep running |
+| 9 | Two workers | the one that loses `_liwan_try_lock` skips; the unique indexes of Subscriptions (one unsettled charge, one charge per invoice) back it up |
+| 10 | A crash between create and report | the invoice and the charge are one transaction; the only durable half-state is an unposted draft with no charge, reused by the next run when it still matches, else deleted or cancelled |
+| 11 | Credit note on a paid invoice | refunded only when money went back out; the refund of the latest settled period ends a live subscription, an older period only rings the seller |
+
+## Assumed defaults that need the owner
+
+- **D1** A draft that Finance will not post (approval or segregation rule, locked period) waits as a draft. Nothing starts a
+  grace clock, and the seller is alerted daily by Subscriptions (`await_invoice`). It needs the owner: the run is the
+  superuser, so a segregation rule that stops the creator from posting always stops it.
+- **D4** An invoice is due on the day it is issued.
+- **D5** No advance invoicing: nothing is invoiced before the period starts.
+- **D2** The refund rule is advisory until P4d or the owner decides: the bridge reports a credit note paid out in money
+  even after the founding period, when `_liwan_refund_allowed()` would answer no.
+  A refund is reported only for a full credit with money returned (an outbound payment reconciled to the credit note).
+  Gap: money returned by a bank statement line alone, a credit paid out in several credit notes where one is not paid out, or
+  a credit note reconciled to a new invoice is not a refund and is not reported.
+
+## Requests to `liwan_subscriptions`
+
+- **S2** `await_invoice` may ring on the due day itself, before the run has made the invoice.
+- **S3** No report exists for an invoice that goes from paid back to unpaid (a payment cancelled); the coverage stays moved.
+- **S4** A manual cover leaves a live posted invoice open; the bridge neither voids nor settles it.
+
+## Limits
+
+- A price typed on a subscription invoice draft or on its credit note is read as tax exclusive. Finance's preview route
+  computes without the document, so under `tax_included` it shows the tax as part of the price until the draft is saved.
+- A duplicate or a debit note of a subscription invoice is not linked to the subscription and follows the company's price
+  mode.
+- Only invoices in the company currency are made. A subscription in another currency is logged and not invoiced.
+- A payment reports the subscription while holding the invoice's reconciliation locks and then the subscription's row lock,
+  the opposite order from the run (subscription first). A deadlock is detected by the database and one side retries.
+- No route, serializer or UI is added here: a subscription's invoice is read through the charge's `invoice_id`.

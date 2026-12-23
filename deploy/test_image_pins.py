@@ -591,10 +591,10 @@ class TestRecordedRepositoryState(unittest.TestCase):
     def test_the_stack_declares_every_service_the_manifest_covers(self):
         self.assertEqual(services_in(self.report),
                          ['ai', 'ai-egress', 'control-admin', 'control-api', 'control-db', 'control-migrate',
-                          'control-worker', 'db', 'guard', 'odoo', 'odoo-egress', 'odoo-mail', 'pgbouncer',
+                          'control-worker', 'db', 'feedback-egress', 'guard', 'odoo', 'odoo-egress', 'odoo-mail', 'pgbouncer',
                           'proxy', 'restore-db', 'restore-odoo', 'tenant-storage', 'tenant-storage-egress', 'tiktok-relay',
                           'vendor-console', 'web'])
-        self.assertEqual(len(self.manifest.entries), 21)
+        self.assertEqual(len(self.manifest.entries), 22)
 
     def test_the_control_plane_and_the_vendor_console_are_released_images(self):
         # compose.production.yml runs them as liwan-control-plane and liwan-vendor-admin, so both are published and
