@@ -5,11 +5,14 @@ from odoo.addons.liwan_api.tests.common import (
     ai_engine_installed,
     skip_without_ai_engine,
 )
+from odoo.addons.liwan_pmo.models.ai_agent import TASK_STATES
+from odoo.addons.liwan_pmo.models.project_constants import STATUS_VALUES
 from odoo.addons.liwan_pmo.tests.common import LiwanPmoCase
 
 PMO_TOOLS = (
     'pmo.list_my_tasks', 'pmo.list_projects', 'pmo.get_project',
-    'pmo.get_project_finance_summary', 'pmo.update_task_state', 'pmo.draft_project',
+    'pmo.get_project_finance_summary', 'pmo.get_portfolio_summary', 'pmo.get_task_counts',
+    'pmo.update_task_state', 'pmo.draft_project',
 )
 
 
@@ -20,7 +23,7 @@ class TestPmoAiTools(LiwanPmoCase):
         """The tool catalog route belongs to liwan_ai; the registry checks below run without it."""
         skip_without_ai_engine(self, 'the /api/v1/ai/tools catalog is not served')
 
-    def test_pmo_declares_its_six_tools_over_existing_routes(self):
+    def test_pmo_declares_its_tools_over_existing_routes(self):
         tools = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()
         self.assertTrue(set(PMO_TOOLS) <= set(tools))
         routing = {
@@ -46,7 +49,8 @@ class TestPmoAiTools(LiwanPmoCase):
         names = {item['name'] for item in body['items']}
         self.assertEqual(names & set(PMO_TOOLS), {
             'pmo.list_my_tasks', 'pmo.list_projects', 'pmo.get_project',
-            'pmo.get_project_finance_summary', 'pmo.update_task_state',
+            'pmo.get_project_finance_summary', 'pmo.get_portfolio_summary', 'pmo.get_task_counts',
+            'pmo.update_task_state',
         })
 
     def test_manager_sees_the_project_draft_tool(self):
@@ -97,3 +101,38 @@ class TestPmoAiTools(LiwanPmoCase):
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'))
         self.authenticate('api_mgr', 'api_mgr_pass_123')
         self.assertEqual(self.api(tool['route']['method'], path).status_code, 200)
+
+    def test_portfolio_summary_tool_maps_filters_and_matches_route_shape(self):
+        tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()['pmo.get_portfolio_summary']
+        self.assertEqual(tool['capability'], 'pmo.projects.read')
+        self.assertEqual(tool['route'], {'method': 'GET', 'path': '/api/v1/reports/projects/summary'})
+        props = tool['input_schema']['properties']
+        self.assertEqual(set(props), {'q', 'status', 'mine'})
+        self.assertEqual(set(props['status']['enum']), STATUS_VALUES | {'unset'})
+        self.assertEqual(props['mine']['enum'], ['true', 'false'])
+        self.assertEqual(tool['input_map'], {'query': {'q': '$q', 'status': '$status', 'mine': '$mine'}})
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        response = self.api('GET', tool['route']['path'])
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        top_keys = {path.split('.')[0].removesuffix('[]') for path in tool['result_summary']}
+        self.assertTrue(top_keys <= set(body))
+
+    def test_task_counts_tool_requires_filter_and_matches_route_shape(self):
+        tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()['pmo.get_task_counts']
+        self.assertEqual(tool['capability'], 'pmo.tasks.read')
+        self.assertEqual(tool['route'], {'method': 'GET', 'path': '/api/v1/tasks/summary'})
+        schema = tool['input_schema']
+        self.assertEqual(schema['required'], ['filter'])
+        self.assertEqual(schema['properties']['filter']['enum'], ['mine', 'all'])
+        self.assertEqual(schema['properties']['state']['enum'], TASK_STATES)
+        self.assertIn('project_id', schema['properties'])
+        self.assertEqual(
+            tool['input_map'],
+            {'query': {'filter': '$filter', 'state': '$state', 'project_id': '$project_id'}},
+        )
+        self.assertEqual(tool['result_summary'], ['total', 'open', 'overdue', 'done'])
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        response = self.api('GET', tool['route']['path'] + '?filter=mine')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(set(response.json()), set(tool['result_summary']))

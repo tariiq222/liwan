@@ -10,9 +10,11 @@ from odoo import api, models
 from odoo.exceptions import AccessError
 
 from odoo.addons.liwan_api.models.ai_tool_registry import clip_text
+from odoo.addons.liwan_pmo.models.project_constants import STATUS_VALUES
 from odoo.addons.liwan_pmo.serializers.task import STATE_TO_API
 
 TASK_STATES = list(STATE_TO_API.values())
+PROJECT_STATUSES = [*sorted(STATUS_VALUES), 'unset']
 # What the confirmation card calls each task state: the labels of the task pages (``tasks.state`` in the web locales),
 # which tools/test_ai_preview_labels.py keeps equal.
 TASK_STATE_LABELS = {
@@ -93,6 +95,47 @@ PMO_AI_TOOLS = (
                         'budget_count', 'currency.name', 'currency.symbol'],
     ),
     _tool(
+        'pmo.get_portfolio_summary', 'read', 'pmo.projects.read',
+        'يعرض ملخص محفظة المشاريع وأعدادها وحالاتها والمهام المتأخرة ومجاميع الميزانيات كما يحسبها النظام',
+        'Show the project portfolio summary with counts by status, overdue tasks and budget totals as computed by the server',
+        route={'method': 'GET', 'path': '/api/v1/reports/projects/summary'},
+        input_schema={
+            'type': 'object',
+            'properties': {
+                'q': {'type': 'string', 'maxLength': 120},
+                'status': {'type': 'string', 'enum': PROJECT_STATUSES},
+                'mine': {'type': 'string', 'enum': ['true', 'false']},
+            },
+            'additionalProperties': False,
+        },
+        input_map={'query': {'q': '$q', 'status': '$status', 'mine': '$mine'}},
+        result_summary=[
+            'project_count', 'attention_project_count', 'overdue_task_count',
+            'status_counts[].status', 'status_counts[].count',
+            'totals[].currency.name', 'totals[].project_count', 'totals[].budgeted_project_count',
+            'totals[].planned', 'totals[].actual', 'totals[].remaining', 'totals[].over_budget_count',
+            'attention[].project.name', 'attention[].overdue_task_count',
+        ],
+    ),
+    _tool(
+        'pmo.get_task_counts', 'read', 'pmo.tasks.read',
+        'يعرض أعداد المهام الإجمالية والمفتوحة والمتأخرة والمنجزة كما يحسبها النظام',
+        'Show task counts (total, open, overdue and done) as computed by the server',
+        route={'method': 'GET', 'path': '/api/v1/tasks/summary'},
+        input_schema={
+            'type': 'object',
+            'properties': {
+                'filter': {'type': 'string', 'enum': ['mine', 'all']},
+                'state': {'type': 'string', 'enum': TASK_STATES},
+                'project_id': {'type': 'integer', 'minimum': 1},
+            },
+            'required': ['filter'],
+            'additionalProperties': False,
+        },
+        input_map={'query': {'filter': '$filter', 'state': '$state', 'project_id': '$project_id'}},
+        result_summary=['total', 'open', 'overdue', 'done'],
+    ),
+    _tool(
         'pmo.update_task_state', 'write_light', 'pmo.tasks.write',
         'ينقل مهمة إلى حالة أخرى بعد تأكيد المستخدم',
         'Move a task to another state after the user confirms',
@@ -151,14 +194,15 @@ PMO_AGENT = {
         'أنت وكيل المشاريع. قبل تجهيز مسودة مشروع ناقش المستخدم: اسأل سؤالين أو ثلاثة فقط (الغرض، الأهداف، المدة)، '
         'ثم اقترح أهدافًا منظمة ومعيار نجاح واضحًا في بيانات المشروع الأساسية '
         'ولا تطلب من المستخدم كتابة كل الحقول بنفسه. استدعِ أداة المسودة بعد أن تتضح الصورة. '
-        'عند الحديث عن الميزانية اعرض أرقام النظام كما هي.'
+        'عند الحديث عن الميزانية اعرض أرقام النظام كما هي. '
+        'خذ المجاميع والأعداد من أدوات الملخصات كما حسبها النظام.'
     ),
     'instructions_en': (
         'You are the projects agent. Before preparing a project draft, talk it through with the user: ask only two or '
         'three questions (purpose, objectives, timeline), then propose structured objectives and success_criteria '
         'in the core project payload; never ask the user to '
         'write every field. Call the draft tool once the picture is clear. Show budget figures exactly as the system '
-        'returns them.'
+        'returns them. Read totals and counts from the summary tools as the system computed them.'
     ),
     'pages': ['pmo', 'project'],
 }
