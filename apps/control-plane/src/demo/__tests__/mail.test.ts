@@ -16,6 +16,16 @@ describe('demo code mail', () => {
     expect(sent!.html).toContain('تجربة النظام')
   })
 
+  it('says between the instruction and the code how long the workspace lasts', async () => {
+    const mail = fakeMail()
+    await sendDemoCode(mail.adapter, input)
+    for (const body of [mail.sent[0]!.text, mail.sent[0]!.html!]) {
+      const places = ['Enter this code on the demo page', 'ستحصل على مساحة تجربة خاصة بك لمدة 24 ساعة.', 'You will get your own private trial workspace for 24 hours.', input.code].map(line => body.indexOf(line))
+      expect(places).not.toContain(-1)
+      expect(places).toEqual([...places].sort((a, b) => a - b))
+    }
+  })
+
   it('reports a refused send without the address the server quoted', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const mail = fakeMail()

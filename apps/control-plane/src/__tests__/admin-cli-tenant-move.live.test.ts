@@ -560,7 +560,7 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
     })
   })
 
-  it('schema_103: the registry audit holds the host operator as uid 0 and nobody else below 1', async () => {
+  it('schema_104: the registry audit holds the host operator as uid 0 and nobody else below 1', async () => {
     const w = await workspace(production)
     const insert = (issuer: string, uid: number) => transaction(production.pool, async client => {
       await client.query("INSERT INTO shared_registry_audit(snapshot_revision,control_tenant_id,actor_uid,issuer,reason,after_target) VALUES((SELECT COALESCE(max(snapshot_revision),0)+100000 FROM shared_registry_audit),$1,$2,$3,'Constraint check','{}')", [w.id, uid, issuer])

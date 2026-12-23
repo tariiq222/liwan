@@ -5,7 +5,7 @@ import { completeOutbox, enqueueOutbox, leaseOutboxRow } from '../commercial/out
 import { transaction } from '../db.js'
 import { raiseDemoAlert } from './alerts.js'
 import { CrmError, type CrmClient, type LeadForm } from './crm-client.js'
-import { clearVisitor, DEMO_INTAKE_KIND, pendingReferenceAllowed, setReference } from './transitions.js'
+import { clearVisitor, DEMO_INTAKE_KIND, lockAllocation, pendingReferenceAllowed, setReference } from './transitions.js'
 
 // A submitted form becomes a lead (design 1.2, R1 to R3): the request and its outbox row are stored first, then the intake is asked,
 // inline by `start` and again by the worker for as long as the row is pending.
@@ -55,6 +55,8 @@ export async function submitIntake(pool: Pool, crm: CrmClient, key: string, job:
     return refusalOf(error.field)
   }
   await transaction(pool, async client => {
+    // The sweep that ends an older form of this lead holds the same lock: it sees this `pending`, or writes before it.
+    await lockAllocation(client)
     const received = await client.query("UPDATE demo_requests SET intake_state='received', lead_id=$2 WHERE id=$1 AND intake_state='pending'", [job.requestId, leadId])
     if (received.rowCount && await pendingReferenceAllowed(client, job.requestId)) await setReference(client, job.requestId, 'pending')
     await completeOutbox(client, job.outboxId)
