@@ -1577,18 +1577,34 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   by `models/invoice_paid_event.py` from `_invoice_paid_hook`, in the transaction that pays the invoice: once per customer
   invoice (`out_invoice`, debit notes included; never credit notes, bills or receipts) that Odoo reports as `paid` or
   `in_payment`, whatever created it (payment route, bank reconciliation, payment gateway, zero total at posting).
+- An invoice settled by a received cheque is announced when the bank collects the cheque, not when it is recorded or
+  deposited, although Odoo reports it as `paid` from the recording on. `account.move.line._reconcile_post_hook` asks again
+  when the cheque's transit line, or the entry of its deposit, is matched. An invoice waits for every cheque reconciled with
+  it (other payments included), and a bounce announces nothing. The cheques section of the settings plays no part.
+- Current limit: a final invoice that deducts a down payment is announced when it is paid (or at posting if its total is
+  zero) even while the down payment invoice's cheque is uncollected or that invoice is unpaid, because only cheques
+  reconciled with the invoice itself are waited for.
 - `data` is exactly `{invoice_id, customer_external_ref, lines: [{product_code, quantity}]}`: the `res.partner.ref` of the
   commercial party (or null), and one entry per product line with a quantity above zero in sequence order (a line without
-  a product or without a code is sent with a null `product_code`). No totals, number or currency. Line quantities are the
-  invoiced quantities, not net of partial credit notes.
+  a product or without a code is sent with a null `product_code`). No totals, number or currency.
+- Quantities are net of the invoice's posted credit notes at the moment of the event, allocated to it or not. Credit lines
+  are matched by product, or by label for a line without one, and consume the invoice lines in document order, converted to
+  the unit of the invoice line. A line credited in full is left out, so `lines` can be empty; a credit above the invoiced
+  quantity, or in a unit that does not convert, is ignored. A credit note that only lowers the price but carries a quantity
+  counts as written. An invoice settled by credit notes alone (`reversed`) emits nothing, and a credit note posted after
+  the event changes nothing.
 - Exactly once: `liwan_paid_announced_at` is written and flushed before the emit. The announcement is decided once, also
   when nobody listens or the feature is off, so an endpoint created later never receives history (the `19.0.1.26.0`
-  migration marks every already paid invoice). Odoo's REPEATABLE READ makes a concurrent claim fail with a serialization
-  error: a request is retried, a cron (e.g. autopost posting a zero-total scheduled invoice) rolls back and its next run
-  does it, so nothing is lost or doubled. A copy or a reversal does not inherit the mark. An invoice unreconciled and paid again is not
-  announced again, and a refund is its own later fact.
-- The claim and the event data are elevated (documented `sudo()` case): a branch invoice may use the journal and products of
-  its parent company, which a payer scoped to the branch cannot read, and announcing must not refuse the payment.
+  migration marks every already paid invoice, except those that still wait for a cheque). Odoo's REPEATABLE READ makes a
+  concurrent claim fail with a serialization error: a request is retried, a cron (e.g. autopost posting a zero-total
+  scheduled invoice) rolls back and its next run does it, so nothing is lost or doubled. Two cheques clearing at once, or a
+  last payment and a clearing, conflict on the cheque's own row for the same reason, so neither overlooks the other. A copy
+  or a reversal does not inherit the mark. An invoice unreconciled and paid again is not announced again, and a refund is
+  its own later fact.
+- The claim, the event and the search for the invoices of a cleared cheque are elevated (documented `sudo()` cases): a
+  branch invoice may use the journal and products of its parent company, which a payer scoped to the branch cannot read, and
+  a cheque of the parent may settle an invoice of a branch its bank clerk cannot read; announcing must refuse neither the
+  payment nor the bank match.
 
 ## Fiscal positions and Saudi import VAT
 
