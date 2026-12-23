@@ -209,7 +209,8 @@ for entry in "${OTHER_IMAGES[@]}"; do ALL_IMAGES+=("$(tag_of "${entry%%:*}")"); 
 # Scan one image with Trivy (its official container reads a `docker save` tarball copied into it, so the daemon socket
 # is never mounted; the vulnerability database lives in an owned volume so it downloads once). Findings with no fix available are ignored. Every HIGH and
 # CRITICAL finding is listed on stderr; stdout carries "<critical> <high>". A scanner error (database download,
-# timeout, unreadable report) is a failure with its own message, never a pass.
+# timeout, unreadable report) is a failure with its own message, never a pass. The listed lines are also appended to
+# LIWAN_SCAN_FINDINGS when it is set (the image-scan workflow puts them in its alert).
 # trivy_run <image-tag> <trivy arguments>: the arguments scan `--input /tmp/image.tar`, the saved tag.
 image_tar() { printf '%s/%s.tar' "$IMAGE_ROOT" "$(printf '%s' "$1" | tr '/:@' '___')"; }
 trivy_run() {
@@ -231,7 +232,7 @@ scan_image() {
     --format json --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 --input /tmp/image.tar > "$report" \
     || { echo "$tag scan failed: trivy exited with an error (vulnerability database download or scan error)" >&2; return 1; }
   python3 - "$report" "$tag" <<'PY' || { echo "$tag scan failed: unreadable trivy report" >&2; return 1; }
-import json, sys
+import json, os, sys
 
 report, tag = sys.argv[1:3]
 with open(report) as handle:
@@ -242,8 +243,12 @@ for result in document.get('Results') or []:
         severity = finding.get('Severity')
         if severity in counts:
             counts[severity] += 1
-            print(f"{tag}: {severity} {finding.get('VulnerabilityID')} {finding.get('PkgName')} "
-                  f"{finding.get('InstalledVersion')} -> fixed in {finding.get('FixedVersion')}", file=sys.stderr)
+            line = (f"{tag}: {severity} {finding.get('VulnerabilityID')} {finding.get('PkgName')} "
+                    f"{finding.get('InstalledVersion')} -> fixed in {finding.get('FixedVersion')}")
+            print(line, file=sys.stderr)
+            if os.environ.get('LIWAN_SCAN_FINDINGS'):
+                with open(os.environ['LIWAN_SCAN_FINDINGS'], 'a') as findings:
+                    print(line, file=findings)
 print(counts['CRITICAL'], counts['HIGH'])
 PY
 }
