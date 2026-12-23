@@ -9,7 +9,6 @@ import {
   appendResponseHeader, createApp, createError, createRouter, defineEventHandler, getCookie, getHeader, getMethod, getRequestHeader, getRequestProtocol,
   getRequestURL, readBody, setCookie, setResponseHeader, setResponseStatus, toNodeListener,
 } from 'h3'
-import { sessionEndReasonOfError } from '../../../app/composables/useMe'
 
 // The demo's whole path through the edge: browser -> real guard -> the web server (real tenant boundary, relay and API proxy) ->
 // real guard -> an Odoo stub that holds its own sessions. Only Odoo and the control plane are stubbed.
@@ -203,8 +202,8 @@ describe('a demo visitor through the edge', () => {
     const admitted = await send('GET', demo.host, '/api/v1/projects', { cookie: `__Host-session_id=${codec.seal('another-sid', demo)}` })
     const refusedQuote = await send('POST', demo.host, '/api/commercial/demo/quote', asking, '{}')
     for (const answer of [proxied, admitted, refusedQuote]) {
-      expect(answer.status).toBe(403)
-      expect(sessionEndReasonOfError({ statusCode: answer.status, data: answer.body })).toBe('demo_expired')
+      // The proxied upstream body carries the code itself; the BFF's own refusals wrap it in H3's envelope.
+      expect([answer.status, answer.body.data?.code ?? answer.body.code]).toEqual([403, 'demo_expired'])
     }
 
     const logged = JSON.stringify(logs.flatMap(spy => spy.mock.calls))
