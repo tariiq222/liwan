@@ -30,6 +30,10 @@ describe('workspace slug', () => {
     for (const value of ['xn--foo', 'gov-x', 'bank-x']) expect(accepts(value)).toBe(false)
     expect(accepts('xnfoo')).toBe(true)
   })
+  it('keeps the hosts of the disposable demos for the demos', () => {
+    for (const value of ['demo-0123456789ab', 'demo-acme', ' Demo-Acme ']) expect(accepts(value), value).toBe(false)
+    expect(accepts('demolition')).toBe(true)
+  })
   it('rejects a reserved name from every group, matched after normalization', () => {
     const samples = { infrastructure: 'api', application: 'crm', business: 'office', authority: 'gov' }
     for (const [group, value] of Object.entries(samples)) expect(accepts(value), group).toBe(false)
