@@ -163,6 +163,17 @@ class PaymentTransaction(models.Model):
                 return None
         return super()._apply_updates(payment_data)
 
+    def _create_payment(self, **extra_create_values):
+        """Book the payment where what it settles or gives back is booked: the contact may have another customer by now."""
+        source = self.source_transaction_id
+        customer = (
+            self.invoice_ids._liwan_customer() or source.invoice_ids._liwan_customer()
+            or source.payment_id.move_id._liwan_customer()
+        )
+        if customer:
+            extra_create_values = {'partner_id': customer.id, **extra_create_values}
+        return super()._create_payment(**extra_create_values)
+
     def _liwan_payments_rejects(self, payment_data):
         """Whether the stock amount/currency validation rejects ``payment_data`` for this transaction."""
         self.ensure_one()

@@ -249,8 +249,8 @@ Design.
   (`unreachable`, `key_replaced`: an earlier attempt of the invoice was ended by a change of the gateway's key while its
   outcome was unknown, so every charge of the invoice answers `unknown` until a person checks Moyasar); `refused`, nothing attempted (`no_card`, `not_supported`, `not_payable`, `already_paid`, `busy`,
   `token_other_owner`). Reasons are codes, never the gateway's text. The card must be active, of an enabled gateway that
-  keeps cards, of the invoice's company, and owned by the invoice's partner or that partner's commercial partner: never a
-  sibling contact, never a contact later moved under another company.
+  keeps cards, of the invoice's company, and saved for the customer the invoice is booked on, or for the invoice's own
+  contact while that contact still belongs to that customer: never a sibling contact ("Whose row it is" below).
 - One attempt, one transaction (`operation = 'offline'`, `liwan_given_id` a fresh UUID). Step one runs on a cursor of its
   own, read committed: it locks the invoice and the card (`LockError` is `busy`), reads the earlier attempts and the
   invoice's hosted checkouts, and creates the one new attempt after touching the invoice row (a real row change: a hosted
@@ -346,15 +346,9 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
   malformed, rotated or revoked token, a customer that became a contact of another one and a portal the company switched
   off are the same not-found, and `uniform_refusal` (`controllers/statements.py`) gives a switched-off feature that same
   404. A valid link is told what is wrong (409, 422, 429).
-- What the link shows. Posted customer invoices whose own `commercial_partner_id` is the customer, in the root company and
-  its branches; its received or refunded payments; the customer's saved cards in the root company. Whose a payment is comes
-  from one recorded fact, the first it has: the invoices it was made for (their own `commercial_partner_id`; a payment of
-  several customers' invoices is on nobody's statement), its journal entry's `commercial_partner_id`, or the partner it
-  names. The statement follows the books: when a partner changes parent, the entries Odoo re-books move to the new owner's
-  statement. An invoice issued to a contact is booked on its customer and stays there; a receipt made on the contact itself
-  moves with the contact. A contact's receipt with neither invoice nor journal entry is not on its customer's
-  statement, because nothing recorded that customer. A payment names only invoices the link shows. An invoice or card
-  outside these is a missing one.
+- What the link shows. The posted customer invoices, the received or refunded payments and the saved cards of the customer
+  in the root company, the invoices and payments of its branches too. "Whose row it is" below says which rows are the
+  customer's. An invoice or card outside these is a missing one.
 - Budgets. Each request that proves the token is counted on a cursor of its own, so a refused one counts too: 120 a minute
   for every route, and 10 a minute for the four POST routes, which may reach a gateway (`liwan.api.public.limit`).
 - Paying uses the payer service's `_liwan_start`, so the portal and the invoice's own link share one open checkout. A start
@@ -365,7 +359,54 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
 - Staff. The four staff routes need `payments.links.manage` and `finance.invoices.read` in the root company, whatever
   company the session works in, or a system administrator there with `system_admin_links` on. A contact is refused.
 
-Evidence: `tests/test_statement.py` and `tests/test_card_setup.py`.
+### Whose row it is
+
+The statement follows the ledger. A row belongs to customer X when its receivable journal items are booked on X
+(`line.partner_id.commercial_partner_id`) and it names or settles nothing booked on anyone else. When these facts
+disagree, nobody sees the row. The rule is one SQL domain in `models/statement_service.py`.
+
+New documents are booked where the old ones are, so the facts agree from the start:
+
+- A credit or debit note of an invoice whose contact has left the customer is addressed to the invoiced customer
+  (`account.move.create`).
+- A gateway payment or refund is booked on the customer of the documents it settles, else of the payment it refunds
+  (`payment.transaction._create_payment`), not on the contact's present customer.
+
+Odoo re-books all items of a partner together when its parent changes, so an invoice and what settles it stay together.
+
+| Row (contact C of A moves to B, or leaves) | Owner | Moved by Odoo |
+| --- | --- | --- |
+| Invoice; its notes, payments and refunds, early or late | A | no |
+| Receipt booked on A | A | no |
+| Receipt booked on C, unallocated | C's present customer | yes |
+| Receipt booked on C that settled A's invoice | nobody | yes |
+| Saved card | the partner it was saved for | no |
+| Invoice pay link | whoever holds the invoice's token | no |
+
+- A customer that becomes a contact of B: its rows are B's and its own link is a 404. Re-booked entries do not come
+  back if it later leaves.
+- Archiving moves nothing and the link keeps working. A partner merge gives the rows to the surviving partner; LiwanOS
+  offers no merge.
+- Posted documents do not change company and a branch does not change root; each root company has its own link.
+- Credit notes are never listed; they show as a lower amount due. A payment names only invoices the link shows.
+- A saved card is charged only for an invoice booked on the card's customer. The card may also be the invoice contact's
+  own, while that contact still belongs to that customer. `_liwan_charge_card` checks this at charge time and again
+  before a resend.
+
+Owner decisions, 2026-12-23:
+
+- D1. A receipt made on a contact that settled its old customer's invoice is hidden from both customers once the contact
+  leaves. The invoice still shows paid and the amount due is right.
+- D2. Refunds and credit notes made after the contact moved are booked on the old customer and shown to it, not to the new
+  one.
+- D3. A customer filed under another one passes its rows to that parent, and its old link stops. Odoo does this only for a
+  customer not marked as a company (`is_company`); one that is marked keeps its own rows and link.
+- D4. An archived customer's link keeps working; staff can cancel it.
+- D5. Nothing is built for a partner merge.
+- D6. A contact that becomes a company takes its unallocated receipts to its own statement.
+
+Evidence: `tests/test_statement.py`, `tests/test_card_setup.py`, and for refunds and charges after a contact moved
+`tests/test_refunds.py` and `tests/test_saved_cards.py`.
 
 ## Refunds
 

@@ -158,15 +158,22 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         return all(counts[scope] <= limit for scope, limit in budgets.items())
 
     @api.model
-    def _liwan_statement_invoice_domain(self, statement):
-        """The posted invoices of the customer in the company and its branches.
+    def _liwan_statement_booked_domain(self, statement):
+        """The entries whose receivable journal items are booked on the customer: the one rule of whose a row is.
 
-        ``commercial_partner_id`` is the invoice's own: an invoice of a contact that moved to another customer stays with
-        the customer it was issued to.
+        The items decide, not the entry's own ``commercial_partner_id``: when a customer becomes a contact of another one,
+        Odoo re-books every item but leaves that field on the entries of the customer's own contacts.
         """
-        return Domain([
+        return Domain('line_ids', 'any', [
+            ('account_id.account_type', '=', 'asset_receivable'),
+            ('partner_id.commercial_partner_id', '=', statement.partner_id.id),
+        ])
+
+    @api.model
+    def _liwan_statement_invoice_domain(self, statement):
+        """The posted invoices booked on the customer in the company and its branches."""
+        return self._liwan_statement_booked_domain(statement) & Domain([
             ('move_type', '=', 'out_invoice'), ('state', '=', 'posted'),
-            ('commercial_partner_id', '=', statement.partner_id.id),
             ('company_id', 'child_of', statement.company_id.id),
         ])
 
@@ -206,25 +213,19 @@ class LiwanPaymentsStatementService(models.AbstractModel):
 
     @api.model
     def _liwan_statement_payment_domain(self, statement):
-        """The received or refunded payments of the customer in the company and its branches.
+        """The received or refunded payments booked on the customer in the company and its branches.
 
-        One recorded fact decides whose a payment is, the first of these it has, so no payment has two customers:
-
-        1. the invoices it was made for: the customer all of them were issued to, and nobody when they are several customers';
-        2. its journal entry: the customer the entry is booked on. Stock books the entry of a receipt made on a contact
-           itself anew when the parent of that contact changes (``res.partner.write`` of ``account``), so this one can change;
-        3. the partner it names, that one alone: a receipt of a contact with neither recorded no customer, so it is on no
-           customer's statement but the contact's own once it is independent.
+        One that names a document booked on another customer, or is matched with another customer's journal item, is on
+        nobody's statement: the facts disagree, and its amount may be the other customer's money.
         """
-        customer = statement.partner_id.id
-        unlinked = Domain('invoice_ids', '=', False)
-        owned = (
-            (Domain('invoice_ids', 'any', [('commercial_partner_id', '=', customer)])
-             & Domain('invoice_ids', 'not any', [('commercial_partner_id', '!=', customer)]))
-            | (unlinked & Domain('move_id.commercial_partner_id', '=', customer))
-            | (unlinked & Domain('move_id', '=', False) & Domain('partner_id', '=', customer))
+        booked = self._liwan_statement_booked_domain(statement)
+        others = ('partner_id.commercial_partner_id', '!=', statement.partner_id.id)
+        settles_others = Domain('account_id.account_type', '=', 'asset_receivable') & (
+            Domain('matched_debit_ids', 'any', [('debit_move_id', 'any', [others])])
+            | Domain('matched_credit_ids', 'any', [('credit_move_id', 'any', [others])])
         )
-        return owned & Domain([
+        return Domain('move_id', 'any', booked & Domain('line_ids', 'not any', settles_others)) & Domain([
+            ('invoice_ids', 'not any', ~booked),
             ('partner_type', '=', 'customer'), ('state', 'in', RECEIVED_PAYMENT_STATES),
             ('company_id', 'child_of', statement.company_id.id),
         ])
@@ -246,7 +247,7 @@ class LiwanPaymentsStatementService(models.AbstractModel):
     @api.model
     def _liwan_statement_cards(self, statement):
         """The customer's saved cards in the root company, newest first."""
-        return self._liwan_cards_for(statement.env, statement.partner_id, statement.company_id)
+        return self._liwan_cards_for(statement.partner_id, statement.company_id)
 
     @api.model
     def _liwan_statement_card(self, statement, card_id):

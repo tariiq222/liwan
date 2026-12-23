@@ -457,58 +457,128 @@ class TestStatementContents(StatementCase):
         return [item['reference'] for item in self.items('/payments', link)]
 
     def test_a_payment_made_after_the_contact_moved_stays_with_the_customer_of_the_invoice(self):
-        """Stock books the payment on the contact's present customer; the invoice it paid still says whose it is."""
+        """The payment is booked on the customer of the invoice it settles, not on the contact's present one."""
         contact = self.env['res.partner'].create({'name': 'Moving contact', 'parent_id': self.other_customer.id})
         document = self.invoice_for(contact)
         new_customer = self.env['res.partner'].create({'name': 'New customer', 'is_company': True})
         contact.parent_id = new_customer
         payment = self.pay_online(document)
-        self.assertEqual((payment.partner_id, payment.invoice_ids), (new_customer, document))
+        self.assertEqual((payment.partner_id, payment.invoice_ids), (self.other_customer, document))
         self.assertEqual(self.references(self.statement_link(new_customer)), [])
         old = self.items('/payments', self.statement_link(self.other_customer))
         self.assertEqual([(item['reference'], item['invoice_numbers']) for item in old], [(payment.name, [document.name])])
 
+    def invoice_ids(self, link):
+        return {item['id'] for item in self.items('/invoices', link)}
+
     def test_the_statement_follows_the_books_when_a_contact_becomes_independent(self):
         """Stock books a contact's invoice on its customer and a receipt made on the contact on the contact itself.
 
-        So once the contact leaves, stock books the receipt anew on it and the receipt moves; the invoice stays.
+        So once the contact leaves, or is made a company under its parent, the receipt is its own; the invoice stays.
         """
-        contact = self.env['res.partner'].create({'name': 'Leaving contact', 'parent_id': self.other_customer.id})
-        document = self.invoice_for(contact)
-        receipt = self.payment_in(self.root, contact)
-        self.assertEqual((receipt.partner_id, receipt.move_id.commercial_partner_id), (contact, self.other_customer))
         customer, stranger = self.statement_link(self.other_customer), (self.statement, self.token)
+        documents = self.env['account.move']
+        for change in ({'parent_id': False}, {'is_company': True}):
+            with self.subTest(change=change):
+                contact = self.env['res.partner'].create({'name': 'Leaving contact', 'parent_id': self.other_customer.id})
+                document = self.invoice_for(contact)
+                documents |= document
+                receipt = self.payment_in(self.root, contact)
+                self.assertEqual((self.invoice_ids(customer), self.references(customer)), (set(documents.ids), [receipt.name]))
 
-        def invoices(link):
-            return [item['id'] for item in self.items('/invoices', link)]
-        self.assertEqual((invoices(customer), self.references(customer)), ([document.id], [receipt.name]))
+                contact.write(change)
+                own = self.statement_link(contact)
+                self.assertEqual((self.invoice_ids(customer), self.references(customer)), (set(documents.ids), []))
+                self.assertEqual((self.invoice_ids(own), self.references(own)), (set(), [receipt.name]))
+                self.assertEqual((self.invoice_ids(stranger), self.references(stranger)), ({self.invoice.id}, []))
+                self.assertEqual(self.portal(f'/invoices/{document.id}', own).status_code, 404)
+                self.assertEqual(self.portal(f'/invoices/{document.id}', stranger).status_code, 404)
 
-        contact.parent_id = False
-        self.assertEqual(receipt.move_id.commercial_partner_id, contact)
-        self.assertEqual(document.commercial_partner_id, self.other_customer)
-        own = self.statement_link(contact)
-        self.assertEqual((invoices(customer), self.references(customer)), ([document.id], []))
-        self.assertEqual((invoices(own), self.references(own)), ([], [receipt.name]))
-        self.assertEqual((invoices(stranger), self.references(stranger)), ([self.invoice.id], []))
-        self.assertEqual(self.portal(f'/invoices/{document.id}', own).status_code, 404)
-        self.assertEqual(self.portal(f'/invoices/{document.id}', stranger).status_code, 404)
+    def moving_contact(self):
+        """A contact of the second customer, and the customer it will move to."""
+        return self.env['res.partner'].create([
+            {'name': 'Moving contact', 'parent_id': self.other_customer.id}, {'name': 'New customer', 'is_company': True},
+        ])
 
-    def test_a_receipt_without_a_journal_entry_is_only_the_partners_it_names(self):
-        """Nothing recorded the contact's customer, so neither its customer then nor a later one is shown the receipt."""
-        contact = self.env['res.partner'].create({'name': 'Contact', 'parent_id': self.other_customer.id})
-        receipts = {partner: self.payment_in(self.root, partner) for partner in (contact, self.other_customer)}
-        self.env.flush_all()
-        self.env.cr.execute(
-            'UPDATE account_payment SET move_id = NULL WHERE id IN %s', [tuple(receipt.id for receipt in receipts.values())],
+    def assert_booked_on_the_invoiced_customer(self, note):
+        """The draft and the posted ``note`` have every item on the second customer."""
+        for _state in ('draft', 'posted'):
+            self.assertEqual(note.partner_id, self.other_customer)
+            self.assertEqual([line.partner_id for line in note.line_ids], [self.other_customer] * len(note.line_ids))
+            if note.state == 'draft':
+                note.action_post()
+
+    def test_a_note_made_after_the_contact_moved_is_booked_on_the_invoiced_customer(self):
+        contact, new_customer = self.moving_contact()
+        document = self.invoice_for(contact)
+        early = document._reverse_moves([document._liwan_reversal_values()])
+        self.assertEqual(early.partner_id, contact, 'a contact that still belongs to the customer stays addressed')
+        early.unlink()
+        contact.parent_id = new_customer
+        note = document._reverse_moves([document._liwan_reversal_values()])
+        self.assert_booked_on_the_invoiced_customer(note)
+        invoice = note._reverse_moves()
+        self.assert_booked_on_the_invoiced_customer(invoice)
+        old, new = self.statement_link(self.other_customer), self.statement_link(new_customer)
+        self.assertEqual((self.invoice_ids(old), self.invoice_ids(new)), ({document.id, invoice.id}, set()))
+        self.assertEqual(self.portal(f'/invoices/{invoice.id}', new).status_code, 404)
+
+    def test_a_debit_note_made_after_the_contact_moved_is_booked_on_the_invoiced_customer(self):
+        if 'debit_origin_id' not in self.env['account.move']._fields:
+            self.skipTest('stock account_debit_note is not installed')
+        contact, new_customer = self.moving_contact()
+        document = self.invoice_for(contact)
+        contact.parent_id = new_customer
+        # The copy stock's debit note wizard makes.
+        note = document.copy({
+            **document._liwan_reversal_values(), 'debit_origin_id': document.id, 'invoice_date': document.invoice_date,
+        })
+        self.assert_booked_on_the_invoiced_customer(note)
+        old, new = self.statement_link(self.other_customer), self.statement_link(new_customer)
+        self.assertEqual((self.invoice_ids(old), self.invoice_ids(new)), ({document.id, note.id}, set()))
+
+    def allocate(self, payment, document):
+        """Match ``payment`` with ``document`` in the ledger, as Finance does: ``invoice_ids`` is not filled."""
+        (payment.move_id.line_ids | document.line_ids).filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable',
+        ).reconcile()
+        self.assertEqual((payment.invoice_ids, payment.reconciled_invoice_ids), (self.env['account.move'], document))
+
+    def test_a_contacts_receipt_that_settled_the_old_customers_invoice_is_shown_to_neither(self):
+        contact, new_customer = self.moving_contact()
+        document = self.invoice_for(self.other_customer)
+        receipt = self.payment_in(self.root, contact, amount=500.0)
+        self.allocate(receipt, document)
+        old, new = self.statement_link(self.other_customer), self.statement_link(new_customer)
+        self.assertEqual(
+            [(item['reference'], item['invoice_numbers']) for item in self.items('/payments', old)], [(receipt.name, [document.name])],
         )
-        self.env.invalidate_all()
-        old = self.statement_link(self.other_customer)
-        self.assertEqual(self.references(old), [receipts[self.other_customer].name])
-        contact.parent_id = self.customer
-        self.assertEqual(self.references((self.statement, self.token)), [])
+        contact.parent_id = new_customer
+        self.assertEqual((self.references(old), self.references(new)), ([], []))
+        self.assertEqual([item['amount_due'] for item in self.items('/invoices', old)], [0.0])
+        self.other_customer.active = False
+        self.assertEqual(self.references(new), [], 'the invoiced customer still counts once archived')
         contact.parent_id = False
-        self.assertEqual(self.references(self.statement_link(contact)), [receipts[contact].name])
-        self.assertEqual(self.references(old), [receipts[self.other_customer].name])
+        self.assertEqual(self.references(self.statement_link(contact)), [])
+
+    def test_a_customer_that_becomes_a_contact_takes_its_contacts_invoices_along(self):
+        customer = self.env['res.partner'].create({'name': 'Joining customer'})
+        contact = self.env['res.partner'].create({'name': 'Its contact', 'parent_id': customer.id})
+        documents = self.invoice_for(customer) | self.invoice_for(contact)
+        payment = self.pay_online(documents[1])
+        old, new = self.statement_link(customer), self.statement_link(self.other_customer)
+        self.assertEqual((self.invoice_ids(old), self.references(old)), (set(documents.ids), [payment.name]))
+        customer.parent_id = self.other_customer
+        self.assertEqual((self.invoice_ids(new), self.references(new)), (set(documents.ids), [payment.name]))
+        self.assertEqual(self.portal(link=old).status_code, 404)
+        customer.parent_id = False
+        self.assertEqual((self.invoice_ids(old), self.references(old)), (set(), []), 're-booked entries do not come back')
+
+    def test_an_archived_customer_keeps_its_link_and_its_rows(self):
+        payment = self.pay_online(self.invoice)
+        self.customer.active = False
+        link = (self.statement, self.token)
+        self.assertEqual((self.invoice_ids(link), self.references(link)), ({self.invoice.id}, [payment.name]))
 
     def test_a_payment_of_two_customers_invoices_is_shown_to_neither(self):
         payment = self.payment_in(self.root, self.customer)
@@ -519,11 +589,8 @@ class TestStatementContents(StatementCase):
     def test_a_payment_names_no_invoice_of_another_customer(self):
         foreign = self.invoice_for(self.other_customer)
         payment = self.payment_in(self.root, self.customer)
-        (payment.move_id.line_ids | foreign.line_ids).filtered(
-            lambda line: line.account_id.account_type == 'asset_receivable',
-        ).reconcile()
-        self.assertEqual(payment.reconciled_invoice_ids, foreign)
-        self.assertEqual([item['invoice_numbers'] for item in self.items('/payments')], [[]])
+        self.allocate(payment, foreign)
+        self.assertEqual(self.references((self.statement, self.token)), [])
         self.assertEqual(self.references(self.statement_link(self.other_customer)), [])
 
 
