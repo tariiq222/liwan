@@ -5,6 +5,7 @@ import { actorLabel } from '../admin-auth/grants.js'
 import { transaction } from '../db.js'
 import type { RegistryActor } from './registry-store.js'
 import { MAINTENANCE_FAILURE_LOG_INTERVAL_MS } from './job-loop.js'
+import { lockTenantJobs } from './job-store.js'
 import type { ReleaseAdmission } from './release-admission.js'
 import { TENANT_STORAGE_ERROR_CODES } from './tenant-storage-runner.js'
 
@@ -155,7 +156,8 @@ export async function runTenantStorageDue(pool: Pool, runner: StorageRunner, opt
  * An operator asks for a key rotation, or for a stopped or failed tenant to be tried again (`ensure`). Only a tenant that is enabled, SaaS and
  * has a ready database can be asked. `ensure` creates the row when the tenant has none; `rotate` needs a key that was stored at least once
  * (`tenant_storage_not_ready` otherwise). A run in flight is superseded. The request and its reason
- * are written to `audit_events` in the same transaction.
+ * are written to `audit_events` in the same transaction, which takes the tenant's job lock before it looks: a hand-over (`tenant-hosting`) holds that
+ * lock to its commit, so it either sees this request and refuses, or is seen here.
  */
 export async function requestTenantStorage(pool: Pool, controlTenantId: string, operation: 'ensure' | 'rotate', actor: RegistryActor, reason: string): Promise<void> {
   z.uuid().parse(controlTenantId); z.string().trim().min(3).max(1000).parse(reason)
@@ -164,6 +166,7 @@ export async function requestTenantStorage(pool: Pool, controlTenantId: string, 
     error_code=CASE WHEN tenant_storage.state='failed' THEN NULL ELSE tenant_storage.error_code END,attempts=0,next_run_at=clock_timestamp(),
     request_id=NULL,revision=tenant_storage.revision+1,updated_at=clock_timestamp()`
   await transaction(pool, async client => {
+    await lockTenantJobs(client, controlTenantId)
     if (operation === 'rotate') {
       // A rotation replaces a key that exists: a tenant that never stored one needs `ensure` first.
       if (!(await client.query(`SELECT 1 ${ready}`, [controlTenantId])).rowCount) throw Error('tenant_operations_unavailable')

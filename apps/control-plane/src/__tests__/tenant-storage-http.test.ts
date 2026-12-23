@@ -15,6 +15,7 @@ async function withServer(roles: string[], opts: { enabled?: boolean; asked?: bo
     const session = mockSessionQuery(text, params); if (session) return session
     if (text.includes('FROM vendor_accounts WHERE id')) return result([{}])
     if (text.includes('FROM vendor_account_roles')) return result(roles.map(role => ({ role })))
+    if (text.startsWith('SELECT pg_advisory_xact_lock')) return result()
     if (text.startsWith('INSERT INTO audit_events')) { sql.push([text, params]); return result() }
     if (text.startsWith('SELECT 1 FROM shared_registry_bindings')) return result([], opts.asked === false ? 0 : 1)
     if (text.startsWith('UPDATE tenant_storage')) { sql.push([text, params]); return result([], opts.notStored ? 0 : 1) }

@@ -104,8 +104,9 @@ async function insertInvitation(c: PoolClient, i: InvitationRequest) {
 const addressUnderLock = async (c: PoolClient, customer_id: string): Promise<string | null> =>
   (await c.query('SELECT admin_login FROM customers WHERE id=$1', [customer_id])).rows[0]?.admin_login ?? null
 
-/** Issues a new invitation to the customer's address on record, under the tenant lock. */
-export const issueInvitation = (pool: Pool, i: Omit<InvitationRequest, 'admin_login'>) => withTenantInvitationLock(pool, i.tenant_id, async c => {
+/** Issues a new invitation to the customer's address on record, under the tenant lock. `assertIssuable` refuses in the same transaction, before anything is written. */
+export const issueInvitation = (pool: Pool, i: Omit<InvitationRequest, 'admin_login'>, assertIssuable?: (c: PoolClient) => Promise<void>) => withTenantInvitationLock(pool, i.tenant_id, async c => {
+  await assertIssuable?.(c)
   const admin_login = await addressUnderLock(c, i.customer_id)
   if (!admin_login) throw new InvitationError('no_address')
   return insertInvitation(c, { ...i, admin_login })

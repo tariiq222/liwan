@@ -1,12 +1,13 @@
 import { z } from 'zod'
 import { isIP } from 'node:net'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { assertCustomerNotRetiring } from './tenant-deletion-read.js'
 import { parseBody, need, needStepUp, type CommercialInput } from './http.js'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { controlTenantForSigned, isSignedTenantFormat } from './signed-tenant.js'
 import { actorLabel } from '../admin-auth/grants.js'
+import { onSharedRuntime } from '../entitlements/source.js'
 import {
   acceptInvitation, isInvitationUsable, issueInvitation, DEFAULT_INVITATION_TTL_SECONDS, InvitationError,
   MIN_PASSWORD_LENGTH, MAX_TOKEN_LENGTH, type AcceptedInvitation, type InvitationAudit, type SetPassword,
@@ -76,8 +77,20 @@ const RESEND_REFUSALS: Record<string, [string, number, string?]> = {
   accepted: ['invitation_accepted', 409],
 }
 
+/** Refuses a workspace whose manager could not accept the invitation: one hosted elsewhere, and one with a route here that no onboarding provisioned
+ *  (`tenant-adopt`), because the password setter reads the manager from the active onboarding. The tenant's row stays locked to the commit, so a
+ *  hand-over (`tenant-hosting`) either landed and is seen here, or waits. */
+async function assertAcceptable(c: PoolClient, tenantId: string): Promise<void> {
+  const tenant = (await c.query(`SELECT t.hosting_model,
+      EXISTS (SELECT 1 FROM shared_registry_bindings b WHERE b.control_tenant_id=t.id)
+        AND NOT EXISTS (SELECT 1 FROM shared_onboardings o WHERE o.control_tenant_id=t.id AND o.stage='active') AS not_onboarded
+    FROM tenants t WHERE t.id=$1 FOR SHARE OF t`, [tenantId])).rows[0]
+  if (!onSharedRuntime(tenant.hosting_model)) throw new CommercialHttpError('tenant_hosted_elsewhere', 409)
+  if (tenant.not_onboarded) throw new CommercialHttpError('not_ready', 409)
+}
+
 /** Sends the customer's admin a new invitation and revokes the earlier links, for the vendor route and the platform API alike. The workspace
- *  is ready once its first entitlement release is applied, whatever source feeds it. */
+ *  is ready once its first entitlement release is applied, whatever source feeds it, and its manager can accept (`assertAcceptable`). */
 export async function resendInvitation(pool: Pool, input: { customer_id: string; ttl_seconds: number; audit: InvitationAudit }): Promise<{ id: string; expires_at: Date }> {
   const { customer_id, ttl_seconds, audit } = input
   const row = (await pool.query(
@@ -85,7 +98,7 @@ export async function resendInvitation(pool: Pool, input: { customer_id: string;
   if (!row) throw new CommercialHttpError('not_found', 404)
   await assertCustomerNotRetiring(pool, customer_id)
   if (!row.tenant_id || !row.applied_release_id) throw new CommercialHttpError('not_ready', 409)
-  try { return await issueInvitation(pool, { customer_id, tenant_id: row.tenant_id, ttl_seconds, audit }) }
+  try { return await issueInvitation(pool, { customer_id, tenant_id: row.tenant_id, ttl_seconds, audit }, c => assertAcceptable(c, row.tenant_id)) }
   catch (e) {
     const refusal = e instanceof InvitationError ? RESEND_REFUSALS[e.code] : undefined
     throw refusal ? new CommercialHttpError(...refusal) : e
