@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from odoo import Command, fields
 from odoo.exceptions import AccessError, ConcurrencyError, ValidationError
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import LiwanCrmCase
@@ -332,6 +332,58 @@ class TestCrmLeadReference(LiwanCrmCase):
         with self.assertRaises(AccessError):
             machine.create({**values, 'kind': 'audit', 'lead_id': foreign_lead.id})
         self.assertFalse(self.references_of(lead).with_user(self.machine).has_access('unlink'))
+
+    # --- after a privacy erase ---
+
+    def make_customer(self, name, number, **values):
+        return self.env['liwan.customers.service']._liwan_create({
+            'name': name, 'phone': f'+9665012300{number:02d}', **values,
+        })
+
+    def erase(self, customer):
+        admin = new_test_user(
+            self.env, login=f'ref_eraser_{customer.id}', name='Eraser', groups='liwan_core.group_employee',
+        )
+        self.env['liwan.access.service']._liwan_replace_assignments(admin, [
+            {'role_id': self.env.ref(xmlid).id, 'company_id': self.company.id}
+            for xmlid in ('liwan_core.role_system_admin', 'liwan_crm.role_crm_manager')
+        ])
+        service = self.env['liwan.customers.privacy.service'].with_user(admin)
+        token = service._liwan_erase_preview(customer.id)['token']
+        service._liwan_erase(customer.id, token, customer.name, 'Customer request')
+        self.env.invalidate_all()
+
+    def test_a_lead_of_an_erased_customer_takes_no_key_write(self):
+        person = self.make_customer('Erased Person', 10)
+        group = self.make_customer('Erased Group', 11, is_company=True)
+        contact = self.make_customer('Erased Contact', 12, parent_id=group.id)
+        live = self.make_customer('Live Person', 13)
+        leads = {
+            label: self.post_intake_lead(email=f'{label}@acme-corp.com')
+            for label in ('person', 'contact', 'live', 'unlinked')
+        }
+        for label, customer in (('person', person), ('contact', contact), ('live', live)):
+            # With the company: an unassigned lead otherwise takes it from its new customer, which is shared.
+            leads[label].write({'partner_id': customer.id, 'company_id': self.company.id})
+        leads['contact'].action_set_lost()
+        self.assert_applied(self.put_reference(leads['person'].id))
+        self.erase(person)
+        self.erase(group)
+        for label in ('person', 'contact'):
+            with self.subTest(erased=label):
+                lead = leads[label]
+                answers = [
+                    self.put_reference(lead.id, reference_body(title='Erased Person', reported_at=utc_time())),
+                    self.put_reference(lead.id, {'extra': 1}),
+                    self.put_reference(999999999),
+                ]
+                self.assertEqual({(answer.status_code, answer.text) for answer in answers}, {(404, answers[0].text)})
+                self.assertFalse(self.references_of(lead))
+                self.assertFalse(self.machine_leads().search([('id', '=', lead.id)]))
+                self.assertEqual(lead.liwan_intake_id, self.intake)
+        for label in ('live', 'unlinked'):
+            with self.subTest(kept=label):
+                self.assert_applied(self.put_reference(leads[label].id))
 
     def test_deleting_the_lead_deletes_its_references(self):
         lead = self.post_intake_lead()
