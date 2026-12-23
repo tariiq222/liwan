@@ -1,0 +1,24 @@
+import { randomUUID } from 'node:crypto'
+import type { Pool } from 'pg'
+import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { transaction } from '../db.js'
+
+export type OperationsSwitchRequest = { tenant_id: string; enabled: boolean; reason: string; actor: string }
+
+/**
+ * Sets the switch that lets the control plane run work for one tenant (`tenants.operations_enabled`), with its audit row in one
+ * transaction. The row is locked, so of two calls only one reports a change; a repeat writes nothing. A tenant that is being or
+ * has been deleted never gets its operations back through here. Which tenants a caller may switch is the caller's rule.
+ */
+export async function setOperationsSwitch(pool: Pool, { tenant_id, enabled, reason, actor }: OperationsSwitchRequest): Promise<{ changed: boolean }> {
+  return transaction(pool, async client => {
+    const tenant = (await client.query('SELECT status,operations_enabled FROM tenants WHERE id=$1 FOR UPDATE', [tenant_id])).rows[0]
+    if (!tenant) throw new CommercialHttpError('not_found', 404)
+    if (tenant.status === 'deleting' || tenant.status === 'deleted') throw new CommercialHttpError('tenant_retiring', 409)
+    if (tenant.operations_enabled === enabled) return { changed: false }
+    await client.query('UPDATE tenants SET operations_enabled=$2 WHERE id=$1', [tenant_id, enabled])
+    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)',
+      [randomUUID(), actor, enabled ? 'tenant.operations.enabled' : 'tenant.operations.disabled', tenant_id, reason])
+    return { changed: true }
+  })
+}
