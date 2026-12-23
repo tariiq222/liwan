@@ -11,7 +11,7 @@ import {
   CLASSIFICATION_HINT_EVERY_MS, CLONE_TIMEOUT_MINUTES, DELIVERY_RETENTION_HOURS, INTAKE_WINDOW_HOURS, MAINTENANCE_EVERY_MS, SESSION_RETENTION_DAYS, type DemoSettings,
 } from './settings.js'
 import {
-  clearVisitor, DEMO_INTAKE_KIND, DEMO_QUOTE_KIND, DEMO_REFERENCE_KIND, endSession, failSession, HELD_BY_UNFINISHED_DEMO, lockAllocation,
+  clearVisitor, DEMO_INTAKE_KIND, DEMO_QUOTE_KIND, DEMO_REFERENCE_KIND, endSession, failSession, HELD_BY_UNFINISHED_DEMO, lockAllocation, setReference,
 } from './transitions.js'
 import { passDue, runPass, withLease, type EngineLog, type LeadDelivery, type PassDeps } from './worker.js'
 
@@ -91,6 +91,7 @@ async function sweep(pool: Pool, enabled: boolean): Promise<void> {
   await expireHandoffs(pool, enabled)
   await expireIntakes(pool)
   await clearOldVisitors(pool)
+  await endUnconfirmedForms(pool)
   await deleteOldRows(pool)
 }
 
@@ -145,6 +146,25 @@ async function clearOldVisitors(pool: Pool): Promise<void> {
       `SELECT r.id FROM demo_requests r WHERE r.purged_at IS NULL AND r.created_at < now() - make_interval(hours => $1) AND NOT ${HELD_BY_UNFINISHED_DEMO} ORDER BY r.id`,
       [INTAKE_WINDOW_HOURS])
     if (rows.length) await clearVisitor(client, rows.map(row => row.id))
+  })
+}
+
+/**
+ * Tells the lead that a form was never confirmed, once its fields are gone: from then on no code can confirm it. Nothing is said over what
+ * another form of that lead reported later, nor over an unfinished demo of it; a confirmation that reported nothing does not count. A form in
+ * its last day before deletion is left alone, because an older form that outweighed it may be deleted already.
+ */
+async function endUnconfirmedForms(pool: Pool): Promise<void> {
+  await transaction(pool, async client => {
+    await lockAllocation(client)
+    const { rows } = await client.query<{ id: string }>(
+      `SELECT r.id FROM demo_requests r WHERE r.reference_state='pending' AND r.verified_at IS NULL AND r.purged_at IS NOT NULL
+          AND r.created_at > now() - make_interval(days => $1) + make_interval(hours => $2)
+          AND NOT EXISTS (SELECT 1 FROM demo_requests o LEFT JOIN demo_sessions s ON s.request_id = o.id
+                WHERE o.lead_id = r.lead_id AND o.id <> r.id
+                  AND (o.reference_at > r.reference_at OR s.state IN ('provisioning', 'active', 'dropping')))
+        ORDER BY r.id`, [SESSION_RETENTION_DAYS, INTAKE_WINDOW_HOURS])
+    for (const { id } of rows) await setReference(client, id, 'ended')
   })
 }
 

@@ -8,7 +8,7 @@ import { DemoEffectFailure } from '../scheduler.js'
 import { demoStatus } from '../service.js'
 import { setReference, type ReferenceState } from '../transitions.js'
 import {
-  acceptedRequest, ageSession, claimOf, demoFrom, endDemo, engineOf, handoffRows, KEYS, lockWaiters, openDemoDatabase, pretendHost, queuedReferences, resetDemo, retryNow, runUntilIdle, sessionRow,
+  acceptedRequest, ageSession, claimOf, demoFrom, endDemo, engineOf, handoffRows, holdAllocation, KEYS, lockWaiters, openDemoDatabase, pretendHost, queuedReferences, resetDemo, retryNow, runUntilIdle, sessionRow,
   SETTINGS, startDemo, storeCode, url, verifyCode, VISITOR, type PretendHost,
 } from './support-engine.js'
 
@@ -30,6 +30,14 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
     return { ...demo, session: await sessionRow(pool, demo.sessionId) }
   }
   const lease = async () => (await pool.query('SELECT lease_holder, lease_until FROM demo_registry_state')).rows[0]
+  const LEAD = 4_001
+  const ONE_VISITOR = 'visitor@mail.example.test'
+  const form = (email?: string) => acceptedRequest(pool, email, LEAD)
+  const report = (requestId: string, state: ReferenceState) => transaction(pool, client => setReference(client, requestId, state))
+  const end = async (sessionId: string) => { await endDemo(pool, sessionId, 'operator', true); await runUntilIdle(pool, host) }
+  /** What the lead was last told: the delivery sends the newest state of its requests and closes the others. */
+  const lastReported = async () => (await pool.query<{ id: string; state: string }>(
+    'SELECT id, reference_state AS state FROM demo_requests WHERE lead_id=$1 AND reference_state IS NOT NULL ORDER BY reference_at DESC LIMIT 1', [LEAD])).rows[0]
 
   it('clones, publishes, and only then opens the link and tells the lead', async () => {
     const demo = await startDemo(pool)
@@ -78,15 +86,6 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
   })
 
   describe('the end of a demo on a lead with more than one form', () => {
-    const LEAD = 4_001
-    const ONE_VISITOR = 'visitor@mail.example.test'
-    const form = (email?: string) => acceptedRequest(pool, email, LEAD)
-    const report = (requestId: string, state: ReferenceState) => transaction(pool, client => setReference(client, requestId, state))
-    const end = async (sessionId: string) => { await endDemo(pool, sessionId, 'operator', true); await runUntilIdle(pool, host) }
-    /** What the lead was last told: the delivery sends the newest state of its requests and closes the others. */
-    const lastReported = async () => (await pool.query<{ id: string; state: string }>(
-      'SELECT id, reference_state AS state FROM demo_requests WHERE lead_id=$1 AND reference_state IS NOT NULL ORDER BY reference_at DESC LIMIT 1', [LEAD])).rows[0]
-
     it('is not told over a newer demo when the older one is dropped late', async () => {
       const older = await demoFrom(pool, await form(ONE_VISITOR))
       await runUntilIdle(pool, host)
@@ -161,6 +160,134 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       expect(await lastReported()).toEqual({ id: older.requestId, state: 'active' })
       await end(older.sessionId)
       expect(await lastReported()).toEqual({ id: older.requestId, state: 'ended' })
+    })
+  })
+
+  describe('a form whose code was never confirmed', () => {
+    const pendingForm = async (email?: string) => {
+      const made = await form(email)
+      await report(made.requestId, 'pending')
+      return made
+    }
+    /** Moves a form and what it reported back in time. */
+    const age = (requestId: string, interval: string) => pool.query(
+      `UPDATE demo_requests SET created_at = created_at - $2::interval, verified_at = verified_at - $2::interval, reference_at = reference_at - $2::interval WHERE id=$1`, [requestId, interval])
+    /** A new worker process, whose first tick always sweeps. */
+    const sweep = () => engineOf(pool, host).tick()
+    const confirmInCooldown = async (request: { requestId: string; email: string }) => {
+      await storeCode(pool, request.email)
+      expect(await verifyCode(pool, request)).toEqual({ outcome: 'cooldown' })
+    }
+    /** The visitor had a demo on another lead, and its cooldown still runs. */
+    const spendDemo = async () => {
+      const spent = await startDemo(pool, ONE_VISITOR)
+      await runUntilIdle(pool, host)
+      await endDemo(pool, spent.sessionId, 'operator')
+      await runUntilIdle(pool, host)
+    }
+
+    it('ends on the lead after 24 hours, not before, and once', async () => {
+      const { requestId } = await pendingForm()
+      await age(requestId, '23 hours 59 minutes')
+      await sweep()
+      expect(await queuedReferences(pool, requestId)).toEqual(['pending'])
+      await age(requestId, '2 minutes')
+      await sweep()
+      expect(await lastReported()).toEqual({ id: requestId, state: 'ended' })
+      await sweep()
+      expect(await queuedReferences(pool, requestId)).toEqual(['pending', 'ended'])
+    })
+
+    it('says nothing about a form that was confirmed without getting a demo', async () => {
+      await spendDemo()
+      const confirmed = await pendingForm(ONE_VISITOR)
+      await confirmInCooldown(confirmed)
+      await age(confirmed.requestId, '25 hours')
+      await sweep()
+      expect(await queuedReferences(pool, confirmed.requestId)).toEqual(['pending'])
+    })
+
+    it('leaves a refused form refused', async () => {
+      const refused = await pendingForm()
+      await storeCode(pool, refused.email)
+      expect(await verifyCode(pool, refused, { settings: { maxConcurrent: 0 } })).toEqual({ outcome: 'busy' })
+      await age(refused.requestId, '25 hours')
+      await sweep()
+      expect(await queuedReferences(pool, refused.requestId)).toEqual(['pending', 'refused'])
+    })
+
+    it('leaves the lead to a newer form, whose own end is then told', async () => {
+      const older = await pendingForm(), newer = await pendingForm()
+      await age(older.requestId, '25 hours')
+      await sweep()
+      expect(await lastReported()).toEqual({ id: newer.requestId, state: 'pending' })
+      await age(newer.requestId, '25 hours')
+      await sweep()
+      expect(await lastReported()).toEqual({ id: newer.requestId, state: 'ended' })
+      expect(await queuedReferences(pool, older.requestId)).toEqual(['pending'])
+    })
+
+    it('ends also when another form of the lead was confirmed after it was made but reported nothing', async () => {
+      await spendDemo()
+      const unconfirmed = await pendingForm()
+      await confirmInCooldown(await form(ONE_VISITOR))
+      await age(unconfirmed.requestId, '25 hours')
+      await sweep()
+      expect(await lastReported()).toEqual({ id: unconfirmed.requestId, state: 'ended' })
+      expect(await queuedReferences(pool, unconfirmed.requestId)).toEqual(['pending', 'ended'])
+    })
+
+    it.each(['provisioning', 'active', 'dropping'] as const)('says nothing over an older demo of the lead that is %s', async state => {
+      const demo = await demoFrom(pool, await form())
+      if (state !== 'provisioning') await runUntilIdle(pool, host)
+      if (state === 'dropping') await endDemo(pool, demo.sessionId, 'operator')
+      const unconfirmed = await pendingForm()
+      await age(demo.requestId, '26 hours')
+      await age(unconfirmed.requestId, '25 hours')
+      host.before = () => { throw new DemoEffectFailure('runtime_busy', true) }
+      await sweep()
+      expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state })
+      expect(await queuedReferences(pool, unconfirmed.requestId)).toEqual(['pending'])
+    })
+
+    it('leaves a day-old form to the code that is confirming it', async () => {
+      const request = await pendingForm()
+      await storeCode(pool, request.email)
+      const releaseAllocation = await holdAllocation(pool)
+      const verifying = verifyCode(pool, request)
+      await lockWaiters(pool, 1)
+      // A day old for the sweep that starts now, and not yet for the verify that started before.
+      await pool.query("UPDATE demo_requests SET created_at=now() - interval '24 hours'")
+      host.before = () => { throw new DemoEffectFailure('runtime_busy', true) }
+      const sweeping = sweep()
+      await lockWaiters(pool, 2)
+      await releaseAllocation()
+      const [answer] = await Promise.all([verifying, sweeping])
+      expect(answer.outcome).toBe('preparing')
+      expect(await queuedReferences(pool, request.requestId)).toEqual(['pending'])
+    })
+
+    it('lets a later demo of the lead report its own end', async () => {
+      const unconfirmed = await pendingForm()
+      await age(unconfirmed.requestId, '25 hours')
+      await sweep()
+      const demo = await demoFrom(pool, await form())
+      await runUntilIdle(pool, host)
+      expect(await lastReported()).toEqual({ id: demo.requestId, state: 'active' })
+      await end(demo.sessionId)
+      expect(await lastReported()).toEqual({ id: demo.requestId, state: 'ended' })
+    })
+
+    it('stays silent once the older form that outweighed it is deleted', async () => {
+      const refused = await form(), unconfirmed = await pendingForm()
+      await report(refused.requestId, 'refused')
+      for (const { requestId } of [refused, unconfirmed]) await age(requestId, '29 days 12 hours')
+      await pool.query("UPDATE demo_requests SET created_at=created_at - interval '13 hours' WHERE id=$1", [refused.requestId])
+      await pool.query("UPDATE commercial_outbox SET status='done', processed_at=now() WHERE kind='demo.reference'")
+      await sweep()
+      expect((await pool.query('SELECT id FROM demo_requests')).rows).toEqual([{ id: unconfirmed.requestId }])
+      await sweep()
+      expect(await queuedReferences(pool, unconfirmed.requestId)).toEqual(['pending'])
     })
   })
 

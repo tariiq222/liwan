@@ -25,9 +25,11 @@ describe.skipIf(!url)('demo lead delivery on scratch PostgreSQL', { timeout: 60_
   const due = () => pool.query("UPDATE commercial_outbox SET next_attempt_at=now() WHERE kind LIKE 'demo.%'")
   const alerts = async () => (await pool.query("SELECT dedupe_key FROM commercial_outbox WHERE kind='vendor.alert' AND aggregate_id='demo' ORDER BY dedupe_key")).rows.map(row => row.dedupe_key.split(':')[1])
   const reference = () => crm.references.at(-1)!.reference
+  const confirm = (requestId: string) => pool.query('UPDATE demo_requests SET verified_at=now() WHERE id=$1', [requestId])
 
   it('writes every outcome to the lead, with a newer time each, from a row that holds the request id alone', async () => {
     const request = await receivedRequest(pool, email, 7)
+    await confirm(request.id)
     let previous = ''
     for (const [state, detail] of [['pending', undefined], ['failed', undefined], ['ended', undefined], ['refused', 'المقاعد ممتلئة']] as const) {
       await report(request.id, state)
@@ -38,6 +40,21 @@ describe.skipIf(!url)('demo lead delivery on scratch PostgreSQL', { timeout: 60_
     }
     expect(crm.references.map(sent => [sent.key, sent.leadId])).toEqual(Array(4).fill([settings.crmKey, 7]))
     expect((await rows()).map(row => [row.status, row.payload])).toEqual(Array(4).fill(['done', { request_id: request.id }]))
+  })
+
+  it('says that the address was never confirmed only when a form ended without it', async () => {
+    const request = await receivedRequest(pool, email)
+    await report(request.id, 'pending')
+    await deliver()
+    expect(reference()).not.toHaveProperty('detail')
+    await report(request.id, 'ended')
+    await deliver()
+    expect(reference()).toMatchObject({ id: request.id, state: 'ended', detail: 'لم يُؤكَّد البريد' })
+    await confirm(request.id)
+    await report(request.id, 'ended')
+    await deliver()
+    expect(reference()).toMatchObject({ id: request.id, state: 'ended' })
+    expect(reference()).not.toHaveProperty('detail')
   })
 
   it('reports an active demo with its end, and answers every queued row of the request with one write', async () => {
