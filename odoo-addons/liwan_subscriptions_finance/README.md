@@ -98,8 +98,6 @@ the credit note; it only voids an unpaid invoice.
 
 ## Requests to `liwan_subscriptions`
 
-- **S1** Its test fixture assumes `_liwan_invoicing_linked()` is false; with this bridge installed in the same database it is
-  true, so the fixture should pin it.
 - **S2** `await_invoice` may ring on the due day itself, before the run has made the invoice.
 - **S3** No report exists for an invoice that goes from paid back to unpaid (a payment cancelled); the coverage stays moved.
 - **S4** A manual cover leaves a live posted invoice open; the bridge neither voids nor settles it.
