@@ -86,7 +86,7 @@ from deploy.release import databases, demo_state, demo_template, image_prune, po
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
-    sync_mkdir, sync_path, unlink_synced, unquote, unreadable_by_worker, write_atomic, write_json)
+    sync_mkdir, sync_path, unlink_synced, unreadable_by_worker, write_atomic, write_json)
 from deploy.release.source import (  # noqa: E402
     COMMIT, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, Credential, Source, explicit_tag,
     host_architecture)
@@ -339,9 +339,10 @@ def allowlist_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Netwo
     """The range one allowlist entry names (an address, with an optional 1 to 3 digit prefix), or None when the control API
     would not accept the entry. The zone id of an IPv6 address is accepted and plays no part in the range."""
     address, slash, prefix = entry.partition('/')
-    if ':' in address:
-        address = re.sub(r'%[0-9A-Za-z.:-]+$', '', address)
-    if '%' in address or (slash and not re.fullmatch(r'[0-9]{1,3}', prefix)):
+    address, percent, zone = address.partition('%')
+    if percent and not (':' in address and re.fullmatch(r'[0-9A-Za-z.:-]+', zone)):
+        return None
+    if slash and not re.fullmatch(r'[0-9]{1,3}', prefix):
         return None
     try:
         parsed = ipaddress.ip_address(address)
@@ -350,19 +351,18 @@ def allowlist_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Netwo
         return None
 
 
-def platform_allowlist_problem(control_env: dict[str, str]) -> str | None:
-    """Why the control API would refuse to start with these values of its env file, or None. It mirrors
+def platform_allowlist_problem(environment: dict[str, str | None]) -> str | None:
+    """Why the control API would refuse to start with the environment compose passes to it, or None. It mirrors
     ``requireProductionAllowlist`` and the entry parsing of ``apps/control-plane/src/platform/config.ts``: change both
-    together. The answer holds no value of the file."""
-
-    def value(key: str, unset: str = '') -> str:
-        # Compose also drops a ` # comment` after an unquoted value; a `#` is part of none of the values read here.
-        return unquote(re.sub(r'(^|\s)#.*', '', control_env.get(key, unset)).strip())
-
-    # NODE_ENV is `production` in the control image; a line of the env file overrides it.
-    if not (value('PLATFORM_SERVICE_ISSUER') and value('PLATFORM_SERVICE_KEY') and value('NODE_ENV', 'production') == 'production'):
+    together. ``config`` prints a ``$`` of a value as ``$$``, which changes no answer here. The answer holds no value."""
+    node_env = environment.get('NODE_ENV')
+    if node_env is None:
+        node_env = 'production'  # the control image's own value, which an empty one would override
+    issuer = (environment.get('PLATFORM_SERVICE_ISSUER') or '').strip()
+    if not (issuer and environment.get('PLATFORM_SERVICE_KEY') and node_env == 'production'):
         return None
-    entries = [entry for entry in (part.strip() for part in value(PLATFORM_ALLOWLIST_KEY).split(',')) if entry]
+    listed = environment.get(PLATFORM_ALLOWLIST_KEY) or ''
+    entries = [entry for entry in (part.strip() for part in listed.split(',')) if entry]
     if not entries:
         return f'{PLATFORM_ALLOWLIST_KEY} lists no address while the platform API issuer and key are set'
     networks = [allowlist_network(entry) for entry in entries]
@@ -856,8 +856,6 @@ class Releaser:
         self.require_config_target(ODOO_CONFIG_KEY)
         self.require_host_file(VENDOR_ADMIN_ENV_KEY)
         self.require_host_file(MIGRATE_ENV_KEY)
-        self.require_host_file(CONTROL_ENV_KEY)
-        self.require_platform_allowlist()  # the control API would refuse to start only inside the maintenance window
         self.control_private_dir()
         self.require_classification_dir()
         if run['previous'] is not None:  # a served release that cannot render its own stack cannot be stopped or rolled back to
@@ -871,6 +869,7 @@ class Releaser:
             normalize_tree(target)
         self.prepare_odoo_config(target)
         self.require_renderable(run, target)
+        self.require_platform_allowlist(run, target)  # the control API would refuse to start only inside the maintenance window
         if run['previous'] is not None:  # before the first image pull and the first size query, both of which assume the admin role
             # The worker still runs: a tenant being provisioned holds CONNECT before the registry binds it, so the binding rule waits for the capture.
             self.assert_runtime_role(self.pool.current.resolve(), self.bound_databases(target), RULES_AT_ANY_TIME)
@@ -1419,15 +1418,6 @@ class Releaser:
         if not Path(path).is_file():
             raise ReleaseError('invalid_shared_env', EXIT_REFUSED, f'{path} ({key}) is not a file')
 
-    def require_platform_allowlist(self) -> None:
-        """In production the control API refuses to start on a platform API allowlist that is missing, malformed or open, and
-        a release first starts it after the stop and the migration: refused here instead, while the served release runs. The
-        rule is the API's own (``platform_allowlist_problem``). Only the path and the key are named, never a value."""
-        path = Path(self.shared_env()[CONTROL_ENV_KEY])
-        problem = platform_allowlist_problem(read_env_file(path))
-        if problem:
-            raise ReleaseError('platform_allowlist_invalid', EXIT_REFUSED, f'{path}: {problem}')
-
     def require_config_target(self, key: str) -> None:
         """The path this shared env key names is where the release writes the rendered Odoo config: absolute, in a writable
         directory, and a file if it exists (Docker would create a directory at a missing bind path). Only the path is named."""
@@ -1589,6 +1579,32 @@ class Releaser:
             raise ReleaseError('invalid_shared_env', EXIT_REFUSED,
                                f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of '
                                f'{run["commit"]} (see the compose error above)')
+
+    def require_platform_allowlist(self, run: dict, checkout: Path) -> None:
+        """In production the control API refuses to start on a platform API allowlist that is missing, malformed or open, and
+        a release first starts it after the stop and the migration: refused here instead, while the served release runs. The
+        rule is the API's own (``platform_allowlist_problem``), applied to the values compose passes to ``control-api``
+        with the candidate's files. The resolved config holds every secret, so it goes to a 0600 file that is removed at
+        once. Only the control env file and the key are named, never a value."""
+        env_file, resolved = self.file('candidate.env'), self.file('control-config.json')
+        try:
+            write_atomic(env_file, release_env_text(run['commit'], run['document']['release']['odooCommit']))
+            os.close(os.open(resolved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+            try:
+                self.run_command(self.control_compose(checkout, env_file) + ['config', '--format', 'json',
+                                                                             '--output', str(resolved)], env=self.child_env)
+            except CommandFailed:
+                raise ReleaseError('invalid_shared_env', EXIT_REFUSED,
+                                   f'the control compose of {run["commit"]} could not be resolved to check '
+                                   f'{PLATFORM_ALLOWLIST_KEY} (see the compose error above)') from None
+            environment = json.loads(resolved.read_text(encoding='utf-8'))['services']['control-api']['environment']
+        finally:
+            resolved.unlink(missing_ok=True)
+            env_file.unlink(missing_ok=True)
+        problem = platform_allowlist_problem(environment)
+        if problem:
+            raise ReleaseError('platform_allowlist_invalid', EXIT_REFUSED,
+                               f'{self.compose_env_value(CONTROL_ENV_KEY)}: {problem}')
 
     def require_previous_renderable(self, run: dict) -> None:
         """A rollback starts the previous release on the env a rollback restores; one that cannot render it halts the rollback
