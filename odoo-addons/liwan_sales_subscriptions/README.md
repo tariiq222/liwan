@@ -1,8 +1,8 @@
 # liwan_sales_subscriptions
 
-Bridge (rank 5, `auto_install` on `liwan_sales` and `liwan_subscriptions`): an accepted, signed, paid or staff-confirmed
-quotation that carries subscription terms opens one subscription, stays attached to it as its contract, and the money the
-customer paid on it settles the subscription's invoices. It defines no model (R3), calls no `sudo()`, and neither
+Bridge (rank 5, `auto_install` on `liwan_sales` and `liwan_subscriptions`): a quotation that
+carries subscription terms opens one subscription when it is confirmed, stays attached to it as its contract, and the money
+the customer paid on it settles the subscription's invoices. It defines no model (R3), calls no `sudo()`, and neither
 application names the other. This document describes what the code does today.
 
 ## The terms
@@ -44,17 +44,26 @@ One check answers, writes nothing, and refuses with 422 `invalid` and `details.r
 
 It runs when the terms are saved (the lines are judged once there are any), after a quotation was sent or its link shared
 (a refusal undoes the send, its mail included) and again when the subscription opens. Before the customer answers, the
-**salesperson** is the one judged, whoever saves or sends: the customer's answer opens the subscription in their name.
+**salesperson** is the one judged, whoever saves or sends: the customer's answer or payment may open the subscription in
+their name.
+
+## How a tenant uses it
+
+A quotation with terms follows the Sales settings like any other quotation. A tenant that wants a customer's acceptance to
+open the subscription at once turns on "acceptance confirms the order" (`acceptance_confirms`) in the Sales settings. With it
+off, which is the default, a staff member confirms the accepted quotation and that opens it. Each quotation keeps the setting
+it was sent under. This applies to Liwan's own workspace too.
 
 ## States
 
 | Situation | What happens |
 | --- | --- |
-| Accepted, or signed | the acceptance confirms the order, whatever the tenant's `acceptance_confirms` says, and opens the subscription in the same transaction |
-| Asks to be paid | the payment confirms and opens, before or after the acceptance or the signature, as Sales confirms today |
+| Accepted or signed, `acceptance_confirms` on | the acceptance confirms the order and opens the subscription in the same transaction |
+| Accepted or signed, `acceptance_confirms` off | the answer and the signature are recorded and the order stays `sent` with its terms and administrator; nothing opens until staff confirm it |
+| Asks to be paid | the payment confirms and opens under both settings, before or after the acceptance or the signature, as Sales confirms today |
 | Confirmed by staff | opens too, from a draft as well |
 | Declined, cancelled | nothing opens, and the administrator's name and login are dropped from the order |
-| Expired | nothing opens |
+| Expired | nothing opens. When the validity date passes between the acceptance and the staff confirm, Sales refuses the confirm (422 `quotation_expired`): staff reopen the quotation, which clears the answer and the signature and keeps the terms, extend its validity date and send it to be answered again |
 | Answered, notified or confirmed again | nothing more opens: an order has at most one subscription |
 | Raced | the order row is locked first: the second one gets 409 `conflict`, or fails serialization and is run again |
 | Cannot open (held) | the order stays `sent`, the acceptance or the payment stays recorded, `problem` names the reason, and staff confirm it once it is fixed. A staff confirm answers 422 `subscription_not_opened` with `details.reason`. A paid one asks for attention (`payment_awaits_confirmation`) |
@@ -117,7 +126,6 @@ quotations.
 - A customer who opens only the link of the quotation sees neither the billing cycle nor the first billing day: the public page
   does not carry them, because `dump_public_quotation` has no hook for a bridge, and only the PDF states them. Terms should not
   be offered to customers before that page carries them.
-- The staff order shape's `customer_answer.acceptance_confirms` still shows the tenant's setting, which the terms override.
 - An invoice reset to draft keeps the prepayment it took, as stock does; cancelling it frees the money for the next one. A
   paid invoice whose amounts an accountant changes and posts again is not reported created a second time, so the money it
   loses in the edit waits for the next invoice, or for the accountant to reconcile it.

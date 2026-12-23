@@ -79,29 +79,77 @@ class TestRacedConfirmation(TransactionCase):
         answers._liwan_require_answerable(order, accepting=True)
         return answers._liwan_accept(order, None)
 
-    @mute_logger('odoo.sql_db')
-    def test_a_raced_acceptance_is_a_conflict_or_a_retry_and_one_subscription_is_opened(self):
-        with self.registry.cursor() as winner, self.registry.cursor() as loser:
-            stale = api.Environment(loser, SUPERUSER_ID, self.context)
-            self.assertEqual(stale['sale.order'].browse(self.ids['order']).state, 'sent')
-            self.assertEqual(self.answer(winner).state, 'sale')
-            with self.assertRaises(LiwanAccessRule) as caught:
-                self.answer(loser)
-            self.assertEqual((caught.exception.status, caught.exception.code), (409, 'conflict'))
-            with self.assertRaises(LiwanAccessRule) as staff:
-                stale['liwan.sales.service']._liwan_move(stale['sale.order'].browse(self.ids['order']), 'confirm')
-            self.assertEqual((staff.exception.status, staff.exception.code), (409, 'conflict'))
-            winner.commit()
-            # The loser read before the winner committed: the database refuses it and Odoo runs the request again.
-            with self.assertRaises(SerializationFailure):
-                self.answer(loser)
-            loser.rollback()
-            with self.assertRaises(LiwanAccessRule) as again:
-                self.answer(loser)
-            self.assertEqual(again.exception.code, 'already_answered')
-            loser.rollback()
+    def confirm(self, cursor):
+        """The salesperson's confirmation on ``cursor``, as the staff route makes it."""
+        env = api.Environment(cursor, self.ids['user'], self.context)
+        return env['liwan.sales.service']._liwan_transition(self.ids['order'], 'confirm')
+
+    def sent_with(self, confirms):
+        """Commit the snapshot of the tenant's setting that the send took."""
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, self.context)
+            env['sale.order'].browse(self.ids['order']).liwan_acceptance_confirms = confirms
+
+    def assert_conflict(self, operation, cursor):
+        with self.assertRaises(LiwanAccessRule) as caught:
+            operation(cursor)
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'conflict'))
+
+    def assert_already_answered(self, cursor):
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.answer(cursor)
+        self.assertEqual(caught.exception.code, 'already_answered')
+        cursor.rollback()
+
+    def assert_one_opened(self):
         with self.registry.cursor() as cursor:
             env = api.Environment(cursor, SUPERUSER_ID, self.context)
             opened = env['liwan.subscription'].search([('partner_id', '=', self.ids['partner'])])
             self.assertEqual(len(opened), 1)
             self.assertEqual(env['sale.order'].browse(self.ids['order']).liwan_subscription_id, opened)
+
+    @mute_logger('odoo.sql_db')
+    def test_a_raced_acceptance_is_a_conflict_or_a_retry_and_one_subscription_is_opened(self):
+        self.sent_with(confirms=True)
+        with self.registry.cursor() as winner, self.registry.cursor() as loser:
+            stale = api.Environment(loser, SUPERUSER_ID, self.context)
+            self.assertEqual(stale['sale.order'].browse(self.ids['order']).state, 'sent')
+            self.assertEqual(self.answer(winner).state, 'sale')
+            self.assert_conflict(self.answer, loser)
+            self.assert_conflict(self.confirm, loser)
+            winner.commit()
+            # The loser read before the winner committed: the database refuses it and Odoo runs the request again.
+            with self.assertRaises(SerializationFailure):
+                self.answer(loser)
+            loser.rollback()
+            self.assert_already_answered(loser)
+        self.assert_one_opened()
+
+    @mute_logger('odoo.sql_db')
+    def test_a_staff_confirm_that_loses_to_the_acceptance_opens_it_when_it_runs_again(self):
+        self.sent_with(confirms=False)
+        with self.registry.cursor() as customer, self.registry.cursor() as staff:
+            order = self.answer(customer)
+            self.assertEqual((order.state, order.liwan_answer, order.liwan_subscription_id.id), ('sent', 'accepted', False))
+            self.assert_conflict(self.confirm, staff)
+            customer.commit()
+            with self.assertRaises(SerializationFailure):
+                self.confirm(staff)
+            staff.rollback()
+            self.assertEqual(self.confirm(staff).state, 'sale')
+            staff.commit()
+            self.assert_already_answered(customer)
+        self.assert_one_opened()
+
+    @mute_logger('odoo.sql_db')
+    def test_an_acceptance_that_loses_to_a_staff_confirm_is_refused_when_it_runs_again(self):
+        self.sent_with(confirms=False)
+        with self.registry.cursor() as staff, self.registry.cursor() as customer:
+            self.assertEqual(self.confirm(staff).state, 'sale')
+            self.assert_conflict(self.answer, customer)
+            staff.commit()
+            with self.assertRaises(SerializationFailure):
+                self.answer(customer)
+            customer.rollback()
+            self.assert_already_answered(customer)
+        self.assert_one_opened()

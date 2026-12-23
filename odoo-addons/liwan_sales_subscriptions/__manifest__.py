@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 {
     'name': 'liwan Sales and Subscriptions',
-    'summary': 'liwan platform: an accepted quotation with subscription terms opens the subscription it sells',
+    'summary': 'liwan platform: a confirmed quotation with subscription terms opens the subscription it sells',
     'version': '19.0.1.0.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',

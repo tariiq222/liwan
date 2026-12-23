@@ -134,8 +134,8 @@ class SaleOrder(models.Model):
         } for line in self._liwan_subscription_lines()]
 
     def _liwan_require_openable(self):
-        """Refuse a quotation that could not open its subscription for its customer, whose answer or payment opens it in
-        the name of the salesperson."""
+        """Refuse a quotation that could not open its subscription for its customer, whose answer or payment may open it
+        in the name of the salesperson."""
         self.ensure_one()
         if self.liwan_subscription_cycle and self.state in QUOTATION_STATES:
             self._liwan_check_subscription(self.user_id)

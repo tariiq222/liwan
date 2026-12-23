@@ -80,6 +80,7 @@ class TestHeldConfirmation(DealCase):
         self.assertEqual(self.env['mail.mail'].search_count([]), mails)
 
     def test_a_share_link_and_a_resend_of_a_good_one_work(self):
+        self.set_answer('accept', confirms=True)
         order = self.draft_deal()
         self.assertIn(f'/quote/{order.id}', self.act(self.seller, order.id, 'share-link')['path'])
         self.send_via_api(self.seller, order.id)

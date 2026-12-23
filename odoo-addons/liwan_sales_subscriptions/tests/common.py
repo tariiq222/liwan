@@ -95,8 +95,9 @@ class DealCase(SalesPaymentsCase, RiyalCompanyCase):
             **self.terms(cycle, founding_in), **values,
         )
 
-    def deal(self, mode='off', percent=None, answer='accept', confirms=False, cycle='monthly', founding_in=14, lines=None, **values):
-        """A quotation with subscription terms sent to its customer, which asks to be paid in ``mode``."""
+    def deal(self, mode='off', percent=None, answer='accept', confirms=True, cycle='monthly', founding_in=14, lines=None, **values):
+        """A quotation with subscription terms sent to its customer, which asks to be paid in ``mode``. The tenant lets an
+        acceptance confirm the order unless ``confirms`` is False, which is the default of a tenant."""
         return self.payable(
             mode, percent, answer, confirms=confirms, scope=self.office, lines=lines or [self.deal_line(self.seats)],
             **self.terms(cycle, founding_in), **values,

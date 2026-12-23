@@ -39,11 +39,6 @@ class SaleOrder(models.Model):
                 and not subscription.charge_ids.filtered(lambda charge: charge.settlement or charge.invoice_id),
             )
 
-    def _liwan_acceptance_confirms(self):
-        """The customer's acceptance of subscription terms is the contract, so it confirms the order whatever the tenant's
-        setting says. A quotation that asks to be paid stays confirmed by its payment."""
-        return bool(self.liwan_subscription_cycle and not self._liwan_asks_payment()) or super()._liwan_acceptance_confirms()
-
     def _liwan_actions(self, user):
         """An order that opened a subscription is never reopened (a returning customer gets a new quotation), and is
         cancelled only once that subscription ended free and unbilled."""
