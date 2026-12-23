@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { resumeSubscription, SUSPENDABLE, suspendSubscription } from '../commercial/suspension.js'
-import { assertSubscriptionNotRetiring, tenantRetiringSql } from '../commercial/tenant-deletion-read.js'
+import { assertSubscriptionNotRetiring, isTenantRetiring } from '../commercial/tenant-deletion-read.js'
 import { transaction } from '../db.js'
 import { setVendorSuspension } from './operator-status.js'
 import type { TenantSource } from './source.js'
@@ -48,22 +48,38 @@ export async function moveVendorSuspension(pool: Pool, request: SuspensionReques
 }
 
 /** What the subscription functions refuse when another writer moved the tenant after it was read here. */
-const LOST_RACES = ['subscription_not_suspendable', 'subscription_not_suspended', 'entitlement_source_refused']
+const SUBSCRIPTION_MOVED = ['subscription_not_suspendable', 'subscription_not_suspended']
+const LOST_RACES = [...SUBSCRIPTION_MOVED, 'entitlement_source_refused']
+
+/** The tenant's latest subscription as it stands now, and whether it already stands where the move would put it. */
+async function subscriptionFor(pool: Pool, tenantId: string, move: Move) {
+  const row = (await pool.query('SELECT id,state,manual_suspension FROM subscriptions WHERE tenant_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1', [tenantId])).rows[0] as { id: string; state: string; manual_suspension: boolean } | undefined
+  if (!row) return undefined
+  const suspended = row.state === 'suspended'
+  return {
+    there: move === 'suspend' ? suspended && row.manual_suspension : !suspended,
+    found: { source: 'billing' as const, subscription_id: row.id, state: row.state, suspension_reason: suspended ? row.manual_suspension ? 'vendor' as const : 'non_payment' as const : null },
+  }
+}
 
 async function moveSubscription(pool: Pool, { tenant_id, move, reason, actor, dry_run }: SuspensionRequest): Promise<SuspensionOutcome> {
-  const row = (await pool.query('SELECT id,state,manual_suspension FROM subscriptions WHERE tenant_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1', [tenant_id])).rows[0] as { id: string; state: string; manual_suspension: boolean } | undefined
-  if (!row) throw new SuspensionRefused(NOT_MOVABLE[move], 'tenant has no subscription; suspension is not available for it')
-  const suspended = row.state === 'suspended'
-  const found = { source: 'billing' as const, subscription_id: row.id, state: row.state, suspension_reason: suspended ? row.manual_suspension ? 'vendor' as const : 'non_payment' as const : null }
-  if (move === 'suspend' ? suspended && row.manual_suspension : !suspended) return { ...found, result: 'unchanged' }
-  if (move === 'suspend' && !SUSPENDABLE.includes(row.state)) throw new SuspensionRefused('workspace_not_suspendable', `subscription is ${row.state}; it cannot be suspended`)
+  const subscription = await subscriptionFor(pool, tenant_id, move)
+  if (!subscription) throw new SuspensionRefused(NOT_MOVABLE[move], 'tenant has no subscription; suspension is not available for it')
+  const { there, found } = subscription
+  if (there) return { ...found, result: 'unchanged' }
+  if (move === 'suspend' && !SUSPENDABLE.includes(found.state)) throw new SuspensionRefused('workspace_not_suspendable', `subscription is ${found.state}; it cannot be suspended`)
   try {
-    await assertSubscriptionNotRetiring(pool, row.id)
+    await assertSubscriptionNotRetiring(pool, found.subscription_id)
     if (dry_run) return { ...found, result: 'would_change' }
-    await (move === 'suspend' ? suspendSubscription : resumeSubscription)(pool, { subscription_id: row.id, reason, actor })
+    await (move === 'suspend' ? suspendSubscription : resumeSubscription)(pool, { subscription_id: found.subscription_id, reason, actor })
   } catch (error) {
     const message = error instanceof Error ? error.message : ''
     if (message === 'tenant_retiring') throw new SuspensionRefused('tenant_retiring')
+    // A repeat of the same move that lost the race to it changed nothing and is answered as one.
+    if (SUBSCRIPTION_MOVED.includes(message)) {
+      const now = await subscriptionFor(pool, tenant_id, move)
+      if (now?.there) return { ...now.found, result: 'unchanged' }
+    }
     if (LOST_RACES.includes(message)) throw new SuspensionRefused(NOT_MOVABLE[move], message)
     throw error
   }
@@ -76,8 +92,7 @@ type EntitlementStatus = { source: TenantSource; status: 'active' | 'suspended' 
 async function lockedStatus(client: PoolClient, { tenant_id, move }: SuspensionRequest): Promise<EntitlementStatus> {
   const status = (await client.query('SELECT source,status,suspension_reason FROM entitlement_state WHERE control_tenant_id=$1 FOR UPDATE', [tenant_id])).rows[0] as EntitlementStatus | undefined
   if (!status) throw new SuspensionRefused(NOT_MOVABLE[move], 'no entitlement state')
-  const retiring = (await client.query(`SELECT ${tenantRetiringSql('c.id')} AS retiring FROM customers c WHERE c.tenant_id=$1`, [tenant_id])).rows[0]
-  if (retiring?.retiring === true) throw new SuspensionRefused('tenant_retiring')
+  if (await isTenantRetiring(client, tenant_id)) throw new SuspensionRefused('tenant_retiring')
   return status
 }
 

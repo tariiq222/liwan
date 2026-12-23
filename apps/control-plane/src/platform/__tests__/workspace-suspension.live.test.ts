@@ -121,17 +121,53 @@ describe.skipIf(!url)('platform workspace suspension (live PostgreSQL)', () => {
     expect(await move(actor, workspace, 'resume')).toEqual(refusal(409, 'workspace_not_suspended'))
   })
 
+  /** A pool that answers the first `seen.length` subscription reads with what they give, and every later read with what is stored. */
+  const afterStaleReads = (seen: ((read: () => Promise<unknown>) => Promise<unknown>)[]) => new Proxy(pool, { get(target, property) {
+    if (property === 'query') return (text: string, values?: unknown[]) => {
+      const stale = /FROM subscriptions WHERE tenant_id/.test(text) ? seen.shift() : undefined
+      return stale ? stale(() => target.query(text, values)) : target.query(text, values)
+    }
+    const value = Reflect.get(target, property)
+    return typeof value === 'function' ? value.bind(target) : value
+  } })
+  const readAs = (row: object) => async () => ({ rows: [row], rowCount: 1 })
+
+  describe.each(SOURCES)('two identical calls at once on a workspace fed by %s', source => {
+    it.each([['suspend', 'active'], ['resume', 'vendor']] as const)('%s answers one change and one repeat', async (tail, status) => {
+      const { workspace, subject } = await workspaceFedBy(source, status)
+      const actor = await grantedActor(pool, 'workspaces.suspend')
+      // Billing's subscription read of both calls answers before either goes on to move it.
+      let waiting = 2
+      let open!: () => void
+      const bothRead = new Promise<void>(resolve => { open = resolve })
+      const together = async (run: () => Promise<unknown>) => {
+        const result = await run()
+        if (--waiting === 0) open()
+        await bothRead
+        return result
+      }
+      const on = afterStaleReads([together, together])
+      const answers = await Promise.all([move(actor, workspace, tail, on), move(actor, workspace, tail, on)])
+      expect(answers.map(answer => answer.status)).toEqual([200, 200])
+      expect(answers.map(answer => (answer.data as { changed: boolean }).changed).sort()).toEqual([false, true])
+      expect(await written(subject)).toHaveLength(1)
+    })
+  })
+
   it.each([
-    { tail: 'suspend', status: 'vendor', seen: { state: 'active', manual_suspension: false }, code: 'workspace_not_suspendable' },
-    { tail: 'resume', status: 'active', seen: { state: 'suspended', manual_suspension: true }, code: 'workspace_not_suspended' },
-  ] as const)('$tail answers $code when another operator moved the subscription after it was read', async ({ tail, status, seen, code }) => {
+    { tail: 'suspend', status: 'vendor', seen: { state: 'active', manual_suspension: false } },
+    { tail: 'resume', status: 'active', seen: { state: 'suspended', manual_suspension: true } },
+  ] as const)('$tail answers unchanged when another operator made the same move after the subscription was read', async ({ tail, status, seen }) => {
     const { workspace, subscription } = await workspaceFedBy('billing', status)
-    const stale = new Proxy(pool, { get(target, property) {
-      if (property === 'query') return (text: string, values?: unknown[]) => /FROM subscriptions WHERE tenant_id/.test(text) ? Promise.resolve({ rows: [{ id: subscription, ...seen }], rowCount: 1 }) : target.query(text, values)
-      const value = Reflect.get(target, property)
-      return typeof value === 'function' ? value.bind(target) : value
-    } })
-    expect(await move(await grantedActor(pool, 'workspaces.suspend'), workspace, tail, stale)).toEqual(refusal(409, code))
+    const on = afterStaleReads([readAs({ id: subscription, ...seen })])
+    expect(await move(await grantedActor(pool, 'workspaces.suspend'), workspace, tail, on)).toMatchObject({ status: 200, data: { changed: false } })
+    expect(await written(subscription)).toEqual([])
+  })
+
+  it('suspend is still refused when the subscription was suspended for non-payment after it was read', async () => {
+    const { workspace, subscription } = await workspaceFedBy('billing', 'non_payment')
+    const on = afterStaleReads([readAs({ id: subscription, state: 'active', manual_suspension: false })])
+    expect(await move(await grantedActor(pool, 'workspaces.suspend'), workspace, 'suspend', on)).toEqual(refusal(409, 'workspace_not_suspendable'))
     expect(await written(subscription)).toEqual([])
   })
 

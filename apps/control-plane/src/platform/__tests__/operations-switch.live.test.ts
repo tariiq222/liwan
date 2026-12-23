@@ -79,6 +79,20 @@ describe.skipIf(!url)('platform operations switch (live PostgreSQL)', () => {
     }
   })
 
+  it.each(['deleting', 'deleted'])('refuses to set a workspace whose deletion request is %s while its status is still active, writing nothing', async state => {
+    const actor = await manager()
+    for (const enabled of [true, false]) {
+      const workspace = await workspaceWith({ enabled })
+      const customer = randomUUID()
+      await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Operations switch customer',$2)", [customer, workspace])
+      await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,committed_at,deleted_at,plan,plan_digest,renewal_outcome,renewal_refusal)
+        VALUES($1,$2,$3,now(),'t',now(),'t',now(),now(),now(),now(),CASE WHEN $3='deleted' THEN now() END,CASE WHEN $3='deleted' THEN now() END,'{}'::jsonb,$4,'not_cancellable','no_subscription')`, [randomUUID(), customer, state, 'a'.repeat(64)])
+      for (const wanted of [true, false]) expect(await set(actor, workspace, wanted)).toEqual(refusal(409, 'tenant_retiring'))
+      expect(await stored(workspace)).toBe(enabled)
+      expect(await written(workspace)).toEqual([])
+    }
+  })
+
   it('refuses both routes without operations.manage with 403 and an audit row, and does nothing', async () => {
     const workspace = await workspaceWith()
     await expectRefusedWithout(pool, 'operations.manage', path(workspace), 'workspaces.operations_switch', workspace)

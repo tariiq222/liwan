@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { isTenantRetiring } from '../commercial/tenant-deletion-read.js'
 import { transaction } from '../db.js'
 
 export type OperationsSwitchRequest = { tenant_id: string; enabled: boolean; reason: string; actor: string }
@@ -14,7 +15,8 @@ export async function setOperationsSwitch(pool: Pool, { tenant_id, enabled, reas
   return transaction(pool, async client => {
     const tenant = (await client.query('SELECT status,operations_enabled FROM tenants WHERE id=$1 FOR UPDATE', [tenant_id])).rows[0]
     if (!tenant) throw new CommercialHttpError('not_found', 404)
-    if (tenant.status === 'deleting' || tenant.status === 'deleted') throw new CommercialHttpError('tenant_retiring', 409)
+    // The request can be `deleting` before the tenant's status says so.
+    if (tenant.status === 'deleting' || tenant.status === 'deleted' || await isTenantRetiring(client, tenant_id)) throw new CommercialHttpError('tenant_retiring', 409)
     if (tenant.operations_enabled === enabled) return { changed: false }
     await client.query('UPDATE tenants SET operations_enabled=$2 WHERE id=$1', [tenant_id, enabled])
     await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)',
