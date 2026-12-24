@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -126,10 +126,26 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
   /** Passes every backoff and deferral wait, as if the time had come. */
   const settle = () => pool.query('UPDATE tenant_deletion_steps SET next_attempt_at=NULL WHERE next_attempt_at IS NOT NULL')
 
-  beforeAll(async () => { await migrate(pool) })
+  /**
+   * The off-site purge waits 25 hours after access was stopped. The deletions of this suite run in one go, so the test database (and nothing in the product) records
+   * their `stop_access` as finished 26 hours ago; the tests of the wait itself switch the trigger off.
+   */
+  const AGED_STOP = 'test_stop_access_long_ago'
+  const ageStops = (on: boolean) => pool.query(`ALTER TABLE tenant_deletion_steps ${on ? 'ENABLE' : 'DISABLE'} TRIGGER ${AGED_STOP}`)
+
+  beforeAll(async () => {
+    await migrate(pool)
+    await pool.query(`CREATE OR REPLACE FUNCTION ${AGED_STOP}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.finished_at := NEW.finished_at - interval '26 hours'; RETURN NEW; END $$`)
+    await pool.query(`CREATE OR REPLACE TRIGGER ${AGED_STOP} BEFORE UPDATE ON tenant_deletion_steps FOR EACH ROW
+      WHEN (NEW.step='stop_access' AND NEW.state='done' AND OLD.state<>'done') EXECUTE FUNCTION ${AGED_STOP}()`)
+  })
   beforeEach(async () => { effects = new FakeEffects(); cardFails = false; cardCalls.length = 0; await pool.query('TRUNCATE tenant_deletion_steps, tenant_deletion_requests'); await pool.query('TRUNCATE commercial_outbox'); await pool.query("UPDATE control_plane_state SET restored_at=NULL,deletion_enabled_since=now() - interval '10 days',marker_required_since=now() - interval '1 day'") })
   // Leave no request behind: 'due' rows crowd the vendor attention list and a 'deleted' one retires an unrelated database's later suites.
-  afterAll(async () => { await pool.query('TRUNCATE tenant_deletion_steps, tenant_deletion_requests'); await pool.end() })
+  afterAll(async () => {
+    await pool.query('TRUNCATE tenant_deletion_steps, tenant_deletion_requests')
+    await pool.query(`DROP FUNCTION IF EXISTS ${AGED_STOP}() CASCADE`)
+    await pool.end()
+  })
 
   /** A customer with a workspace whose request is `due` and whose hold has ended `holdEnded` minutes ago (negative: still running). */
   async function fixture(opts: { holdEndedMinutes?: number; card?: boolean; backup?: boolean; dueNotice?: boolean; lastCall?: boolean } = {}) {
@@ -565,6 +581,20 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await settle(); await run()
     expect((await req(f)).stuck_code).toBe('preflight:due_notice_delivered')
     expect(effects.calls).toEqual([])
+  })
+
+  it('keeps the clock of a step that defers without a bound, so looks that each defer add up to the 24 hours', async () => {
+    const f = await fixture({ dueNotice: false })
+    await run()
+    await pool.query("UPDATE tenant_deletion_steps SET started_at=now() - interval '23 hours 30 minutes' WHERE request_id=$1", [f.request])
+    const { started_at: clock } = (await steps(f)).preflight
+    await settle(); await run()
+    expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'due_notice_delivered', started_at: clock })
+    expect((await req(f)).stuck_code).toBeNull()
+    // Half an hour later: only a clock that the deferral left alone has reached the limit.
+    await pool.query("UPDATE tenant_deletion_steps SET started_at=started_at - interval '30 minutes' WHERE request_id=$1", [f.request])
+    await settle(); await run()
+    expect((await req(f)).stuck_code).toBe('preflight:due_notice_delivered')
   })
 
   it('serializes a withdrawal and the commit: exactly one wins and the loser sees the other', async () => {
@@ -1251,6 +1281,125 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const fresh = await fixture()
     await run()
     expect((await req(fresh)).state).toBe('deleted')
+  })
+
+  describe('the off-site purge waits for the captures that began before access was stopped', () => {
+    beforeEach(async () => { await ageStops(false) })
+    afterEach(async () => { await ageStops(true) })
+
+    const purges = (from: FakeEffects) => from.calls.filter(c => c === 'purge_offsite').length
+    const deletedMails = async (f: Fx) => (await pool.query('SELECT count(*)::int AS n FROM commercial_outbox WHERE dedupe_key=$1', [`deleted:${f.request}`])).rows[0].n
+    /** Moves the recorded end of `stop_access` to this long before now, on the database clock. */
+    const stoppedAgo = (f: Fx, ago: string) => pool.query("UPDATE tenant_deletion_steps SET finished_at=now() - $2::interval WHERE request_id=$1 AND step='stop_access'", [f.request, ago])
+    const expectDraining = async (f: Fx) => {
+      const ledger = await steps(f)
+      expect(ledger.purge_offsite).toMatchObject({ state: 'pending', error_code: 'captures_draining', failures: 0, finished_at: null })
+      expect(ledger.purge_offsite.evidence).toEqual({ until: new Date(ledger.stop_access.finished_at.getTime() + 25 * 3_600_000).toISOString() })
+      expect(ledger).not.toHaveProperty('remove_side_files')
+      expect(ledger).not.toHaveProperty('finish')
+      expect(await req(f)).toMatchObject({ state: 'deleting', stuck_at: null, stuck_code: null, deleted_at: null })
+      expect(await deletedMails(f)).toBe(0)
+    }
+
+    it('defers with the time it ends, after every earlier destructive step and with only dry runs of the purge, and queues no final mail', async () => {
+      const f = await fixture({ backup: true })
+      await run()
+      await expectDraining(f)
+      expect((await req(f)).committed_at).toBeInstanceOf(Date)
+      expect((await steps(f)).purge_local_backups).toMatchObject({ state: 'done' })
+      // The preflight and the commit still prove the purge with a dry run each.
+      expect(effects.calls.filter(c => c.endsWith('purge_offsite'))).toEqual(['dry:purge_offsite', 'dry:purge_offsite'])
+    })
+
+    it('never purges early, whatever retries or restarts happen, and does not call the wait stuck', async () => {
+      const f = await fixture()
+      await run()
+      for (let i = 0; i < 8; i++) { await settle(); await run() }
+      // Another worker process, with its own connections and no memory of the first.
+      const restarted = new Pool({ connectionString: url, max: 4 }), fresh = new FakeEffects()
+      fresh.ledger = effects.ledger
+      try {
+        await stoppedAgo(f, '24 hours 30 minutes')
+        await pool.query("UPDATE tenant_deletion_steps SET started_at=now() - interval '24 hours 30 minutes' WHERE request_id=$1 AND step='purge_offsite'", [f.request])
+        for (let i = 0; i < 3; i++) { await settle(); await run({ pool: restarted, effects: fresh }) }
+      } finally { await restarted.end() }
+      await expectDraining(f)
+      expect((await steps(f)).purge_offsite.attempts).toBe(12)
+      expect([purges(effects), purges(fresh)]).toEqual([0, 0])
+    })
+
+    it('refuses at 24 hours 59 minutes and purges once at 25 hours', async () => {
+      const f = await fixture()
+      await run()
+      await stoppedAgo(f, '24 hours 59 minutes')
+      await settle(); await run()
+      await expectDraining(f)
+      expect(purges(effects)).toBe(0)
+      await stoppedAgo(f, '25 hours')
+      await settle(); await run()
+      expect(purges(effects)).toBe(1)
+      expect((await steps(f)).purge_offsite).toMatchObject({ state: 'done', error_code: null, evidence: { state: 'empty' } })
+      expect(await req(f)).toMatchObject({ state: 'deleted', stuck_code: null })
+      expect(await deletedMails(f)).toBe(1)
+    })
+
+    it('fails the step on a leftover object after the wait, and passes it only when a later purge answers empty', async () => {
+      const f = await fixture()
+      await run()
+      await stoppedAgo(f, '25 hours')
+      effects.failures.set('purge_offsite', ['offsite_not_empty'])
+      await settle(); await run()
+      expect((await steps(f)).purge_offsite).toMatchObject({ state: 'failed', error_code: 'offsite_not_empty', failures: 1, finished_at: null })
+      expect(await steps(f)).not.toHaveProperty('finish')
+      expect(await req(f)).toMatchObject({ state: 'deleting', deleted_at: null })
+      expect(await deletedMails(f)).toBe(0)
+      await settle(); await run()
+      expect(purges(effects)).toBe(2)
+      expect((await steps(f)).purge_offsite).toMatchObject({ state: 'done', evidence: { state: 'empty' } })
+      expect((await req(f)).state).toBe('deleted')
+    })
+
+    it('does not count the wait towards the stuck flag: the first failure after it is not flagged, a day of failures or five of them are', async () => {
+      const age = (f: Fx, step: string, hours: number) => pool.query('UPDATE tenant_deletion_steps SET started_at=now() - make_interval(hours => $3) WHERE request_id=$1 AND step=$2', [f.request, step, hours])
+      const f = await fixture()
+      await run()
+      // The step was first tried 25 hours ago; its last look falls just inside the wait, the next one after it.
+      await age(f, 'purge_offsite', 25)
+      await stoppedAgo(f, '24 hours 59 minutes')
+      await settle(); await run()
+      await expectDraining(f)
+      await stoppedAgo(f, '25 hours')
+      effects.failures.set('purge_offsite', Array(6).fill('offsite_not_empty'))
+      await settle(); await run()
+      expect((await steps(f)).purge_offsite).toMatchObject({ state: 'failed', error_code: 'offsite_not_empty', failures: 1 })
+      expect(await req(f)).toMatchObject({ stuck_at: null, stuck_code: null })
+      // A failure does not restart the clock: 24 hours after the wait the usual rule flags the request.
+      await age(f, 'purge_offsite', 23)
+      await settle(); await run()
+      expect(await req(f)).toMatchObject({ stuck_code: null })
+      await age(f, 'purge_offsite', 24)
+      await settle(); await run()
+      expect((await steps(f)).purge_offsite.failures).toBe(3)
+      expect(await req(f)).toMatchObject({ stuck_code: 'purge_offsite:offsite_not_empty' })
+      // So do five failures in a row, however quick.
+      await pool.query('UPDATE tenant_deletion_requests SET stuck_at=NULL,stuck_code=NULL WHERE id=$1', [f.request])
+      await age(f, 'purge_offsite', 0)
+      await settle(); await run()
+      expect(await req(f)).toMatchObject({ stuck_code: null })
+      await settle(); await run()
+      expect((await steps(f)).purge_offsite.failures).toBe(5)
+      expect(await req(f)).toMatchObject({ stuck_code: 'purge_offsite:offsite_not_empty' })
+    })
+
+    it('purges nothing when the end of `stop_access` is not recorded', async () => {
+      const f = await fixture()
+      await run()
+      await pool.query("UPDATE tenant_deletion_steps SET finished_at=NULL WHERE request_id=$1 AND step='stop_access'", [f.request])
+      await settle(); await run()
+      expect((await steps(f)).purge_offsite).toMatchObject({ state: 'failed', error_code: 'access_not_stopped' })
+      expect(purges(effects)).toBe(0)
+      expect((await req(f)).state).toBe('deleting')
+    })
   })
 
   describe('the deletion ledger of the gate: armed when due, checked before anything is stopped, disarmed when the request will not run', () => {

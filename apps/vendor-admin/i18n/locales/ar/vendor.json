@@ -1842,6 +1842,7 @@
             "deletion_worker_stopping": "منفّذ الحذف يتوقف",
             "deletion_authority_lost": "فُقدت صلاحية تنفيذ الحذف",
             "authority_lost": "فُقدت صلاحية تنفيذ الحذف",
+            "captures_draining": "ننتظر انتهاء النسخ الاحتياطية الجارية قبل مسح النسخ الخارجية",
             "offsite_not_empty": "ما زالت نسخ احتياطية خارجية بعد المسح",
             "effect_timeout": "انتهت مهلة تنفيذ الخطوة",
             "script_failed": "فشل برنامج التنفيذ",
