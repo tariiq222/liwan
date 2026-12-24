@@ -405,7 +405,10 @@ it. The live databases are dropped by the swap and the release being left keeps 
 **It cannot be started by accident.** `--release` is required (`release_required` without it) and must be the commit or the
 tag of the release whose snapshots are kept, which is the release being left, not the one restored.
 
-**Refusals.** Each is a `RESULT: refused <reason>` (exit 2) before anything is stopped, swapped or written:
+**Refusals.** Each is a `RESULT: refused <reason>` (exit 2) before any service is stopped and before anything is swapped or
+written. The tenants of the snapshots are compared with the tenant registry twice: before anything else happens, and again once the
+backup hold is taken and the worker has stopped, because a workspace deletion can finish during those two waits (up to 600 and 310
+seconds). The second comparison refuses the whole restore for the same reasons as the first, and the worker gets its permit back.
 
 | Reason | Cause |
 | --- | --- |
@@ -415,14 +418,16 @@ tag of the release whose snapshots are kept, which is the release being left, no
 | `grace_expired` | `expiresAt` has passed |
 | `run_unfinished` | `run.json` exists; finish it with `run` or `rollback` first |
 | `halt_record_present` | `halted.json` exists; fix the cause and run `rollback` first |
-| `tenant_created_since` | the registry holds a tenant the snapshots lack; its database would be swapped away while its registry entry stayed. The log names the tenant ids |
-| `tenant_deleted_since` | the snapshots hold a tenant the registry no longer lists (deleted since the commit); the swap would bring it back, crons included, while the control database returned to before its deletion. The log names the tenant ids |
+| `tenant_created_since` | the registry holds a tenant the snapshots lack; its database would be swapped away while its registry entry stayed. Found by either comparison; the log names the tenant ids |
+| `tenant_deleted_since` | the snapshots hold a tenant the registry no longer lists (deleted since the commit); the swap would bring it back, crons included, while the control database returned to before its deletion. Found by either comparison, so also for a deletion that finished while the command waited; the log names the tenant ids |
+| `tenant_registry_unavailable`, `invalid_tenant_registry` | the registry could not be read, or holds an invalid entry, at either comparison: nothing proves that no tenant was deleted since. Fix the registry, then run the command again |
 | `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain` | a capture still ran after 600 seconds, or the shared worker did not drain: both waits are made before the restore starts, so the site keeps serving, the worker gets its permit back and nothing is changed. Wait for the backup or the worker, then run the command again |
 | `lock_held` | another run holds the host or the pool lock; unlike the other commands, which answer `nothing to do`, the restore is refused (exit 2) so that it never looks done |
 | `grace_snapshots_missing` | a snapshot database or filestore copy the record names is gone or is not the one it recorded |
 | `bound_databases_unreadable` | the record was written before it held the registry's bound database list (the previous tool version), and the registry cannot be read to supply it: fix the registry (`tenant_registry_unavailable`), then run the command again |
 
 **What it does.** It builds a run from the record, takes the backup hold and drains the worker (the two waits that can refuse),
+compares the tenants with the registry again,
 drops the 24-hour demos (no registry entry binds them, so a live one would fail the database role check that follows; they stay
 dropped if that check refuses, and one that cannot be dropped ends the command as `RESULT: failed demo_drop_failed`, exit 4, with
 the site serving and the permit given back), and then takes the rollback path, so everything `rollback` does applies: the
@@ -757,7 +762,7 @@ is started again.
 | `canary_unknown` | `refused`, 2 | The same place, the same record. | The key names an id the tenant registry does not hold (the database name is not an id). Correct it, then `rollback` and start again. |
 | `invalid_snapshot_grace` | `refused`, 2 | `prepare`, first of all, in phase `verified`: nothing is recorded in `failed.json`. | `LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS` is not a whole number from 0 to 720. Fix the release config and start the job again. |
 | `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`. | A `psql` statement failed (the database container is down or restarting). The record stays; the next run retries. |
-| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, before anything is stopped. | Each cause and its remedy are in "Emergency restore of a committed release". |
+| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `tenant_registry_unavailable`, `invalid_tenant_registry`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, before any service is stopped. | Each cause and its remedy are in "Emergency restore of a committed release". |
 | `canary_probe_failed` | `rolled back`, 4 | `upgrading`, after the canary was upgraded and the candidate started privately; no other tenant has been upgraded. | The sign-in page, the API read or the cron heartbeat of the canary failed ("The canary tenant"). The job log holds the `CANARY_SIGN_IN_*` or `CANARY_PROBE_*` line that names the part; read the candidate's `web` and `odoo` logs, fix it and release again. |
 
 ## State: one directory per pool

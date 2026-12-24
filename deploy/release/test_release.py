@@ -5954,6 +5954,91 @@ class ReleaseTest(unittest.TestCase):
         self.assert_refused_and_untouched('tenant_deleted_since')
         self.assertIn('the kept snapshots hold t2', self.log_stream.getvalue())
 
+    def assert_refused_after_the_drain(self, reason):
+        """The command refused once the worker had stopped: the worker runs again on the permit of the committed release, no
+        service stopped, no database statement ran and everything a later restore needs is kept."""
+        before, sql_before, kept = len(self.runner.calls), len(self.sql), self.kept_snapshot_databases()
+        code = self.emergency()
+        self.assertEqual((self.result(), code), (f'refused {reason}', release.EXIT_REFUSED))
+        calls = self.runner.calls[before:]
+        self.assertIn(['systemctl', 'stop', release.SHARED_WORKER_UNIT], calls)
+        self.assertFalse([call for call in calls if 'compose' in call and 'stop' in call])
+        self.assertFalse([sql for sql in self.sql[sql_before:]
+                          if 'RENAME TO' in sql or 'DROP DATABASE' in sql or 'ALLOW_CONNECTIONS' in sql])
+        permit = release.read_json(self.permit)
+        self.assertEqual((permit['commit'], permit['state']), (NEW, 'committed'))
+        self.assertTrue(self.worker_running)
+        self.assertEqual(self.served(), NEW)
+        self.assertTrue(self.pool.grace.exists())
+        self.assertEqual(self.kept_snapshot_databases(), kept)
+        for name in ('tenant_one', 'tenant_two'):
+            self.assertTrue(self.filestore(name).with_name(name + '.pre').is_dir())
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists()
+                         or (self.state / 'failed.json').exists() or self.pool.marker.exists())
+        self.assertNotIn('WARNING', self.log_stream.getvalue())
+        self.assert_all_lockable()
+
+    def assert_only_the_deleted_tenant_is_named(self):
+        refusal = next(line for line in self.log_stream.getvalue().splitlines() if 'the kept snapshots hold' in line)
+        self.assertIn('the kept snapshots hold t2, deleted since the commit', refusal)
+
+    def test_the_emergency_restore_is_refused_when_a_tenant_is_deleted_while_it_waits_for_a_backup(self):
+        self.two_tenants()
+        self.committed()
+        self.fake_clock()
+        with contextlib.ExitStack() as backup:
+            backup.enter_context(backup_lock.database_lock('tenant_one'))
+
+            def the_deletion_and_then_the_backup_end():
+                self.delete_tenant_two()
+                backup.close()
+
+            self.on_sleep = the_deletion_and_then_the_backup_end
+            self.assert_refused_after_the_drain('tenant_deleted_since')
+        self.assert_only_the_deleted_tenant_is_named()
+
+    def test_the_emergency_restore_is_refused_when_a_tenant_is_deleted_while_the_worker_drains(self):
+        self.two_tenants()
+        self.committed()
+
+        def the_last_effect_is_a_deletion(argv, _stdin):
+            if argv[:2] == ['systemctl', 'stop']:
+                self.delete_tenant_two()
+
+        self.on_command = the_last_effect_is_a_deletion
+        self.assert_refused_after_the_drain('tenant_deleted_since')
+        self.assert_only_the_deleted_tenant_is_named()
+
+    def test_the_emergency_restore_is_refused_when_the_registry_cannot_be_read_again_after_the_drain(self):
+        self.two_tenants()
+        self.committed()
+
+        def the_second_listing_fails(argv, _stdin):
+            if argv[0] == 'node' and '--list' in argv and not self.worker_running:
+                raise CommandFailed(argv, 1)
+
+        self.on_command = the_second_listing_fails
+        self.assert_refused_after_the_drain('tenant_registry_unavailable')
+        self.on_command = None
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)  # the same command succeeds once the registry answers
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+
+    def test_the_emergency_restore_is_refused_before_anything_when_the_registry_cannot_be_read(self):
+        self.committed()
+        for failure in (release.ReleaseError('tenant_registry_unavailable'), OSError('shared env')):
+            with self.subTest(failure=type(failure).__name__), \
+                    mock.patch.object(release.Releaser, 'tenants', side_effect=failure):
+                self.assert_refused_and_untouched('tenant_registry_unavailable')
+
+    def test_the_emergency_restore_stays_refused_after_the_deletion_removed_the_copies(self):
+        self.two_tenants()
+        self.committed()
+        self.delete_tenant_two()
+        self.postgres.databases.discard(databases.snapshot_name('tenant_two'))
+        shutil.rmtree(self.filestore('tenant_two').with_name('tenant_two.pre'))
+        self.assert_refused_and_untouched('tenant_deleted_since')
+        self.assert_only_the_deleted_tenant_is_named()
+
     def test_the_emergency_restore_is_refused_while_a_backup_runs_and_nothing_is_touched(self):
         self.committed()
         self.fake_clock()

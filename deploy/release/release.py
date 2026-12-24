@@ -2821,7 +2821,7 @@ class Releaser:
     def emergency_restore(self, release: str) -> int:
         """Operator command: swap the snapshots kept after a commit back in, through the rollback path, and serve the previous
         release again. Everything written since the commit is lost, the control database included. Each refusal happens before
-        anything is stopped or changed."""
+        any service is stopped or any tenant's data changed."""
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()
         record = self.require_grace(release)
@@ -2848,12 +2848,15 @@ class Releaser:
         (a tenant being provisioned holds ``CONNECT`` before the registry binds it): a database the registry bound after the
         commit (a tenant created and retired in the grace period) would make the restored stack refuse to start after the
         swap. The demos of the committed release are dropped first: the registry binds none of them, so any live one would refuse
-        the restore. They stay dropped when a later check refuses. A refusal or a failed drain gives the worker its permit back;
-        the hold is released by the caller on every path."""
+        the restore. They stay dropped when a later check refuses. The registry is compared with the snapshots again as soon as
+        the worker has stopped: a workspace deletion that finished during the two waits would be undone by the swap, and from
+        here on none can start. A refusal or a failed drain gives the worker its permit back; the hold is released by the caller
+        on every path."""
         self.take_hold(run)
         self.fence_worker()
         try:
             self.drain_worker()
+            self.require_same_tenants(run)
             self.drop_ephemeral_demos(run, self.pool.current.resolve())
             self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))
         except ReleaseError:
@@ -2880,9 +2883,14 @@ class Releaser:
     def require_same_tenants(self, record: dict) -> None:
         """The registry holds exactly the tenants of the snapshots. One it holds now and they lack would lose its database to
         the swap and keep its registry entry; one they hold and it lacks (deleted since) would come back to life, with its
-        crons, while the registry no longer names it."""
+        crons, while the registry no longer names it. A registry that cannot be read is a refusal too: it proves neither."""
         kept = {tenant['tenantId'] for tenant in record['tenants']}
-        present = {tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve())}
+        try:
+            present = {tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve())}
+        except (ReleaseError, OSError) as error:
+            reason = error.reason if isinstance(error, ReleaseError) else 'tenant_registry_unavailable'
+            raise ReleaseError(reason, EXIT_REFUSED,
+                               f'the tenant registry could not be compared with the kept snapshots ({error})') from error
         if present - kept:
             raise ReleaseError('tenant_created_since', EXIT_REFUSED,
                                f'the registry holds {", ".join(sorted(present - kept))}, created after the kept snapshots were taken')
