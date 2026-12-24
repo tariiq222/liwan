@@ -6239,6 +6239,56 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn('WARNING', self.log_stream.getvalue())
         self.assert_all_lockable()
 
+    def test_a_refusal_after_the_drain_is_in_the_log_when_the_worker_does_not_start_again(self):
+        self.two_tenants()
+        self.committed()
+
+        def the_deletion_ends_and_the_worker_breaks(argv, _stdin):
+            if argv[:2] == ['systemctl', 'stop']:
+                self.delete_tenant_two()
+                self.worker_ready = False
+
+        self.on_command = the_deletion_ends_and_the_worker_breaks
+        stops = len(self.compose_stops())
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed worker_not_ready')
+        self.assertIn('the emergency restore stopped before the rollback started: tenant_deleted_since the kept snapshots hold t2, '
+                      'deleted since the commit; the shared worker was not started again', self.log_stream.getvalue())
+        self.assertEqual(release.read_json(self.permit)['commit'], NEW)
+        self.assertEqual(len(self.compose_stops()), stops)
+        self.assertFalse(self.pool.marker.exists() or (self.state / 'run.json').exists())
+
+    def test_any_failure_between_the_fence_and_the_rollback_gives_the_worker_its_permit_back(self):
+        failures = {'fence_worker': release.FencePersistenceError(self.permit), 'drain_worker': RuntimeError('x'),
+                    'require_same_tenants': KeyError('LIWAN_TENANT_REGISTRY_DIR'), 'drop_ephemeral_demos': OSError('disk'),
+                    'assert_runtime_role': KeyboardInterrupt()}
+        for step, failure in failures.items():
+            with self.subTest(step=step):
+                self.setUp()
+                self.committed()
+                real, run_stops = getattr(release.Releaser, step), len(self.compose_stops())
+
+                def failing(releaser, *args, real=real, failure=failure):
+                    if releaser.hold is None:  # the first comparison, before the waits
+                        return real(releaser, *args)
+                    self.permit.unlink(missing_ok=True)
+                    self.worker_running = False
+                    raise failure
+
+                with mock.patch.object(release.Releaser, step, failing):
+                    if isinstance(failure, KeyboardInterrupt):
+                        with self.assertRaises(KeyboardInterrupt):
+                            self.emergency()
+                    else:
+                        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+                        self.assertEqual(self.result(), 'failed fence_persistence_failed' if step == 'fence_worker'
+                                         else f'failed unexpected_error {type(failure).__name__}')
+                permit = release.read_json(self.permit)
+                self.assertEqual((permit['commit'], permit['state'], self.worker_running), (NEW, 'committed', True))
+                self.assertEqual(len(self.compose_stops()), run_stops)
+                self.assertFalse((self.state / 'run.json').exists() or self.pool.marker.exists())
+                self.assertTrue(self.pool.grace.exists())
+
     def assert_only_the_deleted_tenant_is_named(self):
         refusal = next(line for line in self.log_stream.getvalue().splitlines() if 'the kept snapshots hold' in line)
         self.assertIn('the kept snapshots hold t2, deleted since the commit', refusal)

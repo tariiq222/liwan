@@ -2893,8 +2893,9 @@ class Releaser:
 
     def emergency_restore(self, release: str) -> int:
         """Operator command: swap the snapshots kept after a commit back in, through the rollback path, and serve the previous
-        release again. Everything written since the commit is lost, the control database included. Each refusal happens before
-        any service is stopped or any tenant's data changed."""
+        release again. Everything written since the commit is lost, the control database included. No refusal
+        stops a service of the site or changes a tenant's data. Those of ``fence_and_recheck`` come after the shared worker was
+        stopped, which then gets its permit back and starts again; every other one comes before the worker is touched."""
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()
         record = self.require_grace(release)
@@ -2909,32 +2910,40 @@ class Releaser:
         if 'bound' in record:
             run['bound'] = record['bound']
         self.run_bound(run)  # before anything is stopped: a record without the list is refused here
-        self.hold_and_drain(run)
-        self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
-                 'the data of every tenant and the control database (subscriptions, tenants created since). It cannot be undone.')
+        self.take_hold(run)  # a capture still running is a refusal here, with the site serving and the worker untouched
+        try:
+            self.fence_and_recheck(run)
+            self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
+                     'the data of every tenant and the control database (subscriptions, tenants created since). It cannot be undone.')
+        except BaseException as error:  # an operator's Ctrl-C included: the committed release keeps serving and needs its worker
+            self.return_permit(run, error)
+            raise
         return self.roll_back(run, 'emergency_restore')
 
-    def hold_and_drain(self, run: dict) -> None:
-        """The two waits a rollback makes, made before it starts, so that a capture still running (``backup_in_progress``) or a
-        worker that will not drain is a refusal with the site serving: once the rollback starts only ``rollback`` can end it.
-        The runtime role is asserted with every rule against the list the snapshots were taken with, once the worker has drained
-        (a tenant being provisioned holds ``CONNECT`` before the registry binds it): a database the registry bound after the
-        commit (a tenant created and retired in the grace period) would make the restored stack refuse to start after the
-        swap. The demos of the committed release are dropped first: the registry binds none of them, so any live one would refuse
-        the restore. They stay dropped when a later check refuses. The registry is compared with the snapshots again as soon as
-        the worker has stopped: a workspace deletion that finished during the two waits would be undone by the swap, and from
-        here on none can start. A refusal or a failed drain gives the worker its permit back; the hold is released by the caller
-        on every path."""
-        self.take_hold(run)
-        self.fence_worker()
+    def return_permit(self, run: dict, cause: BaseException) -> None:
+        """Give the worker of the committed release its permit back after ``cause`` stopped the restore. When that fails too, its
+        error is the one the command ends with, so ``cause`` is logged here or nobody would see it."""
         try:
-            self.drain_worker()
-            self.require_same_tenants(run)
-            self.drop_ephemeral_demos(run, self.pool.current.resolve())
-            self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))
-        except ReleaseError:
             self.permit_worker(run['commit'], 'committed')
+        except Exception:
+            reason = f'{cause.reason} {cause.detail}'.strip() if isinstance(cause, ReleaseError) else f'{type(cause).__name__} {cause}'
+            self.log(f'the emergency restore stopped before the rollback started: {reason}; the shared worker was not started again')
             raise
+
+    def fence_and_recheck(self, run: dict) -> None:
+        """The wait for the worker that a rollback makes, made before it starts, so that a worker that will not drain is a refusal
+        with the site serving: once the rollback starts only ``rollback`` can end it. The runtime role is asserted with every rule
+        against the list the snapshots were taken with, once the worker has drained (a tenant being provisioned holds ``CONNECT``
+        before the registry binds it): a database the registry bound after the commit (a tenant created and retired in the grace
+        period) would make the restored stack refuse to start after the swap. The demos of the committed release are dropped first: the registry binds none of them, so any live one would refuse
+        the restore. They stay dropped when a later check refuses. The registry is compared with the snapshots again as soon as
+        the worker has stopped: a workspace deletion that finished during the wait for the backup hold or for the worker would be
+        undone by the swap, and from here on none can start."""
+        self.fence_worker()
+        self.drain_worker()
+        self.require_same_tenants(run)
+        self.drop_ephemeral_demos(run, self.pool.current.resolve())
+        self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))
 
     def require_no_unfinished_run(self) -> None:
         if self.read_run() is not None:

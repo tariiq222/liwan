@@ -413,10 +413,15 @@ it. The live databases are dropped by the swap and the release being left keeps 
 **It cannot be started by accident.** `--release` is required (`release_required` without it) and must be the commit or the
 tag of the release whose snapshots are kept, which is the release being left, not the one restored.
 
-**Refusals.** Each is a `RESULT: refused <reason>` (exit 2) before any service is stopped and before anything is swapped or
-written. The tenants of the snapshots are compared with the tenant registry twice: before anything else happens, and again once the
+**Refusals.** Each is a `RESULT: refused <reason>` (exit 2). None stops a service of the site or swaps or writes a tenant's data.
+The tenants of the snapshots are compared with the tenant registry twice: before the shared worker is touched, and again once the
 backup hold is taken and the worker has stopped, because a workspace deletion can finish during those two waits (up to 600 and 310
-seconds). The second comparison refuses the whole restore for the same reasons as the first, and the worker gets its permit back.
+seconds). The second comparison refuses the whole restore for the same reasons as the first. That refusal, a worker that does not
+drain and a failed database role check come after the shared worker was stopped: the command then gives it its permit back and starts
+it again. Every other refusal comes before the worker is touched. Any other failure before the rollback starts gives the permit back
+too. When the worker does not start again, the command ends with that error (`RESULT: failed worker_not_ready`, for example) and the log line
+`the emergency restore stopped before the rollback started: <reason>` holds the refusal and the tenant ids: read
+`journalctl -u liwan-shared-worker`, then `systemctl start liwan-shared-worker`.
 
 | Reason | Cause |
 | --- | --- |
@@ -771,7 +776,7 @@ is started again.
 | `canary_unknown` | `refused`, 2 | The same place, the same record. | The key names an id the tenant registry does not hold (the database name is not an id). Correct it, then `rollback` and start again. |
 | `invalid_snapshot_grace` | `refused`, 2 | `prepare`, first of all, in phase `verified`: nothing is recorded in `failed.json`. | `LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS` is not a whole number from 0 to 720. Fix the release config and start the job again. |
 | `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`. | A `psql` statement failed (the database container is down or restarting). The record stays; the next run retries. |
-| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `tenant_registry_unavailable`, `invalid_tenant_registry`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, before any service is stopped. | Each cause and its remedy are in "Emergency restore of a committed release". |
+| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `tenant_registry_unavailable`, `invalid_tenant_registry`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, with every service of the site running; some come after the shared worker was stopped, which is then started again. | Each cause and its remedy are in "Emergency restore of a committed release". |
 | `canary_probe_failed` | `rolled back`, 4 | `upgrading`, after the canary was upgraded and the candidate started privately; no other tenant has been upgraded. | The sign-in page, the API read or the cron heartbeat of the canary failed ("The canary tenant"). The job log holds the `CANARY_SIGN_IN_*` or `CANARY_PROBE_*` line that names the part; read the candidate's `web` and `odoo` logs, fix it and release again. |
 
 ## State: one directory per pool
