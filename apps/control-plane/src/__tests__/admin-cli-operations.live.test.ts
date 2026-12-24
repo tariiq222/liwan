@@ -46,26 +46,31 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     return { tenant, id: await stuckBackupJob(pool, tenant, vendorOperator) }
   }
 
-  it('refuses to retry a legacy operation, writing nothing, on a real run and a dry run alike', async () => {
+  it.each([
+    { run: 'a real run', rest: [] },
+    { run: 'a dry run', rest: ['--dry-run'] },
+  ])('refuses to retry a legacy operation, writing nothing, on $run', async ({ rest }) => {
     const { tenantId, id } = await legacyOperation()
-    for (const rest of [[], ['--dry-run']]) {
-      const result = await retry(id, ...rest)
-      expect(result.code).toBe(1); expect(result.stdout).toBe(''); expect(result.stderr).toMatch(/legacy operations cannot be retried from the host; retry shared jobs only/)
-    }
+    const result = await retry(id, ...rest)
+    expect(result.code).toBe(1); expect(result.stdout).toBe(''); expect(result.stderr).toMatch(/legacy operations cannot be retried from the host; retry shared jobs only/)
     expect(await operationsOf(tenantId)).toHaveLength(1)
     expect(await countAudits(tenantId)).toBe(0)
   })
-  it('fails on an unknown or malformed id, a missing reason or operator and a reserved operator before any write', async () => {
-    const before = (await pool.query('SELECT (SELECT count(*) FROM operations) AS operations,(SELECT count(*) FROM audit_events) AS audits')).rows[0]
-    const unknown = await retry(randomUUID())
-    expect(unknown.code).toBe(1); expect(unknown.stderr).toMatch(/operation not found/)
-    expect((await retry('not-a-uuid')).stderr).toMatch(/UUID required/)
+  // One case per CLI start: each start takes about a second, so each needs its own timeout budget.
+  it.each([
+    { title: 'an unknown id', args: () => ['operation-retry', randomUUID(), '--reason', reason, '--operator', 'alice'], error: /operation not found/ },
+    { title: 'a malformed id', args: () => ['operation-retry', 'not-a-uuid', '--reason', reason, '--operator', 'alice'], error: /UUID required/ },
+    { title: 'a missing reason', args: (id: string) => ['operation-retry', id, '--operator', 'alice'], error: /reason of 3-1000 characters required/ },
+    { title: 'a reserved operator', args: (id: string) => ['operation-retry', id, '--reason', reason, '--operator', 'operator'], error: /reserved/ },
+    { title: 'a retry without an operator', args: (id: string) => ['operation-retry', id, '--reason', reason], error: /--operator <name> required/ },
+    { title: 'a cancel without an operator', args: (id: string) => ['operation-cancel', id, '--confirm', id, '--reason', reason], error: /--operator <name> required/ },
+  ])('fails on $title before any write', async ({ args, error }) => {
     const { id } = await legacyOperation()
-    expect((await runCli(['operation-retry', id, '--operator', 'alice'])).stderr).toMatch(/reason of 3-1000 characters required/)
-    expect((await runCli(['operation-retry', id, '--reason', reason, '--operator', 'operator'])).stderr).toMatch(/reserved/)
-    expect((await runCli(['operation-retry', id, '--reason', reason])).stderr).toMatch(/--operator <name> required/)
-    expect((await runCli(['operation-cancel', id, '--confirm', id, '--reason', reason])).stderr).toMatch(/--operator <name> required/)
-    expect((await pool.query('SELECT (SELECT count(*) FROM operations) AS operations,(SELECT count(*) FROM audit_events) AS audits')).rows[0]).toEqual({ operations: String(Number(before.operations) + 1), audits: before.audits })
+    const counts = async () => (await pool.query('SELECT (SELECT count(*) FROM operations) AS operations,(SELECT count(*) FROM audit_events) AS audits')).rows[0]
+    const before = await counts()
+    const result = await runCli(args(id))
+    expect(result.code).toBe(1); expect(result.stderr).toMatch(error)
+    expect(await counts()).toEqual(before)
   })
   it('requests recovery of a stuck shared job once as the named operator, and a repeat adds nothing', async () => {
     const { id } = await sharedJob()
