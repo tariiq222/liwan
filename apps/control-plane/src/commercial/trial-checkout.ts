@@ -1,7 +1,8 @@
-import type { PoolClient } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { randomUUID } from 'node:crypto'
+import { transaction } from '../db.js'
 import { dateOnly } from './date-only.js'
 import { pushCommercialExpiry } from './expiry-push.js'
 import { claimUnderReviewSql, trialHeldSql } from './invoice-due.js'
@@ -135,4 +136,27 @@ async function pushTrialExpiryOn(client: PoolClient, order: { id: string; subscr
       VALUES($1,'system:payment','trial.expiry_push_failed',$2,$3,$4)`,
     [randomUUID(), order.subscription_id, code, JSON.stringify({ order_id: order.id, trial_ends_at: value?.toISOString() ?? null })])
   }
+}
+
+/** An audit row carries the start of its transaction, which can lie a little before the maintenance that transaction ran into. */
+const AUDIT_LAG = "interval '5 minutes'"
+
+/**
+ * After a maintenance of the workspace: a trial deadline that could not be pushed while it was closed (`trial.expiry_push_failed`, which nothing retries) is
+ * sent as it stands now. Nothing is sent when no push failed since the last maintenance opened or a later push already carries the deadline.
+ */
+export async function resendMissedTrialEnd(pool: Pool, tenantId: string): Promise<void> {
+  await transaction(pool, async client => {
+    const subscription = (await client.query('SELECT id,trial_ends_at,trial_outcome,COALESCE(suspended_from,state) AS state FROM subscriptions WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE', [tenantId])).rows[0]
+    if (!subscription) return
+    const missed = (await client.query(`SELECT a.metadata->>'order_id' AS order_id FROM audit_events a
+      WHERE a.action='trial.expiry_push_failed' AND a.subject=$1::text
+        AND a.created_at >= (SELECT max(m.opened_at) FROM workspace_maintenance m WHERE m.control_tenant_id=$2) - ${AUDIT_LAG}
+        AND NOT EXISTS (SELECT 1 FROM shared_jobs j WHERE j.control_tenant_id=$2 AND j.payload->>'origin'='trial-end' AND j.created_at > a.created_at)
+      ORDER BY a.created_at DESC,a.id LIMIT 1`, [subscription.id, tenantId])).rows[0]
+    if (!missed) return
+    const order = { id: missed.order_id, subscription_id: subscription.id }
+    if (subscription.state === 'trialing' && subscription.trial_ends_at) await pushTrialExpiryOn(client, order, subscription.trial_ends_at)
+    else if (subscription.trial_outcome === 'converted') await pushTrialExpiryOn(client, order, null)
+  })
 }

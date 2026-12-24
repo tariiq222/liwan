@@ -91,7 +91,15 @@ async function withDeadline<T>(work: (signal: AbortSignal) => Promise<T>, ms: nu
   try { return await Promise.race([work(controller.signal), timeout, stopped]) } finally { clearTimeout(timer); stop?.removeEventListener('abort', onStop) }
 }
 
-async function recordLifecycle(pool: Pool, target: { tenant_id: string; database_name: string; registry_revision: string }, observed: NonNullable<UsageObservation['lifecycle']>, now: Date) {
+type BoundTarget = { tenant_id: string; database_name: string; registry_revision: string }
+/** Whether the workspace is still served by the binding it was selected with. */
+async function stillBound(pool: Pool, target: BoundTarget): Promise<boolean> {
+  const bound = await pool.query('SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true AND database_name=$2 AND registry_revision=$3',
+    [target.tenant_id, target.database_name, target.registry_revision])
+  return Boolean(bound.rowCount)
+}
+
+async function recordLifecycle(pool: Pool, target: BoundTarget, observed: NonNullable<UsageObservation['lifecycle']>, now: Date) {
   await transaction(pool, async client => {
     const subscription = (await client.query('SELECT * FROM subscriptions WHERE tenant_id=$1 FOR UPDATE', [target.tenant_id])).rows[0]
     const bound = await client.query(`SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled
@@ -175,9 +183,7 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
             Math.max(1, Math.min(input.timeout_ms ?? PER_TENANT_MS, deadline - clock())), input.signal)
           const observed = acceptObservation(raw, target.database_name, now())
           if (!observed) { result.skipped++; continue }
-          const still = await pool.query('SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true AND database_name=$2 AND registry_revision=$3',
-            [target.tenant_id, target.database_name, target.registry_revision])
-          if (!still.rowCount) { result.skipped++; continue }
+          if (!await stillBound(pool, target)) { result.skipped++; continue }
           if (target.capability_only) {
             if (observed.lifecycle) await recordLifecycle(pool, target, observed.lifecycle, now())
             continue
@@ -192,7 +198,8 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
           if (observed.ai) await sweepAi(pool, target, observed.ai, log).catch(error => log(`tenant ${target.tenant_id}: ai sweep: ${error instanceof Error ? error.message : 'sweep_failed'}`))
         } catch (error) {
           result.skipped++
-          log(`tenant ${target.tenant_id}: ${error instanceof Error ? error.message : 'observe_failed'}`)
+          // A workspace closed or moved after the targets were read was not there to observe: that is no failure of it. A check that cannot be made hides nothing.
+          if (await stillBound(pool, target).catch(() => true)) log(`tenant ${target.tenant_id}: ${error instanceof Error ? error.message : 'observe_failed'}`)
         }
       }
       return result

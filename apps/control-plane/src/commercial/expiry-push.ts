@@ -38,6 +38,9 @@ export async function pushCommercialExpiry(client: PoolClient, subscriptionId: s
   // The subscription row is locked before the seam's, the order every billing writer takes (its triggers write the seam).
   await client.query('UPDATE subscriptions SET revision=revision+1 WHERE id=$1', [subscriptionId])
   const revision = await bumpCoverageRevision(client, row.tenant_id)
-  await enqueueDelivery(client, { ...target, binding: target.binding }, entitlement,
+  // Read again now that the tenant's state row is held: a command that closes the route holds that row to its commit, so no push is queued for a route closed since.
+  const live = await deliveryTarget(client, row.tenant_id)
+  if (!live?.binding) throw new CommercialHttpError('tenant_binding_unavailable', 409)
+  await enqueueDelivery(client, { ...target, binding: live.binding }, entitlement,
     { ...policy, commercial_valid_until: legacy ? value : null, commercial_valid_until_revision: revision }, true, false, legacy ? undefined : 'trial-end')
 }
