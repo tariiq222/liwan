@@ -15,6 +15,7 @@ import { runSubscriptionReconfigure } from '../shared/subscription-reconfigure.j
 import type { Config } from '../config.js'
 import { createCommercialScheduler } from '../commercial/scheduler.js'
 import { generateRenewals } from '../commercial/renewals.js'
+import { expireTrials } from '../commercial/trial-expiry.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { acceptQuote } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
@@ -344,11 +345,13 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       (await pool.query('SELECT id,source,authorized,applied_at FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows,
       (await pool.query('SELECT id,state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows,
       (await pool.query('SELECT count(*)::int AS n FROM entitlement_source_switches WHERE control_tenant_id=$1', [tenantId])).rows,
-      (await pool.query(`SELECT s.state,s.revision,s.renewal_at,s.trial_ends_at,
+      (await pool.query(`SELECT s.state,s.revision,s.renewal_at,s.trial_ends_at,s.renewal_failure,s.billing_blocked_at,
           (SELECT count(*)::int FROM orders o WHERE o.subscription_id=s.id) AS orders,
           (SELECT count(*)::int FROM invoices i WHERE i.subscription_id=s.id) AS invoices,
           (SELECT string_agg(l.state||':'||l.attempts,',') FROM free_base_locks l WHERE l.subscription_id=s.id) AS locks
         FROM subscriptions s WHERE s.tenant_id=$1`, [tenantId])).rows,
+      (await pool.query('SELECT action,subject FROM audit_events WHERE subject IN (SELECT id::text FROM subscriptions WHERE tenant_id=$1) ORDER BY created_at,id', [tenantId])).rows,
+      (await pool.query('SELECT kind,status,attempts FROM commercial_outbox WHERE aggregate_id IN (SELECT id::text FROM subscriptions WHERE tenant_id=$1) ORDER BY created_at,id', [tenantId])).rows,
     ])
 
     async function sweepEverything(failures: string[]) {
@@ -427,8 +430,12 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       const before = await Promise.all(tenants.map(entitlementOf))
       const failures: string[] = []
       await sweepEverything(failures)
+      // The trial job's failure names no subscription, so this one is also asked for alone: it throws for its own row.
+      expect(await expireTrials(pool, { now: later, subscription_id: trialing.subscription })).toEqual({ lapsed: [], deferred: [] })
       expect(await Promise.all(tenants.map(entitlementOf))).toEqual(before)
-      expect(failures.filter(failure => !failure.startsWith('vendor alert'))).toEqual([])
+      // The sweep covers the whole database, so only failures naming these workspaces count: other rows may fail their own jobs.
+      const own = [...tenants, renewing.subscription, locked.subscription, trialing.subscription]
+      expect(failures.filter(failure => !failure.startsWith('vendor alert') && own.some(id => failure.includes(id)))).toEqual([])
       expect((await pool.query("SELECT count(*)::int AS n FROM shared_jobs WHERE control_tenant_id=ANY($1::uuid[]) AND payload->'authority'->>'commercial_valid_until' IS NOT NULL", [tenants])).rows[0].n).toBe(0)
       for (const tenant of tenants) expect(JSON.parse(await entitlementOf(tenant))[0][0]).toMatchObject({ source: 'manual', status: 'active' })
     }, 120_000)
