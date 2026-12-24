@@ -5,7 +5,7 @@ import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow 
 import { countText, daysText } from './billing-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from './notice-timings.js'
 import { isTenantHost, workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
-import { BUSINESS_TIME_ZONE, TENANT_DELETION_HOLD_HOURS, TENANT_DELETION_LAST_CALL_HOURS } from '@liwan/commercial-contracts'
+import { BUSINESS_TIME_ZONE, CONTROL_BACKUP_RETENTION_DAYS, TENANT_DELETION_HOLD_HOURS, TENANT_DELETION_LAST_CALL_HOURS } from '@liwan/commercial-contracts'
 import { DELETION_CODE_TTL_MINUTES, TENANT_DELETION_NOTICE_KIND, type DeletionNoticePayload } from './tenant-deletion.js'
 
 type Language = 'ar' | 'en'
@@ -36,7 +36,12 @@ const noteBlock = (line: Bi): MailBlock => ({ type: 'note', ...line })
 
 const WHAT_IS_DELETED: Bi = {
   ar: 'عند بدء الحذف نحذف بيانات المساحة وملفاتها ونسخها الاحتياطية، ولا يمكن استرجاعها. نحتفظ بالفواتير وسجلات الدفع للمحاسبة.',
-  en: 'When the deletion starts we delete the workspace data, files and backups, and they cannot be recovered. We keep invoices and payment records for accounting.',
+  en: 'When the deletion starts we delete the workspace\'s data, files and backups, and they cannot be recovered. We keep invoices and payment records for accounting.',
+}
+/** Said wherever backups are claimed deleted: the control plane's own database backups keep the account records until they age out. */
+const ACCOUNT_BACKUPS: Bi = {
+  ar: `أما سجلات حسابك في نظامنا فقد تبقى في نسخه الاحتياطية الداخلية حتى ${daysText(CONTROL_BACKUP_RETENTION_DAYS, 'ar')} بعد إزالتها منه ثم تنتهي، وليس فيها شيء من محتوى مساحة العمل.`,
+  en: `Our system's internal backups may keep your account records for up to ${daysText(CONTROL_BACKUP_RETENTION_DAYS, 'en')} after we remove them from it; they then expire. They hold none of your workspace content.`,
 }
 /** Until when the request can still be withdrawn: the end of the final hold (Riyadh time). */
 const howToWithdraw = (until: string): Bi => ({
@@ -97,10 +102,10 @@ export function tenantDeletionNotice(payload: DeletionNoticePayload, context: De
     confirmed: { title: { ar: 'جدولنا حذف مساحة العمل', en: 'Workspace deletion is scheduled' }, blocks: [
       { type: 'p', ar: `جدولنا حذف مساحة عمل ${name}. تنتهي مهلة السحب في ${on} وتتبعها مهلة أخيرة مدتها ${hold} ساعة. لم يُحذف شيء حتى الآن.`,
         en: `The workspace ${en} is scheduled for deletion. The withdrawal window ends on ${on}, followed by a final hold of ${hold} hours. Nothing has been deleted yet.` },
-      block(WHAT_IS_DELETED), block(renewalSentence(context)), block(AUTO_RENEW), block(withdraw)] },
+      block(WHAT_IS_DELETED), block(ACCOUNT_BACKUPS), block(renewalSentence(context)), block(AUTO_RENEW), block(withdraw)] },
     reminder: { title: { ar: 'تذكير: حذف مساحة العمل يقترب', en: 'Reminder: workspace deletion is near' }, blocks: [
       { type: 'p', ar: `تبقى ${days.ar} على نهاية مهلة سحب حذف مساحة عمل ${name}، وهي ${on}.`, en: `${days.en} left until the withdrawal window for deleting the workspace ${en} ends, on ${on}.` },
-      block(WHAT_IS_DELETED), block(withdraw)] },
+      block(WHAT_IS_DELETED), block(ACCOUNT_BACKUPS), block(withdraw)] },
     withdrawn: { title: { ar: 'سُحب طلب حذف مساحة العمل', en: 'Workspace deletion withdrawn' }, blocks: [
       { type: 'p', ar: `سُحب طلب حذف مساحة عمل ${name} ولن تُحذف.`, en: `The deletion of the workspace ${en} was withdrawn and it will not be deleted.` },
       ...(context.renewal_outcome === 'cancelled' ? [{ type: 'p', ar: 'لم نستأنف اشتراكك تلقائيًا: تجديده ما زال ملغى، فاستأنفه من صفحة الاشتراك إن أردت أن يتجدد.', en: 'We did not resume your subscription automatically: its renewal is still cancelled, so resume it from Subscription if you want it to renew.' } as const] : []),
@@ -109,7 +114,7 @@ export function tenantDeletionNotice(payload: DeletionNoticePayload, context: De
       { type: 'p', ar: `انتهت مهلة سحب حذف مساحة عمل ${name} وبدأت مهلة أخيرة مدتها ${hold} ساعة تنتهي ${until} بتوقيت الرياض. مساحتك ما زالت تعمل ويمكنك سحب الطلب حتى ذلك الوقت.`,
         en: `The window for withdrawing the deletion of the workspace ${en} has ended and a final hold of ${hold} hours started; it ends ${until} Riyadh time. Your workspace still works and you can withdraw the request until then.` },
       { type: 'p', ar: 'بعد ذلك يبدأ الحذف وتتوقف مساحتك ولا يمكن سحب الطلب.', en: 'After that the deletion starts, your workspace stops and the request can no longer be withdrawn.' },
-      block(WHAT_IS_DELETED), block(withdraw), ...(payload.reason === 'restore' ? [block(RESTORE_REASON)] : [])] },
+      block(WHAT_IS_DELETED), block(ACCOUNT_BACKUPS), block(withdraw), ...(payload.reason === 'restore' ? [block(RESTORE_REASON)] : [])] },
     last_call: { title: { ar: 'آخر فرصة لسحب حذف مساحة العمل', en: 'Last chance to withdraw the deletion' }, blocks: [
       { type: 'p', ar: `تبقت ${lastCall} ساعة على نهاية المهلة الأخيرة لحذف مساحة عمل ${name}، وهي ${until} بتوقيت الرياض. إن أردت الاحتفاظ بمساحتك فاسحب الطلب الآن.`,
         en: `${lastCall} hours are left in the final hold for deleting the workspace ${en}; it ends ${until} Riyadh time. If you want to keep your workspace, withdraw the request now.` },
@@ -122,7 +127,8 @@ export function tenantDeletionNotice(payload: DeletionNoticePayload, context: De
       { type: 'p', ar: `بدأ حذف مساحة عمل ${name} وأوقفنا الوصول إليها. لم يعد بإمكانك سحب الطلب بنفسك.`, en: `The deletion of the workspace ${en} has started and access is stopped. You can no longer withdraw the request yourself.` },
       { type: 'p', ar: 'إن كان الحذف خطأً فراسلنا فورًا، فلا يمكننا التراجع بعد نقطة اللاعودة. سنرسل لك تأكيدًا عند الاكتمال.', en: 'If this is a mistake, write to us at once; we cannot undo it after the point of no return. We will send a confirmation when it is complete.' }] },
     deleted: { title: { ar: 'اكتمل حذف مساحة العمل', en: 'Workspace deletion is complete' }, blocks: [
-      { type: 'p', ar: `اكتمل حذف مساحة عمل ${name}: حُذفت قاعدة البيانات والملفات والنسخ الاحتياطية.`, en: `The deletion of the workspace ${en} is complete: the database, files and backups were deleted.` },
+      { type: 'p', ar: `اكتمل حذف مساحة عمل ${name}: حُذفت قاعدة البيانات والملفات والنسخ الاحتياطية الخاصة بها.`, en: `The deletion of the workspace ${en} is complete: its database, files and backups were deleted.` },
+      block(ACCOUNT_BACKUPS),
       block(cardsSentence(context.cards_unremoved ?? 0)), ...relaySentence(context.relay_skipped ?? false).map(block),
       { type: 'p', ar: 'نحتفظ بالفواتير وسجلات الدفع، وبسجل يثبت أن الحذف تم، وبسجل التجربة المجانية.', en: 'We keep invoices and payment records, the record that the deletion happened, and the free-trial record.' },
       block(CUSTOMER_OWNED), noteBlock({ ar: 'إن أردت العودة فراسلنا.', en: 'If you want to come back, write to us.' })] },

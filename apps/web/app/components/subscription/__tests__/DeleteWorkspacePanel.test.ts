@@ -7,6 +7,7 @@ import { normalizeDigits } from '../../../utils/moneyInput'
 import { deletionErrorKey } from '../../../utils/subscription'
 
 const WINDOW_DAYS = 90 // the window the panel names; the component reads it from the contract, which pins the decided value
+const BACKUP_DAYS = 30 // likewise read from the contract
 const component = resolve(__dirname, '../DeleteWorkspacePanel.vue')
 const root = resolve(__dirname, '../../../..')
 const locale = (lang: 'ar' | 'en') => JSON.parse(readFileSync(resolve(root, `i18n/locales/${lang}/subscription.json`), 'utf8')).subscription.deletion as Record<string, unknown>
@@ -16,7 +17,7 @@ const messages = flatten(locale('en'), 'subscription.deletion.')
 const Field = Vue.defineComponent({ props: { label: String }, setup: (p, { slots }) => () => Vue.h('label', [p.label, slots.default?.()]) })
 const Input = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('input', attrs) })
 const render = (props: Record<string, unknown>) => renderShared(component, { hydrated: true, ...props }, {},
-  { messages, modules: { '@/utils/moneyInput': { normalizeDigits }, '@liwan/commercial-contracts': { TENANT_DELETION_WINDOW_DAYS: WINDOW_DAYS, daysBetween: (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000), riyadhDate: (value: string | Date) => new Date(value).toISOString().slice(0, 10) }, '@liwan/ui/app/utils/formatDate': { formatDate: (value: string) => value.slice(0, 10), formatDateTime: (value: string) => value.slice(0, 16).replace('T', ' ') } }, stubs: { UFormField: Field, UInput: Input }, globals: { ref: Vue.ref, computed: Vue.computed, onMounted: Vue.onMounted } })
+  { messages, modules: { '@/utils/moneyInput': { normalizeDigits }, '@liwan/commercial-contracts': { CONTROL_BACKUP_RETENTION_DAYS: BACKUP_DAYS, TENANT_DELETION_WINDOW_DAYS: WINDOW_DAYS, daysBetween: (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000), riyadhDate: (value: string | Date) => new Date(value).toISOString().slice(0, 10) }, '@liwan/ui/app/utils/formatDate': { formatDate: (value: string) => value.slice(0, 10), formatDateTime: (value: string) => value.slice(0, 16).replace('T', ' ') } }, stubs: { UFormField: Field, UInput: Input }, globals: { ref: Vue.ref, computed: Vue.computed, onMounted: Vue.onMounted } })
 const requested = { state: 'requested', requested_at: '2026-11-20T09:00:00.000Z', code_expires_at: '2026-11-20T09:15:00.000Z', confirmed_at: null, due_at: null, hold_until: null, can_withdraw: true }
 const confirmed = { state: 'confirmed', requested_at: '2026-11-20T09:00:00.000Z', code_expires_at: null, confirmed_at: '2026-11-20T09:05:00.000Z', due_at: '2027-02-18T09:05:00.000Z', hold_until: null, can_withdraw: true }
 
@@ -43,6 +44,11 @@ describe('DeleteWorkspacePanel', () => {
     expect(html).toContain('Nothing has been deleted yet')
     expect(html).toContain('data-testid="withdraw-deletion"')
     expect(html).toContain(messages['subscription.deletion.withdrawNote'])
+  })
+  it('says how long the account records stay in our backups, before confirming and while scheduled', async () => {
+    // The rendered markup escapes the apostrophe, so the sentence is matched from after it.
+    const sentence = messages['subscription.deletion.accountBackups']!.split("'s ")[1]!.replace('{days}', String(BACKUP_DAYS))
+    for (const deletion of [null, requested, confirmed]) expect(await render({ deletion })).toContain(sentence)
   })
   it('shows the final hold with its end date and time, says the workspace still works and offers to withdraw', async () => {
     const html = await render({ deletion: { ...confirmed, state: 'due', hold_until: '2027-02-21T09:05:00.000Z', can_withdraw: true } })

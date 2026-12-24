@@ -8,6 +8,8 @@ import { z } from 'zod'
 export const tenantDeletionStateSchema = z.enum(['requested', 'confirmed', 'due', 'deleting', 'deleted', 'withdrawn'])
 /** The final hold after the window: the workspace still works and the request can still be withdrawn. Owner decision 2026-11-14. */
 export const TENANT_DELETION_HOLD_HOURS = 72
+/** How long the control plane's own database backups keep a removed account's records: DAILY_KEEP_DAYS in deploy/backup/capture.py. */
+export const CONTROL_BACKUP_RETENTION_DAYS = 30
 /** The "last call" notice goes this long before the hold ends. */
 export const TENANT_DELETION_LAST_CALL_HOURS = 24
 /** The steps of the deletion in order (`reinstate` undoes the access stop of a request withdrawn before the point of no return). */
