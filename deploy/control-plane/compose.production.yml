@@ -21,7 +21,7 @@
 #   vendor-console  the vendor console (apps/vendor-admin), on its own origin behind the edge.
 #
 # Networks (all internal except egress): the API and the web tier meet on `control_api_web`; the API and the edge meet on
-# `control_api_edge`, so the edge never shares a network with the web tier; the console reaches the API on `control_api_admin`;
+# `control_api_edge_pinned`, so the edge never shares a network with the web tier; the console reaches the API on `control_api_admin`;
 # the edge reaches the console on `admin_edge`. The shared stack joins `web` to LIWAN_COMMERCIAL_CONTROL_NETWORK and `proxy` to
 # LIWAN_CONTROL_EDGE_NETWORK and LIWAN_ADMIN_EDGE_NETWORK (see the runbook for the exact overlay).
 name: liwan-control
@@ -137,7 +137,7 @@ services:
     # Egress: SMTP, Moyasar, Cloudflare Turnstile, Telegram. The pinned subnet makes the gateway address stable: the
     # host's shared worker listens for the internal effect channel on it (INTERNAL_EFFECT_HOST), and the API reaches it by name.
     extra_hosts: ["control-host.internal:172.29.40.1"]
-    networks: [control_data, control_egress, control_api_web, control_api_edge, control_api_admin]
+    networks: [control_data, control_egress, control_api_web, control_api_edge_pinned, control_api_admin]
     depends_on:
       control-db: { condition: service_healthy }
     stop_grace_period: 30s
@@ -214,9 +214,17 @@ networks:
   control_api_web:
     internal: true
     name: ${LIWAN_COMMERCIAL_CONTROL_NETWORK:?set LIWAN_COMMERCIAL_CONTROL_NETWORK}
-  control_api_edge:
+  # The fixed container range is what PLATFORM_API_ALLOWED_ADDRESSES names: a call from it came through the edge. A process on the host
+  # arrives as the gateway, which is outside the range. The key and the `-pinned` name are its own: Compose replaces a network whose
+  # subnet changed, and the stopped proxy of the release before it could then not start again on a rollback.
+  control_api_edge_pinned:
     internal: true
-    name: ${LIWAN_CONTROL_EDGE_NETWORK:?set LIWAN_CONTROL_EDGE_NETWORK}
+    name: ${LIWAN_CONTROL_EDGE_NETWORK:?set LIWAN_CONTROL_EDGE_NETWORK}-pinned
+    ipam:
+      config:
+        - subnet: 172.29.41.0/24
+          gateway: 172.29.41.1
+          ip_range: 172.29.41.128/25
   control_api_admin: { internal: true }
   admin_edge:
     internal: true
