@@ -126,7 +126,7 @@ const SETTINGS_BEFORE_AFTER: Tree = Object.fromEntries([...BILLING_SETTINGS_VIEW
 export const AUDIT_METADATA_KEYS = ['attempt_id', 'event_id', 'refunded_minor', 'order_id', 'invoice_id', 'receipt_id', 'subscription_id', 'customer_id', 'adjustment_id',
   'amount_minor', 'currency', 'exponent', 'provider', 'mode', 'status', 'outcome', 'kind', 'cause', 'reason_code', 'payment_method_id', 'terms_revision_id',
   'plan_revision_id', 'quote_id', 'release_id', 'payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id',
-  'source', 'from_source', 'replaced', 'apps', 'digest', 'valid_until', 'lifted_non_payment']
+  'source', 'from_source', 'replaced', 'apps', 'digest', 'valid_until', 'lifted_non_payment', 'ended_trial_ends_at']
 /** The two actions whose metadata is the whole before/after of a settings row. */
 const SETTINGS_ACTIONS = ['billing.settings_updated', 'ai_billing.settings_updated']
 const sqlList = (values: string[]): string => values.map(value => `'${value.replace(/'/g, "''")}'`).join(', ')

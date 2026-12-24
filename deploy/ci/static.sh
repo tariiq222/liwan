@@ -8,6 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 BASE_REF="${CI_BASE_REF:-origin/main}"
 PARTS=(policies tests)
+# The shell locale tests (deploy/utf8_locale.py) run in both parts; on CI one that cannot run fails instead of skipping.
+if [ "${GITHUB_ACTIONS:-}" = true ]; then export LIWAN_REQUIRE_UTF8_LOCALE=1; fi
 
 DEPENDENCIES_INSTALLED=false
 install_dependencies() {
