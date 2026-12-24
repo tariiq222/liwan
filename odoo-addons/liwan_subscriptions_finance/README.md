@@ -3,7 +3,7 @@
 The bridge between Subscriptions and Finance (rank 5, `auto_install`). It makes the customer invoice of the period a
 subscription has due and tells Subscriptions what happens to that invoice. It defines no model, no route and no `sudo()`;
 all policy (what is due, what a payment, a void or a refund means, the grace and suspension clocks) stays in
-`liwan_subscriptions`. This document describes what the code does today.
+`liwan_subscriptions`, except how long a cheque pauses those clocks. This document describes what the code does today.
 
 Depends on `liwan_subscriptions` and `liwan_finance`.
 
@@ -17,6 +17,8 @@ Depends on `liwan_subscriptions` and `liwan_finance`.
   and VAT is added on top. The document decides, not the line: lines that Finance rewrites on an edit keep the same mode.
 - `account.group_account_invoice` implies `liwan_subscriptions.group_subscriptions_billing`, so anyone who may post or
   reconcile an invoice may report its facts. A seller with no Finance role holds only the Subscriptions groups.
+- `liwan.subscription.charge.liwan_clock_resumes_on`: the day the clock of an unpaid period runs again after a cheque paused it
+  (see "The pause of the clocks").
 - An hourly `ir.cron` (`model._liwan_run_billing()`, as `base.user_root`, no `sudo()`).
 - Hooks: `liwan.subscription._liwan_invoicing_linked()` is true while `finance.enabled` can be read (included or retained),
   so the grace clock waits for an invoice; `_liwan_on_ended()` calls `super()` and then triggers the hourly run.
@@ -87,6 +89,31 @@ it has no journal entry. A card, a bank line and cash count at once, and with se
   while the charge is unsettled. The run looks at unsettled charges only, so the money of a period already covered by hand
   stays unreported in that case.
 
+### The pause of the clocks
+
+While cheques that settle the invoice in full are uncollected and none of them is past its date, the grace or suspension
+clock does not run and no payment notice is sent. Nothing is marked paid and a suspension is not lifted: only its end moves.
+
+- **The rule.** The last day of the clock is the date of the cheque plus the days that were left when the pause began (grace of
+  seven days due on 7 March, a cheque on 5 March dated 26 March: 29 March), and it is never earlier than without a cheque.
+- The date is the maturity date, or the payment date of a cheque without one, in the company's timezone; the earliest
+  uncollected cheque decides (`awaited_until` in `models/account_move.py`, the one place that would grant the bank days to clear
+  it: none now). Such a cheque pauses its own day only.
+- A cheque of less than the open amount leaves the invoice partly paid and pauses nothing: no one promised the rest. A card, a
+  transfer and cash never pause.
+- The clock goes on the day after the date, or on the day the cheque bounced, was cancelled or lost its allocation. The
+  customer then gets the ordinary notice of the state with the new date; a cheque gone on the day it came moves no date and
+  sends nothing.
+- The stored deadline already counts the whole pause, so the date passes correctly even when no job runs that day.
+  `_liwan_refresh_clock` corrects it by the difference: in the payment that settles the invoice, under the subscription's
+  lock, and in the hourly run of `liwan_subscriptions`, which is also what notices a cheque that is gone. A payer who may not
+  read the settlement or write the subscription is not refused; the run does it.
+- **What the cheques cannot tell.** Finance deletes the settlement of a cheque that bounced, was cancelled or was unallocated,
+  and the bounce date is typed by a person. The days such a cheque already paused exist only in the stored deadline and in
+  the subscription's log, and cannot be computed again from the cheques. The day the clock goes on is the day the run finds
+  the cheque gone: while the run is stopped (a read-only tenant, a feature off) the clock stays paused, at most until the date
+  of the cheque.
+
 A credit-and-reissue correction (the credit note reconciled only against the invoice, no money out) reports nothing about
 the credit note; it only voids an unpaid invoice.
 
@@ -101,7 +128,8 @@ the credit note; it only voids an unpaid invoice.
 | 5 | A line added in the middle of a cycle | no call; a waiting draft goes stale and is rebuilt, a posted invoice keeps its frozen lines, the new line bills from the next charge |
 | 6 | The free days end | a free charge (amount 0) is never invoiced and the timers settle it as free; the first period after `free_until` bills the line in full |
 | 7 | Void | an unpaid invoice reset, cancelled or credited in full is reported voided; the charge keeps its row without an invoice and the next run adopts a live invoice that still matches or makes a new one |
-| 8 | Partial payment, or a cheque not collected yet | no report; the clocks keep running |
+| 8 | Partial payment | no report; the clocks keep running |
+| 8a | A cheque of the whole open amount, not collected yet | no report; the clocks wait until its date has passed or it is gone |
 | 9 | Two workers | the one that loses `_liwan_try_lock` skips; the unique indexes of Subscriptions (one unsettled charge, one charge per invoice) back it up |
 | 10 | A crash between create and report | the invoice and the charge are one transaction; the only durable half-state is an unposted draft with no charge, reused by the next run when it still matches, else deleted or cancelled |
 | 11 | Credit note on a paid invoice | refunded only when money went back out; the refund of the latest settled period ends a live subscription, an older period only rings the seller |
@@ -134,8 +162,9 @@ the credit note; it only voids an unpaid invoice.
 - Only invoices in the company currency are made. A subscription in another currency is logged and not invoiced.
 - A payment reports the subscription while holding the invoice's reconciliation locks and then the subscription's row lock,
   the opposite order from the run (subscription first). A deadlock is detected by the database and one side retries.
-- An invoice that waits for a cheque shows as paid in Finance while its subscription is unpaid; the grace and suspension
-  clocks run as for any unpaid invoice.
+- An invoice that waits for a cheque shows as paid in Finance while its subscription is unpaid.
+- Finance deposits a cheque only from its date on, so a postdated cheque is usually still at the bank the day after it: the
+  clock goes on and the customer gets the payment notice while the bank clears it.
 - A payer of one branch only who pays out a later partial credit note, after the parent company paid out an earlier one, may
   be refused by Odoo's record rules when the bridge reads the earlier one.
 - Two partial credit notes of one invoice paid out at the same moment from different journals can leave the refund

@@ -7,6 +7,8 @@ note that cancels it) reports it voided, and a credit note paid out in money rep
 what each fact means; nothing here judges a period, a grace day or a state of the subscription. Every report is idempotent
 on the Subscriptions side.
 """
+from datetime import timedelta
+
 from odoo import Command, fields, models
 from odoo.exceptions import UserError
 
@@ -20,6 +22,12 @@ DIGITS = 6
 def period_label(due):
     """What ties an invoice to the one period it bills (``invoice_origin``)."""
     return f"{due['subscription'].reference} {due['period_start']}/{due['period_end']}"
+
+
+def awaited_until(cheque, clearing_days=0):
+    """The last day ``cheque`` is waited for: its maturity date, or its payment date when it has none, and the days left to
+    the bank to clear it (none)."""
+    return (cheque.liwan_cheque_maturity_date or cheque.date) + timedelta(days=clearing_days)
 
 
 class AccountMove(models.Model):
@@ -101,6 +109,13 @@ class AccountMove(models.Model):
         self.ensure_one()
         return self.payment_state in SETTLED_STATES and any(self._liwan_money()) and not self._liwan_uncollected_cheques()
 
+    def _liwan_cheques_awaited_until(self):
+        """The last day the uncollected cheques that settled this invoice in full are waited for (the earliest of them
+        decides), or None: a short cheque leaves the invoice partly paid and is not waited for."""
+        if self.state != 'posted' or self.payment_state not in SETTLED_STATES:
+            return None
+        return min(map(awaited_until, self._liwan_uncollected_cheques()), default=None)
+
     def _liwan_money_returned(self):
         """Whether this credit note was paid back to the customer by an outbound payment."""
         self.ensure_one()
@@ -170,11 +185,17 @@ class AccountMove(models.Model):
         for a cheque. Under REPEATABLE READ a cheque that clears at the same time as another cheque, the last payment, the
         posting of the invoice or the run does not see what the other does, and each would leave the report to the other:
         the lock is a real update, so one of them fails to serialize and its retry sees both.
+
+        An invoice that waits for its cheque pauses the clock of its subscription instead, under the same lock.
         """
         self.filtered(lambda move: move.move_type == SUBSCRIPTION_MOVE).liwan_subscription_id._liwan_lock()
         for move in self._liwan_subscription_invoices('posted').sorted('id'):
-            if move.payment_state in SETTLED_STATES and move._liwan_settlement_readable() and move._liwan_paid_by_money():
+            if move.payment_state not in SETTLED_STATES or not move._liwan_settlement_readable():
+                continue
+            if move._liwan_paid_by_money():
                 move._liwan_report_settled()
+            else:
+                move.liwan_subscription_id._filtered_access('write')._liwan_refresh_clock()
 
     def _liwan_settlement_readable(self):
         """Whether the user may read every entry that settled this invoice or one of its credit notes. A payer scoped to a

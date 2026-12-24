@@ -44,6 +44,18 @@ class LiwanSubscriptionTimers(models.Model):
         invoiced_on = self._liwan_unsettled_charge().invoiced_on
         return max(renewal, invoiced_on) if invoiced_on else None
 
+    def _liwan_clock_resumes_on(self):
+        """Hook: the day the grace or suspension clock runs again after a pause; None here, where no clock ever pauses. A
+        stored deadline already counts the pause, so this only holds the steps and the notices until that day."""
+
+    def _liwan_refresh_clock(self):
+        """Hook: bring the pause of the clock and its stored deadline up to date, under the row lock. Nothing here."""
+
+    def _liwan_clock_held(self, today):
+        """Whether the clock is paused on ``today``."""
+        resumes_on = self._liwan_clock_resumes_on()
+        return bool(resumes_on) and today < resumes_on
+
     def _liwan_timer_decision(self, today):
         """The one step due on ``today``, or None: ``end_suspension``, ``end_unrenewed``, ``settle_free`` (the due period
         has nothing to bill), ``start_grace``, ``await_invoice`` (the clock waits for the invoice), ``suspend`` or
@@ -52,7 +64,8 @@ class LiwanSubscriptionTimers(models.Model):
         if self.status == 'ended':
             return None
         if self.status == 'suspended':
-            return END_SUSPENSION if self.suspension_ends_on and today > self.suspension_ends_on else None
+            over = self.suspension_ends_on and today > self.suspension_ends_on
+            return END_SUSPENSION if over and not self._liwan_clock_held(today) else None
         if self.renewal_stopped:
             return END_UNRENEWED if today > self._liwan_coverage_end() else None
         if not self._liwan_is_overdue(today):
@@ -64,7 +77,7 @@ class LiwanSubscriptionTimers(models.Model):
             return SETTLE_FREE
         if not self.grace_ends_on:
             return START_GRACE if self._liwan_grace_start() else AWAIT_INVOICE
-        return SUSPEND if today > self.grace_ends_on else None
+        return SUSPEND if today > self.grace_ends_on and not self._liwan_clock_held(today) else None
 
     def _liwan_perform_decision(self, decision, today):
         """Do the step ``_liwan_timer_decision`` named."""
@@ -77,10 +90,14 @@ class LiwanSubscriptionTimers(models.Model):
         elif decision == SETTLE_FREE:
             self._liwan_settle_charge(self._liwan_new_charge(self._liwan_due_charge(today)), 'free', 'system')
         elif decision == START_GRACE:
+            held = self._liwan_clock_held(today)
             ends_on = self._liwan_grace_start() + timedelta(days=settings.grace_days - 1)
+            if held:
+                ends_on += self._liwan_clock_resumes_on() - today
             self._liwan_write({'grace_ends_on': ends_on})
             self._liwan_log('grace', 'timer', new_date=ends_on)
-            self._liwan_notify('payment_overdue', ends_on)
+            if not held:
+                self._liwan_notify('payment_overdue', ends_on)
         elif decision == SUSPEND:
             ends_on = today + timedelta(days=settings.suspension_days - 1)
             self._liwan_transition(
@@ -105,7 +122,7 @@ class LiwanSubscriptionTimers(models.Model):
 
     def _liwan_send_reminders(self, today=None):
         """The notices that follow from the state: the founding and suspension countdowns, and the overdue and suspension
-        notices a closed outward door held back. Each goes once (the sent log)."""
+        notices a closed outward door held back. Each goes once (the sent log). A paused clock sends no payment notice."""
         settings = self._liwan_settings()
         for subscription in self:
             day = today or subscription._liwan_today(subscription.company_id)
@@ -115,6 +132,8 @@ class LiwanSubscriptionTimers(models.Model):
                 ))
                 if step:
                     subscription._liwan_notify('founding_ending', subscription.founding_ends_on, step)
+            if subscription._liwan_clock_held(day):
+                continue
             if subscription.status in ('founding', 'active') and subscription.grace_ends_on:
                 subscription._liwan_notify('payment_overdue', subscription.grace_ends_on)
             if subscription.status == 'suspended':
@@ -164,6 +183,7 @@ class LiwanSubscriptionTimers(models.Model):
                 try:
                     with self.env.cr.savepoint():
                         if subscription._liwan_try_lock():
+                            subscription._liwan_refresh_clock()
                             subscription._liwan_settle_timers()
                             if subscription.status != 'ended':
                                 subscription._liwan_send_reminders()

@@ -117,6 +117,7 @@ who the caller is, and none uses `sudo()`.
 | --- | --- |
 | `_liwan_invoicing_linked()` | hook, False here; the bridge answers True. Then the grace clock waits for an invoice |
 | `_liwan_on_ended()` | hook, nothing here; the bridge voids the open invoices |
+| `_liwan_clock_resumes_on()`, `_liwan_refresh_clock()` | hooks, None and nothing here; the bridge pauses the clocks (see Timers) |
 | `_liwan_billing_subscriptions()` | the subscriptions that can be invoiced: founding, active or suspended, renewal not stopped |
 | `_liwan_due_charge(today=None, ahead=False)` | the description of the charge due, or None; `ahead` gives the next one before its day |
 | `_liwan_due_charges(today=None, ahead=False)` | on these subscriptions, the due charges with an amount above 0; none on an empty recordset; a subscription whose paid-until day ends no period is skipped and its seller told |
@@ -156,6 +157,12 @@ The grace date is stored once: `g0 + grace_days - 1`, where `g0` is the renewal 
 the renewal date and the day the invoice was reported. With an invoicing link and no reported invoice the clock never starts:
 the seller is alerted daily (`await_invoice`) and a customer who was never invoiced is never suspended. A change of a setting
 never moves a date already stored.
+
+A billing bridge may pause the grace and suspension clocks through two hooks. `_liwan_clock_resumes_on()` answers the day the
+clock runs again (None here: no clock pauses), and `_liwan_refresh_clock()` brings that day and the stored deadline up to date
+(nothing here); the hourly run calls it under the row lock before it settles. Until that day `suspend` and `end_suspension` are
+not due and `payment_overdue`, `suspended` and `suspension_ending` are not sent; a grace that starts meanwhile stores its date
+with the wait added. The notices then go with the deadline as it stands, so a moved date is told once.
 
 `_liwan_settle_timers()` performs one step per subscription (so a state's own clock starts on the real day it is reached). The
 hourly cron (`ir.cron`, run as `base.user_root`) locks each live subscription (skipping one another transaction holds), settles
