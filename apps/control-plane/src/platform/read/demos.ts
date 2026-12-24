@@ -4,10 +4,9 @@ import { instantOf, listAnswer, pageOffset } from './common.js'
 
 type DemoRow = { slug: string; state: string; created_at: Date; expires_at: Date; extended_count: number; lead_id: number | null }
 
-/** A demo belongs to no tenant, so it never has a workspace. */
 function demoItem(row: DemoRow) {
   return {
-    slug: row.slug, workspace_id: null, state: row.state, created_at: instantOf(row.created_at), expires_at: instantOf(row.expires_at),
+    slug: row.slug, state: row.state, created_at: instantOf(row.created_at), expires_at: instantOf(row.expires_at),
     extended_count: row.extended_count, lead_id: row.lead_id,
   }
 }

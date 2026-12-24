@@ -13,7 +13,7 @@ const operation = {
   id, workspace_id: id, workspace_name: 'Acme', customer_id: null, type: 'health', status: 'failed', stage: 'queued', request_id: id, reason: 'check',
   source: 'legacy', created_at: at, updated_at: at, last_event_at: null,
 }
-const demo = { slug: 'demo-0123456789ab', workspace_id: id, state: 'active', created_at: at, expires_at: at, extended_count: 0, lead_id: 7 }
+const demo = { slug: 'demo-0123456789ab', state: 'active', created_at: at, expires_at: at, extended_count: 0, lead_id: 7 }
 
 describe('platform read contracts: common', () => {
   it('defaults the page and refuses an unknown key or a page out of range', () => {
