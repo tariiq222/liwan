@@ -43,6 +43,7 @@ AGENT_NOT_CONFIGURED = 'The telephony package is not configured for this company
 AGENT_UNREACHABLE = 'The telephone system did not answer.'
 AGENT_BAD_ANSWER = 'The telephone system returned an unexpected answer.'
 AGENT_NOT_FOUND = 'The requested telephony resource was not found.'
+DEMO_DISABLED = 'A demo workspace does not reach the telephone system.'
 STOP_RECORDINGS_PATH = '/recordings/stop'
 
 
@@ -72,11 +73,14 @@ class LiwanTelephonyAgent(models.AbstractModel):
 
     @api.model
     def _liwan_config(self):
-        """Return ``(base_url, key_hex)`` or ``(None, None)`` when the agent is not configured.
+        """Return ``(base_url, key_hex)`` or ``(None, None)`` when the agent is not configured, and always in a demo
+        workspace, which has no phone system to reach.
 
         System parameters are readable by ``base.group_system`` only: this is the one elevated read of the agent
         settings across the addon.
         """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return None, None
         params = self.env['ir.config_parameter'].sudo()
         base = (params.get_param(AGENT_URL_PARAMETER) or '').strip().rstrip('/')
         if not base:
@@ -110,7 +114,10 @@ class LiwanTelephonyAgent(models.AbstractModel):
         ``not_found`` when the agent answers 404, and 502 ``bad_gateway`` when the agent rejects the request with any
         other 4xx or returns anything other than a JSON object. ``config`` is the ``(base_url, key_hex)`` pair an
         after-commit caller read before its transaction committed; the default reads the saved configuration.
+        A demo workspace is refused with 403 ``demo_external_disabled``, whatever ``config`` says.
         """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            raise ApiError(403, 'demo_external_disabled', DEMO_DISABLED)
         base, key = config or self._liwan_config()
         if not base or not key:
             raise ApiError(503, 'unavailable', AGENT_NOT_CONFIGURED)

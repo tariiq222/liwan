@@ -52,7 +52,7 @@ amd64-only release (`document_invalid`). Use one release tag per commit: the ima
 architecture. The carriers published before the build moved to amd64 are arm64-only and cannot be read this way. The command never reuses a local copy: it pulls the document fresh for the
 candidate commit on every run and removes the image afterwards.
 
-- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it.
+- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it. The hook calls the deployment panel, which runs on the production host, so the production host must be up as well; if it is not, the publish job `notify-staging` fails within about two minutes with a message, and the staging job is started by hand.
 - production: only the owner starts the job from Openship, with the tag named in the command. There is no hook.
 
 ## Candidate and release document
@@ -188,7 +188,8 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    deactivating, reloading or in maintenance, no `*-effect-*` container of the project and no
    `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
-   stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list` and every bound database, retired tenants included, with `--databases`. With two or
+   stopped ("Refusals of the fence"). Then drop the 24-hour demos of the served release ("24-hour demos"; one query and nothing
+   else on a host that has none). Then read the tenant list with `deploy/shared/backup-binding.mjs --list` and every bound database, retired tenants included, with `--databases`. With two or
    more tenants the canary is resolved from it ("The canary tenant"); a missing or unknown one is refused here.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
    control database's roles are then converged (`deploy/control-plane/ensure-roles.sh`, "Control database roles" below) and the control copy is restored into a private scratch database with a fresh random name for this attempt and the candidate's own `control-migrate` is run on it (below,
@@ -245,20 +246,21 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    then is the phase `opened` written and the maintenance marker removed. From `opened` on a failure never rolls back
    (customers may have written to the new release); the next run resumes.
 9. Record `served.json` and build the tenant template of this release while the worker permit is still absent (see "Tenant
-   template" below; a failed build is logged and never fails the release). Then, in phase `committed`, write the worker permit
+   template" below; a failed build is logged and never fails the release), then the golden template of the 24-hour demos in the
+   same way ("24-hour demos"). Then, in phase `committed`, write the worker permit
    `/var/lib/liwan-release/worker-permit` for the candidate, start the shared worker and check it is active after a 5 second settle (the unit restarts a crashed
    worker only after `RestartSec=10`, shown as not active until then; `worker_not_ready` otherwise), then sign the release
    when `LIWAN_RELEASE_PROOF_KEY_FILE` is set: `proof/<commit>.json` in the state directory and, atomically and mode 0644,
    `<LIWAN_RELEASE_PROOF_DIR>/<commit>.json`; a failure there is `RESULT: incomplete <commit> release_proof_failed` and the
    next run re-runs that step. Then keep the snapshots for the grace period, or drop them when the period is 0 or the disk is
-   short ("The snapshot grace period"), then prune: tenant templates, stale one-off containers, images and
+   short ("The snapshot grace period"), then prune: tenant templates, demo templates, stale one-off containers, images and
    release folders of every release except the served one and the previous one are removed, with their `runs/<commit>/`
    folders ("Image prune"). The previous release stays for as long as the kept snapshots do. A failure of the prune is logged and never changes the result: the release still ends
    `RESULT: committed <commit>`.
 
 A failure from step 5 onward, and before `opened`, rolls back (after `opened` only `emergency-restore` goes back, inside the
 grace period, "Emergency restore of a committed release"): the marker is written again, the permit is revoked and the worker is drained,
-every snapshot and filestore copy is swapped back, owners, grants and isolation are restored, and the previous release
+the database service is started if it was down, the 24-hour demos are dropped, every snapshot and filestore copy is swapped back, owners, grants and isolation are restored, and the previous release
 starts in private. Only then is the phase `rolled_back` written, before its `proxy` starts; the proxy starts, the marker
 goes, the previous listener must answer `200` at `/favicon.ico` (`probe_ingress` again), and only then is the permit written
 for the previous commit with `"state": "rolled_back"` and the worker started. A run that resumes at `rolled_back` repeats
@@ -275,8 +277,10 @@ is configured).
 
 A resumed run in `opened` or later proves the candidate before it goes on: one request for `200` at `/favicon.ico` on the
 published listener, and if the listener is down it starts only `proxy` with `--no-deps` and probes again (up to 10 seconds).
-While the marker still exists it first brings the private services and the `proxy` up through the `opening` gate and
-removes the marker. Only after the `200` does it continue: at `opened` and `committed` the next step grants the permit
+While the marker still exists it first fences the worker, stops it and drains its effects. When that drain cannot be proven it
+waits up to 90 seconds for the worker unit, the effect units and the effect containers to end, logs by name what is left, and
+continues the committed release anyway: customers are waiting for it. Then it brings the private services and the `proxy` up
+through the `opening` gate and removes the marker. Only after the `200` does it continue: at `opened` and `committed` the next step grants the permit
 and starts the worker, and at `cleanup` it re-grants the committed permit, which an earlier ingress failure may have
 revoked. A run that cannot prove the `200` ends `RESULT: incomplete <commit> candidate_ingress_not_ready`: both fences
 are held (the marker is written again, the permit revoked and the worker stopped), `run.json` stays at its phase and
@@ -419,7 +423,9 @@ tag of the release whose snapshots are kept, which is the release being left, no
 | `bound_databases_unreadable` | the record was written before it held the registry's bound database list (the previous tool version), and the registry cannot be read to supply it: fix the registry (`tenant_registry_unavailable`), then run the command again |
 
 **What it does.** It builds a run from the record, takes the backup hold and drains the worker (the two waits that can refuse),
-and then takes the rollback path, so everything `rollback` does applies: the
+drops the 24-hour demos (no registry entry binds them, so a live one would fail the database role check that follows; they stay
+dropped if that check refuses, and one that cannot be dropped ends the command as `RESULT: failed demo_drop_failed`, exit 4, with
+the site serving and the permit given back), and then takes the rollback path, so everything `rollback` does applies: the
 backup hold is taken, the maintenance marker is set, the worker is fenced and drained, the services stop, every database and
 filestore is swapped back and its owner, grants and isolation are restored, the previous release's env, checkout, Odoo config and
 shared compose file are put back, and the previous release starts in private and then behind its proxy. Once the data and the
@@ -625,10 +631,36 @@ its build and fails). One template alone: `DROP DATABASE "liwan_template_<keys>"
 The release that is served runs the command, so the first release that carries this file is applied by a command that does
 not know it: its template is built by the first provision instead.
 
+## 24-hour demos
+
+A demo is a disposable database `liwan_demo_<12 hex>`, cloned from a golden template by the control plane's worker
+([design](../../docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md)). It is no tenant: the tenant registry does not
+bind it, and it is never captured, snapshotted or upgraded. While one is alive the runtime role holds `CONNECT` on it, which the
+database role check refuses (`unbound_database_granted`), so the release drops every demo once the worker is drained and before
+that check: in step 3, when it starts a database, in a rollback and in `emergency-restore`.
+
+| Subject | Rule |
+| --- | --- |
+| What goes | Exactly the databases `liwan_demo_<12 hex>` and `liwan_demo_template_<16 hex>_<16 hex>_build` (a golden template whose build died), with their filestores and their files under `<LIWAN_CONTROL_STATE_DIR>/classifications`. Never a sealed `liwan_demo_template_*` and never another name. |
+| Order | `control-admin demo-drain --reason "release <commit>" --operator release`, run with the image that migrated the live control schema; then `<LIWAN_CONTROL_STATE_DIR>/demo-registry/registry.json` is replaced by the empty snapshot and a leftover `registry.json.pending` removed, in that order; then the databases; then the files. |
+| What may fail | A failed `demo-drain` is logged: the control plane ends a session whose database is gone. So is a registry that could not be reset or a file that could not be removed; the next release does it. A database that cannot be listed or dropped is `demo_drop_failed`. |
+| No demos | One query. The control plane is not called and nothing changes. |
+| Golden template | `deploy/release/demo_template.py`, built from the tenant template with sample data (`deploy/demo/seed_demo.py`) right after it, by the same rules: before the worker permit, bounded, and never failing the release (`demo template: not built; the first demo builds it`). It is pruned with the tenant templates, before the images. |
+| Build lock | One golden template is built at a time, across the release and the worker's effect: both hold `<LIWAN_CONTROL_STATE_DIR>/demo-template.lock`, which only `init-host.sh` creates (`liwan-effect:liwan-worker`, 0640). A build refuses `template_lock_unavailable` when that file is missing, is not a regular file or is open to other accounts. |
+
+**One step on a host initialised before the lock file existed.** Run `init-host.sh` again, as root, once the release that carries it
+is served. It is idempotent and creates only what is missing. Until then every release logs `demo template: not built` and a demo
+cannot build its template. Do it before demos are turned on:
+
+```sh
+/opt/liwan/current/deploy/control-plane/init-host.sh <shared env file> <LIWAN_RELEASE_PROJECT>
+stat -c '%a %U:%G %n' <LIWAN_CONTROL_STATE_DIR>/demo-template.lock   # 640 liwan-effect:liwan-worker
+```
+
 ## Image prune
 
 `deploy/release/image_prune.py` removes what no kept release needs. The prune keeps every commit a pool serves or is
-upgrading, and the previous one. The release command runs it after `committed`, after the tenant templates (a template is
+upgrading, and the previous one. The release command runs it after `committed`, after the tenant and demo templates (a template is
 named from its image); an operator runs the same function by hand, and a failure of any docker command is logged and never
 raises. When no kept release is known on the host (nothing served, no unfinished run, no release folder), the prune refuses
 before any docker command, removes nothing and reports a failure; the manual command then exits 4.
@@ -708,6 +740,7 @@ is started again.
 | `backup_in_progress` | `refused`, 2 | The start of `captured`, before its own captures and before the stop. The candidate is recorded in `failed.json`; the worker is started again. | A capture of a tenant or of `liwan_control` was still running after 600 seconds. Find it (`systemctl status liwan-tenant-backup`, or the control-plane backup's scheduler), let it end, then run `rollback` (it only clears the record) and start the job again. On a resumed run in `snapshotted` or a rollback the result is `halted backup_in_progress`, 5, with the marker on and nothing run against a database; the same recovery, then `rollback`. |
 | `backup_hold_lost` | `rolled back`, 4 (`halted`, 5, in a rollback) | Just before a statement that terminates the sessions of a database, in the snapshot or the rollback swap. | The `<db>.hold` file in the lock directory was deleted or replaced while the release held it, so a capture could be running; no session was terminated. Find who removed it (an operator clearing the directory), then run `rollback` if the run halted. |
 | `backup_lock_dir_unusable` | `refused`, 2 | The start of `captured`, before the stop. | The lock directory could not be created or used: `LIWAN_BACKUP_LOCK_DIR` is not an absolute path, or the directory (default `/run/liwan-backup-locks`) is not owned by the account that runs the job, is writable by group or other, or cannot be created. The log line says which. |
+| `demo_drop_failed` | `rolled back`, 4 (`halted`, 5, in a rollback; `failed`, 4, in `emergency-restore`) | `quiesce`, before the backup and the stop, with the candidate recorded in `failed.json`; or a database start; or the rollback, before any database is swapped. | A 24-hour demo database could not be listed or dropped, and the role check that follows would refuse it. The log names the database. Read the error of the `psql` command above it (a stopped database service, a replication slot or a prepared transaction on that database), fix it, then run `rollback` and start the job again. |
 | `old_proxy_still_running` | `rolled back`, 4 (`halted`, 5 when the proxy also refuses to stop in the rollback) | The stop, the snapshot or the start. No service of the candidate is started. | `docker compose ... ps proxy` with the served release's files: find why the container ignored `stop`. Then `rollback` if the run halted. |
 | `maintenance_binding_invalid` | `rolled back`, 4 | `opening`, before the candidate `proxy` starts. | The candidate's `proxy` does not bind exactly `<pool state>/maintenance` read-only at `/srv/liwan-maintenance`: a stack definition or env problem of the candidate. Fix it and release again. |
 | `maintenance_gate_missing` | `rolled back`, 4 | `opening`, before the candidate `proxy` starts. | The candidate's `proxy` does not mount exactly one read-only Caddyfile, that file cannot be read, or its tenant site (`{$DOMAIN}`) does not import `maintenance_gate` as the first statement of its ordered route: a stack definition of the candidate moved or dropped the gate. Restore it and release again. The check is exact: a comment line or any other statement between `route {` and `import maintenance_gate` in `deploy/stack/Caddyfile` is refused as well, so keep that import the first statement of the tenant site's route (blank lines and indentation are allowed). |

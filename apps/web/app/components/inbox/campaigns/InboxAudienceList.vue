@@ -12,6 +12,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
 const filters = computed(() => parseAudienceListRoute(route.query))
 const list = useInboxAudienceList(filters)
 const items = computed(() => list.data.value?.items ?? [])
@@ -71,5 +72,5 @@ const rowTo = (audience: InboxAudience) => ({ path: `/inbox/campaigns/audiences/
       <SharedListFooter :count-label="t('inbox.campaigns.audiences.footer', { shown: items.length, total }, total)" :page="page" :pages="pages" :disabled="list.isFetching.value" count-test-id="inbox-audiences-count" @update:page="setPage" />
     </template>
   </SharedListCard>
-  <InboxContactImport />
+  <InboxContactImport v-if="can('inbox.campaigns.manage')" />
 </template>

@@ -33,6 +33,8 @@ def dump_line(line):
         'quantity': line.quantity,
         'unit_price': line.unit_price,
         'free_until': day(line.free_until),
+        'usage_used': line.usage_used,
+        'usage_limit': line.usage_limit,
     }
 
 
@@ -96,6 +98,9 @@ def dump_subscription(subscription):
         'delivery_state': subscription.delivery_state,
         'delivery_reason': subscription.delivery_reason or None,
         'workspace_url': subscription.workspace_url or None,
+        'usage_reported_at': iso(subscription.usage_reported_at),
+        'delivery_failed_at': iso(subscription.delivery_failed_at),
+        'refund_due_at': iso(subscription.refund_due_at),
         'lines': [dump_line(line) for line in subscription.line_ids],
         'charges': [dump_charge(charge) for charge in subscription.charge_ids],
         'refund': refund,

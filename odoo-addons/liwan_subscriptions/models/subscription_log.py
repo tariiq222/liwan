@@ -6,7 +6,7 @@ from .gated import GatedMixin
 
 LOG_KINDS = (
     'created', 'status', 'founding_end', 'renewal', 'cycle', 'line', 'edit', 'grace', 'payment', 'manual_cover',
-    'void', 'refund', 'invoice', 'alert',
+    'void', 'refund', 'invoice', 'alert', 'refund_due',
 )
 TRIGGERS = ('seller', 'timer', 'invoice_paid', 'system')
 

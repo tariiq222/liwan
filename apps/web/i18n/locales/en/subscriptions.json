@@ -118,7 +118,15 @@
       "delivered": "Delivered",
       "failed": "Failed",
       "reason": "Reason",
-      "workspace": "Workspace link"
+      "workspace": "Workspace link",
+      "failedSince": "Failed since",
+      "refundDue": "Refund due since {date}"
+    },
+    "usage": {
+      "title": "Usage",
+      "ofLimit": "{used} of {limit}",
+      "never": "No usage reported yet.",
+      "updatedAt": "Usage updated"
     },
     "refund": {
       "title": "Refund",
@@ -127,6 +135,7 @@
       "reason": {
         "payment_on_ended": "The payment arrived after the subscription ended, so it is refunded.",
         "within_founding": "It is before the first billing day, so what was paid can be refunded.",
+        "delivery_failed": "The workspace could not be delivered for 72 hours, so what was paid is refunded.",
         "after_founding": "Billing has started, so what was paid is not refunded."
       }
     },
@@ -148,7 +157,8 @@
         "void": "Invoice voided",
         "refund": "Refund",
         "invoice": "Invoice",
-        "alert": "Alert"
+        "alert": "Alert",
+        "refund_due": "Refund due"
       },
       "trigger": {
         "seller": "Seller",
@@ -306,7 +316,10 @@
       "unknown_payment": "A payment arrived for a voided invoice",
       "double_payment": "Double payment: the period was covered by hand, then its invoice was paid",
       "refund_ignored": "Refund of an unpaid invoice ignored",
-      "refund_old_period": "Refund of an older period, the subscription continues"
+      "refund_old_period": "Refund of an older period, the subscription continues",
+      "delivery_failed": "Workspace delivery failed",
+      "refund_due": "Delivery has failed for 72 hours, a refund is due",
+      "delivery_unpaid": "Delivery has failed for 72 hours, nothing paid to refund"
     }
   }
 }

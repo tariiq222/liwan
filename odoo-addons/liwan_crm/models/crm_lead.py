@@ -42,6 +42,7 @@ class CrmLead(models.Model):
     lead_properties = fields.Properties(
         'Properties', definition='company_id.liwan_lead_properties_definition', copy=True,
     )
+    liwan_reference_ids = fields.One2many('liwan.crm.lead.reference', 'lead_id', string='References')
 
     # One phone per company among OPEN opportunities (active and neither won nor lost): a closed one is history, so a
     # returning customer gets a new opportunity. The existence check answers early; this index decides under concurrency.

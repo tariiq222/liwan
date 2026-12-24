@@ -409,7 +409,7 @@ another; a side is a ranked LiwanOS module or, for a bridge such as `liwan_api_a
 module its `auto_install` names, owner decision D19 of 2026-11-13). Both are matrices built by
 `tools/app_isolation.py` from the ranks in `tools/arch_layers.json`: the foundation, every rank-4
 application and every rank-5 bridge, so a newly registered application or bridge joins them without a
-workflow edit. `matrix` packs them into `GROUP_COUNT` jobs per stage (3 for applications, 2 for bridges,
+workflow edit. `matrix` packs them into `GROUP_COUNT` jobs per stage (3 for applications, 3 for bridges,
 split by test weight like the `odoo` shards); `deploy/ci/lib/isolation-group.sh` runs each module of its
 job in turn and fails at the end naming every module that did not pass. Each run installs only its part on
 a disposable PostgreSQL database:
@@ -436,8 +436,9 @@ refusing with 403 `module_disabled`. An answering module's routes must return 2x
 the probe does not invent) and it must serve at least one such route; the routes of a switched-off side must
 refuse with 403 `feature_not_included`, and a module asked to answer needs at least one 2xx; a bridge's routes with one side off, and a shared service's routes
 (gated by the keys applications register, so closed with the application side) may refuse but never fail
-with a 5xx. It checks the route surface, not bridge-specific fields inside a side's responses: those stay with
-the bridge's own tests. Run one locally with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`, for example
+with a 5xx. A route with `auth='integration_key'` is for a key and never for a session: it must answer the probe user
+404 in every case and does not count as an answer. It checks the route surface, not bridge-specific fields inside a side's
+responses: those stay with the bridge's own tests. Run one locally with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`, for example
 `deploy/ci/odoo-app-standalone.sh liwan_hr` or `deploy/ci/odoo-bridge.sh liwan_tasks_pmo`. The
 control-plane PostgreSQL suites run serially because they share their isolated scratch databases. The stage also runs
 a Mailpit service (`LIWAN_MAILPIT_SMTP_PORT`, `LIWAN_MAILPIT_API_PORT`; locally

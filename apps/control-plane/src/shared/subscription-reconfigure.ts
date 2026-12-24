@@ -76,18 +76,19 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
     await lockTenantJobs(client,job.controlTenantId)
     if(await findBlockingJob(client,job.controlTenantId,{id,aiPush:Boolean(job.authority.ai_push)}))throw Error('shared_reconciliation_required')
     if(job.authority.ai_push){
-      // A newer revision applied after this push was queued: that delivery read the live values itself and its completion
-      // check (or the sweep) corrects anything newer, so this push is superseded and completes without touching the tenant.
-      const current=(await client.query('SELECT 1 FROM subscriptions WHERE tenant_id=$1 FOR SHARE',[job.controlTenantId])).rows[0]
-      if(!current){
-        // Nothing to deliver to and nobody to push for: a balance change that cannot be applied must not look done. It
-        // ends `failed` (which does not block the tenant), is logged, and shows on the operation feed. A subscription is
-        // bound to its tenant once (from NULL) and a customer has one subscription, so there is no other tenant to re-push to.
-        const code='ai_push_no_subscription'
+      // The customer is read without a lock: this transaction holds the tenant's job lock, and a payment or a pack credit
+      // locks the customer row before it asks for that lock, so a row lock here could deadlock with it. The link needs none:
+      // it is written once (from NULL) and never moves.
+      if(!await customerOfTenant(client,job.controlTenantId)){
+        // No customer owns the tenant, so there is no balance to deliver: a push that cannot be applied must not look done.
+        // It ends `failed` (which does not block the tenant), is logged, and shows on the operation feed.
+        const code='ai_push_no_customer'
         console.error('[control-plane] AI balance push %s for tenant %s cannot be delivered: %s',id,job.controlTenantId,code)
         await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL,journal=$2 WHERE id=$1",[id,{stage:'failed',operation_id:job.authority.operation_id,error_code:code}])
         return {failed:code}
       }
+      // A newer revision applied after this push was queued: that delivery read the live values itself and its completion
+      // check (or the sweep) corrects anything newer, so this push is superseded and completes without touching the tenant.
       const applied=await appliedRevision(client,job.controlTenantId)
       if(applied!==job.authority.target_revision_id){
         const receipt:SupersededReceipt={superseded:true,applied_revision_id:applied}
