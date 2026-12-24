@@ -116,6 +116,7 @@ class LiwanAccessRole(models.Model):
 
     @api.model
     def _liwan_access_create(self, vals_list):
+        self.env['liwan.access.service']._liwan_require_account_administrator()
         if not self.env.is_superuser():
             self.env['liwan.access.service']._liwan_require_capability('access.roles.manage')
         if isinstance(vals_list, dict):
@@ -155,6 +156,7 @@ class LiwanAccessRole(models.Model):
         return self._liwan_do_write(vals)
 
     def _liwan_do_write(self, vals):
+        self.env['liwan.access.service']._liwan_require_account_administrator()
         held = self._liwan_self_held_keys() if 'permission_ids' in vals and not self.env.is_superuser() else {}
         result = super().write(vals)
         service = self.env['liwan.access.service']
@@ -191,6 +193,7 @@ class LiwanAccessRole(models.Model):
         return self._liwan_access_unlink()
 
     def _liwan_access_unlink(self):
+        self.env['liwan.access.service']._liwan_require_account_administrator()
         if not self.env.is_superuser():
             self.env['liwan.access.service']._liwan_require_capability('access.roles.manage')
         if any(role.protected for role in self):

@@ -6,6 +6,7 @@ from odoo import Command
 from odoo.exceptions import AccessDenied
 from odoo.tests import new_test_user, tagged
 
+from .common import make_archivable
 from .leave_approval_case import LeaveApprovalCase, next_monday
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_hr.models.expense_constants import KIND as EXPENSE_KIND
@@ -54,6 +55,55 @@ class TestHrVendorSupport(LeaveApprovalCase):
         refused = self.api('GET', f'/api/v1/document-contexts/employee/{self.staff.id}')
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
         self.assertFalse(self.env['liwan.document'].with_user(self.support)._liwan_actor_allows('read'))
+
+    # --- accounts belong to the customer's own administrators ----------------------------------------------
+
+    def support_employee(self, name, user=None):
+        employee = self.env['hr.employee'].create({
+            'name': name, 'user_id': user.id if user else False, 'company_id': self.env.company.id,
+        })
+        return make_archivable(self.env, employee)
+
+    def test_support_gives_no_employee_an_account(self):
+        employee = self.env['hr.employee'].create({
+            'name': 'No account', 'work_email': 'no.account@example.com', 'company_id': self.env.company.id,
+        })
+        assignments = [{
+            'role_id': self.env.ref('liwan_core.role_employee').id, 'scope': {'kind': 'company', 'id': self.env.company.id},
+        }]
+        payload = {'employee_id': employee.id, 'login': 'no.account@example.com', 'assignments': assignments}
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for method, path, body in (
+            ('GET', '/api/v1/admin/employee-accounts/candidates', None),
+            ('POST', '/api/v1/admin/employee-accounts', payload),
+        ):
+            refused = self.api(method, path, json=body)
+            self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
+        self.patch(type(self.service), '_liwan_has_capability', lambda *args, **kwargs: True)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.service.with_user(self.support)._liwan_grant_employee_account(employee.id, payload['login'], assignments)
+        self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_manage_accounts', 403))
+        employee.invalidate_recordset(['user_id'])
+        self.assertFalse(employee.user_id)
+
+    def test_support_archives_an_employee_only_when_no_live_account_closes_with_it(self):
+        user = new_test_user(
+            self.env, login='hr_support_leaver', groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        leaver = self.support_employee('Leaver with an account', user)
+        plain = self.support_employee('Leaver without an account')
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        refused = self.api('POST', f'/api/v1/hr/employees/{leaver.id}/archive', json={})
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text)
+        self.env.invalidate_all()
+        self.assertTrue(leaver.active)
+        self.assertTrue(user.active)
+        user.active = False
+        for employee in (leaver, plain):
+            archived = self.api('POST', f'/api/v1/hr/employees/{employee.id}/archive', json={})
+            self.assertEqual(archived.status_code, 200, archived.text)
+            self.env.invalidate_all()
+            self.assertFalse(employee.active)
 
     def test_without_support_access_the_login_is_refused_and_no_capability_is_left(self):
         self.set_support_access(False)

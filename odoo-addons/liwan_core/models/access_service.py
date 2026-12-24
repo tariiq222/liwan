@@ -37,6 +37,12 @@ SYSTEM_PERMISSIONS = {
     'access.roles.manage', 'access.audit.read', 'settings.branding.manage',
     'settings.company.read', 'settings.company.manage', VAT_PERMISSION,
 }
+# Adding people and changing accounts, roles or memberships belongs to the customer's own administrators: vendor support
+# reads users and roles and holds none of these (owner decision 2026-12-24).
+ACCOUNT_ADMINISTRATION_PERMISSIONS = frozenset({
+    'access.users.grant', 'access.users.assign_roles', 'access.users.disable',
+    'access.users.reset_password', 'access.roles.manage',
+})
 # The keys liwan_core owns. Each application adds its own through
 # _liwan_capability_definitions(); the composed map is the catalog.
 CAPABILITIES = frozenset(SYSTEM_PERMISSIONS)
@@ -81,6 +87,7 @@ ARABIC_MESSAGES = {
     'self_grant_restricted': 'سياسة الشركة تمنعك من منح نفسك صلاحيات تتجاوز مسؤول النظام. اطلب من مسؤول آخر منحك إياها.',
     'url_attachment_has_content': 'مرفق الرابط لا يجوز أن يحمل محتوى ملف.',
     'support_cannot_decide': 'حساب دعم المورّد لا يعتمد الطلبات ولا يرفضها. القرار لموظفي المنشأة.',
+    'support_cannot_manage_accounts': 'حساب دعم المورّد لا يضيف أشخاصًا ولا يغيّر الحسابات أو الأدوار. هذا لمسؤولي المنشأة.',
 }
 
 
@@ -130,7 +137,7 @@ class LiwanAccessService(models.AbstractModel):
         return {
             'liwan_core.role_employee': set(),
             'liwan_core.role_system_admin': set(SYSTEM_PERMISSIONS),
-            SUPPORT_ROLE: SYSTEM_PERMISSIONS - {VAT_PERMISSION},
+            SUPPORT_ROLE: SYSTEM_PERMISSIONS - ACCOUNT_ADMINISTRATION_PERMISSIONS - {VAT_PERMISSION},
         }
 
     @api.model
@@ -346,6 +353,7 @@ class LiwanAccessService(models.AbstractModel):
 
         It administers the applications, but it is never an approver, a reviewer or an approval recipient of the
         customer, even when a customer record names it: whoever resolves one of those leaves it out through this.
+        It adds no person and changes no account or role either (``_liwan_require_account_administrator``).
         """
         return user.has_group('liwan_core.group_vendor_support')
 
@@ -369,6 +377,17 @@ class LiwanAccessService(models.AbstractModel):
         """
         if not self._liwan_may_decide():
             code = 'support_cannot_decide'
+            raise LiwanAccessRule(code, status=403)
+
+    @api.model
+    def _liwan_require_account_administrator(self):
+        """Refuse to add a person or change an account, a role or a membership to the vendor support account.
+
+        Whatever capability or group it still carries, and even in a sudo environment: every method that does one of
+        these starts with this. The system itself (provisioning, upgrades) is not that account and passes.
+        """
+        if self._liwan_is_vendor_support(self.env.user):
+            code = 'support_cannot_manage_accounts'
             raise LiwanAccessRule(code, status=403)
 
     @api.model
@@ -512,6 +531,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_set_self_grant_policy(self, expected_version, value):
+        self._liwan_require_account_administrator()
         # The policy lives on the root company, so the caller needs both capabilities there, not only in a branch.
         company = self._liwan_policy_company()
         for key in ('access.users.assign_roles', 'settings.company.manage'):
@@ -647,6 +667,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_replace_assignments(self, user, assignments, expected_version=None):
+        self._liwan_require_account_administrator()
         self._liwan_require_capability('access.users.assign_roles') if not self.env.is_superuser() else None
         if not self.env.is_superuser():
             self._liwan_assert_user_scope(user)
@@ -735,6 +756,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_disable_user(self, user, expected_version):
+        self._liwan_require_account_administrator()
         self._liwan_require_capability('access.users.disable')
         self._liwan_assert_user_scope(user)
         if user == self.env.user:
@@ -895,7 +917,8 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_locked_target(self, user, expected_version, capability):
-        """USER after the capability, scope, protection and version checks of an account mutation."""
+        """USER after the caller, capability, scope, protection and version checks of an account mutation."""
+        self._liwan_require_account_administrator()
         self._liwan_require_capability(capability)
         self._liwan_assert_user_scope(user)
         if user.has_group('liwan_core.group_vendor_support'):
@@ -928,6 +951,7 @@ class LiwanAccessService(models.AbstractModel):
 
         PARTNER_ID reuses an existing contact. A user whose invitation was cancelled is invited again in place.
         """
+        self._liwan_require_account_administrator()
         self._liwan_require_capability('access.users.grant')
         self._liwan_assert_login_not_homed_elsewhere(login)
         existing = self.env['res.users'].with_context(active_test=False).search([('login', '=', login)], limit=1)
@@ -1072,6 +1096,7 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_forget_devices(self, user, keep=None):
         """The account holder (or an administrator of the user) revokes remembered devices, keeping one."""
         if user != self.env.user:
+            self._liwan_require_account_administrator()
             self._liwan_require_capability('access.users.disable')
             self._liwan_assert_user_scope(user)
         self._liwan_devices()._liwan_revoke_user(user, keep=keep)

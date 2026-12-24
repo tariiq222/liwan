@@ -87,6 +87,7 @@ class LiwanAccessAssignment(models.Model):
 
     @api.model
     def _liwan_access_create(self, vals_list):
+        self.env['liwan.access.service']._liwan_require_account_administrator()
         if not self.env.is_superuser():
             self.env['liwan.access.service']._liwan_require_capability('access.users.assign_roles')
         if isinstance(vals_list, dict):
@@ -116,6 +117,7 @@ class LiwanAccessAssignment(models.Model):
         return self._liwan_access_write(vals)
 
     def _liwan_access_write(self, vals):
+        self.env['liwan.access.service']._liwan_require_account_administrator()
         if not self.env.is_superuser():
             self.env['liwan.access.service']._liwan_require_capability('access.users.assign_roles')
         old_users = self.mapped('user_id')
@@ -145,6 +147,7 @@ class LiwanAccessAssignment(models.Model):
         return self._liwan_access_unlink()
 
     def _liwan_access_unlink(self):
+        self.env['liwan.access.service']._liwan_require_account_administrator()
         if not self.env.is_superuser():
             self.env['liwan.access.service']._liwan_require_capability('access.users.assign_roles')
         users = self.mapped('user_id')

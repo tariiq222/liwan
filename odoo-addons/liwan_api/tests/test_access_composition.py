@@ -48,11 +48,16 @@ EMPLOYEE = frozenset({
     'pmo.projects.read', 'pmo.tasks.read', 'pmo.tasks.create', 'pmo.tasks.write',
     'meetings.read',
 })
+# Vendor support adds no person and changes no account or role: these stay with the customer's own administrators.
+ACCOUNT_ADMINISTRATION = frozenset({
+    'access.users.grant', 'access.users.assign_roles', 'access.users.disable', 'access.users.reset_password',
+    'access.roles.manage',
+})
 CATALOG = SYSTEM | HR | PRIVATE_HR | PAYROLL | EXPENSES | PMO | MEETINGS
 # What each addon grants vendor support: it administers the applications while the tenant keeps support access enabled.
 # Whatever is not listed here stays closed, the documents (#729) and an employee's own expense claim among them.
 SUPPORT_GRANTS = {
-    'liwan_core': SYSTEM - {'settings.company.vat.manage'},
+    'liwan_core': SYSTEM - ACCOUNT_ADMINISTRATION - {'settings.company.vat.manage'},
     'liwan_hr': HR | PRIVATE_HR | PAYROLL | (EXPENSES - {'hr.expenses.submit'}) | {'operations.requests.read'},
     'liwan_pmo': PMO,
     'liwan_meetings': MEETINGS,
@@ -206,7 +211,7 @@ class TestAccessComposition(TransactionCase):
         support = new_test_user(self.env, login='composition_vendor_support', groups='liwan_core.group_vendor_support')
         keys = self.service._liwan_capability_keys(support, company=self.env.company)
         self.assertEqual(keys, self.support_keys)
-        self.assertEqual(CATALOG - keys, {'settings.company.vat.manage', 'hr.expenses.submit'})
+        self.assertEqual(CATALOG - keys, ACCOUNT_ADMINISTRATION | {'settings.company.vat.manage', 'hr.expenses.submit'})
         self.assertNotIn('tenant.export', keys)
         self.assertFalse({key for key in keys if key.startswith('documents.')})
         self.assertFalse(support.has_group('liwan_platform.group_maintenance_manager'))

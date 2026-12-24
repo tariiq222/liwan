@@ -614,7 +614,8 @@ class LiwanBranchAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_write_branch_policy(self, mode, changes, branches):
-        """Validate, project and write under the checked policy lock."""
+        """Validate, project and write under the checked policy lock. The policy hands root roles to branches."""
+        self._liwan_require_account_administrator()
         if mode not in BRANCH_MODES:
             msg = 'invalid'
             raise LiwanAccessRule(msg, field='mode')
@@ -654,6 +655,7 @@ class LiwanBranchAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_update_user_branch_access(self, user, expected, changes):
+        self._liwan_require_account_administrator()
         self._liwan_require_branch_admin()
         self._liwan_assert_user_scope(user)
         self._liwan_check_branch_version(expected, user=user)

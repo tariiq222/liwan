@@ -99,6 +99,8 @@ class ResCompany(models.Model):
     def create(self, vals_list):
         if not self.env.is_system():
             raise AccessError(self.env._('Only Odoo system administrators can create institutions.'))
+        if any('user_ids' in vals for vals in vals_list):
+            self.env['liwan.access.service']._liwan_require_account_administrator()
         companies = super().create(vals_list)
         # A root created already registered is a registration change too: from the default, not registered. A new
         # branch shows its root's answer through the derived field and records nothing of its own.
@@ -107,6 +109,8 @@ class ResCompany(models.Model):
         return companies
 
     def write(self, vals):
+        if 'user_ids' in vals:
+            self.env['liwan.access.service']._liwan_require_account_administrator()
         if ('liwan_branch_access_mode' in vals and not self.env.is_superuser()
                 and self.env.company.id not in self.env.cr.precommit.data.get('liwan_core.branch_policy', set())):
             msg = 'use_protected_liwan_access_operation'

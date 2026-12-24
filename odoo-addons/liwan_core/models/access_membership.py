@@ -292,6 +292,7 @@ class LiwanMembershipService(models.AbstractModel):
     @api.model
     def _liwan_add_membership(self, login, assignments, company_id=None, employee_id=None):
         """Add the active account LOGIN to a company with ASSIGNMENTS there and return the elevated account."""
+        self._liwan_require_account_administrator()
         company = self._liwan_membership_company(company_id)
         if assignments:
             self._liwan_require_capability(ADMIN_PERMISSION)
@@ -332,6 +333,7 @@ class LiwanMembershipService(models.AbstractModel):
     @api.model
     def _liwan_replace_membership_roles(self, user_id, assignments, expected_version, company_id=None):
         """Replace the roles of a member of another home in a company and return the elevated account."""
+        self._liwan_require_account_administrator()
         company = self._liwan_membership_company(company_id)
         self._liwan_require_capability(ADMIN_PERMISSION)
         user = self._liwan_membership_member(user_id, company)
@@ -366,6 +368,7 @@ class LiwanMembershipService(models.AbstractModel):
     @api.model
     def _liwan_remove_membership(self, user_id, company_id=None):
         """Remove a member of another home from a company: their roles there and the company in their memberships."""
+        self._liwan_require_account_administrator()
         company = self._liwan_membership_company(company_id)
         user = self._liwan_membership_member(user_id, company)
         if user == self.env.user:

@@ -327,6 +327,8 @@ class LiwanAccessHrService(models.AbstractModel):
             # Archiving must still succeed for an account already disabled elsewhere;
             # nothing changed, so there is no second audit event.
             return
+        # Vendor support archives an employee without a live account; one that has it is left to the customer's people.
+        self._liwan_require_account_administrator()
         if self._liwan_has_capability(
             user,
             'access.users.assign_roles',
