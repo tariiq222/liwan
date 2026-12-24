@@ -103,7 +103,7 @@
       "states": {
         "covered": {
           "title": "Nothing left to pay",
-          "body": "Your credit with the issuer covers what is left of this invoice. It may stay among your open invoices until the issuer records the deduction in its books."
+          "body": "Your credit with the issuer covers what is left of this invoice, but it cannot be closed from this page. Contact the issuer to close it."
         },
         "processing": {
           "title": "Payment is being confirmed",

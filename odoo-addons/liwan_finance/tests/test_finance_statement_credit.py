@@ -1,11 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A customer cheque is no credit on the statement portal until the bank collects it, and none is applied before that."""
 from odoo import Command
+from odoo.exceptions import ConcurrencyError, LockError
 from odoo.tests import tagged
 
 from .cheque_common import CHEQUES, DAY, ChequeCase
 from .paid_event_common import PaidEventMixin
+from odoo.addons.liwan_finance.models import approval_control
 from odoo.addons.liwan_payments.models.payer_service import NotSettleable
+from odoo.addons.liwan_payments.models.statement_service import conflict_when_busy
 from odoo.addons.liwan_payments.tests.common import PAYMOB_CREDENTIALS
 
 
@@ -309,6 +312,15 @@ class TestFinanceStatementCredit(PaidEventMixin, ChequeCase):
         self.company.fiscalyear_lock_date = '2026-10-31'
         self.pay_net(invoice)
         self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
+
+    def test_a_record_finance_cannot_lock_is_a_conflict_to_run_again(self):
+        """Finance words a held record as its own 409; applying the credit must still see that it is only busy."""
+        def held(_records, **_kwargs):
+            message = 'held'
+            raise LockError(message)
+        self.patch(type(self.env['account.move']), 'lock_for_update', held)
+        with self.assertRaises(ConcurrencyError), conflict_when_busy():
+            approval_control.lock(self.make_move(post=False))
 
     # ---- an invoice the credit covers, closed by the customer ----
 

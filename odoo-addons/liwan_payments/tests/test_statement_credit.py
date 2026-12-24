@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 from psycopg2.errors import SerializationFailure
 
-from odoo import Command
-from odoo.exceptions import UserError
+from odoo import Command, fields
+from odoo.exceptions import LockError, UserError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
@@ -14,6 +14,7 @@ from .common import LiwanOrderCase
 from .test_payer import INVOICE_KEYS
 from .test_refunds import LiwanRefundCase
 from .test_statement import StatementBooksCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments.models.statement_service import (
     GATEWAY_LIMIT,
     GATEWAY_SCOPE,
@@ -530,7 +531,8 @@ class TestStatementCreditApplied(StatementCreditCase):
         self.receipt(50.0)
         transaction = self.charged(self.invoice)
         self.allocate(self.receipt(115.0), self.invoice)
-        self.settle(transaction)
+        with self.assertNoLogs('odoo.addons.liwan_payments.models.payment_transaction', 'ERROR'):
+            self.settle(transaction)
         self.assert_paid(self.invoice)
         self.assert_account(0.0, 115.0)
 
@@ -579,6 +581,27 @@ class TestStatementCreditApplied(StatementCreditCase):
         transaction._liwan_post_process_now()
         self.assert_paid(self.invoice)
         self.assertEqual(self.env['account.payment'].search_count([('payment_transaction_id', '=', transaction.id)]), 1)
+
+    def test_a_busy_ledger_record_is_a_conflict_and_a_final_refusal_is_not(self):
+        """An application words the lock it could not take as its own refusal, with stock's ``LockError`` behind it."""
+        for busy in (True, False):
+            with self.subTest(busy=busy), self.env.cr.savepoint() as savepoint:
+                self.receipt(50.0)
+                transaction = self.charged(self.invoice)
+                transaction._set_done()
+
+                def refuse(_service, _invoice, _item, busy=busy):
+                    code, cause = 'conflict', 'held'
+                    raise LiwanAccessRule(code, 'refused', status=409) from (LockError(cause) if busy else None)
+                service = type(self.env['liwan.payments.service'])
+                with patch.object(service, '_liwan_statement_match', refuse), mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
+                    transaction._liwan_post_process_now()
+                self.assertEqual((transaction.is_post_processed, bool(transaction.payment_id)), (not busy, not busy))
+                if busy:
+                    transaction._liwan_post_process_now()
+                    self.assert_paid(self.invoice)
+                savepoint.rollback()
+                self.env.invalidate_all()
 
     def test_a_repeated_settlement_applies_nothing_again(self):
         receipt = self.receipt(50.0)
@@ -682,6 +705,46 @@ class TestStatementCreditSettlement(StatementCreditCase):
         self.entry((self.customer, -15.0))
         self.assertEqual(self.page()['status'], 'covered')
         self.assert_not_settleable()
+
+    def test_money_newer_than_a_note_that_would_close_the_invoice_goes_first(self):
+        note = self.customer_invoice(115.0, move_type='out_refund')
+        receipt = self.receipt(20.0, date='2027-01-15')
+        self.assertTrue(self.page()['settleable'])
+        self.assertEqual(self.settle_by_credit().json(), {'status': 'paid'})
+        self.assert_paid(self.invoice)
+        self.assertEqual((note.amount_residual, receipt.move_id.line_ids.filtered('partner_id').mapped('reconciled').count(True)), (20.0, 1))
+        self.assert_account(0.0, 20.0)
+
+    def test_a_moyasar_payment_on_its_way_is_refused_before_its_checkout_is_cancelled(self):
+        self.receipt(500.0)
+        transaction = self.env['payment.transaction'].create({
+            'provider_id': self.moyasar.id, 'payment_method_id': self.card.id, 'reference': 'on-its-way',
+            'amount': 20.0, 'currency_id': self.env.ref('base.SAR').id, 'partner_id': self.customer.id,
+            'operation': 'online_redirect', 'provider_reference': 'inv-on-its-way',
+            'invoice_ids': [Command.set(self.invoice.ids)],
+        })
+        transaction._set_pending()
+        self.gateway.on('PUT', '/invoices/inv-on-its-way/cancel', lambda _path, _body: (200, {'status': 'canceled'}))
+        self.assertEqual(self.page()['status'], 'processing')
+        self.assert_error(self.settle_by_credit(), 409, 'credit_unavailable')
+        self.assertEqual(self.gateway.sent, [])
+        self.assertEqual((transaction.state, self.invoice.amount_residual), ('pending', 115.0))
+
+    def test_an_earlier_moyasar_checkout_is_cancelled_before_the_credit_closes_the_invoice(self):
+        self.gateway.on('POST', '/invoices', lambda _path, _body: (201, {'id': 'inv-early', 'url': 'https://checkout.example.test'}))
+        started = self.start(provider_id=self.moyasar.id)
+        self.assertEqual(started.status_code, 200, started.text)
+        transaction = self.invoice.transaction_ids
+        transaction._set_error('declined')
+        self.env.flush_all()
+        # ``create_date`` is the test transaction's start; the release compares with the wall clock.
+        self.env.cr.execute('UPDATE payment_transaction SET create_date = %s WHERE id = %s', [fields.Datetime.now(), transaction.id])
+        self.env.invalidate_all()
+        self.receipt(115.0)
+        self.gateway.sent.clear()
+        self.gateway.on('PUT', '/invoices/inv-early/cancel', lambda _path, _body: (200, {'status': 'canceled'}))
+        self.assertEqual(self.settle_by_credit().json(), {'status': 'paid'})
+        self.assertEqual([request[:2] for request in self.gateway.sent], [('PUT', '/invoices/inv-early/cancel')])
 
     def test_a_credit_note_with_money_beside_it_closes_the_invoice(self):
         self.customer_invoice(100.0, move_type='out_refund')

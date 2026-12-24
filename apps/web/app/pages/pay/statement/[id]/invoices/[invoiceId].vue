@@ -21,6 +21,8 @@ const { kind, link, windowOpen, data: payable, error, isError, isFetching, refet
 
 const invalidLink = computed(() => !link.value || isInvalidLink(error.value))
 const view = computed(() => (payable.value ? payStatusView(payable.value.status, windowOpen.value, payable.value.last_attempt_failed) : null))
+// Back from the gateway, an invoice the credit covers may still be closed by the customer: the panel has the button.
+const settleable = computed(() => payable.value !== undefined && 'settleable' in payable.value && payable.value.settleable)
 const portalPath = computed(() => (link.value ? statementPagePath(link.value) : '/'))
 const payPath = computed(() => (link.value?.kind === 'statement' ? statementPagePath(link.value, `invoices/${link.value.invoiceId}`) : '/'))
 </script>
@@ -31,7 +33,7 @@ const payPath = computed(() => (link.value?.kind === 'statement' ? statementPage
     <StatementLoadError v-if="invalidLink" :error="null" />
     <div v-else-if="kind && link && payable && view" class="grid gap-(--liwan-gap-card)">
       <PayDocumentSummary :kind="kind" :payable="payable" />
-      <PayOutcome v-if="returned" :kind="kind" :view="view" :fetching="isFetching" :pay-to="payPath" @refresh="() => refetch()" />
+      <PayOutcome v-if="returned && !settleable" :kind="kind" :view="view" :fetching="isFetching" :pay-to="payPath" @refresh="() => refetch()" />
       <PayPanel v-else :kind="kind" :link="link" :payable="payable" :fetching="isFetching" :refetch="refetch" />
       <UButton :to="portalPath" color="neutral" variant="ghost" class="liwan-print-hide w-full justify-center" :label="t('payments.statement.back')" data-testid="statement-back" />
     </div>

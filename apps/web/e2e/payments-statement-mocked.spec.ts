@@ -84,7 +84,7 @@ test('an invoice the credit covers is shown as covered with no way to pay, in th
   await expect(page.getByTestId('pay-settleable')).toBeVisible()
   await expect(page.getByTestId('pay-submit')).toHaveCount(0)
   await page.goto('/pay/statement/3/invoices/3?access_token=tok-3&returned=1')
-  await expect(page.getByTestId('pay-status-covered')).toBeVisible()
+  await expect(page.getByTestId('pay-settleable')).toBeVisible()
   await expect(page.getByTestId('pay-status-confirming')).toHaveCount(0)
   await expect(page.getByTestId('pay-amount-label')).toHaveText('المبلغ المدفوع')
   await expect(page.getByTestId('pay-amount-due')).toContainText('5,000.00')
@@ -118,7 +118,7 @@ test('a covered invoice that only credit notes would close has no button', async
   })
   await page.goto(PORTAL)
   await page.getByTestId('statement-open-invoices').getByRole('link', { name: 'عرض الفاتورة INV/2026/0003' }).click()
-  await expect(page.getByTestId('pay-covered')).toBeVisible()
+  await expect(page.getByTestId('pay-covered')).toContainText('تواصل مع الجهة المصدرة')
   await expect(page.getByTestId('settle-submit')).toHaveCount(0)
 })
 

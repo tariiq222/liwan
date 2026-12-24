@@ -203,7 +203,7 @@ class PaymentTransaction(models.Model):
         try:
             with self.env.cr.savepoint():
                 self.env['liwan.payments.service']._liwan_statement_apply_credit(statement, invoice, self.liwan_statement_credit)
-        except (ConcurrencyError, LockError, OperationalError):
+        except (ConcurrencyError, OperationalError):
             raise
         except Exception as error:  # noqa: BLE001 - the payment stays recorded whatever refused the credit
             # The reference and the class only, as for a failed post-processing: a message can name the customer.

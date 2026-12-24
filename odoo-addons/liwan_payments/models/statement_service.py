@@ -2,6 +2,7 @@
 import logging
 import secrets
 from collections import defaultdict
+from contextlib import contextmanager
 from typing import NamedTuple
 
 from psycopg2.errors import UniqueViolation
@@ -31,6 +32,26 @@ OPEN_PAYMENT_STATES = ('not_paid', 'partial')
 # Open invoices come oldest due first, and the customer's credit is taken off them in the same order.
 OPEN_ORDER = 'invoice_date_due, id'
 RECEIVED_PAYMENT_STATES = ('in_process', 'paid')
+
+
+@contextmanager
+def conflict_when_busy():
+    """Turn the refusal of a record another transaction holds, whoever worded it, into a conflict that is run again.
+
+    A ledger refusal that is final keeps its own error, or a payment would wait for ever to be recorded.
+    """
+    try:
+        yield
+    except UserError as error:
+        if isinstance(error, LockError) or isinstance(error.__cause__, LockError):
+            message = "The ledger is being used by another transaction"
+            raise ConcurrencyError(message) from error
+        raise
+
+
+def is_money(item):
+    """Whether the journal item is a receipt's or a bank line's: money, not a credit note or an opening entry."""
+    return bool(item.payment_id or item.statement_line_id)
 
 
 class StatementOff(UserError):
@@ -320,30 +341,39 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         on the receivable account of the invoice. An invoice that is not an open one of this customer any more takes nothing.
         A credit whose matching would take more than may be spent of it stays open (``_liwan_statement_credit_parts``).
 
-        :raise ConcurrencyError: when another transaction works on the same credits: the caller runs again.
+        :raise ConcurrencyError: as ``_liwan_statement_match_parts``.
         """
-        items = self._liwan_statement_open_items(statement)
-        try:
-            items.lock_for_update(allow_referencing=True)
-        except LockError as error:
-            message = "The credit of this customer is being used by another transaction"
-            raise ConcurrencyError(message) from error
-        # A real change of every item the net rests on: another application on an older repeatable-read snapshot is then
-        # refused the lock by Postgres and runs again, so two payments never spend one credit.
-        items._write({})
-        for item, _part in self._liwan_statement_credit_parts(statement, invoice, limit):
-            self._liwan_statement_match(invoice, item)
+        self._liwan_statement_match_parts(statement, invoice, self._liwan_statement_credit_parts(statement, invoice, limit))
 
     @api.model
-    def _liwan_statement_credit_parts(self, statement, invoice, limit):
-        """``[(credit item, amount)]`` that ``_liwan_statement_apply_credit`` sets against ``invoice`` now.
+    def _liwan_statement_match_parts(self, statement, invoice, parts):
+        """Match the credits of ``parts`` with ``invoice``, while no other transaction works on the customer's credit.
+
+        :raise ConcurrencyError: when another transaction does, or holds what the ledger must lock: the caller runs again.
+        """
+        items = self._liwan_statement_open_items(statement)
+        with conflict_when_busy():
+            items.lock_for_update(allow_referencing=True)
+            # A real change of every item the net rests on: another application on an older repeatable-read snapshot is then
+            # refused the lock by Postgres and runs again, so two payments never spend one credit.
+            items._write({})
+            for item, _part in parts:
+                self._liwan_statement_match(invoice, item)
+
+    @api.model
+    def _liwan_statement_credit_parts(self, statement, invoice, limit, money_first=False):
+        """``[(credit item, amount)]`` to set against ``invoice`` now, up to ``limit``; none when it is not open any more.
 
         Stock matches a credit up to its whole open amount or what is left of the invoice, whichever is less, and offers no
         way to match less. So each time the oldest credit is taken of which that amount may be spent. What fits none is left
         out only when the invoice could not be closed anyway, or when each credit left waits in part for a cheque; the
         statement goes on deducting it.
+
+        :param money_first: begin with the oldest credit that is money.
         """
         invoice = invoice.filtered_domain(self._liwan_statement_open_domain(statement))
+        if not invoice:
+            return []
         items = self._liwan_statement_open_items(statement)
         held = self._liwan_statement_uncollected_credit(statement, items)
         currency, residual, parts = invoice.currency_id, invoice.amount_residual, []
@@ -361,28 +391,34 @@ class LiwanPaymentsStatementService(models.AbstractModel):
             spendable = min(left, -item.amount_residual_currency - held.get(item, 0.0))
             return currency.compare_amounts(taken(item), spendable) <= 0
 
-        while currency.compare_amounts(residual, 0.0) > 0 and (item := next(filter(fits, credits), None)):
+        candidates = credits.filtered(is_money) if money_first else credits
+        while currency.compare_amounts(residual, 0.0) > 0 and (item := next(filter(fits, candidates), None)):
             part = taken(item)
             parts.append((item, part))
             credits -= item
+            candidates = credits
             residual, left = currency.round(residual - part), currency.round(left - part)
         return parts
 
     @api.model
-    def _liwan_statement_settleable(self, statement, invoice, account):
-        """Whether the customer may close ``invoice``, which the credit of ``account`` covers, with that credit alone.
+    def _liwan_statement_settlement(self, statement, invoice, account):
+        """The ``_liwan_statement_credit_parts`` that close ``invoice``, which the credit of ``account`` covers; none when the
+        customer may not close it.
 
-        Only when money (a receipt or a bank line) is part of what settles it. An invoice that credit notes alone settle is
-        ``reversed`` for stock, a cancelled invoice: applications then take it as voided, not as paid. Staff settle that one.
+        Money (a receipt or a bank line) must be part of what settles it. An invoice that credit notes alone settle is
+        ``reversed`` for stock, a cancelled invoice: applications then take it as voided, not as paid. So when the oldest
+        credits bring no money, the oldest credit that is money goes first; without any, staff settle the invoice.
         """
         if self._liwan_statement_status(invoice, account) != 'covered':
-            return False
-        parts = self._liwan_statement_credit_parts(statement, invoice, account.deducted_from(invoice))
-        if invoice.currency_id.compare_amounts(sum(part for _item, part in parts), invoice.amount_residual) < 0:
-            return False
+            return []
+        limit = account.deducted_from(invoice)
+        parts = self._liwan_statement_credit_parts(statement, invoice, limit)
         receivable = invoice.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
-        settling = receivable.matched_credit_ids.credit_move_id.union(*(item for item, _part in parts))
-        return any(item.payment_id or item.statement_line_id for item in settling)
+        settled_by_money = any(map(is_money, receivable.matched_credit_ids.credit_move_id))
+        if not settled_by_money and not any(is_money(item) for item, _part in parts):
+            parts = self._liwan_statement_credit_parts(statement, invoice, limit, money_first=True)
+        closes = invoice.currency_id.compare_amounts(sum(part for _item, part in parts), invoice.amount_residual) >= 0
+        return parts if closes and (settled_by_money or any(is_money(item) for item, _part in parts)) else []
 
     @api.model
     def _liwan_statement_spendable(self, items):

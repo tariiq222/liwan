@@ -224,17 +224,25 @@ class LiwanPaymentsPayer(models.AbstractModel):
         checkout paid keeps that payment and applies nothing.
 
         :raise CheckoutOpen: as ``_liwan_start``.
-        :raise NotSettleable: when the credit no longer closes the invoice, or closes it without any money in it
-            (``_liwan_statement_settleable``).
+        :raise NotSettleable: when a payment of the invoice is on its way, or the credit no longer closes it, or closes it
+            without any money in it (``_liwan_statement_settlement``). No checkout is released then.
         """
-        self._liwan_hold(invoice)
-        if self._liwan_status(invoice) == 'paid' or self.env['payment.transaction']._liwan_release_earlier_checkouts(invoice.transaction_ids):
-            return
         service = self.env['liwan.payments.service']
-        account = service._liwan_statement_account(statement)
-        if not service._liwan_statement_settleable(statement, invoice, account):
-            raise NotSettleable(self.env._("Your credit cannot close this invoice."))
-        service._liwan_statement_apply_credit(statement, invoice, account.deducted_from(invoice))
+
+        def settlement():
+            parts = service._liwan_statement_settlement(statement, invoice, service._liwan_statement_account(statement))
+            if not parts:
+                raise NotSettleable(self.env._("Your credit cannot close this invoice."))
+            return parts
+
+        self._liwan_hold(invoice)
+        if self._liwan_status(invoice) == 'paid':
+            return
+        settlement()
+        if self.env['payment.transaction']._liwan_release_earlier_checkouts(invoice.transaction_ids):
+            return
+        # Decided again: the release may have learned that a payment is on its way.
+        service._liwan_statement_match_parts(statement, invoice, settlement())
 
     @api.model
     def _liwan_redirect(self, form_html):

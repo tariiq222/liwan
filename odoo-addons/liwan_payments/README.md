@@ -489,19 +489,23 @@ invoice link, an order, a saved card, a receipt entered by staff, or a statement
   (the rule of its allocate route), and each receipt that is gets the audit event `payment_allocated`. A lock date does not
   stop a matching, as it does not stop one by staff.
 - Only the call that records the payment applies the credit, so a webhook, a return and a cron run apply it once. The credits
-  are locked and touched; a second payment working on them, or on an older snapshot, is undone whole and runs again.
+  are locked and touched; a second payment working on them, or on an older snapshot, is undone whole and runs again. So is
+  one that finds a record Finance must lock held by someone else.
 - It runs in a savepoint after the payment. A failure is logged with the reference only, the payment stays recorded and the
   invoice stays `partial`: the statement shows it `covered`, or due for what the credit no longer pays.
 
 An invoice the credit covers has nothing to charge. It is not closed by opening the page: the customer closes it with a
 button (`POST /invoices/<id>/settlement`, `_liwan_settle`), which locks the invoice, releases its earlier checkouts and applies
 the credit. Pressing it again changes nothing. The button shows (`settleable`) only when money, a receipt or a bank line, is part
-of what settles the invoice. Stock calls an invoice settled by credit notes alone `reversed`, a cancelled one: Subscriptions
+of what settles the invoice. For the button only, when the oldest credits would close it without any money and a receipt or bank
+line may be spent, the oldest of those goes first; the amount is the same. A payment on its way, or a checkout opened in the
+last minutes, is refused before anything is released at the gateway. Stock calls an invoice settled by credit notes alone `reversed`, a cancelled one: Subscriptions
 would void the period and bill it again, and `finance.invoice.paid` is not sent. The route answers 409 `credit_unavailable`
 for it.
 
 What stays open for staff, an invoice covered by credit notes only (or by an opening entry), covered from another receivable
-account, or whose application failed:
+account or by a receipt that carries withholding or belongs to a source document (the statement counts and deducts it, and
+nothing applies it), or whose application failed. The page then tells the customer to contact the issuer:
 
 - It stays `partial` or `not_paid`, and among the open invoices of the statement as `covered`.
 - Payment reminders continue, and they send the invoice link, which asks for the whole residual.

@@ -142,17 +142,17 @@ describe('PayDocumentSummary', () => {
   })
 
   it('shows the credit taken off an invoice opened from a statement beside its total, and no row without one', async () => {
-    const lessCredit: StatementPayableInvoice = { ...invoice, credit: 1905, amount_due: 15000 }
+    const lessCredit: StatementPayableInvoice = { ...invoice, credit: 1905, settleable: false, amount_due: 15000 }
     const html = await render(lessCredit)
     expect(html).toMatch(/data-testid="pay-amount-due"[^>]*>15,000\.00/)
     expect(html).toMatch(/data-testid="pay-credit".*1,905\.00/)
     expect(html).toContain('pay-total')
-    expect(await render({ ...lessCredit, credit: 0, amount_due: 16905 })).not.toContain('pay-credit')
+    expect(await render({ ...lessCredit, credit: 0, settleable: false, amount_due: 16905 })).not.toContain('pay-credit')
     expect(await render(invoice)).not.toContain('pay-credit')
   })
 
   it('confirms a net payment: what was paid, its receipt and the credit that covers the rest', async () => {
-    const covered: StatementPayableInvoice = { ...invoice, credit: 1905, amount_due: 0, amount_paid: 15000, status: 'covered' }
+    const covered: StatementPayableInvoice = { ...invoice, credit: 1905, settleable: false, amount_due: 0, amount_paid: 15000, status: 'covered' }
     const html = await render({
       ...covered,
       receipt: { reference: 'TX-4004', paid_at: '2026-10-31T12:30:00Z', method: 'mada', method_name: 'مدى', amount: 15000 },
@@ -162,7 +162,7 @@ describe('PayDocumentSummary', () => {
     expect(html).toMatch(/data-testid="pay-credit".*1,905\.00/)
     expect(html).toContain('TX-4004')
     expect(html).toContain('pay-print-receipt')
-    const withoutPayment = await render({ ...covered, credit: 16905, amount_paid: 0 })
+    const withoutPayment = await render({ ...covered, credit: 16905, settleable: false, amount_paid: 0 })
     expect(withoutPayment).toContain('payments.pay.amountDue')
     expect(withoutPayment).not.toContain('pay-receipt')
     expect(withoutPayment).not.toContain('pay-print-receipt')
