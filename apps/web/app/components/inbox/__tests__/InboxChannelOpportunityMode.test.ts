@@ -156,6 +156,14 @@ describe('the channel page', () => {
     expect(html.includes('locked-reason')).toBe(fenced)
   })
 
+  // Only a Twilio page reads the parsed body while rendering; that body is what a save sends.
+  it.each([true, false])('leaves the held department out of the saved body only while support is locked (%s)', async (locked) => {
+    const safeParse = vi.spyOn(InboxChannelPatchSchema, 'safeParse')
+    await renderChannelPage('twilio', undefined, true, true, { locked, department: { id: 7, name: 'Care' } })
+    expect(safeParse).toHaveBeenLastCalledWith(locked ? { name: 'Support' } : { name: 'Support', department_id: 7 })
+    safeParse.mockRestore()
+  })
+
   it('keeps the management actions hidden without channel management permission', async () => {
     const html = await renderChannelPage('meta', undefined, false)
     expect(html).not.toContain('data-testid="inbox-channel-test"')
