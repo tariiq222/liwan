@@ -134,6 +134,29 @@ class SaleOrder(models.Model):
         """No in Sales itself. A bridge sets it on its orders after ``super()``, under an ``@api.depends`` of its own."""
         self.liwan_billed_elsewhere = False
 
+    def _liwan_withheld_from(self, user):
+        """Whether ``user`` is the vendor support account and another application bills this order: confirming it opens
+        a commitment there, so support prepares it and only the customer's own staff share, send, confirm or cancel it."""
+        self.ensure_one()
+        return self.liwan_billed_elsewhere and self.env['liwan.access.service']._liwan_is_vendor_support(user)
+
+    def _liwan_require_committer(self):
+        """403 ``support_cannot_decide`` when the caller may not commit the customer to one of these orders."""
+        if any(order._liwan_withheld_from(self.env.user) for order in self):
+            self.env['liwan.access.service']._liwan_require_decider()
+
+    def action_confirm(self):
+        """Every confirmation ends here (staff, the customer's acceptance, a payment), in the environment of whoever
+        started it and before a bridge opens anything in another name."""
+        self._liwan_require_committer()
+        return super().action_confirm()
+
+    def _liwan_renew_link(self):
+        """Drop the access token of a draft that another application bills, before it is sent or shared: a link support
+        took while the quotation was still an ordinary one must not answer it now."""
+        if self.liwan_billed_elsewhere:
+            self.access_token = False
+
     def _liwan_lines(self):
         """The lines Sales shows and edits: the section and the lines that stock adds for a down payment (``is_downpayment``)
         are invoicing bookkeeping, not part of what was sold, and no Sales shape, write or document carries them."""
@@ -178,11 +201,14 @@ class SaleOrder(models.Model):
 
     def _liwan_send_open(self, user):
         """Whether ``user`` could send this order but for the tenant's resend setting: a staff document they own or may
-        assign, they hold the quotations capability, and it is an unexpired quotation."""
+        assign, not withheld from them, they hold the quotations capability, and it is an unexpired quotation."""
         self.ensure_one()
         keys = self.env['liwan.sales.visibility']._liwan_keys(user, self.company_id)
         mine = self.liwan_staff_document and (self.user_id == user or DOCUMENTS_ASSIGN in keys)
-        return bool(mine and QUOTATIONS_MANAGE in keys and self.state in QUOTATION_STATES and not self.is_expired)
+        return bool(
+            mine and QUOTATIONS_MANAGE in keys and self.state in QUOTATION_STATES and not self.is_expired
+            and not self._liwan_withheld_from(user),
+        )
 
     def _liwan_resend_blocked(self, user):
         """Whether the resend setting is the only reason send is not offered to ``user``."""
@@ -204,14 +230,15 @@ class SaleOrder(models.Model):
         confirm = ORDERS_CONFIRM in keys
         assign = DOCUMENTS_ASSIGN in keys
         mine = self.liwan_staff_document and (self.user_id == user or assign)
+        commits = mine and not self._liwan_withheld_from(user)
         quotation = self.state in QUOTATION_STATES
         open_quotation = quotation and not self.is_expired
         confirmed = self.state == 'sale'
         return {
             'edit': bool(mine and manage and self.state == 'draft'),
             'send': self._liwan_send_open(user) and not self._liwan_resend_refused(),
-            'confirm': bool(mine and confirm and open_quotation),
-            'cancel': bool(mine and ((quotation and manage) or (confirmed and not self.locked and confirm))),
+            'confirm': bool(commits and confirm and open_quotation),
+            'cancel': bool(commits and ((quotation and manage) or (confirmed and not self.locked and confirm))),
             'reopen': bool(mine and confirm and self.state in ('cancel', 'sent')),
             'lock': bool(mine and confirm and confirmed and not self.locked),
             'unlock': bool(mine and confirm and confirmed and self.locked),

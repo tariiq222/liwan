@@ -149881,6 +149881,9 @@
             ],
             "type": "string"
           },
+          "support_refused": {
+            "type": "boolean"
+          },
           "terms": {
             "type": "string"
           },
@@ -149924,6 +149927,7 @@
           "lines",
           "actions",
           "resend_refused",
+          "support_refused",
           "warnings"
         ],
         "type": "object"
@@ -152187,6 +152191,9 @@
             ],
             "type": "string"
           },
+          "support_refused": {
+            "type": "boolean"
+          },
           "terms": {
             "type": "string"
           },
@@ -152221,7 +152228,8 @@
           "amount_total",
           "lines",
           "actions",
-          "resend_refused"
+          "resend_refused",
+          "support_refused"
         ],
         "type": "object"
       },

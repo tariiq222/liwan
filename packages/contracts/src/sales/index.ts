@@ -115,6 +115,9 @@ export const SalesOrderSchema = z.object({
   actions: SalesOrderActionsSchema,
   // True when only the tenant's `answered_resend: refuse` keeps the caller from sending this answered quotation again.
   resend_refused: z.boolean(),
+  // True when the caller is the vendor support account and another application bills this order: only the tenant's own
+  // staff share, send, confirm or cancel it.
+  support_refused: z.boolean(),
   // How the quotation asks to be paid; present only with the payments bridge, null while the tenant cannot take payments.
   payment: SalesOrderPaymentSchema.nullable().optional(),
   // The opportunity it was made from; present only with the CRM bridge, null for an order without one or one the caller cannot read in CRM.
