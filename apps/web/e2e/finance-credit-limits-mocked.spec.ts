@@ -178,6 +178,7 @@ function makeInvoice(id: number, moveType: 'out_invoice' | 'out_refund'): Financ
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
     zatca: null,
     lines: [{
       id: id * 10 + 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000,

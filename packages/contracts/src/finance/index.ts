@@ -90,6 +90,8 @@ export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
   credit_origin: FinanceRefSchema.nullable(),
   /** Null for every document that is not a Saudi sale document. */
   zatca: FinanceInvoiceZatcaSchema.nullable(),
+  /** The payment reminders are on and this posted, not fully paid customer invoice has no deliverable address to remind. */
+  reminder_email_missing: z.boolean(),
   lines: z.array(FinanceInvoiceLineSchema),
   ...financeActions(FinanceInvoiceActionSchema),
 }).strict()

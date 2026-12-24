@@ -146,15 +146,16 @@
 
 ## 9. Local workarounds over Odoo
 
-Both live in [deploy/security/odoo_secure.py](../deploy/security/odoo_secure.py), which every start of the image goes
+Entries 1 and 2 live in [deploy/security/odoo_secure.py](../deploy/security/odoo_secure.py), which every start of the image goes
 through (`deploy/odoo/entrypoint.sh`); `odoo-bin` run directly gets neither. Their tests are in
-[deploy/security/test_odoo_secure.py](../deploy/security/test_odoo_secure.py). Check this list before and after updating
-Odoo or pypdf. An entry is deleted with its code, its tests and its README paragraph.
+[deploy/security/test_odoo_secure.py](../deploy/security/test_odoo_secure.py). Entry 3 is addon code. Check this list before and
+after updating Odoo or pypdf. An entry is deleted with its code, its tests and its README paragraph.
 
 | # | Workaround | Check before or after updating Odoo or pypdf | Delete when |
 |---|---|---|---|
 | 1 | PDF trailer `/ID` (added 2026-12-23): wraps `OdooPdfFileWriter._set_id` in `odoo/tools/pdf/__init__.py`. Odoo stores the identifier in `self._ID`; pypdf 7.2.0 renamed it to `_file_identifiers`, so `convert_to_pdfa()` (ZATCA, Factur-X) wrote no `/ID`. | Read `_set_id` on the target commit and the pypdf pins in Odoo's `requirements.txt`. Run `test_odoo_secure.py` with the new versions: `test_stock_odoo_still_writes_no_trailer_id` fails once stock Odoo writes `/ID`. Checked 2026-12-23: the 19.0 branch still assigns `self._ID` and its requirements never go above PyPDF 5.4.0. | Odoo or pypdf changes this: stock `convert_to_pdfa()` writes `/ID` on the pinned pypdf. Remove the code and follow Odoo. |
 | 2 | Bounded decompressor: after importing Odoo, restores `pypdf.filters.decompress`, which `odoo/tools/pdf/__init__.py` replaces with an unbounded one. | Read that assignment on the target commit and check that pypdf still has `filters.decompress` and limits its output. Run `test_restores_pypdf_bounded_decompressor_after_real_odoo_import`. | Stock Odoo no longer replaces the function, or replaces it with a bounded one. |
+| 3 | Booked customer of a contact's documents (added 2026-12-24): `ResPartner._liwan_contacts_left` in [liwan_finance/models/res_partner.py](../odoo-addons/liwan_finance/models/res_partner.py) addresses the invoices, bills, credit notes and receipts of a contact that leaves its customer to that customer. Stock keeps the booked customer in `commercial_partner_id`, but `_add_invoice_config_vals` (`account_edi_ubl_cii/models/account_edi_xml_ubl_20.py:153`) takes the ZATCA buyer from `partner_id` at sending time and `_get_party_node` (`l10n_sa_edi/models/account_edi_xml_ubl_21_zatca.py:272-303`) prints the name and VAT number of its present company. | Read both methods, the `skip_readonly_check`, `skip_invoice_sync` and `skip_is_manually_modified` context keys of `account.move.write`, and the stored fields that depend on `account.move.partner_id` (`BOOKED_MOVE_FIELDS`). Run `test_finance_contact_moves.py`: `test_canary_stock_still_names_the_present_company` fails once stock names the booked customer, and `test_posted_documents_change_only_their_address` fails when a new stored field follows the partner. | Stock builds the buyer from the booked customer. The invoice PDF and the payment reminders read `partner_id` too: check that they name the booked customer before removing the code. |
 
 ## 10. حدود هذا المرجع
 

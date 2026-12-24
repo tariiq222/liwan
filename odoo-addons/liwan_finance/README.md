@@ -254,6 +254,8 @@ from the code.
   `invalid` on that field (the first changed address key for the address; clearing one included), the same rule
   `liwan.customers.service` applies, so a contact never changes its company's identity; edit the company instead.
   A value equal to what the contact already shows is ignored, so a form that resends every field still saves. A model the caller cannot read at all is 403.
+- `PATCH /invoices/<id>` with the `partner_id` the draft already has does not write it again: the customer it is booked on, its terms and
+  its fiscal position stay.
 - Odoo refusals are 422 `invalid` with its message, except: `invalid_vat` (partner VAT, checked
   by `base_vat`: Saudi numbers are 15 digits starting and ending with 3; a new partner defaults
   to the company country so the check always has a country), `period_locked` (a lock date covers
@@ -264,9 +266,27 @@ from the code.
   named next to the onboarding one in `details.detail`). Posting makes no network call; onboarding and
   submission are the explicit ZATCA routes below.
 
+## A contact that leaves its customer
+
+A document belongs to the customer it was booked on. When a contact moves to another customer or becomes independent, its
+invoices, bills, credit notes and receipts stay with the former customer, in every state and in every company
+(`res.partner._liwan_contacts_left` of `liwan_customers`, extended in `models/res_partner.py`): `partner_id`, and
+`partner_shipping_id` where it was a contact that left, become the former customer. Amounts, journal items, due dates, terms, fiscal
+position and matching do not change. The ZATCA document, the PDF and the payment reminders then name that customer, no longer
+the contact. Only a person who picks another customer on a draft changes its customer. Documents addressed to the customer
+itself or to its other contacts, and those of a customer that becomes a contact, are not touched.
+
+The save of the contact is refused, and nothing is written, with:
+
+- 422 `approval_frozen` when a draft of the contact waits for or holds an approval; the message names each draft by its
+  display name only (and `#<id>` while it has no number), because the caller may hold no finance right;
+- 409 `zatca_environment_busy` when one of the documents is a ZATCA one and a ZATCA operation runs for its company: retry.
+
+This works around stock Odoo; the removal rule is in `docs/odoo-update-assessment.md`, section 9.
+
 ## Deliberate ORM grant
 
-The routes read and write in the caller's own environment (the only `sudo()` places are the setup elevation below and the ZATCA service), so each capability
+The routes read and write in the caller's own environment (the `sudo()` cases are listed in `tools/arch_documented_sudo.json`), so each capability
 group implies the least stock group that lets the ORM do the operation (documented per group in
 `security/finance_capability_groups.xml`):
 
@@ -1559,7 +1579,10 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   just before sending. The mails are committed after each company and every 50 invoices, and the run stops once the
   cron's time is up.
 - **Mail.** Through `liwan.mail.send._liwan_send` (kind `finance.payment_reminder`, the tenant's own sender), to the
-  invoice partner's email or its commercial partner's; no deliverable email skips the invoice. The bilingual body
+  invoice partner's email or its commercial partner's; no deliverable email skips the invoice, and
+  `reminder_email_missing` on the invoice detail response is then `true` (a posted customer invoice with something left to
+  pay, in a company whose schedule is on), which the invoice page shows as a warning. The invoices of a contact that left its customer go to that customer's own email, and a reminder
+  already queued for the contact is cancelled. The bilingual body
   (`views/payment_reminder_mail.xml`, Arabic then English) carries the amount due, the due date, the days late or left
   and, when the tenant has `payments.enabled` and the invoice is payable, the pay link
   `/pay/invoice/<id>?access_token=…` of `liwan_payments`. A reminder that may still leave (queued, held back or

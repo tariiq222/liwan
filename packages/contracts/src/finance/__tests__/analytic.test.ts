@@ -70,7 +70,7 @@ describe('finance analytic schemas', () => {
     const detail = {
       id: 1, name: 'INV/1', move_type: 'out_invoice', state: 'posted', payment_state: 'paid',
       partner: null, journal: { id: 1, name: 'Sales' }, date: '2026-10-18', invoice_date: '2026-10-18', invoice_date_due: null, payment_term: null, currency: 'SAR',
-      amount_untaxed: 1000, amount_tax: 150, amount_total: 1150, amount_residual: 0, zatca_environment: null, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, zatca: null, allowed_actions: [], blocked_actions: [],
+      amount_untaxed: 1000, amount_tax: 150, amount_total: 1150, amount_residual: 0, zatca_environment: null, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, zatca: null, allowed_actions: [], blocked_actions: [],
       approval: NO_APPROVAL_DETAIL,
       schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
       lines: [{

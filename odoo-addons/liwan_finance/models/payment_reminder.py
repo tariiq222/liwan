@@ -226,16 +226,15 @@ class LiwanFinancePaymentReminder(models.Model):
 
     @api.model
     def _liwan_send_reminder(self, move, step, today, pay_open):
-        partner = move.partner_id
-        email = partner.email or partner.commercial_partner_id.email
-        if not deliverable_email(email):
+        email = move._liwan_reminder_email()
+        if not email:
             _logger.debug('finance payment reminder skipped for invoice %s: no deliverable customer email', move.id)
             return True
         if not move.try_lock_for_update(allow_referencing=True):
             _logger.info('finance payment reminder for invoice %s left to the next run: the invoice is busy', move.id)
             return True
         move.invalidate_recordset(['state', 'payment_state', 'amount_residual'])
-        if not (move.state == 'posted' and move.payment_state in REMINDABLE_PAYMENT_STATES and move.amount_residual > 0):
+        if not move._liwan_remindable():
             return True
         log = self.create({'move_id': move.id, 'offset_days': step, 'due_date': move.invoice_date_due})
         log.flush_recordset()
@@ -267,6 +266,28 @@ class LiwanFinancePaymentReminder(models.Model):
 
 class AccountMove(models.Model):
     _inherit = 'account.move'
+
+    def _liwan_remindable(self):
+        """Whether something of this posted customer invoice is still to be paid."""
+        self.ensure_one()
+        return (
+            self.move_type == 'out_invoice' and self.state == 'posted'
+            and self.payment_state in REMINDABLE_PAYMENT_STATES and self.amount_residual > 0
+        )
+
+    def _liwan_reminder_email(self):
+        """The address the reminders of this invoice go to, or None when there is no deliverable one."""
+        self.ensure_one()
+        email = self.partner_id.email or self.partner_id.commercial_partner_id.email
+        return email if deliverable_email(email) else None
+
+    def _liwan_reminder_email_missing(self):
+        """Whether the schedule of its company would remind this invoice but has no address to send to."""
+        self.ensure_one()
+        return bool(
+            self._liwan_remindable() and not self._liwan_reminder_email()
+            and self.env['liwan.finance.settings']._liwan_row(self.company_id)[ENABLED_KEY],
+        )
 
     def _liwan_cancel_payment_reminders(self):
         """These invoices are no longer to be reminded: their reminders that may still leave are cancelled."""
