@@ -324,8 +324,8 @@ required context whose producer no longer exists or bypass a stale gate.
 ## Release numbers
 
 Publishing a `release/19.0.X.Y.Z` tag requires explicit owner authorization. Under the
-approved release plan (2026-12-20), amended on 2026-12-24 by the coordinator of the runs-on-itself plan to accept a manual
-full run, use the newest `.github/workflows/ci.yml` **push run or manual full run on `main`** of the exact
+approved release plan (2026-12-20), amended so that a manual full run on the exact commit is release evidence (owner
+decision 2026-12-25), use the newest `.github/workflows/ci.yml` **push run or manual full run on `main`** of the exact
 commit. Require a single completed, successful attempt with `scope`, all thirteen stage
 groups, every expected matrix entry, all four `contract-fixtures-record` shards, the
 `contract-fixtures` comparison and `ci-result`. The gate permits `main-alert`
@@ -339,8 +339,9 @@ failed or mixed-attempt evidence. A PR run, a merge-queue run, a partial dispatc
 green run cannot supply missing evidence. If a selective retry reused earlier jobs, obtain a complete
 rerun of the same run before release. Fix actual failures at their source.
 
-A newer merge cancels the push run of the commit before it, and a cancelled run is not evidence. To get a complete run
-of a candidate, dispatch one while the candidate is the head of `main`, then confirm its commit:
+A newer merge cancels the push run of the commit before it (owner decision 2026-12-25, replacing the rule of 2026-10-29
+that a running `main` run is left to finish), and a cancelled run is not evidence. To get a complete run of a candidate,
+dispatch one while the candidate is the head of `main`, then confirm its commit:
 
 ```sh
 gh workflow run ci.yml --ref main -f full=true
