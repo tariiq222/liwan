@@ -1921,7 +1921,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 44,
+      "line": 42,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
@@ -1943,27 +1943,6 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "d511358f89f8345b"
-        }
-      ]
-    },
-    {
-      "addon": "liwan_payments",
-      "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 143,
-      "class": "AccountMoveLine",
-      "model": "account.move.line",
-      "method": "_prepare_reconciliation_plan",
-      "stock": [
-        {
-          "module": "account",
-          "file": "addons/account/models/account_move_line.py",
-          "line": 2608,
-          "class": "AccountMoveLine",
-          "decorators": [
-            "api.model"
-          ],
-          "params": "self, plan, amls_values_map, shadowed_aml_values ~ None",
-          "body_sha256": "18e42922e92f2ca7"
         }
       ]
     },

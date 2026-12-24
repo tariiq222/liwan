@@ -56,11 +56,11 @@ class TestFinanceStatementCredit(PaidEventMixin, ChequeCase):
         (transit | entry.line_ids.filtered(lambda line: line.account_id == transit.account_id)).reconcile()
         self.assertEqual(cheque._liwan_cheque_status(), 'cleared')
 
-    def transfer(self, amount, *moves, payment_type='inbound', **values):
+    def transfer(self, amount, *moves, payment_type='inbound'):
         """A receipt of ``amount`` that is no cheque, matched with ``moves`` if any; ``outbound``: a refund paid out."""
         payment = self.env['account.payment'].with_company(self.company).create({
             'payment_type': payment_type, 'partner_type': 'customer', 'partner_id': self.customer.id, 'amount': amount,
-            'date': DAY, 'journal_id': self.bank.id, **values,
+            'date': DAY, 'journal_id': self.bank.id,
         })
         payment.action_post()
         if moves:
@@ -243,13 +243,22 @@ class TestFinanceStatementCredit(PaidEventMixin, ChequeCase):
         invoice = self.make_move(lines=[self.line(self.crm, 10)])
         settled = self.make_move()
         self.transfer(150, settled)
-        cheque = self.received(50, settled)
+        self.received(50, settled)
+        note = self.credit_note(settled)
+        self.assertEqual(self.pay_net(invoice).amount, 850.0)
+        self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
+        self.assertEqual((self.open_on(note), self.account()), (50.0, (0.0, 0.0)))
+
+    def test_a_credit_that_shrank_below_the_open_amount_of_its_note_waits_whole(self):
+        """150 of the note may be spent when the payment starts and 130 when it is recorded; stock would match 150."""
+        invoice = self.make_move(lines=[self.line(self.crm, 10)])
+        settled = self.make_move()
+        self.transfer(150, settled)
+        self.received(50, settled)
         note = self.credit_note(settled)
         self.pay_net(invoice, before_recording=lambda: self.transfer(20, payment_type='outbound'))
-        self.assertEqual((invoice.payment_state, invoice.amount_residual, self.open_on(note)), ('partial', 20.0, 70.0))
-        self.assertEqual(self.account(), (20.0, 0.0))
-        self.collect(cheque)
-        self.assertEqual(self.account(), (0.0, 50.0))
+        self.assertEqual((invoice.payment_state, invoice.amount_residual, self.open_on(note)), ('partial', 150.0, 200.0))
+        self.assertEqual(self.account(), (20.0, 130.0))
 
     def test_a_cheque_that_bounces_after_the_start_takes_nothing_from_the_real_credit(self):
         invoice = self.make_move()
@@ -300,23 +309,6 @@ class TestFinanceStatementCredit(PaidEventMixin, ChequeCase):
         self.company.fiscalyear_lock_date = '2026-10-31'
         self.pay_net(invoice)
         self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
-
-    def test_a_part_of_a_foreign_credit_keeps_the_rate_of_what_is_left_of_it(self):
-        euro = self.env.ref('base.EUR')
-        euro.active = True
-        self.env['res.currency.rate'].search([('currency_id', '=', euro.id), ('company_id', '=', self.company.id)]).unlink()
-        self.env['res.currency.rate'].create([
-            {'currency_id': euro.id, 'company_id': self.company.id, 'name': day, 'rate': rate}
-            for day, rate in (('2026-10-01', 0.25), (DAY, 0.2))
-        ])
-        invoice = self.make_move(currency_id=euro.id)
-        receipt = self.transfer(100, currency_id=euro.id)
-        self.pay_net(invoice, before_recording=lambda: self.transfer(30, payment_type='outbound', currency_id=euro.id))
-        self.assertEqual((invoice.currency_id, invoice.payment_state, invoice.amount_residual), (euro, 'partial', 30.0))
-        left = receipt.move_id.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
-        self.assertEqual((left.amount_residual_currency, left.amount_residual), (-30.0, -150.0))
-        open_item = invoice.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
-        self.assertEqual((open_item.amount_residual_currency, open_item.amount_residual), (30.0, 120.0))
 
     # ---- an invoice the credit covers, closed by the customer ----
 

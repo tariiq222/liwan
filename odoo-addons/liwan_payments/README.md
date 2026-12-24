@@ -477,12 +477,14 @@ stop, its subscription settles and `finance.invoice.paid` is sent once. A paymen
 invoice link, an order, a saved card, a receipt entered by staff, or a statement payment that deducted none.
 
 - At most the stored amount, at most what is left of the invoice, and at most the customer's credit now. If the credit was
-  used, refunded, rejected or its cheque bounced meanwhile, what still exists is applied and the rest stays due.
+  used, refunded, rejected or its cheque bounced meanwhile, what still exists counts and the rest stays due.
 - The credits are the ones that count above, oldest first, in the order stock matches items, and only on the invoice's own
   receivable account. What waits for a cheque is never applied. The money of an online order waits for its own invoice.
-- The matching is stock's `js_assign_outstanding_line`. Stock takes the whole open amount of a credit;
-  `account.move.line._prepare_reconciliation_plan` offers it only the part that may be spent. `tools/odoo_override_signatures.json`
-  records the stock method, so an Odoo update that changes it is noticed.
+- The matching is stock's public `js_assign_outstanding_line`, credit by credit. It takes a credit whole or up to what is left
+  of the invoice, never a chosen part. A credit of which less than that may be spent now (a refund paid out was left
+  unmatched, or a part waits for a cheque) is passed over and stays open. The invoice could not be closed then, except when
+  every credit left waits in part for a cheque. The statement goes on deducting it, so the amount due is the same, and the
+  next net payment applies it.
 - With `liwan_finance`, a receipt that carries withholding or belongs to a source document is not set against another invoice
   (the rule of its allocate route), and each receipt that is gets the audit event `payment_allocated`. A lock date does not
   stop a matching, as it does not stop one by staff.

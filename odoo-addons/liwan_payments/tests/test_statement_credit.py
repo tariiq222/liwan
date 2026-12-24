@@ -482,14 +482,15 @@ class TestStatementCreditApplied(StatementCreditCase):
         self.assert_paid(self.invoice)
         self.assertEqual((self.open_on(older.move_id), self.open_on(newer.move_id)), (0.0, -30.0))
 
-    def test_a_residual_that_grew_takes_only_what_was_deducted(self):
+    def test_a_residual_that_grew_never_takes_more_than_was_deducted(self):
         older, newer = self.receipt(50.0, date='2026-10-30'), self.receipt(100.0)
         # As a payment that started while 90 was left of the invoice: what had settled the rest is undone since.
         transaction = self.paymob_transaction(15.0, invoice_ids=[Command.set(self.invoice.ids)])
         transaction.liwan_statement_credit = 75.0
         self.settle(transaction)
-        self.assertEqual((self.invoice.payment_state, self.invoice.amount_residual), ('partial', 25.0))
-        self.assertEqual((self.open_on(older.move_id), self.open_on(newer.move_id)), (0.0, -75.0))
+        # Matching the newer one would take 50 of it where 25 may be spent, so it stays open; the invoice is not closed either way.
+        self.assertEqual((self.invoice.payment_state, self.invoice.amount_residual), ('partial', 50.0))
+        self.assertEqual((self.open_on(older.move_id), self.open_on(newer.move_id)), (0.0, -100.0))
 
     def test_a_credit_that_was_used_meanwhile_leaves_its_part_due(self):
         receipt = self.receipt(50.0)
@@ -509,8 +510,12 @@ class TestStatementCreditApplied(StatementCreditCase):
                     (note | refund.move_id).line_ids.filtered(
                         lambda line: line.account_id.account_type == 'asset_receivable').reconcile()
                 self.settle(transaction)
-                self.assert_left(20.0, 0.0)
-                self.assertEqual(self.open_on(note), 0.0 if matched else -20.0)
+                # Staff left the refund unmatched: the note cannot be matched for 30 of its 50, so it waits. Due either way: 20.
+                self.assert_left(*((20.0, 0.0) if matched else (50.0, 30.0)))
+                if not matched:
+                    self.settle(self.charged(self.invoice))
+                    self.assert_paid(self.invoice)
+                    self.assertEqual(self.open_on(note), -20.0, 'what was paid out')
                 savepoint.rollback()
                 self.env.invalidate_all()
 
@@ -547,7 +552,7 @@ class TestStatementCreditApplied(StatementCreditCase):
         receipt = self.receipt(50.0)
         transaction = self.charged(self.invoice)
 
-        def refuse(_service, _invoice, _item, _amount):
+        def refuse(_service, _invoice, _item):
             message = 'secret of the customer'
             raise UserError(message)
         self.patch(type(self.env['liwan.payments.service']), '_liwan_statement_match', refuse)
@@ -566,7 +571,7 @@ class TestStatementCreditApplied(StatementCreditCase):
         transaction._set_done()
         service = type(self.env['liwan.payments.service'])
 
-        def conflict(_service, _invoice, _item, _amount):
+        def conflict(_service, _invoice, _item):
             raise SerializationFailure
         with patch.object(service, '_liwan_statement_match', conflict), mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
             transaction._liwan_post_process_now()
@@ -725,12 +730,12 @@ class TestStatementCreditSettlement(StatementCreditCase):
         match = service._liwan_statement_match
         done = []
 
-        def refuse_the_second(model, invoice, item, amount):
+        def refuse_the_second(model, invoice, item):
             if done:
                 message = 'secret of the ledger'
                 raise UserError(message)
             done.append(item)
-            match(model, invoice, item, amount)
+            match(model, invoice, item)
         self.patch(service, '_liwan_statement_match', refuse_the_second)
         response = self.settle_by_credit()
         self.assert_error(response, 409, 'credit_unavailable')

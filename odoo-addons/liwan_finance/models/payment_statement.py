@@ -55,9 +55,9 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_statement_match(self, invoice, item, amount):
+    def _liwan_statement_match(self, invoice, item):
         """A receipt set against an invoice is audited, as when staff allocate it."""
-        super()._liwan_statement_match(invoice, item, amount)
+        super()._liwan_statement_match(invoice, item)
         if item.payment_id:
             invoice.env['liwan.finance.audit.event']._liwan_log('payment_allocated', item.payment_id)
 

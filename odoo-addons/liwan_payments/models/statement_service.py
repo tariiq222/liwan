@@ -11,7 +11,6 @@ from odoo.exceptions import ConcurrencyError, LockError, MissingError, UserError
 from odoo.fields import Domain
 from odoo.tools import consteq
 
-from .account_move import CREDIT_SHARE
 from .payer_service import payments_in_flight
 from .statement import SECRET_PURPOSE
 from odoo.addons.liwan_core.models import secret_box
@@ -319,6 +318,7 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         It is the credit the statement counts, no other: what is held back stays open, and the credits of one customer never
         give more than their net. They are taken in the order stock matches journal items, the oldest first, and only those
         on the receivable account of the invoice. An invoice that is not an open one of this customer any more takes nothing.
+        A credit whose matching would take more than may be spent of it stays open (``_liwan_statement_credit_parts``).
 
         :raise ConcurrencyError: when another transaction works on the same credits: the caller runs again.
         """
@@ -331,26 +331,41 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         # A real change of every item the net rests on: another application on an older repeatable-read snapshot is then
         # refused the lock by Postgres and runs again, so two payments never spend one credit.
         items._write({})
-        for item, part in self._liwan_statement_credit_parts(statement, invoice, limit):
-            self._liwan_statement_match(invoice, item, part)
+        for item, _part in self._liwan_statement_credit_parts(statement, invoice, limit):
+            self._liwan_statement_match(invoice, item)
 
     @api.model
     def _liwan_statement_credit_parts(self, statement, invoice, limit):
-        """``[(credit item, amount)]`` that ``_liwan_statement_apply_credit`` sets against ``invoice`` now."""
+        """``[(credit item, amount)]`` that ``_liwan_statement_apply_credit`` sets against ``invoice`` now.
+
+        Stock matches a credit up to its whole open amount or what is left of the invoice, whichever is less, and offers no
+        way to match less. So each time the oldest credit is taken of which that amount may be spent. What fits none is left
+        out only when the invoice could not be closed anyway, or when each credit left waits in part for a cheque; the
+        statement goes on deducting it.
+        """
         invoice = invoice.filtered_domain(self._liwan_statement_open_domain(statement))
         items = self._liwan_statement_open_items(statement)
         held = self._liwan_statement_uncollected_credit(statement, items)
         currency, residual, parts = invoice.currency_id, invoice.amount_residual, []
-        left = min(limit, residual, self._liwan_statement_net_credit(items, held).get(currency, 0.0))
+        left = min(limit, self._liwan_statement_net_credit(items, held).get(currency, 0.0))
         accounts = invoice.line_ids.account_id.filtered(lambda account: account.account_type == 'asset_receivable')
         credits = self._liwan_statement_spendable(items.filtered(lambda item: (
             item.amount_residual_currency < 0 and item.currency_id == currency and item.account_id in accounts
         )))
-        for item in credits.sorted(lambda item: (item.date_maturity or item.date, item.id)):
-            part = currency.round(min(left, -item.amount_residual_currency - held.get(item, 0.0)))
-            if currency.compare_amounts(part, 0.0) > 0:
-                parts.append((item, part))
-                left = currency.round(left - part)
+        credits = credits.sorted(lambda item: (item.date_maturity or item.date, item.id))
+
+        def taken(item):
+            return min(residual, -item.amount_residual_currency)
+
+        def fits(item):
+            spendable = min(left, -item.amount_residual_currency - held.get(item, 0.0))
+            return currency.compare_amounts(taken(item), spendable) <= 0
+
+        while currency.compare_amounts(residual, 0.0) > 0 and (item := next(filter(fits, credits), None)):
+            part = taken(item)
+            parts.append((item, part))
+            credits -= item
+            residual, left = currency.round(residual - part), currency.round(left - part)
         return parts
 
     @api.model
@@ -375,10 +390,8 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         return items.filtered(lambda item: not self._liwan_statement_orders(item))
 
     @api.model
-    def _liwan_statement_match(self, invoice, item, amount):
-        """Match ``amount`` of the credit ``item`` with ``invoice``."""
-        if invoice.currency_id.compare_amounts(invoice.amount_residual, amount) > 0:
-            invoice = invoice.with_context(**{CREDIT_SHARE: (item.id, amount)})
+    def _liwan_statement_match(self, invoice, item):
+        """Match the credit ``item`` with ``invoice``, through stock's own public step."""
         invoice.js_assign_outstanding_line(item.id)
 
     @api.model
