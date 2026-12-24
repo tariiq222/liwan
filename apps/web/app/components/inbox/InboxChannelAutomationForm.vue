@@ -9,7 +9,7 @@ import { useSaveInboxChannelAutomation } from '@/composables/inbox/useInboxAutom
 // to pick good / neutral / bad after an agent resolves the conversation. On TikTok the welcome is a text of up to 250
 // characters that TikTok sends itself, the away message is a text or a button card, and the survey is a card, so its
 // question is a 40-character card title (D3, D10).
-const props = withDefaults(defineProps<{ channelId: number; automation: InboxChannelAutomation; kind?: InboxChannelKind }>(), { kind: 'whatsapp' })
+const props = withDefaults(defineProps<{ channelId: number; automation: InboxChannelAutomation; kind?: InboxChannelKind; readonly?: boolean }>(), { kind: 'whatsapp' })
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -23,7 +23,7 @@ watch(() => props.automation, (automation) => {
   draft.value = automationToDraft(automation)
   initial.value = JSON.stringify(draft.value)
 })
-const dirty = computed(() => JSON.stringify(draft.value) !== initial.value)
+const dirty = computed(() => !props.readonly && JSON.stringify(draft.value) !== initial.value)
 const twilio = computed(() => props.automation.provider === 'twilio' ? { hasMeta: props.automation.has_meta === true } : undefined)
 const write = computed(() => automationWrite(draft.value, props.kind, twilio.value))
 const tiktok = computed(() => props.kind === 'tiktok')
@@ -35,7 +35,7 @@ const WELCOME_TEXT_ONLY: readonly ('text' | 'interactive' | 'commerce')[] = ['te
 // TikTok's away message is a text or a button card; the catalog's products are WhatsApp's alone (D3, D10).
 const AWAY_TEXT_OR_CARD: readonly ('text' | 'interactive' | 'commerce')[] = ['text', 'interactive']
 const attempted = ref(false)
-const off = computed(() => !hydrated.value || isPending.value)
+const off = computed(() => !hydrated.value || isPending.value || props.readonly)
 // An enabled message needs content: the same rule the contract states, shown next to the editor.
 const missing = (kind: 'welcome' | 'away') => attempted.value && draft.value[kind].enabled && !write.value
 const CSAT_SCORES = ['good', 'neutral', 'bad'] as const
@@ -67,15 +67,17 @@ function submit() {
           <UFormField :label="t('inbox.automation.welcome.idleDays')" :description="t('inbox.automation.welcome.idleDaysHint')">
             <UInputNumber v-model="draft.welcome.idleDays" class="w-40" :min="0" :max="365" :disabled="off" />
           </UFormField>
-          <InboxAutoContentEditor
-            v-model="draft.welcome.content"
-            :label="t('inbox.automation.welcome.title')"
-            :channel-id="props.channelId"
-            :kind="props.kind"
-            :twilio="twilio"
-            :allowed="tiktok ? WELCOME_TEXT_ONLY : undefined"
-            :text-max="tiktok ? TIKTOK_WELCOME_MAX : undefined"
-          />
+          <fieldset class="min-w-0" :disabled="props.readonly">
+            <InboxAutoContentEditor
+              v-model="draft.welcome.content"
+              :label="t('inbox.automation.welcome.title')"
+              :channel-id="props.channelId"
+              :kind="props.kind"
+              :twilio="twilio"
+              :allowed="tiktok ? WELCOME_TEXT_ONLY : undefined"
+              :text-max="tiktok ? TIKTOK_WELCOME_MAX : undefined"
+            />
+          </fieldset>
           <p v-if="missing('welcome')" class="text-sm text-error" role="alert">{{ t('inbox.automation.contentRequired') }}</p>
         </template>
       </div>
@@ -90,14 +92,16 @@ function submit() {
           <UFormField :label="t('inbox.automation.away.repeatHours')" :description="t('inbox.automation.away.repeatHoursHint')">
             <UInputNumber v-model="draft.away.repeatHours" class="w-40" :min="1" :max="168" :disabled="off" />
           </UFormField>
-          <InboxAutoContentEditor
-            v-model="draft.away.content"
-            :label="t('inbox.automation.away.title')"
-            :channel-id="props.channelId"
-            :kind="props.kind"
-            :twilio="twilio"
-            :allowed="tiktok ? AWAY_TEXT_OR_CARD : undefined"
-          />
+          <fieldset class="min-w-0" :disabled="props.readonly">
+            <InboxAutoContentEditor
+              v-model="draft.away.content"
+              :label="t('inbox.automation.away.title')"
+              :channel-id="props.channelId"
+              :kind="props.kind"
+              :twilio="twilio"
+              :allowed="tiktok ? AWAY_TEXT_OR_CARD : undefined"
+            />
+          </fieldset>
           <p v-if="missing('away')" class="text-sm text-error" role="alert">{{ t('inbox.automation.contentRequired') }}</p>
         </template>
       </div>
@@ -123,7 +127,7 @@ function submit() {
     </SharedRecordSection>
 
     <p v-if="attempted && !write" class="text-sm text-error" role="alert" data-testid="inbox-automation-invalid">{{ t('inbox.automation.invalid') }}</p>
-    <div class="flex justify-end">
+    <div v-if="!props.readonly" class="flex justify-end">
       <UButton type="submit" :disabled="off || !dirty" :loading="isPending" :label="t('app.save')" data-testid="inbox-automation-save" />
     </div>
   </form>
