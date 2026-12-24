@@ -3,8 +3,8 @@ from odoo import api, models
 from odoo.exceptions import LockError
 
 from .sale_order import TERMS_FIELDS
-from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_sales.models.sales_service import QUIET
+from odoo.addons.liwan_subscriptions.models.errors import conflict, invalid
 from odoo.addons.liwan_subscriptions.models.subscription import (
     NAME_MAX,
     clean_login,
@@ -21,8 +21,7 @@ class LiwanSalesService(models.AbstractModel):
         on the caller's draft ``order_id``, once they could open: 422 otherwise, and nothing is saved."""
         order = self._liwan_writable(order_id, 'edit')
         if values['founding_ends_on'] < self.env['liwan.subscription']._liwan_today(order.company_id):
-            code = 'invalid'
-            raise LiwanAccessRule(code, 'the first billing day is not before today', field='founding_ends_on', status=422)
+            invalid('founding_ends_on', 'the first billing day is not before today')
         order.with_context(**QUIET).write({
             'liwan_subscription_cycle': values['cycle'], 'liwan_founding_ends_on': values['founding_ends_on'],
             'liwan_subscription_admin_name': clean_text(values['admin_name'], 'admin_name', NAME_MAX, required=True),
@@ -59,9 +58,8 @@ class LiwanSalesService(models.AbstractModel):
             return super()._liwan_move(order, action)
         try:
             order.lock_for_update(allow_referencing=True)
-        except LockError as error:
-            code = 'conflict'
-            raise LiwanAccessRule(code, 'this order is being confirmed right now; try again', status=409) from error
+        except LockError:
+            conflict('being_confirmed', 'this order is being confirmed right now; try again')
         order.invalidate_recordset()
         super()._liwan_move(order, action)
         order._liwan_open_subscription()
