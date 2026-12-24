@@ -95,7 +95,7 @@ Any other failure is reported as `tenant_drop_failed` with no detail.
 | `restore_work` | `<stateDir>/.restore-original-<database>-*`: the decrypted artifact of a killed `restore-original` | the state directory |
 | `release_work` | a release run that names this database in its copies marker, so its root-only work folder may hold a plain dump; or markers that are not provably the release's own (a link, another owner than root, writable by group or other, not of the expected shape, unreadable) | `<stateDir>/release-copies/*.json` |
 
-A lookup that cannot run raises its code (for example `path_symlink` for a link planted as a copy, `path_invalid` for an unreadable directory). It never reads as an empty list. A data directory of the `odoo` service without its `filestore/` is such a case (`path_invalid`): the volume may not be mounted, so it proves nothing. `remove_filestore` refuses it too, and its step retries. Only the restore stack may have no `filestore/`, because it has none before its first restore. The first four words come from two tables in the drop effect, `DATABASE_COPIES` and `FILESTORE_COPIES`, that the removal and the proof both walk: a new kind of copy is one row there, plus its word in `DATABASE_COPY_WORDS` of `tenant-deletion-run.ts` when it is a database.
+A lookup that cannot run raises its code (for example `path_symlink` for a link planted as a copy, `path_invalid` for an unreadable directory). It never reads as an empty list. A data directory of the `odoo` service without its `filestore/` is such a case (`path_invalid`): the volume may not be mounted, so it proves nothing. `remove_filestore` refuses it too, and its step retries. Only the restore stack may have no `filestore/`, because it has none before its first restore. The words for the copies (`release_snapshot`, `filestore_pre`, `filestore_failed`) come from two tables in the drop effect, `DATABASE_COPIES` and `FILESTORE_COPIES`, that the removal and the proof both walk; `filestore` is the live directory itself. A new kind of copy is one row there, plus its word in `DATABASE_COPY_WORDS` of `tenant-deletion-run.ts` when it is a database.
 
 `ok` with `fenced: true` means an earlier run of this request fenced it (resume); `checks` is absent then. `company` is a fact only, never a reason to refuse while `marker` is `match`.
 
@@ -123,7 +123,9 @@ A finished drop also leaves `<tenant-storage>/<tenantId>.dropped` in the effect'
 
 ## The copies a release leaves
 
-Every release takes a snapshot of each workspace before it upgrades it: a database `liwan_pre_*` and a hard-linked `<database>.pre` next to the live files. They stay after the commit until a later release command drops them, and a rollback can leave `<database>.failed` ([release command](../../deploy/release/README.md)). The two drop stages remove the copies of the deleted workspace **by name**, derived from `plan.database`. They read no record of the release, so a copy that a half-failed release left without a record goes too, and they never edit `grace.json`: an `emergency-restore` refuses a deleted workspace before it looks for snapshots. Only exact names are used, because database names can share a beginning (`acme`, `acme_x`).
+Every release takes a snapshot of each workspace before it upgrades it: a database `liwan_pre_*` and a hard-linked `<database>.pre` next to the live files. They stay after the commit until a later release command drops them, and a rollback can leave `<database>.failed` ([release command](../../deploy/release/README.md)). The two drop stages remove the copies of the deleted workspace **by name**, derived from `plan.database`. They read no record of the release, so a copy without a record is found too, and they never edit `grace.json`: an `emergency-restore` refuses a deleted workspace before it looks for snapshots. Only exact names are used, because database names can share a beginning (`acme`, `acme_x`).
+
+One kind of copy they find but cannot remove: a `.pre` whose `cp -al` was killed or failed. `cp`, run by root, gives a directory its owner only after its content, so the directories of a partial copy still belong to root (mode 0700), and the removal runs as the Odoo user in the container. The dry run says `would_remove`; the real run renames the copy to `<database>.pre.deleting-<request id>` and answers `remove_failed`, and so does every retry. The release now removes a partial copy itself, as root, before such a run ends. One that an older release tool left needs root: the runbook has the commands. The step completes by itself afterwards. No mail is sent in between.
 
 A release run also keeps plain dumps for a while in its own root-only state (`runs/<commit>/backup`). The effect account cannot read that folder, so the run says so in the copies marker, which is there from before the first capture until after the folder is gone.
 
@@ -148,7 +150,8 @@ Left by decision, and not in `remaining`:
 **Not covered yet**, and not in `remaining` either. These can hold a deleted workspace's data after the final mail; covering them is a follow-up:
 
 - captures in a directory store, where one is configured: the paths in `LIWAN_RELEASE_BACKUP_STORE_ROOT` (`/etc/liwan-release/<env>.env`) and `LIWAN_TENANT_BACKUP_STORE_ROOT` (`/etc/liwan/tenant-backup.env`). They are encrypted, and no deletion purges them;
-- `/var/lib/liwan-tenant-backup/work` (`LIWAN_TENANT_BACKUP_WORK_ROOT`), the work folder of the backup timer: a capture that was killed can leave a plain dump there in `capture-*`, and nothing removes it but an operator.
+- `/var/lib/liwan-tenant-backup/work` (`LIWAN_TENANT_BACKUP_WORK_ROOT`), the work folder of the backup timer: a capture that was killed can leave a plain dump there in `capture-*`, and nothing removes it but an operator;
+- `<pool state>/runs/<commit>/backup` of a run that was captured by a release tool older than the copies marker, if that run could not remove it: `finish` sees only the marker, and there is none. The list below finds it.
 
 ### Workspaces deleted before this check existed
 
@@ -305,7 +308,7 @@ A clean dry run of all stages proves: the plan and its digest, every name guard,
 
 - A real bucket: versioning, object lock or cross-region replication keep earlier versions this purge cannot see; `list` shows current keys only.
 - Production-size data: no timing, no large filestore, no large prefix on S3 (pagination was proven with a capped fake listing and the S3 client's own tests).
-- The copies of a real release on a host: that the container's Odoo user can remove a `.pre` that root made, and that the effect account can list the state directory and read the copies marker of a real run.
+- The copies of a real release on a host: that the container's Odoo user can remove a complete `.pre`, whose owners `cp -al` keeps (it cannot remove a partial one, see "The copies a release leaves"), and that the effect account can list the state directory and read the copies marker of a real run.
 - `docker compose exec` into `db`, `restore-db`, `odoo` and `restore-odoo`: the argument lists are tested, no container was started.
 - Backup artifacts the control plane writes as `<backupRoot>/<id>.json` (`shared-backup.ts`) are not under `<stateDir>/backups/` and are not removed here.
 - A real `drop` of a bucket and an IAM user: the OCI call shapes are read from Oracle's own SDK (`POST .../actions/batchDeleteObjects`, `GET/DELETE .../u` for multipart uploads), and are proven against the fake OCI in `test_oci_provision.py` and `test_tenant_storage_effect.py`, not against the account.

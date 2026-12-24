@@ -350,6 +350,25 @@ rm -rf -- "$FS/$DB.failed"
 
 **`path_invalid` من `finish` أو `remove_filestore`:** مجلد `filestore` غير موجود في مجلد بيانات خدمة `odoo`، أو لا يمكن قراءة مجلد الحالة. الأغلب أن وحدة التخزين غير موصولة أو أن المسار خاطئ، فلا يثبت ذلك أن الملفات زالت. تحقق منها: `docker exec <project>-odoo-1 ls -ld /var/lib/odoo/filestore`، وأصلح الوصل. لا تنشئ المجلد يدويًا، فالمجلد الفارغ يُقرأ على أنه لا ملفات. تُعاد الخطوة وحدها بعد الإصلاح.
 
+**`remove_failed` من `remove_filestore`:** وُجد مجلد لا يستطيع حساب Odoo داخل الحاوية حذفه. السبب المعروف نسخة `.pre` ناقصة تركتها أداة إصدار أقدم قُتلت أثناء النسخ (`cp -al`)، فبقيت مجلداتها ملكًا لـ root. الأداة أعادت تسمية المجلد إلى `<الاسم>.deleting-<requestId>` ثم فشل الحذف، وتفشل كل إعادة بالرمز نفسه. لم تُرسل رسالة الاكتمال. `requestId` هو معرّف طلب الحذف: `SELECT id, plan->'effect'->>'database' FROM tenant_deletion_requests WHERE state='deleting';` في قاعدة لوحة التحكم. الفحص بحساب root يقرأ فقط (`P` و`FS` و`DB` كما في الأعلى):
+
+```
+DB=<database>; P=<project>; FS=<LIWAN_RELEASE_ODOO_DATA_DIR>/filestore; R=<requestId>
+docker exec "$P-db-1" psql -U postgres -d postgres -Atc "SELECT datname FROM pg_database WHERE datname = '$DB'"
+ls -ld "$FS/$DB.deleting-$R" "$FS/$DB.pre.deleting-$R" "$FS/$DB.failed.deleting-$R"
+find "$FS/$DB.deleting-$R" "$FS/$DB.pre.deleting-$R" "$FS/$DB.failed.deleting-$R" -maxdepth 1 -user root
+```
+
+تابع فقط إن لم تظهر القاعدة `$DB`، وكان ما ظهر مجلدات حقيقية لا روابط. إن لم يكن شيء منها ملكًا لـ root فالسبب غير هذا (نظام ملفات للقراءة فقط مثلًا)، فأصلحه أولًا. الإزالة إجراء منفصل يحتاج إذنًا صريحًا، ولا رجعة فيه. نفّذ منها ما ظهر في الفحص فقط:
+
+```
+rm -rf -- "$FS/$DB.pre.deleting-$R"
+rm -rf -- "$FS/$DB.failed.deleting-$R"
+rm -rf -- "$FS/$DB.deleting-$R"
+```
+
+تكتمل الخطوة وحدها في المحاولة التالية، وتزيل ما بقي من الأسماء الأخرى.
+
 إن فشلت الخطوة برمز آخر (مثل `path_symlink` أو `files_command_failed` أو `database_command_failed`) فالفحص نفسه لم يعمل: لم تُرسل الرسالة، وتُعاد المحاولة بالتأخير المعتاد. الأسماء بالضبط وأوامر القراءة في `docs/operations/tenant-deletion-effects.md`.
 
 ### 4.5 past_due والتعليق وفق سياسة الباقة [قبول تشغيلي غير متحقق] [غير مختبر]
