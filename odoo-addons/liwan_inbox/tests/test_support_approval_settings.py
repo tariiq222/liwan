@@ -162,6 +162,23 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
         self.assertEqual(deleted.before, {**logged, 'values': {'department_id': self.other_department.id}})
         self.assertFalse(deleted.after)
 
+    def test_the_log_names_the_company_that_owns_the_channel(self):
+        """Support works in the root company and changes the channel of a branch."""
+        root = self.env.company
+        branch = self.env['res.company'].create({'name': 'Support branch', 'parent_id': root.id})
+        self.settings_support.company_ids = [Command.link(branch.id)]
+        department = self.env['liwan.inbox.department'].create({'name': 'Branch desk', 'company_id': branch.id})
+        channel = self.make_channel(phone_id='300000000003', owner_company_id=branch.id, department_id=department.id)
+        allow_support_approvals(self.env)
+        self.authenticate(self.settings_support.login, PASSWORD)
+        cleared = self.api('PATCH', f'{CHANNELS}/{channel.id}', {'department_id': None})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertEqual(self.settings_support.company_id, root)
+        entry = self.support_entries()
+        self.assertEqual((entry.target_type, entry.target_id, entry.target_name), ('company', branch.id, branch.display_name))
+        # The log itself stays the root's.
+        self.assertEqual(entry.company_id, root)
+
     def test_the_manager_of_the_channels_is_unaffected(self):
         self.channel.department_id = self.department
         self.env.flush_all()

@@ -9,6 +9,7 @@ its fields:
   one model: the declarations add up.
 * ``_liwan_approval_baseline``: the value a field takes when nobody chooses it, where that is not its default.
 * ``_liwan_approval_matters``: the model's own answer, for a shared model only some of whose rows matter.
+* ``_liwan_approval_company``: the company a row belongs to, where it is not ``company_id``.
 * ``_liwan_approval_exempt``: why a settings model holds nothing to protect.
 
 ``liwan.access.service._liwan_support_changes_approvals`` refuses the change, or records it while the switch is on.
@@ -42,6 +43,12 @@ class LiwanApprovalFence(models.AbstractModel):
     def _liwan_approval_matters(self, changes):
         """Whether CHANGES (``{name: (before, after)}``) of this row decide an approval or widen what a role reaches."""
         return True
+
+    def _liwan_approval_company(self):
+        """The company this row belongs to, which the access log names; empty when it belongs to none."""
+        if self._name == 'res.company':
+            return self
+        return self.company_id if 'company_id' in self._fields else self.env['res.company']
 
     def _liwan_fence_approvals(self, vals=None, *, deleted=False):
         """Refuse vendor support, the caller, a change of an approval setting, or record it while the switch is on."""

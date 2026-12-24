@@ -188,6 +188,9 @@ class LiwanInboxChannel(models.Model):
             if channel.department_id.company_id != channel.owner_company_id:
                 raise ValidationError(self.env._('The department of a channel belongs to its own company.'))
 
+    def _liwan_approval_company(self):
+        return self.owner_company_id
+
     def _liwan_fence_approvals(self, vals=None, *, deleted=False):
         """Only a channel that already has a department is fenced: naming its first one, at its creation or later, stays part
         of the setup. Deleting it is fenced too, or the number could be connected again without the department."""

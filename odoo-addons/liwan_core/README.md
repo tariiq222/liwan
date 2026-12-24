@@ -20,8 +20,8 @@ move `_liwan_fence_support` onto it and delete the three overrides; the declarat
 `models/approval_fence.py` is asked from the same three overrides. It keeps the vendor-support account from changing who
 approves, up to what limit, and how far other people's roles reach. The addon that owns such a field declares it in
 `_liwan_approval_fields`; the declarations of several addons on one model add up. `_liwan_approval_baseline` and
-`_liwan_approval_matters` narrow what counts, and a settings model with nothing to protect says why in
-`_liwan_approval_exempt`.
+`_liwan_approval_matters` narrow what counts, `_liwan_approval_company` names the owning company where it is not
+`company_id`, and a settings model with nothing to protect says why in `_liwan_approval_exempt`.
 
 The switch is `res.company.liwan_support_approval_settings` on the root company, off by default. The customer's system
 administrator changes it (`_liwan_set_support_approval_settings`); it is account identity, so support never can, whether it

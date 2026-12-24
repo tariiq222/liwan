@@ -420,20 +420,17 @@ class LiwanAccessService(models.AbstractModel):
 
         The approval fence (``approval_fence``) asks this. BEFORE and AFTER are ``{field: value}``, null for a row that
         did not exist or is deleted. The entry goes to the log of the root company, whose administrators own the
-        switch, and names the company the record belongs to. It is written at once: a callback of the cursor would be
-        lost with the next savepoint rollback.
+        switch, and names the company the record belongs to (``_liwan_approval_company``), or the caller's when it has none.
+        It is written at once: a callback of the cursor would be lost with the next savepoint rollback.
         """
         if not self._liwan_may_change_approval_settings():
             code = 'forbidden'
             raise LiwanAccessRule(code, SUPPORT_APPROVAL_REFUSAL, status=403)
-        owner = record.company_id if 'company_id' in record._fields else self.env['res.company']
-        if record._name == 'res.company':
-            owner = record
 
         def entry(values):
             return None if values is None else {'model': record._name, 'record_id': record.id, 'values': values}
         self.env['liwan.access.audit']._liwan_log(
-            'support.approval_settings_changed', owner or self.env.company,
+            'support.approval_settings_changed', record._liwan_approval_company() or self.env.company,
             before=entry(before), after=entry(after), company=self._liwan_policy_company(),
         )
         self._liwan_support_changed_approvals(record)
