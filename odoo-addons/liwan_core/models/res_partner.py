@@ -69,6 +69,14 @@ class LiwanResPartner(models.Model):
         return bool(users.search_count([('partner_id', 'in', self.ids)], limit=1))
 
     def write(self, vals):
+        # Before the system exits: stock changes a contact's email through sudo() (from a job applicant, from a new
+        # employee), which keeps the caller, and an account's sign-in code goes to that address.
+        service = self.env['liwan.access.service']
+        if 'email' in vals and service._liwan_is_vendor_support(self.env.user):
+            email = vals['email'] or False
+            others = (self - self.env.user.partner_id).filtered(lambda partner: (partner.email or False) != email)
+            if others._liwan_has_account():
+                service._liwan_require_account_administrator()
         if self.env.is_superuser() or self.env.user.has_group('base.group_system'):
             return super().write(vals)
         company = self.env['res.company']
@@ -83,7 +91,6 @@ class LiwanResPartner(models.Model):
             and company._liwan_has_company_partner(self.ids)
         ):
             raise AccessError(self.env._('Only Odoo system administrators can change institution name and logo.'))
-        service = self.env['liwan.access.service']
         protected_actor = (
             self.env.user._liwan_is_customer_actor()
             or service._liwan_has_capability(self.env.user, 'settings.branding.manage')

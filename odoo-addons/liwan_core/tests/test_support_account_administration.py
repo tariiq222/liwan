@@ -110,6 +110,27 @@ class TestSupportAccountAdministration(TransactionCase):
         with self.assertRaisesRegex(AccessError, 'use_protected_liwan_access_operation'):
             own.write({'group_ids': [Command.link(group.id)]})
 
+    def test_support_changes_no_sign_in_email_through_the_contact(self):
+        self.person.partner_id.email = 'accounts_person@example.com'
+        contact = self.env['res.partner'].create({'name': 'Contact', 'email': 'contact@example.com'})
+        partner = self.person.partner_id.with_user(self.support)
+        for target in (partner, partner.sudo()):
+            for email in ('redirected@example.com', False):
+                with self.subTest(sudo=target.env.su, email=email):
+                    self.assert_refused(lambda: target.write({'email': email}))
+        # An unchanged address, a contact without an account and the support account's own contact pass.
+        partner.sudo().write({'email': 'accounts_person@example.com'})
+        contact.with_user(self.support).sudo().write({'email': 'moved@example.com'})
+        self.support.partner_id.with_user(self.support).sudo().write({'email': 'support@example.com'})
+        self.assertEqual((contact.email, self.support.email), ('moved@example.com', 'support@example.com'))
+        administrator = new_test_user(self.env, login='accounts_admin', groups='base.group_user')
+        self.env['liwan.access.assignment'].create({
+            'user_id': administrator.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id,
+            'company_id': self.company.id,
+        })
+        self.person.partner_id.with_user(administrator).sudo().write({'email': 'changed@example.com'})
+        self.assertEqual(self.person.email, 'changed@example.com')
+
     def test_support_creates_a_company_and_its_machine_accounts_follow(self):
         machine_group = self.env['res.groups'].create({'name': 'Support test machine'})
         machine = self.env['res.users'].create({

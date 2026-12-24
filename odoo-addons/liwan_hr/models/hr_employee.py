@@ -239,7 +239,11 @@ class LiwanHrEmployee(models.Model):
         return super().write(vals)
 
     def _liwan_guard_account_email(self, vals):
-        """``work_email`` writes through to the contact of the linked account, where its sign-in code goes."""
+        """``work_email`` writes through to the contact of the linked account, where its sign-in code goes.
+
+        ``res.partner`` guards that contact itself; this also refuses a linked employee whose work contact is not the
+        account's own, or is shared with another employee.
+        """
         if 'work_email' not in vals:
             return
         email = vals['work_email'] or False

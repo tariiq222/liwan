@@ -154,6 +154,46 @@ class TestHrVendorSupport(LeaveApprovalCase):
         self.env.invalidate_all()
         self.assertEqual(user.email, 'moved.by.hr@example.com')
 
+    def test_support_redirects_no_sign_in_email_through_recruitment(self):
+        """Stock writes an applicant's email, and a hired employee's work email, onto the existing contact."""
+        email = 'hr_support_applicant@example.com'
+        user = new_test_user(
+            self.env, login=email, email=email, groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        self.env.company.email = 'office@example.com'
+        department = self.env['hr.department'].create({'name': 'Hiring', 'company_id': self.env.company.id})
+        job = self.env['hr.job'].create({
+            'name': 'Support hire', 'department_id': department.id, 'company_id': self.env.company.id,
+        })
+        applicants = '/api/v1/hr/recruitment/applicants'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        created = self.api('POST', applicants, json={'partner_name': user.name, 'job_id': job.id, 'email_from': email})
+        self.assertEqual(created.status_code, 201, created.text)
+        applicant = self.env['hr.applicant'].browse(created.json()['id'])
+        self.assertEqual(applicant.partner_id, user.partner_id)
+        path = f'{applicants}/{applicant.id}'
+        for method, url, body in (
+            ('PATCH', path, {'email_from': 'redirected@example.com'}),
+            ('POST', f'{path}/hire', {}),
+        ):
+            refused = self.api(method, url, json=body)
+            self.assertEqual(
+                (refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text,
+            )
+        self.env.invalidate_all()
+        self.assertEqual(user.email, email)
+        self.assertFalse(applicant.employee_id)
+        # A contact without an account is still edited and hired.
+        other = self.api('POST', applicants, json={
+            'partner_name': 'Newcomer', 'job_id': job.id, 'email_from': 'newcomer@example.com',
+        })
+        self.assertEqual(other.status_code, 201, other.text)
+        other_path = f"{applicants}/{other.json()['id']}"
+        edited = self.api('PATCH', other_path, json={'email_from': 'newcomer.moved@example.com'})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        hired = self.api('POST', f'{other_path}/hire', json={})
+        self.assertEqual(hired.status_code, 200, hired.text)
+
     def test_without_support_access_the_login_is_refused_and_no_capability_is_left(self):
         self.set_support_access(False)
         with self.assertRaises(AccessDenied):
