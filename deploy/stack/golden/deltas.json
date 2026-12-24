@@ -2,6 +2,7 @@
  "production": {
   "remove": [],
   "set": {
+   "networks.control_edge.name": "liwan_control_edge-pinned",
    "secrets.oci_naming_key.file": "/srv/liwan/control/tenant-storage/oci_naming_key",
    "secrets.oci_provision_key.file": "/srv/liwan/control/tenant-storage/oci_provision_key",
    "services.ai.volumes[3].source": "/srv/liwan/control/state/demo-registry",
@@ -207,6 +208,7 @@
  "staging": {
   "remove": [],
   "set": {
+   "networks.control_edge.name": "liwan_staging_control_edge-pinned",
    "secrets.oci_naming_key.file": "/srv/liwan-staging/control/tenant-storage/oci_naming_key",
    "secrets.oci_provision_key.file": "/srv/liwan-staging/control/tenant-storage/oci_provision_key",
    "services.ai.volumes[3].source": "/srv/liwan-staging/control/state/demo-registry",

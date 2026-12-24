@@ -185,18 +185,22 @@ class ProductionCompose(unittest.TestCase):
         self.assertIn('control_api_web', self.services['control-api']['networks'])
 
     def test_the_edge_network_to_the_api_is_its_own_and_only_the_api_joins_it(self):
-        users = [n for n, s in self.services.items() if 'control_api_edge' in s['networks']]
+        users = [n for n, s in self.services.items() if 'control_api_edge_pinned' in s['networks']]
         self.assertEqual(users, ['control-api'])
         networks = self.document['networks']
-        self.assertIs(networks['control_api_edge']['internal'], True)
-        self.assertNotEqual(networks['control_api_edge']['name'], networks['control_api_web']['name'])
-        self.assertIn('LIWAN_CONTROL_EDGE_NETWORK', networks['control_api_edge']['name'])
+        self.assertIs(networks['control_api_edge_pinned']['internal'], True)
+        self.assertNotEqual(networks['control_api_edge_pinned']['name'], networks['control_api_web']['name'])
+        # A key and a name the releases before the fixed subnet never used, so a rollback finds its own network untouched.
+        self.assertNotIn('control_api_edge', networks)
+        self.assertRegex(networks['control_api_edge_pinned']['name'], r'^\$\{LIWAN_CONTROL_EDGE_NETWORK:\?[^}]*\}-pinned$')
+        stack = (ROOT / 'deploy' / 'stack' / 'compose.yml').read_text(encoding='utf-8')
+        self.assertIn(f"  control_edge:\n    external: true\n    name: {networks['control_api_edge_pinned']['name']}\n", stack)
 
     def test_the_example_platform_allowlist_is_the_container_range_of_the_edge_network(self):
         """The control API sees the edge's address, never the Liwan host's: the list names the range the edge's container gets, and
         neither the gateway (a process on the host) nor any other pinned network of the two stacks."""
         networks = self.document['networks']
-        (pool,) = networks['control_api_edge']['ipam']['config']
+        (pool,) = networks['control_api_edge_pinned']['ipam']['config']
         subnet, containers = ipaddress.ip_network(pool['subnet']), ipaddress.ip_network(pool['ip_range'])
         self.assertTrue(containers.subnet_of(subnet))
         self.assertIn(ipaddress.ip_address(pool['gateway']), subnet)

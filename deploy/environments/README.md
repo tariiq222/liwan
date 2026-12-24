@@ -95,7 +95,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `LIWAN_EDGE_BIND` | Address the stack's Caddy publishes on, required; the release's ingress probe connects to it directly, never through DNS or an outer edge | `127.0.0.1` | `127.0.0.1` | fixed | no |
 | `LIWAN_EDGE_HTTP_PORT` | Published HTTP port, required | `18080` | `18080` | fixed | no |
 | `LIWAN_EDGE_HTTPS_PORT` | Published HTTPS port, required | `18443` (loopback; nothing listens behind it) | `18443` (same) | fixed | no |
-| `LIWAN_EDGE_SUBNET` | Subnet of the pinned `edge` network. Docker gives its gateway the first address, which `LIWAN_TRUSTED_PROXIES` must name as a `/32`. A second stack from this compose file on the same Docker host needs a different value, or the pools overlap and the network fails to create | `172.29.50.0/24` | `172.29.50.0/24` | fixed | no |
+| `LIWAN_EDGE_SUBNET` | Subnet of the pinned `edge` network. Docker gives its gateway the first address, which `LIWAN_TRUSTED_PROXIES` must name as a `/32`. A second stack from this compose file on the same Docker host needs a different value, or the pools overlap and the network fails to create; `172.29.40.0/24` and `172.29.41.0/24` are taken by the control plane | `172.29.50.0/24` | `172.29.50.0/24` | fixed | no |
 | `LIWAN_TRUSTED_PROXIES` | Outer edge Caddy trusts for `X-Forwarded-For`, as the `edge` network gateway; empty trusts nothing | `172.29.50.1/32` | `172.29.50.1/32` | fixed | no |
 | `LIWAN_SITE_SCHEME` | Scheme prefix of the restore and relay site addresses (`DOMAIN` carries its own); `http://` puts them on :80 with the tenant sites | `http://` | `http://` | fixed | no |
 | `LIWAN_AUTO_HTTPS` | Caddy `auto_https` mode; `off` when an outer edge terminates TLS | `off` | `off` | fixed | no |
@@ -147,7 +147,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `LIWAN_TENANT_REGISTRY_DIR` | Directory of the tenant registry | under that environment's root | under the production root | host | yes |
 | `LIWAN_COMMERCIAL_CONTROL_NETWORK` | External network joining web and the control API | prefixed `liwan_<name>_` | `liwan_` | host | yes |
 | `LIWAN_ADMIN_EDGE_NETWORK` | External network joining the edge and the vendor console | prefixed `liwan_<name>_` | `liwan_` | host | yes |
-| `LIWAN_CONTROL_EDGE_NETWORK` | Internal network joining the edge and the control API, so the edge and the web tier do not share the control network | prefixed `liwan_<name>_` | `liwan_` | host | yes |
+| `LIWAN_CONTROL_EDGE_NETWORK` | Internal network joining the edge and the control API, so the edge and the web tier do not share the control network; Docker's network carries this name with `-pinned` after it | prefixed `liwan_<name>_` | `liwan_` | host | yes |
 | `LIWAN_CONTROL_UID`, `LIWAN_CONTROL_GID` | Numeric account of the host `liwan-worker` user (`id -u liwan-worker`, `id -g liwan-worker`); the template holds a `REPLACE_WITH_WORKER_UID` placeholder | its ids | its ids | host | no |
 | `LIWAN_CONTROL_CONFIG_DIR` | Control-plane config directory | under that environment's root | under the production root | host | yes |
 | `LIWAN_CONTROL_STATE_DIR` | Control-plane state directory | same | same | host | yes |

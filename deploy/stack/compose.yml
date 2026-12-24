@@ -879,7 +879,7 @@ networks:
   # on loopback arrives from the network's gateway, not from 127.0.0.1) is a known address for LIWAN_TRUSTED_PROXIES.
   # Docker gives the gateway the first address of the subnet, so LIWAN_TRUSTED_PROXIES is that address as a /32.
   # A second stack from this file on the same Docker host needs a different LIWAN_EDGE_SUBNET (overlapping pools fail).
-  # 172.29.40.0/24 is the control plane's `control_egress`.
+  # 172.29.40.0/24 is the control plane's `control_egress` and 172.29.41.0/24 its `control_api_edge_pinned`.
   edge:
     ipam:
       config:
@@ -912,7 +912,7 @@ networks:
     name: ${LIWAN_COMMERCIAL_CONTROL_NETWORK:?set LIWAN_COMMERCIAL_CONTROL_NETWORK}
   control_edge:
     external: true
-    name: ${LIWAN_CONTROL_EDGE_NETWORK:?set LIWAN_CONTROL_EDGE_NETWORK}
+    name: ${LIWAN_CONTROL_EDGE_NETWORK:?set LIWAN_CONTROL_EDGE_NETWORK}-pinned
   admin_edge:
     external: true
     name: ${LIWAN_ADMIN_EDGE_NETWORK:?set LIWAN_ADMIN_EDGE_NETWORK}

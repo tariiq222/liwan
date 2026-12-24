@@ -65,7 +65,7 @@ dedicated customer is an environment (one pool, one tenant) behind the same guar
 
 - Structure is chosen by two values, exactly `true` or `false`, that `deploy/stack/render.py` reads before compose does:
   `LIWAN_STACK_COMMERCIAL_EDGE` (the public commercial host, the customer BFF and the vendor console host: the three control
-  networks, the control CA mount and the two Caddy snippets) and `LIWAN_STACK_DB_HOST_LINK` (the tenant database's loopback port
+  networks, the control CA mount and the three Caddy snippets) and `LIWAN_STACK_DB_HOST_LINK` (the tenant database's loopback port
   and `db_host` network for the release path's `pg_dump`). A missing, unknown or non-boolean toggle stops the render.
 - `LIWAN_RELEASE_TAG_POLICY` is `highest` (the environment follows the highest release tag) or `explicit` (it applies only the tag
   `release.py run --tag` gives); an environment is any `/etc/liwan-release/<name>.env`, there is no fixed list of names.

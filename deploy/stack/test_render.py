@@ -211,7 +211,10 @@ class PlainPlatformLines(unittest.TestCase):
     def test_every_form_but_one_plain_line_is_refused_by_name_without_echoing_it(self):
         forms = ('export {n}={bad}', 'export\t{n}={bad}', '{n}: {bad}', '{n}={good}\n{n}: {bad}', '{n}={good}\nexport {n}={bad}', '{n}:{bad} = x',
                  '{n}', '\ufeff{n}={bad}', 'X="a" {n}={bad}', '{n}={good}\x0c {bad}', '{n}={bad}\nX=1\r{n}={good}', '{n}={good}\x1c',
-                 '{n}={bad}\n# note\x85{n}={good}', '{n}={bad}\nX="\n{n}={good}\n"', '{n}={good} {n}={bad}', '\u00a0{n}={bad}')
+                 '{n}={bad}\n# note\x85{n}={good}', '{n}={bad}\nX="\n{n}={good}\n"', '{n}={good} {n}={bad}', '\u00a0{n}={bad}',
+                 # A comment line to the parser that closes a quoted value begun above, so Compose reads the rest of it.
+                 'X_NOTE="\n# " {n}={bad}', "X_NOTE='\n# ' {n}={bad}", 'X_NOTE="\n# " export {n}={bad}', 'X_NOTE="\n  # text " {n}: {bad}',
+                 '{n}={good}\nX_NOTE="\n#" {n}={bad}', 'X_NOTE="\n# {n} " {n}={bad}')
         with tempfile.TemporaryDirectory() as directory:
             for name, (bad, good) in self.BAD.items():
                 for form in forms:
@@ -224,10 +227,15 @@ class PlainPlatformLines(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for name, (_, good) in self.BAD.items():
                 for line in ('{n}={good}', '  {n} = {good} ', '{n}="{good}"', "{n}='{good}'", '{n}={good}\r', '# {n}: note\n#{n}=x\n{n}={good}',
-                             '# the caf\u00e9 of {n}\n{n}={good}'):
+                             '# the caf\u00e9 of {n}\n{n}={good}', '# {n} is the host\'s "own"\n{n}={good}'):
                     with self.subTest(name=name, line=line):
                         self.assertEqual(good, render.read_env(self.write(directory, line.format(n=name, good=good) + '\nMY_' + name + '_X: 1\n'))[name])
             self.assertEqual({}, render.read_env(self.write(directory, '# export LIWAN_PLATFORM_ALLOW=0.0.0.0/0\n')))
+
+    def test_the_tracked_templates_keep_their_comments(self):
+        for path in sorted(ENVIRONMENTS.glob('*.env.example')):
+            with self.subTest(template=path.name):
+                self.assertEqual(('', ''), tuple(render.read_env(path)[name] for name in (render.PLATFORM_DOMAIN, render.PLATFORM_ALLOW)))
 
     def test_the_bundle_of_the_release_refuses_them_too(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch('sys.stderr', new_callable=io.StringIO) as stderr:

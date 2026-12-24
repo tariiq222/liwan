@@ -285,7 +285,7 @@ class ComposeWiring(unittest.TestCase):
         self.assertLessEqual({'edge', 'guard_web'}, set(services['guard']['networks']))
         names = {key: config['networks'][key]['name'] for key in ('commercial_control', 'control_edge', 'admin_edge')}
         self.assertEqual(names, {'commercial_control': ENV['LIWAN_COMMERCIAL_CONTROL_NETWORK'],
-                                 'control_edge': ENV['LIWAN_CONTROL_EDGE_NETWORK'],
+                                 'control_edge': ENV['LIWAN_CONTROL_EDGE_NETWORK'] + '-pinned',
                                  'admin_edge': ENV['LIWAN_ADMIN_EDGE_NETWORK']})
         self.assertEqual(len(set(names.values())), 3)
         for key in names:

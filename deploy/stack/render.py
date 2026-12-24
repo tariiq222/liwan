@@ -86,10 +86,11 @@ def read_env(*paths: Path) -> dict[str, str]:
 def require_plain_line(text: str, name: str) -> None:
     """Refuse an env file that sets ``name`` in a way Compose reads and ``parse_env_text`` does not (``export``, a colon, a byte
     order mark, a line of another variable, an exotic line break): Compose would hand the proxy a value never checked here. One
-    ``NAME=value`` line of printable ASCII is read alike by both; the line itself is never echoed."""
+    ``NAME=value`` line of printable ASCII is read alike by both; the line itself is never echoed. A comment may mention the name, but
+    not after a quote: that quote can close a value begun on an earlier line, and Compose reads what follows it as a setting."""
     mention = re.compile(rf'(?<![A-Za-z0-9_]){name}(?![A-Za-z0-9_])')
     plain = re.compile(rf'[ \t]*{name}[ \t]*=[ -~\t]*\r?')
-    comment = re.compile(r'[ \t]*#')
+    comment = re.compile(rf'(?![^\n]*["\'].*{name})[ \t]*#')
     lines = [line for line in text.split('\n')
              if mention.search(line) and not (comment.match(line) and len(line.splitlines()) == 1)]
     if len(lines) > 1 or any(not plain.fullmatch(line) or len(mention.findall(line)) > 1 for line in lines):
