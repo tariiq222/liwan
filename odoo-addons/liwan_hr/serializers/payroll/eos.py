@@ -86,6 +86,7 @@ def dump_settlement(settlement):
         'open_deductions': settlement.open_deductions,
         'total': settlement.total,
         'currency': currency_code(settlement.employee_id.company_id),
+        'can_confirm': settlement._liwan_can_confirm(),
     }
 
 

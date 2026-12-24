@@ -349,6 +349,7 @@
       "wrong_password": "The password is incorrect.",
       "weak_password": "The password is too weak. Choose a stronger one.",
       "transition_forbidden": "This transition is not allowed in the current state.",
+      "support_cannot_decide": "The vendor support account cannot approve or refuse requests. Your own people decide them.",
       "invalid_state": "This action cannot be done right now.",
       "pdf_unavailable": "Could not generate the PDF right now. Try again shortly.",
       "commercial_unavailable": "This service is not available in this edition.",

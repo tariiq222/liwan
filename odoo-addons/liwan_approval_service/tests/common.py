@@ -58,6 +58,21 @@ class ApprovalCase(TransactionCase):
         cls.service._liwan_replace_assignments(user, [{'role_id': role.id, 'company_id': company.id}])
         return user
 
+    def support_with_the_review_key(self):
+        """A vendor support account that holds the review capability, which no application grants it today."""
+        service_model = type(self.service)
+        original = service_model._liwan_builtin_role_grants
+
+        def grants(service):
+            composed = original(service)
+            composed['liwan_core.role_vendor_support'] = {*composed['liwan_core.role_vendor_support'], *REVIEWER_KEYS}
+            return composed
+        self.patch(service_model, '_liwan_builtin_role_grants', grants)
+        support = new_test_user(self.env, login='apr_support', name='apr_support', groups='liwan_core.group_vendor_support',
+                                company_id=self.company.id, company_ids=[Command.set(self.company.ids)])
+        self.assertTrue(self.service._liwan_has_capability(support, 'operations.requests.review', company=self.company))
+        return support
+
     def setUp(self):
         super().setUp()
         self.resolved = self.reviewer

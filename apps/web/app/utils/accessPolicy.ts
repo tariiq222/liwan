@@ -51,6 +51,14 @@ export function hasCapability(identity: AccessIdentity, capability: string): boo
   return identity?.capabilities?.includes(capability) ?? false
 }
 
+/**
+ * Whether the account is one of the customer's own people. The vendor support account administers the applications but
+ * decides nothing, and the server refuses it (403 `support_cannot_decide`) whatever capability it holds.
+ */
+export function mayDecide(identity: AccessIdentity): boolean {
+  return identity?.role !== 'vendor'
+}
+
 type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[]]
 const FOUNDATION_RETURN_TO = ['/', '/account', '/search', '/notifications']
 /** The destinations of a settings page's parts: a part with its own or full list page opens it, a card opens the page. */

@@ -26,7 +26,7 @@ const { t, n } = useI18n()
 const { period, days } = useHrLeaveFormat()
 const hydrated = useHydrated()
 const { shown: kpisShown } = useKpiVisibility()
-const { can, canPersonal } = useAccess()
+const { can, canPersonal, mayDecide } = useAccess()
 
 const LIMIT = 25
 const isListRoute = computed(() => {
@@ -37,6 +37,7 @@ const isListRoute = computed(() => {
 })
 const canApprove = computed(() => !props.personal && can('hr.leave.approve'))
 const canAllocate = computed(() => !props.personal && can('hr.leave.manage'))
+const canGrant = computed(() => canAllocate.value && mayDecide.value)
 
 function scopeFrom(value: unknown): HrLeaveScope {
   if (props.personal) return 'mine'
@@ -202,7 +203,7 @@ const allocationsTo = { path: '/hr/leave/allocations' }
     </template>
     <template v-if="canAllocate" #actions>
       <UButton color="neutral" variant="ghost" icon="i-lucide-wallet" :to="allocationsTo" :disabled="!hydrated" :label="t('hr.leave.allocation.listTitle')" data-testid="hr-leave-allocations" />
-      <UButton color="neutral" variant="outline" icon="i-lucide-calendar-plus" :to="allocateTo" :disabled="!hydrated" :label="t('hr.leave.allocate')" data-testid="hr-leave-allocate" />
+      <UButton v-if="canGrant" color="neutral" variant="outline" icon="i-lucide-calendar-plus" :to="allocateTo" :disabled="!hydrated" :label="t('hr.leave.allocate')" data-testid="hr-leave-allocate" />
     </template>
 
     <div class="liwan-page-stack">

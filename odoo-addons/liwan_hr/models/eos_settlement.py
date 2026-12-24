@@ -295,8 +295,18 @@ class LiwanHrPayrollEosSettlement(models.Model):
             return settlement
         return self.create({'employee_id': employee.id, **values})
 
+    def _liwan_can_confirm(self):
+        """Whether the caller may confirm this draft now, short of the figures ``_liwan_confirm`` recomputes."""
+        self.ensure_one()
+        access = self.env['liwan.access.service']
+        return (
+            self.state == 'draft' and access._liwan_has_capability(self.env.user, 'hr.payroll.approve')
+            and access._liwan_may_decide() and self.employee_id.user_id != self.env.user
+        )
+
     def _liwan_confirm(self):
         """Recompute against today's balance and departure, then lock. The caller never settles their own pay."""
+        self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         if self.state == 'confirmed':
             raise LiwanHrRule(

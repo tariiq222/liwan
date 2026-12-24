@@ -90,6 +90,7 @@ export function salesRefusalKey(error: unknown): string | null {
   // names `lines.<index>.<field>` and the web client always sends a list.
   if (failure?.status === 422 && failure.field === 'lines') return 'sales.errors.linesRequired'
   if (failure?.status === 403 && failure.code === 'feature_not_included') return 'sales.errors.featureNotIncluded'
+  if (failure?.status === 403 && failure.code === 'support_cannot_decide') return 'errors.codes.support_cannot_decide'
   if (failure?.status === 403) return 'sales.errors.forbidden'
   if (failure?.status === 404) return 'sales.errors.notFound'
   if (failure?.status === 409) return 'sales.errors.conflict'

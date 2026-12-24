@@ -422,11 +422,13 @@ class LiwanSalesService(models.AbstractModel):
             unchanged = line and (line.product_id, line.product_uom_qty, line.discount) == (
                 variant, entry['quantity'], entry['discount'],
             )
-            if limit and entry['discount'] > limit and not approves and not unchanged:
-                _forbidden(
-                    f'a discount above {limit}% needs {DISCOUNTS_APPROVE}', field=f'{field}.discount_percent',
-                    details={'reason': 'discount_above_limit'},
-                )
+            if limit and entry['discount'] > limit and not unchanged:
+                self.env['liwan.access.service']._liwan_require_decider()
+                if not approves:
+                    _forbidden(
+                        f'a discount above {limit}% needs {DISCOUNTS_APPROVE}', field=f'{field}.discount_percent',
+                        details={'reason': 'discount_above_limit'},
+                    )
             plan.append((line, vals))
         return plan
 

@@ -80,6 +80,11 @@ def _require_no_fields(payload):
         raise ApiError(422, 'invalid', f"field {field!r} is not writable", field=field)
 
 
+def _require_decider():
+    """Asked before anything about the record, so vendor support always meets the reason it is refused."""
+    request.env['liwan.access.service']._liwan_require_decider()
+
+
 def _reject_self_decision(leave):
     """Segregation of duties: nobody decides their own request."""
     if _is_own(leave):
@@ -175,6 +180,7 @@ def _current_allocation(allocation_id):
 
 def _changeable_allocation(allocation_id):
     """A managed allocation the caller may change: never one's own, never a refused one."""
+    _require_decider()
     allocation = _current_allocation(allocation_id)
     if allocation.employee_id.user_id == request.env.user:
         raise ApiError(403, 'forbidden', 'an allocation cannot be changed by its own employee')
@@ -297,6 +303,7 @@ class HrLeaveController(http.Controller):
     @requires_feature('hr.enabled', operation='write')
     def approve_request(self, leave_id, **payload):
         _require('hr.leave.approve')
+        _require_decider()
         _require_no_fields(payload)
         leave = _current_leave(leave_id)
         _reject_governed(leave)
@@ -312,6 +319,7 @@ class HrLeaveController(http.Controller):
     @requires_feature('hr.enabled', operation='write')
     def refuse_request(self, leave_id, reason=None, **payload):
         _require('hr.leave.approve')
+        _require_decider()
         _require_no_fields(payload)
         reason = parse_cancel_reason(reason)
         leave = _current_leave(leave_id)
@@ -319,7 +327,7 @@ class HrLeaveController(http.Controller):
         _reject_self_decision(leave)
         if leave.state not in ('confirm', 'validate1', 'validate'):
             raise ApiError(422, 'invalid', 'only a pending or approved request can be refused', field='state')
-        leave.action_refuse()
+        leave._liwan_refuse()
         if reason:
             leave.message_post(body=reason)
         leave._liwan_notify_decision()
@@ -411,6 +419,7 @@ class HrLeaveController(http.Controller):
         second step here. Nobody grants days to their own employee record.
         """
         _require('hr.leave.manage')
+        _require_decider()
         vals = parse_allocation(payload)
         employee = _company_employee(vals['employee_id'])
         if employee.user_id == request.env.user:
@@ -420,15 +429,13 @@ class HrLeaveController(http.Controller):
         leave_type = _leave_type(vals['leave_type_id'], employee.company_id)
         if not leave_type.requires_allocation:
             raise ApiError(422, 'invalid', 'this leave type does not use allocations', field='leave_type_id')
-        allocation = request.env['hr.leave.allocation'].create({
+        allocation = request.env['hr.leave.allocation']._liwan_grant({
             'employee_id': employee.id,
             'holiday_status_id': leave_type.id,
             'number_of_days': vals['number_of_days'],
             'date_from': vals['date_from'],
             'date_to': vals['date_to'] or False,
         })
-        if allocation.state != 'validate':
-            allocation.action_approve()
         return request.make_json_response(dump_allocation(allocation), status=201)
 
     @http.route('/api/v1/hr/leave/allocations', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -469,7 +476,7 @@ class HrLeaveController(http.Controller):
         # field alone recomputes number_of_days from its unstored cache value.
         vals.setdefault('number_of_days', allocation.number_of_days)
         vals['number_of_days_display'] = vals['number_of_days']
-        allocation.write(vals)
+        allocation._liwan_change(vals)
         return dump_allocation(allocation)
 
     @http.route('/api/v1/hr/leave/allocations/<int:allocation_id>/revoke', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -484,5 +491,5 @@ class HrLeaveController(http.Controller):
         """
         _require_no_fields(payload)
         allocation = _changeable_allocation(allocation_id)
-        allocation.action_refuse()
+        allocation._liwan_revoke()
         return dump_allocation(allocation)

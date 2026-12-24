@@ -1478,6 +1478,44 @@
       ]
     },
     {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/leave_approver_recipients.py",
+      "line": 15,
+      "class": "HrLeave",
+      "model": "hr.leave",
+      "method": "_get_responsible_for_approval",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/hr_leave.py",
+          "line": 1500,
+          "class": "HrLeave",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c4d036b4d548aece"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/leave_approver_recipients.py",
+      "line": 37,
+      "class": "HrLeaveAllocation",
+      "model": "hr.leave.allocation",
+      "method": "_get_responsible_for_approval",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/hr_leave_allocation.py",
+          "line": 1026,
+          "class": "HrLeaveAllocation",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c4d036b4d548aece"
+        }
+      ]
+    },
+    {
       "addon": "liwan_inbox",
       "file": "odoo-addons/liwan_inbox/models/sale_order.py",
       "line": 8,
@@ -2868,7 +2906,7 @@
     {
       "addon": "liwan_pmo",
       "file": "odoo-addons/liwan_pmo/models/project_task.py",
-      "line": 638,
+      "line": 644,
       "class": "ProjectTask",
       "model": "project.task",
       "method": "_message_post_after_hook",

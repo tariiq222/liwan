@@ -4,7 +4,7 @@ from datetime import date
 from odoo import Command
 from odoo.tests import new_test_user, tagged
 
-from .common import LiwanHrCase, set_hr_feature
+from .common import LiwanHrCase, live_support_user, set_hr_feature
 
 DEPARTURE_KEYS = {'employee', 'active', 'departure_date', 'reason', 'description', 'clearance'}
 CLEARANCE_KEYS = {'run_id', 'done', 'total'}
@@ -153,6 +153,26 @@ class TestHrOffboarding(LiwanHrCase):
         departure = self.api('GET', f'/api/v1/hr/offboarding/departures/{self.employee_record.id}')
         self.assertEqual(departure.status_code, 200, departure.text)
         self.assertEqual(departure.json()['clearance']['done'], 1)
+
+    def test_vendor_support_reads_a_clearance_and_completes_none_of_its_steps(self):
+        support = live_support_user(self.env, 'hr_offboarding_support')
+        self._as_manager()
+        run = self.env['liwan.hr.plan.run'].browse(self._register().json()['clearance']['run_id'])
+        path = f'/api/v1/hr/offboarding/runs/{run.id}'
+        # One step is even assigned to the support account.
+        assigned, other = run.activity_ids[0], run.activity_ids[1]
+        assigned.user_id = support
+        self.authenticate(support.login, f'{support.login}_pass_123')
+        seen = self.api('GET', path)
+        self.assertEqual(seen.status_code, 200, seen.text)
+        self.assertFalse(any(step['can_complete'] for step in seen.json()['steps']))
+        for step in (assigned, other):
+            refused = self.api('POST', f'{path}/steps/{step.id}/done', json={})
+            self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_decide'), refused.text)
+        self._as_manager()
+        self.assertEqual(self.api('GET', path).json()['done'], 0)
+        done = self.api('POST', f'{path}/steps/{other.id}/done', json={})
+        self.assertEqual((done.status_code, done.json()['done']), (200, 1), done.text)
 
     def test_departure_patch_updates_the_record(self):
         self._as_manager()

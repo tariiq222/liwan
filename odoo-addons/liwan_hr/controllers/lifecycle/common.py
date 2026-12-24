@@ -89,8 +89,10 @@ def _require_step_decision(area, run, activity):
     """A manager may complete any step; the assignee may complete their own.
 
     The offboarding area never lets the caller complete a step of their own clearance,
-    even as its assignee.
+    even as its assignee, and its steps clear an employee: only the customer's own people decide them.
     """
+    if area == OFFBOARDING:
+        request.env['liwan.access.service']._liwan_require_decider()
     if _is_own_employee(run.employee_id) and area == OFFBOARDING:
         raise ApiError(403, 'forbidden', 'the caller cannot complete their own clearance')
     if not (_can(f'hr.{area}.manage') or activity.user_id == request.env.user):

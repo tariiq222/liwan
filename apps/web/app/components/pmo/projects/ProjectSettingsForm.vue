@@ -93,7 +93,7 @@ function onDeleteStage(id: number | string) {
       </div>
     </SharedRecordSection>
     <SharedSettingsCard id="project-basics" :title="t('projects.basics.title')" v-bind="basicsForm.state.value" :can-edit="project.can_manage && project.active" @save="basicsForm.save" @revert="basicsForm.revert" @reload="basicsForm.reload">
-      <ProjectBasicsFields v-model="basics" :disabled="savingBasics || basicsForm.state.value.conflict || !project.active || !project.can_manage" :manager-name="project.manager?.name" />
+      <ProjectBasicsFields v-model="basics" :disabled="savingBasics || basicsForm.state.value.conflict || !project.active || !project.can_manage" :manager-decides="project.completion_approval === 'project_manager'" :manager-name="project.manager?.name" />
     </SharedSettingsCard>
     <ProjectToolsSettings :project="project" />
     <SharedFormSection panel :title="t('projects.settings.status.title')" :description="t('projects.settings.status.description')">

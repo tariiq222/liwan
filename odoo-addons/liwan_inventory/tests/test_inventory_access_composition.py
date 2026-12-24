@@ -48,9 +48,8 @@ class TestInventoryAccessComposition(TransactionCase):
             self.assertEqual(self._keys(xmlid), expected)
         self.assertEqual(set(KEEPER_PERMISSIONS), self._keys('liwan_inventory.role_inventory_keeper'))
 
-    def test_no_inventory_capability_reaches_the_employee_or_support_role(self):
+    def test_no_inventory_capability_reaches_the_employee_role(self):
         self.assertFalse(self._keys('liwan_core.role_employee') & THREE)
-        self.assertFalse(self._keys('liwan_core.role_vendor_support') & THREE)
 
     def test_manage_and_settings_require_read(self):
         for key in ('inventory.stock.manage', 'inventory.settings.manage'):

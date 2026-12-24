@@ -78,12 +78,25 @@ class HrLeave(models.Model):
             raise UserError(self.env._('This request is decided by its approval workflow.'))
 
     def action_approve(self, check_state=True):
+        # Stock approves a leave whose type needs no validation from inside its own create, in sudo: the type decided it,
+        # not whoever recorded the leave.
+        if not self.env.su or any(leave.validation_type != 'no_validation' for leave in self):
+            self.env['liwan.access.service']._liwan_require_decider()
         self._hr_leave_assert_not_governed()
         return super().action_approve(check_state)
 
     def action_refuse(self):
         self._hr_leave_assert_not_governed()
         return super().action_refuse()
+
+    def _liwan_refuse(self):
+        """Refuse a pending or approved request as the caller's own decision.
+
+        ``action_refuse`` cannot tell a decision: stock also calls it when a contract or a public holiday change replaces
+        a leave, and whoever administers those records decides nothing about the leave.
+        """
+        self.env['liwan.access.service']._liwan_require_decider()
+        return self.action_refuse()
 
     def _liwan_notify_decision(self):
         """Bell row for the employee once the request is approved or refused, never for the decider."""

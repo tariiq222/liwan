@@ -49,7 +49,8 @@ def dump_leave(leave, cancellation=None):
     can_review = bool(cancellation and cancellation.requester_id != leave.env.user)
     policy = leave.env['liwan.hr.leave.settings']._liwan_effective_policy(leave.company_id)
     can_request = own and model._liwan_can('hr.leave.request', company=leave.company_id)
-    can_manage = not own and model._liwan_can('hr.leave.approve', company=leave.company_id)
+    decides = leave.env['liwan.access.service']._liwan_may_decide()
+    can_manage = decides and not own and model._liwan_can('hr.leave.approve', company=leave.company_id)
     eligible = False
     if (can_request or can_manage) and leave.state == 'validate':
         try:
@@ -71,8 +72,8 @@ def dump_leave(leave, cancellation=None):
         'number_of_days': leave.number_of_days,
         'state': leave.state,
         'notes': leave.notes or '',
-        'can_approve': leave.state in ('confirm', 'validate1') and bool(leave.can_approve or leave.can_validate) and not own and not governed,
-        'can_refuse': bool(leave.can_refuse) and not own and not governed,
+        'can_approve': leave.state in ('confirm', 'validate1') and bool(leave.can_approve or leave.can_validate) and decides and not own and not governed,
+        'can_refuse': bool(leave.can_refuse) and decides and not own and not governed,
         'can_cancel': owner_matches and not pending_owner_request and ((eligible and ((can_request and policy == 'direct_employee') or can_manage)) or (can_request and leave.state not in ('draft', 'validate', 'refuse', 'cancel') and bool(leave.can_cancel))),
         'cancellation_policy': policy,
         'cancellation': dump_cancellation(cancellation),

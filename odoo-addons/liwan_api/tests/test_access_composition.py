@@ -21,12 +21,12 @@ HR = frozenset({
     'hr.offboarding.read', 'hr.offboarding.manage',
     'hr.assets.read', 'hr.assets.manage',
 })
-# Warnings and insurance hold employee-private data behind their own keys: only the HR manager role grants them,
-# never vendor support or the legacy stock HR group.
+# Warnings and insurance hold employee-private data behind their own keys: the HR manager role and vendor support
+# hold them, never the legacy stock HR group.
 PRIVATE_HR = frozenset({
     'hr.warnings.read', 'hr.warnings.manage', 'hr.insurance.read', 'hr.insurance.manage',
 })
-# Payroll is a section of liwan_hr behind its own keys: no HR role or group grants them.
+# Payroll is a section of liwan_hr behind its own keys: no HR role or group grants them, vendor support is given each.
 PAYROLL = frozenset({
     'hr.payroll.read', 'hr.payroll.manage', 'hr.payroll.approve', 'hr.payroll.config',
     'hr.payroll.audit.read', 'hr.payroll.finance.manage',
@@ -49,10 +49,32 @@ EMPLOYEE = frozenset({
     'meetings.read',
 })
 CATALOG = SYSTEM | HR | PRIVATE_HR | PAYROLL | EXPENSES | PMO | MEETINGS
-# Vendor support is closed by default: only the settings keys each application grants it.
-SUPPORT = (SYSTEM - {'settings.company.vat.manage'}) | {
-    'inbox.channels.manage', 'inbox.settings.manage', 'chat.settings.manage', 'meetings.settings.manage',
-    'pmo.settings.manage', 'hr.leave.config',
+# What each addon grants vendor support: it administers the applications while the tenant keeps support access enabled.
+# Whatever is not listed here stays closed, the documents (#729) and an employee's own expense claim among them.
+SUPPORT_GRANTS = {
+    'liwan_core': SYSTEM - {'settings.company.vat.manage'},
+    'liwan_hr': HR | PRIVATE_HR | PAYROLL | (EXPENSES - {'hr.expenses.submit'}) | {'operations.requests.read'},
+    'liwan_pmo': PMO,
+    'liwan_meetings': MEETINGS,
+    'liwan_operations': frozenset({
+        'operations.requests.read', 'operations.requests.create', 'operations.monitoring.read',
+        'operations.processes.manage',
+    }),
+    'liwan_appointments': frozenset({
+        'appointments.bookings.read', 'appointments.bookings.write', 'appointments.bookings.manage',
+        'products.read', 'products.manage', 'products.prices.manage',
+    }),
+    'liwan_inventory': frozenset({'inventory.stock.read', 'inventory.stock.manage', 'inventory.settings.manage'}),
+    'liwan_purchase': frozenset({
+        'purchase.orders.read', 'purchase.orders.manage', 'purchase.orders.approve', 'purchase.receipts.manage',
+        'purchase.settings.manage',
+    }),
+    'liwan_sales': frozenset({
+        'sales.read', 'sales.quotations.manage', 'sales.orders.confirm', 'sales.discounts.approve',
+        'sales.documents.assign', 'sales.reports.read', 'sales.settings.manage',
+    }),
+    'liwan_inbox': frozenset({'inbox.channels.manage', 'inbox.settings.manage'}),
+    'liwan_chat': frozenset({'chat.settings.manage'}),
 }
 # These tests pin today's applications. An application added later extends the
 # composition with its own keys, roles and groups; those are checked only for
@@ -123,13 +145,13 @@ class TestAccessComposition(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        installed = {
-            module.name
-            for module in cls.env['ir.module.module'].search([('name', 'in', ['liwan_hr', 'liwan_pmo', 'liwan_meetings']), ('state', '=', 'installed')])
-        }
-        if installed != {'liwan_hr', 'liwan_pmo', 'liwan_meetings'}:
+        installed = set(cls.env['ir.module.module'].search([
+            ('name', 'in', sorted(SUPPORT_GRANTS)), ('state', '=', 'installed'),
+        ]).mapped('name'))
+        if not {'liwan_hr', 'liwan_pmo', 'liwan_meetings'} <= installed:
             reason = 'needs liwan_hr, liwan_pmo and liwan_meetings installed'
             raise unittest.SkipTest(reason)
+        cls.support_keys = set().union(*(SUPPORT_GRANTS[name] for name in installed))
         cls.service = cls.env['liwan.access.service']
         cls.Permission = cls.env['liwan.access.permission']
 
@@ -170,7 +192,7 @@ class TestAccessComposition(TransactionCase):
         )
         self.assertEqual(self._role_keys('pmo_manager'), PMO)
         self.assertEqual(self._role_keys('system_admin'), SYSTEM | MEETINGS)
-        self.assertEqual(self._role_keys('vendor_support'), self._release(SUPPORT & set(self.service._liwan_capability_map())))
+        self.assertEqual(self._role_keys('vendor_support'), self._release(self.support_keys))
         self.assertEqual(self._role_keys('payroll_manager'), PAYROLL)
         self.assertLessEqual(
             BUILT_IN_ROLES,
@@ -183,9 +205,10 @@ class TestAccessComposition(TransactionCase):
         catalog = set(self.service._liwan_capability_map())
         support = new_test_user(self.env, login='composition_vendor_support', groups='liwan_core.group_vendor_support')
         keys = self.service._liwan_capability_keys(support, company=self.env.company)
-        self.assertEqual(keys, SUPPORT & catalog)
-        self.assertFalse(keys & (CATALOG - SUPPORT))
+        self.assertEqual(keys, self.support_keys)
+        self.assertEqual(CATALOG - keys, {'settings.company.vat.manage', 'hr.expenses.submit'})
         self.assertNotIn('tenant.export', keys)
+        self.assertFalse({key for key in keys if key.startswith('documents.')})
         self.assertFalse(support.has_group('liwan_platform.group_maintenance_manager'))
         self.assertFalse(support.has_group('liwan_core.group_customer_admin'))
         self.assertEqual(self.service._liwan_capability_keys(self.env.ref('base.user_root'), company=self.env.company), catalog)
@@ -209,11 +232,9 @@ class TestAccessComposition(TransactionCase):
             permission.key for permission in self.Permission.search([])
             if self.env.ref(permission.group_xmlid) in vendor.all_implied_ids
         }
-        release_support = self._release(SUPPORT & set(self.service._liwan_capability_map()))
-        self.assertEqual(release_support, self._release(implied_keys))
+        self.assertEqual(self._release(implied_keys), self._release(self.support_keys))
         for xmlid in ('liwan_core.group_customer_admin', 'liwan_core.group_access_admin', 'liwan_platform.group_maintenance_manager'):
             self.assertNotIn(self.env.ref(xmlid), vendor.all_implied_ids, xmlid)
-        self.assertFalse(self._release(implied_keys) & (PAYROLL | PRIVATE_HR | EXPENSES))
         access_admin = self.env.ref('liwan_core.group_access_admin')
         self.assertIn(self._group('meetings.manage'), access_admin.all_implied_ids)
         legacy_admin = self.env.ref('liwan_core.group_customer_admin')
@@ -287,6 +308,8 @@ STOCK_THEN_LIWAN_FILES = (
     ('mis_builder', 'security/res_groups.xml', 'mis_builder.group_edit_annotation', 'liwan_finance', 'security/finance_capability_groups.xml'),
     ('helpdesk_mgmt', 'security/helpdesk_security.xml', 'helpdesk_mgmt.group_helpdesk_manager', 'liwan_helpdesk', 'security/helpdesk_capability_groups.xml'),
 )
+# The one stock group of that list a capability implies: managing assets needs the equipment engine's own records.
+ASSETS_ENGINE_GROUP = 'maintenance.group_equipment_manager'
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
@@ -315,13 +338,20 @@ class TestVendorSupportStockGroups(TransactionCase):
 
     def test_an_upgrade_does_not_give_the_support_account_a_manager_group_back(self):
         admin = self.env.ref('base.user_admin')
+
+        def holds(group_xmlid):
+            # Support keeps the assets engine group through its capability, so only direct membership tells there.
+            if group_xmlid == ASSETS_ENGINE_GROUP:
+                return admin in self.env.ref(group_xmlid).user_ids
+            return admin.has_group(group_xmlid)
+
         for stock_module, stock_file, group_xmlid, liwan_module, liwan_file in STOCK_THEN_LIWAN_FILES:
             convert_file(self.env, stock_module, stock_file, {}, mode='update')
             self.env.invalidate_all()
-            self.assertTrue(admin.has_group(group_xmlid), f'{stock_file} no longer adds the support account: the check proves nothing')
+            self.assertTrue(holds(group_xmlid), f'{stock_file} no longer adds the support account: the check proves nothing')
             convert_file(self.env, liwan_module, liwan_file, {}, mode='update')
             self.env.invalidate_all()
-            self.assertFalse(admin.has_group(group_xmlid), liwan_file)
+            self.assertFalse(holds(group_xmlid), liwan_file)
         self.assertFalse(admin.has_group('product.group_product_manager'))
         self.assertNotIn(
             self.env.ref('product.group_product_manager'), self.env.ref('base.group_system').implied_ids,
