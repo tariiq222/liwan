@@ -5276,6 +5276,174 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assert_run_ended_without_its_capture_work(folder)
 
+    # --- the marker that names the databases a run may hold a plain copy of ------------------------------------------
+    def copies_marker(self):
+        return databases.copies_marker(self.root / 'control-state', self.pool.id, NEW)
+
+    @staticmethod
+    def copies_plain_data(argv):
+        """The two commands that write under ``runs/<commit>/backup``: a capture, and the restore of the migration rehearsal."""
+        return argv[:5] == ['python3', '-B', '-m', 'deploy.backup', 'capture'] or \
+            any(word.endswith('restore_control_plane.py') for word in argv)
+
+    def killed_while_copying(self, copied_before=0):
+        """The run dies in its capture number ``copied_before + 1`` and leaves a plain dump in the work folder."""
+        copies = []
+
+        def die(argv, _stdin):
+            if self.copies_plain_data(argv):
+                copies.append(argv)
+                if len(copies) > copied_before:
+                    raise KeyboardInterrupt
+
+        self.on_command = die
+        with self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.on_command = None
+        return self.seed_run_folder()
+
+    def test_a_run_names_its_databases_before_it_copies_one_whatever_the_umask(self):
+        self.two_tenants()
+        seen = []
+
+        def look(argv, _stdin):
+            if self.copies_plain_data(argv):
+                marker = self.copies_marker()
+                seen.append((databases.marked_databases(json.loads(marker.read_text())),
+                             stat.S_IMODE(marker.stat().st_mode), stat.S_IMODE(marker.parent.stat().st_mode)))
+
+        self.on_command = look
+        previous = os.umask(0o077)
+        try:
+            self.assertEqual(self.main(), release.EXIT_OK)
+        finally:
+            os.umask(previous)
+        self.assertEqual(seen, [(['tenant_one', 'tenant_two'], 0o644, 0o755)] * 4)  # two tenants, the control plane, the rehearsal
+        self.assertEqual(list(self.copies_marker().parent.iterdir()), [])
+
+    def test_the_marker_of_a_killed_capture_stays_until_the_run_ends_whichever_way_it_ends(self):
+        def cancel():
+            self.main('rollback', '--environment', 'staging')
+            return f'cancelled {NEW} before anything was stopped or snapshotted'
+
+        def commit():
+            self.main()
+            return f'committed {NEW}'
+
+        def roll_back():
+            self.fail_health = True
+            self.main()
+            return 'rolled back health_check_failed'
+
+        for end in (cancel, commit, roll_back):
+            for copied_before in (0, 1):
+                with self.subTest(end=end.__name__, copied_before=copied_before):
+                    self.setUp()
+                    folder = self.killed_while_copying(copied_before)
+                    self.assertEqual(json.loads(self.copies_marker().read_text()), {'databases': ['tenant_one']})
+                    held = []
+
+                    def watched(unlink, *args, held=held, **kwargs):
+                        held.append(self.copies_marker().exists())
+                        unlink(*args, **kwargs)
+
+                    with self.removing_entry('db.dump', watched):
+                        result = end()
+                    self.assertEqual((self.result(), held), (result, [True]))
+                    self.assertFalse(self.copies_marker().exists())
+                    self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_failed_capture_ends_with_no_marker_left(self):
+        original = self.runner.answer
+        self.runner.answer = lambda argv, stdin: (1, '') if 'capture' in argv else original(argv, stdin)
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back backup_failed')
+        self.assertFalse(self.copies_marker().exists())
+
+    def test_the_marker_outlives_a_work_folder_that_cannot_be_removed_and_a_kill_there(self):
+        def killed(_unlink, *_args, **_kwargs):
+            raise KeyboardInterrupt
+
+        folder = self.killed_while_copying()
+        with self.removing_entry('db.dump', self.removal_denied):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertTrue(self.copies_marker().exists())
+        with self.removing_entry('db.dump', killed), self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.assertTrue(self.copies_marker().exists())
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.copies_marker().exists())
+        self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_marker_that_cannot_be_removed_keeps_the_run_unfinished_and_names_itself(self):
+        folder = self.killed_while_copying()
+        unlink = Path.unlink
+
+        def refused(path, *args, **kwargs):
+            if path == self.copies_marker():
+                raise PermissionError(errno.EACCES, 'Permission denied')
+            unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, 'unlink', refused):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed')
+        self.assertIn(f"remove it as root: rm -f -- '{self.copies_marker()}'. ", self.log_stream.getvalue())
+        self.assertTrue((self.state / 'run.json').exists() and self.copies_marker().exists())
+        self.assertEqual(self.printed_commands(), [['run', '--environment', 'staging']])
+        self.assert_only_ends_the_run((), release.EXIT_OK, f'committed {NEW}')
+        self.assertFalse(self.copies_marker().exists())
+        self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_marker_directory_that_is_not_the_releases_own_is_refused_before_anything_is_copied(self):
+        def link(directory):
+            (self.root / 'elsewhere').mkdir()
+            directory.symlink_to(self.root / 'elsewhere')
+
+        def loose(directory):
+            directory.mkdir()
+            directory.chmod(0o775)
+
+        def foreign(directory):
+            directory.mkdir(mode=0o755)
+
+        for make in (link, loose, foreign, Path.touch):
+            with self.subTest(make=make.__name__):
+                self.setUp()
+                directory = self.copies_marker().parent
+                make(directory)
+                others = {os.fspath(directory)} if make is foreign else set()
+                with mock.patch.object(os, 'lstat', side_effect=fake_owner_lstat(others, os.geteuid() + 1)):
+                    self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused release_copies_unusable')
+                self.assertIn(f'{directory} must be a directory owned by the running user', self.log_stream.getvalue())
+                self.assertFalse(self.commands('capture') or self.compose_stops() or self.renames())
+                self.assertFalse((self.root / 'elsewhere').exists() and any((self.root / 'elsewhere').iterdir()))
+                self.assertFalse((self.state / 'run.json').exists())
+                self.assertTrue(self.permit.exists() and self.worker_running)
+                self.assertEqual(self.served(), OLD)
+
+    def test_a_marker_that_cannot_be_written_is_refused_before_anything_is_copied(self):
+        write = release.write_json
+
+        def full(path, *args, **kwargs):
+            if path == self.copies_marker():
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            write(path, *args, **kwargs)
+
+        with mock.patch.object(release, 'write_json', full):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused release_copies_unusable')
+        self.assertIn('No space left on device', self.log_stream.getvalue())
+        self.assertFalse(self.commands('capture') or (self.state / 'run.json').exists())
+
+    def test_a_marker_holds_nothing_but_a_list_of_database_names(self):
+        self.assertEqual(databases.marked_databases(databases.copies_payload(['acme', 'acme_x'])), ['acme', 'acme_x'])
+        self.assertEqual(databases.marked_databases(databases.copies_payload([])), [])
+        for payload in (None, [], {}, {'databases': None}, {'databases': 'acme'}, {'databases': [None]}, {'databases': ['acme ']},
+                        {'databases': [['acme']]}, {'databases': ['acme'], 'more': 1}):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                databases.marked_databases(payload)
+
     def stick(self, ending):
         """End a run in ``ending`` while its work folder cannot be removed: the folder, and the code and RESULT line it owes."""
         if ending == 'emergency':

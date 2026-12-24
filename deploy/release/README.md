@@ -276,6 +276,15 @@ of `runs/<commit>/` stays. Everything else of the ending is done by then, and `r
 owes). When the folder cannot be removed (`capture_work_not_removed`) what the run left serving keeps serving and the run stays
 unfinished; the next command that takes it up only removes the folder and `run.json` and gives that answer. It repeats nothing of the ending: no
 drain, no service, no permit, no alert, no record, no prune.
+
+That folder is readable by root only, so the deletion of a workspace cannot look into it. Before its first capture the run therefore
+writes the **copies marker** `<LIWAN_CONTROL_STATE_DIR>/release-copies/<pool>.<commit>.json` (0644 in a 0755 directory, names only:
+`{"databases": [...]}`, the databases of the tenants it captures) and removes it right after `runs/<commit>/backup`. A marker that
+is still there means the folder may be too, and holds back the completion of a deletion of the workspaces it names
+([tenant deletion effects](../../docs/operations/tenant-deletion-effects.md#the-copies-a-release-leaves)). A marker that cannot be
+removed ends in `capture_work_not_removed` like the folder, and the log then names the marker. Do not remove a marker by hand while
+its folder exists. A run captured by a tool older than the marker writes none.
+
 The first deploy has no previous release, so it skips the backup, the
 stop and the snapshots, and a failure leaves the environment stopped in maintenance and halted. Every failure sends an alert
 through `deploy/alerts.py`; when it is not delivered the log line carries the reason alerts gave (for example that no channel
@@ -387,7 +396,7 @@ When they are dropped:
 | an emergency restore | the snapshots become the live databases and the record is deleted |
 
 Dropping touches only the snapshot databases and filestore copies, never a live database, so a tenant deleted inside the period
-does not block it: its snapshot is dropped with the rest, and with it the copy of its data. A snapshot database or a filestore
+does not block it: the deletion already removed that tenant's own copies, by name. A snapshot database or a filestore
 copy that is already gone, or that goes while the drop runs, counts as dropped; any other error stops the drop and keeps the
 record. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
 `emergency-restore` refuses it (`grace_snapshots_missing`) and the next drop clears it. `status` lists the record of every pool under
@@ -771,6 +780,7 @@ is started again.
 | `backup_in_progress` | `refused`, 2 | The start of `captured`, before its own captures and before the stop. The candidate is recorded in `failed.json`; the worker is started again. | A capture of a tenant or of `liwan_control` was still running after 600 seconds. Find it (`systemctl status liwan-tenant-backup`, or the control-plane backup's scheduler), let it end, then run `rollback` (it only clears the record) and start the job again. On a resumed run in `snapshotted` or a rollback the result is `halted backup_in_progress`, 5, with the marker on and nothing run against a database; the same recovery, then `rollback`. |
 | `backup_hold_lost` | `rolled back`, 4 (`halted`, 5, in a rollback) | Just before a statement that terminates the sessions of a database, in the snapshot or the rollback swap. | The `<db>.hold` file in the lock directory was deleted or replaced while the release held it, so a capture could be running; no session was terminated. Find who removed it (an operator clearing the directory), then run `rollback` if the run halted. |
 | `backup_lock_dir_unusable` | `refused`, 2 | The start of `captured`, before the stop. | The lock directory could not be created or used: `LIWAN_BACKUP_LOCK_DIR` is not an absolute path, or the directory (default `/run/liwan-backup-locks`) is not owned by the account that runs the job, is writable by group or other, or cannot be created. The log line says which. |
+| `release_copies_unusable` | `refused`, 2 | The start of `captured`, before its first capture and before the stop. The candidate is recorded in `failed.json`; the worker is started again. | The copies marker could not be written: `<LIWAN_CONTROL_STATE_DIR>/release-copies` is a link, not a directory, owned by another account or writable by group or other, or the write failed. The log says which. The state directory is writable by the worker's group, so find out what made an entry that is not root's before removing it as root; then run `rollback` (it only clears the record) and start the job again. |
 | `demo_drop_failed` | `rolled back`, 4 (`halted`, 5, in a rollback; `failed`, 4, in `emergency-restore`) | `quiesce`, before the backup and the stop, with the candidate recorded in `failed.json`; or a database start; or the rollback, before any database is swapped. | A 24-hour demo database could not be listed or dropped, and the role check that follows would refuse it. The log names the database. Read the error of the `psql` command above it (a stopped database service, a replication slot or a prepared transaction on that database), fix it, then run `rollback` and start the job again. |
 | `old_proxy_still_running` | `rolled back`, 4 (`halted`, 5 when the proxy also refuses to stop in the rollback) | The stop, the snapshot or the start. No service of the candidate is started. | `docker compose ... ps proxy` with the served release's files: find why the container ignored `stop`. Then `rollback` if the run halted. |
 | `maintenance_binding_invalid` | `rolled back`, 4 | `opening`, before the candidate `proxy` starts. | The candidate's `proxy` does not bind exactly `<pool state>/maintenance` read-only at `/srv/liwan-maintenance`: a stack definition or env problem of the candidate. Fix it and release again. |

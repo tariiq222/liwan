@@ -7,11 +7,15 @@ import shutil
 import stat
 from pathlib import Path
 
-from deploy.release.common import ReleaseError, sync_path
+from deploy.release.common import GROUP_WRITE, ReleaseError, sync_path
 from deploy.release.tenant_postgres import identifier
 
 FILESTORE_SNAPSHOT_SUFFIX = '.pre'  # <filestore>.pre: the hard-linked copy taken with the snapshot database
 FILESTORE_FAILED_SUFFIX = '.failed'  # <filestore>.failed: the live files a rollback set aside, until the copy is live
+# What tells an account that cannot read the release's root-only state which databases a run may hold a plain copy of. A run
+# writes `<control state dir>/release-copies/<pool>.<commit>.json` before its first capture and removes it after its work folder.
+COPIES_DIRECTORY = 'release-copies'
+COPIES_MARKER_SUFFIX = '.json'
 
 
 def literal(value: str) -> str:
@@ -20,6 +24,27 @@ def literal(value: str) -> str:
 
 def snapshot_name(database: str) -> str:
     return 'liwan_pre_' + hashlib.sha256(database.encode()).hexdigest()[:16]
+
+
+def copies_marker(state_dir: Path, pool: str, commit: str) -> Path:
+    return state_dir / COPIES_DIRECTORY / f'{pool}.{commit}{COPIES_MARKER_SUFFIX}'
+
+
+def copies_payload(names: list[str]) -> dict:
+    return {'databases': names}
+
+
+def marked_databases(payload: object) -> list[str]:
+    """The databases a marker names; ``ValueError`` for anything ``copies_payload`` does not write."""
+    if not isinstance(payload, dict) or set(payload) != {'databases'} or not isinstance(payload['databases'], list):
+        raise ValueError('copies_marker_rejected')
+    for name in payload['databases']:
+        identifier(name)
+    return payload['databases']
+
+
+def only_owner_writes(info: os.stat_result, owner: int) -> bool:
+    return info.st_uid == owner and not info.st_mode & GROUP_WRITE
 
 
 def grant_statements(database: str, grants: list[list], owner: str) -> list[str]:

@@ -64,6 +64,7 @@ import sys
 import uuid
 import tempfile
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1105,6 +1106,7 @@ class Releaser:
                                detail='clear the failed candidate with rollback before a fresh release capture')
         self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))  # refused before anything but the worker stopped
         self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
+        self.mark_copies(run)
         work = self.file(f'runs/{run["commit"]}/backup')
         common = ['--kind', 'hourly', '--work-root', str(work), '--pg-dump', self.config['LIWAN_RELEASE_PG_DUMP']]
         if self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT'):
@@ -1131,6 +1133,28 @@ class Releaser:
             raise ReleaseError('backup_failed') from None
         self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
         self.rehearse_control_migration(run, pin)
+
+    def mark_copies(self, run: dict) -> None:
+        """Name the databases this run is about to copy where the deletion of a workspace can read it (``databases.COPIES_DIRECTORY``):
+        a killed capture leaves a plain dump under the root-only state. The state directory is writable by the worker's group, so
+        a marker directory that is not this account's own is refused before anything is copied. Its path is journaled first."""
+        marker = databases.copies_marker(Path(self.compose_env_value(CONTROL_STATE_KEY)), self.pool.id, run['commit'])
+        directory = marker.parent
+        try:
+            with suppress(FileExistsError):
+                directory.mkdir(mode=0o755)
+            info = os.lstat(directory)
+            if not stat.S_ISDIR(info.st_mode) or not databases.only_owner_writes(info, os.geteuid()):
+                raise ReleaseError('release_copies_unusable', EXIT_REFUSED,
+                                   f'{directory} must be a directory owned by the running user that no group or other may write: '
+                                   'find out what made it, remove it as root and run "rollback", then run the release again')
+            directory.chmod(0o755)
+            sync_path(directory.parent)
+            run['copiesMarker'] = str(marker)
+            self.save_run(run)
+            write_json(marker, databases.copies_payload([tenant['database'] for tenant in run['tenants']]), mode=0o644)
+        except OSError as error:
+            raise ReleaseError('release_copies_unusable', EXIT_REFUSED, f'{marker} could not be written ({error})') from error
 
     def run_held_capture(self, source: str, database: str, argv: list[str], env: dict) -> PinnedArtifact:
         """One of this run's own captures: the child inherits this process's hold on ``database``, so it skips the shared step
@@ -2446,19 +2470,32 @@ class Releaser:
 
     # --- rollback --------------------------------------------------------------------------------------
     def remove_capture_work(self, run: dict) -> None:
-        """Remove the work folder of the run's captures and migration rehearsal, where a killed one leaves a plain dump. Nothing
-        reads it once the run is over; the logs and restore records beside it stay."""
+        """Remove the work folder of the run's captures and migration rehearsal, where a killed one leaves a plain dump, and only
+        then the marker that says so (``mark_copies``). Nothing reads the folder once the run is over; the logs and restore records
+        beside it stay."""
         work = self.file(f'runs/{run["commit"]}/backup')
         try:
             databases.remove_tree(work)
             if work.parent.exists():
                 sync_path(work.parent)
         except OSError as error:
-            raise ReleaseError('capture_work_not_removed', detail=(
-                f'{work} was not removed ({error}) and may hold an unencrypted copy of a database. Fix what the error names and '
-                f"remove it as root: rm -rf -- '{work}'. Then end the run with {self.ending_commands(run)}: that only ends this run, "
-                'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
-                'expired snapshots stay and no newer release is applied')) from error
+            raise self.capture_work_left(run, f'{work} was not removed ({error}) and may hold an unencrypted copy of a database',
+                                         f"rm -rf -- '{work}'") from error
+        marker = run.get('copiesMarker')
+        if marker is None:  # the run captured nothing, or an older tool captured it
+            return
+        try:
+            unlink_synced(Path(marker))
+        except OSError as error:
+            raise self.capture_work_left(run, f'{marker} was not removed ({error}) and holds back the deletion of the workspaces it names',
+                                         f"rm -f -- '{marker}'") from error
+
+    def capture_work_left(self, run: dict, problem: str, removal: str) -> ReleaseError:
+        return ReleaseError('capture_work_not_removed', detail=(
+            f'{problem}. Fix what the error names and '
+            f'remove it as root: {removal}. Then end the run with {self.ending_commands(run)}: that only ends this run, '
+            'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
+            'expired snapshots stay and no newer release is applied'))
 
     def ending_commands(self, run: dict) -> str:
         """The commands that end a run whose ending is recorded, complete as printed: ``run`` refuses a rebuild, a halt record
