@@ -510,7 +510,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const f = await fixture({ backup: true })
     effects.holdAtCommit()
     await run()
-    const job = () => pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1,$2,$3,'{}',$4,'x',1,'test')", [randomUUID(), f.tenant, randomUUID(), 'b'.repeat(64)])
+    const job = () => pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1,$2,$3,jsonb_build_object('requestId',gen_random_uuid()),$4,'x',1,'test')", [randomUUID(), f.tenant, randomUUID(), 'b'.repeat(64)])
     await expect(job()).rejects.toThrow('tenant_retiring')
     await expect(pool.query("INSERT INTO shared_restore_approvals(id,backup_id,control_tenant_id,target_database,reason,expires_at) VALUES($1,$2,$3,$4,'x',now() + interval '1 hour')", [randomUUID(), f.backup, f.tenant, `liwan_scratch_${'a'.repeat(32)}`])).rejects.toThrow('tenant_retiring')
     // Before the commit a backup record cannot be purged; deleting it is never allowed.
@@ -518,7 +518,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await expect(pool.query('DELETE FROM shared_backups WHERE id=$1', [f.backup])).rejects.toThrow('permanent')
     // Other tenants are not affected.
     const other = await fixture()
-    await expect(pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1,$2,$3,'{}',$4,'x',1,'test')", [randomUUID(), other.tenant, randomUUID(), 'b'.repeat(64)])).resolves.toBeTruthy()
+    await expect(pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1,$2,$3,jsonb_build_object('requestId',gen_random_uuid()),$4,'x',1,'test')", [randomUUID(), other.tenant, randomUUID(), 'b'.repeat(64)])).resolves.toBeTruthy()
   })
 
   it('defers for a payment in flight, a payment after due, a shared job and a pending restore, and alerts the vendor for money', async () => {
@@ -549,7 +549,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect((await req(f)).state).toBe('due')
     // The vendor refunds by hand: the deferral ends and the stuck flag clears with the next step.
     await pool.query("UPDATE orders SET payment_state='refunded' WHERE id=$1", [paid])
-    await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,$3,'{}',$4,'x',1,'test','queued')", [randomUUID(), f.tenant, randomUUID(), 'b'.repeat(64)])
+    await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,$3,jsonb_build_object('requestId',gen_random_uuid()),$4,'x',1,'test','queued')", [randomUUID(), f.tenant, randomUUID(), 'b'.repeat(64)])
     await settle(); await run()
     expect(await state()).toMatchObject({ error_code: 'no_shared_job' })
     await pool.query("UPDATE shared_jobs SET state='verified',receipt='{}' WHERE control_tenant_id=$1", [f.tenant]).catch(() => undefined)
@@ -594,7 +594,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const writer = await pool.connect()
     await writer.query('BEGIN')
     await lockTenantJobs(writer, f.tenant)
-    await writer.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1,$2,$3,'{}',$4,'x',1,'queued before')", [randomUUID(), f.tenant, randomUUID(), 'b'.repeat(64)])
+    await writer.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1,$2,$3,jsonb_build_object('requestId',gen_random_uuid()),$4,'x',1,'queued before')", [randomUUID(), f.tenant, randomUUID(), 'b'.repeat(64)])
     const runner = run()
     await new Promise(resolve => setTimeout(resolve, 150))
     await writer.query('COMMIT'); writer.release()

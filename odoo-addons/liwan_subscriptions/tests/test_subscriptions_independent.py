@@ -313,7 +313,7 @@ class TestRevision(IndependentCase):
         first._liwan_end('r')
         self.assertEqual((self.rev(first), self.rev(second)), (2, 1))
 
-    def test_a_customer_field_bumps_the_live_subscriptions_of_that_customer_only(self):
+    def test_a_customer_field_bumps_the_subscriptions_of_that_customer_only_ended_ones_included(self):
         party = self.new_party()
         live, other = self.make(party=party), self.make()
         ended = self.make(party=self.new_party())
@@ -328,7 +328,7 @@ class TestRevision(IndependentCase):
         party.write({'phone': '+966500000000'})
         self.assertEqual(self.rev(live), 3)
         ended.partner_id.write({'name': 'Renamed after the end'})
-        self.assertEqual(self.rev(ended), ended_rev)
+        self.assertEqual(self.rev(ended), ended_rev + 1)
 
     def test_a_partner_multi_write_bumps_each_customer_once(self):
         first_party, second_party = self.new_party(), self.new_party()

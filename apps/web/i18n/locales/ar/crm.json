@@ -512,6 +512,18 @@
         },
         "count": "يظهر {shown} من {total} محادثة"
       },
+      "references": {
+        "title": "السجلات الخارجية",
+        "expires": "ينتهي: {date}",
+        "open": "فتح الرابط",
+        "state": {
+          "pending": "قيد الانتظار",
+          "active": "نشط",
+          "ended": "منتهٍ",
+          "failed": "فشل",
+          "refused": "مرفوض"
+        }
+      },
       "orders": {
         "title": "عروض الأسعار والطلبات",
         "add": "عرض سعر جديد",

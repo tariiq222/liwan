@@ -18,6 +18,9 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_api.models.ai_agent_registry import AI_SERVICE_FEATURE
 
+# The values a demo never takes: its own provider key, contact with outside parties and the knowledge embedding.
+DEMO_REFUSED_SETTINGS = {'provider_mode': 'tenant_key', 'external_send': 'approve', 'knowledge_enabled': True}
+
 
 def require_tenant_manager():
     """The provider mode and the AI acknowledgement bind every company of the tenant: only a settings manager of its
@@ -34,6 +37,12 @@ def require_company_manager():
     if not env['liwan.access.service']._liwan_has_capability(env.user, AI_SETTINGS_MANAGE, company=env.company):
         raise ApiError(403, 'forbidden', 'the company notes belong to the AI settings managers of this company')
     return env.company
+
+
+def require_allowed_settings(values):
+    """Refuse a demo's write of one of ``DEMO_REFUSED_SETTINGS``: the guard of every route that writes the settings."""
+    if any(values.get(field) == value for field, value in DEMO_REFUSED_SETTINGS.items()):
+        request.env['liwan.entitlement.service']._liwan_require_external_comms()
 
 
 class AiSettingsController(http.Controller):
@@ -54,6 +63,7 @@ class AiSettingsController(http.Controller):
     def write_settings(self, **payload):
         require_tenant_manager()
         values, revision = parse_settings_patch(payload)
+        require_allowed_settings(values)
         settings = request.env['liwan.ai.settings']._liwan_current()
         if settings.revision != revision:
             raise ApiError(409, 'conflict', 'the AI settings changed since they were read')
@@ -100,6 +110,7 @@ class AiSettingsController(http.Controller):
         """Answers whether the caller may change the tenant's AI configuration in the AI service (its own key and the
         retention): the Nuxt server asks before it forwards such a change, so a read-only or expired tenant cannot make it."""
         require_tenant_manager()
+        request.env['liwan.entitlement.service']._liwan_require_external_comms()
         return {'ok': True}
 
     @http.route('/api/v1/ai/company-memory/authorize', type='json2', auth='user', methods=['GET'], readonly=True)

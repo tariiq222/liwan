@@ -171,7 +171,7 @@ else describe('shared job abandon', () => {
   /** A job of any operation parked in needs_intervention (the payload is only read for its operation here). */
   async function stuckJob(operation: string | null) {
     const id = randomUUID()
-    const payload = operation === null ? { schemaVersion: 1 } : { schemaVersion: 1, operation }
+    const payload = operation === null ? { schemaVersion: 1, requestId: randomUUID() } : { schemaVersion: 1, operation, requestId: randomUUID() }
     await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,$3,$4,$5,$6,7,'Fixture','needs_intervention')",
       [id, tenant, `fixture-${id}`, payload, 'a'.repeat(64), issuer])
     return id
