@@ -1117,12 +1117,12 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     await lapse(good)
     const badRow = await row(bad.subscription)
     const { snapshot } = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [badRow.applied_revision_id])).rows[0]
-    const rewriteSnapshot = async (value: unknown) => {
-      await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER USER')
-      try {
-        await pool.query('UPDATE subscription_revisions SET snapshot=$2 WHERE id=$1', [badRow.applied_revision_id, value])
-      } finally { await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER USER') }
-    }
+    // One transaction, so the triggers cannot stay disabled on the shared database if the process dies in between.
+    const rewriteSnapshot = (value: unknown) => transaction(pool, async client => {
+      await client.query('ALTER TABLE subscription_revisions DISABLE TRIGGER USER')
+      await client.query('UPDATE subscription_revisions SET snapshot=$2 WHERE id=$1', [badRow.applied_revision_id, value])
+      await client.query('ALTER TABLE subscription_revisions ENABLE TRIGGER USER')
+    })
     await rewriteSnapshot({ ...snapshot, plan_revision_id: randomUUID() })
     try {
       await expect(processFreeBaseLocks(pool, { now, adapter })).rejects.toMatchObject({ code: 'not_found' })
@@ -1130,8 +1130,9 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       expect(await lapseRow(good.subscription)).toMatchObject({ state: 'ordered' })
     } finally {
       // A poisoned lock left due would fail every later free-base run on this database.
-      await pool.query('DELETE FROM free_base_locks WHERE subscription_id=$1', [bad.subscription])
-      await rewriteSnapshot(snapshot)
+      try {
+        await pool.query('DELETE FROM free_base_locks WHERE subscription_id=$1', [bad.subscription])
+      } finally { await rewriteSnapshot(snapshot) }
     }
   })
 
