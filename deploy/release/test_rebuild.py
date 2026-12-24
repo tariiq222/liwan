@@ -754,5 +754,49 @@ class RebuildTest(unittest.TestCase):
             self.refused('lock_held')
         self.committed()
 
+    # --- the registry's bound database list does not answer -----------------------------------------------------------
+    def test_a_bound_list_that_hangs_in_the_checks_of_the_second_call_is_refused_and_can_be_repeated(self):
+        self.waiting()
+        with self.case.the_bound_list_hangs():
+            self.refused('tenant_registry_unavailable')
+        self.committed()
+
+    def test_a_role_check_that_fails_for_another_reason_than_the_role_is_refused_not_failed(self):
+        self.waiting()
+        real = self.case.runner.answer
+
+        def restarting(argv, stdin):
+            return (1, 'service "db" is not running') if stdin.startswith('DO $$') else real(argv, stdin)
+
+        with mock.patch.object(self.case.runner, 'answer', restarting):
+            self.refused('runtime_role_check_failed')
+        self.committed()
+
+    def assert_the_rebuild_can_start_over(self):
+        case = self.case
+        self.assertFalse((case.state / 'run.json').exists() or case.permit.exists() or case.worker_running)
+        case.alerts.clear()
+        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+        self.assertEqual(self.rebuild(), release.EXIT_HALTED)
+        self.assertEqual(case.result(), f'waiting {NEW} restore')
+        self.committed(tenants=len(self.upgrades()) + 1)
+
+    def test_a_bound_list_that_hangs_after_the_checks_ends_the_rebuild_and_the_restores_stay(self):
+        self.waiting()
+        with self.case.the_bound_list_hangs('quiescing'):
+            self.assertEqual(self.rebuild(), release.EXIT_FAILED)
+        self.assertEqual(self.case.result(), 'rolled back tenant_registry_unavailable')
+        self.assertFalse((self.case.state / 'halted.json').exists() or self.case.pool.marker.exists())
+        self.assert_the_rebuild_can_start_over()
+
+    def test_a_bound_list_that_hangs_at_the_start_of_an_old_rebuild_record_halts_like_every_failed_start(self):
+        self.waiting()
+        self.killed_after('snapshotted')
+        self.case.without_bound(self.case.state / 'run.json')
+        with self.case.the_bound_list_hangs('starting'):
+            self.assertEqual(self.rebuild(), release.EXIT_FAILED)
+        self.assert_halted('bound_databases_unreadable')
+        self.assert_the_rebuild_can_start_over()
+
 if __name__ == '__main__':
     unittest.main()

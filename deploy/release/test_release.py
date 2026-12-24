@@ -6788,23 +6788,156 @@ class ReleaseTest(unittest.TestCase):
                 self.assert_refused_after_the_drain(reason)
 
     @contextlib.contextmanager
-    def the_listing_hangs(self, when=lambda: True):
-        """The registry listing never answers while ``when()``: the real ``Runner`` gets the timeout the release passed and
-        its child runs past it, so the failure is the one a host would see."""
+    def hanging(self, matches):
+        """Every command ``matches(argv)`` picks never ends: the real ``Runner`` gets the timeout the release passed and its child
+        runs past it, so the failure is the one a host would see. Yields those timeouts, one per command."""
         real, expired = self.runner.answer, []
 
         def answering(argv, stdin):
-            if argv[0] != 'node' or '--list' not in argv or not when():
+            if not matches(argv):
                 return real(argv, stdin)
             expired.append(self.runner.timeouts[-1])
             with mock.patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired(argv, expired[-1])):
                 return Runner(make_log([], self.log_stream))(argv, timeout=expired[-1])
 
         with mock.patch.object(self.runner, 'answer', answering):
+            yield expired
+
+    @contextlib.contextmanager
+    def the_listing_hangs(self, when=lambda: True):
+        """The registry's tenant listing never answers while ``when()``."""
+        with self.hanging(lambda argv: argv[0] == 'node' and '--list' in argv and when()) as expired:
             yield
         self.assertEqual(expired, [release.cli.REGISTRY_TIMEOUT_SECONDS])
         self.assertIn('the tenant registry could not be compared with the kept snapshots (the registry listing did not answer '
                       f'within {release.cli.REGISTRY_TIMEOUT_SECONDS} seconds)', self.log_stream.getvalue())
+
+    # --- the registry's bound database list does not answer -----------------------------------------------------------
+    @contextlib.contextmanager
+    def the_bound_list_hangs(self, phase=None):
+        """The registry's bound database list never answers, in every phase or only while the journal is at ``phase``; every such
+        read had the ceiling, and the log says that it ran out."""
+        def matches(argv):
+            return argv[0] == 'node' and '--databases' in argv and phase in (None, self.phase_record().get('phase'))
+
+        with self.hanging(matches) as expired:
+            yield
+        self.assertEqual(set(expired), {release.cli.REGISTRY_TIMEOUT_SECONDS})
+        self.assertIn(f'the registry listing did not answer within {release.cli.REGISTRY_TIMEOUT_SECONDS} seconds', self.log_stream.getvalue())
+
+    def assert_the_served_release_has_its_worker(self, state):
+        permit = release.read_json(self.permit)
+        self.assertEqual((permit['commit'], permit['state'], self.worker_running), (OLD, state, True))
+        self.assertEqual((self.served(), self.compose_stops(), self.pool.marker.exists()), (OLD, [], False))
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists())
+
+    def test_a_bound_list_that_hangs_in_prepare_ends_the_run_with_the_worker_untouched(self):
+        with self.the_bound_list_hangs('verified'):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back tenant_registry_unavailable')
+        self.assertEqual(self.worker_mutations(), [])
+        self.assert_the_served_release_has_its_worker('committed')
+        self.assertFalse((self.state / 'failed.json').exists())  # the next run tries the candidate again
+        self.assertEqual(self.main(), release.EXIT_OK)
+
+    def test_a_bound_list_that_hangs_in_a_resumed_prepare_starts_the_worker_the_killed_run_had_fenced(self):
+        self.interrupted('verified')
+        release.write_json(self.state / 'run.json', {**self.phase_record(), 'workerFenceStarted': True})
+        self.permit.unlink()
+        self.reboot_worker()
+        self.assertFalse(self.worker_running)
+        with self.the_bound_list_hangs('verified'):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back tenant_registry_unavailable')
+        self.assert_the_served_release_has_its_worker('rolled_back')
+
+    def test_a_bound_list_that_hangs_at_the_inventory_starts_the_stopped_worker_again(self):
+        with self.the_bound_list_hangs('quiescing'):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back tenant_registry_unavailable')
+        self.assertEqual([call[1] for call in self.worker_mutations()], ['stop', 'start'])
+        self.assert_the_served_release_has_its_worker('rolled_back')
+        self.assertEqual(release.read_json(self.state / 'failed.json')['reason'], 'tenant_registry_unavailable')
+
+    def test_a_bound_list_that_hangs_at_the_capture_of_an_old_record_starts_the_stopped_worker_again(self):
+        self.interrupted('captured')
+        self.without_bound(self.state / 'run.json')
+        with self.the_bound_list_hangs('captured'):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused bound_databases_unreadable')
+        self.assertIn('the registry cannot be read (tenant_registry_unavailable: the registry listing did not answer within',
+                      self.log_stream.getvalue())
+        self.assertFalse(self.commands('capture'))
+        self.assert_the_served_release_has_its_worker('rolled_back')
+
+    def test_a_bound_list_that_hangs_for_an_old_record_past_the_stop_leaves_the_run_as_it_was_and_the_next_command_ends_it(self):
+        """The site is in maintenance and its databases may be half swapped: no worker may start before the run ends."""
+        for phase in ('stopping', 'snapshotted', 'upgrading', 'starting', 'rolling_back', 'rolled_back', 'opening'):
+            for argv in ((), ('rollback', '--environment', 'staging')):
+                with self.subTest(phase=phase, command=argv[:1] or 'run'):
+                    self.setUp()
+                    self.interrupted('rolling_back' if phase == 'rolled_back' else phase)
+                    if phase == 'rolled_back':  # the swap is done and only the ending of the rollback is left
+                        for name in ('liwan_control', 'tenant_one'):
+                            self.postgres.databases.discard(databases.snapshot_name(name))
+                        release.write_json(self.state / 'run.json', {**self.phase_record(), 'phase': phase, 'failure': 'upgrade_failed',
+                                                                     'failedPhase': 'upgrading'})
+                    self.without_bound(self.state / 'run.json')
+                    journal, before = (self.state / 'run.json').read_bytes(), len(self.sql)
+                    with self.the_bound_list_hangs():
+                        self.assertEqual(self.main(*argv), release.EXIT_REFUSED)
+                    self.assertEqual(self.result(), 'refused bound_databases_unreadable')
+                    self.assertEqual(((self.state / 'run.json').read_bytes(), self.sql[before:], self.compose_stops()), (journal, [], []))
+                    self.assertFalse(self.worker_running or self.permit.exists() or (self.state / 'halted.json').exists())
+                    self.main(*argv)
+                    self.assertFalse((self.state / 'run.json').exists(), self.result())
+                    self.assertTrue(self.worker_running and self.permit.exists())
+
+    def test_a_bound_list_that_hangs_for_an_old_record_that_opened_keeps_both_fences_and_the_next_run_commits(self):
+        self.interrupted('opened')
+        self.without_bound(self.state / 'run.json')
+        with self.the_bound_list_hangs():
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+        self.assertIn('has no bound database list and the registry cannot be read', self.log_stream.getvalue().splitlines()[-2])
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists() or self.worker_running)
+        self.assertEqual(self.phase_record()['phase'], 'opened')
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual((self.served(), self.worker_running), (NEW, True))
+
+    def test_a_bound_list_that_hangs_for_an_old_kept_record_refuses_the_emergency_restore_before_anything(self):
+        self.committed()
+        self.without_bound(self.pool.grace)
+        with self.the_bound_list_hangs():
+            self.assert_refused_and_untouched('bound_databases_unreadable')
+        self.assertTrue(self.worker_running)
+        self.assert_all_lockable()
+
+    # --- a checkout's own check script does not end ---------------------------------------------------------------------
+    def test_a_config_check_that_hangs_is_refused_before_the_stop_and_halts_a_rollback(self):
+        def matches(commit):
+            return lambda argv: argv[2:3] == [str(self.paths.releases / commit / 'deploy/shared/validate_odoo_config.py')]
+
+        with self.hanging(matches(NEW)) as expired:
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused odoo_config_invalid')
+        self.assertIn(f'did not end within {release.CHECK_SCRIPT_TIMEOUT_SECONDS} seconds', self.log_stream.getvalue())
+        self.assert_the_served_release_has_its_worker('committed')
+        self.fail_health = True
+        with self.hanging(matches(OLD)) as in_rollback:
+            self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted odoo_config_invalid')
+        self.assertEqual(expired + in_rollback, [release.CHECK_SCRIPT_TIMEOUT_SECONDS] * 2)
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual((self.served(), self.worker_running), (OLD, True))
+
+    def test_a_module_list_that_hangs_costs_the_templates_and_never_the_release(self):
+        with self.hanging(lambda argv: release.RELEASE_MODULES_SCRIPT in ' '.join(argv)) as expired:
+            self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(set(expired), {release.CHECK_SCRIPT_TIMEOUT_SECONDS})
+        self.assertIn('tenant template: not built; the first provision builds it', self.log_stream.getvalue())
+        self.assertEqual((self.served(), self.worker_running), (NEW, True))
 
     def test_the_emergency_restore_is_refused_before_anything_when_the_first_registry_listing_hangs(self):
         self.two_tenants()

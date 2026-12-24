@@ -224,6 +224,7 @@ STACK_RENDERER = 'deploy/stack/render.py'
 # is served builds the template of the release it applies, with that release's naming and install.
 TEMPLATE_SCRIPT = 'deploy/release/tenant_template.py'
 RELEASE_MODULES_SCRIPT = 'tools/catalog_check.py'
+CHECK_SCRIPT_TIMEOUT_SECONDS = 60  # a checkout's script that only reads a few files: it takes a second, so a longer one hangs
 TEMPLATE_BUILD_TIMEOUT_SECONDS = 3000  # above the script's own worst case (tenant_template.BUILD_WORST_CASE_SECONDS), so its own timeouts end a build first
 # The golden template of the 24-hour demos (deploy/release/demo_template.py), built and pruned the same way.
 DEMO_TEMPLATE_SCRIPT = 'deploy/release/demo_template.py'
@@ -1088,9 +1089,13 @@ class Releaser:
         registry_file = self.registry_file()
         if not registry_file.exists():
             return None
+        return self.read_registry(['node', str(checkout / 'deploy/shared/backup-binding.mjs'), option, str(registry_file)])[1]
+
+    def read_registry(self, argv: list[str]) -> tuple[int, str]:
+        """Run one ``backup-binding.mjs`` listing. The worker may be stopped meanwhile, so one that hangs is ended and refused by
+        the same name as one that fails."""
         try:
-            return self.run_command(['node', str(checkout / 'deploy/shared/backup-binding.mjs'), option, str(registry_file)],
-                                    timeout=cli.REGISTRY_TIMEOUT_SECONDS)[1]
+            return self.run_command(argv, timeout=cli.REGISTRY_TIMEOUT_SECONDS)
         except CommandFailed as error:
             detail = (f'the registry listing did not answer within {cli.REGISTRY_TIMEOUT_SECONDS} seconds'
                       if error.returncode == TIMED_OUT else '')
@@ -1109,9 +1114,7 @@ class Releaser:
     def bound_databases(self, checkout: Path) -> list[str]:
         """Every database the registry binds, retired tenants included: a retired tenant keeps its database until the drop."""
         try:
-            return cli.registry_databases(self.registry_file(), checkout / 'deploy/shared/backup-binding.mjs', self.run_command)
-        except CommandFailed:
-            raise ReleaseError('tenant_registry_unavailable') from None
+            return cli.registry_databases(self.registry_file(), checkout / 'deploy/shared/backup-binding.mjs', self.read_registry)
         except BackupError:
             raise ReleaseError('invalid_tenant_registry', EXIT_REFUSED) from None
 
@@ -1123,8 +1126,9 @@ class Releaser:
             try:
                 run['bound'] = self.bound_databases(self.checkout(run['commit']))
             except ReleaseError as error:
+                cause = f'{error.reason}: {error.detail}' if error.detail else error.reason
                 raise ReleaseError('bound_databases_unreadable', EXIT_REFUSED,
-                                   f'the record of {run["commit"]} has no bound database list and the registry cannot be read ({error.reason})') from None
+                                   f'the record of {run["commit"]} has no bound database list and the registry cannot be read ({cause})') from None
         return run['bound']
 
     def checked_tenant(self, item: dict) -> dict:
@@ -1530,11 +1534,13 @@ class Releaser:
             checks.append((RESTORE_ODOO_CONFIG_KEY, restore_path, {**self.child_env, 'LIWAN_RESTORE_ROLE': '1'}))
         for key, path, env in checks:
             try:
-                self.run_command(['python3', '-B', validator, path], env=env)
-            except CommandFailed:
-                raise ReleaseError('odoo_config_invalid', EXIT_REFUSED,
-                                   f'{path} ({key}) is rejected by deploy/shared/validate_odoo_config.py of '
-                                   f'{checkout.name}; fix the file before this release') from None
+                self.run_command(['python3', '-B', validator, path], env=env, timeout=CHECK_SCRIPT_TIMEOUT_SECONDS)
+            except CommandFailed as error:
+                if error.returncode == TIMED_OUT:
+                    problem = f'was not checked: deploy/shared/validate_odoo_config.py of {checkout.name} did not end within {CHECK_SCRIPT_TIMEOUT_SECONDS} seconds'
+                else:
+                    problem = f'is rejected by deploy/shared/validate_odoo_config.py of {checkout.name}; fix the file before this release'
+                raise ReleaseError('odoo_config_invalid', EXIT_REFUSED, f'{path} ({key}) {problem}') from None
 
     def adopt_odoo_config(self) -> None:
         """The rendered config replaces the live one (owner, group and mode were set when it was rendered); a second call, after
@@ -2236,7 +2242,7 @@ class Releaser:
             self.stop_worker()
             if isinstance(error, FencePersistenceError):
                 raise
-            raise ReleaseError('candidate_ingress_not_ready') from error
+            raise ReleaseError('candidate_ingress_not_ready', detail=error.detail if isinstance(error, ReleaseError) else '') from error
 
     def quiet_worker(self) -> None:
         """Fence and stop the worker before a committed release starts again: its permit let it run before the ingress failed, so
@@ -2355,7 +2361,7 @@ class Releaser:
             return
         try:
             _, modules = self.run_command(['python3', '-B', str(checkout / RELEASE_MODULES_SCRIPT), '--release-modules',
-                                           '--root', str(checkout)])
+                                           '--root', str(checkout)], timeout=CHECK_SCRIPT_TIMEOUT_SECONDS)
             _, output = self.run_command(
                 self.template_command(checkout, script, 'build') + ['--classification-dir', str(Path(state) / 'classifications'),
                                                                     '--modules', modules.strip()],
@@ -2869,6 +2875,8 @@ class Releaser:
                 self.require_restored_version(checkout, tenant)
         except CommandFailed as error:
             raise ReleaseError('rebuild_gate_failed', EXIT_REFUSED, f'{error}; nothing was changed') from None
+        except ReleaseError as error:  # a check that could not be made (the registry did not answer) is a refusal too
+            raise ReleaseError(error.reason, EXIT_REFUSED, error.detail) from None
         self.log(f'{len(tenants)} restored tenants and the control plane are verified')
 
     def require_tenant_restored(self, run: dict, checkout: Path, tenant: dict) -> None:
