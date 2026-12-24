@@ -411,10 +411,16 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     expect(await lapseRow(f.subscription)).toMatchObject({ state: 'pending', cause: 'trial_end' })
   })
 
+  const openedAttempts: string[] = []
+  // An attempt left live is looked up by every later reconciliation on this database, against a provider that never heard of it.
+  afterEach(async () => {
+    await pool.query("UPDATE payment_attempts SET status='canceled',updated_at=now() WHERE id=ANY($1::uuid[]) AND status IN ('created','redirected','pending','unknown')", [openedAttempts.splice(0)])
+  })
   /** Opens a checkout payment at `openedAt`, as the database would have stamped it then. */
   async function openCheckoutPayment(f: Fixture, orderId: string, openedAt: Date) {
     const attempt = await createPaymentAttempt(pool, { order_id: orderId, customer_id: f.customer, adapter, returnOrigin: origin, now: openedAt })
     await pool.query('UPDATE payment_attempts SET created_at=$2 WHERE id=$1', [attempt.id, openedAt])
+    openedAttempts.push(attempt.id)
     return attempt
   }
   async function capture(providerRef: string, at: Date) {
@@ -1110,14 +1116,23 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     await lapse(bad)
     await lapse(good)
     const badRow = await row(bad.subscription)
-    await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER USER')
+    const { snapshot } = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [badRow.applied_revision_id])).rows[0]
+    const rewriteSnapshot = async (value: unknown) => {
+      await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER USER')
+      try {
+        await pool.query('UPDATE subscription_revisions SET snapshot=$2 WHERE id=$1', [badRow.applied_revision_id, value])
+      } finally { await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER USER') }
+    }
+    await rewriteSnapshot({ ...snapshot, plan_revision_id: randomUUID() })
     try {
-      await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{plan_revision_id}',to_jsonb($2::text)) WHERE id=$1",
-        [badRow.applied_revision_id, randomUUID()])
-    } finally { await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER USER') }
-    await expect(processFreeBaseLocks(pool, { now, adapter })).rejects.toMatchObject({ code: 'not_found' })
-    expect(await lapseRow(bad.subscription)).toMatchObject({ state: 'pending', reason: 'not_found' })
-    expect(await lapseRow(good.subscription)).toMatchObject({ state: 'ordered' })
+      await expect(processFreeBaseLocks(pool, { now, adapter })).rejects.toMatchObject({ code: 'not_found' })
+      expect(await lapseRow(bad.subscription)).toMatchObject({ state: 'pending', reason: 'not_found' })
+      expect(await lapseRow(good.subscription)).toMatchObject({ state: 'ordered' })
+    } finally {
+      // A poisoned lock left due would fail every later free-base run on this database.
+      await pool.query('DELETE FROM free_base_locks WHERE subscription_id=$1', [bad.subscription])
+      await rewriteSnapshot(snapshot)
+    }
   })
 
   // Owner decision 2026-11-13: recording the refund of the customer's first payment drops the subscription to the free base.
