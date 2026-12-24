@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileScript, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
 import * as Vue from 'vue'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +9,7 @@ import { LoginChannelsSchema, LoginStepSchema, LoginVerifyResultSchema } from '@
 import { errorCode, errorKey, errorSeconds, errorStatus, offeredChannels, preferredChannel } from '../../components/auth/loginFlow'
 import { findWorkspaceUrlFromOrigin } from '../../components/auth/workspaceHost'
 import { postLoginPath } from '../../utils/accessPolicy'
+import { DEMO_EXPIRED, sessionEndReason } from '../../utils/tenantSuspension'
 
 const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
 const stripImports = (s: string) => s.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
@@ -27,23 +29,30 @@ interface MountLoginOptions {
   tenancyMode?: string
   customerCommercialEnabled?: boolean | string
   customerCommercialPublicOrigin?: string
+  reason?: string
+  demoHost?: boolean
+  demoSiteUrl?: string | null
 }
 
-function mountLogin(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptions = {}) {
+const compiledLogin = (inlineTemplate: boolean) => compileScript(parse(source, { filename }).descriptor, { id: 'login-page', inlineTemplate })
+  .content.replace(/\bimport\.meta\.server\b/g, '__isServer')
+
+/** Everything the page imports or auto-imports, and the spies a test reads. */
+function loginBindings(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptions) {
   if (options.tenancyMode === undefined) delete process.env.LIWAN_TENANCY_MODE
   else process.env.LIWAN_TENANCY_MODE = options.tenancyMode
-  const descriptor = parse(source, { filename }).descriptor
-  const script = stripImports(compileScript(descriptor, { id: 'login-page' }).content)
-    .replace(/\bimport\.meta\.server\b/g, '__isServer')
-    .replace('export default', 'return')
   const navigateTo = vi.fn()
   const refresh = vi.fn().mockResolvedValue(undefined)
+  const reportSessionEnd = vi.fn()
   let headFactory: (() => { title: string }) | undefined
   const bindings = {
     __isServer: options.isServer ?? true,
     LoginChannelsSchema, LoginStepSchema, LoginVerifyResultSchema,
     LoginCodeStep: {},
     errorCode, errorKey, errorSeconds, errorStatus, offeredChannels, preferredChannel, findWorkspaceUrlFromOrigin, postLoginPath,
+    DEMO_EXPIRED, sessionEndReason, reportSessionEnd,
+    useDemoHost: () => Vue.ref(options.demoHost ?? false),
+    useDemoSiteUrls: () => Vue.ref({ siteUrl: options.demoSiteUrl ?? null, expiredUrl: null }),
     _defineComponent: Vue.defineComponent, computed: Vue.computed, reactive: Vue.reactive, ref: Vue.ref,
     onBeforeMount: () => {}, onMounted: () => {},
     definePageMeta: () => {},
@@ -51,7 +60,7 @@ function mountLogin(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptions 
     useHydrated: () => Vue.ref(options.hydrated ?? true),
     useI18n: () => ({ t: (key: string) => key }),
     useBranding: () => ({ branding: Vue.ref(options.branding ?? null) }),
-    useRoute: () => ({ query: {} }),
+    useRoute: () => ({ query: options.reason ? { reason: options.reason } : {} }),
     useRequestURL: () => new URL('https://acme.liwan.example/login'),
     useState: <T>(_key: string, init: () => T) => Vue.ref(init()),
     useRuntimeConfig: () => ({
@@ -62,10 +71,35 @@ function mountLogin(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptions 
     navigateTo,
     $fetch: fetch,
   }
+  return { bindings, navigateTo, reportSessionEnd, headTitle: () => headFactory?.().title }
+}
+
+function mountLogin(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptions = {}) {
+  const { bindings, ...spies } = loginBindings(fetch, options)
+  const script = stripImports(compiledLogin(false)).replace('export default', 'return')
   const state = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings)).setup({}, { expose: () => {} })
   state.state.login = 'sara@acme.sa'
   state.state.password = 'secret-password'
-  return { state, navigateTo, headTitle: () => headFactory?.().title }
+  return { state, ...spies }
+}
+
+/** The password step as the server renders it. */
+function renderLogin(options: MountLoginOptions) {
+  const { bindings } = loginBindings(vi.fn(), options)
+  const code = ts.transpileModule(compiledLogin(true), { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText
+  const exports: { default?: Vue.Component } = {}
+  const require = (specifier: string) => (specifier === 'vue' ? Vue : { __esModule: true, default: {}, ...bindings })
+  new Function('require', 'exports', ...Object.keys(bindings), code)(require, exports, ...Object.values(bindings))
+  const app = Vue.createSSRApp(exports.default!)
+  app.config.globalProperties.$t = ((key: string) => key) as never
+  const Slot = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
+  const Alert = Vue.defineComponent({
+    props: { title: String, actions: Array as () => Array<{ label: string, to: string }> },
+    setup: props => () => Vue.h('div', [props.title, ...(props.actions ?? []).map(action => Vue.h('a', { href: action.to }, action.label))]),
+  })
+  for (const name of ['SharedStandalonePage', 'AuthLocaleToggle', 'AuthPasswordInput', 'UForm', 'UFormField', 'UInput', 'UButton']) app.component(name, Slot)
+  app.component('UAlert', Alert)
+  return renderToString(app)
 }
 
 describe('login page UX behaviors', () => {
@@ -141,6 +175,35 @@ describe('login page UX behaviors', () => {
       expect(state.sent.value).toBeNull()
       expect(state.errorMessage.value).toBe(message)
     }
+  })
+
+  it.each([
+    ['tenant_suspended', 'auth.tenantSuspended'],
+    ['demo_expired', 'auth.demoExpired'],
+    ['anything_else', null],
+  ])('explains on arrival why the session ended (reason=%s)', (reason, message) => {
+    expect(mountLogin(vi.fn(), { reason }).state.errorMessage.value).toBe(message)
+  })
+
+  it('reports an expired demo refused at sign-in, and no other refusal', async () => {
+    const expired = mountLogin(vi.fn().mockRejectedValue({ statusCode: 403, data: { code: 'demo_expired' } }))
+    await expired.state.submit()
+    expect(expired.reportSessionEnd).toHaveBeenCalledWith('demo_expired')
+    expect(expired.state.errorMessage.value).toBe('auth.demoExpired')
+
+    const suspended = mountLogin(vi.fn().mockRejectedValue({ statusCode: 403, data: { code: 'tenant_suspended' } }))
+    await suspended.state.submit()
+    expect(suspended.reportSessionEnd).not.toHaveBeenCalled()
+  })
+
+  it('says a demo host is a demo and links to the site demo page when one is configured', async () => {
+    const linked = await renderLogin({ demoHost: true, demoSiteUrl: 'https://site.example/demo' })
+    expect(linked).toContain('demo.loginNotice')
+    expect(linked).toContain('href="https://site.example/demo"')
+    const unlinked = await renderLogin({ demoHost: true })
+    expect(unlinked).toContain('demo.loginNotice')
+    expect(unlinked).not.toContain('href=')
+    expect(await renderLogin({})).not.toContain('demo.loginNotice')
   })
 
   it('guards against duplicate submit while a login request is already in flight', async () => {
