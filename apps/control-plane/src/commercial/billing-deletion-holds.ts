@@ -3,7 +3,6 @@ import type { DeletionHold, DeletionHoldProvider, DeletionWho, RenewalOutcome } 
 import { cancelRefusal } from './cancellation-rules.js'
 import { cancelRenewalOn } from './cancellation.js'
 import { disableAutoRenew } from './auto-renew.js'
-import { sourceOf } from '../entitlements/source.js'
 
 /** Billing's holds on a workspace deletion, in order. Money that moved after the window ended needs the vendor at once. */
 const HOLDS: readonly DeletionHold[] = [
@@ -33,11 +32,7 @@ async function stopRenewal(client: PoolClient, who: DeletionWho, customerId: str
   await disableAutoRenew(client, sub.id, { actor: who.actor, reason: `Workspace deletion confirmed (request ${requestId})` })
   if (sub.cancel_requested_at) return { outcome: 'already_cancelled', refusal: null }
   const refusal = await cancelRefusal(client, sub)
-  if (refusal) {
-    // Parked because another source feeds the tenant: that is not the free base, and the notice says so.
-    const parked = refusal === 'nothing_to_cancel' && !sub.renewal_at && sub.tenant_id && (await sourceOf(client, sub.tenant_id) ?? 'billing') !== 'billing'
-    return { outcome: 'not_cancellable', refusal: parked ? 'renewal_parked' : refusal }
-  }
+  if (refusal) return { outcome: 'not_cancellable', refusal }
   const now = (await client.query('SELECT now() AS now')).rows[0].now as Date
   await cancelRenewalOn(client, sub, { by: 'customer', actor: who.actor, reason: `Workspace deletion confirmed (request ${requestId})`, now, notify: false })
   return { outcome: 'cancelled', refusal: null }

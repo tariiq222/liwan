@@ -22,7 +22,7 @@ import { confirmDeletion, expireDeletionCodes, markDueDeletions, requestDeletion
 import { generateRenewals } from '../commercial/renewals.js'
 import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
 import { parkBillingSubscription } from '../commercial/billing-handover.js'
-import { renewalMayStillBill, sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
+import { sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from '../commercial/notice-timings.js'
 
 const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
@@ -282,13 +282,12 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
       await switchSource(tx, { tenantId: f.tenant, to, actor: 'cli:alice', reason: 'handed over' })
     })
     await confirmed(f)
-    expect(await row(f.customer)).toMatchObject({ state: 'confirmed', renewal_outcome: 'not_cancellable', renewal_refusal: 'renewal_parked' })
+    expect(await row(f.customer)).toMatchObject({ state: 'confirmed', renewal_outcome: 'not_cancellable', renewal_refusal: 'nothing_to_cancel' })
     await send()
     const { text } = mailsTo(f).at(-1)!
-    expect(text).toContain('اشتراكك يديره فريق ليوان، فلا يوجد تجديد تلقائي نوقفه. راسلنا إن كان لديك سؤال عنه.')
-    expect(text).toContain('The LiwanOS team manages your subscription, so there is no automatic renewal to stop. Write to us if you have a question about it.')
+    expect(text).toContain('اشتراكك يديره فريق ليوان، فلا يوقفه طلب الحذف تلقائيًا. راسلنا إن أردت إيقافه أو كان لديك سؤال.')
+    expect(text).toContain('The LiwanOS team manages your subscription, so this request does not stop it by itself. Write to us to have it stopped or with any question.')
     expect(text).not.toMatch(/free base|القاعدة المجانية/)
-    expect(renewalMayStillBill('not_cancellable', 'renewal_parked')).toBe(false)
   })
 
   it('keeps the free-base sentence for a tenant billing feeds that has nothing to cancel, whatever its renewal date', async () => {
@@ -300,6 +299,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     const { text } = mailsTo(f).at(-1)!
     expect(text).toContain('Your workspace is on the free base, so there is no paid renewal.')
     expect(text).toContain('مساحتك على القاعدة المجانية، فلا يوجد اشتراك مدفوع يتجدد.')
+    expect(text).not.toMatch(/LiwanOS team manages|يديره فريق ليوان/)
   })
 
   it('opens no new paid period for a tenant whose deletion is confirmed, and says plainly when the renewal could not be stopped', async () => {

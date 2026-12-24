@@ -425,7 +425,7 @@ suite('a manual grant that replaces billing during a trial (requires CONTROL_TES
     })
   })
 
-  it('clears the trial date a refunded conversion left ahead: refused while the money is in flight, then reported and audited', async () => {
+  it.each(['ahead', 'passed'] as const)('clears the trial date a refunded conversion left, %s: refused while the money is in flight, then reported and audited', async when => {
     const w = await trialWorkspace()
     const adapter = new SimulatorAdapter()
     const conversion = (await convertTrial(pool, { customer_id: w.customer, now: new Date(), returnOrigin })).order!.id
@@ -438,11 +438,14 @@ suite('a manual grant that replaces billing during a trial (requires CONTROL_TES
     expect(left).toMatchObject({ state: 'active', trial_outcome: 'converted', trial_ends_at: w.endsAt, target_revision_id: null })
     await expect(grant(w.tenant)).rejects.toThrow('the billing subscription has money in flight')
     await processRefundOutbox(pool, adapter)
-    expect(await grant(w.tenant, { dryRun: true })).toMatchObject({ outcome: 'would_grant', endedTrial: w.endsAt })
-    expect(await subscriptionRow(w)).toEqual(left)
-    expect(await grant(w.tenant)).toMatchObject({ outcome: 'granted', endedTrial: w.endsAt })
-    expect(await subscriptionRow(w)).toEqual({ ...left, trial_ends_at: null, renewal_at: null, revision: left.revision + 2 })
-    expect((await grantAudits(w))[0].metadata).toMatchObject({ ended_trial_ends_at: w.endsAt.toISOString() })
+    if (when === 'passed') await pool.query("UPDATE subscriptions SET trial_ends_at=now()-interval '1 day',revision=revision+1 WHERE id=$1", [w.subscription])
+    const unswept = await subscriptionRow(w)
+    expect(unswept).toMatchObject({ state: 'active', trial_ends_at: expect.any(Date) })
+    expect(await grant(w.tenant, { dryRun: true })).toMatchObject({ outcome: 'would_grant', endedTrial: unswept.trial_ends_at })
+    expect(await subscriptionRow(w)).toEqual(unswept)
+    expect(await grant(w.tenant)).toMatchObject({ outcome: 'granted', endedTrial: unswept.trial_ends_at })
+    expect(await subscriptionRow(w)).toEqual({ ...unswept, trial_ends_at: null, renewal_at: null, revision: unswept.revision + 2 })
+    expect((await grantAudits(w))[0].metadata).toMatchObject({ ended_trial_ends_at: unswept.trial_ends_at.toISOString() })
   })
 
   it('turns automatic renewal by saved card off with its own audit row, so no card-expiry warning follows', async () => {
