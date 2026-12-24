@@ -7,7 +7,7 @@ import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { formatCalendarDate, formatLiwanTime, isCalendarDate } from '@liwan/ui/app/composables/calendarDate'
 import { formatLocalDateTime } from '@/utils/meetingDateTime'
-import { parseMeetingListFilters, patchMeetingListQuery, type MeetingFilterPatch } from '@/utils/meetingListFilters'
+import { meetingViewOptions, meetingViewQuery, parseMeetingListFilters, patchMeetingListQuery, type MeetingFilterPatch } from '@/utils/meetingListFilters'
 import { calendarCoverage } from '@/utils/meetingWorkspace'
 import { meetingStateBadge, meetingStateBadgeProps } from '@/utils/meetingStatus'
 import { firstQuery } from '@/utils/routeQuery'
@@ -74,6 +74,11 @@ const scopeItems = computed(() => [
 ])
 function onScopeChange(value: unknown) {
   patchFilters({ mine: value === 'mine' })
+}
+const viewOptions = computed(() => meetingViewOptions(t))
+function onViewChange(value: string) {
+  if (value !== 'list' || !hydrated.value) return
+  void router.push({ path: '/meetings', query: meetingViewQuery({ ...routeFilters.value, q: search.value }) })
 }
 // The tone dot of an event chip, from the same tone map as the state pill.
 const STATE_DOT: Record<string, string> = { neutral: 'bg-accented', info: 'bg-info', success: 'bg-success', warning: 'bg-warning', destructive: 'bg-error', primary: 'bg-primary' }
@@ -249,6 +254,9 @@ function goToday() {
           </template>
           <template #scope>
             <SharedSegmentedControl data-testid="meeting-scope" :label="t('meetingsFilters.scope')" :items="scopeItems" :model-value="routeFilters.mine ? 'mine' : 'all'" :disabled="!hydrated" @update:model-value="onScopeChange" />
+          </template>
+          <template #view>
+            <SharedViewSwitch data-testid="meeting-view-switch" model-value="calendar" :options="viewOptions" @update:model-value="onViewChange" />
           </template>
           <!-- The dropdowns show their own choice; only the filters inherited from a link have no control. -->
           <template v-if="routeFilters.organizerId || routeFilters.seriesId" #active>
