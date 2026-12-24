@@ -25,6 +25,7 @@ from .fiscal_position import (
     resolve_template_record,
 )
 from .posting_gate import PostingRefused
+from .res_company import OUTSTANDING_PAYMENTS, OUTSTANDING_RECEIPTS
 
 DEDUCTED = 'D'
 GROSS = 'G'
@@ -46,7 +47,7 @@ LIQUIDITY = ('asset_cash', 'liability_credit_card')
 # The documents a non-resident party's receivable item may be refunded from: an invoice or a credit note.
 SALE_DOCUMENTS = ('out_invoice', 'out_refund', 'out_receipt')
 # The chart references of the inbound and outbound outstanding payment accounts (stock ``account.payment``).
-DEFAULT_OUTSTANDING = ('account_journal_payment_debit_account_id', 'account_journal_payment_credit_account_id')
+DEFAULT_OUTSTANDING = {'inbound': OUTSTANDING_RECEIPTS, 'outbound': OUTSTANDING_PAYMENTS}
 BILL_TYPES = ('in_invoice',)
 # The refusals of a settlement, each with its own remedy:
 # a service line of a non-resident vendor's bill carries no withholding tax (add it to the bill);
@@ -456,14 +457,19 @@ def advance_refusal(company):
     )
 
 
-def default_outstanding_accounts(company):
-    """The outstanding accounts a payment of ``company`` posts to when its payment method line names none: those of the
+def default_outstanding_account(company, payment_type):
+    """The outstanding account a payment of ``company`` posts to when its payment method line names none: the one of the
     chart of its root company, else its transfer account (stock ``account.payment._get_outstanding_account``). Read
     from the chart's references, so every caller gets the same answer."""
-    chart = company.env['account.chart.template']
+    xmlid = company.env['account.chart.template'].company_xmlid(DEFAULT_OUTSTANDING[payment_type], company.root_id)
+    return company.env.ref(xmlid, raise_if_not_found=False) or company.transfer_account_id
+
+
+def default_outstanding_accounts(company):
+    """The default outstanding accounts (``default_outstanding_account``) of both directions."""
     accounts = company.env['account.account']
-    for xmlid in DEFAULT_OUTSTANDING:
-        accounts |= company.env.ref(chart.company_xmlid(xmlid, company.root_id), raise_if_not_found=False) or company.transfer_account_id
+    for payment_type in DEFAULT_OUTSTANDING:
+        accounts |= default_outstanding_account(company, payment_type)
     return accounts
 
 

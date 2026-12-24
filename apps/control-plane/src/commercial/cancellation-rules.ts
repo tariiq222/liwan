@@ -44,6 +44,8 @@ export function cancelRefusalFromFacts(sub: Record<string, any>, facts: Cancella
   if (sub.state !== 'active') return 'subscription_past_due'
   if (sub.target_revision_id || facts.change_pending) return 'subscription_change_pending'
   if (facts.paid_renewal) return 'renewal_in_progress'
+  // A parked subscription (another source feeds the tenant) renews on no date, so there is no period end to cancel at.
+  if (!sub.renewal_at) return 'nothing_to_cancel'
   return owesAtRenewal(facts.pricing) ? null : 'nothing_to_cancel'
 }
 
