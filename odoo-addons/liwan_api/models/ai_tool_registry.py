@@ -86,14 +86,17 @@ def clip_text(text, limit=PREVIEW_TEXT_LIMIT):
     return f'{ISOLATE_START}{visible}{ISOLATE_END}'
 
 
-def read_tool(owner, feature_key, name, capability, description, path, properties, query, summary):
+def read_tool(owner, feature_key, name, capability, description, path, properties, query, summary, required=()):
     """The descriptor of a read tool over one GET route: ``description`` is ``(arabic, english)``, ``query`` maps the
-    route's query parameters to inputs (``$name``) or constants."""
+    route's query parameters to inputs (``$name``) or constants, and non-empty ``required`` names the mandatory inputs."""
+    input_schema = {'type': 'object', 'properties': properties, 'additionalProperties': False}
+    if required:
+        input_schema['required'] = list(required)
     return {
         'name': name, 'owner': owner, 'kind': 'read', 'capability': capability, 'feature_key': feature_key,
         'description_ar': description[0], 'description_en': description[1],
         'route': {'method': 'GET', 'path': path},
-        'input_schema': {'type': 'object', 'properties': properties, 'additionalProperties': False},
+        'input_schema': input_schema,
         'input_map': {'query': query} if query else {},
         'result_summary': summary,
     }
