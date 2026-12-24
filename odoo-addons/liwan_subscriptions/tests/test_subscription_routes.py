@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from odoo.tests import tagged
 
@@ -18,7 +18,8 @@ SUMMARY_KEYS = {
 }
 DETAIL_KEYS = SUMMARY_KEYS | {
     'today', 'seller', 'admin', 'paid_until', 'anchor_date', 'grace_ends_on', 'suspension_ends_on', 'ended_on', 'delivery_state',
-    'delivery_reason', 'workspace_url', 'lines', 'charges', 'refund', 'created_at',
+    'delivery_reason', 'workspace_url', 'usage_reported_at', 'delivery_failed_at', 'refund_due_at', 'lines', 'charges', 'refund',
+    'created_at',
 }
 
 
@@ -62,10 +63,32 @@ class TestSubscriptionReads(LiwanSubscriptionsCase):
         self.assertEqual(set(body), DETAIL_KEYS)
         self.assertEqual(body['admin'], {'name': 'Sara', 'login': 'sara@rowad.example.sa'})
         self.assertEqual(sorted(line['product_code'] for line in body['lines']), ['APP-CRM', 'APP-HELPDESK'])
-        self.assertEqual(set(body['lines'][0]), {'id', 'product_id', 'product_code', 'product_name', 'quantity', 'unit_price', 'free_until'})
+        self.assertEqual(set(body['lines'][0]), {
+            'id', 'product_id', 'product_code', 'product_name', 'quantity', 'unit_price', 'free_until', 'usage_used', 'usage_limit',
+        })
         self.assertEqual((body['charges'][0]['invoice_id'], body['charges'][0]['settlement']), (8001, None))
         self.assertEqual(body['refund'], {'allowed': False, 'reason': 'after_founding'})
         self.assertEqual(body['revision'], self.subscription.revision)
+
+    def test_the_detail_carries_the_usage_and_the_clocks_of_a_failed_delivery(self):
+        url = f'{SUBSCRIPTIONS}/{self.subscription.id}'
+        before = self.call(self.reader, 'GET', url)
+        self.assertEqual((before['usage_reported_at'], before['delivery_failed_at'], before['refund_due_at']), (None, None, None))
+        self.today = self.subscription.founding_ends_on
+        self.assertEqual(self.pay(self.subscription), 'applied')
+        self.moment = self.MOMENT
+        reported = self.MOMENT.replace(tzinfo=timezone.utc)
+        self.subscription._liwan_apply_delivery('failed', reported, reason='no capacity')
+        self.subscription._liwan_apply_usage([{'product_code': 'APP-CRM', 'used': 3, 'limit': 5}], reported)
+        self.moment = self.MOMENT + timedelta(hours=72)
+        self.subscription._liwan_settle_delivery_clock()
+        body = self.call(self.reader, 'GET', url)
+        self.assertEqual(
+            (body['usage_reported_at'], body['delivery_failed_at'], body['refund_due_at']),
+            ('2027-01-10T09:00:00Z', '2027-01-10T09:00:00Z', '2027-01-13T09:00:00Z'),
+        )
+        usage = {line['product_code']: (line['usage_used'], line['usage_limit']) for line in body['lines']}
+        self.assertEqual(usage, {'APP-CRM': (3.0, 5.0), 'APP-HELPDESK': (0.0, 0.0)})
 
     def test_the_log_is_newest_first_in_an_envelope(self):
         self.subscription._liwan_end('over')
