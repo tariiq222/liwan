@@ -83,14 +83,15 @@ require_in_main() {
   git rev-parse --verify --quiet origin/main > /dev/null || fail "origin/main is not fetched: check out with the full history"
   git merge-base --is-ancestor "$GITHUB_SHA" origin/main || fail "$GITHUB_SHA is not in main"
 }
-# The latest main push for the exact commit must have a single, fully successful
-# attempt. Read the run list again after fetching jobs: a new run or attempt may
-# have started while the jobs request was in flight.
+# The latest push or manual run of main for the exact commit must have a single, fully
+# successful attempt with every job of a full run (deploy/ci/lib/ci_gate.py). Read the
+# run list again after fetching jobs: a new run or attempt may have started while the
+# jobs request was in flight.
 require_full_ci() {
   local url runs selected run attempt jobs answer
   [ "${GITHUB_REPOSITORY:-}" = tariiq222/liwan ] || fail "full CI evidence must come from tariiq222/liwan"
   [ -n "${GITHUB_TOKEN:-}" ] || fail "GITHUB_TOKEN must allow reading Actions"
-  url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=100"
+  url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100"
   runs="$(api "$url")" || fail "cannot read the ci runs of $GITHUB_SHA from the GitHub API"
   selected="$(python3 -B deploy/ci/lib/ci_gate.py select --sha "$GITHUB_SHA" --runs <(printf '%s' "$runs"))" || fail "$selected"
   read -r run attempt <<< "$selected"

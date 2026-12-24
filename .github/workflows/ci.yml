@@ -22,13 +22,15 @@ permissions:
   contents: read
 
 # Draft events have their own group: a late draft event must not cancel a ready run.
-# A newer push to a ready PR cancels its older ready run. On main a running run always finishes (cancelling it left
-# main with no completed run while merges kept coming); GitHub keeps only the newest pending main run, and
-# that commit contains every earlier merge. A manual run has its own group. Each merge-queue entry
-# has its own gh-readonly-queue ref, so its run is never cancelled by another entry.
+# A newer push to a ready PR cancels its older ready run, and a newer push to main cancels the older main run. A
+# stretch of quick merges can therefore leave main with no completed push run; that is accepted to free runners,
+# because the newest commit contains every earlier merge. A superseded main run still runs ci-result (`if: always()`),
+# which fails; main-alert ignores it, because its commit is no longer the head of main. A manual run has its own
+# group, so no push cancels it. Each merge-queue entry has its own gh-readonly-queue ref, so its run is never
+# cancelled by another entry.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # The Postgres service container is ephemeral and reachable only from its own job, so these are throwaway values.
 env:
@@ -73,6 +75,11 @@ jobs:
           base="${PULL_REQUEST_BASE:-${MERGE_GROUP_BASE:-$PUSH_BEFORE}}"
           if [ -z "$base" ] || [ -z "${base//0/}" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             base=origin/main
+          fi
+          # A manual full run of main is release evidence like a push run, so its policy checks compare with the
+          # previous head of main (the first parent of the merge commit); origin/main would be the commit itself.
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            base="$(git rev-parse --verify 'HEAD^1')"
           fi
           # A pull request or merge-queue entry skips the slow stages and tests only the Odoo modules the
           # change affects; every other event (push to main, dispatch) keeps the whole matrix.

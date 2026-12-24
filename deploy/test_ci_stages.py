@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from tools.test_ci_workflow import workflow_jobs, workflow_run, workflow_runs
+from tools.test_ci_workflow import partial_dispatch_jobs, workflow_jobs, workflow_run, workflow_runs
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1327,7 +1327,7 @@ esac
         return folder, covered
 
     def ci_run(self, **changes):
-        """The push run of main for the tagged commit, green unless a test changes it."""
+        """A push run of main for the tagged commit, green unless a test changes it."""
         return workflow_run(self.main_sha, **changes)
 
     def ci_jobs(self, run=None, omit=(), **conclusions):
@@ -1472,19 +1472,54 @@ esac
     def test_a_tag_on_a_commit_without_a_completed_ci_run_on_main_is_refused(self):
         for name, runs in (('in progress', workflow_runs(self.ci_run(status='in_progress', conclusion=None))),
                            ('other branch', workflow_runs(self.ci_run(head_branch='feature'))),
-                           ('other event', workflow_runs(self.ci_run(event='workflow_dispatch'))),
+                           ('manual run of another branch',
+                            workflow_runs(self.ci_run(event='workflow_dispatch', head_branch='feature'))),
+                           ('other event', workflow_runs(self.ci_run(event='pull_request'))),
                            ('no run', workflow_runs())):
             with self.subTest(run=name):
                 process = self.run_publish('check', self.tag, ci_runs=runs)
                 self.assertEqual(process.returncode, 1)
-                self.assertIn('wait for it to finish' if name == 'in progress' else 'no push run of main', process.stderr)
+                self.assertIn('wait for it to finish' if name == 'in progress' else 'no push or workflow_dispatch run of main',
+                              process.stderr)
                 self.assertEqual(self.outputs(), {})
 
     def test_a_green_run_of_another_commit_refuses_the_tag(self):
         process = self.run_publish('check', self.tag, ci_runs=workflow_runs(self.ci_run(head_sha=self.other_sha)))
         self.assertEqual(process.returncode, 1)
-        self.assertIn(f'no push run of main for {self.main_sha}', process.stderr)
+        self.assertIn(f'no push or workflow_dispatch run of main for {self.main_sha}', process.stderr)
         self.assertEqual(self.outputs(), {})
+
+    def test_a_complete_manual_full_run_of_main_is_evidence_even_after_a_cancelled_push_run(self):
+        cancelled = self.ci_run(id=4241, conclusion='cancelled', created_at='2026-11-30T00:00:00Z')
+        manual = self.ci_run(event='workflow_dispatch')
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(manual, cancelled), ci_jobs=self.ci_jobs(manual))
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn('ci run 4242', process.stdout)
+        self.assertEqual(self.outputs(), {'state': 'build'})
+        requests = [call for call in self.calls() if '/actions/workflows/ci.yml/runs' in call]
+        self.assertEqual(len(requests), 2)
+        for call in requests:
+            self.assertIn(f'/runs?head_sha={self.main_sha}&branch=main&per_page=100', call)
+
+    def test_a_partial_manual_run_refuses_the_tag(self):
+        run = self.ci_run(event='workflow_dispatch')
+        jobs = partial_dispatch_jobs(run)
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(run),
+                                   ci_jobs={'total_count': len(jobs), 'jobs': jobs})
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('contract-fixtures', process.stderr)
+        self.assertEqual(self.outputs(), {})
+
+    def test_a_newer_run_that_is_not_green_blocks_an_older_green_one_of_the_other_event(self):
+        for older_event, newer_event in (('push', 'workflow_dispatch'), ('workflow_dispatch', 'push')):
+            older = self.ci_run(id=4241, event=older_event, created_at='2026-11-30T00:00:00Z')
+            for conclusion in ('cancelled', 'failure'):
+                with self.subTest(newer=newer_event, conclusion=conclusion):
+                    newer = self.ci_run(event=newer_event, conclusion=conclusion)
+                    process = self.run_publish('check', self.tag, ci_runs=workflow_runs(newer, older))
+                    self.assertEqual(process.returncode, 1)
+                    self.assertIn(f'concluded {conclusion}', process.stderr)
+                    self.assertEqual(self.outputs(), {})
 
     def test_a_stage_job_that_is_not_green_refuses_the_tag_and_is_named(self):
         for conclusion in ('failure', 'cancelled', 'skipped'):

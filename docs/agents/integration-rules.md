@@ -184,7 +184,11 @@ land together: it merges only those agreed branches with merge commits and goes 
    delete branches: the lane is kept for step 6, which returns it with `tools/wt.py done`. Quota or
    service exhaustion is a blocker to report, never a reason for a paid fallback.
 6. **Verify and synchronize.** Confirm the PR is merged and record its actual
-   merge SHA and post-merge CI result. Fetch and compare local/remote `main`.
+   merge SHA and post-merge CI result; when a newer merge cancelled that run, record the result of the newest
+   `main` run that contains the merge. Contract fixtures are compared only on pushes to `main` and full runs, with the
+   files committed in that tree, so the first complete run after a burst of merges names every fixture that differs: the
+   session that lands PRs reads the `contract-fixtures` job of each completed `main` run and reports a difference before the
+   next landing, and the release owner reads it on the candidate's run before a tag. Fetch and compare local/remote `main`.
    Fast-forward local `main` only when behind without divergence and clean,
    or after proving every dirty/untracked path is disjoint from the incoming
    changes (including directory collisions), saving a byte-level snapshot of
@@ -300,7 +304,7 @@ changes twice. A clean merge simulation proves textual compatibility only.
 Publish through a PR with current-head `ci-result` from GitHub Actions,
 resolved conversations and normal merge commits. The branch need not be up to
 date with `main` (owner decision 2026-10-27: the strict policy restarted CI on
-every concurrent merge); `ci` on `main` after each merge catches a semantic
+every concurrent merge); the `ci` run of the newest `main` commit catches a semantic
 conflict between two green PRs. Do not merge `main` into a running or green PR
 only because `main` moved (step 5). Merge PRs that turn green together where
 possible. No protection
@@ -315,7 +319,8 @@ required context whose producer no longer exists or bypass a stale gate.
 ## Release numbers
 
 Publishing a `release/19.0.X.Y.Z` tag requires explicit owner authorization. Under the
-approved release plan (2026-12-20), use the latest `.github/workflows/ci.yml` **push to main** for the exact
+approved release plan (2026-12-20), amended on 2026-12-24 by the coordinator of the runs-on-itself plan to accept a manual
+full run, use the newest `.github/workflows/ci.yml` **push run or manual full run on `main`** of the exact
 commit. Require a single completed, successful attempt with `scope`, all thirteen stage
 groups, every expected matrix entry, all four `contract-fixtures-record` shards, the
 `contract-fixtures` comparison and `ci-result`. The gate permits `main-alert`
@@ -324,9 +329,27 @@ so a workflow failure caused solely by `main-alert` also blocks release.
 
 Check the evidence before creating the tag. The publisher repeats the check before
 building. Wait for an active run and refuse missing, duplicate, skipped, cancelled,
-failed or mixed-attempt evidence. A manual dispatch, PR or older green run cannot
-supply missing evidence. If a selective retry reused earlier jobs, obtain a complete
-rerun of the same push before release. Fix actual failures at their source.
+failed or mixed-attempt evidence. A PR run, a merge-queue run, a partial dispatch (`full: false`) or an older
+green run cannot supply missing evidence. If a selective retry reused earlier jobs, obtain a complete
+rerun of the same run before release. Fix actual failures at their source.
+
+A newer merge cancels the push run of the commit before it, and a cancelled run is not evidence. To get a complete run
+of a candidate, dispatch one while the candidate is the head of `main`, then confirm its commit:
+
+```sh
+gh workflow run ci.yml --ref main -f full=true
+gh run list --workflow ci.yml --event workflow_dispatch --json databaseId,headSha,status,conclusion --limit 3
+```
+
+`headSha` must equal the candidate. The run stays on that commit and later merges do not cancel it, so landings need not
+pause. The newest run by creation time decides, and a re-run keeps its original time: a later `full: false` dispatch
+on the same commit blocks the release until a complete full run follows.
+
+`--ref` takes a branch or tag name, not a SHA, and the run must be on `main`. For a commit that is no longer the head,
+either release the current head or, with no `main` push run queued or in progress, re-run all jobs of its cancelled push
+run (`gh run rerun <run-id>`, never `--failed`). That re-run joins the concurrency group of `main` pushes: it cancels a
+newer `main` run in progress, which opens a false `ci-red` alert when that run is the head's, and the next merge cancels it.
+
 Inspect the immutable tags before choosing the next final numeric component.
 Release tags do not alter addon schema
 versions or authorize production deployment; those retain their own checks and

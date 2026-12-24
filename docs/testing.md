@@ -148,8 +148,9 @@ before merge, but does not prove a full run or owner authorization.
 preparation. A draft runs no stage; its aggregate is named `ci-draft`, ends green with a notice that no stage ran and never reports `ci-result`. Draft events use a separate
 concurrency group so a delayed draft event cannot cancel a ready run or replace its required `ci-result`. Marking it
 ready starts the run on the actual candidate and requests review. A newer push to the same PR cancels its older
-run. On `main` a running run always finishes; GitHub keeps only the newest pending `main` run, whose
-commit contains every earlier merge. A manual `workflow_dispatch` run is never cancelled by a push. The required
+run, and a newer push to `main` cancels the older `main` run: only the newest commit, which contains every earlier
+merge, gets the full run. A manual `workflow_dispatch` run is never cancelled by a push; of several manual runs on
+`main` one runs and one waits, and a third replaces the waiting one. The required
 status-check policy is current-head `ci-result` only. It fails if a selected stage
 was skipped or missing, or any stage failed/cancelled. Only unselected stages may
 be skipped. The branch need not be up to date with `main` (merge `main` in only on a
@@ -279,7 +280,7 @@ counted on their own.
 | Merge-queue entry (`merge_group`) | the same selection, from the queue base | the affected release modules; passed jobs omitted | skipped | skipped |
 | Push to `main` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | runs |
 | `workflow_dispatch`, `full: false` (the default) | what the diff from `origin/main` to the dispatched commit selects, without the pull-request narrowing; a commit equal to `origin/main` selects `static` alone | every module; nothing omitted | skipped | skipped |
-| `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | skipped |
+| `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`); on `main` the static policies compare with the commit's first parent, as on a push | every module, every shard and group; nothing omitted | runs | skipped |
 
 A documentation-only pull request runs only the `policies` part of `static`. In every row `ci-result` runs last of
 the stage jobs and fails when a selected stage is missing, skipped or red. Skipping the two contract jobs is
@@ -287,11 +288,11 @@ allowed only in the rows marked skipped. `main-alert` runs after `ci-result` and
 
 #### The release-tag rule and the run it reads
 
-Follow [Release numbers](agents/integration-rules.md#release-numbers). Inspect the latest push
+Follow [Release numbers](agents/integration-rules.md#release-numbers), which also says how to get a complete run
+of the release commit when a newer merge cancelled its push run. Inspect the newest push or manual run on `main`
 for the exact SHA, including queued and running attempts. Check all expected jobs against the
 full matrix for that checkout. A rerun can include earlier jobs with new IDs and a new attempt
-number. Compare job start times with the attempt start as well. The manual full run remains
-available for diagnosis.
+number. Compare job start times with the attempt start as well.
 
 Before tagging, use a clean checkout of the exact target, fetch `origin/main` and
 supply a read-only Actions credential through the operator environment. Run
