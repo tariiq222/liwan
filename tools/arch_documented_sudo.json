@@ -345,6 +345,11 @@
       "kind": "own_design",
       "reason": "liwan_customers privacy erase completeness: `self.env[model_name].sudo().with_context(active_test=False).search_count(domain)` in `liwan.customers.privacy.service._liwan_elevated_count`, the only elevated read of the erase: a COUNT of the records that reference the customer, never a field value, compared with the count the caller sees so that an erase never reports success while records are left (the elevated number only decides a boolean: every `count` shown to the caller is the unelevated one); blocked by the missing model ACL of an application the administrator holds no role in (search_count raises AccessError) and by record rules, the company fence of odoo-addons/liwan_core/models/ir_rule.py and visibility policies such as the CRM lead rule, which return fewer rows with no error, so an unelevated count would hide the records the erase cannot reach. Only model keys, the caller's own counts and the boolean reach the caller."
     },
+    "odoo-addons/liwan_customers/models/res_partner.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "contacts that follow a contact out of its customer: `self.env['res.partner'].sudo().with_context(active_test=False)` in `ResPartner._liwan_former_customers`, called inside the contact write that `liwan.customers.service` or the superuser already passed. It searches the non-company contacts under the ones that left and reads only their `parent_id`; nothing is written through it and the records go to the `_liwan_contacts_left` overrides in the caller's own environment, never to a response. Blocked by the stock record rule `base.res_partner_rule` with the company fence of odoo-addons/liwan_core/models/ir_rule.py `_liwan_fresh_company_domain`, which hide a contact owned by another branch under the shared contact being moved. Stock recomputes `commercial_partner_id` for the hidden ones as well, so an unelevated search would move them to the new customer without announcing it, and their invoices and orders would follow it. Kind `required`: no right the caller could hold covers another branch's contact."
+    },
     "odoo-addons/liwan_products/models/products_settings.py": {
       "count": 1,
       "kind": "own_design",
@@ -499,6 +504,11 @@
       "count": 3,
       "kind": "public_entry",
       "reason": "liwan_payments saves a payer's card for one payable document whose access token a public route already verified: `self.env['payment.provider'].sudo().search(...)` in `_liwan_provider` finds the document company's enabled gateway that keeps cards and reads its system-only keys (the publishable key and the secret key `_liwan_moyasar_fetch_token` authenticates with), `hmac(self.env(su=True), ...)` in `_liwan_signature` signs the consent state with the database secret, which `odoo.tools.hmac` reads from the system-only `ir.config_parameter` table, and `self.env['payment.token'].sudo()._liwan_save_card(...)` in `_liwan_finish` creates the saved card only from a token the gateway itself reports active with the signed state in its metadata; the public payer has no session and is blocked by the system-only `payment_provider_system` and `payment_token_system` ACL rows, the `base.group_system` field groups on the gateway keys and the system-only `ir.config_parameter` ACL row, as the payer service elevates them for the same document."
+    },
+    "odoo-addons/liwan_payments_customers/models/res_partner.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "orders and quotations of a contact that leaves its customer: `self.env['sale.order'].sudo()` in `ResPartner._liwan_contacts_left`, called inside the contact write that `liwan.customers.service` already authorised. It searches the orders whose customer, invoice or delivery address is the departed contact and `_liwan_readdress_order` writes only those three addresses, only where they name the contact, to the customer it left; stock's `sale_stock` gives the transfers of the order the same delivery address in that environment. No caller value reaches the write and nothing is returned. Blocked by the `sale.order` ACL, whose write rows belong to `sales_team.group_sale_salesman`, `account.group_account_invoice` and the privacy erase (a holder of `customers.manage` has none of them), by stock's `sale.sale_order_personal_rule`, which hides a colleague's orders from a salesperson, and by the per-company capability fence of `ir.rule._liwan_fresh_company_domain`, which hides the orders another branch made with the same shared contact: leaving one behind would invoice the former customer's order to the new one."
     }
   }
 }

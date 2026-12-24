@@ -78,6 +78,18 @@ class TestContactsLeft(TransactionCase):
                 self.assertEqual((below | archived).commercial_partner_id, customer)
                 self.assertEqual(self.calls, [{self.contact: former, below: former, archived: former}])
 
+    def test_a_follower_hidden_from_the_caller_is_in_it(self):
+        writer = new_test_user(self.env, login='contacts_left_branch', groups=WRITER_GROUPS)
+        other_branch = self.env['res.company'].create({'name': 'Contacts left branch', 'parent_id': self.env.company.id})
+        hidden = self.contact_under(self.contact, 'Hidden below', company_id=other_branch.id)
+        below = self.contact_under(hidden, 'Below the hidden one')
+        self.env.invalidate_all()
+        self.assertFalse(hidden.with_user(writer).has_access('read'))
+        self.service.with_user(writer)._liwan_update(self.contact.with_user(writer), {'parent_id': self.new.id})
+        self.assertEqual((hidden | below).commercial_partner_id, self.new)
+        self.assertEqual(self.calls, [{self.contact: self.old, hidden: self.old, below: self.old}])
+        self.assertEqual({(contact.env.uid, contact.env.su) for contact in self.calls[0]}, {(writer.id, False)})
+
     def test_it_runs_in_the_environment_of_the_caller(self):
         writer = new_test_user(self.env, login='contacts_left_writer', groups=WRITER_GROUPS)
         service = self.service.with_user(writer)

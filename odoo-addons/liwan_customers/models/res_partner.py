@@ -117,25 +117,29 @@ class ResPartner(models.Model):
         """``{contact: the customer it left}`` once the contacts of ``links`` (``_liwan_contact_links``) were written.
 
         A contact left when its own parent or company flag changed and its customer with it; the contacts under it follow
-        it, archived ones included. One that only follows a customer that became a contact did not leave it.
+        it, archived ones included. One that only follows a customer that became a contact did not leave it. The followers
+        are searched elevated: stock moves the ones a record rule hides from the caller too. The keys are in the caller's
+        environment.
         """
         former = {
             contact: customer for contact, (parent, customer) in links.items()
             if contact.commercial_partner_id != customer and (contact.is_company or contact.parent_id != parent)
         }
+        partners = self.env['res.partner'].sudo().with_context(active_test=False)
         level = list(former)
         while level:
-            level = self.with_context(active_test=False).search([
+            level = partners.search([
                 ('parent_id', 'in', [contact.id for contact in level]), ('is_company', '=', False),
                 ('id', 'not in', [contact.id for contact in former]),
-            ]).with_env(self.env)
-            former.update({contact: former[contact.parent_id] for contact in level})
+            ])
+            former.update({contact.with_env(self.env): former[contact.parent_id] for contact in level})
         return former
 
     @api.model
     def _liwan_contacts_left(self, former):
         """Contacts left their customer in the write that just ended: ``former`` is ``{contact: the res.partner that was its
         commercial partner before}``. Called once per write, in the caller's own environment, and only when a contact left.
+        The map may hold contacts the caller cannot read, so an override reads their fields with ``sudo()``.
         Nothing here: the owner of a document that names a contact extends it through ``super()``."""
 
     def _fields_sync(self, values):

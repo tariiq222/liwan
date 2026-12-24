@@ -64,8 +64,8 @@ no application.
   row (read for internal users, read and write for `group_cap_customers_settings_manage`, no create or unlink) and one
   record rule on `base.group_user` limited to the `res.partner.properties` row, so the settings manager writes the
   definition as the caller and no other model's definition is readable or writable through those rows. The route
-  checks the capability in the working and the root company. The one `sudo()` of the addon counts and clears values
-  that the company fence hides from the root manager (`_liwan_every_party`).
+  checks the capability in the working and the root company. The `sudo()` of `_liwan_every_party` counts and
+  clears values that the company fence hides from the root manager.
 - `GET /api/v1/customers/settings/countries` lists the countries (`{id, code, name}`, by name in the session's
   language, no paging) for the phone country setting and the country of a customer's address; it needs
   `customers.manage` or `customers.settings.manage` in the working company.
@@ -132,7 +132,9 @@ commercial partner before the write}`. This addon does nothing in it; another ad
 - The `res.partner` write override calls it after `super().write()`, once per write and only when a contact left, in the
   caller's own environment, superuser writes included.
 - A contact leaves when it gets a parent of another customer, loses its parent or becomes a company. The contacts under
-  it that follow it are in `former` too, archived ones included, as far as the caller's record rules show them.
+  it that follow it are in `former` too, archived ones and the ones a record rule hides from the caller included,
+  because stock moves them all. The map may hold contacts the caller cannot read, so an override reads their fields with
+  `sudo()`.
 - A rename, an archive and any other write never call it. Neither does a customer that becomes a contact, for itself or
   for the contacts that follow it.
 - Only an ORM write reaches it. Deleting the parent (the database clears `parent_id`) and the SQL updates of the stock
