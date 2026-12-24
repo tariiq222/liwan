@@ -680,7 +680,7 @@ export function packCreditTotal(db: Queryable, customerId: string, kind: 'ai'): 
 export const billingSourceReleaseSink: ReleaseSink
 export function recoverDeliveries(pool: Pool, now: Date): Promise<void>
 export function handOver(pool: Pool, input: { tenantId: string; subscriptionId: string; actor: string; reason: string }, ctx: BillingSourceContext): Promise<void>
-// in commercial/billing-handover.ts, shared with the manual grant: parkBillingSubscription(client, tenantId), assertBillingSettled(client, tenantId, { moneyAllowed })
+// in commercial/billing-handover.ts, shared with the manual grant: parkBillingSubscription(client, tenantId), assertBillingSettled(client, tenantId, { moneyAllowed, trialEnds? })
 export function bindSubscription(client: PoolClient, input: { subscriptionId: string; tenantId: string }): Promise<void>
 // seam additions (C): source.ts, store.ts, lifecycle.ts, delivery.ts
 export type TenantSource = 'billing' | 'billing_source' | 'manual'

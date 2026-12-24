@@ -1,4 +1,5 @@
 import type { Pool } from 'pg'
+import { billingFedSql } from '../entitlements/billing-fed.js'
 import type { MailAdapter } from './mail-adapter.js'
 import { englishWorkspaceName, sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow } from './outbox.js'
@@ -9,7 +10,7 @@ import { BUSINESS_TIME_ZONE, TENANT_DELETION_HOLD_HOURS, TENANT_DELETION_LAST_CA
 import { DELETION_CODE_TTL_MINUTES, TENANT_DELETION_NOTICE_KIND, type DeletionNoticePayload } from './tenant-deletion.js'
 
 type Language = 'ar' | 'en'
-export type DeletionNoticeContext = { name: string; origin?: string | null; tenantHost?: boolean; due_on: string | null; final_at: string | null; cards_unremoved?: number; relay_skipped?: boolean; renewal_outcome: string | null; renewal_refusal: string | null }
+export type DeletionNoticeContext = { name: string; origin?: string | null; tenantHost?: boolean; due_on: string | null; final_at: string | null; cards_unremoved?: number; relay_skipped?: boolean; team_managed?: boolean; renewal_outcome: string | null; renewal_refusal: string | null }
 
 /** Why the paid renewal could not be stopped, in words, for the customer and the owner. */
 const REFUSAL_WORDS: Record<string, Record<Language, string>> = {
@@ -79,6 +80,11 @@ function renewalSentence(context: DeletionNoticeContext): Bi {
   const { renewal_outcome: outcome, renewal_refusal: refusal } = context
   if (outcome === 'cancelled') return { ar: 'ألغينا تجديد اشتراكك المدفوع حتى لا تُفوتَر مرة أخرى. لا نرد مبالغ مدفوعة بسبب الحذف.', en: 'We cancelled the renewal of your paid subscription so you are not billed again. A deletion does not refund what you already paid.' }
   if (outcome === 'already_cancelled') return { ar: 'تجديد اشتراكك ملغى أصلًا.', en: 'Your subscription renewal was already cancelled.' }
+  // A tenant another source feeds has its renewal parked: nothing to cancel there is not the free base.
+  if (context.team_managed && outcome === 'not_cancellable' && refusal === 'nothing_to_cancel') return {
+    ar: 'اشتراكك يديره فريق ليوان، فلا يوقفه طلب الحذف تلقائيًا. راسلنا إن أردت إيقافه أو كان لديك سؤال.',
+    en: 'The LiwanOS team manages your subscription, so this request does not stop it by itself. Write to us to have it stopped or with any question.',
+  }
   if (!renewalMayStillBill(outcome, refusal)) return { ar: 'مساحتك على القاعدة المجانية، فلا يوجد اشتراك مدفوع يتجدد.', en: 'Your workspace is on the free base, so there is no paid renewal.' }
   return {
     ar: `لم نوقف تجديد اشتراكك المدفوع لأن ${refusalWords(refusal, 'ar')}. لن نفتح فترة مدفوعة جديدة، لكن ما أُصدر من فواتير يبقى مستحقًا. راسلنا إن أردت إيقاف الاشتراك.`,
@@ -159,6 +165,7 @@ async function queueReminders(pool: Pool): Promise<void> {
 /** The recipient and wording context when the request is still in the state the notice is about; undefined when it moved on and the notice is stale. */
 async function liveContext(pool: Pool, payload: DeletionNoticePayload): Promise<(DeletionNoticeContext & { customer_id: string; admin_login: string | null; days_left: number }) | undefined> {
   const row = (await pool.query(`SELECT r.state,r.code_seq,(r.code_expires_at > now()) AS code_live,r.renewal_outcome,r.renewal_refusal,c.name,c.id AS customer_id,c.admin_login,
+      NOT ${billingFedSql('c')} AS team_managed,
       (r.due_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date::text AS due_on,
       COALESCE((SELECT (s.evidence->>'unremoved')::int FROM tenant_deletion_steps s WHERE s.request_id=r.id AND s.step='delete_cards'),0) AS cards_unremoved,
       EXISTS (SELECT 1 FROM tenant_deletion_steps s WHERE s.request_id=r.id AND s.step='unbind_relay' AND s.state='skipped') AS relay_skipped,
@@ -176,7 +183,7 @@ async function liveContext(pool: Pool, payload: DeletionNoticePayload): Promise<
     deleting: row.state === 'deleting',
     deleted: row.state === 'deleted',
   }[payload.type]
-  return live ? { name: row.name, customer_id: row.customer_id, admin_login: row.admin_login, due_on: row.due_on, final_at: row.final_at, cards_unremoved: row.cards_unremoved, relay_skipped: row.relay_skipped, days_left: row.days_left, renewal_outcome: row.renewal_outcome, renewal_refusal: row.renewal_refusal } : undefined
+  return live ? { name: row.name, customer_id: row.customer_id, admin_login: row.admin_login, due_on: row.due_on, final_at: row.final_at, cards_unremoved: row.cards_unremoved, relay_skipped: row.relay_skipped, team_managed: row.team_managed, days_left: row.days_left, renewal_outcome: row.renewal_outcome, renewal_refusal: row.renewal_refusal } : undefined
 }
 
 /**

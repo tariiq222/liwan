@@ -57,6 +57,9 @@ async function loadBook(db: Ask): Promise<Book> {
         -- holds the unpaid or refunded apps): what was applied up to the lock is not revenue. The lock order carries the kept items and is
         -- booked from the moment the lock was armed. A cancelled lock excludes only what an earlier lock on the same row excluded (excluded_until, kept when the row is rewritten), because a cancelled subscription did bill what it was configured with until its paid period ended.
         AND NOT EXISTS (SELECT 1 FROM free_base_locks l WHERE l.subscription_id = o.subscription_id AND COALESCE(fe.applied_at, o.effective_at, o.created_at) <= (CASE WHEN l.cause = 'cancelled' THEN l.excluded_until ELSE l.armed_at END))
+        -- A trial an operator ended by granting applications by hand never billed what it was configured with, and no trial end or lock is left to say
+        -- so. The grant names the trial end only while one was open: a conversion that was delivered has cleared it and stays in the book.
+        AND NOT EXISTS (SELECT 1 FROM audit_events g WHERE g.action = 'entitlement.manual_granted' AND g.subject = s.tenant_id::text AND g.metadata ? 'ended_trial_ends_at')
       ORDER BY o.subscription_id, r.revision`)).rows
   const tally = new Map<string, { n: number, exponent: number }>()
   for (const row of rows) tally.set(row.currency, { n: (tally.get(row.currency)?.n ?? 0) + 1, exponent: row.exponent })
