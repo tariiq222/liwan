@@ -19,8 +19,8 @@ from odoo.addons.liwan_core.models.protected_write import marked
 
 REFUSAL = ('forbidden', 403)
 SCOPE = 'fence_probe'
-# Without sudo, record rules or the protected ORM guard refuse these rows before the fence is reached.
-REFUSED_BEFORE_THE_FENCE = ('user unlink', 'company branch mode', 'company self-grant policy')
+# Without sudo, the protected write of ``res.company`` in this addon refuses these rows before the fence is reached.
+REFUSED_BEFORE_THE_FENCE = ('company branch mode', 'company self-grant policy')
 # Every table that says who has an account, what it may do and how it signs in.
 IDENTITY_TABLES = (
     'res_users', 'res_groups', 'res_groups_users_rel', 'res_groups_implied_rel', 'res_company_users_rel',
@@ -210,7 +210,9 @@ class TestSupportAccountAdministration(TransactionCase):
             write('user name', self.person, {'name': 'Renamed'}),
             write('user groups', self.person, {'group_ids': [Command.link(self.admin_group.id)]}),
             write('user companies', self.person, {'company_ids': [Command.unlink(self.branch.id)]}),
-            ('user unlink', lambda env: self.newcomer.with_env(env).unlink()),
+            # An account support can read, so the fence answers in every install; for one it cannot read see
+            # ``test_support_cannot_delete_an_account_it_cannot_read``.
+            ('user unlink', lambda env: self.stopped.with_env(env).unlink()),
             ('user deletion queued', lambda env: env['res.users.deletion'].create({'user_id': self.person.id})),
             write('contact email', self.person.partner_id, {'email': 'redirected@example.com'}),
             write('contact email emptied', self.person.partner_id, {'email': False}),
@@ -261,7 +263,7 @@ class TestSupportAccountAdministration(TransactionCase):
     def test_support_is_refused_every_change_the_customers_administrator_makes(self):
         """Each row is refused to support, with sudo and without, and changes something for the customer's administrator.
 
-        With sudo the fence refuses every row; without it, ordinary access control answers some rows first.
+        With sudo the fence refuses every row; without it, the protected company write answers two rows first.
 
         The access service answers the administrator as such. The generic ORM is closed to people, so those rows run in
         the administrator's elevated environment, the one stock side effects and services run in.
@@ -290,6 +292,19 @@ class TestSupportAccountAdministration(TransactionCase):
                     self.assertNotEqual(self.state(), before)
                 self.env.invalidate_all()
                 self.env.registry.clear_all_caches()
+
+    def test_support_cannot_delete_an_account_it_cannot_read(self):
+        """Without sudo the refusing layer is not pinned: stock ``mail`` reads the contact of a deleted user before the
+        fence, so where it is installed the read rule answers first, and elsewhere the fence does.
+        """
+        before = self.state()
+        with self.subTest(sudo=False):
+            with self.assertRaises(AccessError):
+                self.newcomer.with_env(self.env_of(self.support)).unlink()
+            self.assertEqual(self.state(), before)
+        with self.subTest(sudo=True):
+            self.assert_refused(lambda: self.newcomer.with_env(self.env_of(self.support, su=True)).unlink())
+            self.assertEqual(self.state(), before)
 
     def test_support_gives_itself_nothing(self):
         for su in (False, True):
