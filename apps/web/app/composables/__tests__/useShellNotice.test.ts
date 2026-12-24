@@ -61,3 +61,9 @@ it('re-reads the subscription when a page reports a change, so a confirmed and a
   expect(run.notice.value).toBeNull()
   expect(subscription).toHaveBeenCalledTimes(3)
 })
+
+it.each([true, false])('tells vendor support about the trial with no step to buy (root company: %s)', async (is_root_company) => {
+  const run = await mount({ role: 'vendor', capabilities: ['settings.branding.manage', 'access.roles.manage'], is_root_company })
+  expect(run.subscription).toHaveBeenCalledTimes(1)
+  expect(run.notice.value).toMatchObject({ key: 'trial_ending', messageKey: 'subscription.notice.support.trialEnding', action: { to: '/subscription' } })
+})

@@ -17,7 +17,7 @@ const hydrated = useHydrated()
 const { cards } = useAppCards({ assistant: false })
 const { pins, toggle } = useRailPins(() => cards.value.filter(card => card.pinnable).map(card => card.id))
 const { addons: availableAddons, loading: addonsLoading, failed: addonsFailed, refetch: refetchAddons } = useAvailableAddons()
-const { isSaas, canRead, canManage, catalog, loading: catalogLoading, failed: catalogFailed, refetch: refetchCatalog } = useSetupCatalog()
+const { isSaas, canRead, canManage, vendorSupport, catalog, loading: catalogLoading, failed: catalogFailed, refetch: refetchCatalog } = useSetupCatalog()
 
 const showCommercialAddons = computed(() => isSaas.value && canRead.value)
 const commercialLoading = computed(() => addonsLoading.value || catalogLoading.value)
@@ -103,7 +103,7 @@ function addonPrices(addon: AvailableAddonModel) {
     <section v-if="showCommercialAddons" class="space-y-3 border-t border-default pt-5" data-testid="setup-apps-addons">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h4 class="text-sm font-semibold text-highlighted">{{ t('setup.apps.addonsTitle') }}</h4>
-        <span class="text-xs text-muted">{{ t('setup.apps.addonsSubtitle') }}</span>
+        <span v-if="!vendorSupport" class="text-xs text-muted">{{ t('setup.apps.addonsSubtitle') }}</span>
       </div>
 
       <div v-if="commercialLoading && !availableAddons.length" class="grid gap-3 sm:grid-cols-2" aria-busy="true" data-testid="setup-apps-addons-loading">
@@ -154,7 +154,7 @@ function addonPrices(addon: AvailableAddonModel) {
                 />
               </span>
             </div>
-            <p v-if="!canManage" class="pt-1 text-xs text-muted">{{ t('subscription.addons.readOnlyHint') }}</p>
+            <p v-if="!canManage" class="pt-1 text-xs text-muted">{{ t(vendorSupport ? 'subscription.support.title' : 'subscription.addons.readOnlyHint') }}</p>
           </div>
           <UButton
             v-if="canManage"

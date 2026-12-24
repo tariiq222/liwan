@@ -93,6 +93,14 @@ describe('subscription navigation', () => {
       expect(paths).not.toContain('/subscription/change')
     } finally { vi.unstubAllGlobals() }
   })
+  it('gives vendor support the reads and no purchase step, in the root company too', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const paths = useNav({ ...settingsAdmin, role: 'vendor', is_root_company: true }).map(i => i.to)
+      expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches', '/subscription/invoices']))
+      expect(paths).not.toContain('/subscription/change')
+    } finally { vi.unstubAllGlobals() }
+  })
 })
 
 describe('contextual module links', () => {

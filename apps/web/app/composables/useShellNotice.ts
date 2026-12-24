@@ -1,6 +1,6 @@
 import { computed, ref, type ComputedRef } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
+import { isVendorSupportSession, sessionCustomerCapabilities } from '../utils/customerCapabilities'
 import { invoiceUnderReview } from '../utils/subscription'
 import { dismissNotice, isNoticeDismissed, noticeStorage, selectNotice, type NoticeSubscription, type ShellNotice } from '../utils/shellNotices'
 
@@ -70,6 +70,7 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
       platformState: me.value.platform?.state,
       userReadOnly: me.value.read_only,
       canManage: canManage.value,
+      vendorSupport: isVendorSupportSession(me.value),
       subscription: canRead.value && saas.value ? subscription.data.value ?? null : null,
       isDismissed: candidate => isNoticeDismissed(storage, candidate, now),
     })

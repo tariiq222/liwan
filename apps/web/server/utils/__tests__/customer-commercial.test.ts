@@ -43,11 +43,12 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('capability mapping', () => {
   it('settings administrators get the full customer set; settings readers read only; others nothing', () => {
-    expect(deriveCustomerCapabilities(['settings.branding.manage'])).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
-    expect(deriveCustomerCapabilities(['access.roles.manage'])).toContain('billing.read')
-    expect(deriveCustomerCapabilities(['access.users.read'])).toEqual(['subscription.read'])
-    expect(deriveCustomerCapabilities(['pmo.tasks.read', 'hr.employees.manage'])).toEqual([])
-    expect(deriveCustomerCapabilities(undefined)).toEqual([])
+    const derive = (capabilities: string[] | undefined) => deriveCustomerCapabilities({ role: 'employee', capabilities })
+    expect(derive(['settings.branding.manage'])).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
+    expect(derive(['access.roles.manage'])).toContain('billing.read')
+    expect(derive(['access.users.read'])).toEqual(['subscription.read'])
+    expect(derive(['pmo.tasks.read', 'hr.employees.manage'])).toEqual([])
+    expect(derive(undefined)).toEqual([])
   })
 })
 
@@ -212,6 +213,68 @@ describe('customer commercial BFF', () => {
     expect(rateLimitMutation('s', 1001)).toBe(false)
     expect(rateLimitMutation('other', 1001)).toBe(true)
     expect(rateLimitMutation('s', 62_000)).toBe(true)
+  })
+})
+
+describe('vendor support in the customer BFF', () => {
+  // What the support role holds, plus everything a system administrator holds: the role alone decides.
+  const SUPPORT_CAPABILITIES = ['settings.branding.manage', 'access.roles.manage', 'access.users.read', 'settings.company.vat.manage']
+  const support = { ...me(SUPPORT_CAPABILITIES), role: 'vendor' }
+  const asSession = (session: Record<string, unknown>, method: string, path: string, body?: string) => {
+    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body })
+    vi.mocked($fetch).mockResolvedValueOnce(session)
+    return raw
+  }
+  const principalOf = (raw: ReturnType<typeof setup>) => JSON.parse(Buffer.from((raw.mock.calls[0]![1].headers as Record<string, string>)['x-liwan-principal']!, 'base64').toString())
+  const refusal = { statusCode: 403, data: { code: 'support_cannot_decide' } }
+
+  const WRITES = [
+    'quotes', 'orders', 'orders/o1/payment-attempts', 'orders/o1/cancel', 'auto-renew', 'subscription/cancel', 'subscription/resume',
+    'trial/convert', 'trial/retry', 'payment-methods/pm1/remove', 'invoices/inv1/bank-transfer-claim', 'branch-quotes',
+    'deletion/request', 'deletion/confirm', 'deletion/withdraw',
+  ]
+  it.each(WRITES)('refuses POST %s and sends nothing to the control plane', async (path) => {
+    for (const session of [support, { ...support, is_root_company: false }, { ...support, read_only: true }]) {
+      const raw = asSession(session, 'POST', path, '{}')
+      await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject(refusal)
+      expect(raw).not.toHaveBeenCalled()
+      expect($fetch).toHaveBeenCalledOnce()
+    }
+  })
+  it.each(WRITES)('still forwards POST %s for the system administrator', async (path) => {
+    const raw = asSession({ ...me(SUPPORT_CAPABILITIES), role: 'admin' }, 'POST', path, '{}')
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(raw).toHaveBeenCalledOnce()
+    expect(principalOf(raw).capabilities).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read', 'tenant.delete'])
+  })
+  it.each([
+    ['GET', 'subscription'], ['GET', 'catalog'], ['GET', 'trial/end-preview'], ['GET', 'orders/o1'], ['GET', 'invoices'], ['GET', 'invoices/inv1'],
+    ['GET', 'invoices/inv1/bank-transfer'], ['GET', 'branches'], ['GET', 'usage'], ['GET', 'payment-methods'], ['GET', 'deletion'], ['POST', 'preview'],
+  ])('forwards the read %s %s with a principal that holds the two reads only', async (method, path) => {
+    const raw = asSession(support, method, path, method === 'POST' ? '{}' : undefined)
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(raw).toHaveBeenCalledOnce()
+    expect(principalOf(raw)).toMatchObject({ actor_id: '7', capabilities: ['subscription.read', 'billing.read'] })
+  })
+  it('gives a claim from the browser no weight: a field is rejected and a header is ignored', async () => {
+    const query = asSession(support, 'GET', 'subscription?capabilities=subscription.manage')
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400, data: { code: 'forbidden_field' } })
+    expect(query).not.toHaveBeenCalled()
+    const body = asSession(support, 'POST', 'preview', '{"capabilities":["subscription.manage"]}')
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400, data: { code: 'forbidden_field' } })
+    expect(body).not.toHaveBeenCalled()
+    const claimed = asSession(support, 'POST', 'orders', '{"role":"admin","quote_id":"q"}')
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject(refusal)
+    expect(claimed).not.toHaveBeenCalled()
+    const forged = setup({ headers: { 'x-liwan-principal': Buffer.from(JSON.stringify({ capabilities: ['subscription.manage'] })).toString('base64') } })
+    vi.mocked($fetch).mockResolvedValueOnce(support)
+    await forwardCustomerRequest({} as never)
+    expect(principalOf(forged).capabilities).toEqual(['subscription.read', 'billing.read'])
+  })
+  it('keeps subscription.manage for a customer role that holds settings.branding.manage', async () => {
+    const raw = asSession(me(['settings.branding.manage']), 'POST', 'orders', '{"quote_id":"q"}')
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(principalOf(raw).capabilities).toContain('subscription.manage')
   })
 })
 

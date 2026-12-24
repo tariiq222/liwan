@@ -345,6 +345,20 @@ describe('feedback send', () => {
   })
 
   it.each([
+    ['in the root company', {}], ['in a branch', { is_root_company: false }], ['with a read-only account', { read_only: true }],
+  ])('refuses vendor support the requests made in the customer name %s, and keeps its feedback', async (_where, change) => {
+    sessions['sid=sara'] = { status: 200, me: { ...ADMIN, role: 'vendor', ...change } }
+    for (const type of ['app_trial', 'subscription_change', 'subscription_cancel']) {
+      const { status, body } = await post({ body: { ...GOOD, type } })
+      expect([type, status]).toEqual([type, 403])
+      expect(body.data).toEqual({ code: 'support_cannot_decide' })
+    }
+    expect(intakeCalls).toHaveLength(0)
+    for (const type of ['feedback', 'issue']) expect((await post({ body: { ...GOOD, type } })).status).toBe(201)
+    expect(intakeCalls.map(call => call.body.type)).toEqual(['feedback', 'issue'])
+  })
+
+  it.each([
     ['an empty email and a login that is one', { email: '' }, { name: 'Sara Ahmad', email: 'sara@acme.test', login: 'sara@acme.test' }],
     ['an unusable email', { email: 'not-an-address' }, { name: 'Sara Ahmad', email: 'sara@acme.test', login: 'sara@acme.test' }],
     ['a name the contract refuses', { name: 'Sara\u202e' }, { name: 'sara@acme.test', email: 'sara@acme.test', login: 'sara@acme.test' }],
