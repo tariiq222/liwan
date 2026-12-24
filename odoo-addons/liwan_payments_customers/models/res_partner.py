@@ -30,15 +30,19 @@ class ResPartner(models.Model):
 
     @api.model
     def _liwan_readdress_order(self, order, addresses):
-        """Write the ``addresses`` of ``order`` and nothing else.
+        """Write the ``addresses`` of ``order`` and nothing else. A signed order that loses the contact as its customer
+        remembers it as the signer, once.
 
         Stock derives the price list, terms, fiscal position, salesperson, note and analytic distribution again from a
         written customer; ``protecting`` keeps what was agreed. With ``update_delivery_shipping_partner`` stock's
         ``sale_stock`` gives the order's transfers its new delivery address, instead of asking a person to do it.
         """
+        signer = {}
+        if 'partner_id' in addresses and not order.liwan_signer_id and (order.signed_by or order.signature):
+            signer = {'liwan_signer_id': order.partner_id.id}
         pinned = [
             ([field for field in records._fields.values() if field.store and field.compute and not field.related], records)
             for records in (order, order.order_line)
         ]
         with self.env.protecting(pinned):
-            order.with_context(update_delivery_shipping_partner=True).write(addresses)
+            order.with_context(update_delivery_shipping_partner=True).write({**addresses, **signer})

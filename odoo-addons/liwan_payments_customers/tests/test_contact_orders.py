@@ -153,6 +153,7 @@ class TestContactOrders(ContactOrdersCase):
         records = self.env['sale.order'].union(*orders.values())
         lines = records.order_line
         moved = {field: (self.contact.id, self.old.id) for field in ADDRESSES}
+        expected = {**dict.fromkeys(orders, moved), 'signed': {**moved, 'liwan_signer_id': (None, self.contact.id)}}
         for values in ({'parent_id': self.new.id}, {'parent_id': False}, {'is_company': True}):
             with self.subTest(values=values), self.env.cr.savepoint() as savepoint:
                 before, lines_before = self.rows('sale_order', records.ids), self.rows('sale_order_line', lines.ids)
@@ -160,7 +161,7 @@ class TestContactOrders(ContactOrdersCase):
                 self.leave(**values)
                 self.assertNotEqual(self.contact.commercial_partner_id, self.old)
                 changed = self.changes(before, self.rows('sale_order', records.ids))
-                self.assertEqual({name: changed.get(order.id) for name, order in orders.items()}, dict.fromkeys(orders, moved))
+                self.assertEqual({name: changed.get(order.id) for name, order in orders.items()}, expected)
                 self.assertEqual(
                     self.changes(lines_before, self.rows('sale_order_line', lines.ids)),
                     {line.id: {'order_partner_id': (self.contact.id, self.old.id)} for line in lines},

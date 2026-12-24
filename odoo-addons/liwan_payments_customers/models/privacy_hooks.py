@@ -30,7 +30,11 @@ def order_domain(partners):
 
 
 def order_signature_domain(partners):
-    return ['&', ('partner_id', 'in', partners.ids), '|', ('signed_by', '!=', False), ('signature', '!=', False)]
+    """The signed orders of ``partners`` and those they signed before they left the customer that keeps the order."""
+    return [
+        '&', '|', ('partner_id', 'in', partners.ids), ('liwan_signer_id', 'in', partners.ids),
+        '|', ('signed_by', '!=', False), ('signature', '!=', False),
+    ]
 
 
 def order_line_domain(partners):
@@ -50,9 +54,11 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
 
     Orders and their lines are commercial and accounting records: they keep the link to the customer, the numbers,
     the amounts and the ``signed_on`` timestamp, while personal signature copies (``signed_by`` and the ``signature``
-    image attachment) are cleared. A transaction keeps its reference, state, amount and links too, and loses the copy of
-    the payer's name, e-mail, phone and address it took at checkout: the payment itself is evidenced by the payment and
-    the posted invoice (Finance), whose retention is the law's, and the gateway keeps its own record under its reference.
+    image attachment) are cleared. An order a contact signed before it left its customer is that customer's: for the
+    contact only the signature is covered, and the export gives the order's number and ``signed_by`` alone.
+    A transaction keeps its reference, state, amount and links too, and loses the copy of the payer's name, e-mail,
+    phone and address it took at checkout: the payment itself is evidenced by the payment and the posted invoice
+    (Finance), whose retention is the law's, and the gateway keeps its own record under its reference.
     A saved payment method (a card reference) is archived, and its details and gateway reference are replaced.
     """
     _inherit = 'liwan.customers.privacy.hooks'
@@ -83,7 +89,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
         return {
             ORDER_KEY: orders,
             ORDER_LINE_KEY: search('sale.order.line', order_line_domain(partners)),
-            ORDER_SIGNATURE_KEY: orders.filtered(lambda order: order.signed_by or order.signature),
+            ORDER_SIGNATURE_KEY: search('sale.order', order_signature_domain(partners)),
             TRANSACTION_KEY: search('payment.transaction', transaction_domain(partners)),
             TOKEN_KEY: search('payment.token', token_domain(partners)),
         }
@@ -101,6 +107,13 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
                     [order.id, order.name, order.partner_id.id, order.date_order, order.state, order.amount_untaxed,
                      order.amount_tax, order.amount_total, order.currency_id.name, order.signed_by or None]
                     for order in subject[ORDER_KEY]
+                ],
+            },
+            {
+                'key': ORDER_SIGNATURE_KEY, 'title': 'Signatures on other orders',
+                'header': ['number', 'signed_by'],
+                'rows': [
+                    [order.name, order.signed_by or None] for order in subject[ORDER_SIGNATURE_KEY] - subject[ORDER_KEY]
                 ],
             },
             {

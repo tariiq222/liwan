@@ -2,7 +2,7 @@
 {
     'name': 'liwan Payments and Customers',
     'summary': 'liwan platform: what online payments hold about a customer, in its privacy export and erase',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -10,7 +10,8 @@
     # neither may depend on the other (spec R4), so the hooks that declare what payments hold about a customer live
     # here. Installed by Odoo as soon as both are. It owns the privacy hook of the online orders (sale.order and its
     # lines), the payment transactions and the saved payment tokens, and the ACL rows that let the privacy
-    # capabilities of liwan_customers read and clear them in the caller's own environment.
+    # capabilities of liwan_customers read and clear them in the caller's own environment. It also keeps the orders of a
+    # contact that leaves its customer with that customer, and remembers whose signature such an order carries.
     'depends': ['liwan_payments', 'liwan_customers'],
     'auto_install': ['liwan_payments', 'liwan_customers'],
     'data': [
