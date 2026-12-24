@@ -1,10 +1,11 @@
 import type { Pool } from 'pg'
 import type { Config } from '../config.js'
 
-/** The HTTP routes' rule (reasonRequestSchema): trim first, then 3-1000 characters. */
+/** Trim first, then 3-1000 characters, counted as the database's own checks count them: a character outside the basic plane (an emoji) is one, not two. */
 export function reason(text: string | undefined): string {
   const trimmed = text?.trim()
-  if (!trimmed || trimmed.length < 3 || trimmed.length > 1000) throw new Error('reason of 3-1000 characters required')
+  const characters = [...trimmed ?? ''].length
+  if (!trimmed || characters < 3 || characters > 1000) throw new Error('reason of 3-1000 characters required')
   return trimmed
 }
 

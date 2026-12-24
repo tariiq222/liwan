@@ -6,7 +6,9 @@ const id = '0b6f3f3e-5f0e-4a43-9f43-6d1f0b5a7c11'
 describe('admin CLI argument helpers', () => {
   it('trims the reason and keeps the 3-1000 character rule', () => {
     expect(reason('  needs a pause  ')).toBe('needs a pause')
-    for (const bad of [undefined, '', '  ab  ', 'x'.repeat(1001)]) expect(() => reason(bad)).toThrow('reason of 3-1000 characters required')
+    // An emoji is one character here, as it is in the database, though JavaScript counts two.
+    for (const good of ['\u{1F600}ab', '\u{1F600}'.repeat(1000)]) expect(reason(good)).toBe(good)
+    for (const bad of [undefined, '', '  ab  ', 'x'.repeat(1001), '\u{1F600}a', '\u{1F600}'.repeat(1001)]) expect(() => reason(bad)).toThrow('reason of 3-1000 characters required')
   })
   it('accepts a lower-case UUID only', () => {
     expect(uuid(id)).toBe(id)
