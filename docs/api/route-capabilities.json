@@ -6261,6 +6261,18 @@
       "handler": "get_working_hours",
       "no_capability_reason": null
     },
+    "GET /api/v1/integration/finance/paid-invoices": {
+      "addon": "liwan_finance",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "pull_paid_invoices",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope finance.paid_invoices.read, run as the machine identity with ACL rows only (no sudo), feature-gated on finance.enabled, every refusal the single 404. A machine holds no session capability. It returns the stored paid-invoice announcements a receiver repairs lost finance.invoice.paid events with."
+    },
     "GET /api/v1/integration/subscriptions": {
       "addon": "liwan_subscriptions",
       "auth": "integration_key",

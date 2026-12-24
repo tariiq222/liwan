@@ -107,10 +107,11 @@ export function requireSessionCookie(event: H3Event): void {
   if (!getHeader(event, 'cookie')) fail(401, 'unauthorized')
 }
 
-/** The signed-in user, or 401 (the session is not valid) or 503 (it could not be checked). */
+/** The signed-in user, or 401 (the session is not valid), 403 (its demo expired) or 503 (it could not be checked). */
 export async function feedbackSession(event: H3Event, config: FeedbackConfig, target: FeedbackTarget): Promise<Me> {
   const session = await readSessionMe(event, config.odooUrl ?? '', target.tenantBound)
   if (session.me) return session.me
+  if (session.failure === 'demo_expired') fail(403, 'demo_expired')
   return session.failure === 'unauthorized' ? fail(401, 'unauthorized') : fail(503, 'unavailable')
 }
 

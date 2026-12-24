@@ -6,6 +6,8 @@ import { uiLocaleHeaders } from '../../utils/uiLocale'
 
 // Credential JSON is small; 64KiB leaves generous room for long credentials and encoding.
 const MAX_LOGIN_BODY = 64 * 1024
+// The lifecycle refusals Odoo raises at sign-in, by the end of the exception's name.
+const LIFECYCLE_REFUSALS = [['.LiwanTenantSuspended', 'tenant_suspended'], ['.LiwanDemoExpired', 'demo_expired']] as const
 
 type LoginUpstreamBody = {
   result?: { uid?: number | null | false }
@@ -103,12 +105,11 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 503, data: { code: 'unavailable' } })
     }
 
-    // Odoo raises LiwanTenantSuspended only after the password checked out, so naming
-    // the suspension reveals nothing to a caller without valid credentials.
+    // Odoo raises these only after the password checked out, so naming
+    // the refusal reveals nothing to a caller without valid credentials.
     const errorName = typeof body.error?.data?.name === 'string' ? body.error.data.name : ''
-    if (errorName.endsWith('.LiwanTenantSuspended')) {
-      throw createError({ statusCode: 403, data: { code: 'tenant_suspended' } })
-    }
+    const lifecycle = LIFECYCLE_REFUSALS.find(([suffix]) => errorName.endsWith(suffix))
+    if (lifecycle) throw createError({ statusCode: 403, data: { code: lifecycle[1] } })
     if (isRateLimitError(upstream.status, body, errorName)) {
       const retryAfter = retryAfterSeconds(upstream.headers, body)
       throw createError({ statusCode: 429, data: { code: 'rate_limited', ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}) } })

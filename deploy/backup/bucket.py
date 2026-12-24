@@ -223,6 +223,7 @@ class S3BucketSource:
                     continue
                 target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 self._store.get_file(key, target, expected_size=size)
+                watch.moved()
             except s3_client.ObjectNotFound:
                 # Left absent so the capture counts it and retries with a new dump.
                 continue

@@ -63,6 +63,7 @@
 set +x
 set +v
 set -euo pipefail
+export LC_ALL=C  # the ranges of the path, project and domain checks mean ASCII only
 
 CA_DAYS=3650
 LEAF_DAYS=825

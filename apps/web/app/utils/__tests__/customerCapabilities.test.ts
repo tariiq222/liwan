@@ -21,6 +21,10 @@ describe('the commercial capabilities of a session', () => {
     expect(sessionCustomerCapabilities(admin)).toEqual(['subscription.read', 'branches.manage', 'billing.read'])
   })
 
+  it('gives a demo workspace none, whoever is signed in', () => {
+    expect(sessionCustomerCapabilities({ ...admin, is_root_company: true, platform: { is_demo: true } })).toEqual([])
+  })
+
   it('gives a settings reader the plan read only, and a read-only account no write', () => {
     expect(sessionCustomerCapabilities({ capabilities: ['access.users.read'], is_root_company: true })).toEqual(['subscription.read'])
     expect(sessionCustomerCapabilities({ ...admin, is_root_company: true, read_only: true })).toEqual(['subscription.read', 'billing.read'])

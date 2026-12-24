@@ -66,7 +66,7 @@ class LiwanSubscription(models.Model):
 
     def _liwan_catch_up(self):
         """Report what became of the invoices of the unsettled charges that no hook told: an invoice that is gone, back in
-        draft, cancelled or reversed is voided; one settled by a real payment is paid."""
+        draft, cancelled or reversed is voided; one settled by a real payment (a cheque once collected) is paid."""
         self.ensure_one()
         Move = self.env['account.move']
         for charge in self.charge_ids.filtered(lambda row: not row.settlement and row.invoice_id):
@@ -74,4 +74,4 @@ class LiwanSubscription(models.Model):
             if not move or move.state != 'posted' or move.payment_state == 'reversed':
                 self._liwan_report_invoice_voided(charge.invoice_id)
             elif move._liwan_paid_by_money():
-                self._liwan_report_invoice_paid(charge.invoice_id)
+                move._liwan_report_settled()

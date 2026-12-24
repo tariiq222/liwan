@@ -319,7 +319,9 @@
       "refund_old_period": "Refund of an older period, the subscription continues",
       "delivery_failed": "Workspace delivery failed",
       "refund_due": "Delivery has failed for 72 hours, a refund is due",
-      "delivery_unpaid": "Delivery has failed for 72 hours, nothing paid to refund"
+      "delivery_unpaid": "Delivery has failed for 72 hours, nothing paid to refund",
+      "charge_failed": "The automatic renewal charge failed, the invoice is still open",
+      "charge_unknown": "The result of the automatic renewal charge is not confirmed and is being checked"
     }
   }
 }

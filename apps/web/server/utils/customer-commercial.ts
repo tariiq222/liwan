@@ -1,9 +1,14 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { H3Event } from 'h3'
-import { publicHumanCheckSchema, type PublicHumanCheck } from '@liwan/commercial-contracts'
+import type { ZodType } from 'zod'
+import {
+  DEMO_REFUSALS, demoChallengeAnswerSchema, demoQuoteAnswerSchema, demoRedeemAnswerSchema, demoSignedBody, demoStatusAnswerSchema,
+  demoVerifyAnswerSchema, publicHumanCheckSchema, type DemoAction, type DemoRefusal, type PublicHumanCheck,
+} from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { tenantRequest } from './tenantRequest'
+import { isDemoTarget } from './tenantHostResolver'
 import { readSessionMe } from './sessionMe'
 import { boundedTenantBody, tenantTransport, withTenantBody } from './tenantTransport'
 import { FIND_WORKSPACE_API, HUMAN_CHECK_API, isProspectRequest, PROSPECT_TENANT, PUBLIC_SITE_API } from './prospectHost'
@@ -228,12 +233,15 @@ export async function customerPrincipal(event: H3Event, config: CustomerConfig, 
   if (!tenantId) fail(503, 'commercial_unavailable', 'Tenant binding is not configured')
   const session = await readSessionMe(event, config.odooUrl ?? '', Boolean(tenant))
   if (!session.me) {
+    if (session.failure === 'demo_expired') fail(403, 'demo_expired', 'This demo workspace has expired')
     if (session.failure === 'unauthorized') fail(401, 'unauthorized', 'The company session is not valid')
     fail(503, 'commercial_unavailable', 'The company session could not be verified temporarily')
   }
   const me = session.me
   // Support reads the customer's subscription and never writes it, whatever else the account holds and whichever company it works in.
   if (write && isVendorSupportSession(me)) fail(403, 'support_cannot_decide', 'The vendor support account cannot change the customer subscription')
+  // A demo workspace has no subscription: /api/commercial/v1/** does not exist inside it.
+  if (me.platform?.is_demo === true) fail(404, 'not_found', 'Not found')
   if (write && me.read_only) fail(403, 'user_read_only', 'This account has read-only access')
   if (write && needs && ROOT_COMPANY_CAPABILITIES.has(needs) && !me.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
   return { actor_id: String(me.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(me) }
@@ -324,6 +332,10 @@ function serviceSigning(config: CustomerConfig): { key: string; issuer: string }
 export function answerPublicContactPreflight(event: H3Event): null {
   const config = useRuntimeConfig(event) as CustomerConfig
   publicSiteRequest(event, config)
+  return answerSitePreflight(event, config)
+}
+
+function answerSitePreflight(event: H3Event, config: CustomerConfig): null {
   if (!allowSiteOrigin(event, config)) fail(403, 'forbidden', 'Origin denied')
   setResponseHeader(event, 'access-control-allow-methods', 'POST')
   setResponseHeader(event, 'access-control-allow-headers', 'content-type')
@@ -570,4 +582,139 @@ export async function relayPaymentReturn(event: H3Event): Promise<string> {
   setResponseStatus(event, 303)
   setResponseHeader(event, 'location', prospect ? prospectLanding(result) : result ? `/subscription/status?order=${result.orderId}` : '/subscription')
   return ''
+}
+
+// The disposable 24-hour demo. The marketing site calls start, resend, verify and status on the common host, cookie-free like the
+// contact form; redeem and quote come from a demo workspace and are signed with its tenant. Nothing the visitor typed is logged or echoed.
+const DEMO_BODY_LIMIT = 8192
+const DEMO_SITE_PATH = /^\/api\/commercial\/demo\/(start|resend|verify|status)$/
+const DEMO_QUOTE_PATH = '/api/commercial/demo/quote'
+const DEMO_TENANT_TIMEOUT_MS = 10_000
+type DemoSiteAction = Exclude<DemoAction, 'redeem' | 'quote'>
+/** Each site call's answer contract and deadline: `start` waits on the human check, the CRM and the mail, `resend` on the mail. */
+const DEMO_SITE_CALLS: Record<DemoSiteAction, { answer: ZodType; timeoutMs: number }> = {
+  start: { answer: demoChallengeAnswerSchema, timeoutMs: 28_000 },
+  resend: { answer: demoChallengeAnswerSchema, timeoutMs: 15_000 },
+  verify: { answer: demoVerifyAnswerSchema, timeoutMs: 10_000 },
+  status: { answer: demoStatusAnswerSchema, timeoutMs: 10_000 },
+}
+
+type DemoCall<T> = { action: DemoAction; ip: string; tenantId?: string; body: string; answer: ZodType<T>; timeoutMs: number }
+type DemoOutcome<T> = { status: number; data: T; code?: undefined } | { status: number; code: DemoRefusal; data?: undefined }
+
+/** One signed call to a demo route of the control plane, never repeated. Only an answer of the route's contract and a refusal code of
+ * `DEMO_REFUSALS` come back; everything else, a failed connection included, is `unavailable`. */
+async function callDemo<T>(config: CustomerConfig, call: DemoCall<T>): Promise<DemoOutcome<T>> {
+  const unavailable = { status: 503, code: 'unavailable' as const }
+  const { key, issuer } = serviceSigning(config)
+  const path = `/v1/customer/demo/${call.action}`
+  const tenantId = call.tenantId ?? ''
+  const signed = signServiceRequest({ method: 'POST', path, body: demoSignedBody(call.action, call.ip, tenantId, call.body), actor: 'anonymous', anonymous: true, issuer, key })
+  let response
+  try {
+    response = await $fetch.raw<{ code?: unknown }>(new URL(path, customerControlBase(config)).toString(), {
+      method: 'POST', body: call.body,
+      headers: { ...signed, ...(tenantId ? { 'x-liwan-tenant': tenantId } : {}), [INVITATION_CLIENT_HEADER]: call.ip, 'content-type': 'application/json', accept: 'application/json' },
+      redirect: 'error', signal: AbortSignal.timeout(call.timeoutMs), retry: 0, ignoreResponseError: true,
+    })
+  } catch { return unavailable }
+  if (!response.ok) {
+    const code = DEMO_REFUSALS.find(refusal => refusal === response._data?.code)
+    return code ? { status: response.status, code } : unavailable
+  }
+  const answer = call.answer.safeParse(response._data)
+  return answer.success ? { status: response.status, data: answer.data } : unavailable
+}
+
+function visitorAddress(event: H3Event): string | null {
+  const ip = getHeader(event, INVITATION_CLIENT_HEADER)
+  return ip && isIP(ip) ? ip : null
+}
+
+/** The body as typed, with its parsed form; null unless it is a JSON object. The control plane validates the rest. */
+async function readDemoObject(event: H3Event, scope: 'public' | 'session'): Promise<{ raw: string; value: object } | null> {
+  const raw = (await withTenantBody(event, scope, () => boundedTenantBody(event, DEMO_BODY_LIMIT)))?.toString('utf8') ?? ''
+  let value: unknown
+  try { value = JSON.parse(raw) } catch { return null }
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? { raw, value } : null
+}
+
+/** The site action of this request; 404 off the common host, with the integration off, or with a query string. */
+function demoSiteAction(event: H3Event, config: CustomerConfig): DemoSiteAction {
+  const incoming = getRequestURL(event)
+  const action = DEMO_SITE_PATH.exec(incoming.pathname)?.[1] as DemoSiteAction | undefined
+  if (!action || incoming.search || !isProspectRequest({
+    host: getHeader(event, 'host'), method: event.method, proxyToken: getHeader(event, 'x-liwan-proxy-token'), pathname: incoming.pathname,
+  }, config)) fail(404, 'not_found', 'Not found')
+  return action
+}
+
+/** `OPTIONS /api/commercial/demo/*`: the browser's check before the site posts JSON. */
+export function answerDemoPreflight(event: H3Event): null {
+  const config = useRuntimeConfig(event) as CustomerConfig
+  demoSiteAction(event, config)
+  return answerSitePreflight(event, config)
+}
+
+async function forwardSiteDemo(event: H3Event, config: CustomerConfig): Promise<unknown> {
+  const action = demoSiteAction(event, config)
+  setResponseHeader(event, 'cache-control', 'no-store')
+  if (!allowSiteOrigin(event, config)) fail(403, 'forbidden', 'Origin denied')
+  const refuse = (status: number, code: DemoRefusal) => { setResponseStatus(event, status); return { code, message: 'Request rejected' } }
+  if (getHeader(event, 'content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') return refuse(415, 'validation_failed')
+  const ip = visitorAddress(event)
+  if (!ip) return refuse(503, 'unavailable')
+  const body = await readDemoObject(event, 'public')
+  if (!body) return refuse(422, 'validation_failed')
+  const outcome = await callDemo(config, { action, ip, body: body.raw, ...DEMO_SITE_CALLS[action] })
+  if (outcome.code) return refuse(outcome.status, outcome.code)
+  setResponseStatus(event, outcome.status)
+  return outcome.data
+}
+
+/** The demo workspace this request is bound to; 404 on every other host, and while the integration is off. */
+export function demoTenant(event: H3Event) {
+  if (!customerCommercialEnabled(useRuntimeConfig(event) as CustomerConfig)) fail(404, 'not_found', 'Not found')
+  const tenant = tenantRequest(event)
+  if (!tenant || !isDemoTarget(tenant)) fail(404, 'not_found', 'Not found')
+  return tenant
+}
+
+/** `POST /api/commercial/demo/quote`: the signed-in demo visitor asks for a quote. `/api/v1/me` proves the session is a demo's. */
+async function forwardDemoQuote(event: H3Event, config: CustomerConfig): Promise<unknown> {
+  const tenant = demoTenant(event)
+  setResponseHeader(event, 'cache-control', 'no-store')
+  assertCustomerMutationOrigin(event, config)
+  const session = await readSessionMe(event, config.odooUrl ?? '', true)
+  if (!session.me) {
+    if (session.failure === 'demo_expired') fail(403, 'demo_expired', 'This demo workspace has expired')
+    if (session.failure === 'unauthorized') fail(401, 'unauthorized', 'The company session is not valid')
+    fail(503, 'unavailable', 'Service unavailable')
+  }
+  if (session.me.platform?.is_demo !== true) fail(404, 'not_found', 'Not found')
+  const ip = visitorAddress(event)
+  if (!ip) fail(503, 'unavailable', 'Service unavailable')
+  const body = await readDemoObject(event, 'session')
+  if (!body) fail(422, 'validation_failed', 'Request rejected')
+  assertNoForgedFields(body.value)
+  const outcome = await callDemo(config, { action: 'quote', ip, tenantId: tenant.tenantId, body: body.raw, answer: demoQuoteAnswerSchema, timeoutMs: DEMO_TENANT_TIMEOUT_MS })
+  if (outcome.code) fail(outcome.status, outcome.code, 'Request rejected')
+  setResponseStatus(event, outcome.status)
+  return outcome.data
+}
+
+/** `POST /api/commercial/demo/{action}`: the quote request inside a demo workspace, every other action from the marketing site. */
+export async function forwardDemoAction(event: H3Event): Promise<unknown> {
+  const config = useRuntimeConfig(event) as CustomerConfig
+  return getRequestURL(event).pathname === DEMO_QUOTE_PATH ? forwardDemoQuote(event, config) : forwardSiteDemo(event, config)
+}
+
+/** Exchanges a demo workspace's one-time entry token for its sign-in: `invalid_handoff` for a used or stale link, else `unavailable`. */
+export async function redeemDemoHandoff(event: H3Event, tenantId: string, token: string) {
+  const ip = visitorAddress(event)
+  if (!ip) fail(503, 'unavailable', 'Service unavailable')
+  const outcome = await callDemo(useRuntimeConfig(event) as CustomerConfig, { action: 'redeem', ip, tenantId, body: JSON.stringify({ token }), answer: demoRedeemAnswerSchema, timeoutMs: DEMO_TENANT_TIMEOUT_MS })
+  if (outcome.code === 'invalid_handoff') fail(400, 'invalid_handoff', 'Request rejected')
+  if (outcome.code) fail(503, 'unavailable', 'Service unavailable')
+  return outcome.data
 }

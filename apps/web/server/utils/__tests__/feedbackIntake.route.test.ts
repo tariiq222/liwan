@@ -41,7 +41,7 @@ let intakeFetch: { redirect?: RequestRedirect; signal?: AbortSignal | null } | n
 let simulateTimeout = false
 /** Set to an array to make the intake hold its answers; each entry sends one. */
 let held: (() => void)[] | null = null
-let sessions: Record<string, { status: number; me?: unknown }>
+let sessions: Record<string, { status: number; me?: unknown; code?: string }>
 let logs: string[] = []
 const realFetch = globalThis.fetch
 
@@ -52,7 +52,7 @@ beforeAll(async () => {
   vi.stubGlobal('useRuntimeConfig', () => config)
   vi.stubGlobal('$fetch', async (_url: string, options: { headers: { cookie: string } }) => {
     const session = Object.entries(sessions).find(([cookie]) => options.headers.cookie.includes(cookie))?.[1] ?? { status: 401 }
-    if (session.status !== 200) throw Object.assign(new Error('upstream'), { statusCode: session.status })
+    if (session.status !== 200) throw Object.assign(new Error('upstream'), { statusCode: session.status, data: { code: session.code } })
     return session.me
   })
   // The intake call is the one fetch the route makes; the test's own client calls pass through.
@@ -262,6 +262,14 @@ describe('feedback send', () => {
       expect(status).toBe(401)
       expect(body.data).toEqual({ code: 'unauthorized' })
     }
+    expect(intakeCalls).toHaveLength(0)
+  })
+
+  it('answers 403 demo_expired for an expired demo session, and sends nothing', async () => {
+    sessions['sid=ended'] = { status: 403, code: 'demo_expired' }
+    const { status, body } = await post({ cookie: 'sid=ended' })
+    expect(status).toBe(403)
+    expect(body.data).toEqual({ code: 'demo_expired' })
     expect(intakeCalls).toHaveLength(0)
   })
 

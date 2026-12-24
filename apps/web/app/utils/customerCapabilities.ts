@@ -52,7 +52,7 @@ export type CustomerSession = {
   /** `read_only` on `/me`; the shell's navigation identity keeps the same fact under `platform`. */
   read_only?: boolean
   is_root_company?: boolean
-  platform?: { read_only?: boolean }
+  platform?: { read_only?: boolean, is_demo?: boolean }
 }
 
 /**
@@ -70,8 +70,10 @@ export function isRootCompanySession(session: { is_root_company?: boolean } | nu
  * branch, and deleting the workspace); `branches.manage` stays so a branch can still quote its own branch changes,
  * and every read stays. Only an explicit `is_root_company: true` is the root company: the `/me` contract defaults the
  * flag to false, so a session that never states it is treated as a branch and shows no purchase step.
+ * A demo workspace has no subscription, so it takes no commercial capability at all.
  */
 export function sessionCustomerCapabilities(session: CustomerSession | null | undefined): CustomerCommercialCapability[] {
+  if (session?.platform?.is_demo === true) return []
   const rootCompany = isRootCompanySession(session)
   const readOnly = session?.read_only === true || session?.platform?.read_only === true
   return deriveCustomerCapabilities({ role: session?.role, capabilities: session?.capabilities }).filter(capability => {
