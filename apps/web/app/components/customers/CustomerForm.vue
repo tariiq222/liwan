@@ -146,7 +146,7 @@ const parentItems = computed(() => {
   return [{ value: NO_PARENT, label: t('customers.form.noParent') }, ...[...found].map(([value, label]) => ({ value: String(value), label }))]
 })
 function chooseParent(value: unknown) { parentId.value = !value || value === NO_PARENT ? null : Number(value) }
-// Moving a saved contact to another company, or out of its company, leaves its old invoices and orders with the former one.
+// Moving a saved contact to another company, or out of its company, leaves its old invoices and sales orders with the former one.
 const formerParent = computed(() => {
   const saved = props.customer?.parent
   return saved && saved.id !== parentId.value ? saved : null

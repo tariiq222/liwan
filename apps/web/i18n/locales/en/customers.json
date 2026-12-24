@@ -71,7 +71,7 @@
       "parentSearch": "Search for a company",
       "noParent": "No company",
       "parentRefused": "The customer cannot be linked to this company",
-      "formerParentKeepsHistory": "Past invoices and orders stay with {name}.",
+      "formerParentKeepsHistory": "Past invoices and sales orders stay with {name}.",
       "company": "Company identity",
       "companyHint": "The legal and tax details and the address that appear on documents. Only for a customer that is not under another company.",
       "legalName": "Legal name",

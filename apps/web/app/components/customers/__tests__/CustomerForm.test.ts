@@ -108,7 +108,7 @@ function mount(customer: Customer | null) {
 describe('CustomerForm former company notice', () => {
   const contact = customers[2]!
   const original = String(contact.parent!.id)
-  const message = `الفواتير والطلبات السابقة تبقى عند ${contact.parent!.name}.`
+  const message = `فواتير وطلبات البيع السابقة تبقى عند ${contact.parent!.name}.`
 
   it('names the former company when another one is chosen, until the original is chosen again', async () => {
     const form = mount(contact)
