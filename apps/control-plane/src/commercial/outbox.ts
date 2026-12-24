@@ -22,18 +22,20 @@ export async function enqueueOutbox(
 /**
  * Takes a five minute lease on due pending rows (creation order); the caller completes, defers, releases or fails them.
  * `filter.payload` keeps only rows whose payload contains those top-level values, applied before the limit so rows the caller cannot
- * handle never fill the batch.
+ * handle never fill the batch. The outer SELECT orders the result: RETURNING guarantees no order, and a JS Date drops the microseconds.
  */
 export async function claimOutbox(pool: Pool, kinds: string[], limit: number, filter?: { automatic?: true; payload?: Record<string, string> }): Promise<OutboxRow[]> {
-  const r = await pool.query(
+  const r = await pool.query<OutboxRow>(
     `WITH due AS (
        SELECT id FROM commercial_outbox WHERE status='pending' AND kind = ANY($1::text[]) AND next_attempt_at <= now()
        AND (NOT $3::boolean OR payload->>'automatic'='true') AND payload @> $4::jsonb
-       ORDER BY created_at, id LIMIT $2 FOR UPDATE SKIP LOCKED)
-     UPDATE commercial_outbox o SET next_attempt_at = now() + interval '5 minutes' FROM due WHERE o.id = due.id RETURNING o.*`,
+       ORDER BY created_at, id LIMIT $2 FOR UPDATE SKIP LOCKED),
+     claimed AS (
+       UPDATE commercial_outbox o SET next_attempt_at = now() + interval '5 minutes' FROM due WHERE o.id = due.id RETURNING o.*)
+     SELECT * FROM claimed ORDER BY created_at, id`,
     [kinds, limit, filter?.automatic ?? false, JSON.stringify(filter?.payload ?? {})],
   )
-  return r.rows.sort((a: OutboxRow, b: OutboxRow) => a.created_at.getTime() - b.created_at.getTime() || a.id.localeCompare(b.id))
+  return r.rows
 }
 
 /**

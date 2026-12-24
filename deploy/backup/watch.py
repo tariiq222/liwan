@@ -37,13 +37,17 @@ POLL_SECONDS = 0.1
 # second for each such amount of bytes: 10 GiB of files and a 2 GiB database may take two hours and 42 minutes.
 SLOWEST_BYTES_PER_SECOND = 2 * 1024 * 1024
 CEILING_FLOOR_SECONDS = 3600
+# The longest any job may take, whatever its size: 162 GiB at that slowest speed. The final deletion of a workspace relies on
+# no capture living longer: it purges the off-site backups only once every capture that began before access was stopped is
+# over (`CAPTURE_DRAIN_SECONDS` in apps/control-plane/src/commercial/tenant-deletion-run.ts, which must stay above this).
+MAXIMUM_JOB_SECONDS = 24 * 3600
 # The argument after which each program of a backup names the one file it writes.
 OUTPUT_FLAGS = {'pg_dump': '-f', 'pg_restore': '-f', 'openssl': '-out'}
 
 
 def ceiling_seconds(size: int) -> float:
-    """The total time a job on a workspace of ``size`` bytes may take."""
-    return CEILING_FLOOR_SECONDS + size / SLOWEST_BYTES_PER_SECOND
+    """The total time a job on a workspace of ``size`` bytes may take, never above :data:`MAXIMUM_JOB_SECONDS`."""
+    return min(CEILING_FLOOR_SECONDS + size / SLOWEST_BYTES_PER_SECOND, MAXIMUM_JOB_SECONDS)
 
 
 _job_started: float | None = None
