@@ -118,14 +118,18 @@ The [OCI 7-day retention rule](environment-bringup.md#a44d-backup-bucket-policy)
 
 ### The wait before the purge
 
-A capture reads `retired` from the registry once, before its dump, and uploads much later. One that began just before access was stopped could upload after the purge had answered `empty`, and nothing lists that prefix again. So the control plane does not call the real purge until 25 hours after `stop_access` finished (`CAPTURE_DRAIN_SECONDS` in `tenant-deletion-run.ts`), measured on the database clock. No backup job lives longer than 24 hours, whatever its size (`MAXIMUM_JOB_SECONDS` in `deploy/backup/watch.py`; it ends with `stage_ceiling`). When the purge runs, every such capture is over, and its final listing is the proof that the prefix is empty.
+A capture reads `retired` from the registry once, before its dump, and uploads much later. One that began just before access was stopped could upload after the purge had answered `empty`, and nothing lists that prefix again. So the control plane does not call the real purge until 25 hours after `stop_access` finished (`CAPTURE_DRAIN_SECONDS` in `tenant-deletion-run.ts`), measured on the database clock. No backup job lives longer than 24 hours, whatever its size (`MAXIMUM_JOB_SECONDS` in `deploy/backup/watch.py`): it is ended at that limit. When the purge runs, every such capture is over, and its final listing is the proof that the prefix is empty.
 
-During the wait `purge_offsite` is `pending` with the code `captures_draining` and the end of the wait in its evidence (`until`). The step is looked at every 15 minutes, the request is not flagged stuck for it, and the final mail waits with it. A restarted worker or a retry does not shorten the wait, and no setting does. If the end of `stop_access` is not recorded, the step fails with `access_not_stopped` and nothing is purged. The dry runs of the preflight and the commit check do not wait.
+A job ended at the limit normally reports `stage_ceiling`. When the bucket refuses to abort its multipart upload, it reports a storage error instead and the parts already uploaded remain. The purge cannot see them; the bucket's lifecycle rule for uncommitted uploads is what removes them.
+
+During the wait `purge_offsite` is `pending` with the code `captures_draining` and the end of the wait in its evidence (`until`). The step is looked at every 15 minutes, the request is not flagged stuck for it (the 24-hour rule counts only from the first attempt after the wait), and the final mail waits with it. A restarted worker or a retry does not shorten the wait, and no setting does. If the end of `stop_access` is not recorded, the step fails with `access_not_stopped` and nothing is purged. The dry runs of the preflight and the commit check do not wait.
 
 The wait assumes that:
 
 - every capture of a tenant runs through `python3 -m deploy.backup capture`, which is what puts it under the 24-hour limit;
 - the host that captures reads the registry the control plane publishes. A host that holds a stale copy still sees the tenant as live and can start a capture later; the wait does not cover it.
+
+The manual copy (`capture --kind candidate --db-name ... --filestore ...`) is also skipped (`retired`) for a retired tenant, when `LIWAN_TENANT_REGISTRY_PATH` is set where it runs. Without it, or when that registry cannot be read, the command cannot know the tenant is retired and still uploads.
 
 `python3 -m deploy.backup purge`, run by hand, does not have this wait. Run it only when access was stopped more than 25 hours ago.
 
@@ -237,7 +241,6 @@ A clean dry run of all stages proves: the plan and its digest, every name guard,
 - `docker compose exec` into `db`, `restore-db`, `odoo` and `restore-odoo`: the argument lists are tested, no container was started.
 - Backup artifacts the control plane writes as `<backupRoot>/<id>.json` (`shared-backup.ts`) are not under `<stateDir>/backups/` and are not removed here.
 - A real `drop` of a bucket and an IAM user: the OCI call shapes are read from Oracle's own SDK (`POST .../actions/batchDeleteObjects`, `GET/DELETE .../u` for multipart uploads), and are proven against the fake OCI in `test_oci_provision.py` and `test_tenant_storage_effect.py`, not against the account.
-- A capture that started before the retirement may still be running outside the settle wait.
 
 ## Order of the steps and what the control plane gates (second review)
 

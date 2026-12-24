@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import signal
 import time
 import unittest
 from pathlib import Path
@@ -48,8 +49,14 @@ class TestDeletionDrain(PipelineCase):
             {'host': 'acme.example', 'tenantId': TENANT, 'database': 'liwan_scratch', 'filestore': 'liwan_scratch',
              'enabled': not retired, 'retired': retired, 'registryRevision': revision}]}), encoding='utf-8')
 
-    def capture_command(self, *, before_upload=None) -> tuple[int, dict]:
-        """`capture` as the schedule runs it; ``before_upload`` runs after the dump, when the database lock is free again."""
+    def capture_command(self, *, before_upload=None, candidate_of: str | None = None) -> tuple[int, dict]:
+        """`capture` as the schedule runs it, or the manual copy stored under the name ``candidate_of``.
+
+        ``before_upload`` runs after the dump, when the database lock is free again.
+        """
+        source = ['--tenant', TENANT, '--kind', 'hourly', '--data-dir', str(self.root / 'data')] if candidate_of is None else [
+            '--tenant', candidate_of, '--kind', 'candidate', '--db-name', 'liwan_scratch', '--filestore', str(self.filestore())]
+
         def run(argv, **options):
             if before_upload and Path(argv[0]).name == 'openssl':
                 before_upload()
@@ -57,9 +64,7 @@ class TestDeletionDrain(PipelineCase):
 
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(['capture', '--tenant', TENANT, '--kind', 'hourly', '--work-root', str(self.work_root),
-                             '--data-dir', str(self.root / 'data'), '--pg-dump', str(self.pg_dump()),
-                             '--store-root', str(self.root / 'bucket')], runner=run)
+            code = cli.main(['capture', *source, '--work-root', str(self.work_root), '--pg-dump', str(self.pg_dump()), '--store-root', str(self.root / 'bucket')], runner=run)
         return code, json.loads(stdout.getvalue())
 
     def purge(self, sleep=lambda _seconds: None) -> dict:
@@ -95,15 +100,33 @@ class TestDeletionDrain(PipelineCase):
         self.assertEqual(self.capture_command(), (cli.EXIT_OK, {'status': 'skipped', 'reason': 'retired', 'source': TENANT}))
         self.assertEqual((self.runner.calls, self.objects()), ([], []))
 
+    def test_a_manual_copy_of_a_retired_tenant_is_skipped_like_any_other_capture(self):
+        self.publish(retired=True)
+        self.assertEqual(self.capture_command(candidate_of=TENANT), self.capture_command())
+        self.assertEqual(self.capture_command(candidate_of=TENANT),
+                         (cli.EXIT_OK, {'status': 'skipped', 'reason': 'retired', 'source': TENANT}))
+        self.assertEqual((self.runner.calls, self.objects()), ([], []))
+
+    def test_a_manual_copy_of_a_live_tenant_or_of_a_name_the_registry_does_not_bind_is_still_made(self):
+        for name, retired in ((TENANT, False), ('unbound', True)):
+            with self.subTest(name=name):
+                self.publish(retired=retired)
+                code, answer = self.capture_command(candidate_of=name)
+                self.assertEqual((code, answer['status']), (cli.EXIT_OK, 'captured'))
+                self.assertEqual(len(self.store.list(f'{name}/candidate/')), 3)
+
     def test_a_capture_stuck_in_its_upload_ends_at_the_maximum_and_leaves_no_object(self):
         uploads = []
 
         def stuck(*_arguments):
             uploads.append(1)
-            time.sleep(60)
+            # Now the job is half a second short of the real maximum, and asks for the time of a workspace of any size.
+            watch._job_started -= watch.MAXIMUM_JOB_SECONDS - 0.5
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            watch.cover(10 ** 18)
+            time.sleep(30)
 
-        # The floor stays an hour: only the maximum can end this job.
-        with mock.patch.object(watch, 'MAXIMUM_JOB_SECONDS', 4), mock.patch.object(s3_client, '_copy_exact', stuck):
+        with mock.patch.object(s3_client, '_copy_exact', stuck):
             code, answer = self.capture_command()
         self.assertEqual(uploads, [1])
         self.assertEqual((code, answer), (cli.EXIT_REFUSED, {'status': 'refused', 'reason': 'stage_ceiling'}))

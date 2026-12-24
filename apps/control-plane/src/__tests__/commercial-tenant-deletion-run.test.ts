@@ -1345,6 +1345,38 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       expect((await req(f)).state).toBe('deleted')
     })
 
+    it('does not count the wait towards the stuck flag: the first failure after it is not flagged, a day of failures or five of them are', async () => {
+      const age = (f: Fx, step: string, hours: number) => pool.query('UPDATE tenant_deletion_steps SET started_at=now() - make_interval(hours => $3) WHERE request_id=$1 AND step=$2', [f.request, step, hours])
+      const f = await fixture()
+      await run()
+      // The step was first tried 25 hours ago; its last look falls just inside the wait, the next one after it.
+      await age(f, 'purge_offsite', 25)
+      await stoppedAgo(f, '24 hours 59 minutes')
+      await settle(); await run()
+      await expectDraining(f)
+      await stoppedAgo(f, '25 hours')
+      effects.failures.set('purge_offsite', Array(6).fill('offsite_not_empty'))
+      await settle(); await run()
+      expect((await steps(f)).purge_offsite).toMatchObject({ state: 'failed', error_code: 'offsite_not_empty', failures: 1 })
+      expect(await req(f)).toMatchObject({ stuck_at: null, stuck_code: null })
+      // A failure does not restart the clock: 24 hours after the wait the usual rule flags the request.
+      await age(f, 'purge_offsite', 23)
+      await settle(); await run()
+      expect(await req(f)).toMatchObject({ stuck_code: null })
+      await age(f, 'purge_offsite', 24)
+      await settle(); await run()
+      expect((await steps(f)).purge_offsite.failures).toBe(3)
+      expect(await req(f)).toMatchObject({ stuck_code: 'purge_offsite:offsite_not_empty' })
+      // So do five failures in a row, however quick.
+      await pool.query('UPDATE tenant_deletion_requests SET stuck_at=NULL,stuck_code=NULL WHERE id=$1', [f.request])
+      await age(f, 'purge_offsite', 0)
+      await settle(); await run()
+      expect(await req(f)).toMatchObject({ stuck_code: null })
+      await settle(); await run()
+      expect((await steps(f)).purge_offsite.failures).toBe(5)
+      expect(await req(f)).toMatchObject({ stuck_code: 'purge_offsite:offsite_not_empty' })
+    })
+
     it('purges nothing when the end of `stop_access` is not recorded', async () => {
       const f = await fixture()
       await run()

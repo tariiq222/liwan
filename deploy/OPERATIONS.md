@@ -482,6 +482,7 @@ No constant limits the size of a workspace. The bounds come from the workspace:
   moves too slowly to finish is ended too (`stage_ceiling`): a capture or a console restore may take one hour, plus one
   second for each 2 MiB of its workspace (`SLOWEST_BYTES_PER_SECOND` and `CEILING_FLOOR_SECONDS` in `deploy/backup/watch.py`).
   For 10 GiB of files and a 2 GiB database that is 2 hours 42 minutes; the job, its database calls and its uploads included.
+  It is never more than 24 hours, whatever the size, for a capture and for a console restore (`MAXIMUM_JOB_SECONDS`, same file).
   Only bytes moved count as progress, never time spent working. The worker ends an effect that reports nothing for 30 minutes (`shared_effect_timeout`), and the
   gate does the same after 45 minutes if the worker does not. A stage of `restore-original` is the one exception:
   it may take the whole four hours of the RTO.

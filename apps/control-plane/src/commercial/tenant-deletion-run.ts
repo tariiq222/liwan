@@ -183,8 +183,10 @@ async function runStep(ctx: Ctx, name: TenantDeletionStepName, intent: string, b
   }
   return withTx(ctx, async (client, row) => {
     if ('defer' in outcome) {
-      await client.query(`UPDATE tenant_deletion_steps SET state='pending',error_code=$3,next_attempt_at=now() + make_interval(mins => $4),evidence=$5::jsonb WHERE request_id=$1 AND step=$2`,
-        [ctx.id, name, outcome.defer, DELETION_DEFER_MINUTES, JSON.stringify(outcome.evidence ?? {})])
+      // A bounded wait does not count towards DELETION_STUCK_HOURS: it clears the step's clock, which starts again at the next attempt.
+      await client.query(`UPDATE tenant_deletion_steps SET state='pending',error_code=$3,next_attempt_at=now() + make_interval(mins => $4),evidence=$5::jsonb,
+        started_at=CASE WHEN $6::boolean THEN NULL ELSE started_at END WHERE request_id=$1 AND step=$2`,
+        [ctx.id, name, outcome.defer, DELETION_DEFER_MINUTES, JSON.stringify(outcome.evidence ?? {}), outcome.bounded === true])
       if (outcome.alert || immediateAlert(outcome.defer) || (!outcome.bounded && start.info.elapsedHours >= DELETION_STUCK_HOURS)) await markStuck(client, row, name, outcome.defer)
       return 'wait' as const
     }

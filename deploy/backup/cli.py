@@ -259,6 +259,9 @@ def _capture_source(args: argparse.Namespace) -> CaptureSource:
                 '--filestore and --db-name are allowed only with --kind candidate')
         require(args.db_name is not None, '--filestore needs --db-name: the two name one copy')
         require(args.data_dir is None, '--data-dir and --filestore name two different sources')
+        # The copy would land under the prefix the tenant's deletion purges; a name the registry does not bind is allowed.
+        if _tenant_is_retired(args):
+            raise TenantRetiredError(args.tenant)
         filestore = validate_filestore(args.filestore, args.db_name)
         return CaptureSource(args.db_name, DirectoryBucket(filestore), args.pg_dump,
                              args.pg_host, args.pg_port, args.pg_user)
