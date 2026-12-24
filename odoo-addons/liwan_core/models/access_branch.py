@@ -300,6 +300,8 @@ class LiwanBranchAccessService(models.AbstractModel):
     @api.model
     def _liwan_set_branch_strict(self, scope, enabled):
         """Switch one scope in the working company under the capability its owning addon names."""
+        # The switch widens or narrows the effective roles of people in branches.
+        self._liwan_require_account_administrator()
         self._liwan_require_branch_strict_access(scope, write=True)
         if type(enabled) is not bool:
             msg = 'invalid'

@@ -235,7 +235,20 @@ class LiwanHrEmployee(models.Model):
                 )
         if 'company_id' in vals:
             self._liwan_refuse_company_move_with_records(vals['company_id'])
+        self._liwan_guard_account_email(vals)
         return super().write(vals)
+
+    def _liwan_guard_account_email(self, vals):
+        """``work_email`` writes through to the contact of the linked account, where its sign-in code goes."""
+        if 'work_email' not in vals:
+            return
+        email = vals['work_email'] or False
+        if any(
+            email != (employee.work_email or False)
+            and (employee.user_id or employee.work_contact_id._liwan_has_account())
+            for employee in self
+        ):
+            self.env['liwan.access.service']._liwan_require_account_administrator()
 
     def _liwan_refuse_company_move_with_records(self, company_id):
         """A warning or an insurance enrollment belongs to the employee's company: moving the employee would orphan it."""
@@ -284,6 +297,7 @@ class LiwanHrEmployee(models.Model):
         vals = dict(vals)
         if 'user_id' in vals or 'active' in vals:
             raise LiwanHrRule(INVALID_FIELD_CODE, 'user access is managed by the access actions', field='user_id')
+        self._liwan_guard_account_email(vals)
         with self.env.cr.savepoint():
             return super().write(vals)
 

@@ -64,6 +64,7 @@ class TestSupportAccountAdministration(TransactionCase):
             '_liwan_update_branch_policy': (policy, 'isolated', []),
             '_liwan_apply_branch_preset': (policy, 'group_of_companies'),
             '_liwan_set_self_grant_policy': ('x', 'allowed'),
+            '_liwan_set_branch_strict': ('sensitive_probe', True),
         }
         support = self.service.with_user(self.support)
         for service in (support, support.sudo()):

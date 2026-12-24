@@ -105,6 +105,55 @@ class TestHrVendorSupport(LeaveApprovalCase):
             self.env.invalidate_all()
             self.assertFalse(employee.active)
 
+    def test_support_reads_the_branch_switches_and_changes_neither(self):
+        Strict = self.env['liwan.access.branch.strict']
+        before = Strict.search([]).mapped('scope')
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for scope, path in (('hr', '/api/v1/hr/branch-strictness'), ('payroll', '/api/v1/hr/payroll/branch-strictness')):
+            with self.subTest(scope=scope):
+                read = self.api('GET', path)
+                self.assertEqual(read.status_code, 200, read.text)
+                refused = self.api('PATCH', path, json={'enabled': not read.json()['enabled']})
+                self.assertEqual(
+                    (refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text,
+                )
+        self.env.invalidate_all()
+        self.assertEqual(Strict.search([]).mapped('scope'), before)
+
+    def test_support_redirects_no_sign_in_email(self):
+        user = new_test_user(
+            self.env, login='hr_support_target@example.com', email='hr_support_target@example.com',
+            groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        linked = self.support_employee('Employee with an account', user)
+        plain = self.support_employee('Employee without an account')
+        email = linked.work_email
+        path = f'/api/v1/hr/employees/{linked.id}'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for value in ('redirected@example.com', ''):
+            refused = self.api('PATCH', path, json={'work_email': value})
+            self.assertEqual(
+                (refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text,
+            )
+        for sudo in (False, True):
+            employee = linked.with_user(self.support)
+            employee = employee.sudo() if sudo else employee
+            for method in (employee.write, employee._liwan_write):
+                with self.subTest(method=method.__name__, sudo=sudo), self.assertRaises(LiwanAccessRule) as caught:
+                    method({'work_email': 'redirected@example.com'})
+                self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
+        self.env.invalidate_all()
+        self.assertEqual((linked.work_email, user.email), (email, email))
+        unchanged = self.api('PATCH', path, json={'work_email': email, 'job_title': 'Accountant'})
+        self.assertEqual(unchanged.status_code, 200, unchanged.text)
+        edited = self.api('PATCH', f'/api/v1/hr/employees/{plain.id}', json={'work_email': 'plain@example.com'})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.login_as(self.officer)
+        changed = self.api('PATCH', path, json={'work_email': 'moved.by.hr@example.com'})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.env.invalidate_all()
+        self.assertEqual(user.email, 'moved.by.hr@example.com')
+
     def test_without_support_access_the_login_is_refused_and_no_capability_is_left(self):
         self.set_support_access(False)
         with self.assertRaises(AccessDenied):
