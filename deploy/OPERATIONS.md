@@ -798,8 +798,10 @@ thinning follow-up exists.
    the host cannot meet the RPO with any calendar.
 2. Reinstall the timer:
    `install -m 0644 /opt/liwan/current/deploy/control-plane/liwan-tenant-backup.timer /etc/systemd/system/`.
-3. Look for an old drop-in with `systemctl cat liwan-tenant-backup.timer` and remove it.
+3. Look for an old drop-in with `systemctl cat liwan-tenant-backup.timer` and remove it. This includes the stopgap
+   `liwan-tenant-backup.timer.d/30min.conf`: it is harmless if left, but it would hide a later change of the shipped cadence.
 4. `systemctl daemon-reload && systemctl restart liwan-tenant-backup.timer && systemctl reset-failed liwan-tenant-backup.service`.
+   The restart itself starts a capture (the timer is `Persistent=true`), so do not start a second one by hand.
 5. `systemctl list-timers liwan-tenant-backup.timer` shows the next start at minute 15 or 45. The first run may still
    report `backup_stale` once, because the previous copy can be up to an hour old. After two starts the service exits 0.
 
