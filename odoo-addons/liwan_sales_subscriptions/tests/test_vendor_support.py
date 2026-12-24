@@ -171,6 +171,27 @@ class TestVendorSupportDeals(DealCase):
         self.pay(order, order.amount_total)
         self.assertEqual(self.subscriptions_of(order), self.opened(order))
 
+    def test_a_payment_under_way_opens_nothing_on_lines_support_edited_after_a_reopen(self):
+        order = self.sent_by_staff(self.prepared(payment_to_confirm='full'))
+        amount = order.amount_total
+        tx = self.paymob_transaction(amount, sale_order_ids=[Command.set(order.ids)], partner_id=order.partner_id.id)
+        self.act(self.seller, order.id, 'reopen')
+        self.patch_order(self.support, order.id, {'lines': [self.product_line(self.seats, 1)]})
+        tx._set_pending()
+        tx._post_process()
+        tx._process('paymob', self.paymob_notification(tx, round(amount * 100)))
+        tx._post_process()
+        self.env.invalidate_all()
+        self.assertEqual((order.state, order._liwan_held_reason()), ('sent', 'reopened'))
+        self.assertFalse(order.liwan_subscription_id or self.subscriptions_of(order))
+
+    def test_a_confirmed_order_keeps_its_link_when_staff_share_it(self):
+        order = self.prepared()
+        self.act(self.seller, order.id, 'confirm')
+        order._portal_ensure_token()
+        token = order.access_token
+        self.assertIn(token, self.act(self.seller, order.id, 'share-link')['path'])
+
     def test_support_holds_none_of_the_subscription_and_refund_routes(self):
         draft = self.prepared()
         subscription = self.live_subscription(draft)

@@ -153,10 +153,11 @@ class SaleOrder(models.Model):
         return super().action_confirm()
 
     def _liwan_renew_link(self):
-        """Drop the access token of an order that another application bills while its customer page is not open yet, before
-        a send or a share opens it: a link support took while it was an ordinary quotation must not answer it now. The
-        state does not tell: a pending payment moves a draft to ``sent`` by itself."""
-        if self.liwan_billed_elsewhere and not self.liwan_answer_mode:
+        """Drop the access token of a quotation that another application bills while its customer page is not open yet,
+        before a send or a share opens it: a link support took while it was an ordinary quotation must not answer it now.
+        ``sent`` does not mean open: a pending payment moves a draft there by itself. A confirmed order keeps the link its
+        confirmation mail carries."""
+        if self.liwan_billed_elsewhere and self.state in QUOTATION_STATES and not self.liwan_answer_mode:
             self.access_token = False
 
     def _liwan_lines(self):
@@ -353,14 +354,16 @@ class SaleOrder(models.Model):
         return 'awaiting_signature' if self._liwan_awaiting_signature() else 'unavailable'
 
     def _liwan_held_reason(self):
-        """Why money on this quotation does not confirm it, or None. ``expired``, ``reopened`` (a draft again) or
+        """Why money on this quotation does not confirm it, or None. ``expired``, ``reopened`` (a draft again, also when a
+        pending payment moved it to ``sent`` and staff have not sent it: the customer never saw its lines) or
         ``cancelled`` (declined included): it holds money, any amount, that is due back. ``awaiting_signature``: it received
         what it asks and the customer has not signed yet."""
         self.ensure_one()
         if self.state == 'sale' or not self._liwan_asks_payment():
             return None
-        if self.state != 'sent' or self.is_expired:
-            reason = {'draft': 'reopened', 'cancel': 'cancelled'}.get(self.state, 'expired')
+        unsent = self.state == 'draft' or (self.state == 'sent' and not self.liwan_answer_mode)
+        if unsent or self.state == 'cancel' or self.is_expired:
+            reason = 'reopened' if unsent else 'cancelled' if self.state == 'cancel' else 'expired'
             return reason if self._liwan_holds_money() else None
         return 'awaiting_signature' if self._liwan_reached() and self._has_to_be_signed() else None
 

@@ -392,7 +392,8 @@ holds may go back (`amount_refundable`); a confirmed one keeps its total, as an 
 ### Money due back
 
 Any money a quotation holds once it is cancelled (declined included), expired or reopened to a draft is due back, whatever
-its amount: `held` names the state, `amount_to_refund` equals `amount_refundable`, and each payment that arrives on such a
+its amount. A reopened quotation counts as a draft until staff send or share it again, also when a pending payment moved it
+to `sent` meanwhile. `held` names the state, `amount_to_refund` equals `amount_refundable`, and each payment that arrives on such a
 quotation gets one chatter note. Sending it again does not confirm it (see "Sending again").
 
 ### What each page says
