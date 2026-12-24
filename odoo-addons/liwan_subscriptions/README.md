@@ -212,9 +212,12 @@ A manual settlement names the period it means by its first and last day (`period
 `_liwan_settle_period()` answers the period the settlement covers: the period of the invoice that waits for its payment, else
 the one after the coverage, re-anchored to today by the rule the settlement itself uses (`_liwan_covered_period()`). The detail
 shows it as `settle_period`, counting a suspension that is due and not yet performed. Under the row lock and after the state
-refusals, any other start or end is refused with 409 `period_changed` and the period that would be covered, before anything is
-written, so a repeated or stale request never settles a period it did not name. A re-anchored period starts today, so a request
-sent after midnight is refused with the new one.
+refusals, any other start or end is refused with 409 `period_changed`, before anything is written, so a repeated or stale
+request never settles a period it did not name. A re-anchored period starts today, so a request sent after midnight is refused.
+
+Every 409 of the two actions (`founding_not_ended`, `not_activatable`, `not_active`, `nothing_due`, `period_mismatch`,
+`period_changed`) names both periods in `details`: `requested_period_start` and `requested_period_end` as the request gave them,
+and `period_start` and `period_end`, the period a settlement would cover now, both null when the paid-until day ends no period.
 
 ### What the billing bridge calls (all on `liwan.subscription`)
 

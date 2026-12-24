@@ -280,9 +280,13 @@ export const SubscriptionReasonBodySchema = z.object({ reason: Reason }).strict(
 /** Body of activate and cover: the first and last day of the period the user saw (`settle_period`). */
 export const SubscriptionSettleBodySchema = SubscriptionSettlePeriodSchema.extend({ reason: Reason }).strict()
 
-/** `details` of the 409 `conflict` when the settlement would cover another period than the one the body names: the period it would cover. Nothing was written. */
-export const SubscriptionPeriodChangedDetailsSchema = SubscriptionSettlePeriodSchema.extend({
-  reason: z.literal('period_changed'),
+/** `details` of every 409 `conflict` of activate and cover: why, the period the body named, and the one a settlement would cover now (as `settle_period`; both days null when there is none, never for `period_changed`). Nothing was written. */
+export const SubscriptionSettleRefusalDetailsSchema = z.object({
+  reason: z.enum(['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed']),
+  requested_period_start: IsoDay,
+  requested_period_end: IsoDay,
+  period_start: IsoDay.nullable(),
+  period_end: IsoDay.nullable(),
 }).strict()
 
 // ---- Settings (`/api/v1/subscriptions/settings`) ----

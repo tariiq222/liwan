@@ -9,7 +9,7 @@ from odoo.tests import tagged
 
 from .common import DealCase
 from .finance_common import FinanceDealCase
-from odoo.addons.liwan_subscriptions.tests.common import SUBSCRIPTIONS
+from odoo.addons.liwan_subscriptions.tests.common import SUBSCRIPTIONS, billing_period
 
 HOURS = 72
 ALLOWED = {'allowed': True, 'reason': 'delivery_failed'}
@@ -121,9 +121,9 @@ class TestPrepaidRefundClock(FailedDeliveryMoves, DealCase):
     def settle_by_hand(self, subscription, mode, move):
         """Staff ``activate`` or ``cover`` the subscription, from its first billing day on: the charge keeps ``move`` open."""
         self.today = max(self.today, subscription.founding_ends_on)
-        subscription.with_user(self.boss)._liwan_manual_settle('cash', mode)
-        self.env.invalidate_all()
         charge = subscription.charge_ids[-1]
+        subscription.with_user(self.boss)._liwan_manual_settle('cash', mode, charge.period_start, charge.period_end)
+        self.env.invalidate_all()
         self.assertEqual((subscription.status, charge.settlement, charge.invoice_id), ('active', 'manual', move.id))
         self.assertEqual((move.state, move.amount_residual), ('posted', 150.0))
 
@@ -350,7 +350,7 @@ class TestPrepaidRefundClock(FailedDeliveryMoves, DealCase):
         order, subscription = self.prepaid_deal((150.0,))
         self.today = subscription.founding_ends_on
         # The first cycle is settled without an invoice, so the money waits for the second.
-        subscription.with_user(self.boss)._liwan_manual_settle('cash', 'activate')
+        subscription.with_user(self.boss)._liwan_manual_settle('cash', 'activate', *billing_period(subscription.founding_ends_on))
         self.today = subscription.paid_until + timedelta(days=1)
         move = self.report_created(subscription, self.subscription_invoice(order))
         self.assertEqual((move.amount_residual, self.money_left(subscription)), (150.0, 0.0))

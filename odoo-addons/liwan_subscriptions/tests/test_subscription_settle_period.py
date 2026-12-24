@@ -9,6 +9,7 @@ from .common import (
     SubscriptionEventsCase,
     billing_period,
     period_json,
+    refusal_json,
 )
 
 # Every row a settlement could write, by table: the ones of the subscription, and the outbox of the company.
@@ -52,16 +53,16 @@ class SettlePeriodCase(SubscriptionEventsCase):
         self.env.invalidate_all()
         return answer
 
-    def assert_refused(self, subscription, action, period, details):
-        """The request is a 409 with exactly ``details`` and writes nothing."""
+    def assert_refused(self, subscription, action, period, reason, covered):
+        """The request is a 409 whose details are exactly ``reason``, the requested ``period`` and ``covered``, the one a
+        settlement would cover now (None when there is none), and it writes nothing."""
         before = self.rows(subscription)
         body = self.settle(subscription, action, period, expect=409)
-        self.assertEqual((body['code'], body['details']), ('conflict', details))
+        self.assertEqual((body['code'], body['details']), ('conflict', refusal_json(reason, period, covered)))
         self.assert_rows(subscription, before)
 
     def assert_changed(self, subscription, action, period, covered):
-        """The request is refused with ``covered``, the period the settlement would cover."""
-        self.assert_refused(subscription, action, period, {'reason': 'period_changed', **period_json(covered)})
+        self.assert_refused(subscription, action, period, 'period_changed', covered)
 
     def shown(self, subscription):
         """The period the detail shows, as the request sends it."""
@@ -174,14 +175,18 @@ class TestTheSettledPeriodIsTheShownOne(SettlePeriodCase):
                 self.assertEqual((answer['status'], answer['paid_until']), ('active', end.isoformat()))
                 self.assertEqual(self.last_charge(subscription), ('manual', covered))
                 self.assertEqual(len(subscription.charge_ids), charges + 1)
-                # The same request again settles nothing: the coverage lasts.
+                # The same request again settles nothing: the coverage lasts, and it is told the period that comes next.
+                following = billing_period(
+                    subscription.anchor_date or subscription.founding_ends_on, 2 if action == 'cover' and not subscription.anchor_date else 1,
+                    months=12 if subscription.cycle == 'yearly' else 1,
+                )
+                self.assertEqual(following[0], subscription.renewal_date)
                 again = 'not_activatable' if action == 'activate' else 'nothing_due'
-                self.assert_refused(subscription, action, covered, {'reason': again})
-                # Nor once the next period is due: the request is told which one that is.
-                self.today = subscription.renewal_date
-                following = self.shown(subscription)
-                self.assertEqual(following['period_start'], self.today.isoformat())
-                self.assert_refused(subscription, 'cover', covered, {'reason': 'period_changed', **following})
+                self.assert_refused(subscription, action, covered, again, following)
+                # Nor once the next period is due.
+                self.today = following[0]
+                self.assertEqual(self.shown(subscription), period_json(following))
+                self.assert_changed(subscription, 'cover', covered, following)
 
     def test_the_period_moves_with_the_coverage_and_an_invoice_in_advance_keeps_it(self):
         subscription = self.make()
@@ -242,11 +247,38 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
 
     def test_a_state_that_does_not_allow_the_action_is_named_before_the_period(self):
         wrong = billing_period(self.START - timedelta(days=400))
-        self.assert_refused(self.make(), 'cover', wrong, {'reason': 'not_active'})
-        self.assert_refused(self.make(), 'activate', wrong, {'reason': 'founding_not_ended'})
+        founding = self.make()
+        first = billing_period(founding.founding_ends_on)
+        self.assert_refused(founding, 'cover', wrong, 'not_active', first)
+        self.assert_refused(founding, 'activate', wrong, 'founding_not_ended', first)
         active = self.active()
-        self.assert_refused(active, 'cover', wrong, {'reason': 'nothing_due'})
-        self.assert_refused(active, 'activate', wrong, {'reason': 'not_activatable'})
+        second = billing_period(active.founding_ends_on, 1)
+        self.assert_refused(active, 'cover', wrong, 'nothing_due', second)
+        self.assert_refused(active, 'activate', wrong, 'not_activatable', second)
+
+    def test_a_suspended_and_an_ended_subscription_name_the_period_the_detail_shows(self):
+        suspended, _action, covered = self.activate_suspended()
+        self.assert_refused(suspended, 'cover', covered, 'not_active', covered)
+        self.today = self.START
+        due, _action, covered = self.activate_suspension_due()
+        self.assert_refused(due, 'cover', covered, 'not_active', covered)
+        self.today = self.START
+        ended = self.make(founding_in=0)
+        ended._liwan_end('left')
+        first = billing_period(self.today)
+        self.assertEqual(self.shown(ended), period_json(first))
+        self.assert_refused(ended, 'activate', first, 'not_activatable', first)
+        self.assert_refused(ended, 'cover', first, 'not_active', first)
+
+    def test_a_stopped_renewal_that_is_due_ends_first_and_is_refused(self):
+        for action, reason in (('activate', 'not_activatable'), ('cover', 'not_active')):
+            with self.subTest(action=action):
+                self.today = self.START
+                stopped = self.make()
+                stopped._liwan_stop_renewal('leaving')
+                first = billing_period(stopped.founding_ends_on)
+                self.today = first[0]
+                self.assert_refused(stopped, action, first, reason, first)
 
     def test_a_charge_that_does_not_follow_the_coverage_stays_a_mismatch_and_writes_nothing(self):
         subscription, action, second = self.cover(invoiced=True)
@@ -255,8 +287,9 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
             (subscription.id,),
         )
         self.env.invalidate_all()
-        for named in (second, billing_period(self.START)):
-            self.assert_refused(subscription, action, named, {'reason': 'period_mismatch'})
+        charged = (second[0], second[1] + timedelta(days=1))
+        for named in (charged, second, billing_period(self.START)):
+            self.assert_refused(subscription, action, named, 'period_mismatch', charged)
 
     def test_a_paid_until_day_that_ends_no_period_shows_none_and_stays_a_mismatch(self):
         subscription = self.active()
@@ -264,7 +297,7 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
         self.env.invalidate_all()
         self.today = self.day(1, subscription.paid_until)
         self.assertIsNone(self.shown(subscription))
-        self.assert_refused(subscription, 'cover', billing_period(self.today), {'reason': 'period_mismatch'})
+        self.assert_refused(subscription, 'cover', billing_period(self.today), 'period_mismatch', None)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -276,7 +309,10 @@ class TestThePeriodIsRequired(SettlePeriodCase):
         return ((founding, 'activate', billing_period(founding.founding_ends_on)), (active, 'cover', second))
 
     def test_a_missing_or_malformed_day_is_422_on_its_key_and_writes_nothing(self):
-        malformed = (None, '', 'soon', '2027-13-40', '2027-2-24', f'{self.today}T00:00:00', 20270224, True, [], {})
+        malformed = (
+            None, '', 'soon', '2027-13-40', '2027-2-24', f'{self.today}T00:00:00', f'{self.today} 00:00', 20270224, True, [], {},
+            '2026-W52-4', '2026W524', '2026-360', '20261231',
+        )
         for subscription, action, period in self.settleable():
             before = self.rows(subscription)
             body = {'reason': 'cheque', **period_json(period)}
@@ -286,6 +322,8 @@ class TestThePeriodIsRequired(SettlePeriodCase):
                     with self.subTest(action=action, body=bad):
                         answer = self.call(self.activate_only, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/{action}', bad, expect=422)
                         self.assertEqual((answer['code'], answer['field']), ('invalid', key))
+                        if key in bad:
+                            self.assertEqual(answer['message'], f'{key} must be YYYY-MM-DD')
             self.assert_rows(subscription, before)
 
     def test_the_body_takes_no_other_key(self):

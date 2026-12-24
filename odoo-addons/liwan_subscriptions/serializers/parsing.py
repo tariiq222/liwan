@@ -1,11 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Request bodies of the Subscriptions routes: unknown keys and bad values are 422 ``invalid`` on the key."""
+import re
+from datetime import date
+
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import parse_iso_date
 from odoo.addons.liwan_subscriptions.models.periods import CYCLE_MONTHS
 
 MAX_QUANTITY = 1_000_000
 MAX_PRICE = 1_000_000_000
+CALENDAR_DAY = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 
 
 def refuse_unknown(payload, allowed):
@@ -39,6 +43,16 @@ def parse_date(value, field):
     if parsed is None:
         raise ApiError(422, 'invalid', f'{field} must be YYYY-MM-DD', field=field)
     return parsed
+
+
+def parse_calendar_day(value, field):
+    """A required day written ``YYYY-MM-DD`` and no other way: ``parse_date`` also reads an ISO week date."""
+    if isinstance(value, str) and CALENDAR_DAY.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    raise ApiError(422, 'invalid', f'{field} must be YYYY-MM-DD', field=field)
 
 
 def parse_price(value, field='unit_price'):
@@ -131,7 +145,7 @@ def parse_settle(payload):
     """``(period_start, period_end, reason)`` of a manual settlement."""
     refuse_unknown(payload, ('reason', 'period_start', 'period_end'))
     require(payload, 'reason', 'period_start', 'period_end')
-    start, end = (parse_date(payload[name], name) for name in ('period_start', 'period_end'))
+    start, end = (parse_calendar_day(payload[name], name) for name in ('period_start', 'period_end'))
     return start, end, parse_text(payload['reason'], 'reason')
 
 

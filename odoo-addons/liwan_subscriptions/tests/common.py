@@ -34,6 +34,15 @@ def period_json(period):
     return {'period_start': period[0].isoformat(), 'period_end': period[1].isoformat()}
 
 
+def refusal_json(reason, requested, covered):
+    """The details of a 409 of activate or cover: the ``requested`` period and the ``covered`` one (None: there is none)."""
+    start, end = requested
+    return {
+        'reason': reason, 'requested_period_start': start.isoformat(), 'requested_period_end': end.isoformat(),
+        **(period_json(covered) if covered else {'period_start': None, 'period_end': None}),
+    }
+
+
 class LiwanSubscriptionsCase(LiwanApiCase):
     """The shared liwan_api fixture plus Subscriptions users, two products with a code, parties and a controlled day.
 

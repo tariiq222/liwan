@@ -10,12 +10,12 @@ import {
   SubscriptionEditSchema,
   SubscriptionNoticeEventSchema,
   SubscriptionLineSchema,
-  SubscriptionPeriodChangedDetailsSchema,
   SubscriptionReasonBodySchema,
   SubscriptionSchema,
   SubscriptionPullQuerySchema,
   SubscriptionPullResponseSchema,
   SubscriptionSettleBodySchema,
+  SubscriptionSettleRefusalDetailsSchema,
   SubscriptionSnapshotSchema,
   SubscriptionSummarySchema,
   SubscriptionUsageWriteSchema,
@@ -137,12 +137,23 @@ describe('session bodies', () => {
     expect(SubscriptionReasonBodySchema.safeParse(body).success).toBe(false)
   })
 
-  it('the refusal of a changed period carries the period that is due', () => {
-    const details = { reason: 'period_changed', period_start: '2027-02-24', period_end: '2027-03-23' }
-    expect(SubscriptionPeriodChangedDetailsSchema.parse(details)).toEqual(details)
-    expect(SubscriptionPeriodChangedDetailsSchema.safeParse({ ...details, reason: 'nothing_due' }).success).toBe(false)
-    expect(SubscriptionPeriodChangedDetailsSchema.safeParse({ reason: 'period_changed', period_start: '2027-02-24' }).success).toBe(false)
-    expect(SubscriptionPeriodChangedDetailsSchema.safeParse({ ...details, period_end: null }).success).toBe(false)
+  it('every refusal of a manual settlement names the requested period and the one it would cover', () => {
+    const details = {
+      reason: 'period_changed', requested_period_start: '2027-01-24', requested_period_end: '2027-02-23',
+      period_start: '2027-02-24', period_end: '2027-03-23',
+    }
+    for (const reason of ['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed']) {
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason }).success, reason).toBe(true)
+    }
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason: 'ended' }).success).toBe(false)
+    const none = { ...details, reason: 'period_mismatch', period_start: null, period_end: null }
+    expect(SubscriptionSettleRefusalDetailsSchema.parse(none)).toEqual(none)
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, requested_period_start: null }).success).toBe(false)
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, extra: 1 }).success).toBe(false)
+    for (const key of Object.keys(details)) {
+      const { [key as keyof typeof details]: _removed, ...rest } = details
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse(rest).success, key).toBe(false)
+    }
   })
 })
 
