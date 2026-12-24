@@ -11,6 +11,7 @@ from . import (
     account_mail,
     account_token,
     ir_attachment,
+    ir_model_access,
     ir_rule,
     liwan_model,
     login_code,

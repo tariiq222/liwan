@@ -14,6 +14,12 @@ class TestSupportSeats(TransactionCase):
         super().setUpClass()
         cls.support = new_test_user(cls.env, login='seats_support', groups='liwan_core.group_vendor_support')
         cls.person = new_test_user(cls.env, login='seats_person', groups='base.group_user')
+        # A second access administrator: the seat check must not answer for the person before the fence does.
+        administrator = new_test_user(cls.env, login='seats_admin', groups='base.group_user')
+        cls.env['liwan.access.assignment'].create({
+            'user_id': administrator.id, 'role_id': cls.env.ref('liwan_core.role_system_admin').id,
+            'company_id': cls.env.company.id,
+        })
         cls.company = cls.env['res.company'].create({'name': 'Seats branch', 'parent_id': cls.env.company.id})
         cls.branch = cls.env['liwan.tenant.branch'].create({
             'branch_uid': 'seats-branch', 'company_id': cls.company.id, 'operation_id': 'seats-test',

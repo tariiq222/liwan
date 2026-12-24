@@ -4,10 +4,15 @@ from odoo import api, models
 
 class ResGroups(models.Model):
     _inherit = 'res.groups'
-    _liwan_account_fields = frozenset({'user_ids', 'implied_ids', 'implied_by_ids'})
+    _liwan_account_fields = frozenset({'user_ids', 'implied_ids', 'implied_by_ids', 'rule_groups'})
 
     def _liwan_concerns_other_account(self, changes):
-        """Only a group that opens something counts: stock turns features on and off by implying empty groups."""
+        """Only a group that opens something counts: stock turns features on and off by implying empty groups.
+
+        A record rule linked or unlinked always counts.
+        """
+        if 'rule_groups' in changes:
+            return True
         granted = changes.get('implied_ids', self.browse())
         if 'implied_by_ids' in changes:
             granted |= self

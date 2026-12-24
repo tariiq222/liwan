@@ -27,6 +27,7 @@ IDENTITY_TABLES = (
     'liwan_access_role', 'liwan_access_role_permission_rel', 'liwan_access_permission', 'liwan_access_assignment',
     'liwan_access_branch_rule', 'liwan_access_branch_role_rel', 'liwan_access_branch_strict',
     'liwan_account_token', 'liwan_login_code', 'liwan_login_device', 'res_users_apikeys',
+    'ir_model_access', 'ir_rule', 'rule_group_rel',
 )
 IDENTITY_COLUMNS = (
     ('res_partner', ('id', 'email')),
@@ -77,6 +78,14 @@ class TestSupportAccountAdministration(TransactionCase):
         cls.wrapper_group, cls.feature_group = cls.env['res.groups'].create([
             {'name': 'Fence wrapper', 'implied_ids': [Command.link(cls.admin_group.id)]}, {'name': 'Fence feature'},
         ])
+        cls.probe_model = cls.env.ref('base.model_res_partner_category')
+        cls.access = cls.env['ir.model.access'].create({
+            'name': 'Fence access', 'model_id': cls.probe_model.id, 'group_id': cls.admin_group.id, 'perm_read': True,
+        })
+        cls.record_rule = cls.env['ir.rule'].create({
+            'name': 'Fence rule', 'model_id': cls.probe_model.id, 'groups': [Command.link(cls.admin_group.id)],
+            'domain_force': '[(1, "=", 1)]',
+        })
         cls.contact = cls.env['res.partner'].create({'name': 'Contact', 'email': 'contact@example.com'})
         cls.person.partner_id.email = 'accounts_person@example.com'
 
@@ -213,6 +222,7 @@ class TestSupportAccountAdministration(TransactionCase):
                 'user_ids': [Command.link(self.person.id)],
             })),
             ('group unlink', lambda env: self.wrapper_group.with_env(env).unlink()),
+            write('group record rules', self.feature_group, {'rule_groups': [Command.link(self.record_rule.id)]}),
             write('company members', self.company, {'user_ids': [Command.link(self.newcomer.id)]}),
             write('company branch mode', self.company, {'liwan_branch_access_mode': 'isolated'}),
             write('company self-grant policy', self.company, {'liwan_self_grant_policy': 'allowed'}),
@@ -233,6 +243,18 @@ class TestSupportAccountAdministration(TransactionCase):
             write('device write', self.device, {'expires_at': expiry}),
             ('device unlink', lambda env: self.device.with_env(env).unlink()),
             ('API key unlink', lambda env: self.api_key.with_env(env).unlink()),
+            ('access right create', lambda env: env['ir.model.access'].create({
+                'name': 'Fence new access', 'model_id': self.probe_model.id, 'group_id': self.admin_group.id,
+                'perm_write': True,
+            })),
+            write('access right write', self.access, {'perm_write': True}),
+            ('access right unlink', lambda env: self.access.with_env(env).unlink()),
+            ('record rule create', lambda env: env['ir.rule'].create({
+                'name': 'Fence new rule', 'model_id': self.probe_model.id, 'domain_force': '[(1, "=", 1)]',
+                'groups': [Command.link(self.admin_group.id)],
+            })),
+            write('record rule write', self.record_rule, {'domain_force': '[(0, "=", 1)]'}),
+            ('record rule unlink', lambda env: self.record_rule.with_env(env).unlink()),
         ]
 
     def test_support_is_refused_every_change_the_customers_administrator_makes(self):
@@ -295,6 +317,30 @@ class TestSupportAccountAdministration(TransactionCase):
                     self.assertEqual(self.state(), before)
         replace(self.env_of(self.admin))
         self.assertTrue(legacy.liwan_access_managed)
+
+    def test_support_merges_no_contact_that_has_an_account(self):
+        """The merge repoints the account of a contact with raw SQL, so the fence never sees it."""
+        partner = self.person.partner_id
+        pairs = [(partner, self.contact), (self.contact, partner)]
+
+        def merge(env, source, destination):
+            wizard = env['base.partner.merge.automatic.wizard']
+            wizard._merge((source | destination).ids, destination.with_env(env))
+        before = self.state()
+        for su in (False, True):
+            for source, destination in pairs:
+                with self.subTest(destination=destination.name, sudo=su):
+                    self.assert_refused(lambda: merge(self.env_of(self.support, su), source, destination))
+                    self.assertEqual(self.state(), before)
+        merge(self.env_of(self.admin, su=True), partner, self.contact)
+        self.assertEqual(self.person.partner_id, self.contact)
+
+    def test_support_merges_contacts_without_accounts(self):
+        other = self.env['res.partner'].create({'name': 'Duplicate', 'email': 'contact@example.com'})
+        wizard = self.env_of(self.support, su=True)['base.partner.merge.automatic.wizard']
+        wizard._merge((other | self.contact).ids, self.contact.with_env(wizard.env))
+        self.assertFalse(other.exists())
+        self.assertTrue(self.contact.exists())
 
     # --- what support keeps ----------------------------------------------------------------------------------
 

@@ -112,3 +112,20 @@ class LiwanResPartner(models.Model):
                 msg = f'use_protected_liwan_access_operation:res_partner_write:{fields}'
                 raise AccessError(msg)
         return super().write(vals)
+
+
+class LiwanPartnerMerge(models.TransientModel):
+    _inherit = 'base.partner.merge.automatic.wizard'
+
+    def _merge(self, partner_ids, dst_partner=None, extra_checks=True):
+        """R9 override of a private stock method: the merge repoints ``res.users.partner_id`` with raw SQL.
+
+        That gives an account another sign-in email where the account fence cannot see it, and the merge has no public
+        hook before the write.
+        """
+        partners = self.env['res.partner'].browse(partner_ids)
+        if dst_partner:
+            partners |= dst_partner
+        if partners._liwan_has_account():
+            self.env['liwan.access.service']._liwan_require_account_administrator()
+        return super()._merge(partner_ids, dst_partner=dst_partner, extra_checks=extra_checks)

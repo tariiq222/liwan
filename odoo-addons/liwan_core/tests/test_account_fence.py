@@ -10,12 +10,13 @@ FAMILIES = ('liwan.access.', 'liwan.login.', 'liwan.account.')
 # The relation tables that say who is in which group and company, what a group implies and what a role grants.
 IDENTITY_RELATIONS = {
     'res_groups_users_rel', 'res_company_users_rel', 'res_groups_implied_rel', 'liwan_access_role_permission_rel',
+    'rule_group_rel',
 }
 # The models known to hold account identity: the census above sees only the families and relation tables it names.
 DECLARING_MODELS = (
-    'liwan.access.assignment', 'liwan.access.branch.rule', 'liwan.access.branch.strict', 'liwan.access.permission',
-    'liwan.access.role', 'liwan.account.token', 'liwan.login.code', 'liwan.login.device', 'res.company', 'res.groups',
-    'res.partner', 'res.users', 'res.users.apikeys',
+    'ir.model.access', 'ir.rule', 'liwan.access.assignment', 'liwan.access.branch.rule', 'liwan.access.branch.strict',
+    'liwan.access.permission', 'liwan.access.role', 'liwan.account.token', 'liwan.login.code', 'liwan.login.device',
+    'res.company', 'res.groups', 'res.partner', 'res.users', 'res.users.apikeys',
 )
 
 
@@ -64,7 +65,9 @@ class TestAccountFence(TransactionCase):
             ('liwan.access.assignment', ['liwan.access.assignment']),
             ('liwan.access.role', ['liwan.access.role', 'liwan.access.role.permission_ids']),
             ('res.users', ['res.users.company_ids', 'res.users.group_ids']),
-            ('res.groups', ['res.groups.implied_by_ids', 'res.groups.implied_ids', 'res.groups.user_ids']),
+            ('res.groups', [
+                'res.groups.implied_by_ids', 'res.groups.implied_ids', 'res.groups.rule_groups', 'res.groups.user_ids',
+            ]),
             ('res.company', ['res.company.user_ids']),
         ):
             with self.subTest(model=name), mock.patch.object(type(self.env[name]), '_liwan_account_fields', None):
