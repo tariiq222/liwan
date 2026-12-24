@@ -68,7 +68,7 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `issues.ts` | `openIssue`, `resolveIssue`, `pruneIssues` on `billing_source_issues` |
 | `client.ts` | the only reader of the integration key: `pullPage`, `pullPaidInvoices`, `putDelivery`, `putUsage`; fixed error classes |
 | `pull.ts` | `runFeedPass`, the pass both feeds share: lock, paging, cursor, failure count, item isolation; the subscriptions feed (`runPullPass`) and its watermark, `lastPullSuccessStartedAt` |
-| `paid-invoices.ts` | `applyPaidInvoice`, the one way a paid invoice is applied (event and pull): cutoff, invoice lock, comparison with the ledger; the invoices feed (`runInvoicesPullPass`) |
+| `paid-invoices.ts` | `applyPaidInvoice`, the one way a paid invoice is applied (event and pull): cutoff, invoice lock, comparison with the ledger; `applyPaidInvoiceEvent`, the event's own retry of refused credits; the invoices feed (`runInvoicesPullPass`) |
 | `writeback.ts` | `reportDelivery`, `reportUsage` (coalescing upserts), `sendDueWritebacks` |
 | `usage-report.ts` | the usage lines of one tenant from `usage_snapshots` and the mapping |
 | `event-gaps.ts` | `findEventGaps`: persistent gaps in `received_events.sequence` |
@@ -445,6 +445,7 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 | Write-back failing | the row stays due, backoff 1, 2, 4 up to 60 minutes, `last_error` a fixed class, issue `writeback_failing` after the alert delay. Delivery to the tenant never waits for it |
 | Delivery to the tenant failing | the retry schedule of section 6; `failed` reaches Liwan only when it is exhausted |
 | Paid event, unknown customer | no rejection and no retry: the pack lines are stored `held/customer_unknown`, the event is handled, and `resolveHeldCredits` credits them when a bound subscription with that `customer_ref` appears. Issue `credit_held` after the alert delay |
+| Refused pack credit (`over_cap`, `quantity_invalid`) | the row stays `refused` and the event is handled. Issue `credit_refused` opens at once, and the owner alert `billing_source_issue` follows from it. Only the four triggers of section 9 try the row again; no timer does it for a customer whose open rows are all `refused` |
 | Lost paid event | the invoices feed credits it on its next pass (section 8); issue `event_gap` still reports the gap once it is persistent |
 | The same paid invoice by event and by pull | one credit: the key is `(invoice_id, line position)` and the second arrival changes nothing |
 | A paid invoice that differs from its ledger rows (`customer_ref`, `product_code` or `quantity` at a position, or no line there) | nothing of the invoice is written or credited; issue `invoice_conflict` (subject `invoice:<id>`, detail the first difference and how many rows differ). A handled outcome: the event is `handled` and the cursor may move. The issue stays open, as `revision_conflict` does: a later matching copy does not settle which was right |
@@ -506,14 +507,14 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 
 ## 9. Pack credits and the gap alarm
 
-A paid invoice arrives as the event `finance.invoice.paid` and in the invoices pull; both call `applyPaidInvoice`. The
+A paid invoice arrives as the event `finance.invoice.paid` and in the invoices pull; both end in `applyPaidInvoice`. The
 cutoff `LIWAN_BILLING_SOURCE_INVOICES_FROM` judges the event by `occurred_at` and the pull by `announced_at`, to the
 millisecond. An instant equal to it counts as at or after it; an earlier one writes nothing and those packs stay manual.
 The two instants of one invoice can differ by a moment: the path whose own instant is not before the cutoff credits.
 Then the invoice is compared with the ledger rows it already has (section 7). When they match, a line needs
 writing only if its position has no row, it has a product code and `packOf` does not call it another kind. An invoice with
-no such line, which is a repeated delivery or one without any pack line, ends there: it writes nothing, opens no issue and
-locks no subscription. Open rows are settled by the evaluate pass and `handOver`, not by such an invoice. Otherwise (a
+no such line, which is a repeated delivery or one without any pack line, records nothing, opens no issue and locks no
+subscription; from an event it then tries the customer's `refused` rows again (below). Otherwise (a
 first delivery, or a line the mapping has made a pack since) the invoice goes to `recordPaidInvoice`, with the lines that
 already have a row passed without their code: they are not touched, and a credited code that has left the mapping opens no
 `unmapped_code`. For each line with a product code, `packOf` decides. A pack or an unknown code inserts a ledger
@@ -525,7 +526,23 @@ kind: deleted). A row that stays in the state, cause and kind it has is not writ
 that is not a whole number is `refused/quantity_invalid`. Storage: set `credited`, then `evaluateSubscription` (a new
 `storage.limit_mb` is a new release). The primary key is the
 idempotency. An `unmapped` row keeps an `unmapped_code` issue (subject `invoice:<id>:<line>`) and a refusal opens
-`credit_refused`; each closes when its row is credited, held or deleted (a `refused` row is tried again with the others).
+`credit_refused`; each closes when its row is credited, held or deleted.
+
+Refused rows. A `refused` row is tried again only when `resolveHeldCredits` runs for its customer, and the evaluate pass
+does not select a customer for a `refused` row. The triggers are:
+
+- the customer's next `finance.invoice.paid` event, whatever its lines, unless it is a `duplicate`, occurred before the
+  cutoff or conflicts with the ledger. With nothing to record, `applyPaidInvoiceEvent` looks for a `refused` row of the
+  customer and locks the subscriptions only when there is one. The pull never does this: it reads a day again on every pass;
+- an invoice of the customer, by event or by pull, that adds a pack line or an unmapped one;
+- the evaluate pass, while the same customer also has a `held` or `unmapped` row;
+- `handOver` of one of the customer's subscriptions to a tenant that does not already follow it.
+
+A retry credits an `over_cap` row once the cap has room. A `quantity_invalid` row is refused again every time, unless the
+mapping now calls its code another kind, which deletes the row. For a tenant that already follows its subscription no CLI
+command and no Platform API call settles a refused row today: `billing-source-adopt` answers `already adopted` before it
+reaches `handOver`. The team learns of the refusal from the `credit_refused` issue and the one owner alert it raises; a
+repeated refusal refreshes the open issue and alerts nobody again.
 
 AI. The ledger is keyed on the tenant. Delivery of the balance still runs through `commercial/ai-ledger.ts`, which
 finds the tenant through billing's `subscriptions` row (`:63`, `:95`, `:110`) and the `customers` row
@@ -613,6 +630,7 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Write-back | `applied` queues `delivered` with the workspace URL; `{ applied: false }` re-stamps a delivery row; a failing instance leaves the row due with a class; the reconfigure job verifies with the instance down |
 | Manual activation | overrides `suspended`; the row has actor and reason; it lapses at `valid_until` through the gate |
 | Paid invoice by pull | a pack whose event was never delivered is credited once; event then pull, pull then event and both at once credit once, with one AI push and one release; a differing copy credits nothing and opens `invoice_conflict`; more than a page at one `announced_at`, and one that commits there later, are all read; a failed item leaves the cursor and the next pass repairs it |
+| Refused credit | an `over_cap` pack is credited once by the customer's next paid event after the cap has room, with one AI push; the pull of an ordinary invoice, a conflicting event and one before the cutoff leave it `refused`; without a `refused` row an ordinary event locks no subscription |
 | Cutoff | an event or an announcement before it writes nothing, one at the very instant credits; the control API and the worker refuse to start without it, the CLI does not |
 | Feeds apart | `http_404` on the invoices feed opens `pull_failing` for it alone and the subscriptions watermark advances; neither feed's success closes the other's issue |
 | Event gap | sequences 205, 208 stored 26 hours ago: one `event_gap` issue for 206-207 |

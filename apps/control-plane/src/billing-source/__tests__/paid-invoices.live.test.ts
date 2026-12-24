@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
+import { AI_UNITS_MAX } from '@liwan/commercial-contracts'
 import { createRelease } from '../../commercial/catalog-releases.js'
 import { setup, url } from '../../__tests__/commercial-helpers.js'
 import type { Config } from '../../config.js'
@@ -88,6 +89,18 @@ suite('billing source: paid invoices by event and by pull', () => {
   const releases = async (tenant: string) => (await pool.query("SELECT 1 FROM entitlement_releases WHERE control_tenant_id=$1 AND source='billing_source'", [tenant])).rowCount
   const feedState = async (feed = 'invoices') => (await pool.query('SELECT cursor_at,consecutive_failures,last_error FROM billing_source_pull_state WHERE feed=$1', [feed])).rows[0]
   const issues = async () => (await pool.query('SELECT kind,subject,detail FROM billing_source_issues WHERE resolved_at IS NULL ORDER BY kind,subject')).rows
+
+  /** Runs `work` while another transaction holds the customer's subscription rows: a path that locks them fails the test here, and the rollback frees it. */
+  async function whileSubscriptionsAreLocked(ref: string, work: () => Promise<void>) {
+    const holder = await pool.connect()
+    try {
+      await holder.query('BEGIN')
+      await holder.query('SELECT 1 FROM billing_source_subscriptions WHERE customer_ref=$1 FOR UPDATE', [ref])
+      const waited = new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('waited for the subscription rows')), 4_000).unref() })
+      await Promise.race([work(), waited])
+    } finally { await holder.query('ROLLBACK'); holder.release() }
+  }
+  const ordinary = (ref: string) => paidBy(ref, [{ product_code: 'APP-CRM', quantity: 5 }, { product_code: null, quantity: 1.5 }])
 
   it('credits a paid pack whose event was never delivered, once, and records no event', async () => {
     const { tenant, ref } = await creditable()
@@ -215,17 +228,63 @@ suite('billing source: paid invoices by event and by pull', () => {
     })
   })
 
-  it('records nothing and waits for no subscription when an invoice has no pack line', async () => {
+  it('records nothing and waits for no subscription when an invoice has no pack line, by pull or by event', async () => {
     const { ref } = await creditable()
-    const holder = await pool.connect()
-    try {
-      await holder.query('BEGIN')
-      await holder.query('SELECT 1 FROM billing_source_subscriptions WHERE customer_ref=$1 FOR UPDATE', [ref])
-      const ordinary = paidBy(ref, [{ product_code: 'APP-CRM', quantity: 5 }, { product_code: null, quantity: 1.5 }])
-      expect(await pullInvoices([{ announced_at: after(60), data: ordinary }])).toEqual({ state: 'ok', items: 1, stored: 0 })
-    } finally { await holder.query('ROLLBACK'); holder.release() }
+    await whileSubscriptionsAreLocked(ref, async () => {
+      expect(await pullInvoices([{ announced_at: after(60), data: ordinary(ref) }])).toEqual({ state: 'ok', items: 1, stored: 0 })
+      await deliver(ordinary(ref), after(61))
+    })
     expect(await ledger()).toEqual([])
+    expect(await eventStatuses()).toEqual(['handled'])
     expect((await feedState()).cursor_at).toBe(after(60))
+  })
+
+  describe('a pack refused over the cap', () => {
+    /** The refusal, and then room again: a credit that fills the cap is there when the pack is paid and gone afterwards. */
+    async function refusedWithRoomAgain() {
+      const { tenant, ref } = await creditable()
+      const filler = nextId(), refused = paidBy(ref)
+      await pool.query(`INSERT INTO billing_source_pack_credits(invoice_id,line_no,product_code,quantity,state,kind,amount,control_tenant_id,credited_at)
+        VALUES($1,0,'AI-CREDIT-100',1,'credited','ai',$2,$3,now())`, [filler, AI_UNITS_MAX, tenant])
+      await deliver(refused, after(60))
+      expect(await ledger(refused.invoice_id)).toMatchObject([{ state: 'refused' }])
+      expect(await issues()).toMatchObject([{ kind: 'credit_refused', detail: { cause: 'over_cap' } }])
+      await pool.query('DELETE FROM billing_source_pack_credits WHERE invoice_id=$1', [filler])
+      return { tenant, ref, refused }
+    }
+
+    it("is credited once by the customer's next paid event, and a second event and a pull change nothing", async () => {
+      const { tenant, ref, refused } = await refusedWithRoomAgain()
+      expect(await aiPushes(tenant)).toBe(0)
+      const next = ordinary(ref)
+      await deliver(next, after(120))
+      const credited = [{ line_no: 0, product_code: 'AI-CREDIT-100', quantity: 2, state: 'credited', amount: 200000 }]
+      expect(await ledger()).toEqual(credited)
+      expect(await aiPushes(tenant)).toBe(1)
+      expect(await issues()).toEqual([])
+      await deliver(ordinary(ref), after(180))
+      await pullInvoices([{ announced_at: after(60), data: refused }, { announced_at: after(120), data: next }])
+      expect(await ledger()).toEqual(credited)
+      expect(await aiPushes(tenant)).toBe(1)
+    })
+
+    it('is not tried again by the pull of an ordinary invoice, which locks no subscription', async () => {
+      const { tenant, ref, refused } = await refusedWithRoomAgain()
+      await whileSubscriptionsAreLocked(ref, async () => {
+        expect(await pullInvoices([{ announced_at: after(60), data: refused }, { announced_at: after(120), data: ordinary(ref) }])).toEqual({ state: 'ok', items: 2, stored: 0 })
+      })
+      expect(await ledger()).toMatchObject([{ state: 'refused' }])
+      expect(await aiPushes(tenant)).toBe(0)
+    })
+
+    it('is not tried again by an event that conflicts with the ledger or occurred before the cutoff', async () => {
+      const { tenant, ref, refused } = await refusedWithRoomAgain()
+      await deliver({ ...refused, lines: [{ product_code: 'AI-CREDIT-100', quantity: 3 }] }, after(120))
+      await deliver(ordinary(ref), after(-1))
+      expect(await ledger()).toMatchObject([{ quantity: 2, state: 'refused' }])
+      expect(await aiPushes(tenant)).toBe(0)
+      expect(await issues()).toMatchObject([{ kind: 'credit_refused' }, { kind: 'invoice_conflict' }])
+    })
   })
 
   describe('the cutoff', () => {

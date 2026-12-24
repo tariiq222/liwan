@@ -1,7 +1,7 @@
 import { requireInvoiceCutoff } from '../config.js'
 import type { EventHandler, EventHandlerContext } from '../events/handler.js'
 import { invoicePaidSchema, subscriptionSnapshotSchema } from '../events/catalogue.js'
-import { applyPaidInvoice, type PaidInvoiceContext } from './paid-invoices.js'
+import { applyPaidInvoiceEvent, type PaidInvoiceContext } from './paid-invoices.js'
 import { applySnapshot } from './snapshot-store.js'
 
 const SUBSCRIPTION_EVENT_TYPES = ['subscription.created', 'subscription.updated', 'subscription.ended']
@@ -25,7 +25,7 @@ export function billingSourceHandlers(context: EventHandlerContext): readonly Ev
     } satisfies EventHandler<typeof subscriptionSnapshotSchema._output>)),
     {
       type: 'finance.invoice.paid', data: invoicePaidSchema,
-      handle: async (client, event) => { await applyPaidInvoice(client, { at: event.occurred_at, invoice: event.data }, ctx) },
+      handle: async (client, event) => { await applyPaidInvoiceEvent(client, { at: event.occurred_at, invoice: event.data }, ctx) },
     } satisfies EventHandler<typeof invoicePaidSchema._output>,
   ]
 }

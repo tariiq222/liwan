@@ -4,13 +4,14 @@ import { transaction } from '../db.js'
 import { invoicePaidSchema, type InvoicePaid } from '../events/catalogue.js'
 import { utcTimestampSchema } from '../events/envelope.js'
 import type { SourceClient } from './client.js'
-import { recordPaidInvoice } from './credits.js'
+import { recordPaidInvoice, resolveHeldCredits } from './credits.js'
 import { openIssue } from './issues.js'
 import { packOf, type BillingSourceContext, type Queryable } from './mapping.js'
 import { runFeedPass, type PassControl, type PullResult } from './pull.js'
 
 // A paid invoice reaches this source twice: as the event `finance.invoice.paid` and in the pull of the announcements (contract section 17).
-// Both end in `applyPaidInvoice`, which credits its packs exactly once and never before the operator's cutoff.
+// Both end in `applyPaidInvoice`, which credits its packs exactly once and never before the operator's cutoff. Only the event also tries the
+// customer's refused credits again (`applyPaidInvoiceEvent`).
 
 /** `announced_at` precedes the commit of its transaction, so a late one can land below the cursor: each pass reads this much again. */
 const OVERLAP_MS = 24 * 3_600_000
@@ -42,9 +43,9 @@ const ledgerRows = async (client: Queryable, invoiceId: number): Promise<LedgerR
  * Applies one paid invoice in the caller's transaction. `paid.at` is the instant of the path it came by: the event's `occurred_at` or the
  * announcement's `announced_at`. Before the cutoff nothing is written. An invoice whose content differs from the ledger rows it already has
  * changes nothing and opens `invoice_conflict`. Only a line that belongs in the ledger and has no row is recorded; an invoice without one (a
- * repeated delivery, or no pack line at all) takes no further lock, and the open rows it has wait for the evaluate pass or `handOver`. The pull
- * reads a day again on every pass, so most of what it brings ends there. The advisory lock on the invoice id, taken before any other lock of
- * this writer, keeps an event and a pull of the same invoice from passing the comparison together.
+ * repeated delivery, or no pack line at all) takes no further lock. The pull reads a day again on every pass, so most of what it brings ends
+ * there. The advisory lock on the invoice id, taken before any other lock of this writer, keeps an event and a pull of the same invoice from
+ * passing the comparison together.
  */
 export async function applyPaidInvoice(client: PoolClient, paid: { at: string; invoice: InvoicePaid }, ctx: PaidInvoiceContext): Promise<'recorded' | 'nothing_to_record' | 'before_cutoff' | 'conflict'> {
   if (Date.parse(paid.at) < ctx.invoicesFrom.getTime()) return 'before_cutoff'
@@ -63,6 +64,18 @@ export async function applyPaidInvoice(client: PoolClient, paid: { at: string; i
   const lines = invoice.lines.map((line, position) => recorded.has(position) ? { ...line, product_code: null } : line)
   await recordPaidInvoice(client, { ...invoice, lines }, ctx)
   return 'recorded'
+}
+
+/**
+ * Applies the invoice of a paid event. The evaluate pass does not select a customer whose only open rows are `refused`, so an event with
+ * nothing to record tries them again; one that records a line has done so already. The subscriptions are locked only when such a row exists.
+ */
+export async function applyPaidInvoiceEvent(client: PoolClient, paid: { at: string; invoice: InvoicePaid }, ctx: PaidInvoiceContext): Promise<void> {
+  if (await applyPaidInvoice(client, paid, ctx) !== 'nothing_to_record') return
+  const customerRef = paid.invoice.customer_external_ref
+  if (customerRef === null) return
+  const refused = await client.query("SELECT 1 FROM billing_source_pack_credits WHERE customer_ref=$1 AND state='refused' LIMIT 1", [customerRef])
+  if (refused.rowCount) await resolveHeldCredits(client, customerRef, ctx)
 }
 
 type InvoicesPassDeps = PassControl & { client: SourceClient; ctx: PaidInvoiceContext }
