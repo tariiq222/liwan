@@ -35,14 +35,14 @@ def run(step):
 
 class TestSeedFirstAdmin(unittest.TestCase):
 
-    def step(self, outcome, *deliveries):
+    def step(self, user, message, *deliveries):
         step = mock.Mock()
-        step._liwan_invite.return_value = (outcome, mock.sentinel.user)
+        step._liwan_invite.return_value = (user, message)
         step._liwan_delivery.side_effect = deliveries
         return step
 
     def test_it_waits_for_the_email_before_the_shell_exits(self):
-        step = self.step('invited', 'pending', 'sent')
+        step = self.step(mock.sentinel.user, 'invitation sent', 'pending', 'sent')
         stopped, output, cursor = run(step)
         self.assertIsNone(stopped)
         self.assertIn('invitation sent', output)
@@ -53,7 +53,7 @@ class TestSeedFirstAdmin(unittest.TestCase):
     def test_an_undelivered_or_late_email_withdraws_the_invitation_and_fails(self):
         for deliveries in (('failed',), ('pending',) * 10):
             with self.subTest(deliveries=deliveries):
-                step = self.step('invited', *deliveries)
+                step = self.step(mock.sentinel.user, 'invitation sent', *deliveries)
                 stopped, output, cursor = run(step)
                 self.assertIn('not delivered', stopped)
                 self.assertEqual(output, '')
@@ -61,13 +61,11 @@ class TestSeedFirstAdmin(unittest.TestCase):
                 self.assertEqual(cursor.method_calls[-1][0], 'commit')
 
     def test_nothing_to_do_says_so_and_waits_for_nothing(self):
-        for outcome, text in (('administered', 'nobody was invited'), ('commercial', 'not a non-SaaS workspace')):
-            with self.subTest(outcome=outcome):
-                step = self.step(outcome)
-                stopped, output, _cursor = run(step)
-                self.assertIsNone(stopped)
-                self.assertIn(text, output)
-                step._liwan_delivery.assert_not_called()
+        step = self.step(None, 'an invitation is pending until 2026-12-27T09:00:00Z; nobody was invited')
+        stopped, output, _cursor = run(step)
+        self.assertIsNone(stopped)
+        self.assertEqual(output, 'first administrator: an invitation is pending until 2026-12-27T09:00:00Z; nobody was invited\n')
+        step._liwan_delivery.assert_not_called()
 
     def test_a_refusal_fails_with_its_reason_and_commits_nothing(self):
         step = mock.Mock()

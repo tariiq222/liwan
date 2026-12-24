@@ -27,6 +27,7 @@ from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_crm.models import crm_lead_awaiting
 from odoo.addons.liwan_crm.models.crm_lead_intake_bucket import INTAKE, OVERFLOW
 from odoo.addons.liwan_crm.providers import turnstile
+from odoo.addons.liwan_crm.serializers import free_mail
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
     charge_publishable_key,
 )
@@ -635,6 +636,18 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertEqual(self.call(value, {'name': 'x', 'phone': PHONE}).status_code, 422)
         self.assertEqual(self.call(value, lead_body(email='someone@acme-corp.com.sa')).status_code, 202)
         self.assertEqual(self.lead_count(), 2)
+
+    def test_free_mail_matching_is_on_the_registrable_domain(self):
+        self.assertEqual(free_mail.company_domain('a@mail.Acme.co.uk'), 'acme.co.uk')
+        self.assertEqual(free_mail.company_domain('a@acme.com.sa'), 'acme.com.sa')
+        self.assertIsNone(free_mail.company_domain('a@com.sa'))
+        self.assertIsNone(free_mail.company_domain('a@team.github.io'))
+        for address in ('a@gmail.com', 'a@Yahoo.com.br', 'a@x.hotmail.co.uk', 'a@icloud.com', 'a@yandex.ru'):
+            self.assertFalse(free_mail.is_business_email(address), address)
+        for address in ('a@acme.com', 'a@fake-gmail.com', 'a@gmail.com.acme.com', 'a@acme.com.sa'):
+            self.assertTrue(free_mail.is_business_email(address), address)
+        self.assertTrue({'gmail.com', 'outlook.sa', 'proton.me', 'zohomail.sa'} <= free_mail.FREE_MAIL_DOMAINS)
+        self.assertEqual(len(free_mail.FREE_MAIL_DOMAINS), 76)
 
     # --- dedup ---
 

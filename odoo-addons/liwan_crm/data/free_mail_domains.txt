@@ -1,5 +1,5 @@
-# Free consumer mail providers, one registrable domain per line. Whatever wants a business email refuses them.
-# Add a provider here only.
+# Free consumer mail providers, one registrable domain per line. A business-email intake refuses them.
+# Moved from the public site's contact form (owner decision: the list lives where the check runs). Add a provider here only.
 gmail.com
 googlemail.com
 yahoo.com

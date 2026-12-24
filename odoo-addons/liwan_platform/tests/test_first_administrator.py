@@ -1,7 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import threading
+from datetime import timedelta
 from unittest.mock import patch
 
+from odoo import fields
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
@@ -58,6 +60,18 @@ class TestFirstAdministrator(TransactionCase):
         self.assertEqual(self._accounts(), before)
         return str(caught.exception)
 
+    def _assert_nobody_invited(self, values, before, expected):
+        user, message = self.step._liwan_invite(values)
+        self.assertFalse(user)
+        self.assertIn(expected, message)
+        self.assertEqual(self._accounts(), before)
+
+    def _tokens(self, user):
+        return self.env['liwan.account.token'].search([('user_id', '=', user.id)], order='id')
+
+    def _expire(self, user):
+        self._tokens(user).expires_at = fields.Datetime.now() - timedelta(minutes=1)
+
     def _run_postcommit(self):
         """Run the postcommit hooks, then the delivery threads they started (captured, not spawned)."""
         started = []
@@ -78,8 +92,8 @@ class TestFirstAdministrator(TransactionCase):
 
     def test_a_new_workspace_gets_exactly_one_invitation(self):
         users, partners, tokens = self._accounts()
-        outcome, user = self.step._liwan_invite(VALUES)
-        self.assertEqual(outcome, 'invited')
+        user, message = self.step._liwan_invite(VALUES)
+        self.assertEqual(message, 'invitation sent')
         self.assertEqual((user.name, user.login, user.email), ('Layla Owner', LOGIN, LOGIN))
         self.assertEqual((user.active, user.company_id), (True, self.tenant_profile.root_company_id))
         self.assertEqual(user.liwan_access_assignment_ids.role_id, self.system_role)
@@ -90,25 +104,60 @@ class TestFirstAdministrator(TransactionCase):
         after = self._accounts()
         self.assertEqual([len(now - then) for now, then in zip(after, (users, partners, tokens), strict=True)], [1, 1, 1])
 
-    def test_a_second_run_does_nothing_whatever_it_is_given(self):
-        self.step._liwan_invite(VALUES)
+    def test_a_live_invitation_stops_the_step_and_its_expiry_is_named(self):
+        user, _message = self.step._liwan_invite(VALUES)
+        expiry = self.service._liwan_invitation_states(user)[user.id]['expires_at']
         before = self._accounts()
         for values in (VALUES, {**VALUES, EMAIL_VARIABLE: 'other@acme.com.sa'}, {}):
             with self.subTest(values=values):
-                self.assertEqual(self.step._liwan_invite(values), ('administered', self.env['res.users']))
-                self.assertEqual(self._accounts(), before)
+                self._assert_nobody_invited(values, before, expiry)
+        self.assertTrue(user.active)
+        self.assertFalse(self._tokens(user).revoked_at)
+
+    def test_an_expired_invitation_is_cancelled_and_sent_again_to_the_same_account(self):
+        user, _message = self.step._liwan_invite(VALUES)
+        self._expire(user)
+        users, partners, tokens = self._accounts()
+        self.assertEqual(self.step._liwan_invite(VALUES), (user, 'invitation sent'))
+        after = self._accounts()
+        self.assertEqual((after[0], after[1], len(after[2] - tokens)), (users, partners, 1))
+        old, new = self._tokens(user)
+        self.assertTrue(old.revoked_at)
+        self.assertFalse(new.revoked_at)
+        self.assertTrue(user.active)
+        self.assertEqual(user.liwan_access_assignment_ids.role_id, self.system_role)
+        actions = self.env['liwan.access.audit'].search([('target_type', '=', 'user'), ('target_id', '=', user.id)]).mapped('action')
+        self.assertEqual((actions.count('user.invited'), actions.count('user.invitation_cancelled')), (2, 1))
+
+    def test_an_expired_invitation_gives_way_to_a_corrected_address(self):
+        old, _message = self.step._liwan_invite(VALUES)
+        self._expire(old)
+        self._assert_refused({}, NAME_VARIABLE)
+        self.assertTrue(old.active)
+        new, _message = self.step._liwan_invite({**VALUES, EMAIL_VARIABLE: 'corrected@acme.com.sa'})
+        self.assertNotEqual(new, old)
+        self.assertEqual((old.active, new.active, new.login), (False, True, 'corrected@acme.com.sa'))
+        self.assertTrue(self._tokens(old).revoked_at)
+
+    def test_an_invitee_who_accepted_administers_the_workspace(self):
+        user, _message = self.step._liwan_invite(VALUES)
+        self._tokens(user).consumed_at = fields.Datetime.now()
+        self._expire(user)
+        self._assert_nobody_invited(VALUES, self._accounts(), 'already administers')
 
     def test_a_customer_administrator_stops_the_step_and_other_accounts_do_not(self):
         person = new_test_user(self.env, login='first_admin_person', groups='base.group_user')
         self.assertTrue(self.service._liwan_is_vendor_support(self.support))
         with self.env.cr.savepoint() as savepoint:
-            self.assertEqual(self.step._liwan_invite(VALUES)[0], 'invited')
+            self.assertTrue(self.step._liwan_invite(VALUES)[0])
             savepoint.rollback()
         self.env.invalidate_all()
         self.service._liwan_replace_assignments(
             person, [{'role_id': self.system_role.id, 'company_id': person.company_id.id}],
         )
-        self.assertEqual(self.step._liwan_invite(VALUES)[0], 'administered')
+        before = self._accounts()
+        for values in (VALUES, {}):
+            self._assert_nobody_invited(values, before, 'already administers')
 
     def test_missing_mail_configuration_is_named(self):
         with patch.object(type(self.env['liwan.outbound.mail']), '_liwan_sender', return_value=None):
@@ -124,16 +173,14 @@ class TestFirstAdministrator(TransactionCase):
         self._assert_refused({}, NAME_VARIABLE, EMAIL_VARIABLE)
         self.assertNotIn(EMAIL_VARIABLE, self._assert_refused({**VALUES, NAME_VARIABLE: ' '}, NAME_VARIABLE))
         self.assertNotIn(NAME_VARIABLE, self._assert_refused({**VALUES, EMAIL_VARIABLE: ''}, EMAIL_VARIABLE))
-        for address in ('not-an-address', 'owner@gmail.com', 'owner@mail.gmail.com'):
-            with self.subTest(address=address):
-                self.assertNotIn(address, self._assert_refused({**VALUES, EMAIL_VARIABLE: address}, EMAIL_VARIABLE))
+        address = 'not-an-address'
+        self.assertNotIn(address, self._assert_refused({**VALUES, EMAIL_VARIABLE: address}, EMAIL_VARIABLE))
 
     def test_a_saas_workspace_is_left_alone(self):
         self._set_mode('saas', 'control_plane')
         before = self._accounts()
         for values in ({}, VALUES):
-            self.assertEqual(self.step._liwan_invite(values), ('commercial', self.env['res.users']))
-        self.assertEqual(self._accounts(), before)
+            self._assert_nobody_invited(values, before, 'not a non-SaaS workspace')
 
     def test_only_the_system_identity_runs_it_and_support_still_invites_nobody(self):
         with self.assertRaises(AccessError):
@@ -148,17 +195,22 @@ class TestFirstAdministrator(TransactionCase):
                     service._liwan_invite_account('Second', 'second@acme.com.sa', assignments)
         self.assertEqual(self._accounts(), before)
 
-    def test_an_undelivered_invitation_is_withdrawn_and_the_step_runs_again(self):
+    def test_a_failed_delivery_is_cancelled_and_sent_again(self):
         server = type(self.env['ir.mail_server'])
-        _outcome, user = self.step._liwan_invite(VALUES)
+        user, _message = self.step._liwan_invite(VALUES)
         self.assertEqual(self.step._liwan_delivery(user), 'pending')
-        with patch.object(server, 'send_email', side_effect=OSError):
-            self._run_postcommit()
-        self.assertEqual(self.step._liwan_delivery(user), 'failed')
-        self.step._liwan_withdraw(user)
-        self.assertFalse(user.active)
+        for withdrawn in (True, False):
+            # The script withdraws the invitation itself; a run that was cut short leaves it to the next one.
+            with self.subTest(withdrawn=withdrawn):
+                with patch.object(server, 'send_email', side_effect=OSError):
+                    self._run_postcommit()
+                self.assertEqual(self.step._liwan_delivery(user), 'failed')
+                if withdrawn:
+                    self.step._liwan_withdraw(user)
+                    self.assertFalse(user.active)
+                self.assertEqual(self.step._liwan_invite(VALUES), (user, 'invitation sent'))
+                self.assertEqual(len(self._tokens(user).filtered(lambda token: not token.revoked_at)), 1)
         sent = []
-        self.assertEqual(self.step._liwan_invite(VALUES), ('invited', user))
         with patch.object(server, 'send_email', lambda _server, message, *args, **kwargs: sent.append(message)):
             self._run_postcommit()
         self.assertEqual(self.step._liwan_delivery(user), 'sent')

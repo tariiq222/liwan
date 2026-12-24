@@ -5,8 +5,6 @@ from odoo import api, models
 from odoo.exceptions import AccessError, UserError
 from odoo.tools import email_normalize
 
-from odoo.addons.liwan_platform.free_mail import is_business_email
-
 NAME_VARIABLE = 'FIRST_ADMIN_NAME'
 EMAIL_VARIABLE = 'FIRST_ADMIN_EMAIL'
 ADMINISTRATION = 'access.users.assign_roles'
@@ -18,7 +16,7 @@ class LiwanFirstAdministrator(models.AbstractModel):
     """The customer's first administrator of a non-SaaS workspace, invited by the operator (``deploy/seed_first_admin.py``).
 
     After such an install the only account is vendor support, which adds no person (``account_fence``). The system
-    identity therefore sends the ordinary invitation, once. A SaaS workspace gets its administrator from provisioning.
+    identity therefore sends the ordinary invitation. A SaaS workspace gets its administrator from provisioning.
     """
     _name = 'liwan.first.administrator'
     _description = 'LiwanOS First Customer Administrator'
@@ -26,11 +24,11 @@ class LiwanFirstAdministrator(models.AbstractModel):
 
     @api.model
     def _liwan_invite(self, values):
-        """Invite the person VALUES names (the operator's environment): ``(outcome, user)``.
+        """Invite the person VALUES names (the operator's environment): ``(the invited user or none, what happened)``.
 
-        The outcome is ``invited``, ``administered`` (a customer account, a pending invitee included, already holds
-        system administration) or ``commercial`` (not a non-SaaS workspace); the last two change nothing and read no
-        variable. Anything missing raises before a record is created.
+        It invites nobody, and reads no variable, in a workspace that is not non-SaaS, once a customer account that
+        accepted holds system administration, or while an invitation to hold it can still be used. An invitation that
+        expired or whose email failed is cancelled first. Anything missing raises before a record changes.
         """
         if not self.env.user._is_superuser():
             msg = 'only the system identity invites the first administrator'
@@ -38,15 +36,23 @@ class LiwanFirstAdministrator(models.AbstractModel):
         nobody = self.env['res.users']
         profile = self.env['liwan.entitlement.service']._liwan_profile()
         if profile.commercial_mode != 'non_saas':
-            return 'commercial', nobody
+            return nobody, 'not a non-SaaS workspace; nothing to do'
         service = self._liwan_service()
         company = service.env.company
-        if service._liwan_users_with_capability(company, ADMINISTRATION):
-            return 'administered', nobody
+        holders = service._liwan_users_with_capability(company, ADMINISTRATION)
+        invitations = service._liwan_invitation_states(holders)
+        if not all(invitations.values()):
+            return nobody, 'a customer account already administers this workspace; nobody was invited'
+        for invitation in invitations.values():
+            if invitation['state'] == 'pending' and invitation['delivery'] != 'failed':
+                return nobody, f'an invitation is pending until {invitation["expires_at"]}; nobody was invited'
         name, login = self._liwan_invitee(values)
         self._liwan_require_outbound_mail()
+        for holder in holders:
+            self._liwan_withdraw(holder)
         role = self.env.ref('liwan_core.role_system_admin')
-        return 'invited', service._liwan_invite_account(name, login, [{'role_id': role.id, 'company_id': company.id}])
+        user = service._liwan_invite_account(name, login, [{'role_id': role.id, 'company_id': company.id}])
+        return user, 'invitation sent'
 
     @api.model
     def _liwan_delivery(self, user):
@@ -57,7 +63,7 @@ class LiwanFirstAdministrator(models.AbstractModel):
 
     @api.model
     def _liwan_withdraw(self, user):
-        """Cancel the invitation of USER, whose email never left, so the step can run again."""
+        """Cancel the invitation of USER, which can no longer be used."""
         service = self._liwan_service()
         service._liwan_cancel_invitation(user.with_env(service.env), service._liwan_user_version(user))
 
@@ -78,9 +84,6 @@ class LiwanFirstAdministrator(models.AbstractModel):
         login = email_normalize(address)
         if not login:
             msg = f'{EMAIL_VARIABLE} must be one email address'
-            raise UserError(msg)
-        if not is_business_email(login):
-            msg = f'{EMAIL_VARIABLE} must be a business address, not one of a free mail provider'
             raise UserError(msg)
         return name, login
 

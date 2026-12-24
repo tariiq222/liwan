@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Free consumer mail providers: whatever wants a business email refuses their addresses.
+"""Free consumer mail providers: an intake that wants a business email refuses their addresses.
 
 The list is ``data/free_mail_domains.txt``. Matching is on the registrable domain (the public suffix plus one label),
 case-insensitively, so a subdomain of a listed provider (``mail.gmail.com``) is refused too and a look-alike is not.
@@ -10,7 +10,7 @@ a company and is not a business address either.
 """
 from pathlib import Path
 
-LIST_FILE = Path(__file__).resolve().parent / 'data' / 'free_mail_domains.txt'
+LIST_FILE = Path(__file__).resolve().parent.parent / 'data' / 'free_mail_domains.txt'
 GENERIC_SECOND_LEVEL_LABELS = frozenset({
     'com', 'co', 'net', 'org', 'gov', 'edu', 'ac', 'mil', 'sch', 'med', 'pub', 'ltd', 'plc', 'me', 'info', 'biz', 'name',
     'nom', 'or', 'ne', 'go', 'gob', 'gouv', 'k12',

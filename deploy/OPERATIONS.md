@@ -135,7 +135,7 @@ nothing and needs no variable. Run it from the checkout after `deploy/seed_legac
 `deploy/seed_branding.py`, with the deployment's own Compose file and env file options and `db` set to its database:
 
 ```sh
-FIRST_ADMIN_NAME='<full name>' FIRST_ADMIN_EMAIL='<business mailbox>' \
+FIRST_ADMIN_NAME='<full name>' FIRST_ADMIN_EMAIL='<mailbox>' \
   docker compose run --rm --no-deps --pull never -T -e FIRST_ADMIN_NAME -e FIRST_ADMIN_EMAIL \
   --entrypoint /usr/local/bin/liwan-odoo odoo shell -c /etc/odoo/odoo.conf -d "$db" --no-http < deploy/seed_first_admin.py
 ```
@@ -143,7 +143,7 @@ FIRST_ADMIN_NAME='<full name>' FIRST_ADMIN_EMAIL='<business mailbox>' \
 | Variable | Value |
 | --- | --- |
 | `FIRST_ADMIN_NAME` | Full name of the customer's first administrator |
-| `FIRST_ADMIN_EMAIL` | The administrator's business mailbox, which becomes the login; free mail providers are refused |
+| `FIRST_ADMIN_EMAIL` | The administrator's mailbox, which receives the invitation and becomes the login |
 
 Outgoing mail comes first: a sender (`mail.default.from`, or `email_from` in the Odoo configuration), an outgoing server
 (`ir.mail_server`, or `smtp_server` in the Odoo configuration) and the public address in `web.base.url`, which the link in the email
@@ -156,8 +156,10 @@ env.cr.commit()
 ```
 
 The step exits with an error that names what is missing and creates nothing. It waits up to two minutes for the email to leave; if it
-does not, the invitation is withdrawn and the step can run again. Once a customer account administers the workspace or holds a pending
-invitation, another run invites nobody and says so. The link is only in the email, never in the output or the log.
+does not, the invitation is cancelled and the step can run again. Another run cancels an invitation that expired unaccepted (72 hours)
+or whose email failed and sends a new one, to a corrected mailbox if the variable changed. While an invitation can still be accepted it
+invites nobody and says when that one expires; once a customer account administers the workspace it invites nobody and says so. The link
+is only in the email, never in the output or the log.
 
 ## Rotate Odoo stored-secret keys
 
