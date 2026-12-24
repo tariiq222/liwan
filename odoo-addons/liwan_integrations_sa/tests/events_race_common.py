@@ -129,7 +129,7 @@ class EventRaceMixin:
     def bodies(self):
         return self.committed(lambda env: self.stored(env).mapped('body'))
 
-    def assertRedacted(self, count):  # noqa: N802
+    def assertRedacted(self, count):
         """``count`` events are stored and none holds the old reference."""
         bodies = self.bodies()
         self.assertEqual([json.loads(body)['data'] for body in bodies], [{'customer_ref': None}] * count)

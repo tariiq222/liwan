@@ -73,7 +73,7 @@ class TestIntegrationsPrivacy(EventsCase):
         records.invalidate_recordset()
         return records.sorted('id').read()
 
-    def assertCarriesNothingPersonal(self, *bodies):  # noqa: N802
+    def assertCarriesNothingPersonal(self, *bodies):
         for body in bodies:
             self.assertEqual([value for value in (NAME, REF) if value in body], [])
 

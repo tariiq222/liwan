@@ -23,7 +23,7 @@ class EventPrivacyCase(EventsCase):
         super().setUp()
         self.partner = self.env['res.partner'].create({'name': NAME, 'ref': REF})
 
-    def assertNoPersonalValue(self, text):  # noqa: N802
+    def assertNoPersonalValue(self, text):
         self.assertEqual([value for value in (NAME, REF) if value in text], [])
 
 

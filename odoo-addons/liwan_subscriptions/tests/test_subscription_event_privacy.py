@@ -49,7 +49,7 @@ class TestSubscriptionEventPrivacy(SubscriptionEventsCase):
         self.env.invalidate_all()
         return next(item['count'] for item in preview['items'] if item['key'] == EVENT_KEY), counts
 
-    def assertNothingPersonal(self, events):  # noqa: N802
+    def assertNothingPersonal(self, events):
         for event in events:
             self.assertEqual([value for value in self.originals if value in event.body], [], event.event_type)
 
