@@ -87,6 +87,7 @@ export type OperationRequest = z.infer<typeof operationRequestSchema>
 export * from './shared/provisioning.js'
 export * from './admin.js'
 export * from './audit.js'
+export * from './demo.js'
 export * from './receipts.js'
 export * from './leads.js'
 export * from './ai-provider.js'

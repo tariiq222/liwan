@@ -769,6 +769,10 @@
         "customer_terms": {
           "created": "Customer terms saved"
         },
+        "demo": {
+          "dropped": "Temporary demo ended",
+          "extended": "Temporary demo extended"
+        },
         "entitlement": {
           "manual_granted": "Permanent entitlement granted by hand"
         },
@@ -987,6 +991,7 @@
         "plan": "Plan",
         "bundle": "Add-on",
         "catalog": "Applications release",
+        "demo": "Temporary demo",
         "other": "Record",
         "lead": "Lead"
       },
