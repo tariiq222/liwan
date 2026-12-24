@@ -3,6 +3,7 @@
 import functools
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -59,6 +60,14 @@ def workflow_jobs(run, omit=(), **conclusions):
          'started_at': '2026-12-01T00:02:00Z', 'completed_at': '2026-12-01T00:12:00Z'}
         for index, name in enumerate(full_ci_job_names()) if name not in omit
     ]
+
+
+def partial_dispatch_jobs(run):
+    """A `full: false` dispatch that selected every stage: GitHub lists the skipped contract jobs, the matrix unexpanded."""
+    names = {'contract-fixtures': 'contract-fixtures',
+             'contract-fixtures-record (shard 1)': 'contract-fixtures-record (shard ${{ matrix.shard }})'}
+    jobs = workflow_jobs(run, omit=[f'contract-fixtures-record (shard {shard})' for shard in (2, 3, 4)])
+    return [{**job, 'name': names[job['name']], 'conclusion': 'skipped'} if job['name'] in names else job for job in jobs]
 
 
 def workflow_runs(*runs):
@@ -121,6 +130,82 @@ class NodeVersionTest(unittest.TestCase):
         for version, owners in versions.items():
             with self.subTest(version=version):
                 self.assertEqual(version, expected, f'.nvmrc is {expected}; {owners} use {version}')
+
+
+class ConcurrencyTest(unittest.TestCase):
+    """A newer push to main cancels the older main run; a manual full run stays out of its way."""
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+
+    def block(self, name):
+        return re.search(rf'(?ms)^{name}:\n(.*?)(?=^\S)', self.workflow).group(1)
+
+    def test_a_newer_pull_request_or_main_push_cancels_the_older_run(self):
+        self.assertEqual(
+            self.block('concurrency'),
+            "  group: ci-${{ github.event_name }}-${{ github.ref }}"
+            "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}\n\n")
+
+    def test_only_main_pushes_start_the_workflow(self):
+        # The cancel expression names the event alone: a wider push trigger would cancel runs of other refs too.
+        self.assertRegex(self.block('on'), r'(?m)^  push:\n    branches: \[main\]\n  \S')
+
+    def test_a_dispatch_never_shares_a_group_with_a_push(self):
+        group = re.search(r'(?m)^  group: (.+)$', self.block('concurrency')).group(1)
+        self.assertTrue(group.startswith('ci-${{ github.event_name }}-'), group)
+
+
+class ScopeBaseTest(unittest.TestCase):
+    """The commit the static policy checks compare with, for each event."""
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+
+    def script(self):
+        step = re.search(r'(?ms)^        id: select\n.*?^        run: \|\n(.*?)^          # A pull request or merge-queue entry skips',
+                         self.workflow)
+        self.assertIsNotNone(step, 'the scope job must resolve the base before it selects the stages')
+        return textwrap.dedent(step.group(1))
+
+    def test_a_full_dispatch_of_main_compares_with_the_first_parent(self):
+        self.assertIn(
+            'if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL" = true ] && [ "$GITHUB_REF_NAME" = main ]; then\n'
+            '  base="$(git rev-parse --verify \'HEAD^1\')"\n'
+            'fi\n', self.script())
+
+    def test_each_event_resolves_its_base(self):
+        with tempfile.TemporaryDirectory() as folder:
+            identity = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+            path = {'PATH': os.environ['PATH'], 'HOME': folder}
+
+            def git(*args):
+                return subprocess.check_output(['git', '-C', folder, *args], text=True, env={**path, **identity}).strip()
+
+            git('init', '--quiet', '-b', 'main')
+            tree = git('write-tree')
+            root = git('commit-tree', tree, '-m', 'root')
+            previous = git('commit-tree', tree, '-p', root, '-m', 'previous head')
+            branch = git('commit-tree', tree, '-p', root, '-m', 'branch')
+            merge = git('commit-tree', tree, '-p', previous, '-p', branch, '-m', 'merge')
+            git('update-ref', 'refs/heads/main', merge)
+            git('update-ref', 'refs/remotes/origin/main', merge)
+            dispatch = 'workflow_dispatch'
+            cases = (
+                ('full dispatch of main', dispatch, 'true', 'refs/heads/main', {}, previous),
+                # The gate reads head_branch, which is `main` for this run too.
+                ('full dispatch of a tag named main', dispatch, 'true', 'refs/tags/main', {}, previous),
+                ('partial dispatch of main', dispatch, 'false', 'refs/heads/main', {}, 'origin/main'),
+                ('full dispatch of a branch', dispatch, 'true', 'refs/heads/feature', {}, 'origin/main'),
+                ('push to main', 'push', 'true', 'refs/heads/main', {'PUSH_BEFORE': root}, root),
+                ('pull request', 'pull_request', 'false', 'refs/pull/1/merge', {'PULL_REQUEST_BASE': root}, root),
+                ('merge-queue entry', 'merge_group', 'false', 'refs/heads/gh-readonly-queue/main/pr-1',
+                 {'MERGE_GROUP_BASE': root}, root),
+            )
+            for name, event, full, ref, bases, expected in cases:
+                with self.subTest(name):
+                    env = {**path, 'EVENT_NAME': event, 'FULL': full, 'GITHUB_REF': ref,
+                           'GITHUB_REF_NAME': ref.split('/', 2)[2], 'PULL_REQUEST_BASE': '', 'MERGE_GROUP_BASE': '',
+                           'PUSH_BEFORE': '', **bases}
+                    base = subprocess.check_output(['bash', '-c', self.script() + 'echo "$base"'], cwd=folder, text=True, env=env)
+                    self.assertEqual(base.strip(), expected)
 
 
 class StaticStageTest(unittest.TestCase):
@@ -447,17 +532,46 @@ class PublishCIGateTest(unittest.TestCase):
         self.assertIn(f'is a run of {self.OTHER}', self.verdict(self.run_of(head_sha=self.OTHER)))
         run, reason = self.gate.select_run(workflow_runs(self.run_of(head_sha=self.OTHER)), self.SHA)
         self.assertIsNone(run)
-        self.assertIn('no push run of main', reason)
+        self.assertIn('no push or workflow_dispatch run of main', reason)
 
-    def test_only_a_push_run_of_main_is_judged(self):
-        for change in ({'event': 'pull_request', 'head_branch': 'feature'},
-                       {'event': 'workflow_dispatch'}, {'head_branch': 'feature'}):
+    def test_only_a_push_or_manual_run_of_main_is_judged(self):
+        for change in ({'event': 'pull_request', 'head_branch': 'feature'}, {'event': 'pull_request'},
+                       {'event': 'merge_group'}, {'event': 'schedule'}, {'head_branch': 'feature'},
+                       {'event': 'workflow_dispatch', 'head_branch': 'feature'}):
             with self.subTest(run=change):
                 run, reason = self.gate.select_run(workflow_runs(self.run_of(**change)), self.SHA)
                 self.assertIsNone(run)
-                self.assertIn('no push run of main', reason)
+                self.assertIn('no push or workflow_dispatch run of main', reason)
+                self.assertIn('is not a push or workflow_dispatch run of main', self.verdict(self.run_of(**change)))
 
-    def test_the_newest_push_run_is_judged_even_when_it_is_pending(self):
+    def test_a_complete_manual_full_run_of_main_passes(self):
+        run = self.run_of(event='workflow_dispatch')
+        self.assertEqual((run, None), self.gate.select_run(workflow_runs(run), self.SHA))
+        self.assertEqual('', self.verdict(run))
+
+    def test_a_partial_manual_run_cannot_pass(self):
+        run = self.run_of(event='workflow_dispatch')
+        self.assertIn('not success', self.verdict(run, partial_dispatch_jobs(run)))
+        static_only = self.jobs(run, omit=[name for name in full_ci_job_names()
+                                           if name not in ('scope', 'static (policies)', 'static (tests)', 'ci-result')])
+        self.assertIn('has no image job', self.verdict(run, static_only))
+
+    def test_the_newest_run_decides_across_the_two_events(self):
+        for older_event, newer_event in (('push', 'workflow_dispatch'), ('workflow_dispatch', 'push')):
+            older = self.run_of(id=1, event=older_event, created_at='2026-11-01T00:00:00Z')
+            for status, conclusion in (('completed', 'cancelled'), ('completed', 'failure'), ('queued', None)):
+                with self.subTest(newer=newer_event, status=status, conclusion=conclusion):
+                    newer = self.run_of(id=2, event=newer_event, status=status, conclusion=conclusion)
+                    run, reason = self.gate.select_run(workflow_runs(newer, older), self.SHA)
+                    self.assertIsNone(reason)
+                    self.assertEqual(run['id'], 2)
+                    self.assertIn('ci run 2', self.verdict(run))
+            with self.subTest(newer=newer_event, older='cancelled'):
+                cancelled = {**older, 'conclusion': 'cancelled'}
+                run, _ = self.gate.select_run(workflow_runs(self.run_of(id=2, event=newer_event), cancelled), self.SHA)
+                self.assertEqual('', self.verdict(run))
+
+    def test_the_newest_run_is_judged_even_when_it_is_pending(self):
         older = self.run_of(id=1, created_at='2026-11-01T00:00:00Z')
         for status, conclusion in (('completed', 'failure'), ('in_progress', None), ('queued', None)):
             with self.subTest(status=status):
