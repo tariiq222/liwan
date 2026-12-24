@@ -14,6 +14,7 @@ export type TenantIdentity = {
     writable_features: readonly string[]
     state?: string
     read_only?: boolean
+    is_demo?: boolean
   }
 } | null | undefined
 
@@ -97,18 +98,23 @@ export function subFeatureForCapability(
   return matched === null ? null : subFeatures[matched] ?? null
 }
 
-/** A path under a settings page its application declared `opensReadOnly`. */
-export function settingsPageOpensReadOnly(path: string): boolean {
-  return settingsPartForPath(path)?.page.opensReadOnly === true
+/**
+ * A path that opens while its feature is only readable: a page of an application that declared `opensReadOnly`, or a
+ * settings page declared so.
+ */
+export function pathOpensReadOnly(path: string): boolean {
+  if (manifestForPath(path)?.opensReadOnly) return true
+  const part = settingsPartForPath(path)
+  return part?.page.opensReadOnly === true || part?.manifest.opensReadOnly === true
 }
 
 /**
  * An application's settings page changes its configuration, so it needs the feature writable, not only readable, unless
- * the application declared that the page opens read-only.
+ * the page opens read-only. A `new`, `edit` or `access` page always writes.
  */
 export function pathIsWrite(path: string): boolean {
   if (/\/(new|edit|access)(?:\/|$)/.test(path)) return true
-  return settingsPartForPath(path) !== null && !settingsPageOpensReadOnly(path)
+  return settingsPartForPath(path) !== null && !pathOpensReadOnly(path)
 }
 
 export function hasFeature(identity: TenantIdentity, key: string | null, write = false): boolean {

@@ -13,7 +13,7 @@ const rootRequired = computed(() => !allowed.value && can('subscription.read') &
 const isMissing = (cause: any) => (cause?.statusCode ?? cause?.status ?? cause?.response?.status) === 404
 const { data, error, pending, refresh } = await useAsyncData('subscription:change', async () => {
   const catalog = await api.catalog()
-  // A customer without a subscription yet is exactly the trial candidate: absence is a state, not a page error.
+  // A customer without a subscription yet places a first order: absence is a state, not a page error.
   const sub = await api.subscription().catch((cause: any) => { if (isMissing(cause)) return null; throw cause })
   const trial = hasTrialPreview(sub)
     ? await api.trialEndPreview().then(preview => ({ preview, failed: false }), () => ({ preview: null, failed: true }))
@@ -27,7 +27,7 @@ const bundleNames = computed(() => trialBundleNames(bundles.value))
 const orderBlocked = computed(() => trialEndActions(trialPreview.value?.status ?? null, data.value?.sub?.state ?? null, allowed.value).blocked)
 const planId = ref(''); const bundleIds = ref<string[]>([]); const cadenceKey = ref(''); const users = ref(1); const storageMb = ref(0); const extra = ref(0)
 const quote = ref<Quote | null>(null); const previewPending = ref(false); const previewError = ref('')
-const notice = ref<'expired' | 'conflict' | 'changed' | 'failed' | 'start' | 'refused' | null>(null); const refusal = ref<string | null>(null); const busyAction = ref<'accept' | 'trial' | null>(null); const busy = computed(() => busyAction.value !== null); const redirecting = ref(false)
+const notice = ref<'expired' | 'conflict' | 'changed' | 'failed' | 'refused' | null>(null); const refusal = ref<string | null>(null); const busy = ref(false); const redirecting = ref(false)
 const plan = computed(() => plans.value.find((p: Record<string, any>) => p.id === planId.value) ?? null)
 const includedIds = computed(() => new Set<string>(plan.value?.included_bundle_revision_ids ?? []))
 const includedBundles = computed(() => bundles.value.filter(b => includedIds.value.has(b.id)))
@@ -71,8 +71,6 @@ const bundleLabel = (b: (typeof bundles.value)[number]) => {
   const price = bundlePrice(b)
   return price ? `${b.name} · ${money(price.amount)}` : `${b.name} · ${t('subscription.change.unavailable')}`
 }
-const planTrialDays = computed(() => Number(plan.value?.trial_days ?? 0))
-const trialAvailable = computed(() => Boolean(!data.value?.sub?.applied && planTrialDays.value > 0))
 // A9: the assisted onboarding is an optional one-time item on the customer's FIRST order only, never on a change.
 const onboarding = ref(false)
 const firstOrder = computed(() => !data.value?.sub?.applied)
@@ -155,26 +153,11 @@ watch(cadenceKey, () => { bundleIds.value = bundleIds.value.filter(id => { const
 watch([planId, bundleIds, cadenceKey, users, storageMb, extra, onboarding], schedule, { deep: true })
 onMounted(() => void runPreview()); onBeforeUnmount(() => { if (timer) clearTimeout(timer) })
 function retryPreview() { notice.value = null; void runPreview() }
-async function startTrial() {
-  const value = body.value
-  if (!hydrated.value || busy.value || !value || !data.value || overCap.value) return
-  busyAction.value = 'trial'; notice.value = null
-  try {
-    const { subscription_id: _subscription, ...trialBody } = value
-    const result = await api.startTrial(trialBody)
-    api.done(safeIdemAction('change', data.value?.sub?.id ?? '', data.value?.sub?.revision ?? 0, JSON.stringify(value)))
-    await navigateTo({ path: '/subscription/status', query: { order: result.order.id } })
-  } catch (cause: any) {
-    const key = refusalKey(refusalCode(cause))
-    notice.value = key ? 'refused' : 'start'
-    refusal.value = key
-  } finally { busyAction.value = null }
-}
 async function accept() {
   const value = body.value; const sub = data.value?.sub
   if (!hydrated.value || busy.value || !value || overCap.value || orderBlocked.value) return
   if (quote.value && QUOTE_IS_EXPIRED(quote.value)) { notice.value = 'expired'; void runPreview(); return }
-  busyAction.value = 'accept'; notice.value = null
+  busy.value = true; notice.value = null
   try {
     // Persist the accepted quote now, not on every keystroke, and refuse a silent price change.
     const fresh = await api.quote(value)
@@ -193,9 +176,9 @@ async function accept() {
     if (key) { refusal.value = key; notice.value = 'refused' }
     else if (cause?.statusCode === 409) { notice.value = 'conflict'; void runPreview() }
     else notice.value = 'failed'
-  } finally { busyAction.value = null }
+  } finally { busy.value = false }
 }
-const noticeKey = computed(() => notice.value === 'start' ? 'subscription.trial.startFailed' : notice.value === 'refused' ? (refusal.value ?? 'subscription.trial.startFailed') : notice.value ? `subscription.change.${notice.value}` : '')
+const noticeKey = computed(() => notice.value === 'refused' ? refusal.value! : notice.value ? `subscription.change.${notice.value}` : '')
 definePageMeta({ middleware: 'customer-commercial' })
 </script>
 <template>
@@ -264,8 +247,7 @@ definePageMeta({ middleware: 'customer-commercial' })
           </UAlert>
           <p v-if="redirecting" role="status" class="text-sm text-muted">{{ t('subscription.change.redirecting') }}</p>
           <SharedFormActions>
-            <UButton type="submit" :disabled="!hydrated || busy || redirecting || !quote || previewPending || overCap" :loading="busyAction === 'accept'">{{ t('subscription.change.continue') }}</UButton>
-            <UButton v-if="trialAvailable" type="button" color="neutral" variant="outline" :disabled="!hydrated || busy || redirecting || !quote || previewPending || overCap" :loading="busyAction === 'trial'" @click="startTrial">{{ t('subscription.trial.start', { count: planTrialDays }, planTrialDays) }}</UButton>
+            <UButton type="submit" :disabled="!hydrated || busy || redirecting || !quote || previewPending || overCap" :loading="busy">{{ t('subscription.change.continue') }}</UButton>
           </SharedFormActions>
         </aside>
       </form>

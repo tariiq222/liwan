@@ -68,6 +68,9 @@ confirmation share. The finance bridge uses the settings and the staff-shape hoo
 extends `sale.order._liwan_actions` (an order with a posted invoice is not cancelled) and stock's
 `account.move.action_post` (a final invoice that lost the deposit behind a deduction does not post).
 
+`sale.order.liwan_billed_elsewhere` (computed, not stored, false in Sales) says that another application bills the order: a bridge
+overrides `_compute_liwan_billed_elsewhere`, and the three line figures of what is left to invoice and the room for a down payment are 0.
+
 `sale.order._liwan_lines()` is the lines Sales shows, edits and prints: the order lines without the section and the line
 stock adds for a down payment (`is_downpayment`). The staff and public shapes, the lines write (it never names or removes
 such a line), the product-line check and the quotation PDF (`_get_order_lines_to_report`, for a staff document) all use it,
