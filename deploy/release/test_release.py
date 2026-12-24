@@ -6832,20 +6832,20 @@ class ReleaseTest(unittest.TestCase):
 
     def test_the_name_of_a_file_that_cannot_be_removed_from_a_partial_copy_is_never_printed(self):
         """The Odoo user can choose it, and the log prints a command that root runs."""
-        partial, _recorded = self.killed_in_the_second_copy()
         name = "x'; touch INJECTED; '"
-        (partial / name).mkdir()  # an error raised while a folder is removed names the file or the folder that holds it
-        (partial / name / name).write_text('planted')
-
-        def refused(_unlink, path, *_args, **_kwargs):
-            raise PermissionError(errno.EPERM, 'Operation not permitted', path)
-
-        with self.removing_entry(name, refused):
-            self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'failed capture_work_not_removed')
-        self.assertNotIn('INJECTED', self.log_stream.getvalue())
-        self.assertIn(f"{partial.resolve()} was not removed (Operation not permitted) and is an unfinished copy of the files of a workspace. "
-                      f"Fix the cause and remove it as root: rm -rf -- '{partial.resolve()}'. ", self.log_stream.getvalue())
+        for failure, reason in ((PermissionError(errno.EPERM, 'Operation not permitted', name), 'Operation not permitted'),
+                                (OSError(None, None, name), 'OSError')):  # rmtree's own, for a folder swapped while it is opened
+            with self.subTest(reason=reason):
+                self.setUp()
+                partial, _recorded = self.killed_in_the_second_copy()
+                (partial / name).mkdir()  # an error raised while a folder is removed names the file or the folder that holds it
+                (partial / name / name).write_text('planted')
+                with self.removing_entry(name, mock.Mock(side_effect=failure)):
+                    self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+                self.assertEqual(self.result(), 'failed capture_work_not_removed')
+                self.assertNotIn('INJECTED', self.log_stream.getvalue())
+                self.assertIn(f"{partial.resolve()} was not removed ({reason}) and is an unfinished copy of the files of a workspace. "
+                              f"Fix the cause and remove it as root: rm -rf -- '{partial.resolve()}'. ", self.log_stream.getvalue())
 
     def renamed_by_a_deletion(self, copy):
         """The name a workspace deletion gives ``copy`` before it removes it (``remove_tree`` of tenant_drop_files.py)."""

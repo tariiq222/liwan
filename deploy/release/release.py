@@ -2479,7 +2479,7 @@ class Releaser:
             if work.parent.exists():
                 sync_path(work.parent)
         except OSError as error:
-            raise self.capture_work_left(run, f'{work} was not removed ({error.strerror or error}) and may hold an unencrypted copy of a database',
+            raise self.capture_work_left(run, f'{work} was not removed ({error.strerror or type(error).__name__}) and may hold an unencrypted copy of a database',
                                          f"rm -rf -- '{work}'") from error
         marker = run.get('copiesMarker')
         if marker is None:  # the run captured nothing, or an older tool captured it
@@ -2487,7 +2487,7 @@ class Releaser:
         try:
             unlink_synced(Path(marker))
         except OSError as error:
-            raise self.capture_work_left(run, f'{marker} was not removed ({error.strerror or error}) and holds back the deletion of the workspaces it names',
+            raise self.capture_work_left(run, f'{marker} was not removed ({error.strerror or type(error).__name__}) and holds back the deletion of the workspaces it names',
                                          f"rm -f -- '{marker}'") from error
 
     def remove_unfinished_copies(self, run: dict) -> None:
@@ -2506,7 +2506,7 @@ class Releaser:
                 if copy.parent.exists():
                     sync_path(copy.parent)
             except OSError as error:
-                raise self.capture_work_left(run, f'{left} was not removed ({error.strerror or error}) and is an unfinished copy of the files of a workspace',
+                raise self.capture_work_left(run, f'{left} was not removed ({error.strerror or type(error).__name__}) and is an unfinished copy of the files of a workspace',
                                              f"rm -rf -- '{left}'") from error
 
     def capture_work_left(self, run: dict, problem: str, removal: str) -> ReleaseError:
