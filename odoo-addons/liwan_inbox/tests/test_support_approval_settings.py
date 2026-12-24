@@ -72,6 +72,34 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
         named = self.api('PATCH', path, {'member_ids': (self.agent | self.agent2).ids})
         self.assertEqual(named.status_code, 200, named.text)
 
+    def test_support_deletes_no_department_a_conversation_still_names(self):
+        """The conversations of a deleted department have none, so every reader sees them under the department visibility."""
+        held, managed, empty = self.env['liwan.inbox.department'].create([{'name': name} for name in ('Held', 'Managed', 'Empty')])
+        conversation, other = (self.make_conversation(department_id=department.id) for department in (held, managed))
+        self.env.flush_all()
+        self.authenticate(self.settings_support.login, PASSWORD)
+        path = f'{DEPARTMENTS}/{held.id}'
+        self.assert_approval_refused(self.api('DELETE', path))
+        self.assert_approval_refused_in_orm(held.with_env(self.env(user=self.settings_support.id, su=True)).unlink)
+        self.env.invalidate_all()
+        self.assertEqual(conversation.department_id, held)
+        self.assertEqual(self.api('DELETE', f'{DEPARTMENTS}/{empty.id}').status_code, 204)
+
+        self.authenticate(self.settings_manager.login, PASSWORD)
+        self.assertEqual(self.api('DELETE', f'{DEPARTMENTS}/{managed.id}').status_code, 204)
+        self.assertFalse(self.support_entries())
+
+        allow_support_approvals(self.env)
+        self.authenticate(self.settings_support.login, PASSWORD)
+        self.assertEqual(self.api('DELETE', path).status_code, 204)
+        entry = self.support_entries()
+        self.assertEqual(
+            entry.before, {'model': 'liwan.inbox.department', 'record_id': held.id, 'values': {'member_ids': []}},
+        )
+        self.assertFalse(entry.after)
+        self.env.invalidate_all()
+        self.assertFalse((conversation | other).department_id)
+
     def test_support_edits_a_department_with_a_disabled_member(self):
         """The list the form reads hides the disabled member: sending it back removes them, leaving it out does not."""
         self.department.member_ids = self.agent | self.agent2

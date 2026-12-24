@@ -29,6 +29,18 @@ class LiwanInboxDepartment(models.Model):
 
     _name_unique = models.Constraint('UNIQUE(company_id, name)', 'A department name is unique per company.')
 
+    def _liwan_approval_changes(self, vals):
+        """Deleting a department empties the department of its conversations, through the foreign key: under the department
+        visibility every reader then sees them. While a conversation names it, its members count as changed even if it
+        has none."""
+        changes = super()._liwan_approval_changes(vals)
+        if changes or vals is not None:
+            return changes
+        # bypass_access: vendor support reads no conversation. No conversation names a department just created.
+        if not self.env['liwan.inbox.conversation']._search([('department_id', '=', self.id)], bypass_access=True, limit=1):
+            return changes
+        return {'member_ids': (self.member_ids.browse(), self.member_ids)}
+
 
 class LiwanInboxTag(models.Model):
     _name = 'liwan.inbox.tag'
