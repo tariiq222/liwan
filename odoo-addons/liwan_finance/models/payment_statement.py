@@ -1,23 +1,80 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from collections import defaultdict
+
 from odoo import api, models
-from odoo.fields import Domain
 
 
 class LiwanPaymentsStatementService(models.AbstractModel):
     _inherit = 'liwan.payments.service'
 
     @api.model
-    def _liwan_statement_credit_domain(self, statement):
-        """A cheque is the customer's money only once the bank collects it, so credit that rests on one does not count.
+    def _liwan_statement_uncollected_credit(self, statement, items):
+        """A cheque is the customer's money only once the bank collects it, so the credit it gave is held back until then.
 
-        That is what an uncollected cheque leaves unallocated, and the credit note of an invoice such a cheque settles: the
-        invoice was not really paid. The whole note waits, also when the cheque settled only a part of the invoice.
+        That is what the cheque leaves unallocated, the part of a credit note that gives back what the cheque settled, and
+        a debt of the customer that is no invoice (a refund paid out) and that the cheque closed: open, it would use the
+        credit up.
         """
-        domain = super()._liwan_statement_credit_domain(statement)
-        items = statement.env['account.move.line'].search(
-            self._liwan_statement_item_domain(statement) & domain & Domain('amount_residual_currency', '<', 0),
+        held = defaultdict(float)
+        for item in items.filtered(lambda item: item.payment_id._liwan_uncollected()):
+            held[item.currency_id] -= min(item.amount_residual_currency, 0.0)
+        self._liwan_hold_credit_notes(items, held)
+        closed = statement.env['account.partial.reconcile'].search([
+            ('debit_move_id', 'any', self._liwan_statement_item_domain(statement)),
+            ('credit_move_id.payment_id.liwan_is_cheque', '=', True),
+        ])
+        for partial in closed._liwan_of_uncollected_cheques():
+            held[partial.debit_move_id.currency_id] += partial.debit_amount_currency
+        return held
+
+    @api.model
+    def _liwan_hold_credit_notes(self, items, held):
+        """Add to ``held`` what uncollected cheques settled of the invoices credited by the notes among ``items``.
+
+        The amount of one invoice is shared by its notes, each up to what is open of it; a note with fewer invoices takes
+        its part first, so one that has another invoice to take from does not use it up.
+        """
+        credited = {item: item.move_id._liwan_statement_credited_invoices() for item in items if item.amount_residual_currency < 0}
+        invoices = items.env['account.move'].union(*credited.values())
+        left = {invoice: invoice._liwan_uncollected_amount() for invoice in invoices}
+        for item in sorted(credited, key=lambda item: (len(credited[item]), item.id)):
+            open_amount = -item.amount_residual_currency
+            for invoice in credited[item].filtered(lambda invoice, item=item: invoice.currency_id == item.currency_id):
+                part = min(open_amount, left[invoice])
+                held[item.currency_id] += part
+                left[invoice] -= part
+                open_amount -= part
+
+
+class AccountMove(models.Model):
+    _inherit = 'account.move'
+
+    def _liwan_statement_credited_invoices(self):
+        """The customer invoices this credit note gives money back for: the one it reverses, or, for the final document of
+        a sales order that came out as a credit note, the posted invoices of the order lines it bills (a down payment)."""
+        self.ensure_one()
+        if self.move_type != 'out_refund' or self.reversed_entry_id:
+            return self._liwan_credited_invoice()
+        return self.invoice_line_ids.sale_line_ids.invoice_lines.move_id.filtered(
+            lambda move: move.move_type == 'out_invoice' and move.state == 'posted',
         )
-        waiting = items.filtered(
-            lambda item: item.payment_id._liwan_uncollected() or item.move_id.reversed_entry_id._liwan_uncollected_cheques(),
-        )
-        return domain & Domain('id', 'not in', waiting.ids)
+
+    def _liwan_uncollected_amount(self):
+        """What cheques the bank has not collected settle of this invoice, in its currency."""
+        self.ensure_one()
+        receivable = self.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        return sum(receivable.matched_credit_ids._liwan_of_uncollected_cheques().mapped('debit_amount_currency'))
+
+
+class AccountPartialReconcile(models.Model):
+    _inherit = 'account.partial.reconcile'
+
+    def _liwan_of_uncollected_cheques(self):
+        """The matchings in which a customer cheque the bank has not collected settles something.
+
+        The reversal of a bounced cheque closes the cheque itself and settles nothing.
+        """
+        return self.filtered(lambda partial: (
+            partial.credit_move_id.payment_id._liwan_uncollected()
+            and partial.debit_move_id.move_id.reversed_entry_id != partial.credit_move_id.move_id
+        ))

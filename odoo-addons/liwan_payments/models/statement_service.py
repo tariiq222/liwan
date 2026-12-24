@@ -268,10 +268,11 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         opening debt) always reduces it; a credit counts when ``_liwan_statement_credit_domain`` accepts it. The money of
         an online order is netted for that order alone: what it still holds waits for the order's own invoice and is no
         credit, and what was given back beyond it reduces the credit like any refund, because the credit note of that
-        order may count here.
+        order may count here. Last, what rests on money not collected yet is held back
+        (``_liwan_statement_uncollected_credit``).
         """
         items = statement.env['account.move.line'].search(
-            self._liwan_statement_item_domain(statement)
+            self._liwan_statement_item_domain(statement) & Domain('reconciled', '=', False)
             & (Domain('amount_residual_currency', '>', 0) | self._liwan_statement_credit_domain(statement)),
         )
         nets = defaultdict(float)
@@ -280,10 +281,22 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         credit = defaultdict(float)
         for (currency, orders), net in nets.items():
             credit[currency] -= max(net, 0.0) if orders else net
+        for currency, amount in self._liwan_statement_uncollected_credit(statement, items).items():
+            credit[currency] -= amount
         return {
             currency: currency.round(amount) for currency, amount in credit.items()
             if currency.compare_amounts(amount, 0.0) > 0
         }
+
+    @api.model
+    def _liwan_statement_uncollected_credit(self, statement, items):
+        """What to hold back of the customer's credit because the bank has not collected it yet, ``{currency: amount}``.
+
+        Nothing here: an application that records such money (a cheque) answers for it.
+
+        :param items: the open journal items the credit is computed from.
+        """
+        return {}
 
     @api.model
     def _liwan_statement_orders(self, item):
@@ -295,9 +308,9 @@ class LiwanPaymentsStatementService(models.AbstractModel):
 
     @api.model
     def _liwan_statement_item_domain(self, statement):
-        """The open receivable items booked on the customer in the company and its branches, but those of an invoice."""
+        """The posted receivable items booked on the customer in the company and its branches, but those of an invoice."""
         return Domain([
-            ('account_id.account_type', '=', 'asset_receivable'), ('parent_state', '=', 'posted'), ('reconciled', '=', False),
+            ('account_id.account_type', '=', 'asset_receivable'), ('parent_state', '=', 'posted'),
             ('partner_id.commercial_partner_id', '=', statement.partner_id.id),
             ('company_id', 'child_of', statement.company_id.id), ('move_id.move_type', '!=', 'out_invoice'),
         ])
@@ -308,7 +321,7 @@ class LiwanPaymentsStatementService(models.AbstractModel):
 
         One matched with another customer's item, of a payment that names another customer's document or of a note that
         reverses one is nobody's: the facts disagree. A receipt that was rejected or cancelled is no money, whatever its
-        entry still says. An application narrows it further for money that is not collected yet (a cheque).
+        entry still says.
         """
         foreign = ~self._liwan_statement_booked_domain(statement)
         return (
@@ -351,6 +364,17 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         Payment = statement.env['account.payment']
         domain = self._liwan_statement_payment_domain(statement)
         return Payment.search(domain, order='date desc, id desc', limit=limit, offset=offset), Payment.search_count(domain)
+
+    @api.model
+    def _liwan_statement_settled_transactions(self, statement, invoice):
+        """The online payments of ``invoice`` that still settle it and are the customer's: the ones its receipt may show.
+
+        Staff may match a payment with another document later, and one booked on another customer is not this customer's.
+        """
+        payments = statement.env['account.payment'].search(
+            self._liwan_statement_payment_domain(statement) & Domain('id', 'in', invoice._get_reconciled_payments().ids),
+        )
+        return payments.payment_transaction_id & invoice.transaction_ids
 
     @api.model
     def _liwan_statement_paid_invoices(self, statement, payments):

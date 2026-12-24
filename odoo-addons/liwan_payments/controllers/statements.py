@@ -122,7 +122,8 @@ class StatementController(http.Controller):
         account = service._liwan_statement_account(statement)
         status = service._liwan_statement_status(invoice, account)
         options = request.env['liwan.payments.payer']._liwan_options(invoice, account.due_on(invoice)) if status == 'payable' else []
-        return dump_statement_payable(invoice, status, account, options)
+        settled = service._liwan_statement_settled_transactions(statement, invoice)
+        return dump_statement_payable(invoice, status, account, options, settled)
 
     @refusing_self
     @http.route(

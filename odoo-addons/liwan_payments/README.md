@@ -432,16 +432,20 @@ are not invoices, never below zero. Currencies are not mixed.
   reverses one.
 - Not in the ledger yet, so not counted: drafts and gateway payments that are pending or authorized. Money on a liability
   account is not counted either.
-- With `liwan_finance`, what rests on a cheque counts only once the bank collects it: the unallocated part of the cheque,
-  and the credit note of an invoice the cheque settles (all of the note, also when the cheque settled a part of the
-  invoice). Finance overrides `_liwan_statement_credit_domain` for this and owns when a cheque is collected
+- With `liwan_finance`, credit that a cheque gave is held back until the bank collects the cheque: its unallocated part; on
+  the credit notes of an invoice, what the cheque settled of that invoice, once for all its notes and at most what is open
+  of them (the final credit note of a sales order counts against the invoices of the lines it bills, such as a down
+  payment); and a debt that is no invoice, such as a refund paid out, that staff matched with the cheque. Finance answers
+  the amount in `_liwan_statement_uncollected_credit` and owns when a cheque is collected
   (`account.payment._liwan_uncollected`).
+- Not held back: a credit note that names no invoice and bills no order line of one, and credit that staff already matched
+  with another invoice. An invoice the cheque settles is not due while the cheque waits; a bounce makes it due again.
 
 How it is deducted: from the open invoices, oldest due first. A payment on its way or an open checkout holds its amount of
 the invoice, and only the rest takes credit, so the deductions computed together never exceed the credit. The balance shows
 the whole credit, also while part of it waits for such a payment. An invoice the credit covers is `covered`: it has no
-payment options and a start answers 409 `not_payable`. When an online payment was settled on it, its page shows the amount
-paid and the receipt, as a paid invoice does.
+payment options and a start answers 409 `not_payable`. When an online payment of the customer still
+settles a part of it, its page shows the amount paid and the receipt, as a paid invoice does.
 
 A net payment made from the statement changes no other invoice's deduction: invoices of 100 and 100 with a credit of 50 are
 charged 50 and 100 in any order, even with both checkouts open. Other events move the credit:

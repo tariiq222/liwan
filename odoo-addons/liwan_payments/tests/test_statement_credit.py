@@ -286,6 +286,30 @@ class TestStatementCreditCharge(StatementCreditCase):
         # The invoice's own link still asks for the rest, so it confirms nothing.
         self.assertIsNone(self.api('GET', self.summary_url()).json()['receipt'])
 
+    def test_a_payment_that_settles_the_invoice_no_more_shows_no_receipt_on_it(self):
+        self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        self.settle(transaction)
+        transaction.payment_id.move_id.line_ids.remove_move_reconcile()
+        self.env.invalidate_all()
+        page = self.portal(f'/invoices/{self.invoice.id}').json()
+        self.assertEqual((page['status'], page['amount_paid'], page['credit']), ('covered', 0.0, 115.0))
+        self.assertIsNone(page['receipt'])
+
+    def test_a_payment_booked_on_another_customer_shows_no_receipt(self):
+        """The payer's contact moved: the ledger books the payment on another customer than the invoice it settles."""
+        self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        self.settle(transaction)
+        self.env.flush_all()
+        self.env.cr.execute(
+            'UPDATE account_move_line SET partner_id = %s WHERE move_id = %s',
+            [self.other_customer.id, transaction.payment_id.move_id.id],
+        )
+        self.env.invalidate_all()
+        page = self.portal(f'/invoices/{self.invoice.id}').json()
+        self.assertEqual((page['status'], page['amount_paid'], page['receipt']), ('covered', 65.0, None))
+
     def test_an_invoice_covered_without_an_online_payment_has_no_receipt(self):
         self.receipt(115.0)
         page = self.portal(f'/invoices/{self.invoice.id}').json()
