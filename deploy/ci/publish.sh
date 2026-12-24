@@ -14,11 +14,13 @@
 #   packages       refuse unless every package this run pushes to (the images and liwan-release) already exists in
 #                  the registry and is private; the workflow never creates one (check, push and release run it first)
 #   login          sign in to the registry host with GITHUB_TOKEN (read from the environment, passed on stdin)
-#   verify-ci SHA  verify full main CI for the clean checkout of SHA before tagging; read-only
+#   verify-ci SHA  verify full main CI and the migration versions for the clean checkout of SHA before tagging, with every
+#                  release tag fetched; read-only
 #   check          decide what this run does and write it as `state=` to $GITHUB_OUTPUT: `published` (the document of
 #                  the commit is final, see below: nothing is rebuilt, so the digests a host may have pulled stay
 #                  valid and the caller only tells the environment again) or `build`. The ref must be a release tag
-#                  whose commit is in origin/main, and the full ci run of that commit on main must be green
+#                  whose commit is in origin/main, the full ci run of that commit on main must be green, and its
+#                  migration versions must run on a database left by any earlier release tag
 #   build          build every image for the platform of this machine (uname -m: x86_64 is linux/amd64, aarch64 or
 #                  arm64 is linux/arm64, any other machine is refused) into the local daemon (nothing reaches the
 #                  registry), then smoke-check and scan them with deploy/ci/image.sh (the same images, tagged locally)
@@ -83,14 +85,15 @@ require_in_main() {
   git rev-parse --verify --quiet origin/main > /dev/null || fail "origin/main is not fetched: check out with the full history"
   git merge-base --is-ancestor "$GITHUB_SHA" origin/main || fail "$GITHUB_SHA is not in main"
 }
-# The latest main push for the exact commit must have a single, fully successful
-# attempt. Read the run list again after fetching jobs: a new run or attempt may
-# have started while the jobs request was in flight.
+# The latest push or manual run of main for the exact commit must have a single, fully
+# successful attempt with every job of a full run (deploy/ci/lib/ci_gate.py). Read the
+# run list again after fetching jobs: a new run or attempt may have started while the
+# jobs request was in flight.
 require_full_ci() {
   local url runs selected run attempt jobs answer
   [ "${GITHUB_REPOSITORY:-}" = tariiq222/liwan ] || fail "full CI evidence must come from tariiq222/liwan"
   [ -n "${GITHUB_TOKEN:-}" ] || fail "GITHUB_TOKEN must allow reading Actions"
-  url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=100"
+  url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100"
   runs="$(api "$url")" || fail "cannot read the ci runs of $GITHUB_SHA from the GitHub API"
   selected="$(python3 -B deploy/ci/lib/ci_gate.py select --sha "$GITHUB_SHA" --runs <(printf '%s' "$runs"))" || fail "$selected"
   read -r run attempt <<< "$selected"
@@ -101,11 +104,31 @@ require_full_ci() {
     --jobs <(printf '%s' "$jobs"))" || fail "$answer"
   echo "publish: $answer"
 }
+# A main run compares migration versions with the previous head of main only, and a newer merge may cancel that run, so
+# they are compared again with every release tag before the commit, never a tag on it. The newest tag alone is not
+# enough: a tag that was refused or never served stays in git and already carries the violation it was refused for. The
+# guard reads the working tree, so call this after require_full_ci, which refuses any checkout but a clean one of the commit.
+require_release_migrations() {
+  local tags tag count=0
+  tags="$(git tag --merged "$GITHUB_SHA^1" --list 'release/19.0.*' --sort=-v:refname)" \
+    || fail "cannot list the release tags before $GITHUB_SHA"
+  if [ -z "$tags" ]; then
+    echo "publish: no release tag before $GITHUB_SHA: no earlier release to compare the migration versions with"
+    return 0
+  fi
+  for tag in $tags; do
+    python3 -B tools/migration_guard.py --base "refs/tags/$tag" \
+      || fail "the migration versions of $GITHUB_SHA do not hold against the earlier release tag $tag"
+    count=$((count + 1))
+  done
+  echo "publish: the migration versions hold against every earlier release tag ($count checked)"
+}
 verify_ci() {
   [ "$#" -eq 1 ] || fail "usage: publish.sh verify-ci SHA"
   local GITHUB_SHA="$1"
   require_in_main
   require_full_ci
+  require_release_migrations
 }
 manifest_digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])'; }
 # The os/architecture (for example linux/arm64) of the single-platform image $1 (image@digest), read from the registry.
@@ -229,6 +252,7 @@ check() {
   packages
   require_in_main
   require_full_ci
+  require_release_migrations
   if document_final; then
     echo "publish: $(registry)/liwan-release:$GITHUB_SHA is already published and final: not rebuilding, staging is told again"
     set_output state published
