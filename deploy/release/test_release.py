@@ -5321,6 +5321,26 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(seen, [(['tenant_one', 'tenant_two'], 0o644, 0o755)] * 4)  # two tenants, the control plane, the rehearsal
         self.assertEqual(list(self.copies_marker().parent.iterdir()), [])
 
+    def test_the_marker_and_its_new_directory_are_on_disk_before_the_first_copy(self):
+        """A power loss must not lose the entry of a directory made a moment ago: its parent is synced too."""
+        marker, synced, copied = self.copies_marker(), [], []
+        sync = os.fsync
+
+        def recorded(descriptor):
+            synced.append(os.fstat(descriptor).st_ino)
+            sync(descriptor)
+
+        def look(argv, _stdin):
+            if self.copies_plain_data(argv) and not copied:
+                copied.extend(synced)
+
+        self.on_command = look
+        with mock.patch.object(os, 'fsync', recorded):
+            self.assertEqual(self.main(), release.EXIT_OK)
+        directory = marker.parent
+        self.assertIn(directory.parent.stat().st_ino, copied)  # the state directory, which names the marker's directory
+        self.assertIn(directory.stat().st_ino, copied)
+
     def test_the_marker_of_a_killed_capture_stays_until_the_run_ends_whichever_way_it_ends(self):
         def cancel():
             self.main('rollback', '--environment', 'staging')
