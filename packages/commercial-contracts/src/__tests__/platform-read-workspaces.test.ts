@@ -68,11 +68,11 @@ describe('platform read contracts: workspaces', () => {
 })
 
 describe('platform read contracts: demos', () => {
-  it('accepts the empty answer with its note and refuses an extra key or another note', () => {
-    const valid = { items: [], total: 0, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, note: 'demo_workspaces_not_built' }
+  it('accepts a list, empty or not, and refuses an extra key', () => {
+    const valid = { items: [], total: 0, page: 1, page_size: PLATFORM_READ_PAGE_SIZE }
     expect(platformDemoListSchema.safeParse(valid).success).toBe(true)
+    expect(platformDemoListSchema.safeParse({ ...valid, items: [demo], total: 1 }).success).toBe(true)
     expect(platformDemoListSchema.safeParse({ ...valid, extra: 1 }).success).toBe(false)
-    expect(platformDemoListSchema.safeParse({ ...valid, note: 'other' }).success).toBe(false)
   })
   it('refuses an extra key in a demo item', () => {
     expect(platformDemoSchema.safeParse(demo).success).toBe(true)
