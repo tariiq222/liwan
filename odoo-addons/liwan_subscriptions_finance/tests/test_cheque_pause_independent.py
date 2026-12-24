@@ -11,6 +11,7 @@ from odoo.tests import tagged
 
 from . import test_cheque_race
 from .test_cheque_pause import PauseCase
+from .test_cheque_periods import FIRST, PeriodCase
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SUSPENDED_END = 36
@@ -420,3 +421,227 @@ class TestIndependentChequeRaces(test_cheque_race.TestChequeRaces):
             self.commit_step(self.run_clock)
             self.commit_step(self.run_clock)
             self.assertEqual(self.clock(), ('founding', date(2026, 10, 21)))
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestIndependentBilledPeriod(PeriodCase):
+    """The table "What a cheque does to the billed period". The first period is days 0 to 30."""
+
+    def go_through(self, *offsets):
+        for offset in offsets:
+            self.go_to(offset)
+
+    def settlements(self, subscription):
+        return subscription.charge_ids.sorted('sequence').mapped('settlement')
+
+    def test_three_periods_with_cheques_dated_long_after_them_have_one_invoice_each(self):
+        subscription, _invoice = self.overdue(2)
+        first = self.cheque_of(self.open_invoice(subscription), dated=45)
+        self.assert_grace_ends(subscription, 35)
+        self.go_through(31, 36)
+        self.assert_suspension_ends(subscription, 75)
+        # Suspended and touched, paid after day 30: the next period starts on the payment day.
+        self.collect_on(first, 45)
+        self.go_to(45)
+        self.assert_owes(subscription, (45, 74), 51)
+        self.assertEqual(self.offset(subscription.renewal_date), 45)
+        self.go_to(47)
+        second = self.cheque_of(self.open_invoice(subscription), dated=137)
+        self.assertEqual(self.offset(subscription.grace_ends_on), 79)
+        self.go_to(60)
+        self.collect_on(second, 60)
+        self.assert_paid_until(subscription, 74)
+        self.assertEqual(self.offset(subscription.renewal_date), 75)
+        self.go_to(75)
+        self.assert_owes(subscription, (75, 105), 81)
+        self.go_to(76)
+        third = self.cheque_of(self.open_invoice(subscription), dated=200)
+        self.assertEqual(self.offset(subscription.grace_ends_on), 111)
+        self.go_through(106, 112)
+        self.assert_suspension_ends(subscription, 230)
+        self.go_to(150)
+        self.collect_on(third, 150)
+        self.go_through(150, 150)
+        self.assertEqual(self.billed_periods(subscription), [FIRST, (45, 74), (75, 105), (150, 180)])
+        self.assertEqual(self.settlements(subscription), ['paid', 'paid', 'paid', False])
+
+    def test_cheques_replaced_in_a_row_never_carry_the_grace_past_the_period(self):
+        subscription, _invoice = self.overdue(2)
+        cheque = self.cheque_of(self.open_invoice(subscription), dated=45)
+        for day, dated, undo in ((20, 90, self.cancel), (29, 50, self.bounce_today), (32, 60, self.unallocate)):
+            self.go_to(day)
+            undo(cheque)
+            cheque = self.cheque_of(self.open_invoice(subscription), dated=dated)
+            self.go_to(day)
+            self.assert_grace_ends(subscription, 35)
+        self.assertEqual(self.told(subscription, 'payment_overdue'), [6, 35])
+        self.assert_suspended_after(subscription, 35)
+        # Thirty days from day 36, waiting until day 60.
+        self.assert_suspension_ends(subscription, 90)
+        self.assertEqual(self.billed_periods(subscription), [FIRST])
+
+    def test_a_replacement_dated_within_the_period_leaves_the_cap_behind(self):
+        subscription, _invoice = self.overdue(2)
+        cheque = self.cheque_of(self.open_invoice(subscription), dated=90)
+        self.go_to(10)
+        self.cancel(cheque)
+        self.cheque_of(self.open_invoice(subscription), dated=15)
+        self.go_to(10)
+        self.assert_grace_ends(subscription, 20)
+        self.assert_suspended_after(subscription, 20)
+
+    def test_a_cheque_dated_on_or_one_day_after_the_last_day_of_the_period(self):
+        for dated in (30, 31):
+            with self.subTest(dated=dated):
+                self.today = self.START
+                subscription, _invoice = self.overdue(2)
+                self.cheque_of(self.open_invoice(subscription), dated=dated)
+                self.assert_grace_ends(subscription, 35)
+                self.go_through(31, 32)
+                self.assert_suspended_after(subscription, 35)
+                self.assert_suspension_ends(subscription, 65)
+
+    def test_a_long_cheque_after_the_days_ran_out_waits_to_the_end_of_the_period(self):
+        subscription, _invoice = self.overdue(6)
+        self.today = self.on_day(9)
+        self.cheque_of(self.open_invoice(subscription), dated=60)
+        self.assert_grace_ends(subscription, 30)
+        self.go_to(30)
+        self.assertEqual(subscription.status, 'founding')
+        self.go_to(31)
+        self.assert_suspension_ends(subscription, 90)
+
+    def test_after_a_bounce_and_a_suspension_the_payment_day_decides_the_next_period(self):
+        for paid, renewal, following in ((28, 31, (31, 60)), (38, 38, (38, 67))):
+            with self.subTest(paid=paid):
+                self.today = self.START
+                subscription, _invoice = self.overdue(1)
+                cheque = self.cheque_of(self.open_invoice(subscription), dated=20)
+                self.assert_grace_ends(subscription, 26)
+                self.go_to(4)
+                self.today = self.on_day(5)
+                self.bounce_today(cheque)
+                self.go_to(5)
+                self.assert_grace_ends(subscription, 10)
+                self.go_to(11)
+                self.assert_suspension_ends(subscription, 40)
+                self.pay_on(subscription, paid)
+                self.assert_paid_until(subscription, 30)
+                self.assertEqual(self.offset(subscription.renewal_date), renewal)
+                self.go_to(max(paid, following[0]))
+                self.assertEqual(self.billed_periods(subscription), [FIRST, following])
+                self.pay_on(subscription, following[0] + 2)
+                self.assert_paid_until(subscription, following[1])
+                self.assertEqual(self.offset(subscription.renewal_date), following[1] + 1)
+
+    def test_a_late_payer_of_the_second_period_with_no_cheque_is_billed_from_the_payment(self):
+        subscription, _invoice = self.billed()
+        self.pay_on(subscription, 0)
+        self.go_through(31, 38)
+        self.assert_suspension_ends(subscription, 67)
+        self.pay_on(subscription, 45)
+        self.assert_paid_until(subscription, 74)
+        self.assertEqual(self.billed_periods(subscription), [FIRST, (45, 74)])
+        self.assertEqual(self.offset(subscription.renewal_date), 75)
+        self.assertEqual(subscription.charge_ids.mapped('liwan_clock_resumes_on'), [False, False])
+
+    def test_a_reissue_of_a_touched_period_gives_a_grace_that_a_long_cheque_caps_again(self):
+        subscription, invoice = self.overdue(4)
+        self.cheque_of(invoice, dated=25)
+        self.go_to(8)
+        invoice.button_cancel()
+        self.go_to(8)
+        reissued = self.open_invoice(subscription)
+        self.assertNotEqual(reissued, invoice)
+        self.assert_grace_ends(subscription, 14)
+        self.go_to(10)
+        self.cheque_of(reissued, dated=90)
+        self.assert_grace_ends(subscription, 35)
+        self.assertEqual(self.billed_periods(subscription), [FIRST])
+
+    def test_a_reissue_while_suspended_and_touched_is_paid_whole_after_the_period(self):
+        subscription, invoice = self.suspended_touched()
+        invoice.button_cancel()
+        self.go_to(18)
+        self.assertNotEqual(self.open_invoice(subscription), invoice)
+        self.go_to(33)
+        self.pay_on(subscription, 34)
+        self.assert_paid_until(subscription, 30)
+        self.go_to(34)
+        self.assertEqual(self.billed_periods(subscription), [FIRST, (34, 63)])
+        self.assertEqual(self.settlements(subscription), ['paid', False])
+
+    def held_past_its_days(self):
+        """A touched period, suspended on day 36 until day 75 by a cheque of day 45 that is never cleared; day 80."""
+        subscription, _invoice = self.overdue(2)
+        cheque = self.cheque_of(self.open_invoice(subscription), dated=45)
+        self.go_through(31, 36, 46, 74, 76, 80)
+        self.assert_suspension_ends(subscription, 75)
+        return subscription, cheque
+
+    def test_a_suspension_held_past_its_days_by_a_cheque_is_paid_whole_by_its_collection(self):
+        subscription, cheque = self.held_past_its_days()
+        self.assertEqual(self.told(subscription, 'ended'), [])
+        self.collect_on(cheque, 80)
+        self.assert_paid_until(subscription, 30)
+        self.go_to(80)
+        self.assertEqual(self.billed_periods(subscription), [FIRST, (80, 110)])
+
+    def test_a_suspension_held_past_its_days_ends_when_the_cheque_bounces_and_keeps_the_invoice(self):
+        subscription, cheque = self.held_past_its_days()
+        invoice = self.open_invoice(subscription)
+        self.bounce_today(cheque)
+        self.go_through(80, 81)
+        self.assertEqual((subscription.status, invoice.state), ('ended', 'posted'))
+        self.assertEqual(self.billed_periods(subscription), [FIRST])
+
+    def seller_acts(self, subscription, action):
+        """``action`` of the Subscriptions manager, who may read no journal entry."""
+        self.assertFalse(self.env['account.move'].with_user(self.manager).has_access('read'))
+        self.env.invalidate_all()
+        action(subscription.with_user(self.manager))
+        self.env.invalidate_all()
+
+    def test_a_seller_without_finance_rights_is_not_refused_on_an_overdue_suspension(self):
+        actions = {
+            'activate': (lambda record: record._liwan_manual_settle('paid otherwise', 'activate'), 'active'),
+            'end': (lambda record: record._liwan_end('the customer left'), 'ended'),
+            'edit': (lambda record: record._liwan_edit({'admin_name': 'Noura'}, 'new administrator'), 'suspended'),
+        }
+        for name, (action, status) in actions.items():
+            with self.subTest(action=name):
+                self.today = self.START
+                subscription, invoice = self.suspended_untouched()
+                self.cheque_of(invoice, dated=20)
+                self.assert_suspension_ends(subscription, 47)
+                self.today = self.on_day(48)
+                self.seller_acts(subscription, action)
+                self.assertEqual(subscription.status, status)
+                self.assertEqual(invoice.state, 'posted')
+
+    def test_a_seller_without_finance_rights_acts_on_a_touched_period_that_lost_its_invoice(self):
+        subscription, invoice = self.suspended_touched()
+        with self.finance_refuses():
+            invoice.button_cancel()
+            self.go_to(46)
+            self.today = self.on_day(48)
+            self.seller_acts(subscription, lambda record: record._liwan_edit({'admin_name': 'Noura'}, 'new administrator'))
+        self.assert_suspension_ends(subscription, 46)
+        self.assertEqual(self.seller_alerts(subscription), [48])
+
+    def test_a_read_only_tenant_is_not_ended_until_it_is_active_again(self):
+        profile = self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
+        subscription, invoice = self.suspended_untouched()
+        cheque = self.cheque_of(invoice, dated=20)
+        self.go_to(48)
+        self.bounce_today(cheque)
+        before = (subscription.status, subscription.suspension_ends_on, len(subscription.log_ids), invoice.state)
+        profile.write({'status': 'suspended', 'suspension_reason': 'non_payment'})
+        for offset in (49, 60):
+            self.go_to(offset)
+            self.assertEqual(
+                (subscription.status, subscription.suspension_ends_on, len(subscription.log_ids), invoice.state), before,
+            )
+        profile.write({'status': 'active'})
+        self.go_through(61, 61)
+        self.assertEqual((subscription.status, invoice.state), ('ended', 'cancel'))
