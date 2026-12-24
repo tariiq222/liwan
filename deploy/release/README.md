@@ -189,7 +189,7 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    every tenant database, the control-plane database and every filestore (the snapshots all exist at once). Once `prepare`
    has succeeded the worker permit is revoked: the shared worker starts no further job, finishes the one in flight and exits.
 3. Quiesce: revoke the permit again and drain the shared worker. `systemctl stop liwan-shared-worker.service` must end with
-   the unit at `ActiveState=inactive` and `Result=success`, no `liwan-effect@*.service` or `liwan-effect-network@*.service` unit active, activating,
+   the unit at `ActiveState=inactive` and `Result=success`, no `liwan-effect@*.service`, `liwan-effect-network@*.service` or `liwan-tenant-backup-now@*.service` unit active, activating,
    deactivating, reloading or in maintenance, no `*-effect-*` container of the project and no
    `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
