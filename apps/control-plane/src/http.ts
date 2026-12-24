@@ -56,6 +56,7 @@ import { abandonJobRequestSchema, auditListQuerySchema, operationListStatusSchem
 import { readServiceAssertion, verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from './config.js'
 import { hasUnresolvedMutation, transaction } from './db.js'
+import { disabledRouteRefusal } from './entitlements/source.js'
 import { claimServiceNonce } from './service-nonces.js'
 import { publishRegistryMutation, recoverRegistry, RegistryError, registryMutationSchema } from './shared/registry-store.js'
 import { logCode, logText } from './log-text.js'
@@ -716,6 +717,10 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
             if ((await client.query('SELECT 1 FROM tenants WHERE id=$1', [grantMatch[1]])).rowCount) throw new ApiError(409, 'tenant_retiring', 'The workspace is being deleted')
             throw new ApiError(404, 'not_found', 'Installation not found')
           }
+          // Read after the update took the row, so a hand-over that landed first is seen; the refusal rolls the update back.
+          // A route that is only off (a workspace still onboarding has one) keeps its switch, as `setOperationsSwitch` does.
+          const refusal = await disabledRouteRefusal(client, grantMatch[1]!)
+          if (refusal === 'tenant_hosted_elsewhere') throw new ApiError(409, refusal, 'The workspace is hosted elsewhere')
           await audit(client, auth.actor, input.enabled ? 'tenant.operations.enabled' : 'tenant.operations.disabled', grantMatch[1], input.reason)
           return row.rows[0]
         })

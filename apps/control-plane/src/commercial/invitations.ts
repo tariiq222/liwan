@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
+import { disabledRouteRefusal, onSharedRuntime } from '../entitlements/source.js'
+import { CommercialHttpError } from './lifecycle.js'
 import { enqueueOutbox, claimOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from './outbox.js'
 import { isTenantHost, type ReturnOrigin } from './return-origin.js'
 import { buildInvitationUrl, createInvitationToken, hashToken, invitationContent, invitationExpiry } from './invitation-tokens.js'
@@ -104,8 +106,23 @@ async function insertInvitation(c: PoolClient, i: InvitationRequest) {
 const addressUnderLock = async (c: PoolClient, customer_id: string): Promise<string | null> =>
   (await c.query('SELECT admin_login FROM customers WHERE id=$1', [customer_id])).rows[0]?.admin_login ?? null
 
-/** Issues a new invitation to the customer's address on record, under the tenant lock. */
-export const issueInvitation = (pool: Pool, i: Omit<InvitationRequest, 'admin_login'>) => withTenantInvitationLock(pool, i.tenant_id, async c => {
+/** Refuses a workspace whose manager is not this control plane's to invite or to re-address: one hosted elsewhere, one with a route here that no
+ *  onboarding provisioned (`tenant-adopt`), because the password setter reads the manager from the active onboarding, and one whose route is off.
+ *  A write passes `lock`: the tenant's row then stays locked to the commit, so a hand-over (`tenant-hosting`) either landed and is seen here, or waits. */
+export async function assertManagerReachable(c: Pick<PoolClient, 'query'>, tenantId: string, lock = false): Promise<void> {
+  const tenant = (await c.query(`SELECT t.hosting_model,
+      EXISTS (SELECT 1 FROM shared_registry_bindings b WHERE b.control_tenant_id=t.id)
+        AND NOT EXISTS (SELECT 1 FROM shared_onboardings o WHERE o.control_tenant_id=t.id AND o.stage='active') AS not_onboarded
+    FROM tenants t WHERE t.id=$1${lock ? ' FOR SHARE OF t' : ''}`, [tenantId])).rows[0]
+  if (!onSharedRuntime(tenant.hosting_model)) throw new CommercialHttpError('tenant_hosted_elsewhere', 409)
+  if (tenant.not_onboarded) throw new CommercialHttpError('not_ready', 409)
+  const refusal = await disabledRouteRefusal(c, tenantId)
+  if (refusal) throw new CommercialHttpError(refusal, 409)
+}
+
+/** Issues a new invitation to the customer's address on record, under the tenant lock. `assertIssuable` refuses in the same transaction, before anything is written. */
+export const issueInvitation = (pool: Pool, i: Omit<InvitationRequest, 'admin_login'>, assertIssuable?: (c: PoolClient) => Promise<void>) => withTenantInvitationLock(pool, i.tenant_id, async c => {
+  await assertIssuable?.(c)
   const admin_login = await addressUnderLock(c, i.customer_id)
   if (!admin_login) throw new InvitationError('no_address')
   return insertInvitation(c, { ...i, admin_login })

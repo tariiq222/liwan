@@ -12,6 +12,17 @@ export type TenantSource = 'billing' | 'billing_source' | 'manual'
 /** Only a tenant on the shared runtime is moved by this control plane's controls: any other is hosted, and so fed, elsewhere. */
 export const onSharedRuntime = (hostingModel: string): boolean => hostingModel === 'shared_managed'
 
+/**
+ * Why nothing more is accepted here for a tenant whose route is disabled: it was handed over to its own host (`tenant-hosting`), or its route is off.
+ * Undefined while the route is enabled, and for a tenant that never had one (the vendor registered it as dedicated). The hand-over holds the tenant's
+ * row to its commit, so read this with that row locked, in a statement of its own.
+ */
+export async function disabledRouteRefusal(client: Queryable, tenantId: string): Promise<'tenant_hosted_elsewhere' | 'tenant_binding_unavailable' | undefined> {
+  const tenant = (await client.query('SELECT t.hosting_model FROM tenants t JOIN shared_registry_bindings b ON b.control_tenant_id=t.id WHERE t.id=$1 AND NOT b.enabled', [tenantId])).rows[0]
+  if (!tenant) return undefined
+  return onSharedRuntime(tenant.hosting_model) ? 'tenant_binding_unavailable' : 'tenant_hosted_elsewhere'
+}
+
 /** The tenant's source, or undefined when it has no state row. A tenant without one is billing's. */
 export async function sourceOf(client: Queryable, tenantId: string): Promise<TenantSource | undefined> {
   return (await client.query('SELECT source FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0]?.source

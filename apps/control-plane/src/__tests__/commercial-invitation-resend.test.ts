@@ -44,8 +44,8 @@ describe.skipIf(!url)('issuing an invitation: the vendor resend and the first is
   const live = async (customer: string) => (await pool.query('SELECT id,admin_login FROM admin_invitations WHERE customer_id=$1 AND consumed_at IS NULL AND revoked_at IS NULL', [customer])).rows
   const audits = async (customer: string) => (await pool.query("SELECT actor,subject,reason,metadata FROM audit_events WHERE action='invitation.reissued' AND metadata->>'customer_id'=$1", [customer])).rows
 
-  it.each(['shared_managed', 'dedicated_managed'])('queues a new link and revokes the earlier one for a %s workspace', async hosting => {
-    const { customer, tenant, address } = await workspace({ hosting })
+  it('queues a new link and revokes the earlier one', async () => {
+    const { customer, tenant, address } = await workspace()
     const first = await resend(customer)
     expect(first).toEqual({ status: 202, data: { id: expect.any(String), expires_at: expect.any(String), delivery_status: 'queued' } })
     const hours = (Date.parse(first.data.expires_at) - Date.now()) / 3_600_000
@@ -59,7 +59,7 @@ describe.skipIf(!url)('issuing an invitation: the vendor resend and the first is
   })
 
   it('refuses without the capability, a fresh step-up or a valid body, and a workspace that cannot take one, issuing nothing', async () => {
-    const ready = await workspace(), waiting = await workspace({ applied: false }), nobody = await workspace({ address: null }), active = await workspace()
+    const ready = await workspace(), waiting = await workspace({ applied: false }), nobody = await workspace({ address: null }), active = await workspace(), dedicated = await workspace({ hosting: 'dedicated_managed' })
     await accepted(active.customer, active.tenant, active.address!)
     expect(await resend(ready.customer, {}, { capabilities: ['vendor.read'] })).toMatchObject({ status: 403, data: { code: 'forbidden' } })
     expect(await resend(ready.customer, {}, { stepUpFresh: false })).toMatchObject({ status: 403, data: { code: 'step_up_required' } })
@@ -68,7 +68,8 @@ describe.skipIf(!url)('issuing an invitation: the vendor resend and the first is
     expect(await resend(waiting.customer)).toMatchObject({ status: 409, data: { code: 'not_ready' } })
     expect(await resend(nobody.customer)).toMatchObject({ status: 422, data: { code: 'invalid', field: 'admin_login' } })
     expect(await resend(active.customer)).toMatchObject({ status: 409, data: { code: 'invitation_accepted' } })
-    for (const { customer } of [ready, waiting, nobody, active]) {
+    expect(await resend(dedicated.customer)).toMatchObject({ status: 409, data: { code: 'tenant_hosted_elsewhere' } })
+    for (const { customer } of [ready, waiting, nobody, active, dedicated]) {
       expect(await live(customer)).toEqual([])
       expect(await audits(customer)).toEqual([])
     }

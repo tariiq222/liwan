@@ -130,12 +130,14 @@ describe.skipIf(!url)('platform admin contact (live PostgreSQL)', () => {
     expect(await change(actor, customer, next)).toEqual(refusal(409, 'admin_login_unchanged'))
   })
 
-  it('preview and change refuse an unknown customer, one without a workspace and a workspace nobody activated', async () => {
+  it('preview and change refuse an unknown customer, one without a workspace, a workspace nobody activated and one being deleted', async () => {
     const actor = await grantedActor(pool, CAPABILITY)
     const waiting = await workspace()
     await insertInvitation(waiting.customer, waiting.tenant, waiting.address!, false)
     const prospect = await insertCustomer(null, freshAddress('prospect'))
-    for (const [customer, expected] of [[randomUUID(), refusal(404, 'not_found')], [prospect, refusal(409, 'no_workspace')], [waiting.customer, refusal(409, 'workspace_not_activated')]] as const) {
+    const retiring = (await workspace({ activated: true })).customer
+    await retire(retiring)
+    for (const [customer, expected] of [[randomUUID(), refusal(404, 'not_found')], [prospect, refusal(409, 'no_workspace')], [waiting.customer, refusal(409, 'workspace_not_activated')], [retiring, refusal(409, 'tenant_retiring')]] as const) {
       const before = await written(customer)
       expect(await preview(actor, customer, 'new@example.test')).toEqual(expected)
       expect(await change(actor, customer, 'new@example.test')).toEqual(expected)

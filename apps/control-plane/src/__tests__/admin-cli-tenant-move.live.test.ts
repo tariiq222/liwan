@@ -25,6 +25,7 @@ import { adoptTenant, changeHosting, exportLine, exportTenant, parseExport, type
 import { client as vendorApi, setup, url } from './commercial-helpers.js'
 import { runAdminCli } from './helpers/admin-cli.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
+import { heldAt, waitsForLock } from './helpers/lock-race.js'
 import { vendorAccount } from './helpers/vendor-session.js'
 
 vi.setConfig({ testTimeout: 90_000 })
@@ -464,25 +465,6 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
       } finally { await production.pool.query("UPDATE tenants SET hosting_model='shared_managed' WHERE id=ANY($1)", [others]) }
     })
 
-    /** Resolves once a statement that starts with `query` waits for a lock another transaction holds. */
-    const waitsForLock = (query: string) => vi.waitFor(async () => expect((await production.pool.query(`SELECT 1 FROM pg_stat_activity
-      WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE $1||'%'`, [query])).rowCount).toBe(1), { timeout: 10_000 })
-    /** The pool, except that a transaction on it stops at its COMMIT until `release` is called. */
-    function heldAtCommit(pool: Pool) {
-      let reached!: () => void, release!: () => void
-      const atCommit = new Promise<void>(resolve => { reached = resolve }), released = new Promise<void>(resolve => { release = resolve })
-      const held = { connect: async () => {
-        const client = await pool.connect()
-        const query = client.query
-        client.query = (async (...args: unknown[]) => {
-          if (args[0] === 'COMMIT') { reached(); await released }
-          return Reflect.apply(query, client, args)
-        }) as PoolClient['query']
-        return client
-      } } as unknown as Pool
-      return { held, atCommit, release }
-    }
-
     it.each<[string, (w: Workspace) => Promise<unknown>]>([
       ['resume', w => vendorMove(production, w, 'resume')],
       ['suspend', w => vendorMove(production, w, 'suspend')],
@@ -491,14 +473,14 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
       const w = await movable()
       await workspace(production)
       const before = await state(production, w)
-      const { held, atCommit, release } = heldAtCommit(production.pool)
+      const { held, reached, release } = heldAt(production.pool, 'COMMIT')
       const handOver = changeHosting(held, registry, { ...who, tenantId: w.id, to: 'dedicated' })
       let late: Promise<unknown>
       try {
-        await Promise.race([atCommit, handOver])
+        await Promise.race([reached, handOver])
         // The hand-over is not committed: whatever the command reads first is a shared workspace, then it waits for the state row the hand-over holds.
         late = command(w).then(outcome => outcome, error => error)
-        await waitsForLock('SELECT source,status')
+        await waitsForLock(production.pool, 'SELECT source,status')
         expect(await hosting(production, w)).toBe('shared_managed')
       } finally { release() }
       expect(await handOver).toBe('moved')
@@ -518,7 +500,7 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
         await asking.query('BEGIN')
         await asking.query("UPDATE tenant_storage SET operation='rotate',next_run_at=clock_timestamp() WHERE control_tenant_id=$1", [w.id])
         const handOver = move(production, w, 'dedicated').then(outcome => outcome, error => error)
-        await waitsForLock('SELECT 1 FROM tenant_storage')
+        await waitsForLock(production.pool, 'SELECT 1 FROM tenant_storage')
         await asking.query('COMMIT')
         expect(await handOver).toMatchObject({ code: 'tenant_job_open' })
       } finally { asking.release() }

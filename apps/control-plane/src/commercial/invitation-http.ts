@@ -8,7 +8,7 @@ import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { controlTenantForSigned, isSignedTenantFormat } from './signed-tenant.js'
 import { actorLabel } from '../admin-auth/grants.js'
 import {
-  acceptInvitation, isInvitationUsable, issueInvitation, DEFAULT_INVITATION_TTL_SECONDS, InvitationError,
+  acceptInvitation, assertManagerReachable, isInvitationUsable, issueInvitation, DEFAULT_INVITATION_TTL_SECONDS, InvitationError,
   MIN_PASSWORD_LENGTH, MAX_TOKEN_LENGTH, type AcceptedInvitation, type InvitationAudit, type SetPassword,
 } from './invitations.js'
 
@@ -77,7 +77,7 @@ const RESEND_REFUSALS: Record<string, [string, number, string?]> = {
 }
 
 /** Sends the customer's admin a new invitation and revokes the earlier links, for the vendor route and the platform API alike. The workspace
- *  is ready once its first entitlement release is applied, whatever source feeds it. */
+ *  is ready once its first entitlement release is applied, whatever source feeds it, and its manager can accept (`assertManagerReachable`). */
 export async function resendInvitation(pool: Pool, input: { customer_id: string; ttl_seconds: number; audit: InvitationAudit }): Promise<{ id: string; expires_at: Date }> {
   const { customer_id, ttl_seconds, audit } = input
   const row = (await pool.query(
@@ -85,7 +85,7 @@ export async function resendInvitation(pool: Pool, input: { customer_id: string;
   if (!row) throw new CommercialHttpError('not_found', 404)
   await assertCustomerNotRetiring(pool, customer_id)
   if (!row.tenant_id || !row.applied_release_id) throw new CommercialHttpError('not_ready', 409)
-  try { return await issueInvitation(pool, { customer_id, tenant_id: row.tenant_id, ttl_seconds, audit }) }
+  try { return await issueInvitation(pool, { customer_id, tenant_id: row.tenant_id, ttl_seconds, audit }, c => assertManagerReachable(c, row.tenant_id, true)) }
   catch (e) {
     const refusal = e instanceof InvitationError ? RESEND_REFUSALS[e.code] : undefined
     throw refusal ? new CommercialHttpError(...refusal) : e
