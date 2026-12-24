@@ -2479,7 +2479,7 @@ class Releaser:
             if work.parent.exists():
                 sync_path(work.parent)
         except OSError as error:
-            raise self.capture_work_left(run, f'{work} was not removed ({error}) and may hold an unencrypted copy of a database',
+            raise self.capture_work_left(run, f'{work} was not removed ({error.strerror or error}) and may hold an unencrypted copy of a database',
                                          f"rm -rf -- '{work}'") from error
         marker = run.get('copiesMarker')
         if marker is None:  # the run captured nothing, or an older tool captured it
@@ -2487,7 +2487,7 @@ class Releaser:
         try:
             unlink_synced(Path(marker))
         except OSError as error:
-            raise self.capture_work_left(run, f'{marker} was not removed ({error}) and holds back the deletion of the workspaces it names',
+            raise self.capture_work_left(run, f'{marker} was not removed ({error.strerror or error}) and holds back the deletion of the workspaces it names',
                                          f"rm -f -- '{marker}'") from error
 
     def remove_unfinished_copies(self, run: dict) -> None:
@@ -2506,12 +2506,13 @@ class Releaser:
                 if copy.parent.exists():
                     sync_path(copy.parent)
             except OSError as error:
-                raise self.capture_work_left(run, f'{left} was not removed ({error}) and is an unfinished copy of the files of a workspace',
+                raise self.capture_work_left(run, f'{left} was not removed ({error.strerror or error}) and is an unfinished copy of the files of a workspace',
                                              f"rm -rf -- '{left}'") from error
 
     def capture_work_left(self, run: dict, problem: str, removal: str) -> ReleaseError:
+        """``problem`` gives only the reason of a failed removal: the Odoo user can choose the name of the file it failed on."""
         return ReleaseError('capture_work_not_removed', detail=(
-            f'{problem}. Fix what the error names and '
+            f'{problem}. Fix the cause and '
             f'remove it as root: {removal}. Then end the run with {self.ending_commands(run)}: that only ends this run, '
             'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
             'expired snapshots stay and no newer release is applied'))

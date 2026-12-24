@@ -5257,7 +5257,7 @@ class ReleaseTest(unittest.TestCase):
                         code, result = self.end_a_run(ending)
                     self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed' if ending == 'commit'
                                      else 'failed capture_work_not_removed')
-                    self.assertIn(f'{folder / "backup"} was not removed ([Errno {failure.errno}]', self.log_stream.getvalue())
+                    self.assertIn(f'{folder / "backup"} was not removed ({failure.strerror})', self.log_stream.getvalue())
                     self.assertTrue((folder / 'backup').exists() and (self.state / 'run.json').exists())
                     self.assertFalse(self.pool.marker.exists() or (self.state / 'halted.json').exists())
                     self.assertEqual(self.runner.tenant_request(), 200)
@@ -5596,7 +5596,7 @@ class ReleaseTest(unittest.TestCase):
                         shared.write_text(shared.read_text().replace(POLICY, f'LIWAN_RELEASE_TAG_POLICY={policy}\n'))
                         with self.removing_entry('db.dump', self.removal_denied):
                             self.main(*expected[chosen])
-                        self.assertIn(f"may hold an unencrypted copy of a database. Fix what the error names and remove it as root: "
+                        self.assertIn(f"may hold an unencrypted copy of a database. Fix the cause and remove it as root: "
                                       f"rm -rf -- '{folder / 'backup'}'. ", self.log_stream.getvalue())
                         self.assertEqual(self.printed_commands(), expected)
                         self.assert_only_ends_the_run(self.printed_commands()[chosen], code, result)
@@ -6829,6 +6829,23 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'rolled back operator_rollback')
         self.assert_only_the_partial_copy_is_gone(partial)
+
+    def test_the_name_of_a_file_that_cannot_be_removed_from_a_partial_copy_is_never_printed(self):
+        """The Odoo user can choose it, and the log prints a command that root runs."""
+        partial, _recorded = self.killed_in_the_second_copy()
+        name = "x'; touch INJECTED; '"
+        (partial / name).mkdir()  # an error raised while a folder is removed names the file or the folder that holds it
+        (partial / name / name).write_text('planted')
+
+        def refused(_unlink, path, *_args, **_kwargs):
+            raise PermissionError(errno.EPERM, 'Operation not permitted', path)
+
+        with self.removing_entry(name, refused):
+            self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed capture_work_not_removed')
+        self.assertNotIn('INJECTED', self.log_stream.getvalue())
+        self.assertIn(f"{partial.resolve()} was not removed (Operation not permitted) and is an unfinished copy of the files of a workspace. "
+                      f"Fix the cause and remove it as root: rm -rf -- '{partial.resolve()}'. ", self.log_stream.getvalue())
 
     def renamed_by_a_deletion(self, copy):
         """The name a workspace deletion gives ``copy`` before it removes it (``remove_tree`` of tenant_drop_files.py)."""
