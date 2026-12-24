@@ -1593,6 +1593,11 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   quantity, or in a unit that does not convert, is ignored. A credit note that only lowers the price but carries a quantity
   counts as written. An invoice settled by credit notes alone (`reversed`) emits nothing, and a credit note posted after
   the event changes nothing.
+- What is announced is stored: `liwan.finance.paid.announcement` (one row per invoice: `announced_at` and `company_id` follow
+  the invoice, `customer_external_ref`) with its lines (`position`, `product_code`, `quantity`), written in the transaction
+  of the claim also when no endpoint is active or a feature is off. `serializers/paid_invoice.py` builds the event and the
+  pull from that row, so both carry the same `data` and later credit notes, product codes or customer references change
+  neither. Nobody can write a row; it goes with its invoice, or with an erase of the customer (below).
 - Exactly once: `liwan_paid_announced_at` is written and flushed before the emit. The announcement is decided once, also
   when nobody listens or the feature is off, so an endpoint created later never receives history (the `19.0.1.26.0`
   migration marks every already paid invoice, except those that still wait for a cheque). Odoo's REPEATABLE READ makes a
@@ -1605,6 +1610,20 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   branch invoice may use the journal and products of its parent company, which a payer scoped to the branch cannot read, and
   a cheque of the parent may settle an invoice of a branch its bank clerk cannot read; announcing must refuse neither the
   payment nor the bank match.
+- An erase of the customer deletes the announcements that copied its `res.partner.ref` (free text a user typed), in the
+  transaction that clears the reference (`models/privacy_hooks.py`, preview item `finance_paid_announcements`). The invoice
+  keeps its mark, so it is not announced again, and it leaves the pull. The copy in the body of an event already in the
+  outbox stays until the outbox is purged (`liwan_integrations_sa`).
+
+### Pull `GET /api/v1/integration/finance/paid-invoices`
+
+- `controllers/integration.py`, contract section 17: a machine route by integration key (scope
+  `finance.paid_invoices.read`, secret and unbound keys only, feature `finance.enabled`; every refusal is the same 404).
+  Query `updated_since` (required), `after_id`, `limit` (1 to 200, default 100); answer
+  `{items: [{announced_at, data}], total}`, where `data` is the event's.
+- Order and cursor are `(announced_at, invoice id)`; `total` counts what is left after the cursor. The machine identity reads
+  the two announcement models and nothing else of Finance, in the key's company only.
+- Invoices announced before `19.0.1.28.0` have no announcement and are never returned.
 
 ## Fiscal positions and Saudi import VAT
 

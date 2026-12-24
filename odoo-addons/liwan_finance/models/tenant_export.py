@@ -304,6 +304,22 @@ BANK_PROPOSAL_FIELDS = (
     'create_date',
     'write_date',
 )
+PAID_ANNOUNCEMENT_FIELDS = (
+    'id',
+    'company_id',
+    'move_id',
+    'announced_at',
+    'customer_external_ref',
+    'create_date',
+)
+PAID_ANNOUNCEMENT_LINE_FIELDS = (
+    'id',
+    'company_id',
+    'announcement_id',
+    'position',
+    'product_code',
+    'quantity',
+)
 ZAKAT_ADJUSTMENT_FIELDS = (
     'id',
     'company_id',
@@ -407,6 +423,14 @@ class LiwanFinanceTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'finance_payment_reminders', 'Payment reminders sent', 'liwan.finance.payment.reminder',
                 fields=('id', 'company_id', 'move_id', 'offset_days', 'due_date', 'mail_id', 'create_date'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_paid_announcements', 'Paid invoice announcements', 'liwan.finance.paid.announcement',
+                fields=PAID_ANNOUNCEMENT_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'finance_paid_announcement_lines', 'Paid invoice announcement lines',
+                'liwan.finance.paid.announcement.line', fields=PAID_ANNOUNCEMENT_LINE_FIELDS,
             ),
             model_dataset(
                 self.env, APP, 'finance_payment_intents', 'Payment allocations', 'liwan.finance.payment.intent',

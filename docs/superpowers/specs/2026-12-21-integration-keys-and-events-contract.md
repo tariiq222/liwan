@@ -539,10 +539,12 @@ scope `finance.paid_invoices.read` (secret key, unbound, not browser-safe), feat
   `after_id=0`. Repeated rows are harmless. The first pass starts at the cutoff below, and no pass starts earlier.
 - A client moves its cursor only after a pass in which every item was applied or changed nothing. An item that fails
   leaves the cursor where it was; the other items of the pass are still applied and the failure raises an alert.
-- Announcements are kept as long as their invoice. Invoices announced before the Finance release that stores
-  announcements have none and are never returned (an invoice whose cheque had not yet cleared is announced, and stored,
-  when it clears). The pull cannot repair a lost event of an invoice without one, so the operator should set the cutoff
-  no earlier than that release on the Liwan instance.
+- Announcements are kept as long as their invoice, or until the customer's data is erased: an erasure deletes them in the
+  same transaction as the customer reference, so a paid event that was lost before the erasure is not repaired by the
+  pull afterwards. Invoices announced before the Finance release that stores announcements have none and are never
+  returned (an invoice whose cheque had not yet cleared is announced, and stored, when it clears). The pull cannot repair
+  a lost event of an invoice without one, so the operator should set the cutoff no earlier than that release on the
+  Liwan instance.
 - A payment reversed later is not retracted, as with the event.
 - Refusals follow section 9; a bad query is 422 `invalid` with `field`.
 - Receivers are idempotent on the key `(invoice_id, position)`, where position is the 0-based index in `data.lines`.

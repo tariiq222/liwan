@@ -14,6 +14,7 @@ LINE_KEY = 'finance_entry_lines'
 PAYMENT_KEY = 'finance_payments'
 STATEMENT_KEY = 'finance_statement_lines'
 DRAFT_KEY = 'finance_draft_copies'
+ANNOUNCEMENT_KEY = 'finance_paid_announcements'
 # The e-mail a draft document was received from is a copy of the person's address; a posted document keeps it.
 DRAFT_PERSONAL_FIELDS = ('invoice_source_email',)
 MANAGE_DRAFTS = 'finance.invoices.manage'
@@ -29,6 +30,12 @@ def draft_domain(partners):
     return [('partner_id', 'in', partners.ids), ('state', '=', 'draft')]
 
 
+def announcement_domain(partners):
+    """The paid-invoice announcements that copied the reference of one of ``partners``: the commercial party of the
+    invoice, so a contact's erase leaves those of its company. One without a reference holds nothing about a person."""
+    return [('move_id.commercial_partner_id', 'in', partners.ids), ('customer_external_ref', '!=', False)]
+
+
 class LiwanFinancePrivacyHooks(models.AbstractModel):
     """What Finance holds about a customer: accounting documents, which the law keeps.
 
@@ -39,9 +46,14 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
     stored documents), journal item descriptions, and the counterparty name a bank statement line copied from the
     bank's file. A draft is not yet a legal document: the address it was received from is cleared.
 
-    Reads and the draft write run as the caller; only whether a party keeps its declared tax residence is decided over
-    every company (``_liwan_subject_retained_tax_residence``). Without the finance read capabilities the ORM hides every document
-    (no ACL) and the service reports the preview incomplete; a caller who may read but not draft refuses the erase.
+    A paid-invoice announcement copied the customer's external reference and never changes, so an erase deletes it with its
+    lines; the invoice keeps its mark, is not announced again and leaves the pull. The model links to the invoice and not
+    to the customer, so only this hook makes the service see it.
+
+    Reads, the draft write and the delete run as the caller; only whether a party keeps its declared tax residence is
+    decided over every company (``_liwan_subject_retained_tax_residence``). Without the finance read capabilities the ORM
+    hides every document (no ACL) and the service reports the preview incomplete; a caller who may read but not draft
+    refuses the erase.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -54,6 +66,7 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
             PAYMENT_KEY: ('account.payment', document_domain),
             STATEMENT_KEY: ('account.bank.statement.line', document_domain),
             DRAFT_KEY: ('account.move', draft_domain),
+            ANNOUNCEMENT_KEY: ('liwan.finance.paid.announcement', announcement_domain),
         }
 
     @api.model
@@ -77,6 +90,7 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
             PAYMENT_KEY: search('account.payment', document_domain(partners)),
             STATEMENT_KEY: search('account.bank.statement.line', document_domain(partners)),
             DRAFT_KEY: search('account.move', draft_domain(partners)),
+            ANNOUNCEMENT_KEY: search('liwan.finance.paid.announcement', announcement_domain(partners)),
         }
 
     @api.model
@@ -104,6 +118,14 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
                     for payment in subject[PAYMENT_KEY]
                 ],
             },
+            {
+                'key': ANNOUNCEMENT_KEY, 'title': 'Paid invoice announcements',
+                'header': ['id', 'invoice_id', 'announced_at', 'customer_reference'],
+                'rows': [
+                    [announcement.id, announcement.move_id.id, announcement.announced_at, announcement.customer_external_ref]
+                    for announcement in subject[ANNOUNCEMENT_KEY]
+                ],
+            },
         ]
 
     @api.model
@@ -111,7 +133,7 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
         subject = self._liwan_finance_subject(partners)
         actions = {
             DOCUMENT_KEY: ACTION_RETAIN, LINE_KEY: ACTION_RETAIN, PAYMENT_KEY: ACTION_RETAIN,
-            STATEMENT_KEY: ACTION_RETAIN, DRAFT_KEY: ACTION_ERASE,
+            STATEMENT_KEY: ACTION_RETAIN, DRAFT_KEY: ACTION_ERASE, ANNOUNCEMENT_KEY: ACTION_ERASE,
         }
         return [
             *super()._liwan_subject_erase_preview(partners),
@@ -146,4 +168,6 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
         # No tracking: a tracked write would copy the old values into a new message.
         drafts.with_context(tracking_disable=True).write({name: False for name in DRAFT_PERSONAL_FIELDS})
         subject = self._liwan_finance_subject(partners)
-        return {**counts, **{key: len(records) for key, records in subject.items()}}
+        counts = {**counts, **{key: len(records) for key, records in subject.items()}}
+        subject[ANNOUNCEMENT_KEY].unlink()
+        return counts

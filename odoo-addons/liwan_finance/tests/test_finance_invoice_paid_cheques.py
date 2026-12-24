@@ -65,6 +65,7 @@ class TestFinanceInvoicePaidCheques(PaidEventMixin, ChequeCase):
     def assertWaiting(self, *moves):  # noqa: N802
         self.assertFalse(self.events())
         self.assertFalse(any(move.liwan_paid_announced_at for move in moves))
+        self.assertFalse(self.announcements(self.env['account.move'].union(*moves)))
 
     def announced(self):
         return [self.data_of(event)['invoice_id'] for event in self.events()]
@@ -92,6 +93,7 @@ class TestFinanceInvoicePaidCheques(PaidEventMixin, ChequeCase):
         self.assertEqual(self.announced(), [move.id])
         self.assertEqual(self.quantities(), [('APP-CRM', 2)])
         self.assertTrue(move.liwan_paid_announced_at)
+        self.assertEqual(self.announcements(move).announced_at, move.liwan_paid_announced_at)
 
     def test_matching_the_deposit_announces_every_invoice_of_its_cheques(self):
         first, second = self.make_move(), self.make_move()
@@ -284,7 +286,7 @@ class TestFinanceInvoicePaidCheques(PaidEventMixin, ChequeCase):
         self.validated_deposit(self.record(deposited, number='C-2'))
         self.bank_match(self.transit(self.record(collected, number='C-3')))
         self.settle(paid)
-        (collected | paid).write({'liwan_paid_announced_at': False})
+        self.unannounce(collected | paid)
         for _run in range(2):
             self.run_backfill()
             self.assertTrue(collected.liwan_paid_announced_at and paid.liwan_paid_announced_at)
