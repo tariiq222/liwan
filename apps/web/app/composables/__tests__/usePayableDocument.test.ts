@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PayableInvoiceSchema, PayableOrderSchema } from '@liwan/contracts'
+import { PayableInvoiceSchema, PayableOrderSchema, StatementPayableInvoiceSchema } from '@liwan/contracts'
 import { PAY_POLL_INTERVAL_MS } from '../paymentPay'
 import { payableDocumentKeys, usePayableDocument, useStartPayment } from '../usePayableDocument'
 
@@ -52,7 +52,7 @@ describe('usePayableDocument', () => {
     expect(mocks.api).toHaveBeenCalledWith('/api/v1/public/payments/orders/17', { query: { access_token: 'tok-17' }, schema: PayableOrderSchema })
   })
 
-  it('reads an invoice of a statement portal through the statement route', async () => {
+  it('reads an invoice of a statement portal through the statement route and the contract that carries the credit', async () => {
     vi.stubGlobal('useRoute', () => ({ params: {}, query: {} }))
     vi.stubGlobal('useApi', () => ({ $api: mocks.api }))
     const target = { kind: 'statement', id: 3, invoiceId: 12, token: 'tok-3' } as const
@@ -62,7 +62,7 @@ describe('usePayableDocument', () => {
     expect(payableDocumentKeys.record(target)).not.toEqual(payableDocumentKeys.record({ ...target, invoiceId: 13 }))
     mocks.api.mockResolvedValue({})
     await read.queryFn().catch(() => undefined)
-    expect(mocks.api).toHaveBeenCalledWith('/api/v1/public/payments/statements/3/invoices/12', { query: { access_token: 'tok-3' }, schema: PayableInvoiceSchema })
+    expect(mocks.api).toHaveBeenCalledWith('/api/v1/public/payments/statements/3/invoices/12', { query: { access_token: 'tok-3' }, schema: StatementPayableInvoiceSchema })
   })
 
   it('makes no request for an address without a usable kind, token or id', () => {

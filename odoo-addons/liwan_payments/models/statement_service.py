@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
 import secrets
+from collections import defaultdict
+from typing import NamedTuple
 
 from psycopg2.errors import UniqueViolation
 
@@ -9,6 +11,7 @@ from odoo.exceptions import MissingError, UserError
 from odoo.fields import Domain
 from odoo.tools import consteq
 
+from .payer_service import payments_in_flight
 from .statement import SECRET_PURPOSE
 from odoo.addons.liwan_core.models import secret_box
 
@@ -25,6 +28,8 @@ STATEMENT_LIMIT = 120
 GATEWAY_SCOPE = 'payments.statement_gateway'
 GATEWAY_LIMIT = 10
 OPEN_PAYMENT_STATES = ('not_paid', 'partial')
+# Open invoices come oldest due first, and the customer's credit is taken off them in the same order.
+OPEN_ORDER = 'invoice_date_due, id'
 RECEIVED_PAYMENT_STATES = ('in_process', 'paid')
 
 
@@ -34,6 +39,22 @@ class StatementOff(UserError):
 
 class StatementConflict(UserError):
     """Another request issued the statement link of this customer at the same moment."""
+
+
+class StatementAccount(NamedTuple):
+    """What a customer owes once its open credit is deducted, computed on each read and never stored."""
+
+    #: ``[(currency, amount due, open credit)]``, one entry per currency with an open invoice or a credit.
+    balances: list
+    #: The part of the credit deducted from each open invoice, by invoice id.
+    deductions: dict
+
+    def deducted_from(self, invoice):
+        return self.deductions.get(invoice.id, 0.0)
+
+    def due_on(self, invoice):
+        """What is left to pay on ``invoice``: its residual less its part of the credit."""
+        return invoice.currency_id.round(invoice.amount_residual - self.deducted_from(invoice))
 
 
 class LiwanPaymentsStatementService(models.AbstractModel):
@@ -189,7 +210,7 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         """One page of the customer's invoices and how many there are: the open ones by due date, else newest first."""
         Invoice = statement.env['account.move']
         if only_open:
-            domain, order = self._liwan_statement_open_domain(statement), 'invoice_date_due, id'
+            domain, order = self._liwan_statement_open_domain(statement), OPEN_ORDER
         else:
             domain, order = self._liwan_statement_invoice_domain(statement), 'invoice_date desc, id desc'
         return Invoice.search(domain, order=order, limit=limit, offset=offset), Invoice.search_count(domain)
@@ -205,10 +226,102 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         return invoice
 
     @api.model
-    def _liwan_statement_balances(self, statement):
-        """What the customer owes, ``[(currency, amount)]`` over its open invoices, one entry per currency."""
-        return statement.env['account.move']._read_group(
-            self._liwan_statement_open_domain(statement), ['currency_id'], ['amount_residual:sum'], order='currency_id',
+    def _liwan_statement_account(self, statement):
+        """The customer's account now: its open credit taken off its open invoices, oldest due first in each currency.
+
+        An invoice leaves the credit alone for as much as a payment on its way or an open checkout may still pay. So the
+        deductions never add up to more than the credit, and paying one invoice changes no other invoice's deduction.
+        """
+        credit = self._liwan_statement_credit(statement)
+        left, due, deductions = dict(credit), defaultdict(float), {}
+        now = fields.Datetime.now()
+        invoices = statement.env['account.move'].search(self._liwan_statement_open_domain(statement), order=OPEN_ORDER)
+        for invoice in invoices:
+            currency, deducted = invoice.currency_id, 0.0
+            if left.get(currency):
+                in_flight = sum(payments_in_flight(invoice.transaction_ids, now).mapped('amount'))
+                deducted = currency.round(min(left[currency], max(invoice.amount_residual - in_flight, 0.0)))
+                left[currency] = currency.round(left[currency] - deducted)
+            deductions[invoice.id] = deducted
+            due[currency] += invoice.amount_residual - deducted
+        currencies = statement.env['res.currency'].union(*due, *credit).sorted('name')
+        return StatementAccount(
+            [(currency, currency.round(due.get(currency, 0.0)), credit.get(currency, 0.0)) for currency in currencies],
+            deductions,
+        )
+
+    @api.model
+    def _liwan_statement_status(self, invoice, account):
+        """The payer's status of ``invoice``, or ``covered`` when the credit of ``account`` leaves nothing of it to pay."""
+        status = self.env['liwan.payments.payer']._liwan_status(invoice)
+        if status == 'payable' and invoice.currency_id.is_zero(account.due_on(invoice)):
+            return 'covered'
+        return status
+
+    @api.model
+    def _liwan_statement_credit(self, statement):
+        """The customer's open credit by currency, only the currencies that have one.
+
+        It is the net of the customer's open receivable items that are not invoices. A debit (a refund paid out, an
+        opening debt) always reduces it; a credit counts when ``_liwan_statement_credit_domain`` accepts it. The money of
+        an online order is netted for that order alone: what it still holds waits for the order's own invoice and is no
+        credit, and what was given back beyond it reduces the credit like any refund, because the credit note of that
+        order may count here.
+        """
+        items = statement.env['account.move.line'].search(
+            self._liwan_statement_item_domain(statement)
+            & (Domain('amount_residual_currency', '>', 0) | self._liwan_statement_credit_domain(statement)),
+        )
+        nets = defaultdict(float)
+        for item in items:
+            nets[item.currency_id, self._liwan_statement_orders(item)] += item.amount_residual_currency
+        credit = defaultdict(float)
+        for (currency, orders), net in nets.items():
+            credit[currency] -= max(net, 0.0) if orders else net
+        return {
+            currency: currency.round(amount) for currency, amount in credit.items()
+            if currency.compare_amounts(amount, 0.0) > 0
+        }
+
+    @api.model
+    def _liwan_statement_orders(self, item):
+        """The online orders whose money the journal item ``item`` is, a refund's through the payment it gives back."""
+        transaction = item.payment_id.payment_transaction_id
+        while transaction and not transaction.sale_order_ids:
+            transaction = transaction.source_transaction_id
+        return transaction.sale_order_ids
+
+    @api.model
+    def _liwan_statement_item_domain(self, statement):
+        """The open receivable items booked on the customer in the company and its branches, but those of an invoice."""
+        return Domain([
+            ('account_id.account_type', '=', 'asset_receivable'), ('parent_state', '=', 'posted'), ('reconciled', '=', False),
+            ('partner_id.commercial_partner_id', '=', statement.partner_id.id),
+            ('company_id', 'child_of', statement.company_id.id), ('move_id.move_type', '!=', 'out_invoice'),
+        ])
+
+    @api.model
+    def _liwan_statement_credit_domain(self, statement):
+        """Which credits among ``_liwan_statement_item_domain`` are the customer's to spend.
+
+        One matched with another customer's item, of a payment that names another customer's document or of a note that
+        reverses one is nobody's: the facts disagree. An application narrows it further for money that is not collected
+        yet (a cheque).
+        """
+        foreign = ~self._liwan_statement_booked_domain(statement)
+        return (
+            ~self._liwan_statement_settles_others_domain(statement)
+            & Domain('payment_id', 'not any', [('invoice_ids', 'any', foreign)])
+            & Domain('move_id', 'any', [('reversed_entry_id', 'not any', foreign)])
+        )
+
+    @api.model
+    def _liwan_statement_settles_others_domain(self, statement):
+        """The journal items matched with an item of another customer."""
+        others = ('partner_id.commercial_partner_id', '!=', statement.partner_id.id)
+        return (
+            Domain('matched_debit_ids', 'any', [('debit_move_id', 'any', [others])])
+            | Domain('matched_credit_ids', 'any', [('credit_move_id', 'any', [others])])
         )
 
     @api.model
@@ -219,10 +332,8 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         nobody's statement: the facts disagree, and its amount may be the other customer's money.
         """
         booked = self._liwan_statement_booked_domain(statement)
-        others = ('partner_id.commercial_partner_id', '!=', statement.partner_id.id)
-        settles_others = Domain('account_id.account_type', '=', 'asset_receivable') & (
-            Domain('matched_debit_ids', 'any', [('debit_move_id', 'any', [others])])
-            | Domain('matched_credit_ids', 'any', [('credit_move_id', 'any', [others])])
+        settles_others = (
+            Domain('account_id.account_type', '=', 'asset_receivable') & self._liwan_statement_settles_others_domain(statement)
         )
         return Domain('move_id', 'any', booked & Domain('line_ids', 'not any', settles_others)) & Domain([
             ('invoice_ids', 'not any', ~booked),

@@ -16,6 +16,7 @@ const { t } = useI18n()
 const address = useStatementAddress()
 const { data: statement, error, isError, isFetching, refetch } = useStatement(address)
 const invalidLink = computed(() => !address.value || isInvalidLink(error.value))
+const hasCredit = computed(() => statement.value?.balances.some(balance => balance.credit > 0) ?? false)
 </script>
 
 <template>
@@ -26,7 +27,13 @@ const invalidLink = computed(() => !address.value || isInvalidLink(error.value))
       <div class="grid gap-(--liwan-gap-card)">
         <SharedSubCard tone="tinted" class="grid gap-1 text-center" data-testid="statement-balance">
           <span class="text-sm text-muted">{{ t('payments.pay.amountDue') }}</span>
-          <bdi v-for="balance in statement.balances" :key="balance.currency" dir="ltr" class="font-display text-2xl font-bold text-highlighted tabular-nums">{{ formatPayAmount(balance.amount_due, balance.currency) }} <span class="text-base font-normal text-muted">{{ balance.currency }}</span></bdi>
+          <template v-for="balance in statement.balances" :key="balance.currency">
+            <bdi dir="ltr" class="font-display text-2xl font-bold text-highlighted tabular-nums">{{ formatPayAmount(balance.amount_due, balance.currency) }} <span class="text-base font-normal text-muted">{{ balance.currency }}</span></bdi>
+            <p v-if="balance.credit > 0" class="text-sm font-medium text-highlighted" data-testid="statement-credit">
+              {{ t('payments.statement.credit') }} <bdi dir="ltr" class="tabular-nums">{{ formatPayAmount(balance.credit, balance.currency) }} {{ balance.currency }}</bdi>
+            </p>
+          </template>
+          <p v-if="hasCredit" class="text-xs text-muted">{{ t('payments.statement.creditHint') }}</p>
           <p v-if="!statement.balances.length" class="font-medium text-highlighted">{{ t('payments.statement.nothingDue') }}</p>
         </SharedSubCard>
         <dl class="divide-y divide-default">

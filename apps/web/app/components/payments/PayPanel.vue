@@ -104,6 +104,7 @@ useEventListener('pageshow', (event: PageTransitionEvent) => {
     </template>
     <UAlert v-else-if="payable.status === 'payable'" role="status" color="warning" variant="subtle" icon="i-lucide-credit-card" :title="text('states.noOptions.title')" :description="text('states.noOptions.body')" data-testid="pay-no-options" />
     <UAlert v-else-if="payable.status === 'paid'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="text('states.paid.title')" :description="text('states.paid.body')" data-testid="pay-paid" />
+    <UAlert v-else-if="payable.status === 'covered'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('payments.pay.states.covered.title')" :description="t('payments.pay.states.covered.body')" data-testid="pay-covered" />
     <template v-else-if="payable.status === 'processing'">
       <UAlert role="status" color="info" variant="subtle" icon="i-lucide-clock" :title="t('payments.pay.states.processing.title')" :description="t('payments.pay.states.processing.body')" data-testid="pay-processing" />
       <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="fetching" :disabled="!hydrated" :label="t('payments.pay.refresh')" data-testid="pay-refresh" @click="() => refetch()" />

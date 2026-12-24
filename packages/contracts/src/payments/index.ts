@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { PayableStatusSchema, PaymentCompanyContactSchema } from './document'
+import { StatementInvoiceStatusSchema } from './statement'
 
 export * from './cards'
 export * from './document'
@@ -123,6 +124,12 @@ export const PayableInvoiceSchema = z.object({
   due_date: z.string().nullable(),
 }).strict()
 
+/** An invoice opened from a statement: its pay page, less the customer's `credit`. `amount_due` is the net, and is what is charged. */
+export const StatementPayableInvoiceSchema = PayableInvoiceSchema.extend({
+  credit: z.number().nonnegative(),
+  status: StatementInvoiceStatusSchema,
+}).strict()
+
 /** An online order: all of it or a deposit is paid now; unpaid at `expires_at`, it is cancelled. */
 export const PayableOrderSchema = z.object({
   ...PayableDocumentShape,
@@ -158,6 +165,7 @@ export type PaymentOption = z.infer<typeof PaymentOptionSchema>
 export type PayDocumentKind = z.infer<typeof PayDocumentKindSchema>
 export type PaymentReceipt = z.infer<typeof PaymentReceiptSchema>
 export type PayableInvoice = z.infer<typeof PayableInvoiceSchema>
+export type StatementPayableInvoice = z.infer<typeof StatementPayableInvoiceSchema>
 export type PayableOrder = z.infer<typeof PayableOrderSchema>
 export type PaymentStart = z.infer<typeof PaymentStartSchema>
 export type PaymentRedirect = z.infer<typeof PaymentRedirectSchema>

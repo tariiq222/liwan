@@ -353,7 +353,8 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
   for every route, and 10 a minute for the four POST routes, which may reach a gateway (`liwan.api.public.limit`).
 - Paying uses the payer service's `_liwan_start`, so the portal and the invoice's own link share one open checkout. A start
   changes the document's row right after locking it: a start on an older snapshot is refused by Postgres and replayed, so it
-  sees the checkout it would have missed.
+  sees the checkout it would have missed. The portal charges the invoice less the customer's credit ("The customer's
+  credit" below).
 - Cards. A new card is saved only where `statement_cards` is on and an enabled gateway of the root company keeps cards with
   a publishable key; removing one always works, at the gateway first (`card_not_removed` keeps it here).
 - Staff. The four staff routes need `payments.links.manage` and `finance.invoices.read` in the root company, whatever
@@ -402,13 +403,69 @@ moves a document, and the portal shows what the ledger says:
 - Archiving moves nothing and the link keeps working. A partner merge gives the rows to the surviving partner; LiwanOS
   offers no merge.
 - Posted documents do not change company and a branch does not change root; each root company has its own link.
-- Credit notes are never listed; they show as a lower amount due. A payment names only invoices the link shows. Money
-  recorded only as a bank statement line never appears under payments; it shows as a lower amount due.
+- Credit notes are never listed. One applied to an invoice shows as a lower amount due on it; an open one is part of the
+  customer's credit. A payment names only invoices the link shows. Money recorded only as a bank statement line never
+  appears under payments; it lowers the invoice it is matched with, or is part of the credit.
 - A saved card is charged only for an invoice booked on the card's customer. The card may also be the invoice contact's
   own, while that contact still belongs to that customer. `_liwan_charge_card` checks this at charge time and again
   before a resend.
 
-Owner decisions, 2026-12-23:
+### The customer's credit
+
+Owner decision, 2026-12-24: the customer's credit is a line of its own on the statement and is deducted from the amount
+due, never below zero; "pay" on the statement charges the net amount. Who applies the credit in the ledger is not decided
+yet: matching stays as Finance does it today.
+
+`_liwan_statement_account` computes the account on every read and every start. Nothing is stored.
+
+What counts, per currency: the net of the customer's open posted receivable items in the root company and its branches that
+are not invoices, never below zero. Currencies are not mixed.
+
+- Credits: the open part of a credit note, a receipt (matched at the bank or not), an opening entry or a bank line booked
+  on the receivable.
+- Debits always reduce it: a refund paid out, an opening debt.
+- The money of an online order is netted per order (per set of orders, when one payment covers several) and currency. A net
+  credit is held for the order's own invoice and is no credit of the customer. A net debit reduces the customer's credit:
+  when staff credited the paid invoice first, the refund of the order finds nothing left to credit and stays open, and must
+  use up that note.
+- Nobody's: a credit matched with another customer's item, a payment that names another customer's document, a note that
+  reverses one.
+- Not in the ledger yet, so not counted: drafts and gateway payments that are pending or authorized. Money on a liability
+  account is not counted either.
+- Known gap: an uncleared cheque counts, so an unallocated one lowers the amount due until it clears, and the amount
+  returns if it bounces. `_liwan_statement_credit_domain` is the method Finance overrides to exclude it; it does not yet.
+
+How it is deducted: from the open invoices, oldest due first. A payment on its way or an open checkout holds its amount of
+the invoice, and only the rest takes credit. So the deductions never exceed the credit, and paying one invoice changes no
+other invoice's deduction: invoices of 100 and 100 with a credit of 50 are charged 50 and 100 in any order, even with both
+checkouts open. The balance shows the whole credit, also while part of it waits for such a payment. An invoice the credit
+covers is `covered`: it has no payment options and a start answers 409 `not_payable`.
+
+| Pay path | Charges |
+| --- | --- |
+| Statement, `/pay/statement/<id>` | the residual less the invoice's part of the credit |
+| Invoice link, `/pay/invoice/<id>` | the whole residual; the credit is not shown, as whoever holds the link would learn of it |
+| Order link, `/pay/order/<id>` | what the order asks for; less would never confirm it |
+| Saved card, `_liwan_charge_invoice` | the whole residual; after one recorded charge an invoice takes no second one |
+
+While the credit is not applied in the ledger, the books and the portal differ. After a net payment, or when the credit
+covers the invoice:
+
+- The invoice stays `partial` (or `not_paid`) with the credit part as its residual, and stays among the open invoices of
+  the statement as `covered`.
+- Payment reminders continue, and they send the invoice link, which asks for the whole residual.
+- A subscription is not reported paid, so it can still be suspended.
+- Staff match a receipt with the invoice in Finance (`POST /api/v1/finance/payments/<id>/allocate`). Finance has no route
+  that matches an open credit note with another invoice.
+
+The charge is what is due when pay is pressed. A credit that changes after the checkout opened loses nothing: a surplus
+becomes credit and a shortfall stays due. A net amount that equals an early-payment-discounted amount takes that discount,
+as any payment of that amount does.
+
+Evidence: `tests/test_statement_credit.py`, and on real cursors
+`test_a_credit_applied_to_the_invoice_makes_an_older_start_replay` in `tests/test_statement.py`.
+
+### Owner decisions, 2026-12-23
 
 - D1. A receipt made on a contact that settled its old customer's invoice is hidden from both customers once the contact
   leaves. The invoice still shows paid and the amount due is right.
@@ -482,8 +539,9 @@ Payer routes, under the public namespace (`auth='public'`, no session, the docum
 
 Statement portal, under `/api/v1/public/payments/statements/<id>` with the token of the customer's link:
 
-- `GET` (the merchant, balances per currency, saved cards), `GET /invoices` (`open`, `limit`, `offset`),
-  `GET /invoices/<invoice id>`, `GET /payments` (`limit`, `offset`).
+- `GET` (the merchant, the credit and the amount due per currency, saved cards), `GET /invoices` (`open`, `limit`,
+  `offset`), `GET /invoices/<invoice id>`, `GET /payments` (`limit`, `offset`). An invoice carries `credit`, its part of
+  the customer's credit, and `amount_due` is what is left.
 - `POST /invoices/<invoice id>/transactions`, `POST /card-setups` then `POST /cards` to save a card,
   `POST /cards/<card id>/remove`.
 

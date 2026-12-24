@@ -70,6 +70,7 @@
       "statusTitle": "Payment status",
       "amountDue": "Amount due",
       "amountPaid": "Amount paid",
+      "credit": "Taken from your credit",
       "merchant": "Issued by",
       "vatNumber": "VAT number",
       "registryNumber": "Commercial registration",
@@ -100,6 +101,10 @@
       "retry": "Try again",
       "refresh": "Refresh status",
       "states": {
+        "covered": {
+          "title": "Nothing left to pay",
+          "body": "Your credit with the issuer covers what is left of this invoice. It may stay among your open invoices until the issuer records the deduction in its books."
+        },
         "processing": {
           "title": "Payment is being confirmed",
           "body": "We received the payment request and are waiting for the gateway to confirm it. This can take a few minutes, and you can close this page."
@@ -244,6 +249,8 @@
       "title": "Account statement",
       "customer": "Customer",
       "nothingDue": "Nothing is due",
+      "credit": "Your credit with the issuer:",
+      "creditHint": "Your credit is taken off your invoices, oldest due first.",
       "openInvoices": "Open invoices",
       "allInvoices": "All invoices",
       "payments": "Payments",
@@ -263,6 +270,7 @@
         "payable": "Due",
         "processing": "Being confirmed",
         "paid": "Paid",
+        "covered": "Covered by your credit",
         "not_payable": "Not payable",
         "overdue": "Overdue"
       },

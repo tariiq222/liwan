@@ -40,7 +40,7 @@ STATEMENT_KEYS = {
     'card_provider_id',
 }
 STATEMENT_INVOICE_KEYS = {
-    'id', 'number', 'date', 'due_date', 'currency', 'amount_total', 'amount_due', 'status', 'overdue',
+    'id', 'number', 'date', 'due_date', 'currency', 'amount_total', 'credit', 'amount_due', 'status', 'overdue',
 }
 STATEMENT_PAYMENT_KEYS = {'reference', 'date', 'kind', 'amount', 'currency', 'online', 'invoice_numbers'}
 LINK_KEYS = {'customer_id', 'issued_at', 'path'}
@@ -258,9 +258,8 @@ class TestStatementAccess(StatementCase):
             self.assertNotIn('set-cookie', {key.lower() for key in response.headers})
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestStatementContents(StatementCase):
-    """What the holder of a link reads: the customer's own invoices, payments and cards of the company tree."""
+class StatementBooksCase(StatementCase):
+    """The statement fixture with a branch and a second root company that keep their own books."""
 
     @classmethod
     def setUpClass(cls):
@@ -314,6 +313,24 @@ class TestStatementContents(StatementCase):
         self.assertIn(payment.state, ('in_process', 'paid'))
         return payment
 
+    def moving_contact(self):
+        """A contact of the second customer, and the customer it will move to."""
+        return self.env['res.partner'].create([
+            {'name': 'Moving contact', 'parent_id': self.other_customer.id}, {'name': 'New customer', 'is_company': True},
+        ])
+
+    def allocate(self, payment, document):
+        """Match ``payment`` with ``document`` in the ledger, as Finance does: ``invoice_ids`` is not filled."""
+        (payment.move_id.line_ids | document.line_ids).filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable',
+        ).reconcile()
+        self.assertEqual((payment.invoice_ids, payment.reconciled_invoice_ids), (self.env['account.move'], document))
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestStatementContents(StatementBooksCase):
+    """What the holder of a link reads: the customer's own invoices, payments and cards of the company tree."""
+
     def test_the_first_screen_shows_the_merchant_the_balance_and_the_cards(self):
         self.root.write({'phone': '+966114445555', 'email': 'billing@liwan.test', 'company_registry': '1010999999'})
         second = self.invoice_for(self.customer)
@@ -327,7 +344,7 @@ class TestStatementContents(StatementCase):
         )
         self.assertEqual(body['company_contact'], {'phone': '+966114445555', 'email': 'billing@liwan.test'})
         self.assertEqual(body['company_registry'], '1010999999')
-        self.assertEqual(body['balances'], [{'currency': 'SAR', 'amount_due': 190.0}])
+        self.assertEqual(body['balances'], [{'currency': 'SAR', 'credit': 0.0, 'amount_due': 190.0}])
         self.assertEqual(body['cards'], [{'id': card.id, 'brand': 'card', 'last_four': '1111'}])
         self.assertNotIn(self.customer.email, self.portal().text)
 
@@ -379,8 +396,8 @@ class TestStatementContents(StatementCase):
 
     def test_an_invoice_opens_as_on_its_own_pay_page(self):
         body = self.portal(f'/invoices/{self.invoice.id}').json()
-        self.assertEqual(set(body), INVOICE_KEYS)
-        self.assertEqual(body, self.api('GET', self.summary_url()).json())
+        self.assertEqual(set(body), INVOICE_KEYS | {'credit'})
+        self.assertEqual(body, {**self.api('GET', self.summary_url()).json(), 'credit': 0.0})
 
     def test_payments_and_refunds_come_newest_first_with_the_invoices_they_paid(self):
         paid = self.pay_online(self.invoice)
@@ -429,7 +446,10 @@ class TestStatementContents(StatementCase):
                     body = self.portal(link=link).json()
                     self.assertEqual([card['id'] for card in body['cards']], [cards[customer, root].id])
                     self.assertEqual(body['merchant'], root.name)
-                    self.assertEqual(body['balances'], [{'currency': 'SAR', 'amount_due': 115.0 * len(companies)}])
+                    # Each company holds a 115 invoice and an unallocated receipt of 50.
+                    self.assertEqual(body['balances'], [
+                        {'currency': 'SAR', 'credit': 50.0 * len(companies), 'amount_due': 65.0 * len(companies)},
+                    ])
                     for cell, document in invoices.items():
                         expected = 200 if cell[0] == customer and cell[1] in companies else 404
                         self.assertEqual(self.portal(f'/invoices/{document.id}', link).status_code, expected, cell)
@@ -494,12 +514,6 @@ class TestStatementContents(StatementCase):
                 self.assertEqual(self.portal(f'/invoices/{document.id}', own).status_code, 404)
                 self.assertEqual(self.portal(f'/invoices/{document.id}', stranger).status_code, 404)
 
-    def moving_contact(self):
-        """A contact of the second customer, and the customer it will move to."""
-        return self.env['res.partner'].create([
-            {'name': 'Moving contact', 'parent_id': self.other_customer.id}, {'name': 'New customer', 'is_company': True},
-        ])
-
     def assert_booked_on_the_invoiced_customer(self, note):
         """The draft and the posted ``note`` have every item on the second customer."""
         for _state in ('draft', 'posted'):
@@ -536,13 +550,6 @@ class TestStatementContents(StatementCase):
         self.assert_booked_on_the_invoiced_customer(note)
         old, new = self.statement_link(self.other_customer), self.statement_link(new_customer)
         self.assertEqual((self.invoice_ids(old), self.invoice_ids(new)), ({document.id, note.id}, set()))
-
-    def allocate(self, payment, document):
-        """Match ``payment`` with ``document`` in the ledger, as Finance does: ``invoice_ids`` is not filled."""
-        (payment.move_id.line_ids | document.line_ids).filtered(
-            lambda line: line.account_id.account_type == 'asset_receivable',
-        ).reconcile()
-        self.assertEqual((payment.invoice_ids, payment.reconciled_invoice_ids), (self.env['account.move'], document))
 
     def test_a_contacts_receipt_that_settled_the_old_customers_invoice_is_shown_to_neither(self):
         contact, new_customer = self.moving_contact()
@@ -907,6 +914,58 @@ class TestStatementOnRealCursors(CommittedChargeCase):
                     self.assertEqual(gateway.count('POST', '/invoices'), 1)
                 finally:
                     self.discard(world)
+
+    def credit_entry(self, world, amount):
+        """A committed, posted entry that leaves ``amount`` SAR open to the customer's credit; its id."""
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, world.context)
+            invoice = env['account.move'].browse(world.move_id)
+            receivable = invoice.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+            common = {'currency_id': invoice.currency_id.id, 'partner_id': invoice.partner_id.id}
+            entry = env['account.move'].create({'move_type': 'entry', 'date': '2026-11-01', 'line_ids': [
+                Command.create({**common, 'account_id': receivable.account_id.id, 'amount_currency': -amount}),
+                Command.create({**common, 'account_id': invoice.invoice_line_ids.account_id.id, 'amount_currency': amount}),
+            ]})
+            entry.action_post()
+            return entry.id
+
+    def match_credit(self, cursor, world, entry_id):
+        """Match the entry with the invoice as Finance does; the receivable items of both."""
+        moves = api.Environment(cursor, SUPERUSER_ID, world.context)['account.move'].browse([world.move_id, entry_id])
+        items = moves.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        items.reconcile()
+        return items
+
+    def test_a_credit_applied_to_the_invoice_makes_an_older_start_replay(self):
+        world = self.statement_world()
+        entry_id = self.credit_entry(world, 50.0)
+        gateway = FakeGateway()
+        gateway.on('POST', '/invoices', lambda _path, _body: (201, {'id': 'inv-credit', 'url': CHECKOUT_URL}))
+
+        def account_of(cursor):
+            service, statement = self.open_in(cursor, world)
+            return [(due, credit) for _currency, due, credit in service._liwan_statement_account(statement).balances]
+        try:
+            with patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=gateway):
+                with self.registry.cursor() as older:
+                    self.assertEqual(account_of(older), [(65.0, 50.0)])
+                    with self.registry.cursor() as cursor:
+                        self.match_credit(cursor, world, entry_id)
+                    with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
+                        self.begin_payment(older, world, True)
+                    older.rollback()
+                with self.registry.cursor() as replay:
+                    self.assertEqual(account_of(replay), [(65.0, 0.0)])
+                    self.begin_payment(replay, world, True)
+                    amounts = api.Environment(replay, SUPERUSER_ID, {})['account.move'].browse(world.move_id).transaction_ids.mapped('amount')
+                    self.assertEqual(amounts, [65.0])
+            self.assertEqual(gateway.count('POST', '/invoices'), 1)
+        finally:
+            with self.registry.cursor() as cursor:
+                entry = api.Environment(cursor, SUPERUSER_ID, world.context)['account.move'].browse(entry_id)
+                entry.line_ids.remove_move_reconcile()
+                entry.with_context(force_delete=True).unlink()
+            self.discard(world)
 
     def test_two_first_links_issued_together_are_a_conflict(self):
         world = self.statement_world()

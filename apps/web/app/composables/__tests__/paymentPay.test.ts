@@ -149,10 +149,13 @@ describe('the status page window', () => {
     expect(pollDelay('processing', false)).toBe(false)
     expect(pollDelay('paid', true)).toBe(false)
     expect(pollDelay('not_payable', true)).toBe(false)
+    expect(pollDelay('covered', true)).toBe(false)
     expect(pollDelay(undefined, true)).toBe(false)
   })
 
-  it('tells the payer paid, processing or not payable as they are', () => {
+  it('tells the payer paid, covered, processing or not payable as they are', () => {
+    expect(payStatusView('covered', true)).toBe('covered')
+    expect(payStatusView('covered', false, true)).toBe('covered')
     expect(payStatusView('paid', true)).toBe('paid')
     expect(payStatusView('paid', false)).toBe('paid')
     expect(payStatusView('processing', true)).toBe('processing')

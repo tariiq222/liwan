@@ -6,20 +6,22 @@ import {
   PAY_RETURN_MAX_AGE_SECONDS,
   type PayableInvoice,
   type PayableOrder,
-  type PayableStatus,
   type PayDocumentKind,
   type PayReturn,
   type PaymentOption,
   type PaymentRedirect,
   type PaymentStart,
+  type StatementPayableInvoice,
 } from '@liwan/contracts'
 import { errorKeyFor } from './paymentErrors'
 
 /** The gateway page the browser must open, as the start answer describes it. */
 export type GatewayRedirect = PaymentRedirect['redirect']
 
-/** What the holder of a pay link reads: a customer invoice or an online order. */
-export type PayableDocument = PayableInvoice | PayableOrder
+/** What a payer reads: a customer invoice (from a statement, less the customer's credit) or an online order. */
+export type PayableDocument = PayableInvoice | StatementPayableInvoice | PayableOrder
+/** Where the document stands; only an invoice read from a statement is ever `covered`. */
+export type PayableDocumentStatus = PayableDocument['status']
 
 /** The document (its kind and id) and access token a pay-page address names. */
 export interface PayLink {
@@ -168,16 +170,16 @@ export const PAY_POLL_WINDOW_MS = 60_000
  * the return, or processing) is re-read, and only while the window is open. When the server already recorded a cancelled
  * or failed latest attempt on a still-payable document, polling stops at once so the payer can retry immediately.
  */
-export function pollDelay(status: PayableStatus | undefined, windowOpen: boolean, lastAttemptFailed = false): number | false {
+export function pollDelay(status: PayableDocumentStatus | undefined, windowOpen: boolean, lastAttemptFailed = false): number | false {
   if (status === 'payable' && lastAttemptFailed) return false
   return windowOpen && (status === 'payable' || status === 'processing') ? PAY_POLL_INTERVAL_MS : false
 }
 
-/** What the status page tells the payer. `confirming`: the gateway's answer has not reached us yet. `notPaid`: it never came in the window or the last attempt failed. */
-export type PayStatusView = 'paid' | 'processing' | 'confirming' | 'notPaid' | 'notPayable'
+/** What the status page tells the payer. `confirming`: the gateway's answer has not reached us yet. `notPaid`: it never came in the window or the last attempt failed. `covered`: the customer's credit pays what is left. */
+export type PayStatusView = 'paid' | 'covered' | 'processing' | 'confirming' | 'notPaid' | 'notPayable'
 
-export function payStatusView(status: PayableStatus, windowOpen: boolean, lastAttemptFailed = false): PayStatusView {
-  if (status === 'paid') return 'paid'
+export function payStatusView(status: PayableDocumentStatus, windowOpen: boolean, lastAttemptFailed = false): PayStatusView {
+  if (status === 'paid' || status === 'covered') return status
   if (status === 'processing') return 'processing'
   if (status === 'not_payable') return 'notPayable'
   if (lastAttemptFailed) return 'notPaid'

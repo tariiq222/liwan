@@ -64,18 +64,20 @@ def parse_id(payload, field):
     return parse_positive_int(value, field)
 
 
-def start_payment(document, payload):
+def start_payment(document, payload, statement=None):
     """Start a payment of what ``document`` asks now with the gateway and method ``payload`` names: the redirect answer.
 
-    The caller has verified the access token that opens ``document`` and refused unknown fields.
+    The caller has verified the access token that opens ``document`` and refused unknown fields. An invoice opened from
+    ``statement`` is charged less the customer's credit; one the credit covers has nothing to pay.
     """
     provider_id = parse_id(payload, 'provider_id')
     method_id = parse_id(payload, 'payment_method_id')
     payer = request.env['liwan.payments.payer']
-    if payer._liwan_status(document) != 'payable':
+    covered = statement and document.currency_id.is_zero(payer._liwan_amount_to_pay(document, statement))
+    if covered or payer._liwan_status(document) != 'payable':
         raise ApiError(409, 'not_payable', "nothing needs to be paid now")
     try:
-        redirect = payer._liwan_start(document, provider_id, method_id)
+        redirect = payer._liwan_start(document, provider_id, method_id, statement)
     except CheckoutOpen as error:
         raise ApiError(409, 'payment_in_progress', str(error)) from error
     except PaidMeanwhile:

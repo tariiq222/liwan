@@ -3,23 +3,28 @@ from odoo import fields
 
 from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_payments.serializers.card import dump_card
-from odoo.addons.liwan_payments.serializers.payer import dump_merchant
+from odoo.addons.liwan_payments.serializers.payer import (
+    dump_merchant,
+    dump_payable_invoice,
+)
 
 
-def dump_statement(statement, balances, cards, card_provider):
-    """The first screen of the portal: the merchant, the customer's name, what it owes and its saved cards."""
+def dump_statement(statement, account, cards, card_provider):
+    """The first screen of the portal: the merchant, the customer's name, its credit, what it owes and its saved cards."""
     partner = statement.partner_id
     return {
         'id': statement.id,
         **dump_merchant(statement.company_id),
         'customer_name': partner.name or partner.display_name,
-        'balances': [{'currency': currency.name, 'amount_due': currency.round(amount)} for currency, amount in balances],
+        'balances': [
+            {'currency': currency.name, 'credit': credit, 'amount_due': due} for currency, due, credit in account.balances
+        ],
         'cards': [dump_card(card) for card in cards],
         'card_provider_id': card_provider.id or None,
     }
 
 
-def dump_statement_invoice(invoice, status):
+def dump_statement_invoice(invoice, status, account):
     """One row of the invoice list. Only an invoice the customer can pay now is overdue: not one whose payment is on its way."""
     due_date = invoice.invoice_date_due
     return {
@@ -29,9 +34,19 @@ def dump_statement_invoice(invoice, status):
         'due_date': fields.Date.to_string(due_date) if due_date else None,
         'currency': invoice.currency_id.name,
         'amount_total': invoice.amount_total,
-        'amount_due': invoice.amount_residual,
+        'credit': account.deducted_from(invoice),
+        'amount_due': account.due_on(invoice),
         'status': status,
         'overdue': bool(status == 'payable' and due_date and due_date < fields.Date.context_today(invoice)),
+    }
+
+
+def dump_statement_payable(invoice, status, account, options):
+    """An invoice opened from the statement: its own pay page, with the customer's credit taken off what is due."""
+    return {
+        **dump_payable_invoice(invoice, status, options),
+        'credit': account.deducted_from(invoice),
+        'amount_due': 0.0 if status == 'not_payable' else account.due_on(invoice),
     }
 
 

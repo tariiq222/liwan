@@ -6,7 +6,7 @@ import { formatPayAmount, formatPayDate, statementPagePath, type StatementAddres
 import { STATEMENT_PAGE_SIZE, useStatementInvoices } from '@/composables/useStatement'
 
 // The customer's posted invoices in their statement portal: the open ones by due date, or all of them newest first.
-// Every row opens the invoice, where a payable one is paid.
+// Every row opens the invoice, where a payable one is paid; the customer's credit is already off the amounts due.
 const props = defineProps<{ address: StatementAddress; open?: boolean }>()
 const { t, locale } = useI18n()
 
@@ -16,7 +16,7 @@ const items = computed(() => query.data.value?.items ?? [])
 const total = computed(() => query.data.value?.total ?? 0)
 const pages = computed(() => Math.ceil(total.value / STATEMENT_PAGE_SIZE))
 
-const TONES: Record<StatementInvoice['status'], StatusTone> = { payable: 'warning', processing: 'info', paid: 'success', not_payable: 'neutral' }
+const TONES: Record<StatementInvoice['status'], StatusTone> = { payable: 'warning', processing: 'info', paid: 'success', covered: 'success', not_payable: 'neutral' }
 const badge = (invoice: StatementInvoice) => (invoice.overdue
   ? { tone: 'destructive' as const, label: t('payments.statement.status.overdue') }
   : { tone: TONES[invoice.status], label: t(`payments.statement.status.${invoice.status}`) })
@@ -43,6 +43,9 @@ const money = (amount: number, currency: string) => `${formatPayAmount(amount, c
             <p class="font-semibold text-highlighted"><bdi dir="ltr" class="tabular-nums">{{ money(invoice.status === 'paid' ? invoice.amount_total : invoice.amount_due, invoice.currency) }}</bdi></p>
             <p v-if="invoice.status !== 'paid' && invoice.amount_due !== invoice.amount_total" class="text-xs text-muted">
               {{ t('payments.statement.ofTotal') }} <bdi dir="ltr" class="tabular-nums">{{ money(invoice.amount_total, invoice.currency) }}</bdi>
+            </p>
+            <p v-if="invoice.credit > 0" class="text-xs text-muted">
+              {{ t('payments.pay.credit') }} <bdi dir="ltr" class="tabular-nums">{{ money(invoice.credit, invoice.currency) }}</bdi>
             </p>
           </div>
           <UButton

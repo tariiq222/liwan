@@ -2,7 +2,7 @@
 import type { PayDocumentKind } from '@liwan/contracts'
 import type { PayStatusView } from '@/composables/paymentPay'
 
-// What a payer back from the gateway is told: paid, on its way, being checked, or not paid with the way to try again.
+// What a payer back from the gateway is told: paid, covered by their credit, on its way, being checked, or not paid with the way to try again.
 const props = defineProps<{
   kind: PayDocumentKind
   view: PayStatusView
@@ -20,6 +20,7 @@ const text = (name: string) => t(`payments.pay.${props.kind}.${name}`)
 <template>
   <div class="grid gap-(--liwan-gap-card)">
     <UAlert v-if="view === 'paid'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="text('states.paid.title')" :description="text('states.paid.body')" data-testid="pay-status-paid" />
+    <UAlert v-else-if="view === 'covered'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('payments.pay.states.covered.title')" :description="t('payments.pay.states.covered.body')" data-testid="pay-status-covered" />
     <template v-else-if="view === 'processing'">
       <UAlert role="status" color="info" variant="subtle" icon="i-lucide-clock" :title="t('payments.pay.states.processing.title')" :description="t('payments.pay.states.processing.body')" data-testid="pay-status-processing" />
       <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="fetching" :disabled="!hydrated" :label="t('payments.pay.refresh')" data-testid="pay-status-refresh" @click="$emit('refresh')" />

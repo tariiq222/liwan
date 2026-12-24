@@ -11,8 +11,9 @@
 // 24 processing, 25 not payable (cancelled or expired), 26 payable with no payment method, 27 payable and untaxed. A draft invoice (1), any other
 // id or a wrong token answers 404 `not_found`, like any invalid link. Only a live gateway takes a payment link: test
 // mode answers 422 `no_gateway`.
-// Statement 3 (token `tok-3`) is one customer's portal: a payable overdue invoice 2, a paid invoice 4, two payments, one
-// saved card (5) and a gateway that saves new ones. Its invoice pages answer the invoices above. Staff read, issue,
+// Statement 3 (token `tok-3`) is one customer's portal: a payable overdue invoice 2, an invoice 3 its credit covers, a
+// paid invoice 4, one payment, one saved card (5) and a gateway that saves new ones. The customer's credit of 4,905 is
+// taken off invoices 3 (3,000) and 2 (1,905); its invoice pages answer the invoices above less that credit. Staff read, issue,
 // replace and withdraw any customer's link at `/api/v1/payments/statements/<customer id>`.
 import { capabilitiesForRequest } from './mock-capabilities.mjs'
 
@@ -221,18 +222,29 @@ const STATEMENT_ID = 3
 const SAVED_CARD = { id: 5, brand: 'mada', last_four: '1234' }
 const freshCards = () => [SAVED_CARD]
 let statementCards = freshCards()
-const statementInvoice = (id, status, extra = {}) => ({
-  id, number: `INV/2026/${String(id).padStart(4, '0')}`, date: '2026-09-01', due_date: '2026-10-31', currency: 'SAR',
-  amount_total: 16905, amount_due: status === 'paid' ? 0 : 16905, status, overdue: false, ...extra,
-})
-const STATEMENT_INVOICES = [statementInvoice(4, 'paid'), statementInvoice(2, 'payable', { overdue: true })]
+const STATEMENT_CREDIT = 4905
+const DEDUCTIONS = new Map([[3, 3000], [2, 1905]])
+
+/** An invoice as the statement answers it: its own pay page, less its part of the customer's credit. */
+function statementPayable(document) {
+  const credit = DEDUCTIONS.get(document.id) ?? 0
+  const due = document.amount_due - credit
+  const covered = document.status === 'payable' && due === 0
+  return { ...document, credit, amount_due: due, ...(covered ? { status: 'covered', options: [] } : {}) }
+}
+
+const statementInvoice = (id, extra = {}) => {
+  const { number, due_date, currency, amount_total, credit, amount_due, status } = statementPayable(PAYER_INVOICES.get(id))
+  return { id, number, date: '2026-09-01', due_date, currency, amount_total, credit, amount_due, status, overdue: false, ...extra }
+}
+const STATEMENT_INVOICES = [statementInvoice(4), statementInvoice(3), statementInvoice(2, { overdue: true })]
 const STATEMENT_PAYMENTS = [
   { reference: 'PAY/2026/0004', date: '2026-10-05', kind: 'payment', amount: 16905, currency: 'SAR', online: true, invoice_numbers: ['INV/2026/0004'] },
 ]
 const statement = () => ({
   id: STATEMENT_ID, merchant: 'ليوان', company_contact: { phone: '+966110000000', email: 'billing@liwan.example' },
   company_vat: '300000000000003', company_registry: '1010000001', customer_name: 'شركة العميل',
-  balances: [{ currency: 'SAR', amount_due: 16905 }], cards: statementCards, card_provider_id: 7,
+  balances: [{ currency: 'SAR', credit: STATEMENT_CREDIT, amount_due: 15000 }], cards: statementCards, card_provider_id: 7,
 })
 const page = (items, url) => {
   const offset = Number(url.searchParams.get('offset') ?? 0)
@@ -247,11 +259,12 @@ function statementAnswer(method, id, rest, url, body) {
   if (invoice) {
     const document = PAYER_INVOICES.get(Number(invoice[1]))
     if (!document) return notFound()
-    return invoice[2] ? startPayment(document, body) : { status: 200, body: document }
+    const payable = statementPayable(document)
+    return invoice[2] ? startPayment(payable, body) : { status: 200, body: payable }
   }
   if (rest === '') return { status: 200, body: statement() }
   if (rest === '/invoices') {
-    const items = url.searchParams.get('open') === 'true' ? STATEMENT_INVOICES.filter(item => item.status === 'payable') : STATEMENT_INVOICES
+    const items = url.searchParams.get('open') === 'true' ? STATEMENT_INVOICES.filter(item => item.status !== 'paid') : STATEMENT_INVOICES
     return { status: 200, body: page(items, url) }
   }
   if (rest === '/payments') return { status: 200, body: page(STATEMENT_PAYMENTS, url) }

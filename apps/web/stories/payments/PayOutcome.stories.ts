@@ -16,6 +16,7 @@ type Story = StoryObj<typeof meta>
 
 export const Confirming: Story = {}
 export const Paid: Story = { args: { view: 'paid' } }
+export const Covered: Story = { args: { view: 'covered' } }
 export const Processing: Story = { args: { view: 'processing' } }
 export const NotPaid: Story = { args: { view: 'notPaid' } }
 export const NotPayable: Story = { args: { view: 'notPayable' } }

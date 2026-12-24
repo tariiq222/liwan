@@ -21,10 +21,10 @@ from odoo.addons.liwan_payments.controllers.payer import (
     start_payment,
 )
 from odoo.addons.liwan_payments.models.statement_service import MAX_RECORD_ID
-from odoo.addons.liwan_payments.serializers.payer import dump_payable_invoice
 from odoo.addons.liwan_payments.serializers.statement import (
     dump_statement,
     dump_statement_invoice,
+    dump_statement_payable,
     dump_statement_payment,
 )
 
@@ -84,7 +84,7 @@ class StatementController(http.Controller):
         statement = self._opened(statement_id)
         service = request.env['liwan.payments.service']
         return dump_statement(
-            statement, service._liwan_statement_balances(statement), service._liwan_statement_cards(statement),
+            statement, service._liwan_statement_account(statement), service._liwan_statement_cards(statement),
             service._liwan_statement_card_provider(statement),
         )
 
@@ -99,11 +99,13 @@ class StatementController(http.Controller):
     def list_statement_invoices(self, statement_id, **_):
         statement = self._opened(statement_id)
         limit, offset = _page()
-        invoices, total = request.env['liwan.payments.service']._liwan_statement_invoices(
+        service = request.env['liwan.payments.service']
+        invoices, total = service._liwan_statement_invoices(
             statement, parse_bool_arg(request.httprequest.args, 'open'), limit, offset,
         )
-        payer = request.env['liwan.payments.payer']
-        return {'items': [dump_statement_invoice(invoice, payer._liwan_status(invoice)) for invoice in invoices], 'total': total}
+        account = service._liwan_statement_account(statement)
+        items = [dump_statement_invoice(invoice, service._liwan_statement_status(invoice, account), account) for invoice in invoices]
+        return {'items': items, 'total': total}
 
     @refusing_self
     @http.route(
@@ -114,10 +116,13 @@ class StatementController(http.Controller):
     @uniform_refusal
     @requires_feature(FEATURE, operation='read')
     def get_statement_invoice(self, statement_id, invoice_id, **_):
-        invoice = request.env['liwan.payments.service']._liwan_statement_invoice(self._opened(statement_id), invoice_id)
-        payer = request.env['liwan.payments.payer']
-        status = payer._liwan_status(invoice)
-        return dump_payable_invoice(invoice, status, payer._liwan_options(invoice) if status == 'payable' else [])
+        statement = self._opened(statement_id)
+        service = request.env['liwan.payments.service']
+        invoice = service._liwan_statement_invoice(statement, invoice_id)
+        account = service._liwan_statement_account(statement)
+        status = service._liwan_statement_status(invoice, account)
+        options = request.env['liwan.payments.payer']._liwan_options(invoice, account.due_on(invoice)) if status == 'payable' else []
+        return dump_statement_payable(invoice, status, account, options)
 
     @refusing_self
     @http.route(
@@ -132,7 +137,7 @@ class StatementController(http.Controller):
         reject_unknown_fields(payload, START_FIELDS)
         invoice = request.env['liwan.payments.service']._liwan_statement_invoice(statement, invoice_id)
         try:
-            return start_payment(invoice, payload)
+            return start_payment(invoice, payload, statement)
         except LiwanAccessRule as error:
             # A read-only branch takes no new payment; the link itself is valid, so this is not the 404 of an unknown one.
             raise ApiError(422, 'payment_unavailable', error.message) from error

@@ -5,8 +5,8 @@ import { login } from './support/tasmim6'
 test.skip(process.env.E2E_PROJECT_POPUPS !== '1', MOCK_STACK_ONLY)
 
 // The customer's statement portal against payments-mock-routes.mjs: public, so every visitor step runs signed out (only
-// the mock's reset needs a session). Statement 3 has the access token `tok-3`, a payable invoice 2, a paid invoice 4 and
-// one saved card.
+// the mock's reset needs a session). Statement 3 has the access token `tok-3`, a credit of 4,905 that covers
+// invoice 3 and lowers the payable invoice 2 to 15,000, a paid invoice 4 and one saved card.
 const PORTAL = '/pay/statement/3?access_token=tok-3'
 
 let errors: string[]
@@ -29,7 +29,9 @@ test('opens with no session, in Arabic RTL, and fits a 390px phone', async ({ pa
   await page.goto(PORTAL)
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
   await expect(heading(page, 'كشف الحساب')).toBeVisible()
-  await expect(page.getByTestId('statement-balance')).toContainText('16,905.00 SAR')
+  await expect(page.getByTestId('statement-balance')).toContainText('15,000.00 SAR')
+  await expect(page.getByTestId('statement-credit')).toHaveText(/رصيدك لدى الجهة المصدرة:\s*4,905\.00 SAR/)
+  await expect(page.getByTestId('statement-open-invoices')).toContainText('INV/2026/0003')
   await expect(page.getByTestId('statement-open-invoices')).toContainText('INV/2026/0002')
   await expect(page.getByTestId('statement-open-invoices')).not.toContainText('INV/2026/0004')
   await expect(page.getByTestId('statement-payments')).toContainText('PAY/2026/0004')
@@ -60,6 +62,30 @@ test('a double click on pay starts one payment, and the return follows the invoi
   await page.goto('/payment/paymob/return?success=true')
   await expect(page).toHaveURL(/\/pay\/statement\/3\/invoices\/2\?access_token=tok-3&returned=1$/)
   await expect(page.getByTestId('pay-status-confirming')).toBeVisible()
+})
+
+test('the pay page of a statement takes the credit off, and the invoice\'s own link does not', async ({ page }) => {
+  await page.goto('/pay/statement/3/invoices/2?access_token=tok-3')
+  await expect(page.getByTestId('pay-amount-due')).toContainText('15,000.00')
+  await expect(page.getByTestId('pay-credit')).toContainText('1,905.00 SAR')
+  await expect(page.getByTestId('pay-total')).toContainText('16,905.00 SAR')
+  await expect(page.getByTestId('pay-submit')).toContainText('15,000.00 SAR')
+  await page.goto('/pay/invoice/2?access_token=tok-2')
+  await expect(page.getByTestId('pay-submit')).toContainText('16,905.00 SAR')
+  await expect(page.getByTestId('pay-credit')).toHaveCount(0)
+})
+
+test('an invoice the credit covers is shown as covered with no way to pay, in the list, on its page and after a return', async ({ page }) => {
+  await page.goto(PORTAL)
+  const open = page.getByTestId('statement-open-invoices')
+  await expect(open).toContainText('يغطيها رصيدك')
+  await expect(open.getByRole('link', { name: 'ادفع الفاتورة INV/2026/0003' })).toHaveCount(0)
+  await open.getByRole('link', { name: 'عرض الفاتورة INV/2026/0003' }).click()
+  await expect(page.getByTestId('pay-covered')).toBeVisible()
+  await expect(page.getByTestId('pay-submit')).toHaveCount(0)
+  await page.goto('/pay/statement/3/invoices/3?access_token=tok-3&returned=1')
+  await expect(page.getByTestId('pay-status-covered')).toBeVisible()
+  await expect(page.getByTestId('pay-status-confirming')).toHaveCount(0)
 })
 
 test('removing a card says automatic charges stop, then removes it', async ({ page }) => {

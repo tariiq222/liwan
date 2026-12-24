@@ -5,7 +5,8 @@ import { formatPayAmount, formatPayDateTime, payDeadline, paymentMethodPresentat
 
 // What the payer sees of an invoice or an online order: the amount due (or amount paid once settled), who it is owed to
 // with VAT/CR registration and contact details, its number and deadline (an invoice's due date, the moment an unpaid
-// order expires with its time zone and remaining minutes when close), and the printable payment receipt once paid.
+// order expires with its time zone and remaining minutes when close), the customer's credit taken off an invoice opened from a
+// statement, and the printable payment receipt once paid.
 const props = defineProps<{ kind: PayDocumentKind; payable: PayableDocument }>()
 const { t, locale } = useI18n()
 // Format moments in Asia/Riyadh during SSR and initial hydration so there is never a "—" flash or hydration mismatch,
@@ -15,6 +16,7 @@ const timeZone = computed(() => (hydrated.value ? payViewerTimeZone() : 'Asia/Ri
 const deadline = computed(() => payDeadline(props.payable, locale.value, props.kind === 'order' ? timeZone.value : undefined))
 const paid = computed(() => props.payable.status === 'paid')
 const heroAmount = computed(() => (paid.value ? props.payable.amount_paid : props.payable.amount_due))
+const credit = computed(() => ('credit' in props.payable ? props.payable.credit : 0))
 // The server says whether tax shows on this document: its company is registered for VAT, or the document already
 // carries tax. A registered zero-rated document shows its tax lines at zero. The total is shown whenever it differs
 // from the hero amount (a part payment or a deposit), taxed or not.
@@ -88,6 +90,9 @@ function printReceipt() {
       </SharedPropertyRow>
       <SharedPropertyRow v-if="payable.amount_total !== heroAmount" :label="t(`payments.pay.${kind}.total`)" data-testid="pay-total">
         <bdi dir="ltr" class="tabular-nums">{{ formatPayAmount(payable.amount_total, payable.currency) }} {{ payable.currency }}</bdi>
+      </SharedPropertyRow>
+      <SharedPropertyRow v-if="credit > 0" :label="t('payments.pay.credit')" data-testid="pay-credit">
+        <bdi dir="ltr" class="tabular-nums">{{ formatPayAmount(credit, payable.currency) }} {{ payable.currency }}</bdi>
       </SharedPropertyRow>
     </dl>
     <SharedSubCard v-if="paid && payable.receipt" tone="tinted" class="grid gap-2" data-testid="pay-receipt">

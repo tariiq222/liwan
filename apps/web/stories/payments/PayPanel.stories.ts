@@ -19,3 +19,4 @@ export const Payable: Story = {}
 export const NoMethods: Story = { args: { payable: { ...statementPayable, options: [] } } }
 export const Processing: Story = { args: { payable: { ...statementPayable, status: 'processing', options: [] } } }
 export const Paid: Story = { args: { payable: { ...statementPayable, status: 'paid', options: [] } } }
+export const Covered: Story = { args: { payable: { ...statementPayable, credit: 16905, amount_due: 0, status: 'covered', options: [] } } }

@@ -1,9 +1,11 @@
 import {
+  PayableInvoiceSchema,
   StatementCardRemovedSchema,
   StatementCardRemoveSchema,
   StatementInvoiceListSchema,
   StatementInvoiceSchema,
   StatementLinkSchema,
+  StatementPayableInvoiceSchema,
   StatementPaymentListSchema,
   StatementPaymentSchema,
   StatementSchema,
@@ -16,7 +18,7 @@ const STATEMENT = {
   company_vat: '300000000000003',
   company_registry: null,
   customer_name: 'Customer',
-  balances: [{ currency: 'SAR', amount_due: 115 }],
+  balances: [{ currency: 'SAR', credit: 50, amount_due: 65 }],
   cards: [{ id: 5, brand: 'visa', last_four: '1111' }],
   card_provider_id: null,
 }
@@ -27,7 +29,8 @@ const INVOICE = {
   due_date: null,
   currency: 'SAR',
   amount_total: 115,
-  amount_due: 115,
+  credit: 50,
+  amount_due: 65,
   status: 'payable',
   overdue: false,
 }
@@ -58,6 +61,35 @@ describe('StatementInvoiceSchema', () => {
     expect(() => StatementInvoiceSchema.parse({ ...INVOICE, date: '2026-11-01T00:00:00Z' })).toThrow()
     expect(() => StatementInvoiceSchema.parse({ ...INVOICE, status: 'draft' })).toThrow()
     expect(() => StatementInvoiceSchema.parse({ ...INVOICE, access_token: 'tok' })).toThrow()
+  })
+})
+
+describe('the credit of a statement', () => {
+  const balance = STATEMENT.balances[0]
+  const { credit: _credit, ...withoutCredit } = INVOICE
+
+  it('is part of every balance and invoice, and never negative', () => {
+    expect(StatementSchema.parse({ ...STATEMENT, balances: [{ ...balance, credit: 50, amount_due: 0 }] }).balances[0]!.credit).toBe(50)
+    for (const wrong of [{ currency: 'SAR', amount_due: 115 }, { ...balance, credit: -1 }, { ...balance, amount_due: -1 }]) {
+      expect(() => StatementSchema.parse({ ...STATEMENT, balances: [wrong] })).toThrow()
+    }
+    expect(() => StatementInvoiceSchema.parse(withoutCredit)).toThrow()
+    expect(StatementInvoiceSchema.parse({ ...INVOICE, credit: 115, amount_due: 0, status: 'covered' }).status).toBe('covered')
+  })
+
+  it('extends the pay page of the invoice, whose own link knows neither the credit nor the covered status', () => {
+    const page = {
+      id: 11, merchant: 'My Company', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null,
+      number: 'INV/2026/00001', due_date: null, currency: 'SAR', amount_untaxed: 100, amount_tax: 15, amount_total: 115, tax_applies: true,
+      amount_due: 115, amount_paid: 0, status: 'payable', receipt: null, last_attempt_failed: false, options: [],
+    }
+    const covered = { ...page, credit: 115, amount_due: 0, status: 'covered' }
+    expect(StatementPayableInvoiceSchema.parse(covered)).toEqual(covered)
+    expect(() => StatementPayableInvoiceSchema.parse(page)).toThrow()
+    expect(() => StatementPayableInvoiceSchema.parse({ ...covered, customer_id: 3 })).toThrow()
+    expect(PayableInvoiceSchema.parse(page)).toEqual(page)
+    expect(() => PayableInvoiceSchema.parse({ ...page, credit: 115 })).toThrow()
+    expect(() => PayableInvoiceSchema.parse({ ...page, status: 'covered' })).toThrow()
   })
 })
 

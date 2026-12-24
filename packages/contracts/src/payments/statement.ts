@@ -2,10 +2,18 @@ import { z } from 'zod'
 import { SavedCardSchema } from './cards'
 import { PayableStatusSchema, PaymentCompanyContactSchema } from './document'
 
-/** What one customer owes in one currency across every open invoice of the statement. */
+/** Where one invoice of a statement stands: as on its own pay page, or `covered` when the customer's credit leaves nothing of it to pay. */
+export const StatementInvoiceStatusSchema = z.enum([...PayableStatusSchema.options, 'covered'])
+
+/**
+ * What one customer owes in one currency across every open invoice of the statement. `credit` is the customer's whole
+ * open credit; `amount_due` is what is left once it is deducted, never below zero. A currency with a credit and no open
+ * invoice is listed too. Part of the credit may wait while a payment that needs none of it is on its way.
+ */
 export const StatementBalanceSchema = z.object({
   currency: z.string().length(3),
-  amount_due: z.number(),
+  credit: z.number().nonnegative(),
+  amount_due: z.number().nonnegative(),
 }).strict()
 
 /**
@@ -26,7 +34,10 @@ export const StatementSchema = z.object({
   card_provider_id: z.number().int().positive().nullable(),
 }).strict()
 
-/** One posted invoice of the customer; `open=true` lists the unpaid ones by due date, otherwise the newest come first. */
+/**
+ * One posted invoice of the customer; `open=true` lists the unpaid ones by due date, otherwise the newest come first.
+ * `credit` is the part of the customer's credit taken off this invoice, and `amount_due` what is left to pay.
+ */
 export const StatementInvoiceSchema = z.object({
   id: z.number().int().positive(),
   number: z.string().min(1),
@@ -34,8 +45,9 @@ export const StatementInvoiceSchema = z.object({
   due_date: z.iso.date().nullable(),
   currency: z.string().length(3),
   amount_total: z.number(),
+  credit: z.number().nonnegative(),
   amount_due: z.number(),
-  status: PayableStatusSchema,
+  status: StatementInvoiceStatusSchema,
   overdue: z.boolean(),
 }).strict()
 
@@ -76,6 +88,7 @@ export const StatementLinkSchema = z.object({
   path: z.string().regex(/^\/pay\/statement\/\d+\?access_token=[\w-]+$/).nullable(),
 }).strict()
 
+export type StatementInvoiceStatus = z.infer<typeof StatementInvoiceStatusSchema>
 export type StatementBalance = z.infer<typeof StatementBalanceSchema>
 export type Statement = z.infer<typeof StatementSchema>
 export type StatementInvoice = z.infer<typeof StatementInvoiceSchema>

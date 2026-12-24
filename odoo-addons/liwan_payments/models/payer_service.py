@@ -81,6 +81,13 @@ def charge_unresolved(transactions, since):
     )
 
 
+def payments_in_flight(transactions, now):
+    """The payments among ``transactions`` that make a new start of their document wait: they may still take its money."""
+    return transactions.filtered(lambda tx: tx.operation != 'refund' and (
+        payment_on_its_way(tx, now) or checkout_open(tx, now - OPEN_CHECKOUT) or charge_unresolved(tx, now - UNRESOLVED_CHARGE)
+    ))
+
+
 class CheckoutOpen(UserError):
     """Another checkout of this document is open or being started right now."""
 
@@ -96,8 +103,9 @@ class LiwanPaymentsPayer(models.AbstractModel):
     (``sale.order``); each answers ``_liwan_is_pay_document``, ``_liwan_payment_recordable``,
     ``_liwan_pay_state``, ``_liwan_pay_amount`` and ``_liwan_pay_link``. The caller (a public route) has already verified the token with the stock
     portal check, which returns the document elevated. Every value here comes from that document
-    and the tenant's providers, never from the payer: the amount is the document's, the partner is
-    the document's, and the provider and method must be among the compatible ones.
+    and the tenant's providers, never from the payer: the amount is the document's (less the customer's credit
+    when the payer comes from a statement), the partner is the document's, and the provider and method must be
+    among the compatible ones.
     """
 
     _name = 'liwan.payments.payer'
@@ -112,12 +120,22 @@ class LiwanPaymentsPayer(models.AbstractModel):
         return state
 
     @api.model
-    def _liwan_options(self, document):
-        """The ``(provider, method)`` pairs the payer may choose, for the tenant's offered live gateways."""
+    def _liwan_amount_to_pay(self, document, statement=None):
+        """What a payment of ``document`` takes now: all it asks for, or what the credit of ``statement`` leaves of it."""
+        if not statement:
+            return document._liwan_pay_amount()
+        return self.env['liwan.payments.service']._liwan_statement_account(statement).due_on(document)
+
+    @api.model
+    def _liwan_options(self, document, amount=None):
+        """The ``(provider, method)`` pairs the payer may choose, for the tenant's offered live gateways.
+
+        :param amount: what the payment takes, when it is not all the document asks for.
+        """
         codes = set(self.env['liwan.payments.provider.registry']._liwan_provider_map())
         # The payer has no session: the provider ACL is system-only and the stock portal reads it elevated too.
         providers = self.env['payment.provider'].sudo()._get_compatible_providers(
-            document.company_id.id, document.partner_id.id, document._liwan_pay_amount(),
+            document.company_id.id, document.partner_id.id, document._liwan_pay_amount() if amount is None else amount,
             currency_id=document.currency_id.id,
         ).filtered(lambda provider: provider.code in codes and provider.state == 'enabled')
         if not providers:
@@ -133,13 +151,14 @@ class LiwanPaymentsPayer(models.AbstractModel):
         ]
 
     @api.model
-    def _liwan_start(self, document, provider_id, payment_method_id):
+    def _liwan_start(self, document, provider_id, payment_method_id, statement=None):
         """Create the transaction for what the document asks now and return the gateway redirect.
 
         Starts are serialized per document: its row is locked, and a checkout started less than
         ``OPEN_CHECKOUT`` ago blocks a new one, so one document never has two gateway pages open at
-        once.
+        once. The amount is computed under that lock.
 
+        :param statement: the statement the payer opened the invoice from: its credit is deducted.
         :return: ``{'method', 'url', 'fields'}`` of the stock redirect form.
         :raise CheckoutOpen: when another start holds the document or a recent checkout is open.
         :raise PaidMeanwhile: when releasing an earlier checkout finds it paid; that payment is recorded and must
@@ -158,7 +177,8 @@ class LiwanPaymentsPayer(models.AbstractModel):
             document.transaction_ids, now - UNRESOLVED_CHARGE,
         ):
             raise CheckoutOpen(self.env._("A payment of this document is already open; finish it or try again later."))
-        options = {(provider.id, method.id): (provider, method) for provider, method in self._liwan_options(document)}
+        offered = self._liwan_options(document, self._liwan_amount_to_pay(document, statement))
+        options = {(provider.id, method.id): (provider, method) for provider, method in offered}
         if (provider_id, payment_method_id) not in options:
             raise UserError(self.env._("This payment method is not available for this document."))
         provider, method = options[provider_id, payment_method_id]
@@ -171,7 +191,7 @@ class LiwanPaymentsPayer(models.AbstractModel):
             'provider_id': provider.id,
             'payment_method_id': method.id,
             'reference': Transaction._compute_reference(provider.code, **link),
-            'amount': document._liwan_pay_amount(),
+            'amount': self._liwan_amount_to_pay(document, statement),
             'currency_id': document.currency_id.id,
             'partner_id': document.partner_id.id,
             'operation': 'online_redirect',
