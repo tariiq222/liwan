@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { url } from '../../__tests__/commercial-helpers.js'
-import { loadMigrations, migrate } from '../../db.js'
+import { migrateBelow } from '../../__tests__/helpers/migrations.js'
+import { migrate } from '../../db.js'
 import { ISSUE_KINDS, openIssue } from '../issues.js'
 
 const suite = url ? describe : describe.skip
@@ -18,20 +19,7 @@ suite('schema_105 carries the pull state of a database that ran schema_001..104'
     const admin = new Pool({ connectionString: withDb('postgres') })
     try { await admin.query(`CREATE DATABASE ${dbName}`); created = true } finally { await admin.end() }
     pool = new Pool({ connectionString: withDb(dbName), max: 4 })
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      await client.query('CREATE TABLE schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
-      for (const [version, body] of await loadMigrations()) {
-        if (version >= FEEDS_VERSION) continue
-        // An empty database has no payment token to seal; the data-step migrations only check that the step is open.
-        await client.query("SET LOCAL liwan.seal_payment_tokens = 'on'")
-        await client.query(body)
-        await client.query("SET LOCAL liwan.seal_payment_tokens = 'off'")
-        await client.query('INSERT INTO schema_migrations(version) VALUES($1)', [version])
-      }
-      await client.query('COMMIT')
-    } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
+    await migrateBelow(pool, FEEDS_VERSION)
     await pool.query(`UPDATE billing_source_pull_state SET cursor_updated_at='2026-12-22T09:00:00Z', last_success_started_at='2026-12-22T09:05:00Z',
       last_success_at='2026-12-22T09:05:01Z', last_attempt_at='2026-12-22T09:10:00Z', consecutive_failures=2, last_error='http_500'`)
     await migrate(pool)

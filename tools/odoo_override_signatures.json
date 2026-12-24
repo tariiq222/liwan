@@ -778,7 +778,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_payment.py",
-      "line": 30,
+      "line": 34,
       "class": "AccountPaymentRegister",
       "model": "account.payment.register",
       "method": "_init_payments",
@@ -791,6 +791,25 @@
           "decorators": [],
           "params": "self, to_process, edit_mode ~ False",
           "body_sha256": "14e70858a5881555"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/account_payment.py",
+      "line": 77,
+      "class": "AccountPayment",
+      "model": "account.payment",
+      "method": "_get_outstanding_account",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_payment.py",
+          "line": 937,
+          "class": "AccountPayment",
+          "decorators": [],
+          "params": "self, payment_type",
+          "body_sha256": "4507af5e516a65bd"
         }
       ]
     },

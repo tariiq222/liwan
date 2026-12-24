@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 
 from . import approval_control as control
 from .account_payment_cheque import (
@@ -15,7 +15,11 @@ from .payment_intent import PAYMENT_FIELDS, REGISTER, WITHHOLDING_FIELDS
 from .payment_transaction import gateway_ids
 from .posting_gate import PostingRefused, is_period_locked
 from .posting_source import source_kind
-from .vendor_withholding import REGISTERED, check_advance_payment
+from .vendor_withholding import (
+    REGISTERED,
+    check_advance_payment,
+    default_outstanding_account,
+)
 from odoo.addons.liwan_core.models.protected_write import marked
 
 PAIR = 'paired_internal_transfer_payment_id'
@@ -69,6 +73,20 @@ class AccountPayment(models.Model):
         if self.payment_transaction_id and self.payment_transaction_id.id in gateway_ids(self.env):
             return kinds['gateway_payment']
         return source_kind(self) or kinds['payment']
+
+    def _get_outstanding_account(self, payment_type):
+        """Override reason: stock resolves the chart's outstanding account by switching ``allowed_company_ids`` to the
+        root company, which raises AccessError for a branch user who is not a member of the root, although the account
+        is one of the shared chart they read. A branch payment gets the same account by its reference; a root company
+        keeps stock. Remove when ``test_stock_still_switches_to_the_root_company`` fails: stock no longer needs the
+        root membership (docs/odoo-update-assessment.md, section 9)."""
+        company = self.company_id
+        if company == company.root_id:
+            return super()._get_outstanding_account(payment_type)
+        account = default_outstanding_account(company, payment_type)
+        if not account:
+            raise UserError(self.env._('No outstanding account could be found to make the payment'))
+        return account
 
     def _liwan_pair(self, inbound):
         self.ensure_one()

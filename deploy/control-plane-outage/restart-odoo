@@ -15,6 +15,7 @@ WRAPPER="$ROOT/deploy/check_isolated.py"
 PYTHON="${ODOO_PYTHON:-$ODOO_ROOT/.venv/bin/python}"
 ADDONS="$ROOT/odoo-addons"
 STOCK="$ODOO_ROOT/addons"
+# PID checks run in a subshell: LC_ALL=C keeps [0-9] to ASCII digits without reaching ps, lsof or Odoo.
 fail() { printf 'fixture Odoo restart stopped: %s\n' "$1" >&2; exit 1; }
 expected="$PYTHON $ODOO_BIN -c $STATE/odoo.conf --addons-path=$ODOO_ROOT/odoo/addons,$STOCK,$ADDONS -d $DB --http-port $PORT --http-interface 127.0.0.1 --max-cron-threads 0 --db-filter=^$DB$"
 expected_wrapper="$PYTHON $WRAPPER runtime --worktree $ROOT --addons-path $ADDONS --stock-addons $STOCK --python $PYTHON --odoo-bin $ODOO_BIN --odoo-conf $STATE/odoo.conf --scratch-db $DB --scratch-lifecycle CREATE_NEW_SCRATCH --http-port $PORT"
@@ -26,12 +27,12 @@ expected_wrapper="$PYTHON $WRAPPER runtime --worktree $ROOT --addons-path $ADDON
 # supervisor exited. Require exact PID record, start time, argv and listener;
 # do not signal a process based on port or executable name alone.
 pid=$(<"$STATE/odoo.pid")
-[[ "$pid" =~ ^[0-9]+$ ]] || fail 'recorded Odoo PID is invalid'
+( LC_ALL=C; [[ "$pid" =~ ^[0-9]+$ ]] ) || fail 'recorded Odoo PID is invalid'
 [[ "$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN | sort -u)" == "$pid" ]] || fail 'Odoo listener differs from the recorded process'
 [[ "$(ps -p "$pid" -o lstart= | xargs)" == "$(<"$STATE/odoo.starttime")" ]] || fail 'Odoo process start time differs from fixture record'
 [[ "$(ps -p "$pid" -o command=)" == "$expected" ]] || fail 'Odoo executable/config/addons/database/port argv changed'
 parent=$(ps -p "$pid" -o ppid= | xargs)
-[[ "$parent" =~ ^[0-9]+$ ]] || fail 'Odoo parent PID invalid'
+( LC_ALL=C; [[ "$parent" =~ ^[0-9]+$ ]] ) || fail 'Odoo parent PID invalid'
 [[ "$(ps -p "$parent" -o command=)" == "$expected_wrapper" ]] || fail 'Odoo parent is not the exact isolated runtime wrapper'
 
 # Migrate legacy fixture state and render the random manager password before restarting Odoo.
@@ -64,7 +65,7 @@ chmod 600 "$STATE/odoo-launcher.pid" "$STATE/odoo-launcher.starttime"
 for _ in $(seq 1 180); do
   if curl -fsS "http://127.0.0.1:$PORT/web/login" -o /dev/null 2>/dev/null; then
     child=$(pgrep -P "$launcher" | head -n 1 || true)
-    [[ "$child" =~ ^[0-9]+$ ]] || fail 'isolated Odoo wrapper did not expose one direct runtime child'
+    ( LC_ALL=C; [[ "$child" =~ ^[0-9]+$ ]] ) || fail 'isolated Odoo wrapper did not expose one direct runtime child'
     [[ "$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN | sort -u)" == "$child" ]] || fail 'Odoo listener is not the new wrapper child'
     [[ "$(ps -p "$child" -o command=)" == "$expected" ]] || fail 'new Odoo runtime argv does not match exact isolated target'
     [[ "$(ps -p "$child" -o ppid= | xargs)" == "$launcher" ]] || fail 'new Odoo runtime parent mismatch'
