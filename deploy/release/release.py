@@ -2490,6 +2490,21 @@ class Releaser:
             raise self.capture_work_left(run, f'{marker} was not removed ({error}) and holds back the deletion of the workspaces it names',
                                          f"rm -f -- '{marker}'") from error
 
+    def remove_unfinished_copies(self, run: dict) -> None:
+        """Remove the filestore copies this run began and never recorded: ``cp -al`` was killed or failed. No rollback uses one, and
+        its directories still belong to root (``cp`` gives a directory its owner last), so the deletion of a workspace, which runs as
+        the Odoo user, cannot remove it. A recorded copy is never touched."""
+        unfinished = {database for database in run.get('access', {}) if not run.get('snapshots', {}).get(database)}
+        for copy in [Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX) for item in (self.databases(run) if unfinished else [])
+                     if item['filestore'] and item['database'] in unfinished]:
+            try:
+                databases.remove_tree(copy)
+                if copy.parent.exists():
+                    sync_path(copy.parent)
+            except OSError as error:
+                raise self.capture_work_left(run, f'{copy} was not removed ({error}) and is an unfinished copy of the files of a workspace',
+                                             f"rm -rf -- '{copy}'") from error
+
     def capture_work_left(self, run: dict, problem: str, removal: str) -> ReleaseError:
         return ReleaseError('capture_work_not_removed', detail=(
             f'{problem}. Fix what the error names and '
@@ -2542,6 +2557,7 @@ class Releaser:
     def clear_run(self, run: dict) -> None:
         """Remove what a run leaves once its ending is recorded. The journal goes last, so a run that could not remove its capture
         work, or was killed there, is still unfinished and ``finish_ended`` takes it up."""
+        self.remove_unfinished_copies(run)
         self.remove_capture_work(run)
         path = self.file('run.json')
         try:
@@ -2679,6 +2695,8 @@ class Releaser:
         self.drop_ephemeral_demos(run, checkout)
         for item in self.databases(run):
             self.swap_back(run, checkout, item)
+        with suppress(ReleaseError):  # before the worker may delete a workspace; a copy that will not go holds the end of the run
+            self.remove_unfinished_copies(run)
         write_atomic(self.file('release.env'), self.previous_release_env(run))
         self.point_current(checkout)
         self.install_odoo_config(checkout, check_drift=False)

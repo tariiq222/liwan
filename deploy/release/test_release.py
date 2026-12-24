@@ -6744,26 +6744,104 @@ class ReleaseTest(unittest.TestCase):
                     self.end_a_run(ending)
                 self.assertEqual(seen, [(True, True, True)])
 
-    def test_a_snapshot_that_failed_half_way_outlives_the_rollback_and_a_later_deletion_and_release(self):
-        """Nothing of the release command drops it once its tenant is gone: it was never recorded."""
-        self.two_tenants()
-        partial = self.filestore('tenant_two').with_name('tenant_two.pre')
+    def copy_stops_half_way(self, database, error):
+        """The `cp -al` of ``database``'s files leaves a partial copy and then raises ``error``: a failure, or a kill of the release."""
+        partial = self.filestore(database).with_name(database + '.pre')
 
-        def the_copy_stops_half_way(argv, _stdin):
+        def stop(argv, _stdin):
             if argv[0] == 'cp' and argv[-1] == str(partial.resolve()):
-                partial.mkdir()
-                (partial / 'f').write_text('old')
-                raise CommandFailed(argv, 1)
+                (partial / 'ab').mkdir(parents=True)
+                (partial / 'ab/partial-file').write_text('old')
+                raise error(argv, 1) if error is CommandFailed else error
 
+        self.on_command = stop
+        return partial
+
+    def killed_in_the_second_copy(self):
+        """tenant_one's copy is recorded, tenant_two's was cut short by a kill."""
+        self.two_tenants()
+        partial = self.copy_stops_half_way('tenant_two', KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.on_command = None
+        run = self.phase_record()
+        self.assertEqual((run['phase'], set(run['snapshots'])), ('snapshotted', {'tenant_one'}))
+        self.assertTrue((partial / 'ab/partial-file').exists())
+        return partial, run['snapshots']['tenant_one']['filestoreInode']
+
+    def assert_only_the_partial_copy_is_gone(self, partial):
+        self.assertFalse(partial.exists() or (self.state / 'run.json').exists())
+        for database in self.tenant_names:
+            self.assertEqual((self.filestore(database) / 'f').read_text(), 'old')
+
+    def test_a_partial_copy_of_files_never_outlives_a_run_that_is_rolled_back(self):
+        def roll_back():
+            self.main('rollback', '--environment', 'staging')
+
+        def resume_and_fail_again():
+            self.copy_stops_half_way('tenant_two', CommandFailed)
+            self.main()
+
+        def resume_and_fail_before_the_copy():
+            original = self.runner.answer
+            self.runner.answer = lambda argv, stdin: (1, '') if 'CREATE DATABASE' in stdin else original(argv, stdin)
+            self.main()
+
+        def killed_in_the_rollback_too():
+            with mock.patch.object(release.Releaser, 'start_private', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.main('rollback', '--environment', 'staging')
+            self.main('rollback', '--environment', 'staging')
+
+        for end in (roll_back, resume_and_fail_again, resume_and_fail_before_the_copy, killed_in_the_rollback_too):
+            with self.subTest(end=end.__name__):
+                self.setUp()
+                partial, recorded = self.killed_in_the_second_copy()
+                there = []
+                with mock.patch.object(release.Releaser, 'start_worker', lambda _releaser, there=there, partial=partial: there.append(partial.exists())):
+                    end()
+                self.on_command = None
+                self.assertTrue(self.result().startswith('rolled back '), self.result())
+                self.assertEqual(there, [False])  # gone before the worker, and with it a deletion, may run
+                self.assert_only_the_partial_copy_is_gone(partial)
+                self.assertEqual(self.filestore('tenant_one').stat().st_ino, recorded)  # the recorded copy was swapped back, not removed
+
+    def test_a_partial_copy_of_files_is_replaced_by_a_whole_one_when_the_run_resumes_and_commits(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual([path.name for path in partial.iterdir()], ['f'])
+        self.assertEqual(self.grace()['snapshots']['tenant_two']['filestoreInode'], partial.stat().st_ino)
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)  # and the kept copies still restore the previous release
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+
+    def test_a_partial_copy_of_files_that_cannot_be_removed_keeps_the_run_unfinished_and_the_site_serving(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        rollback = ('rollback', '--environment', 'staging')
+        with self.removing_entry('partial-file', self.removal_denied):
+            self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+            self.assertEqual(self.result(), 'failed capture_work_not_removed')
+            self.assertIn(f"remove it as root: rm -rf -- '{partial.resolve()}'. ", self.log_stream.getvalue())
+            self.assertEqual(self.runner.tenant_request(), 200)
+            self.assertTrue(self.permit.exists() and self.worker_running)
+            self.assertFalse(self.pool.marker.exists() or (self.state / 'halted.json').exists())
+            self.assert_only_ends_the_run(rollback, release.EXIT_FAILED, 'failed capture_work_not_removed')
+            self.assertTrue(partial.exists() and (self.state / 'run.json').exists())
+        self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
+        self.assert_only_the_partial_copy_is_gone(partial)
+
+    def test_a_database_snapshot_that_failed_half_way_outlives_the_rollback_and_a_later_deletion_and_release(self):
+        """Nothing of the release command drops the database once its tenant is gone: it was never recorded, and the deletion drops it
+        by name. The files that were copied beside it go with the run."""
+        self.two_tenants()
+        partial = self.copy_stops_half_way('tenant_two', CommandFailed)
         self.freeze_time()
-        self.on_command = the_copy_stops_half_way
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.on_command = None
         self.assertEqual(self.result(), 'rolled back snapshotted_failed')
         copy = databases.snapshot_name('tenant_two')
         self.assertEqual(self.kept_snapshot_databases(), [copy])
-        self.assertTrue(partial.is_dir() and self.permit.exists() and self.worker_running)
-        self.assertFalse(self.pool.grace.exists() or (self.state / 'run.json').exists())
+        self.assertTrue(self.permit.exists() and self.worker_running)
+        self.assertFalse(partial.exists() or self.pool.grace.exists() or (self.state / 'run.json').exists())
         self.assertEqual(self.emergency(OLD), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused no_grace_record')
         self.delete_tenant_two()
@@ -6774,7 +6852,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.served(), self.THIRD)
         self.assertIn(copy, self.kept_snapshot_databases())
         self.assertNotIn('tenant_two', self.grace()['snapshots'])
-        self.assertTrue(partial.is_dir())
+        self.assertFalse(partial.exists())
 
     def test_a_committed_run_that_cannot_remove_its_work_folder_blocks_the_restore_the_prune_and_the_next_release(self):
         self.freeze_time()
