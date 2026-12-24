@@ -42,6 +42,7 @@ export const entitlementGrant: CliCommand = async ({ pool, out }, args) => {
       out(`dry run: applications: ${result.apps.join(', ')}`)
       if (result.endedTrial) out(`dry run: ends the trial that would have run until ${result.endedTrial.toISOString()}`)
       if (result.stoppedRenewal) out("dry run: stops billing's renewal")
+      if (result.stoppedAutoRenew) out('dry run: turns off automatic renewal by saved card')
       if (result.liftedNonPayment) out('dry run: lifts the read-only state for non-payment')
       return
     case 'granted': out(`granted tenant ${tenantId} ${result.apps.length} applications, no end date (digest ${digest})${result.replaced ? `, replacing ${result.replaced}` : ''}${

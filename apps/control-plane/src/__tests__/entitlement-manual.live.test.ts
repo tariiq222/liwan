@@ -244,7 +244,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     await deliver(tenant)
     await grant(tenant, { apps: ['crm', 'people'] })
     await pool.query("UPDATE shared_jobs SET state='failed' WHERE id=$1", [(await jobs(tenant)).at(-1)!.id])
-    expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'granted', digest: first.digest, apps: ['crm'], replaced: null, endedTrial: null, stoppedRenewal: false, liftedNonPayment: false })
+    expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'granted', digest: first.digest, apps: ['crm'], replaced: null, endedTrial: null, stoppedRenewal: false, stoppedAutoRenew: false, liftedNonPayment: false })
     const rows = await releases(tenant)
     expect(rows.map(r => r.authorized)).toEqual([true, false, true])
     expect(rows[2].applied_at).toBeNull()

@@ -55,13 +55,14 @@ export async function endTrialOn(client: PoolClient, id: string, input: { now: D
 
 /**
  * Ends the tenant's trial for a source that takes the tenant over: no free-base lock, no order, no notice. The caller holds the
- * subscription and has checked it (`assertBillingSettled`). Returns the end date the trial had, or null when no trial was running.
+ * subscription and has checked it (`assertBillingSettled`). A conversion whose delivery failed and was refunded is `active` with its
+ * trial date still ahead: that date is cleared too. Returns the end date the trial had, or null when no trial was running.
  * `trial_outcome` and `trial_ended_at` stay empty on purpose: `free_base` would make the trial reopenable and alert the vendor, and
  * an end date without an outcome would count as a lost conversion. `customers.trial_used_at` stays, so there is no second trial.
  */
 export async function endTrialInPlace(client: Pick<PoolClient, 'query'>, tenantId: string): Promise<Date | null> {
   const ended = await client.query(`UPDATE subscriptions s SET state='active',trial_ends_at=NULL,revision=s.revision+1
-    FROM (SELECT id,trial_ends_at FROM subscriptions WHERE tenant_id=$1 AND state='trialing' FOR UPDATE) trial
+    FROM (SELECT id,trial_ends_at FROM subscriptions WHERE tenant_id=$1 AND (state='trialing' OR trial_ends_at>now()) FOR UPDATE) trial
     WHERE s.id=trial.id RETURNING trial.trial_ends_at`, [tenantId])
   return ended.rows[0]?.trial_ends_at ?? null
 }

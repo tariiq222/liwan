@@ -8,17 +8,21 @@ import { transaction } from '../db.js'
 import { declareWriter } from '../entitlements/source.js'
 import { grantPermanentEntitlement, type ManualGrantInput } from '../entitlements/manual.js'
 import { runSubscriptionReconfigure } from '../shared/subscription-reconfigure.js'
+import { queueScheduledBillingNotices } from '../commercial/billing-notices.js'
 import { cancelAtPeriodEnd } from '../commercial/cancellation.js'
+import { applyReceipt } from '../commercial/fulfillment.js'
 import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
+import { getVendorInvoice } from '../commercial/invoices.js'
 import type { MailAdapter } from '../commercial/mail-adapter.js'
 import { acceptQuote } from '../commercial/orders.js'
+import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { createCommercialScheduler } from '../commercial/scheduler.js'
-import { processRefundOutbox } from '../commercial/settlements.js'
+import { processRefundOutbox, requestInvoiceRefund } from '../commercial/settlements.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { suspendSubscription } from '../commercial/suspension.js'
 import { convertTrial, extendTrial, startTrial } from '../commercial/trial.js'
@@ -26,7 +30,7 @@ import { voidTrialCheckoutOn } from '../commercial/trial-checkout.js'
 import { expireTrials } from '../commercial/trial-expiry.js'
 import { sendTrialNotices } from '../commercial/trial-notices.js'
 import { collectUsage, type UsageObserveRunner } from '../commercial/usage-collector.js'
-import { client, money, monthly, setup, url } from './commercial-helpers.js'
+import { client, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
 import { runAdminCli } from './helpers/admin-cli.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
 
@@ -49,7 +53,7 @@ suite('a manual grant that replaces billing during a trial (requires CONTROL_TES
       prices: [{ cadence: monthly, amount: money(30000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
-      user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
+      user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
       policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: TRIAL_DAYS, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason })
@@ -111,6 +115,31 @@ suite('a manual grant that replaces billing during a trial (requires CONTROL_TES
   } as never)
   const deliver = async (w: Workspace) => runSubscriptionReconfigure(pool, (await reconfigureJobs(w)).at(-1)!.id, runner)
 
+  /** Pays the order through the provider; the lifted trial deadline a conversion pushes to the workspace is delivered. */
+  async function pay(w: Workspace, orderId: string, adapter: SimulatorAdapter) {
+    const attempt = await createPaymentAttempt(pool, { order_id: orderId, customer_id: w.customer, adapter, returnOrigin })
+    adapter.settle(attempt.provider_ref!, 'succeeded')
+    expect(await handleProviderEvent(pool, { provider: 'simulator', rawBody: adapter.webhookBody(attempt.provider_ref!), headers: {}, adapter })).toMatchObject({ outcome: 'accepted' })
+    if ((await reconfigureJobs(w)).at(-1)?.state === 'queued') expect(await deliver(w)).toMatchObject({ state: 'verified' })
+  }
+  /** Records the delivery of the order, as its receipt would. */
+  async function deliverOrder(w: Workspace, orderId: string) {
+    const order = (await rowsOf('SELECT o.target_revision_id,r.snapshot FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1', orderId))[0]
+    await pool.query('INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,$3)', [randomUUID(), orderId, randomUUID()])
+    await applyReceipt(pool, { order_id: orderId, receipt: { order_id: orderId, tenant_id: w.tenant, target_revision_id: order.target_revision_id,
+      observed_entitlement_digest: order.snapshot.entitlement.digest, observed_at: new Date().toISOString(), branch_bindings: [] } })
+    await pool.query("UPDATE commercial_outbox SET status='done' WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [orderId])
+  }
+  /** A workspace whose customer converted its trial: the first period is paid and delivered, and it renews. */
+  async function convertedWorkspace(adapter: SimulatorAdapter) {
+    const w = await trialWorkspace()
+    const paid = (await convertTrial(pool, { customer_id: w.customer, now: new Date(), returnOrigin })).order!.id
+    await pay(w, paid, adapter)
+    await deliverOrder(w, paid)
+    expect(await subscriptionRow(w)).toMatchObject({ state: 'active', trial_outcome: 'converted', trial_ends_at: null, target_revision_id: null })
+    return { w, paid }
+  }
+
   it('ends the trial in place: the subscription row, one release, one job, one switch, one audit row, and nothing of billing', async () => {
     const w = await trialWorkspace()
     const before = await subscriptionRow(w)
@@ -121,7 +150,7 @@ suite('a manual grant that replaces billing during a trial (requires CONTROL_TES
     const [orders, outbox] = [await ordersOf(w), await outboxOf(w)]
 
     const result = await grant(w.tenant)
-    expect(result).toMatchObject({ outcome: 'granted', replaced: 'billing', endedTrial: w.endsAt, stoppedRenewal: true, liftedNonPayment: false })
+    expect(result).toMatchObject({ outcome: 'granted', replaced: 'billing', endedTrial: w.endsAt, stoppedRenewal: true, stoppedAutoRenew: false, liftedNonPayment: false })
     // Nothing else of the row moves: no outcome and no end date (a reopenable trial, a lost conversion), one revision for the end and one for the parking.
     expect(await subscriptionRow(w)).toEqual({ ...before, state: 'active', trial_ends_at: null, renewal_at: null, revision: before.revision + 2 })
     expect(before).toMatchObject({ trial_outcome: null, trial_ended_at: null })
@@ -328,6 +357,130 @@ suite('a manual grant that replaces billing during a trial (requires CONTROL_TES
     expect([await subscriptionRow(w), await manualReleases(w), await reconfigureJobs(w), await stateOf(w)]).toEqual(granted)
     expect(await locksOf(w)).toEqual([])
   })
+
+  describe('a refund of money paid before the grant', () => {
+    const operator = { issuer: 'vendor-test', actorUid: 7 }
+    const invoiceOf = async (orderId: string) => (await rowsOf('SELECT id FROM invoices WHERE order_id=$1', orderId))[0].id as string
+    /** Every row a refund writes about money, with what differs between two workspaces (ids, times, references) named instead of kept. */
+    const moneyOf = async (w: Workspace, orderId: string, refunds: unknown[][]) => JSON.parse(JSON.stringify([
+      await rowsOf('SELECT kind,status,subtotal_minor,tax_minor,total_minor,currency,paid_at IS NOT NULL AS paid FROM invoices WHERE subscription_id=$1 ORDER BY created_at,id', w.subscription),
+      await rowsOf('SELECT kind,payment_state,fulfillment_state,cancelled,automatic_refund,due_now_minor FROM orders WHERE subscription_id=$1 ORDER BY created_at,id', w.subscription),
+      await rowsOf('SELECT status,amount_minor,currency,kind,provider FROM payment_attempts WHERE order_id=$1 ORDER BY created_at,id', orderId),
+      await rowsOf(`SELECT kind,reason,amount_minor,currency,status,origin,cause,created_by,refunded_by,refund_reference IS NOT NULL AS referenced,refunded_at IS NOT NULL AS refunded
+        FROM invoice_adjustments WHERE customer_id=$1 ORDER BY created_at,id`, w.customer),
+      await rowsOf("SELECT kind,status,attempts,payload FROM commercial_outbox WHERE aggregate_id=$1 AND kind='reconcile.refund' ORDER BY created_at,id", orderId),
+      await rowsOf(`SELECT actor,action,reason,metadata FROM audit_events WHERE subject IN (SELECT id::text FROM invoices WHERE order_id=$1 UNION SELECT a.id::text FROM invoice_adjustments a JOIN invoices i ON i.id=a.invoice_id WHERE i.order_id=$1)
+        ORDER BY created_at,id`, orderId),
+      refunds,
+    ]).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<id>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>').replace(/sim_pay_\w+/g, '<payment>'))
+    async function refund(w: Workspace, orderId: string, adapter: SimulatorAdapter) {
+      const call = vi.spyOn(adapter, 'refund')
+      try {
+        await requestInvoiceRefund(pool, { invoice_id: await invoiceOf(orderId), actor: operator, reason: 'The customer asked within the window' })
+        await processRefundOutbox(pool, adapter)
+        return await moneyOf(w, orderId, call.mock.calls)
+      } finally { call.mockRestore() }
+    }
+    const armed = (w: Workspace) => rowsOf("SELECT 1 FROM audit_events WHERE subject=$1 AND action='subscription.refund_lock_armed'", w.subscription)
+
+    it('granted from active: the same money goes back as for a tenant billing feeds, which alone is locked to the free base', async () => {
+      const adapter = new SimulatorAdapter()
+      const granted = await convertedWorkspace(adapter), fed = await convertedWorkspace(adapter)
+      await grant(granted.w.tenant)
+      await deliver(granted.w)
+      expect((await getVendorInvoice(pool, await invoiceOf(granted.paid)))!.refund.locks_subscription).toBe(false)
+      const money = await refund(granted.w, granted.paid, adapter)
+      expect(await refund(fed.w, fed.paid, adapter)).toEqual(money)
+      expect(money[3]).toEqual([expect.objectContaining({ status: 'refunded', cause: 'vendor_refund', referenced: true, refunded: true })])
+      expect(money[4]).toEqual([expect.objectContaining({ status: 'done' })])
+      expect(money[6]).toHaveLength(1)
+      expect(await locksOf(fed.w)).toEqual([expect.objectContaining({ cause: 'refund', state: 'pending' })])
+      expect(await armed(fed.w)).toHaveLength(1)
+      expect(await locksOf(granted.w)).toEqual([])
+      expect(await armed(granted.w)).toEqual([])
+      expect((await getSubscription(pool, fed.w.customer)).pending_free_base_lock).toBe('refund')
+      expect((await getSubscription(pool, granted.w.customer)).pending_free_base_lock).toBeNull()
+    })
+
+    it('granted during a trial that had paid for a change: the money goes back and no lock is left behind', async () => {
+      const adapter = new SimulatorAdapter()
+      const paidChange = async () => {
+        const w = await trialWorkspace()
+        const quote = await createQuoteForCustomer(pool, { customer_id: w.customer, request: { ...request(), kind: 'change', subscription_id: w.subscription, requested_users: 5 } })
+        expect(quote.due_now.minor).toBeGreaterThan(0)
+        const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }, w.principal)
+        await pay(w, order.id, adapter)
+        await deliverOrder(w, order.id)
+        return { w, order: order.id }
+      }
+      const granted = await paidChange(), running = await paidChange()
+      expect(await grant(granted.w.tenant)).toMatchObject({ outcome: 'granted', endedTrial: granted.w.endsAt })
+      await deliver(granted.w)
+      const money = await refund(granted.w, granted.order, adapter)
+      expect(await refund(running.w, running.order, adapter)).toEqual(money)
+      expect(money[3]).toEqual([expect.objectContaining({ status: 'refunded', cause: 'vendor_refund' })])
+      expect(await locksOf(granted.w)).toEqual([])
+      expect(await armed(granted.w)).toEqual([])
+      expect((await getSubscription(pool, granted.w.customer)).pending_free_base_lock).toBeNull()
+    })
+  })
+
+  it('clears the trial date a refunded conversion left ahead: refused while the money is in flight, then reported and audited', async () => {
+    const w = await trialWorkspace()
+    const adapter = new SimulatorAdapter()
+    const conversion = (await convertTrial(pool, { customer_id: w.customer, now: new Date(), returnOrigin })).order!.id
+    await pay(w, conversion, adapter)
+    await expect(grant(w.tenant)).rejects.toThrow('the billing subscription is not settled (active): a change or checkout is not applied yet')
+    // The delivery failed for good: the recovery gives the money back and drops the target. The subscription stays active with its trial date.
+    await pool.query("UPDATE orders SET fulfillment_state='failed',fulfillment_retries=99,fulfillment_retry_at='2000-01-01' WHERE id=$1", [conversion])
+    for (let pass = 0; pass < 20 && !(await ordersOf(w)).find(o => o.id === conversion)!.cancelled; pass++) await recoverPaidFulfillment(pool)
+    const left = await subscriptionRow(w)
+    expect(left).toMatchObject({ state: 'active', trial_outcome: 'converted', trial_ends_at: w.endsAt, target_revision_id: null })
+    await expect(grant(w.tenant)).rejects.toThrow('the billing subscription has money in flight')
+    await processRefundOutbox(pool, adapter)
+    expect(await grant(w.tenant, { dryRun: true })).toMatchObject({ outcome: 'would_grant', endedTrial: w.endsAt })
+    expect(await subscriptionRow(w)).toEqual(left)
+    expect(await grant(w.tenant)).toMatchObject({ outcome: 'granted', endedTrial: w.endsAt })
+    expect(await subscriptionRow(w)).toEqual({ ...left, trial_ends_at: null, renewal_at: null, revision: left.revision + 2 })
+    expect((await grantAudits(w))[0].metadata).toMatchObject({ ended_trial_ends_at: w.endsAt.toISOString() })
+  })
+
+  it('turns automatic renewal by saved card off with its own audit row, so no card-expiry warning follows', async () => {
+    const withCard = async (w: Workspace) => {
+      const card = await seedPaymentMethod(pool, w.customer, `tok_${randomUUID()}`)
+      const today = new Date()
+      await pool.query('UPDATE payment_methods SET exp_month=$2,exp_year=$3 WHERE id=$1', [card, today.getUTCMonth() + 1, today.getUTCFullYear()])
+      await pool.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=now(),revision=revision+1 WHERE id=$1', [w.subscription])
+      return card
+    }
+    const w = await trialWorkspace(), { w: fed } = await convertedWorkspace(new SimulatorAdapter())
+    const card = await withCard(w)
+    await withCard(fed)
+    const before = await footprint(w)
+    expect(await grant(w.tenant, { dryRun: true })).toMatchObject({ outcome: 'would_grant', stoppedAutoRenew: true })
+    expect(await footprint(w)).toBe(before)
+    const dry = await runAdminCli(['entitlement-grant', w.tenant, '--permanent', '--apps', 'all', '--replaces', 'billing', '--reason', reason, '--operator', 'alice', '--dry-run'],
+      { databaseUrl: await roleUrl(url!, RUNTIME_ROLE), installationId: 'cli-grant-card-test' })
+    expect(dry.stdout.split('\n')).toContain('dry run: turns off automatic renewal by saved card')
+    expect(await footprint(w)).toBe(before)
+
+    expect(await grant(w.tenant)).toMatchObject({ outcome: 'granted', stoppedAutoRenew: true })
+    expect((await subscriptionRow(w)).auto_renew_enabled).toBe(false)
+    expect(await rowsOf("SELECT actor,reason FROM audit_events WHERE subject=$1 AND action='auto_renew.disabled'", w.subscription)).toEqual([{ actor: 'cli:alice', reason }])
+    expect(await grantAudits(w)).toHaveLength(1)
+    expect(await rowsOf('SELECT status,is_default FROM payment_methods WHERE id=$1', card)).toEqual([{ status: 'active', is_default: true }])
+    // The scan reads every subscription. It runs in a transaction that hides the other files' renewals, whose fixtures it may not be able to price.
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      await solo.query('UPDATE subscriptions SET renewal_at=NULL,revision=revision+1 WHERE renewal_at IS NOT NULL AND id<>ALL($1::uuid[])', [created])
+      await queueScheduledBillingNotices(solo, new Date())
+      const warned = async (id: string) => (await solo.query("SELECT 1 FROM commercial_outbox WHERE kind='billing.notice' AND aggregate_id=$1 AND payload->>'type'='card_expiring'", [id])).rowCount
+      expect(await warned(fed.subscription)).toBe(1)
+      expect(await warned(w.subscription)).toBe(0)
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
+  }, 60_000)
 
   it('works from the host CLI as the runtime role: the dry run says what ends, the real run says it did, a repeat is a no-op', async () => {
     const w = await trialWorkspace()

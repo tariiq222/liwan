@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { MAX_ENTITLEMENT_LIMIT, MAX_USERS, type CatalogRelease } from '@liwan/commercial-contracts'
 import { CommercialError, compileEntitlements, DERIVED_LIMIT_KEYS, isSellable, limitScopes } from '@liwan/commercial-contracts/server'
+import { disableAutoRenew } from '../commercial/auto-renew.js'
 import { assertBillingSettled, parkBillingSubscription } from '../commercial/billing-handover.js'
 import { deliveredEntitlement, inJobKeyOrder } from '../commercial/ai-ledger.js'
 import { latestPublishedRelease } from '../commercial/catalog-releases.js'
@@ -25,15 +26,15 @@ export type ManualGrantInput = {
 }
 export type ManualGrantResult =
   | { outcome: 'granted' | 'would_grant'; digest: string; apps: string[]; replaced: Exclude<TenantSource, 'manual'> | null
-      /** The end date of the trial the grant ended, or null; whether it stopped a renewal billing had ahead, and lifted the read-only state for non-payment. */
-      endedTrial: Date | null; stoppedRenewal: boolean; liftedNonPayment: boolean }
+      /** The end date of the trial the grant ended, or null; whether it stopped a renewal billing had ahead, turned automatic renewal by saved card off, and lifted the read-only state for non-payment. */
+      endedTrial: Date | null; stoppedRenewal: boolean; stoppedAutoRenew: boolean; liftedNonPayment: boolean }
   | { outcome: 'already_granted' | 'already_queued'; digest: string }
 
 /**
  * `liftNonPayment`: the tenant is read-only for non-payment of the source being replaced, which the manual source ends with its grant.
- * `renews`: billing's subscription has a renewal date, which replacing billing clears.
+ * `billing`: billing's settled subscription when it is the source being replaced and has one.
  */
-type Plan = { binding: Record<string, any>; customerId: string | undefined; entitlement: ReleaseEntitlement; apps: string[]; source: TenantSource; liftNonPayment: boolean; renews: boolean }
+type Plan = { binding: Record<string, any>; customerId: string | undefined; entitlement: ReleaseEntitlement; apps: string[]; source: TenantSource; liftNonPayment: boolean; billing: Record<string, any> | undefined }
 
 /** A dry run does every write of the real run and then rolls the transaction back; this carries its result out of it. */
 class DryRun extends Error {
@@ -124,15 +125,16 @@ async function prepare(client: PoolClient, input: ManualGrantInput): Promise<Pla
     const applied = state.applied_release_id ? await releaseOf(client, state.applied_release_id) : undefined
     if (!unapplied.rowCount && applied?.source === 'manual' && applied.entitlement.digest === entitlement.digest) return { outcome: 'already_granted', digest: entitlement.digest }
   }
-  return { binding, customerId, entitlement, apps, source, liftNonPayment: state.status === 'suspended' && state.suspension_reason === 'non_payment', renews: Boolean(billing?.renewal_at) }
+  return { binding, customerId, entitlement, apps, source, liftNonPayment: state.status === 'suspended' && state.suspension_reason === 'non_payment', billing }
 }
 
 /**
  * Grants the tenant an entitlement with no end: the chosen applications, no expiry push, no renewal, delivered as a release
  * of the team's own source. A tenant of billing or the billing source changes hands only when the operator names it
- * (`replaces`): a running trial ends in place, billing's renewal is parked as the billing source's hand-over parks it, the switch is audited, and a
+ * (`replaces`): a running trial ends in place, automatic renewal by saved card is turned off (its own
+ * audit row), billing's renewal is parked as the billing source's hand-over parks it, the switch is audited, and a
  * read-only state for non-payment of the old source is lifted (a vendor suspension stays until `resume`). One transaction,
- * one audit row; a second run with the same grant writes nothing. A dry run does the same writes and rolls them back.
+ * one audit row of its own; a second run with the same grant writes nothing. A dry run does the same writes and rolls them back.
  */
 export async function grantPermanentEntitlement(pool: Pool, input: ManualGrantInput): Promise<ManualGrantResult> {
   try {
@@ -142,10 +144,12 @@ export async function grantPermanentEntitlement(pool: Pool, input: ManualGrantIn
       const { tenantId, actor, reason } = input
       const replaced = plan.source === 'manual' ? null : plan.source
       const lifted = replaced !== null && plan.liftNonPayment
-      let endedTrial: Date | null = null
+      let endedTrial: Date | null = null, stoppedAutoRenew = false
       if (replaced) {
         if (replaced === 'billing') {
           endedTrial = await endTrialInPlace(client, tenantId)
+          // Billing's card-expiry notice reads the switch alone, and nothing is charged any more.
+          if (plan.billing) stoppedAutoRenew = await disableAutoRenew(client, plan.billing.id, { actor, reason })
           await parkBillingSubscription(client, tenantId)
         }
         await switchSource(client, { tenantId, to: 'manual', actor, reason })
@@ -164,7 +168,7 @@ export async function grantPermanentEntitlement(pool: Pool, input: ManualGrantIn
       await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
         [randomUUID(), actor, 'entitlement.manual_granted', tenantId, reason, JSON.stringify(metadata)])
       const result: ManualGrantResult = { outcome: input.dryRun ? 'would_grant' : 'granted', digest: plan.entitlement.digest, apps: plan.apps, replaced,
-        endedTrial, stoppedRenewal: plan.renews, liftedNonPayment: lifted }
+        endedTrial, stoppedRenewal: Boolean(plan.billing?.renewal_at), stoppedAutoRenew, liftedNonPayment: lifted }
       if (input.dryRun) throw new DryRun(result)
       return result
     })

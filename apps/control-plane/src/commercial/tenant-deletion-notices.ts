@@ -14,6 +14,7 @@ export type DeletionNoticeContext = { name: string; origin?: string | null; tena
 /** Why the paid renewal could not be stopped, in words, for the customer and the owner. */
 const REFUSAL_WORDS: Record<string, Record<Language, string>> = {
   nothing_to_cancel: { ar: 'مساحتك على القاعدة المجانية', en: 'your workspace is on the free base' },
+  renewal_parked: { ar: 'الاشتراك يديره فريق ليوان', en: 'the LiwanOS team manages the subscription' },
   no_subscription: { ar: 'لا يوجد اشتراك', en: 'there is no subscription' },
   cancel_trial_unsupported: { ar: 'الاشتراك تجربة وتنتهي وحدها', en: 'the subscription is a trial and ends by itself' },
   subscription_past_due: { ar: 'عليك فاتورة متأخرة', en: 'an invoice is overdue' },
@@ -23,12 +24,12 @@ const REFUSAL_WORDS: Record<string, Record<Language, string>> = {
   renewal_in_progress: { ar: 'يجري تطبيق تجديد مدفوع', en: 'a paid renewal is being applied' },
   subscription_required: { ar: 'الاشتراك بلا باقة مطبّقة', en: 'the subscription has no applied plan' },
 }
-const FREE_BASE_REFUSALS = ['nothing_to_cancel', 'no_subscription']
+const NOTHING_BILLED_REFUSALS = ['nothing_to_cancel', 'renewal_parked', 'no_subscription']
 
 /** The reason a renewal was not stopped, in words; unknown codes are named rather than hidden. */
 export const refusalWords = (refusal: string | null, language: Language) => REFUSAL_WORDS[refusal ?? '']?.[language] ?? refusal ?? ''
-/** True when the renewal was not stopped and a paid subscription may still bill: the free base and a missing subscription owe nothing. */
-export const renewalMayStillBill = (outcome: string | null, refusal: string | null) => outcome === 'not_cancellable' && !FREE_BASE_REFUSALS.includes(refusal ?? '')
+/** True when the renewal was not stopped and a paid subscription may still bill: the free base, a subscription the team manages and a missing one owe nothing. */
+export const renewalMayStillBill = (outcome: string | null, refusal: string | null) => outcome === 'not_cancellable' && !NOTHING_BILLED_REFUSALS.includes(refusal ?? '')
 
 type Bi = { ar: string; en: string }
 const block = (line: Bi): MailBlock => ({ type: 'p', ...line })
@@ -72,6 +73,10 @@ function renewalSentence(context: DeletionNoticeContext): Bi {
   const { renewal_outcome: outcome, renewal_refusal: refusal } = context
   if (outcome === 'cancelled') return { ar: 'ألغينا تجديد اشتراكك المدفوع حتى لا تُفوتَر مرة أخرى. لا نرد مبالغ مدفوعة بسبب الحذف.', en: 'We cancelled the renewal of your paid subscription so you are not billed again. A deletion does not refund what you already paid.' }
   if (outcome === 'already_cancelled') return { ar: 'تجديد اشتراكك ملغى أصلًا.', en: 'Your subscription renewal was already cancelled.' }
+  if (refusal === 'renewal_parked') return {
+    ar: 'اشتراكك يديره فريق ليوان، فلا يوجد تجديد تلقائي نوقفه. راسلنا إن كان لديك سؤال عنه.',
+    en: 'The LiwanOS team manages your subscription, so there is no automatic renewal to stop. Write to us if you have a question about it.',
+  }
   if (!renewalMayStillBill(outcome, refusal)) return { ar: 'مساحتك على القاعدة المجانية، فلا يوجد اشتراك مدفوع يتجدد.', en: 'Your workspace is on the free base, so there is no paid renewal.' }
   return {
     ar: `لم نوقف تجديد اشتراكك المدفوع لأن ${refusalWords(refusal, 'ar')}. لن نفتح فترة مدفوعة جديدة، لكن ما أُصدر من فواتير يبقى مستحقًا. راسلنا إن أردت إيقاف الاشتراك.`,
