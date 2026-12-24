@@ -4,11 +4,13 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from deploy.utf8_locale import UTF8, needs_widening_bash
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash  # noqa: E402 (the path is set just above)
 
 SCRIPT = Path(__file__).with_name('run-local.sh')
 ROOT = SCRIPT.parents[2].resolve()
@@ -104,7 +106,7 @@ esac
             # The lock and the reservation succeed without doing anything; lsof then reports the API port busy.
             for name, content in [('node', 'echo v22.0.0'), ('python3', 'exit 0'), ('lsof', 'exit 0')]:
                 (bin_dir / name).write_text(f'#!/bin/sh\n{content}\n'); (bin_dir / name).chmod(0o700)
-            env = {**os.environ, 'LC_ALL': UTF8, 'LIWAN_CONTROL_HOME': str(home), 'LIWAN_NODE_BIN': str(bin_dir),
+            env = {**os.environ, **UTF8_ENV, 'LIWAN_CONTROL_HOME': str(home), 'LIWAN_NODE_BIN': str(bin_dir),
                    'LIWAN_PROCESS_LOCK_FD': '9', 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
             result = subprocess.run(['/bin/bash', str(SCRIPT), 'runtime'], env=env, capture_output=True, text=True, timeout=8)
             self.assertEqual(result.returncode, 4, result.stderr)

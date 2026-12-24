@@ -331,7 +331,7 @@ stop() {
     if [[ -f "$pidfile" ]]; then
       local pid parent
       pid=$(<"$pidfile")
-      [[ "$pid" =~ ^[0-9]+$ ]] || fail "$launcher launcher PID is invalid; refusing to signal"
+      ( LC_ALL=C; [[ "$pid" =~ ^[0-9]+$ ]] ) || fail "$launcher launcher PID is invalid; refusing to signal"
       if python3 "$ROOT/deploy/control-plane/pid_probe.py" "$pid"; then
         rm -f "$pidfile" "$STATE/$launcher-launcher.starttime"
         continue

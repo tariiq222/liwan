@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 from deploy.stack import render as stack_render
-from deploy.utf8_locale import UTF8, needs_widening_grep
+from deploy.utf8_locale import UTF8_ENV, needs_widening_case_digits, needs_widening_grep
 
 ROOT = Path(__file__).resolve().parents[1]
 RENDER = ROOT / 'deploy' / 'ai-egress' / 'render.sh'
@@ -292,11 +292,36 @@ class EntrypointCase(unittest.TestCase):
 
 
 class ProviderHostsCase(unittest.TestCase):
+    def test_a_value_of_several_lines_is_not_a_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / 'squid.conf'
+            env = {'PATH': os.environ.get('PATH', ''), 'AI_EGRESS_HOSTS': 'foo:1-65535\nexample.com:443', 'SQUID_CONF': str(conf)}
+            completed = subprocess.run(['sh', str(RENDER)], env=env, capture_output=True, text=True, check=False)
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn('is not a lowercase hostname', completed.stderr)
+            self.assertFalse(conf.exists())
+        completed = subprocess.run(['sh', str(HOSTS), 'openai', 'https://bad_host\nexample.com/v1'], capture_output=True, text=True, check=False)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertEqual(completed.stdout, '')
+        self.assertIn('does not name a lowercase host', completed.stderr)
+
+    # A non-ASCII digit that passed the pattern would still be refused by `[ -ge ]`, but with a shell error beside ours.
+    @needs_widening_case_digits
+    def test_a_utf8_locale_does_not_widen_the_port_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, **UTF8_ENV, 'AI_EGRESS_HOSTS': 'example.com:\u0665', 'SQUID_CONF': str(Path(tmp) / 'squid.conf')}
+            listed = subprocess.run(['bash', str(RENDER)], env=env, capture_output=True, text=True, encoding='utf-8', check=False)
+        derived = subprocess.run(['bash', str(HOSTS), 'openai', 'https://example.com:\u0665/v1'], env={**os.environ, **UTF8_ENV},
+                                 capture_output=True, text=True, encoding='utf-8', check=False)
+        for completed in (listed, derived):
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertEqual(len(completed.stderr.splitlines()), 1, completed.stderr)
+
     @needs_widening_grep
     def test_a_utf8_locale_does_not_widen_the_listed_host_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             conf = Path(tmp) / 'squid.conf'
-            env = {'PATH': os.environ.get('PATH', ''), 'LC_ALL': UTF8, 'AI_EGRESS_HOSTS': 'ex\u00e4mple.com', 'SQUID_CONF': str(conf)}
+            env = {'PATH': os.environ.get('PATH', ''), **UTF8_ENV, 'AI_EGRESS_HOSTS': 'ex\u00e4mple.com', 'SQUID_CONF': str(conf)}
             completed = subprocess.run(['sh', str(RENDER)], env=env, capture_output=True, text=True, check=False)
             self.assertFalse(conf.exists())
         self.assertNotEqual(completed.returncode, 0)
@@ -305,7 +330,7 @@ class ProviderHostsCase(unittest.TestCase):
     @needs_widening_grep
     def test_a_utf8_locale_does_not_widen_the_provider_host_check(self):
         completed = subprocess.run(['sh', str(HOSTS), 'openai', 'https://ex\u00e4mple.com/v1'],
-                                   env={**os.environ, 'LC_ALL': UTF8}, capture_output=True, text=True, check=False)
+                                   env={**os.environ, **UTF8_ENV}, capture_output=True, text=True, check=False)
         self.assertNotEqual(completed.returncode, 0)
         self.assertEqual(completed.stdout, '')
         self.assertIn('does not name a lowercase host', completed.stderr)

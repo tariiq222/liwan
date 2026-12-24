@@ -31,7 +31,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
-from deploy.utf8_locale import UTF8, needs_widening_bash  # noqa: E402 (the path is set just above)
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash  # noqa: E402 (the path is set just above)
 LOCAL = HERE / 'local-process.sh'
 LOCK = HERE / 'process_lock.py'
 
@@ -296,7 +296,7 @@ echo "$$" > "$HOME_DIR/processes/runtime.pid"; echo "$generation" > "$HOME_DIR/p
 echo "$$ $generation" > "$HOME_DIR/processes/stop-handoff"
 control_runtime_trap'''
             result = subprocess.run(['/bin/bash', '-c', script, 'trap', str(home), str(HERE / 'runtime-trap.sh')],
-                                    env={**os.environ, 'LC_ALL': UTF8}, capture_output=True, text=True, timeout=10)
+                                    env={**os.environ, **UTF8_ENV}, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.stdout, 'cleanup-path\n', result.stderr)
 
 

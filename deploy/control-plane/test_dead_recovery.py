@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from recover_generation import recover, pid_is_absent
-from deploy.utf8_locale import UTF8, needs_widening_bash
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash  # noqa: E402 (the path is set just above)
 
 SCRIPT = Path(__file__).with_name('local-process.sh')
 STATUS_SCRIPT = Path(__file__).with_name('status-local.sh')
@@ -225,7 +226,7 @@ class LocaleIndependentChecks(unittest.TestCase):
         (self.root / 'runtime.env').write_text('')
 
     def run_script(self, script, *args, **extra):
-        env = {**os.environ, 'LC_ALL': UTF8, 'LIWAN_CONTROL_HOME': str(self.root), 'LIWAN_REPOSITORY_ROOT': str(self.repository),
+        env = {**os.environ, **UTF8_ENV, 'LIWAN_CONTROL_HOME': str(self.root), 'LIWAN_REPOSITORY_ROOT': str(self.repository),
                'LIWAN_NODE_BIN': '/fake/node/bin', **extra}
         return subprocess.run(['/bin/bash', str(script), *args], env=env, capture_output=True, text=True, encoding='utf-8', timeout=20)
 

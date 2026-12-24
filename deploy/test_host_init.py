@@ -18,7 +18,7 @@ from pathlib import Path
 
 from deploy.release import demo_template
 from deploy.stack import render as stack_render
-from deploy.utf8_locale import UTF8, needs_widening_bash
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash
 
 DEPLOY = Path(__file__).resolve().parent
 INIT_HOST = DEPLOY / 'control-plane' / 'init-host.sh'
@@ -184,20 +184,20 @@ class InitHost(unittest.TestCase):
 
     @needs_widening_bash
     def test_a_utf8_locale_does_not_widen_the_absolute_path_check(self):
-        done = self.run_script(check=False, env={'LC_ALL': UTF8, 'LIWAN_DOCKER_CONFIG_DIR': '/srv/caf\u00e9/x'})
+        done = self.run_script(check=False, env={**UTF8_ENV, 'LIWAN_DOCKER_CONFIG_DIR': '/srv/caf\u00e9/x'})
         self.assertEqual(2, done.returncode)
         self.assertIn('LIWAN_DOCKER_CONFIG_DIR must be an absolute path', done.stderr)
 
     @needs_widening_bash
     def test_a_utf8_locale_does_not_widen_the_project_name_check(self):
-        done = self.run_script(str(self.env_file), 'liwan-shared-caf\u00e9', check=False, env={'LC_ALL': UTF8})
+        done = self.run_script(str(self.env_file), 'liwan-shared-caf\u00e9', check=False, env=UTF8_ENV)
         self.assertEqual(2, done.returncode)
         self.assertIn('The project name must look like', done.stderr)
 
     @needs_widening_bash
     def test_a_utf8_locale_does_not_widen_the_domain_suffix_check(self):
         self.env_file.write_text(self.env_file.read_text().replace(RESTORE_DOMAIN, 'ex\u00e4mple.com'))
-        done = self.run_script(check=False, env={'LC_ALL': UTF8})
+        done = self.run_script(check=False, env=UTF8_ENV)
         self.assertEqual(2, done.returncode)
         self.assertIn('LIWAN_RESTORE_DOMAIN is not a domain suffix', done.stderr)
 

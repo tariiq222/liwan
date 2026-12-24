@@ -22,15 +22,19 @@ fail() {
 }
 
 is_host() {
+  # grep -x matches line by line, so a value of several lines would pass on any one of them.
+  case "$1" in *'
+'*) return 1 ;; esac
   printf '%s' "$1" | LC_ALL=C grep -Eqx '[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?'
 }
 
-is_port() {
+is_port() (
+  LC_ALL=C  # [0-9] means ASCII digits; the body is a subshell, so nothing leaks
   case "$1" in
     ''|*[!0-9]*) return 1 ;;
   esac
   [ "${#1}" -le 5 ] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
-}
+)
 
 # The host item (host or host:port) of one provider's endpoint.
 host_of() {
