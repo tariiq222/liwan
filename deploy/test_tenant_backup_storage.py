@@ -1,10 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Exercise the registry CLI and encrypted artifact with an isolated S3 transport."""
 import hashlib
+import http.client
 import io
 import json
 import os
 import re
+import signal
 import tarfile
 from pathlib import Path
 from unittest.mock import patch
@@ -25,6 +27,7 @@ EXTERNAL = '77/invoice-47-checksum.pdf'
 LOCAL = '77/local-file'
 PREFIX = '@bucket/tenant_files'
 PAYLOAD = b'invoice bytes from remote'
+UNRELATED = {'90/written-after-the-capture': b'live object the artifact does not name'}
 LOCAL_PAYLOAD = b'local filestore bytes'
 
 
@@ -39,6 +42,29 @@ def locations():
     return {'database': DATABASE, 'source': location('liwan-tenant-acme'),
             'original': location('liwan-tenant-acme'),
             'drills': {DRILL_DATABASE: location('liwan-scratch-acme', DRILL_ENDPOINT)}}
+
+
+class KeptBucket:
+    """The live bucket of a moving workspace: reads are answered, anything else is recorded and fails the test."""
+
+    def __init__(self, name, objects, nothing_created):
+        self.store = FakeS3Transport(name, objects)
+        self.nothing_created = nothing_created
+        self.refuse = {}  # method -> the HTTP status the provider answers, or the error the transport raises
+        self.reads = []  # (method, whether the run had created nothing yet)
+        self.mutations = []
+
+    def __call__(self, request):
+        if request.method not in ('GET', 'HEAD'):
+            self.mutations.append(request.method)
+            raise AssertionError(f'{request.method} reached the kept bucket')
+        self.reads.append((request.method, self.nothing_created()))
+        if request.method in self.refuse:
+            refusal = self.refuse[request.method]
+            if isinstance(refusal, Exception):
+                raise refusal
+            return refusal, {}, b''
+        return self.store(request)
 
 
 class TestRegistryBucketCapture(test_backup.PipelineCase):
@@ -475,3 +501,197 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         self.assertTrue(report['bucket_binding_verified'])
         self.assertEqual(report['bucket_objects_verified'], 0)
         self.assertEqual(self.original_objects.objects, {})
+
+    def keep_setup(self, objects=None):
+        command, stack = self.original_setup()
+        self.record = self.root / 'restore.json'
+        self.original_objects = KeptBucket(self.live_bucket, {EXTERNAL: PAYLOAD, **UNRELATED} if objects is None else objects,
+                                           lambda: not stack.database_exists and not self.record.exists())
+        return [*command, '--keep-bucket'], stack
+
+    def restore_keeping_bucket(self, command, stack, *, pinned=True):
+        """Run the command; whatever its outcome, the bucket saw no write and no key or credential was printed."""
+        kept = self.original_objects
+        before = dict(kept.store.objects)
+        capture = self.capture_cli
+
+        def capture_and_pin():
+            code, out, err = capture()
+            if pinned:
+                command.extend(['--artifact-ref', json.dumps(json.loads(out)['artifact_ref'])])
+            return code, out, err
+
+        with patch.object(self, 'capture_cli', capture_and_pin):
+            code, out, err = self.restore_original_cli(command, stack)
+        self.assertEqual(kept.mutations, [])
+        self.assertEqual(kept.store.objects, before)
+        self.assertTrue(all(nothing_created for _, nothing_created in kept.reads), kept.reads)
+        record = self.record.read_text() if self.record.exists() else ''
+        for secret in (EXTERNAL, Path(EXTERNAL).name, *UNRELATED, 'fixture-access-key', 'fixture-secret-key'):
+            self.assertNotIn(secret, out + err + record)
+        return code, out, err
+
+    def check_keep_refused(self, command, stack, *, pinned=True):
+        code, out, err = self.restore_keeping_bucket(command, stack, pinned=pinned)
+        self.assertEqual(code, cli.EXIT_REFUSED, (out, err))
+        self.assertFalse({'create', 'restore-db', 'unpack', 'drop', 'remove-files'} & set(stack.stages()))
+        self.assertFalse(self.record.exists())
+        self.assertFalse(stack.classification.exists())
+        self.assertEqual(list((self.root / 'state').iterdir()), [])
+        return out, err
+
+    def check_keep_unproven(self, counts, command, stack):
+        out, err = self.check_keep_refused(command, stack)
+        self.assertEqual(json.loads(out), {'status': 'refused', 'reason': 'kept_bucket_unproven'})
+        self.assertIn(counts, err)
+
+    def check_keep_rolled_back(self, command, stack):
+        code, out, err = self.restore_keeping_bucket(command, stack)
+        self.assertEqual(code, cli.EXIT_NOT_VERIFIED, (out, err))
+        self.assertIn('drop', stack.stages())
+        self.assertFalse(stack.database_exists)
+        self.assertFalse(stack.files_exist)
+        self.assertFalse(stack.classification.exists())
+        record = json.loads(out)
+        self.assertEqual((record['restore_verified'], record['bucket_mode'], record['rollback_incomplete']), (False, 'keep', []))
+        return record
+
+    def test_restore_original_keeps_a_live_bucket_that_proves_every_external_object(self):
+        self.duplicate_attachment = True
+        command, stack = self.keep_setup()
+        reserved = []
+        stack.after['create'] = lambda: reserved.append(json.loads(self.record.read_text()))
+        code, out, err = self.restore_keeping_bucket(command, stack)
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(self.original_objects.reads, [('HEAD', True), ('GET', True)])
+        record = json.loads(out)
+        self.assertEqual([(entry['status'], entry['bucket_mode']) for entry in (*reserved, record)],
+                         [('started', 'keep'), ('restored', 'keep')])
+        self.assertTrue(record['restore_verified'])
+        self.assertTrue(record['bucket_binding_verified'])
+        self.assertEqual((record['bucket_references'], record['bucket_objects_verified']), (1, 1))
+        self.assertTrue(stack.database_exists and stack.classification.exists())
+        with tarfile.open(fileobj=io.BytesIO(stack.unpacked)) as unpacked:
+            self.assertEqual(unpacked.getnames(), [LOCAL])
+
+    def test_restore_original_keeps_a_bound_bucket_the_artifact_references_nothing_in(self):
+        self.external_attachment = False
+        command, stack = self.keep_setup()
+        code, out, err = self.restore_keeping_bucket(command, stack)
+        self.assertEqual((code, err), (0, ''))
+        record = json.loads(out)
+        self.assertEqual((record['bucket_references'], record['bucket_objects_verified']), (0, 0))
+        self.assertTrue(record['bucket_binding_verified'])
+
+    def test_restore_original_refuses_to_keep_a_bucket_that_misses_an_object(self):
+        self.check_keep_unproven('1 missing, 0 altered, 0 of another size', *self.keep_setup(UNRELATED))
+
+    def test_restore_original_refuses_to_keep_an_altered_object_of_the_same_size(self):
+        self.check_keep_unproven('0 missing, 1 altered, 0 of another size', *self.keep_setup({EXTERNAL: b'!' * len(PAYLOAD)}))
+
+    def test_restore_original_refuses_to_keep_an_altered_object_of_another_size(self):
+        self.check_keep_unproven('0 missing, 0 altered, 1 of another size', *self.keep_setup({EXTERNAL: PAYLOAD + b'!'}))
+
+    def test_restore_original_refuses_to_keep_a_bucket_it_may_not_read(self):
+        command, stack = self.keep_setup()
+        self.original_objects.refuse['HEAD'] = 403
+        self.check_keep_unproven('0 missing, 0 altered, 1 of another size or unreadable', command, stack)
+
+    def test_restore_original_refuses_to_keep_a_bucket_whose_download_is_denied(self):
+        command, stack = self.keep_setup()
+        self.original_objects.refuse['GET'] = 403
+        self.check_keep_unproven('0 missing, 0 altered, 1 of another size or unreadable', command, stack)
+
+    def test_restore_original_refuses_to_keep_a_bucket_that_answers_a_broken_status_line(self):
+        command, stack = self.keep_setup()
+        self.original_objects.refuse['HEAD'] = http.client.BadStatusLine(f'broken {EXTERNAL}')
+        self.check_keep_unproven('0 missing, 0 altered, 1 of another size or unreadable', command, stack)
+
+    def test_restore_original_refuses_to_keep_a_bucket_whose_download_is_truncated(self):
+        command, stack = self.keep_setup()
+        self.original_objects.refuse['GET'] = http.client.IncompleteRead(PAYLOAD[:3], len(PAYLOAD) - 3)
+        self.check_keep_unproven('0 missing, 0 altered, 1 of another size or unreadable', command, stack)
+
+    def test_restore_original_counts_a_server_error_of_a_kept_bucket_as_unreadable(self):
+        command, stack = self.keep_setup()
+        self.original_objects.refuse['GET'] = 500
+        self.check_keep_unproven('0 missing, 0 altered, 1 of another size or unreadable', command, stack)
+
+    def test_restore_original_reports_a_transient_failure_of_a_kept_bucket_as_transient(self):
+        command, stack = self.keep_setup()
+        self.original_objects.refuse['GET'] = 503
+        out, err = self.check_keep_refused(command, stack)
+        self.assertEqual(out, '')
+        self.assertIn('temporarily unavailable', err)
+
+    def test_restore_original_refuses_to_keep_a_bucket_with_a_mismatched_runtime_key(self):
+        command, stack = self.keep_setup()
+        self.tenant_location['original']['secret_key'] = 'rotated-runtime-key'
+        self.write_config()
+        _out, err = self.check_keep_refused(command, stack)
+        self.assertIn('storage binding', err)
+        self.assertNotIn('rotated-runtime-key', err)
+        self.assertEqual(self.original_objects.reads, [])
+
+    def test_restore_original_refuses_to_keep_another_bucket_than_the_dump_names(self):
+        command, stack = self.keep_setup()
+        self.tenant_location['original']['bucket'] = 'liwan-tenant-other'
+        self.write_config()
+        _out, err = self.check_keep_refused(command, stack)
+        self.assertIn('storage binding', err)
+        self.assertEqual(self.original_objects.reads, [])
+
+    def test_restore_original_refuses_to_keep_a_bucket_that_is_not_configured(self):
+        command, stack = self.keep_setup()
+        del self.tenant_location['original']
+        self.write_config()
+        _out, err = self.check_keep_refused(command, stack)
+        self.assertIn('--keep-bucket needs a configured original', err)
+        self.assertEqual(stack.calls, [])
+
+    def check_keep_needs_a_pin(self, *selection):
+        command, stack = self.keep_setup()
+        _out, err = self.check_keep_refused([*command, *selection], stack, pinned=False)
+        self.assertIn('--keep-bucket needs --artifact-ref', err)
+        self.assertEqual((stack.calls, self.original_objects.reads), ([], []))
+
+    def test_restore_original_refuses_to_keep_a_bucket_with_the_newest_artifact(self):
+        self.check_keep_needs_a_pin()
+
+    def test_restore_original_refuses_to_keep_a_bucket_with_an_artifact_chosen_by_its_time(self):
+        self.check_keep_needs_a_pin('--captured-at', '2026-11-08T000000Z')
+
+    def test_restore_original_refuses_to_keep_a_bucket_for_an_artifact_without_a_storage_record(self):
+        self.external_attachment = False
+        command, stack = self.keep_setup()
+        answer = stack.answer
+        stack.answer = lambda stage, arguments, kwargs: (
+            '-- PostgreSQL database dump\n-- PostgreSQL database dump complete\n' if stage == 'inspect-storage'
+            else answer(stage, arguments, kwargs))
+        _out, err = self.check_keep_refused(command, stack)
+        self.assertIn('lacks the expected original storage binding', err)
+        self.assertEqual(self.original_objects.reads, [])
+
+    def test_restore_original_leaves_a_kept_bucket_alone_when_the_attachment_read_back_fails(self):
+        command, stack = self.keep_setup()
+        self.change_read_back = lambda rows: rows[1:]
+        record = self.check_keep_rolled_back(command, stack)
+        self.assertIn('attachment count', record['failure']['reason'])
+
+    def test_restore_original_leaves_a_kept_bucket_alone_when_a_stage_fails(self):
+        command, stack = self.keep_setup()
+        stack.fail['check-files'] = 'attachment_bytes'
+        record = self.check_keep_rolled_back(command, stack)
+        self.assertEqual(record['failure'], {'stage': 'check-files', 'reason': 'attachment_bytes'})
+
+    def test_restore_original_leaves_a_kept_bucket_alone_when_it_is_terminated(self):
+        command, stack = self.keep_setup()
+        stack.after['restore-db'] = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        record = self.check_keep_rolled_back(command, stack)
+        self.assertEqual(record['failure'], {'stage': 'terminated', 'reason': 'SIGTERM'})
+
+    def test_restore_original_without_the_flag_refuses_a_bucket_that_holds_the_same_objects(self):
+        command, stack = self.keep_setup()
+        command.remove('--keep-bucket')
+        _out, err = self.check_keep_refused(command, stack)
+        self.assertIn('not empty', err)

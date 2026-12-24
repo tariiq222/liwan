@@ -16,5 +16,5 @@ type Story = StoryObj<typeof meta>
 export const NothingChosen: Story = { name: 'بلا اختيار', args: { modelValue: [] } }
 export const SomeChosen: Story = { name: 'اختيار جزئي', args: { modelValue: ['finance.invoice.paid', 'subscription.created'] } }
 export const WithUnavailable: Story = { name: 'حدث لم يعد متاحًا', args: { modelValue: ['finance.invoice.paid', 'hr.leave.approved'] } }
-export const Disabled: Story = { name: 'معطّل أثناء الحفظ', args: { modelValue: ['crm.lead.created'], disabled: true } }
+export const Disabled: Story = { name: 'معطّل أثناء الحفظ', args: { modelValue: ['subscription.created'], disabled: true } }
 export const NoTypes: Story = { name: 'لا أحداث', args: { items: [], modelValue: [] } }

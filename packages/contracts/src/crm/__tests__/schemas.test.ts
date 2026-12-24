@@ -200,6 +200,7 @@ describe('CRM opportunity probability', () => {
     active: true,
     created_at: '2026-10-28T09:00:00Z',
     properties: [{ key: 'sector', label: 'القطاع', type: 'selection', options: [{ key: 'retail', label: 'تجزئة' }], value: 'retail' }],
+    references: [],
   }
 
   it('carries the chance to win as a percentage from 0 to 100', () => {
