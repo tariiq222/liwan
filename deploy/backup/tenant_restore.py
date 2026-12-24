@@ -17,15 +17,12 @@ import inspect
 import json
 import os
 import shlex
-import shutil
 import socket
-import stat
 import subprocess
 import tarfile
-import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
 from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -63,7 +60,17 @@ from deploy.release.tenant_postgres import (
     tenant_isolation_sql,
 )
 from deploy.release.tenant_template import classification
-from deploy.restore.record import replace_record, write_new_file
+from deploy.restore.record import (
+    audit_facts,
+    failure_of,
+    json_bytes,
+    private_work_directory,
+    remove_work_directories,
+    replace_record,
+    require_new_record,
+    require_reason,
+    write_new_file,
+)
 from deploy.restore.stack import (
     DB_SERVICE,
     DB_SERVICES,
@@ -77,7 +84,7 @@ from deploy.restore.stack import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Iterator, Mapping
     from datetime import datetime
 
     from deploy.backup.keyring import Keyring
@@ -87,6 +94,9 @@ if TYPE_CHECKING:
 AI_ROLE = 'liwan_ai'
 # The AI role's grants and schema in a tenant database: the file the operator also runs.
 AI_TENANT_SCHEMA = Path(__file__).resolve().parents[1] / 'ai' / 'tenant_schema.sql'
+STORAGE_TABLE = 'fs_storage'
+# How long a drop waits for the server process of a killed run to end before it goes on.
+ORPHAN_STOP_MILLISECONDS = 30_000
 
 
 class ArchiveRefusedError(BackupError):
@@ -176,12 +186,17 @@ def drop_template_script(database: str, service: str) -> str:
     database is gone: a run killed anywhere is finished by the next one. An interrupted drop leaves a database that
     PostgreSQL marks invalid (``datconnlimit`` -2) and lets nobody alter any more, only drop.
 
+    A server process goes on with its CREATE DATABASE after the client that asked for it was killed, and the copy would
+    appear once this drop is over. So such a process is ended first, and an interrupted DROP with it.
+
     A database that is open and no template is in no state a copy is ever in, but in the state of every live tenant: it is
     refused as ``database_not_a_copy`` before anything changes.
     """
     name, literal = identifier(database), f"'{database}'"
     present = f'FROM pg_database WHERE datname = {literal}'
     statements = (
+        (f'SELECT pg_terminate_backend(pid, {ORPHAN_STOP_MILLISECONDS}) FROM pg_stat_activity WHERE pid <> pg_backend_pid() '
+         f"AND state = 'active' AND query ~ '^(CREATE|DROP) DATABASE ' AND position('{name}' IN query) > 0;"),
         (f'DO $$ BEGIN IF EXISTS (SELECT 1 {present} AND datallowconn AND NOT datistemplate) '
          "THEN RAISE EXCEPTION 'database_not_a_copy'; END IF; END $$;"),
         f"SELECT 'REVOKE CONNECT ON DATABASE {name} FROM PUBLIC' {present} \\gexec",
@@ -313,42 +328,12 @@ for _,name,checksum,size in attachments:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Restore under the original name (``python3 -B -m deploy.backup restore-original``).
-#
-# One tenant's newest retention artifact is restored under the database name and filestore its published registry
-# binding names, on a host whose database and filestore are gone. Everything it creates this run is removed again when a
-# stage or the read-back fails, and nothing that existed before the run is ever dropped or overwritten. The attachment
-# bucket is either empty and filled from the artifact, or, for a workspace that moves to another host, kept: only read.
+# The steps ``restore-original`` below and the restore beside a live database (``deploy/restore/prepare.py``) share.
 # ---------------------------------------------------------------------------------------------------------------------
-
-RECORD_SCHEMA_VERSION = 1
-MAX_REASON_CHARACTERS = 500
-EFFECT_CONTAINER_MARK = '-effect-'
-WORK_DIRECTORY_PREFIX = '.restore-original-'
-WORK_DIRECTORY_MODE = 0o700
-# What a record says was done with the attachment bucket: it had to be empty, or it was kept and only read.
-BUCKET_MODE_EMPTY = 'empty'
-BUCKET_MODE_KEEP = 'keep'
-
-
-class KeptBucketUnprovenError(NamedRefusalError):
-    """The bucket to keep does not hold every external object of the artifact, byte for byte.
-
-    The message carries counts only: an attachment key is tenant data. ``unconfirmed`` is an object the bucket holds with
-    another size, or one this run could not read: the storage client reports both as one failure. The second may be a
-    passing fault of the provider (HTTP 500, a dropped connection, a truncated body), because only what the client calls
-    transient (HTTP 429, 502, 503 and 504, a timeout) ends the run as :class:`deploy.s3_client.TransientStorageError`.
-    """
-
-    CODE = 'kept_bucket_unproven'
-
-    def __init__(self, missing: int, altered: int, unconfirmed: int) -> None:
-        super().__init__(f'the bucket to keep does not prove the external objects of the artifact: {missing} missing, '
-                         f'{altered} altered, {unconfirmed} of another size or unreadable')
 
 
 def bound_database(tenant: str, binding: Mapping[str, object]) -> str:
-    """The one database a restore of ``tenant`` may create: the one the registry binds, valid as a PostgreSQL identifier."""
+    """The one database a restore of ``tenant`` may work for: the one the registry binds, valid as a PostgreSQL identifier."""
     require(not binding['retired'], f'tenant {tenant} is retired: its workspace is deleted, nothing is restored')
     database = binding['database']
     require(isinstance(database, str) and database == binding['filestore'], 'the registry binding is malformed')
@@ -358,6 +343,222 @@ def bound_database(tenant: str, binding: Mapping[str, object]) -> str:
         message = 'the registered database is not a name this restore can create'
         raise BackupError(message) from None
     return database
+
+
+def restore_pin(
+    store: ObjectStore, keyring: Keyring, *, tenant: str, database: str,
+    artifact_ref: PinnedArtifact | None, captured_at: str | None,
+) -> PinnedArtifact:
+    """The one artifact to restore: the reference given, the retention artifact of a stamp, or the newest one."""
+    if artifact_ref is not None:
+        artifact_ref.require_binding(tenant, database)
+        return artifact_ref
+    if captured_at is not None:  # keep the exact-stamp guard for the manual operator command
+        moment = parse_stamp(captured_at)
+        refs = [ref for group in footprints(store, tenant, kinds=CAPTURE_KINDS).values()
+                for ref in group if ref.captured_at == moment]
+        require(bool(refs), f'tenant {tenant!r} has no complete artifact captured at {captured_at}')
+        require(all(ref.kind != KIND_CANDIDATE for ref in refs), 'a candidate artifact is an operator copy; use a retention artifact reference')
+        require(len(refs) == 1, 'more than one artifact at the requested time; use --artifact-ref')
+        return pin_artifact(store, keyring, refs[0], database)
+    return select_pinned(store, keyring, source=tenant, scope=database)
+
+
+def require_disk_room(stack: Stack, manifest: BackupManifest, *, fetched: bool) -> None:
+    """Both disks hold the restore at its largest; asked before the fetch, and again before anything is created."""
+    answer = stack.odoo_script('storage', DOCKER_DISK_SCRIPT)
+    try:
+        docker = Disk.from_figures(json.loads(answer))
+    except ValueError:
+        raise RestoreStageError('storage', 'unreadable_answer_ValueError') from None
+    require_restore_storage(Disk.of(stack.runtime.state_dir), docker, manifest, fetched=fetched)
+
+
+def fetch_and_check(
+    store: ObjectStore, keyring: Keyring, pin: PinnedArtifact, destination: Path, *, database: str, runner: Callable[..., object],
+) -> tuple[FetchedArtifact, dict[str, object]]:
+    """The artifact opened at ``destination``, checked against the registry and against its own digests."""
+    try:
+        fetched = fetch_artifact(store, pin.ref, destination, keyring=keyring, runner=runner,
+                                 expected_manifest_sha256=pin.manifest_sha256)
+    except OSError as error:
+        raise BackupError(f'the artifact could not be fetched into the state directory: {error.strerror}') from error
+    source_manifest = load_manifest_integrity(fetched.artifact_dir / MANIFEST_NAME)
+    require(source_manifest['db_name'] == database,
+            'the artifact was captured from another database than the one the registry binds')
+    integrity = check_backup_integrity(source_manifest, fetched.artifact_dir / DATABASE_MEMBER, fetched.artifact_dir)
+    require(not integrity['mismatches'] and not integrity['missing_objects'],
+            'the artifact does not match what its manifest pinned')
+    return fetched, integrity
+
+
+@contextmanager
+def dump_table(stack: Stack, artifact_dir: Path, work: Path, table: str, *, stage: str) -> Iterator[Path]:
+    """One table of the artifact's dump as the script ``pg_restore`` prints for it, read without a database.
+
+    It holds tenant rows, so it lives in the private work directory and is gone when the block ends.
+    """
+    restore_argv = build_pg_restore_table_argv(table=table, container=True)
+    with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
+        data = stack.db_script(stage, f'exec {shlex.join(restore_argv)}', table, stdin=dump)
+    script = work / f'{table}.sql'
+    write_new_file(script, data.encode('utf-8'), 0o600)
+    try:
+        yield script
+    finally:
+        script.unlink()
+
+
+def dump_storage_rows(stack: Stack, artifact_dir: Path, work: Path) -> list[tuple]:
+    """The storage record of the artifact's dump: no row for a workspace that keeps its files on the host."""
+    with dump_table(stack, artifact_dir, work, STORAGE_TABLE, stage='inspect-storage') as script:
+        return storage_rows_from_dump(script)
+
+
+def bound_bucket(
+    rows: list[tuple], storage: TenantStorage, external_keys: Iterable[str], *, require_runtime_keys: bool,
+) -> bucket.TenantBucket:
+    """The tenant's own bucket, once the dump's storage ``rows`` and every external key match the trusted binding."""
+    require(len(rows) == 1 and rows[0][0] == STORAGE_CODE, 'the artifact has an unexpected storage binding')
+    remote = storage.original_bucket()
+    require_storage_record(rows, storage.original, require_runtime_keys=require_runtime_keys)
+    target = bucket.TenantBucket(None, remote, STORAGE_CODE)
+    for key in external_keys:
+        target.remote_key(key)
+    return target
+
+
+@dataclass(frozen=True)
+class ExternalObjects:
+    """What the bucket holds of an artifact's external objects: the keys it lacks, and how many it does not prove.
+
+    ``unconfirmed`` is an object the bucket holds with another size, or one this run could not read: the storage client reports
+    both as one failure. The second may be a passing fault of the provider (HTTP 500, a dropped connection, a truncated
+    body), because only what the client calls transient (HTTP 429, 502, 503 and 504, a timeout) ends the comparison as
+    :class:`deploy.s3_client.TransientStorageError`.
+    """
+
+    missing: list[str]
+    altered: int
+    unconfirmed: int
+
+
+def compare_external_objects(target: bucket.TenantBucket, objects: Path, digests: Mapping[str, str]) -> ExternalObjects:
+    """Read every external object back from the bucket and compare it with the artifact; nothing is written."""
+    missing, altered, unconfirmed = [], 0, 0
+    for key, digest in digests.items():
+        try:
+            if target.readback_sha256(key, (objects / key).stat().st_size) != digest:
+                altered += 1
+        except s3_client.TransientStorageError:
+            raise  # says nothing about the object: the operator runs the command again
+        except s3_client.ObjectNotFound:
+            missing.append(key)
+        except (s3_client.StorageError, http.client.HTTPException):
+            # A storage message can name the key, so only the count goes on; the transport lets a broken HTTP answer through.
+            unconfirmed += 1
+    return ExternalObjects(missing, altered, unconfirmed)
+
+
+@dataclass(frozen=True)
+class PackedFiles:
+    """The tar of the artifact's local files, and what it must hold."""
+
+    archive: Path
+    count: int
+    size: int
+
+
+def pack_files(fetched: FetchedArtifact, work: Path, index: Mapping[str, str]) -> PackedFiles:
+    objects = fetched.artifact_dir / OBJECTS_DIRECTORY
+    keys = [key for key in index if not bucket.is_external_key(key)]
+    count, size = fetched.manifest.contents_object_count, fetched.manifest.contents_object_bytes
+    if len(keys) != count:
+        # The already verified aggregate includes the remote objects. Only pack and budget the local subset.
+        count = len(keys)
+        size = sum((objects / key).stat().st_size for key in keys)
+    packed = PackedFiles(work / 'filestore.tar', count, size)
+    pack_objects(objects, keys, packed.archive)
+    validate_archive(packed.archive, count, size)
+    return packed
+
+
+def unpack_files(stack: Stack, database: str, packed: PackedFiles) -> None:
+    """Write the packed files as the filestore of ``database``; ``target_exists`` means it was there and is untouched."""
+    with packed.archive.open('rb') as source:
+        stack.odoo_script('unpack', unpack_filestore_script(database, packed.count, packed.size), stdin=source)
+
+
+def check_restored_attachments(
+    stack: Stack, database: str, query: Callable[[str], str], fetched: FetchedArtifact, index: dict[str, str],
+    target: bucket.TenantBucket | None,
+) -> tuple[int, list[str], int]:
+    """Check the pinned inventory and the local runtime bytes in bounded batches.
+
+    Answers the objects the rows name, the first one that names a bucket the run has no binding for, and the external ones.
+    """
+    rows = attachment_rows(query, fetched.manifest.attachment_count)
+    missing = []
+
+    def local_rows():
+        for name, reference in rows:
+            if BUCKET_REFERENCE_SEPARATOR in name:
+                if not missing:
+                    missing.append(name)  # One unexpected reference suffices to fail the restore.
+            else:
+                yield name, reference
+
+    if target is not None:
+        references = attachment_references(index, rows, target.reference_key)
+        require_attachment_bytes(fetched.artifact_dir, references)
+        external = sum(bucket.is_external_key(key) for key in references)
+    else:
+        references = attachment_references(index, local_rows(), bucket.filestore_reference_key)
+        external = len(missing)
+
+    local = ((key, ref.sha1, ref.size) for key, ref in references.items() if not bucket.is_external_key(key))
+    numbered = ((number, *row) for number, row in enumerate(local, 1))
+    while batch := list(islice(numbered, ATTACHMENT_PAGE_SIZE)):
+        stack.odoo_script('check-files', check_files_script(database), input=json.dumps(batch, separators=(',', ':')))
+    return len(references) + len(missing), missing, external
+
+
+@contextmanager
+def readable_answers() -> Iterator[None]:
+    """An answer that is not what the query promised (a count that is no number, rows that are no JSON) fails the read-back."""
+    try:
+        yield
+    except (ValueError, TypeError, KeyError, IndexError) as error:
+        raise RestoreStageError('verify', f'unreadable_answer_{type(error).__name__}') from error
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Restore under the original name (``python3 -B -m deploy.backup restore-original``).
+#
+# One tenant's newest retention artifact is restored under the database name and filestore its published registry
+# binding names, on a host whose database and filestore are gone. Everything it creates this run is removed again when a
+# stage or the read-back fails, and nothing that existed before the run is ever dropped or overwritten. The attachment
+# bucket is either empty and filled from the artifact, or, for a workspace that moves to another host, kept: only read.
+# ---------------------------------------------------------------------------------------------------------------------
+
+EFFECT_CONTAINER_MARK = '-effect-'
+WORK_DIRECTORY_PREFIX = '.restore-original-'
+# What a record says was done with the attachment bucket: it had to be empty, or it was kept and only read.
+BUCKET_MODE_EMPTY = 'empty'
+BUCKET_MODE_KEEP = 'keep'
+
+
+class KeptBucketUnprovenError(NamedRefusalError):
+    """The bucket to keep does not hold every external object of the artifact, byte for byte.
+
+    The message carries counts only: an attachment key is tenant data. See :class:`ExternalObjects` for the three.
+    """
+
+    CODE = 'kept_bucket_unproven'
+
+    def __init__(self, missing: int, altered: int, unconfirmed: int) -> None:
+        super().__init__(f'the bucket to keep does not prove the external objects of the artifact: {missing} missing, '
+                         f'{altered} altered, {unconfirmed} of another size or unreadable')
 
 
 @dataclass(frozen=True)
@@ -383,10 +584,8 @@ class RestoreRequest:
                 '--keep-bucket needs --artifact-ref: the pin of the capture taken after the old copy was locked')
         require(self.captured_at is None or self.artifact_ref is None,
                 '--captured-at and --artifact-ref are mutually exclusive')
-        require(0 < len(self.reason) <= MAX_REASON_CHARACTERS and self.reason.isprintable(),
-                f'--reason must be one printable line of at most {MAX_REASON_CHARACTERS} characters')
-        require(self.record_path.is_absolute() and self.record_path.parent.is_dir() and not os.path.lexists(self.record_path),
-                '--record must be a new absolute path in an existing directory')
+        require_reason(self.reason)
+        require_new_record(self.record_path)
 
     @property
     def database(self) -> str:
@@ -407,28 +606,6 @@ class _Created:
     files: bool = False
     classification: bool = False
     problems: list[str] = field(default_factory=list)
-
-
-def _restore_pin(store: ObjectStore, keyring: Keyring, request: RestoreRequest, database: str) -> PinnedArtifact:
-    if request.artifact_ref is not None:
-        request.artifact_ref.require_binding(request.tenant, database)
-        return request.artifact_ref
-    if request.captured_at is not None:  # keep the exact-stamp guard for the manual operator command
-        moment = parse_stamp(request.captured_at)
-        refs = [ref for group in footprints(store, request.tenant, kinds=CAPTURE_KINDS).values()
-                for ref in group if ref.captured_at == moment]
-        require(bool(refs), f'tenant {request.tenant!r} has no complete artifact captured at {request.captured_at}')
-        require(all(ref.kind != KIND_CANDIDATE for ref in refs), 'a candidate artifact is an operator copy; use a retention artifact reference')
-        require(len(refs) == 1, 'more than one artifact at the requested time; use --artifact-ref')
-        return pin_artifact(store, keyring, refs[0], database)
-    return select_pinned(store, keyring, source=request.tenant, scope=database)
-
-
-def _failure_of(error: BaseException) -> dict[str, str]:
-    """What a record says about a failure: the stage and a stable reason; for an OS error its type, never its text."""
-    if isinstance(error, OSError):
-        return {'stage': 'restore', 'reason': type(error).__name__}
-    return {'stage': getattr(error, 'stage', 'restore'), 'reason': getattr(error, 'reason', str(error))}
 
 
 def restore_original(
@@ -453,7 +630,8 @@ def restore_original(
     database = request.database
     require(request.attachment_storage is None or request.attachment_storage.database == database,
             'original attachment storage disagrees with the registry')
-    pin = _restore_pin(store, keyring, request, database)
+    pin = restore_pin(store, keyring, tenant=request.tenant, database=database, artifact_ref=request.artifact_ref,
+                      captured_at=request.captured_at)
     manifest = require_pinned(store, keyring, pin)
     hold = ReleaseHold(lock_directory())
     if hold.acquire([database], wait_seconds=0):
@@ -522,14 +700,10 @@ class _OriginalRestore:
                 f'the registry no longer binds tenant {self.request.tenant} to database {self.database}')
 
     def require_room(self, manifest: BackupManifest, *, fetched: bool) -> None:
-        """Both disks hold the restore at its largest; asked before the fetch, and again before anything is created."""
-        answer = self.stack.odoo_script('storage', DOCKER_DISK_SCRIPT)
         try:
-            require_restore_storage(Disk.of(self.request.runtime.state_dir), Disk.from_figures(json.loads(answer)), manifest, fetched=fetched)
+            require_disk_room(self.stack, manifest, fetched=fetched)
         except StorageInsufficientError as refusal:
             raise RestoreStageError('storage', refusal.CODE) from None
-        except ValueError:
-            raise RestoreStageError('storage', 'unreadable_answer_ValueError') from None
 
     def require_empty(self) -> None:
         require(not self.stack.database_exists(self.database), f'database {self.database} already exists')
@@ -545,58 +719,22 @@ class _OriginalRestore:
             raise BackupError(f'{path} cannot be read: {error.strerror}') from error
         require(same, f'{path} exists and is not the classification of {self.database}')
 
-    def fetch_and_check(self, pin: PinnedArtifact, work: Path):
-        """The artifact in the private work directory, checked against the registry and against its own digests."""
-        try:
-            fetched = fetch_artifact(self.store, pin.ref, work / 'artifact', keyring=self.keyring, runner=self.runner,
-                                     expected_manifest_sha256=pin.manifest_sha256)
-        except OSError as error:
-            raise BackupError(f'the artifact could not be fetched into the state directory: {error.strerror}') from error
-        source_manifest = load_manifest_integrity(fetched.artifact_dir / MANIFEST_NAME)
-        require(source_manifest['db_name'] == self.database,
-                'the artifact was captured from another database than the one the registry binds')
-        integrity = check_backup_integrity(source_manifest, fetched.artifact_dir / DATABASE_MEMBER, fetched.artifact_dir)
-        require(not integrity['mismatches'] and not integrity['missing_objects'],
-                'the artifact does not match what its manifest pinned')
-        return fetched, integrity
-
     # -- the run ---------------------------------------------------------------------------------------------------------
-
-    def remove_stale_work_directories(self) -> None:
-        """Remove the decrypted work directory a killed run of THIS database left, or refuse and name it.
-
-        The exclusive hold means no other run of this database is alive, so a directory with this database's name
-        pattern is an earlier crash's, and it is removed only when it is a real directory (no link) owned by the user
-        running this command with mode 0700. Anything else with that name is refused, never deleted. A work directory of
-        another database belongs to a run that may be alive and is never touched.
-        """
-        for entry in sorted(self.request.runtime.state_dir.glob(f'{WORK_DIRECTORY_PREFIX}{self.database}-*')):
-            info = entry.lstat()
-            require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == WORK_DIRECTORY_MODE,
-                    f'{entry} looks like the work directory of an earlier run but is not provably this command\'s: '
-                    'check it and remove it by hand')
-            try:
-                shutil.rmtree(entry)
-            except OSError as error:
-                raise BackupError(f'cannot remove the stale work directory {entry}: {error.strerror}') from error
 
     def run(self, pin: PinnedArtifact, manifest: BackupManifest) -> dict[str, object]:
         self.require_not_served()
         self.require_empty()
         self.require_classification_free()
-        self.remove_stale_work_directories()
+        state_dir, prefix = self.request.runtime.state_dir, f'{WORK_DIRECTORY_PREFIX}{self.database}-'
+        remove_work_directories(state_dir, prefix)
         self.require_room(manifest, fetched=False)
-        try:
-            work = tempfile.TemporaryDirectory(prefix=f'{WORK_DIRECTORY_PREFIX}{self.database}-', dir=self.request.runtime.state_dir)
-        except OSError as error:
-            raise BackupError('cannot create the private work directory in the state directory') from error
-        with work:
-            work_path = Path(work.name)
-            fetched, integrity = self.fetch_and_check(pin, work_path)
+        with private_work_directory(state_dir, prefix) as work_path:
+            fetched, integrity = fetch_and_check(self.store, self.keyring, pin, work_path / 'artifact', database=self.database,
+                                                 runner=self.runner)
             index = bucket.parse_index((fetched.artifact_dir / CONTENTS_MEMBER).read_bytes())
             target = self.prepare_bucket(fetched.artifact_dir, work_path, index)
             try:
-                write_new_file(self.request.record_path, self._record_bytes('started', None, False, fetched, None), 0o644)
+                write_new_file(self.request.record_path, json_bytes(self._record('started', None, False, fetched, None)), 0o644)
             except OSError as error:
                 raise BackupError('cannot write the record') from error
             return self.mutate(fetched, integrity, work_path, index, target)
@@ -606,55 +744,27 @@ class _OriginalRestore:
 
         The bucket must be empty, or with ``keep_bucket`` hold every external object of the artifact already.
         """
-        external_keys = [key for key in index if bucket.is_external_key(key)]
+        external = {key: digest for key, digest in index.items() if bucket.is_external_key(key)}
         storage = self.request.attachment_storage
-        restore_argv = build_pg_restore_table_argv(table='fs_storage', container=True)
-        with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
-            data = self.stack.db_script('inspect-storage', f'exec {shlex.join(restore_argv)}',
-                                       self.database, stdin=dump)
-        script = work / 'fs_storage.sql'
-        write_new_file(script, data.encode('utf-8'), 0o600)
-        try:
-            rows = storage_rows_from_dump(script)
-            if not rows:
-                require(not external_keys and storage is None,
-                        'the artifact lacks the expected original storage binding')
-                return None
-            require(storage is not None, 'the artifact has no trusted original attachment bucket binding')
-            require(len(rows) == 1 and rows[0][0] == STORAGE_CODE,
-                    'the artifact has an unexpected storage binding')
-            remote = storage.original_bucket()
-            require_storage_record(rows, storage.original, require_runtime_keys=True)
-            if not self.request.keep_bucket:
-                remote.require_empty()
-        finally:
-            script.unlink()
-        self.bucket_binding_verified = True
-        if not external_keys:
+        rows = dump_storage_rows(self.stack, artifact_dir, work)
+        if not rows:
+            require(not external and storage is None, 'the artifact lacks the expected original storage binding')
             return None
-        target = bucket.TenantBucket(None, remote, STORAGE_CODE)
-        for key in external_keys:
-            target.remote_key(key)
+        require(storage is not None, 'the artifact has no trusted original attachment bucket binding')
+        target = bound_bucket(rows, storage, external, require_runtime_keys=True)
+        if not self.request.keep_bucket:
+            target.remote.require_empty()
+        self.bucket_binding_verified = True
+        if not external:
+            return None
         if self.request.keep_bucket:
-            self.prove_kept_objects(target, artifact_dir / OBJECTS_DIRECTORY, {key: index[key] for key in external_keys})
+            self.prove_kept_objects(target, artifact_dir / OBJECTS_DIRECTORY, external)
         return target
 
     def prove_kept_objects(self, target: bucket.TenantBucket, objects: Path, digests: dict[str, str]) -> None:
-        """Read every external object back from the bucket and compare it with the artifact; nothing is written."""
-        missing = altered = unconfirmed = 0
-        for key, digest in digests.items():
-            try:
-                if target.readback_sha256(key, (objects / key).stat().st_size) != digest:
-                    altered += 1
-            except s3_client.TransientStorageError:
-                raise  # says nothing about the object: the operator runs the command again
-            except s3_client.ObjectNotFound:
-                missing += 1
-            except (s3_client.StorageError, http.client.HTTPException):
-                # A storage message can name the key, so only the count goes on; the transport lets a broken HTTP answer through.
-                unconfirmed += 1
-        if missing or altered or unconfirmed:
-            raise KeptBucketUnprovenError(missing, altered, unconfirmed)
+        found = compare_external_objects(target, objects, digests)
+        if found.missing or found.altered or found.unconfirmed:
+            raise KeptBucketUnprovenError(len(found.missing), found.altered, found.unconfirmed)
         self.bucket_objects_verified = len(digests)
 
     def mutate(self, fetched, integrity, work: Path, index: dict[str, str], target: bucket.TenantBucket | None) -> dict[str, object]:
@@ -666,7 +776,7 @@ class _OriginalRestore:
                 self.require_still_not_served()
                 self.write_classification()
         except (BackupError, OSError) as error:
-            verified, failure = False, _failure_of(error)
+            verified, failure = False, failure_of(error)
         except RestoreTerminated as stop:
             verified, failure = False, {'stage': 'terminated', 'reason': stop.signal_name}
         except BaseException:
@@ -700,8 +810,15 @@ class _OriginalRestore:
             stack.db_script('restore-db', restore_database_script(database, DB_SERVICE), database, stdin=dump)
         with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
             stack.db_script('restore-ai', restore_ai_script(DB_SERVICE), database, stdin=dump)
-        self.unpack_files(fetched, work, index)
+        packed = pack_files(fetched, work, index)
+        self.created.files = True
         try:
+            unpack_files(stack, database, packed)
+        except RestoreStageError as error:
+            # The script refuses a target that exists before it writes anything: that filestore is not this run's.
+            self.created.files = error.reason != 'target_exists'
+            raise
+        with readable_answers():
             checks = read_back(self.query, lambda: self.check_attachments(fetched, index, target), integrity)
             if checks['verified'] and target is not None and not self.request.keep_bucket:
                 self.require_still_not_served()
@@ -711,29 +828,6 @@ class _OriginalRestore:
                 self.bucket_objects_verified = bucket.populate(artifact_dir, target, str(contents_sha256),
                                                                external_only=True)
             return checks
-        except (ValueError, TypeError, KeyError, IndexError) as error:
-            # An answer that is not what the query promised (a count that is no number, rows that are no JSON).
-            raise RestoreStageError('verify', f'unreadable_answer_{type(error).__name__}') from error
-
-    def unpack_files(self, fetched: FetchedArtifact, work: Path, index: dict[str, str]) -> None:
-        objects = fetched.artifact_dir / OBJECTS_DIRECTORY
-        keys = [key for key in index if not bucket.is_external_key(key)]
-        count, size = fetched.manifest.contents_object_count, fetched.manifest.contents_object_bytes
-        if len(keys) != count:
-            # The already verified aggregate includes the remote objects. Only pack and budget the local subset.
-            count = len(keys)
-            size = sum((objects / key).stat().st_size for key in keys)
-        archive = work / 'filestore.tar'
-        pack_objects(objects, keys, archive)
-        validate_archive(archive, count, size)
-        self.created.files = True
-        try:
-            with archive.open('rb') as source:
-                self.stack.odoo_script('unpack', unpack_filestore_script(self.database, count, size), stdin=source)
-        except RestoreStageError as error:
-            # The script refuses a target that exists before it writes anything: that filestore is not this run's.
-            self.created.files = error.reason != 'target_exists'
-            raise
 
     def query(self, sql: str) -> str:
         return self.stack.psql('verify-query', ODOO_RUNTIME_ROLE, self.database, sql)
@@ -741,31 +835,9 @@ class _OriginalRestore:
     def check_attachments(
         self, fetched: FetchedArtifact, index: dict[str, str], target: bucket.TenantBucket | None,
     ) -> tuple[int, list[str]]:
-        """Check the pinned inventory and the local runtime bytes in bounded batches."""
-        rows = attachment_rows(self.query, fetched.manifest.attachment_count)
-        missing = []
-
-        def local_rows():
-            for name, reference in rows:
-                if BUCKET_REFERENCE_SEPARATOR in name:
-                    if not missing:
-                        missing.append(name)  # One unexpected reference suffices to fail the restore.
-                else:
-                    yield name, reference
-
-        if target is not None:
-            references = attachment_references(index, rows, target.reference_key)
-            require_attachment_bytes(fetched.artifact_dir, references)
-            self.bucket_references = sum(bucket.is_external_key(key) for key in references)
-        else:
-            references = attachment_references(index, local_rows(), bucket.filestore_reference_key)
-            self.bucket_references = len(missing)
-
-        local = ((key, ref.sha1, ref.size) for key, ref in references.items() if not bucket.is_external_key(key))
-        numbered = ((number, *row) for number, row in enumerate(local, 1))
-        while batch := list(islice(numbered, ATTACHMENT_PAGE_SIZE)):
-            self.stack.odoo_script('check-files', check_files_script(self.database), input=json.dumps(batch, separators=(',', ':')))
-        return len(references) + len(missing), missing
+        referenced, missing, self.bucket_references = check_restored_attachments(
+            self.stack, self.database, self.query, fetched, index, target)
+        return referenced, missing
 
     def write_classification(self) -> None:
         """The last write of the restore: the file that lets Odoo start the tenant."""
@@ -798,20 +870,20 @@ class _OriginalRestore:
 
     def finish(self, fetched, verified: bool, failure, checks) -> dict[str, object]:
         """The final record, replacing the reserved one. A verified restore stays even when the record cannot be written."""
-        record = json.loads(self._record_bytes('restored' if verified else 'not_verified', failure, verified, fetched, checks))
+        record = self._record('restored' if verified else 'not_verified', failure, verified, fetched, checks)
         try:
             replace_record(self.request.record_path, record)
         except OSError:
             record['record_written'] = False
         return record
 
-    def _record_bytes(self, status: str, failure, verified: bool, fetched, checks) -> bytes:
+    def _record(self, status: str, failure, verified: bool, fetched, checks) -> dict[str, object]:
         """The audit record: who, why, what, when and what was proven. It holds no key, password or command output."""
-        elapsed = self.clock() - self.began
         captured_at = fetched.manifest.captured_at
-        finished_at = self.started_at + timedelta(seconds=elapsed)
-        payload = {
-            'schema_version': RECORD_SCHEMA_VERSION,
+        return {
+            **audit_facts(operator=self.environ.get('SUDO_USER') or self.environ.get('LOGNAME') or 'unknown',
+                          reason=self.request.reason, hostname=self.hostname, started_at=self.started_at,
+                          elapsed=self.clock() - self.began, captured_at=captured_at),
             'status': status,
             'tenant': self.request.tenant,
             'database': self.database,
@@ -819,13 +891,6 @@ class _OriginalRestore:
             'artifact_captured_at': captured_at.isoformat(),
             'artifact_kind': fetched.ref.kind,
             'source_manifest_sha256': fetched.manifest_sha256,
-            'operator': self.environ.get('SUDO_USER') or self.environ.get('LOGNAME') or 'unknown',
-            'reason': self.request.reason,
-            'hostname': self.hostname,
-            'started_at': self.started_at.isoformat(),
-            'finished_at': finished_at.isoformat(),
-            'elapsed_seconds': elapsed,
-            'data_loss_window_seconds': (self.started_at - captured_at).total_seconds(),
             'checks': (checks or {}).get('checks', {}),
             'bucket_mode': BUCKET_MODE_KEEP if self.request.keep_bucket else BUCKET_MODE_EMPTY,
             'bucket_references': self.bucket_references,
@@ -837,4 +902,3 @@ class _OriginalRestore:
             'restore_verified': verified,
             'record_written': True,
         }
-        return (json.dumps(payload, indent=2, sort_keys=True) + '\n').encode()

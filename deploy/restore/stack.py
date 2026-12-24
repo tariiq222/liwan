@@ -177,8 +177,8 @@ class Stack:
         argv = ['psql', '-h', DB_SERVICE, '-U', role, '-d', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql]
         return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', client, 'sh', *argv])
 
-    def containers_that_can_run(self) -> list[tuple[str, str]]:
-        """``(name, compose service)`` of every container of the project that is not exited or dead."""
+    def containers(self) -> list[tuple[str, str, str]]:
+        """``(name, compose service, state)`` of every container of the project, in any state."""
         argv = ['docker', 'ps', '-a', '--filter', f'label={COMPOSE_PROJECT_LABEL}={self.runtime.project_name}', '--format',
                 '{{.Names}}|{{.Label "' + COMPOSE_SERVICE_LABEL + '"}}|{{.State}}']
         found = []
@@ -187,10 +187,12 @@ class Stack:
                 continue
             parts = line.split('|')
             require(len(parts) == 3, 'the container list could not be read')
-            name, service, state = parts
-            if state not in STOPPED_STATES:
-                found.append((name, service))
+            found.append(tuple(parts))
         return found
+
+    def containers_that_can_run(self) -> list[tuple[str, str]]:
+        """``(name, compose service)`` of every container of the project that is not exited or dead."""
+        return [(name, service) for name, service, state in self.containers() if state not in STOPPED_STATES]
 
     def serving_containers(self) -> list[str]:
         return [name for name, service in self.containers_that_can_run() if service in SERVING_SERVICES]
