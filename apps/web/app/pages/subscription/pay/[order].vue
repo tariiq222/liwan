@@ -129,21 +129,21 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
 
         <SubscriptionSupportNotice v-if="vendorSupport" />
 
-        <div v-else-if="staleCheckout" class="space-y-3" data-testid="pay-checkout-expired">
+        <div v-if="staleCheckout" class="space-y-3" data-testid="pay-checkout-expired">
           <UAlert color="warning" variant="subtle" role="alert" :title="t('subscription.pay.checkoutExpired.title')" :description="t('subscription.pay.checkoutExpired.description')" />
           <UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>
         </div>
 
-        <UAlert v-else-if="rootRequired" color="warning" variant="subtle" role="status" data-testid="pay-root-company-required" :title="t('subscription.change.rootCompanyRequired')">
+        <UAlert v-else-if="rootRequired && !vendorSupport" color="warning" variant="subtle" role="status" data-testid="pay-root-company-required" :title="t('subscription.change.rootCompanyRequired')">
           <template #actions><UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton></template>
         </UAlert>
 
-        <UAlert v-else-if="!canPay" color="warning" variant="subtle" role="status" data-testid="pay-no-permission" :title="t('subscription.pay.noPermission.title')" :description="t('subscription.pay.noPermission.description')" />
+        <UAlert v-else-if="!canPay && !vendorSupport" color="warning" variant="subtle" role="status" data-testid="pay-no-permission" :title="t('subscription.pay.noPermission.title')" :description="t('subscription.pay.noPermission.description')" />
 
         <!-- A receipt recorded for this invoice waits for finance: neither the card nor the bank details are offered, only this notice. -->
         <UAlert v-else-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" role="status" data-testid="pay-under-review" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" />
 
-        <template v-else>
+        <template v-else-if="canPay">
           <UAlert v-if="trialCheckout" color="info" variant="subtle" role="status" data-testid="pay-trial-early" :title="t('subscription.pay.trialPaidStarts')" />
           <UAlert v-if="lastAttemptOpened && phase === 'choose'" color="warning" variant="subtle" role="status" data-testid="pay-not-completed" :title="t('subscription.status.notCompleted.title')" :description="t('subscription.status.notCompleted.description')" />
           <UAlert v-if="forbidden" color="error" variant="subtle" role="alert" :title="t('subscription.pay.forbidden')" />

@@ -36,7 +36,7 @@ type Session = { role: string; capabilities: string[]; is_root_company: boolean;
 const support: Session = { role: 'vendor', capabilities: EVERYTHING, is_root_company: true, read_only: false }
 const administrator: Session = { ...support, role: 'admin' }
 
-async function mountPage(file: string, session: Session, view: Record<string, unknown> | null = subscription) {
+async function mountPage(file: string, session: Session, view: Record<string, unknown> | null = subscription, reads: { order?: Record<string, unknown>; transfer?: Record<string, unknown> } = {}) {
   const filename = resolve(import.meta.dirname, '../subscription', file)
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
   const script = stripImports(compileScript(descriptor, { id: file }).content).replaceAll('import.meta.client', 'false').replace('export default', 'return')
@@ -48,7 +48,7 @@ async function mountPage(file: string, session: Session, view: Record<string, un
     subscription: vi.fn(async () => { if (!view) throw Object.assign(new Error('none'), { statusCode: 404 }); return view }),
     catalog: vi.fn(async () => ({ plans: [{ id: 'p', name: 'Plan', prices: [] }], bundles: [] })), usage: vi.fn(async () => null),
     branches: vi.fn(async () => ({ items: [] })), trialEndPreview: vi.fn(async () => null),
-    order: vi.fn(async () => order), invoice: vi.fn(async () => invoice), invoices: vi.fn(async () => ({ items: [invoice], total: 1 })), bankTransfer: vi.fn(async () => transfer),
+    order: vi.fn(async () => ({ ...order, ...reads.order })), invoice: vi.fn(async () => invoice), invoices: vi.fn(async () => ({ items: [invoice], total: 1 })), bankTransfer: vi.fn(async () => ({ ...transfer, ...reads.transfer })),
   }
   const caps = customerCapabilities.sessionCustomerCapabilities(session) as string[]
   const bindings = {
@@ -122,6 +122,17 @@ describe('the subscription pages for the vendor support account', () => {
     expect((await mountPage('status.vue', support)).html).toContain('data-testid="order-status"')
     expect((await mountPage('branches.vue', support)).html).toContain('data-component="SubscriptionBranchSummary"')
     expect((await mountPage('invoices/[id].vue', support)).html).toContain('data-testid="bank-transfer"')
+  })
+  it('still reads that a transfer is under review, beside the reason, and that a trial payment request expired', async () => {
+    const review = await mountPage('pay/[order].vue', support, subscription, { transfer: { transfer_under_review: true } })
+    expect(review.html).toContain(NOTICE); expect(review.html).toContain('data-testid="pay-under-review"')
+    const branch = await mountPage('pay/[order].vue', { ...support, is_root_company: false }, subscription, { transfer: { transfer_under_review: true } })
+    expect(branch.html).toContain('data-testid="pay-under-review"')
+    const stale = await mountPage('pay/[order].vue', support, { ...subscription, state: 'trialing' }, { order: { kind: 'renewal' } })
+    expect(stale.html).toContain(NOTICE); expect(stale.html).toContain('data-testid="pay-checkout-expired"')
+    for (const { html } of [review, branch, stale]) { expect(html).not.toContain('data-testid="pay-continue"'); expect(html).not.toContain('data-testid="pay-by-transfer"') }
+    expect((await mountPage('status.vue', support, subscription, { transfer: { transfer_under_review: true } })).html).toContain('data-testid="order-under-review"')
+    expect((await mountPage('invoices/[id].vue', support, subscription, { transfer: { transfer_under_review: true } })).html).toContain('data-testid="bank-transfer-review"')
   })
   it('states the reason on a workspace with no subscription too', async () => {
     expect((await mountPage('index.vue', support, null)).html).toContain(NOTICE)
