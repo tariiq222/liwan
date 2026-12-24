@@ -20,13 +20,14 @@ runtime_command_ok() {
 valid() {
  local name="$1" pid start expected actual command gen
  [[ -f "$state/$name.pid" && -f "$state/$name.start" ]] || return 1
- pid="$(<"$state/$name.pid")"; start="$(<"$state/$name.start")"; start="$(printf '%s' "$start" | xargs)"; [[ "$pid" =~ ^[0-9]+$ && -n "$start" ]] || return 1
+ # The subshells keep LC_ALL=C (ASCII-only ranges) away from ps.
+ pid="$(<"$state/$name.pid")"; start="$(<"$state/$name.start")"; start="$(printf '%s' "$start" | xargs)"; ( LC_ALL=C; [[ "$pid" =~ ^[0-9]+$ && -n "$start" ]] ) || return 1
  actual="$(proc_start "$pid")"; [[ "$actual" == "$start" ]] || return 1
  case "$name" in runtime) expected="";; api) expected="$NODE_BIN/node $ROOT/node_modules/tsx/dist/cli.mjs $ROOT/apps/control-plane/src/main.ts";; worker) expected="$NODE_BIN/node $ROOT/node_modules/tsx/dist/cli.mjs $ROOT/apps/control-plane/src/worker-main.ts";; shared-worker) expected="$NODE_BIN/node $ROOT/node_modules/tsx/dist/cli.mjs $ROOT/apps/control-plane/src/shared-worker-main.ts";; esac
  command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
  if [[ "$name" == runtime ]]; then runtime_command_ok "$command" || return 1
  else [[ "$command" == "$expected" ]] || return 1; fi
- if [[ "$name" != runtime ]]; then [[ -f "$state/$name.generation" && -f "$state/generation" ]] || return 1; gen="$(<"$state/$name.generation")"; [[ "$gen" == "$(<"$state/generation")" && "$gen" =~ ^[a-f0-9]{32}$ ]] || return 1; fi
+ if [[ "$name" != runtime ]]; then [[ -f "$state/$name.generation" && -f "$state/generation" ]] || return 1; gen="$(<"$state/$name.generation")"; ( LC_ALL=C; [[ "$gen" == "$(<"$state/generation")" && "$gen" =~ ^[a-f0-9]{32}$ ]] ) || return 1; fi
 }
 # The shared worker exists only in a shared-tenancy generation, where it is mandatory:
 # a runtime whose worker was stopped alone must not report success.
