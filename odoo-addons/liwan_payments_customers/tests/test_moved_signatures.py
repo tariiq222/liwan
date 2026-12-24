@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""A contact that signed or paid an order and then left its customer: a privacy request about the contact still reaches its
-signature and payment, one about its new company leaves them alone."""
+"""A contact that signed or paid an order and then left its customer: an erase of the contact clears its signature and
+payer details wherever they are, and only its own export shows them."""
 import io
 
 import openpyxl
@@ -10,6 +10,7 @@ from odoo.tests import tagged
 
 from .test_contact_orders import ContactOrdersCase
 from .test_payments_privacy import SIGNATURE_PNG
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments_customers.models import privacy_hooks as payments_hooks
 
 SIGNER = 'The contact in person'
@@ -114,7 +115,7 @@ class TestMovedSignatures(MovedPrivacyCase):
         cells = {cell for rows in sheets.values() for row in rows for cell in row}
         self.assertFalse(cells & {self.old.name, own.name})
 
-    def test_a_request_about_the_new_company_neither_shows_nor_clears_it(self):
+    def test_a_request_about_the_new_company_hides_the_order_and_clears_the_signature(self):
         order = self.sent_order(SIGNER)
         self.leave()
         sheets = self.export(self.new)
@@ -122,26 +123,39 @@ class TestMovedSignatures(MovedPrivacyCase):
         cells = {cell for rows in sheets.values() for row in rows for cell in row}
         self.assertIn(self.contact.name, cells)
         self.assertFalse(cells & {order.name, SIGNER, self.old.name})
-        before = self.rows('sale_order', order.ids)
-        items = self.erase(self.new)
+        before, lines = self.rows('sale_order', order.ids), self.rows('sale_order_line', order.order_line.ids)
+        self.assertEqual(self.erase(self.new)[payments_hooks.ORDER_SIGNATURE_KEY]['count'], 1)
+        self.assertEqual(self.signature(order), (False, False, self.env['res.partner']))
         self.assertEqual(
-            [(items[key]['action'], items[key]['count']) for key in (
-                payments_hooks.ORDER_KEY, payments_hooks.ORDER_SIGNATURE_KEY, payments_hooks.CONTACT_SIGNATURE_KEY,
-            )],
-            [('retain', 0), ('erase', 0), ('retain', 1)],
+            self.changes(before, self.rows('sale_order', order.ids)),
+            {order.id: {'signed_by': (SIGNER, None), 'liwan_signer_id': (self.contact.id, None)}},
         )
-        self.assertEqual(self.changes(before, self.rows('sale_order', order.ids)), {})
+        self.assertEqual(self.changes(lines, self.rows('sale_order_line', order.order_line.ids)), {})
+        self.assertEqual(order.partner_id, self.old)
+
+    def test_the_erase_of_the_new_company_is_refused_when_the_order_cannot_be_written(self):
+        order = self.sent_order(SIGNER)
+        self.leave()
+        self.env['ir.rule'].create({
+            'name': 'moved signatures test: block order writes', 'model_id': self.env['ir.model']._get_id('sale.order'),
+            'domain_force': '[(0, "=", 1)]', 'perm_read': False, 'perm_write': True, 'perm_create': False, 'perm_unlink': False,
+        })
+        preview = self.privacy._liwan_erase_preview(self.new.id)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.privacy._liwan_erase(self.new.id, preview['token'], self.new.name, 'Request')
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
+        self.assertEqual(
+            [item['key'] for item in caught.exception.details['incomplete']], [payments_hooks.ORDER_SIGNATURE_KEY],
+        )
         self.assertEqual(self.signature(order), (SIGNER, True, self.contact))
+        self.assertEqual((self.new.name, self.contact.name), ('New customer', 'Contact'))
 
     def test_a_request_about_an_independent_contact_shows_and_clears_it(self):
         order = self.sent_order(SIGNER)
         self.leave(parent_id=False)
         self.assertEqual(self.contact.commercial_partner_id, self.contact)
         self.assertEqual(self.export(self.contact)[SIGNATURE_SHEET][1:], [(order.name, SIGNER)])
-        items = self.erase()
-        self.assertEqual(
-            [items[key]['count'] for key in (payments_hooks.ORDER_SIGNATURE_KEY, payments_hooks.CONTACT_SIGNATURE_KEY)], [1, 0],
-        )
+        self.assertEqual(self.erase()[payments_hooks.ORDER_SIGNATURE_KEY]['count'], 1)
         self.assertEqual(self.signature(order), (False, False, self.env['res.partner']))
 
     def test_the_requested_party_is_found_above_a_contact_that_is_no_party(self):
@@ -156,7 +170,8 @@ class TestMovedSignatures(MovedPrivacyCase):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestMovedTransactions(MovedPrivacyCase):
-    """What the contact paid for its former customer is that customer's payment record, unless the contact itself asks."""
+    """What the contact paid for its former customer: only the contact's own export shows it, every erase of the contact
+    clears the payer's copy."""
 
     def paid_for_old(self):
         """An order of the former customer the contact paid 40 of 115 for, and the payer's copy the payment holds."""
@@ -170,24 +185,22 @@ class TestMovedTransactions(MovedPrivacyCase):
         self.env.invalidate_all()
         return payment.partner_name, payment.partner_email
 
-    def test_a_request_about_the_new_company_leaves_the_payment_of_the_former_customer(self):
+    def test_a_request_about_the_new_company_hides_the_payment_and_clears_the_payer(self):
         order, payment = self.paid_for_old()
         refund = payment._create_child_transaction(5.0, is_refund=True)
         # Not settled: a recorded payment is an accounting record, which the administrator may not read.
         own = self.paymob_transaction(30.0, sale_order_ids=[Command.set(self.online_order().ids)])
-        copy = self.payer(payment)
         sheets = self.export(self.new)
         self.assertEqual([row[1] for row in sheets['Payment transactions'][1:]], [own.reference])
         cells = {cell for rows in sheets.values() for row in rows for cell in row}
         self.assertFalse(cells & {order.name, payment.reference, refund.reference, self.old.name})
-        items = self.erase(self.new)
+        recorded = (payment.payment_id, payment.payment_id.partner_id, payment.amount, payment.state, order.amount_total)
+        self.assertEqual(self.erase(self.new)[payments_hooks.TRANSACTION_KEY]['count'], 3)
+        self.assertEqual([self.payer(tx) for tx in (payment, refund, own)], [(False, False)] * 3)
         self.assertEqual(
-            [(items[key]['action'], items[key]['count']) for key in (
-                payments_hooks.TRANSACTION_KEY, payments_hooks.CONTACT_TRANSACTION_KEY,
-            )],
-            [('erase', 1), ('retain', 2)],
+            (payment.payment_id, payment.payment_id.partner_id, payment.amount, payment.state, order.amount_total), recorded,
         )
-        self.assertEqual((self.payer(payment), self.payer(refund), self.payer(own)), (copy, copy, (False, False)))
+        self.assertEqual((order.partner_id, payment.payment_id.partner_id), (self.old, self.old))
 
     def test_a_request_about_the_contact_covers_the_payment(self):
         for values in ({'parent_id': self.new.id}, {'parent_id': False}):
@@ -196,10 +209,7 @@ class TestMovedTransactions(MovedPrivacyCase):
                 payment = self.pay(order, 40.0)
                 self.leave(**values)
                 self.assertIn(payment.reference, [row[1] for row in self.export(self.contact)['Payment transactions']])
-                items = self.erase()
-                self.assertEqual(
-                    [items[key]['count'] for key in (payments_hooks.TRANSACTION_KEY, payments_hooks.CONTACT_TRANSACTION_KEY)], [1, 0],
-                )
+                self.assertEqual(self.erase()[payments_hooks.TRANSACTION_KEY]['count'], 1)
                 self.assertEqual((self.payer(payment), payment.amount), ((False, False), 40.0))
                 savepoint.rollback()
                 self.env.invalidate_all()
@@ -212,8 +222,8 @@ class TestMovedTransactions(MovedPrivacyCase):
                 'domain_force': '[(0, "=", 1)]',
             } for model in ('sale.order', 'account.payment', 'account.move')
         ])
-        partners = self.env['liwan.customers.privacy.hooks']._liwan_subject_partners(self.new).with_user(self.admin)
-        Transaction = self.env['payment.transaction'].with_user(self.admin)
         self.assertFalse(self.env['sale.order'].with_user(self.admin).search_count([('id', '=', order.id)]))
-        self.assertFalse(Transaction.search(payments_hooks.transaction_domain(partners)) & payment)
-        self.assertEqual(Transaction.search(payments_hooks.contact_transaction_domain(partners)).ids, payment.ids)
+        self.assertTrue(self.env['payment.transaction'].with_user(self.admin).search_count([('id', '=', payment.id)]))
+        content, _filename, _logged = self.privacy._liwan_export(self.new.id, 'Access request')
+        rows = list(openpyxl.load_workbook(io.BytesIO(content))['Payment transactions'].values)
+        self.assertEqual(len(rows), 1)

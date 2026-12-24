@@ -15,9 +15,7 @@ OWNER = 'liwan_payments_customers'
 ORDER_KEY = 'payment_orders'
 ORDER_LINE_KEY = 'payment_order_lines'
 ORDER_SIGNATURE_KEY = 'payment_order_signatures'
-CONTACT_SIGNATURE_KEY = 'payment_contact_signatures'
 TRANSACTION_KEY = 'payment_transactions'
-CONTACT_TRANSACTION_KEY = 'payment_contact_transactions'
 TOKEN_KEY = 'payment_tokens'
 ERASED_PROVIDER_REF = 'erased-%d'
 # The payer's own copy a transaction takes of the customer when the checkout starts. The gateway reference, the amount,
@@ -29,6 +27,26 @@ TRANSACTION_PERSONAL_FIELDS = (
 
 
 def order_domain(partners):
+    return [('partner_id', 'in', partners.ids)]
+
+
+def order_signature_domain(partners):
+    """The signed orders of ``partners`` and those they signed before they left the customer that keeps the order."""
+    return [
+        '&', '|', ('partner_id', 'in', partners.ids), ('liwan_signer_id', 'in', partners.ids),
+        '|', ('signed_by', '!=', False), ('signature', '!=', False),
+    ]
+
+
+def order_line_domain(partners):
+    return [('order_partner_id', 'in', partners.ids)]
+
+
+def transaction_domain(partners):
+    return [('partner_id', 'in', partners.ids)]
+
+
+def token_domain(partners):
     return [('partner_id', 'in', partners.ids)]
 
 
@@ -46,50 +64,16 @@ def requested_party(partners):
     return party
 
 
-def order_signature_domain(partners):
-    """The signed orders of ``partners``, and those the requested party signed itself before it left the customer that keeps
-    the order. What a contact signed for a former customer is reached by a request about that contact only."""
-    return [
-        '&', '|', ('partner_id', 'in', partners.ids), ('liwan_signer_id', 'in', requested_party(partners).ids),
-        '|', ('signed_by', '!=', False), ('signature', '!=', False),
-    ]
-
-
-def contact_signature_domain(partners):
-    """The orders of other customers that a contact under the requested party signed: another customer's record."""
-    return [
-        ('liwan_signer_id', 'in', (partners - requested_party(partners)).ids), ('partner_id', 'not in', partners.ids),
-    ]
-
-
-def order_line_domain(partners):
-    return [('order_partner_id', 'in', partners.ids)]
-
-
-def other_customer_transaction_domain(partners):
-    """The transactions that paid or refunded a document of a customer ``partners`` do not belong to: an order, an invoice or
-    the recorded payment, their own or their source's. ``any!`` tests the documents without the caller's access to them, so
-    what the caller cannot see is never taken for the subject's own; it only decides which side a transaction is on."""
+def unexported_transaction_domain(partners):
+    """What a contact under the requested party paid or got back for a customer ``partners`` do not belong to: the order, the
+    invoice or the recorded payment, its own or its source's, is that customer's. ``any!`` tests them without the caller's
+    access to them, so what the caller cannot see is never taken for the subject's own; it only decides what is left out."""
     other = Domain('commercial_partner_id', 'not in', partners.commercial_partner_id.ids)
     of_other = Domain('partner_id', 'any!', other)
     documents = Domain('sale_order_ids', 'any!', of_other) | Domain('invoice_ids', 'any!', other) | Domain('payment_id', 'any!', of_other)
-    return documents | Domain('source_transaction_id', 'any!', documents)
-
-
-def transaction_domain(partners):
-    """The transactions of the requested party, and those of the contacts under it that are not for another customer."""
-    return Domain('partner_id', 'in', partners.ids) & (
-        Domain('partner_id', 'in', requested_party(partners).ids) | ~other_customer_transaction_domain(partners)
+    return Domain('partner_id', 'in', (partners - requested_party(partners)).ids) & (
+        documents | Domain('source_transaction_id', 'any!', documents)
     )
-
-
-def contact_transaction_domain(partners):
-    """What a contact under the requested party paid for another customer: that customer's payment record."""
-    return Domain('partner_id', 'in', (partners - requested_party(partners)).ids) & other_customer_transaction_domain(partners)
-
-
-def token_domain(partners):
-    return [('partner_id', 'in', partners.ids)]
 
 
 class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
@@ -97,14 +81,10 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
 
     Orders and their lines are commercial and accounting records: they keep the link to the customer, the numbers,
     the amounts and the ``signed_on`` timestamp, while personal signature copies (``signed_by`` and the ``signature``
-    image attachment) are cleared. An order a contact signed before it left its customer is that customer's: for the
-    contact only the signature is covered, and the export gives the order's number and ``signed_by`` alone. A request about
-    the contact's present company keeps such an order untouched and only counts it: it is another customer's record.
+    image attachment) are cleared, on an order a contact signed before it left the customer that keeps it too.
     A transaction keeps its reference, state, amount and links too, and loses the copy of the payer's name, e-mail,
     phone and address it took at checkout: the payment itself is evidenced by the payment and the posted invoice
     (Finance), whose retention is the law's, and the gateway keeps its own record under its reference.
-    What a contact paid for a former customer follows the rule of its signature: a request about the contact covers it, one
-    about its present company only counts it.
     A saved payment method (a card reference) is archived, and its details and gateway reference are replaced.
     """
     _inherit = 'liwan.customers.privacy.hooks'
@@ -116,9 +96,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
             ORDER_KEY: ('sale.order', order_domain),
             ORDER_LINE_KEY: ('sale.order.line', order_line_domain),
             ORDER_SIGNATURE_KEY: ('sale.order', order_signature_domain),
-            CONTACT_SIGNATURE_KEY: ('sale.order', contact_signature_domain),
             TRANSACTION_KEY: ('payment.transaction', transaction_domain),
-            CONTACT_TRANSACTION_KEY: ('payment.transaction', contact_transaction_domain),
             TOKEN_KEY: ('payment.token', token_domain),
         }
 
@@ -138,15 +116,23 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
             ORDER_KEY: orders,
             ORDER_LINE_KEY: search('sale.order.line', order_line_domain(partners)),
             ORDER_SIGNATURE_KEY: search('sale.order', order_signature_domain(partners)),
-            CONTACT_SIGNATURE_KEY: search('sale.order', contact_signature_domain(partners)),
             TRANSACTION_KEY: search('payment.transaction', transaction_domain(partners)),
-            CONTACT_TRANSACTION_KEY: search('payment.transaction', contact_transaction_domain(partners)),
             TOKEN_KEY: search('payment.token', token_domain(partners)),
         }
 
     @api.model
     def _liwan_subject_export(self, partners):
+        """An erase clears the personal copies of every party it anonymises, wherever they are; an export shows a customer
+        only its own records. What a contact signed or paid for a former customer is in the export of that contact alone,
+        and of an order it signed only the number and ``signed_by``."""
         subject = self._liwan_payments_subject(partners)
+        requested = requested_party(partners)
+        signed_elsewhere = (subject[ORDER_SIGNATURE_KEY] - subject[ORDER_KEY]).filtered(
+            lambda order: order.liwan_signer_id == requested,
+        )
+        transactions = subject[TRANSACTION_KEY] - self._liwan_payments_search(
+            'payment.transaction', unexported_transaction_domain(partners),
+        )
         return [
             *super()._liwan_subject_export(partners),
             {
@@ -162,9 +148,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
             {
                 'key': ORDER_SIGNATURE_KEY, 'title': 'Signatures on other orders',
                 'header': ['number', 'signed_by'],
-                'rows': [
-                    [order.name, order.signed_by or None] for order in subject[ORDER_SIGNATURE_KEY] - subject[ORDER_KEY]
-                ],
+                'rows': [[order.name, order.signed_by or None] for order in signed_elsewhere],
             },
             {
                 'key': TRANSACTION_KEY, 'title': 'Payment transactions',
@@ -173,7 +157,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
                 'rows': [
                     [tx.id, tx.reference, tx.partner_id.id, tx.create_date, tx.state, tx.amount, tx.currency_id.name,
                      tx.partner_name, tx.partner_email, tx.partner_phone]
-                    for tx in subject[TRANSACTION_KEY]
+                    for tx in transactions
                 ],
             },
         ]
@@ -183,8 +167,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
         subject = self._liwan_payments_subject(partners)
         actions = {
             ORDER_KEY: ACTION_RETAIN, ORDER_LINE_KEY: ACTION_RETAIN, ORDER_SIGNATURE_KEY: ACTION_ERASE,
-            CONTACT_SIGNATURE_KEY: ACTION_RETAIN,
-            TRANSACTION_KEY: ACTION_ERASE, CONTACT_TRANSACTION_KEY: ACTION_RETAIN, TOKEN_KEY: ACTION_ERASE,
+            TRANSACTION_KEY: ACTION_ERASE, TOKEN_KEY: ACTION_ERASE,
         }
         return [
             *super()._liwan_subject_erase_preview(partners),
