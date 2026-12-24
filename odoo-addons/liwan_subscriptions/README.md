@@ -106,8 +106,7 @@ The snapshot (`serializers/snapshot.py`, `dump_snapshot`) is the `SubscriptionSn
 `company_profile` read from the customer (legal name only where the partner has the field, an address object or null, `logo_url`
 always null for now: no public image address exists), `revision` and `updated_at` (= `revised_at`, UTC with `Z`).
 `customer_portal_url` comes from the hook `_liwan_customer_portal_url()`, which answers `None` in this addon; the statement portal
-supplies the https address. The contract schema still requires an https URL, so a control-plane parse of a snapshot with `null`
-there fails until the portal part lands.
+supplies the https address, and the contract allows null until then.
 
 Registered with the integrations service: the event types `subscription.created`, `subscription.updated` and `subscription.ended`
 (owner `liwan_subscriptions`, feature `subscriptions.enabled`) and the key scopes `subscriptions.read`,
@@ -126,7 +125,10 @@ built right after its bump, never at the end of the transaction); nothing is coa
 one exception is a privacy erase: the customer is anonymised in several writes and the administrator last, so
 `revision_hold` (module-private, like `gate`) holds the events over the whole erase and emits one `subscription.updated` per
 affected subscription afterwards, with the final revision and snapshot (the revisions in between are skipped), so no event
-carries what is half erased. Events already stored before the erase keep their 30 days. A
+carries what is half erased. The events stored before the erase are redacted by the integrations service: each type registers
+`SNAPSHOT_PERSONAL` (`models/integration_registry.py`), which replaces the customer reference, the company profile, the
+administrator and the portal address, and every event names the subscription's customer. The `19.0.1.2.0` migration links the
+events stored before it, and redacts those whose customer is gone or already erased. A
 write that changes nothing, a price alone, a usage report, a charge, the grace or suspension dates and the log do not bump.
 The snapshot is read with one elevated read (`subscription_events.py`): a customer edit or a product edit by a user who cannot read
 subscriptions still bumps and emits, and the event reads the same whoever caused it.

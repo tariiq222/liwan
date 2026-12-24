@@ -35,7 +35,10 @@ class LiwanFinanceIntegrationRegistry(models.AbstractModel):
     @api.model
     def _liwan_event_type_definitions(self):
         return super()._liwan_event_type_definitions() + (
-            {'type': invoice_paid_event.EVENT_TYPE, 'owner': 'liwan_finance', 'feature': 'finance.enabled'},
+            {
+                'type': invoice_paid_event.EVENT_TYPE, 'owner': 'liwan_finance', 'feature': 'finance.enabled',
+                'personal': {'customer_external_ref': None},
+            },
         )
 
     @api.model

@@ -1604,6 +1604,10 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   last payment and a clearing, conflict on the cheque's own row for the same reason, so neither overlooks the other. A copy
   or a reversal does not inherit the mark. An invoice unreconciled and paid again is not announced again, and a refund is
   its own later fact.
+- The event names the invoice's commercial party, and its type registers `customer_external_ref` as the one personal value:
+  when that customer is erased the stored body keeps the invoice and its lines and the reference becomes null, and a pending
+  event is still sent. The `19.0.1.28.0` migration links the events stored before it to the commercial party of their
+  invoice, and redacts those whose invoice is gone or whose customer is already erased.
 - The claim, the event and the search for the invoices of a cleared cheque are elevated (documented `sudo()` cases): a
   branch invoice may use the journal and products of its parent company, which a payer scoped to the branch cannot read, and
   a cheque of the parent may settle an invoice of a branch its bank clerk cannot read; announcing must refuse neither the

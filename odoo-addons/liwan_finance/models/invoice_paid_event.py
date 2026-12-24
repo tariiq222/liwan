@@ -89,7 +89,7 @@ class AccountMove(models.Model):
         claimed.flush_recordset(['liwan_paid_announced_at'])
         for move in claimed:
             events = move.env['liwan.integration.event'].with_company(move.company_id)
-            events._liwan_emit(EVENT_TYPE, move._liwan_paid_event_data())
+            events._liwan_emit(EVENT_TYPE, move._liwan_paid_event_data(), move.commercial_partner_id)
 
     def _liwan_billed_lines(self):
         """The product lines with a quantity above zero, in document order."""

@@ -230,14 +230,23 @@ event type and names no application.
         @api.model
         def _liwan_event_type_definitions(self):
             return super()._liwan_event_type_definitions() + (
-                {'type': 'finance.invoice.paid', 'owner': 'liwan_finance', 'feature': 'finance.enabled'},
+                {
+                    'type': 'finance.invoice.paid', 'owner': 'liwan_finance', 'feature': 'finance.enabled',
+                    'personal': {'customer_external_ref': None},
+                },
             )
 
     # 2. emit, inside the business transaction that makes it true
-    self.env['liwan.integration.event']._liwan_emit('finance.invoice.paid', {'invoice_id': invoice.id, ...})
+    self.env['liwan.integration.event']._liwan_emit('finance.invoice.paid', {'invoice_id': invoice.id, ...}, partner)
 
-`_liwan_emit(type, data)` raises `ValidationError` for a type nobody registered or data that is not a JSON object
-(or is over 256 KB). It records nothing while the owner's feature or `integrations.enabled` is closed, and nothing when
+`personal` names every personal value of the type's `data` and what replaces it (a text or `None`) once its customer is
+erased; the replaced body must still parse with the type's contract. `{}` states that there is none, and a type without the
+key is refused. `partners` is the parties whose personal data the body carries (`res.partner`), empty exactly when the type
+declares none.
+
+`_liwan_emit(type, data, partners)` raises `ValidationError` for a type nobody registered, data that is not a JSON object
+(or is over 256 KB) or lacks a declared personal path, and partners that do not match the type; all but the size are checked
+even when nobody listens. It records nothing while the owner's feature or `integrations.enabled` is closed, and nothing when
 no active endpoint of the current company receives the type. Otherwise it writes the event (the envelope body, once, as
 every attempt will send it) and one dispatch per receiving endpoint in the caller's transaction: a rollback leaves no
 trace and nothing is ever sent. It does no network I/O and no commit, and leaves the caller's precommit callbacks and
@@ -262,7 +271,8 @@ commit order.
 - `liwan.integration.event` (and `liwan.integration.event.counter`): the outbox, with the per-company `sequence`.
   The number comes from one atomic upsert on the company's counter row whose lock lasts until the emitting transaction
   ends, so numbers follow commit order, have no gaps, and a rollback gives the number back. A concurrent emitter of the
-  company waits and then fails with a serialization error (see the emit recipe above).
+  company waits and then fails with a serialization error (see the emit recipe above). `partner_ids` are the parties whose
+  personal data the body carries and `redacted_at` is when an erase replaced it.
 - `liwan.integration.dispatch`: one row per (event, endpoint): `state` (`pending`, `delivered`, `exhausted`,
   `cancelled`), `attempts` (automatic ones), `first_attempt_at`, `next_attempt_at`, `claim_token`, `claimed_at`.
 - `liwan.integration.delivery`: the log, one row per attempt (`attempt`, `manual`, `status`, `http_status`,
@@ -272,6 +282,21 @@ commit order.
   single network seam; tests patch it.
 
 Events, dispatches and log rows are kept 30 days (daily cron), which is also how long a manual redeliver is allowed.
+
+### The erase of a customer
+
+The service knows no customer model; the bridge `liwan_integrations_customers` owns the privacy hook and calls three methods:
+
+- `liwan.integration.event._liwan_serialize_emitters()` writes the counter rows of the session's companies without moving
+  them, so an emitter that read the customer before the erase cannot commit the old values after it: one of the two fails with
+  a serialization error and its retry reads the other's result.
+- `liwan.integration.dispatch._liwan_serialize_deliveries(events)` writes the dispatch rows without changing them, so no cron
+  or manual redeliver can claim one on an older snapshot. While an attempt is being sent it raises 409 `conflict`; a claim
+  older than 5 minutes is a crashed attempt and blocks nothing.
+- `_liwan_redact()` replaces the declared personal values in the stored bodies and sets `redacted_at`; a second call changes
+  nothing. The envelope (`id`, `type`, `version`, `sequence`, `occurred_at`), the dispatches and the log stay. No event is
+  cancelled: a pending one is sent redacted, under the same id and with a valid signature. A type nobody registers any more
+  is left with empty `data`.
 
 ### Delivery
 

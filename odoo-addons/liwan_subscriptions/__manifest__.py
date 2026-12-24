@@ -2,7 +2,7 @@
 {
     'name': 'liwan Subscriptions',
     'summary': 'liwan platform: the Subscriptions application — /api/v1/subscriptions and the state machine of a subscription',
-    'version': '19.0.1.1.0',
+    'version': '19.0.1.2.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',

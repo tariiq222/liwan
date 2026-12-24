@@ -81,6 +81,25 @@ describe('event fixtures', () => {
   })
 })
 
+describe('redacted events', () => {
+  const PERSONAL = ['CUST-0318', 'شركة الرواد', '300000000000003', '1010000000', 'طريق الملك فهد', 'الرياض', '12211', '+966500000001',
+    'rowad', 'سارة', 'tok_fixture_only']
+
+  for (const type of TYPES) {
+    it(`${type}: parses with EventV1Schema, keeps the envelope and carries no personal value`, () => {
+      const text = readFileSync(join(eventsDir, 'redacted', `${type}.json`), 'utf8')
+      const { event } = JSON.parse(text) as Pick<Fixture, 'event'>
+      expect(EventV1Schema.safeParse(event).error?.issues ?? []).toEqual([])
+      const { data, ...envelope } = event
+      const { data: original, ...originalEnvelope } = fixtures[type]!.event
+      expect(envelope).toEqual(originalEnvelope)
+      expect(Object.keys(data)).toEqual(Object.keys(original))
+      expect(PERSONAL.filter(value => JSON.stringify(original).includes(value)).length).toBeGreaterThan(0)
+      expect(PERSONAL.filter(value => text.includes(value))).toEqual([])
+    })
+  }
+})
+
 describe('signature', () => {
   it('names the header and the windows of the spec', () => {
     expect(SIGNATURE_HEADER).toBe('Liwan-Signature')
