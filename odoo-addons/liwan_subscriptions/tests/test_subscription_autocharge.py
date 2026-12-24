@@ -533,6 +533,69 @@ class TestMoneyInTheWrongPlace(AutochargeCase):
         self.capture(charge)
         self.assertEqual((self.seller_steps(charge, 'unknown_payment'), len(self.alerts(charge))), ([replaced.id], 1))
 
+    def delete_and_replace_invoice(self, charge):
+        """The invoice is reset, reported voided, deleted, and made again; the id of the deleted one."""
+        first = self.void(charge)
+        first_id = first.id
+        first.with_context(force_delete=True).unlink()
+        self.bill(charge.subscription_id)
+        self.assertNotIn(charge.invoice_id, (0, first_id))
+        self.env.invalidate_all()
+        self.assertFalse(charge.autocharge_tx_id.invoice_ids)
+        return first_id
+
+    def test_a_capture_on_an_invoice_deleted_and_replaced_is_an_unknown_payment(self):
+        def given_up():
+            charge = self.renewal()
+            self.demand_authentication()
+            self.holds_payment_as('voided')
+            self.tick()
+            self.assertEqual(self.standing(charge), ('failed', 'authentication_required'))
+            return charge
+
+        for label, start in (('pending', self.pending), ('failed', given_up)):
+            with self.subTest(label):
+                self.gateway.sent.clear()
+                charge = start()
+                deleted_id = self.delete_and_replace_invoice(charge)
+                self.capture(charge)
+                self.assertEqual(self.seller_steps(charge, 'unknown_payment'), [deleted_id])
+                self.assertEqual(self.seller_steps(charge, 'double_payment'), [])
+                self.assertEqual((self.move_of(charge).payment_state, charge.settlement), ('not_paid', False))
+
+    def test_what_was_told_of_a_deleted_invoice_the_day_before_is_not_told_again(self):
+        charge = self.pending()
+        deleted_id = self.delete_and_replace_invoice(charge)
+        self.assertEqual(charge.subscription_id._liwan_report_invoice_paid(deleted_id), 'unknown')
+        self.today += timedelta(days=1)
+        self.capture(charge)
+        self.assertEqual((self.seller_steps(charge, 'unknown_payment'), len(self.alerts(charge))), ([deleted_id], 1))
+
+    def test_a_capture_on_an_invoice_deleted_after_a_cover_by_hand_is_a_double_payment(self):
+        """A settled row keeps its invoice when that is voided, so no ``void`` entry names it."""
+        charge = self.pending()
+        charge.subscription_id._liwan_manual_settle('cheque', 'cover')
+        move = self.move_of(charge)
+        move.button_draft()
+        self.assertEqual(charge.subscription_id._liwan_report_invoice_voided(move.id), 'settled')
+        move.with_context(force_delete=True).unlink()
+        self.capture(charge)
+        self.assertEqual((self.seller_steps(charge, 'double_payment'), self.seller_steps(charge, 'unknown_payment')), ([charge.id], []))
+
+    def test_a_payment_deleted_before_the_run_reads_the_attempt_ends_paid_and_is_told_to_the_team(self):
+        charge = self.pending()
+        attempt = charge.autocharge_tx_id
+        self.settle_by_payments_cron(attempt, 'paid')
+        payment = attempt.payment_id
+        payment.action_draft()
+        payment.with_context(force_delete=True).unlink()
+        self.env.invalidate_all()
+        self.assertEqual((attempt.state, attempt.is_post_processed, len(attempt.payment_id)), ('done', True, 0))
+        self.tick(3)
+        self.assertEqual((self.standing(charge), len(self.gateway.posts())), (('paid', False), 1))
+        self.assertEqual((self.told(charge, 'charge_unknown'), self.seller_steps(charge, 'double_payment')), (['team'], []))
+        self.assertEqual(self.alerts(charge), [f'automatic charge of invoice {charge.invoice_id}: payment_missing'])
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestAutochargeRecovery(AutochargeCase):
@@ -549,6 +612,23 @@ class TestAutochargeRecovery(AutochargeCase):
         self.tick(2)
         self.assertEqual((charge.autocharge_state, len(self.gateway.posts())), ('paid', 1))
         self.assertEqual(len(self.attempts(self.move_of(charge))), 1)
+
+    def test_a_claimed_row_is_judged_again_before_the_next_run_charges_it(self):
+        for label, change, expected in (
+            ('ended', lambda charge: charge.subscription_id._liwan_end('over'), ('skipped', False)),
+            ('stopped', lambda charge: charge.subscription_id._liwan_write({'renewal_stopped': True}), ('skipped', False)),
+            ('paid', self.pay_by_bank, ('skipped', 'already_paid')),
+            (
+                'payments closed',
+                lambda _charge: set_probe_feature(self, key='payments.enabled', enabled=False), ('requested', False),
+            ),
+        ):
+            with self.subTest(label):
+                charge = self.renewal()
+                self.dies('liwan.payments.service', '_liwan_charge_invoice')
+                self.assertEqual((self.standing(charge), len(self.attempts(self.move_of(charge)))), (('requested', False), 0))
+                change(charge)
+                self.assert_never_charged(charge, *expected)
 
     def test_a_run_that_dies_before_it_records_the_answer_reads_the_attempt_the_next_time(self):
         for route, expected in ((self.accept, ('paid', False)), (self.decline, ('failed', 'declined'))):
@@ -610,6 +690,33 @@ class TestAutochargeRecovery(AutochargeCase):
         self.accept()
         self.tick()
         self.assertEqual((self.standing(failed), len(self.gateway.posts())), (('failed', 'declined'), 2))
+
+    def test_the_replacement_of_an_invoice_whose_attempt_is_unknown_is_never_charged(self):
+        self.no_answer()
+        charge = self.renewal()
+        self.tick()
+        charge.autocharge_tx_id._liwan_charge_fail('key_replaced', 'replaced')
+        self.tick()
+        self.assertEqual(self.standing(charge), ('unknown', 'key_replaced'))
+        self.void(charge)
+        self.bill(charge.subscription_id)
+        self.accept()
+        self.tick(3)
+        self.assertEqual((self.standing(charge), len(self.gateway.posts())), (('unknown', 'key_replaced'), 1))
+        self.assertFalse(self.attempts(self.move_of(charge)))
+
+    def test_a_pending_row_whose_attempt_is_gone_is_left_to_a_person(self):
+        self.no_answer()
+        charge = self.renewal()
+        self.tick()
+        self.assertEqual(charge.autocharge_state, 'pending')
+        charge.autocharge_tx_id.unlink()
+        self.env.invalidate_all()
+        self.accept()
+        self.tick(3)
+        self.assertEqual((self.standing(charge), len(self.gateway.posts())), (('unknown', 'invoice_missing'), 1))
+        self.assertEqual(self.told(charge, 'charge_unknown'), ['team'])
+        self.assertEqual(self.alerts(charge), [f'automatic charge of invoice {charge.invoice_id}: invoice_missing'])
 
     def test_an_attempt_somebody_else_made_on_an_earlier_invoice_counts_for_the_period(self):
         charge = self.renewal()
@@ -756,10 +863,14 @@ class TestAutochargeRunners(CommittedChargeCase):
                             cursor.rollback()
                     cursor.rollback()
                 self.run_cron()
+                seen.append(self.stored())
             return 201, payment_for(body, 'failed', source={'response_code': '51'})
         self.gateway.on('POST', '/payments', post)
         self.run_cron()
-        self.assertEqual(seen, [('requested', False)], 'claimed and committed before the request, with no row locked')
+        self.assertEqual(
+            seen, [('requested', False)] * 2,
+            'claimed and committed before the request, with no row locked, and left alone by the second runner',
+        )
         self.assertEqual((self.stored(), len(self.gateway.posts())), (('failed', 'declined'), 1))
         self.run_cron()
         self.assertEqual((len(self.gateway.posts()), self.attempts(self.world)), (1, [('error', 'declined')]))
@@ -822,6 +933,34 @@ class TestAutochargeRunners(CommittedChargeCase):
             holder.rollback()
         self.run_cron()
         self.assertEqual((self.stored(), len(self.gateway.posts())), (('failed', 'declined'), 1))
+
+    def failures_told(self):
+        """How many notices of a failed charge were sent, and every alert of the log."""
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, self.world.context)
+            of_subscription = ('subscription_id', '=', self.subscription_id)
+            return (
+                env['liwan.subscription.notice'].search_count([of_subscription, ('kind', '=', 'charge_failed')]),
+                env['liwan.subscription.log'].search([of_subscription, ('kind', '=', 'alert')]).mapped('detail'),
+            )
+
+    def test_a_failure_met_while_the_subscription_is_held_is_recorded_and_told_once_by_the_next_run(self):
+        with self.registry.cursor() as holder:
+            def hold_then_decline(_path, body):
+                env = api.Environment(holder, SUPERUSER_ID, self.world.context)
+                env['liwan.subscription'].browse(self.subscription_id)._liwan_lock()
+                return 201, payment_for(body, 'failed')
+            self.gateway.on('POST', '/payments', hold_then_decline)
+            self.run_cron()
+            self.assertEqual((self.stored(), self.attempts(self.world)), (('requested', False), [('error', 'declined')]))
+            self.assertEqual(self.failures_told(), (0, []))
+            holder.rollback()
+        for _run in range(2):
+            self.run_cron()
+            self.assertEqual((self.stored(), len(self.gateway.posts())), (('failed', 'declined'), 1))
+            self.assertEqual(
+                self.failures_told(), (1, [f'automatic charge of invoice {self.world.move_id}: declined']),
+            )
 
     def test_a_change_committed_between_the_reading_and_the_claim_costs_the_row_one_turn(self):
         """The claim is refused by the database when the subscription changed after the step began reading."""

@@ -153,4 +153,5 @@ class TestAutomaticRenewal(SavedCardCase, SubscriptionsFinanceCase):
         self.run_autocharges()
         self.assertEqual((charge.autocharge_state, charge.settlement, charge.paid_on_ended), ('paid', 'paid', True))
         self.assertEqual((subscription.status, subscription.paid_until), ('ended', covered))
+        self.assertEqual(self.seller_notices(subscription, 'payment_on_ended'), 1)
         self.assertEqual(subscription._liwan_refund_allowed(), {'allowed': True, 'reason': 'payment_on_ended'})

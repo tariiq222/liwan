@@ -47,9 +47,11 @@ LOCK_SCOPE = 'liwan.subscription.autocharge'
 PASSING_REFUSALS = ('busy', 'in_progress')
 # Which attempt speaks for the row when its invoices carry several: the money first, then one that may still bring it.
 ATTEMPT_RANK = {PAID_STATE: 0, IN_PROGRESS_STATE: 1, UNKNOWN_STATE: 2, FAILED_STATE: 3}
-# The states in which no answer of the gateway is awaited, and the outcome of an attempt whose money no invoice shows.
+# The states in which no answer of the gateway is awaited, and the outcomes of an attempt whose money no invoice shows: it was
+# never recorded, or its payment was deleted afterwards.
 FINAL_STATES = ('done', 'error', 'cancel')
 NOT_RECORDED = 'not_recorded'
+PAYMENT_MISSING = 'payment_missing'
 
 
 class LiwanSubscriptionAutocharge(models.Model):
@@ -197,8 +199,11 @@ class LiwanSubscriptionAutocharge(models.Model):
     def _liwan_autocharge_check_money(self, attempt):
         """The attempt paid: tell the seller when its money is not what settles this row, with the events the billing reports
         use: it paid an invoice the row no longer carries (``unknown_payment``), or a period already covered by hand or an
-        invoice that other money had settled (``double_payment``). What a billing report told already is not repeated."""
+        invoice that other money had settled (``double_payment``). What a billing report told already is not repeated. When
+        the payment was deleted before this run read the attempt, the team is told as well."""
         subscription = self.subscription_id
+        if not attempt.payment_id:
+            self._liwan_autocharge_tell_team(attempt, PAYMENT_MISSING)
         if (
             not self._liwan_autocharge_tell_replaced(attempt)
             and (self.settlement == 'manual' or self._liwan_autocharge_overpaid(attempt))
@@ -211,12 +216,22 @@ class LiwanSubscriptionAutocharge(models.Model):
 
     def _liwan_autocharge_tell_replaced(self, attempt):
         """Whether the row no longer carries the invoice ``attempt`` took money for; the seller is then told, once."""
-        invoice_id = attempt.invoice_ids[:1].id
+        invoice_id = self._liwan_autocharge_charged_invoice_id(attempt)
         if invoice_id == self.invoice_id:
             return False
         if not self._liwan_autocharge_seller_told('unknown_payment', invoice_id):
             self.subscription_id._liwan_alert_voided_payment(invoice_id)
         return True
+
+    def _liwan_autocharge_charged_invoice_id(self, attempt):
+        """The id of the invoice ``attempt`` was made on. A deleted invoice is gone from the attempt: the latest ``void`` entry
+        of this row names it, and with no such entry it is the one the row still carries."""
+        if attempt.invoice_ids:
+            return attempt.invoice_ids[:1].id
+        voided = self.env['liwan.subscription.log'].search(
+            [('charge_id', '=', self.id), ('kind', '=', 'void')], order='id desc', limit=1,
+        )
+        return voided.invoice_id or self.invoice_id
 
     def _liwan_autocharge_seller_told(self, kind, step):
         """Whether the seller was told of ``kind`` for ``step``, on any day: a billing report may have told it the day before
@@ -229,8 +244,11 @@ class LiwanSubscriptionAutocharge(models.Model):
     @api.model
     def _liwan_autocharge_overpaid(self, attempt):
         """Whether the invoice did not need all the money of ``attempt``: the payment's entry is reconciled with the invoice
-        for what the invoice still asked, so what stays open on the customer's account came on top."""
+        for what the invoice still asked, so what stays open on the customer's account came on top. A deleted payment shows
+        nothing."""
         payment = attempt.payment_id
+        if not payment:
+            return False
         lines = payment.move_id.line_ids.filtered(lambda line: line.account_id == payment.destination_account_id)
         return not payment.currency_id.is_zero(sum(lines.mapped('amount_residual_currency')))
 
@@ -330,7 +348,7 @@ class LiwanSubscriptionAutocharge(models.Model):
             )
 
     def _liwan_autocharge_detail(self, attempt, outcome):
-        invoice_id = attempt.invoice_ids[:1].id if attempt else self.invoice_id
+        invoice_id = self._liwan_autocharge_charged_invoice_id(attempt) if attempt else self.invoice_id
         return f'automatic charge of invoice {invoice_id or "none"}: {outcome}'
 
     def _liwan_autocharge_log(self, attempt, outcome):

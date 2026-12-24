@@ -284,13 +284,14 @@ invoice to its ordinary pay link, and the coverage moves only when the bridge re
   is logged and costs one row its turn.
 - **Notices**, in the transaction of the state they tell of. `charge_failed` rings the seller, unless the row was settled
   meanwhile (the failure is then only logged). `charge_unknown` tells the team (bell and mail) for `unknown`, for a `pending`
-  one that is overdue (no outcome for a day), and for money received and not recorded for an hour, a given-up row included.
+  one that is overdue (no outcome for a day), for money received and not recorded for an hour, a given-up row included, and
+  for a `paid` row whose payment was deleted before the run read the attempt (`payment_missing`).
   Both are keyed by `due_on` and the row, so the team is told once per row; each distinct outcome still writes one `alert`
   row in the log, which names the invoice id and the reason code.
 - **Money in the wrong place.** Every row that becomes `paid` is checked. The seller gets `unknown_payment` when the attempt paid
-  an invoice the row no longer carries, and `double_payment` when the period was covered by hand or the invoice received more
-  than it asks (a part payment before the charge of the rest is not that). They are the events and keys of the billing
-  reports, so neither is repeated. A capture on an invoice that was cancelled meanwhile is refused by Finance (`not_posted`) and
+  an invoice the row no longer carries (a deleted one is named by the row's latest `void` log entry), and `double_payment` when
+  the period was covered by hand or the invoice received more than it asks (a part payment before the charge of the rest is
+  not that). They are the events and keys of the billing reports, so neither is repeated. A capture on an invoice that was cancelled meanwhile is refused by Finance (`not_posted`) and
   never recorded: the row stays as it is, and after an hour the team gets `charge_unknown` and the seller `unknown_payment`.
 - **Known limit.** When a run dies after the attempt is stored and before it is sent, the payments cron may still send it after
   the subscription ended or was suspended: the payments service checks the invoice and the card only.
