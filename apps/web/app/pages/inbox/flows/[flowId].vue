@@ -10,7 +10,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { can } = useAccess()
+const { canView } = useAccess()
 const flowId = computed(() => {
   const value = Number(route.params.flowId)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -28,7 +28,7 @@ const submissions = useInboxFlowSubmissions(flowId, () => ({
 }))
 const rows = computed(() => submissions.data.value?.items ?? [])
 const pages = computed(() => Math.max(1, Math.ceil((submissions.data.value?.total ?? 0) / PAGE_SIZE)))
-const backTo = computed(() => flow.data.value && can('inbox.flows.manage') ? `/inbox/flows/channels/${flow.data.value.channel.id}/${flow.data.value.id}` : '/inbox')
+const backTo = computed(() => flow.data.value && canView('inbox.flows.manage') ? `/inbox/flows/channels/${flow.data.value.channel.id}/${flow.data.value.id}` : '/inbox')
 const backLabel = computed(() => backTo.value === '/inbox' ? t('inbox.title') : t('inbox.flows.responses.backToForm'))
 
 function update(values: Record<string, string | undefined>) {

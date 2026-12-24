@@ -10,6 +10,8 @@ const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
+const { can } = useAccess()
+const manage = computed(() => can('inbox.campaigns.manage'))
 const id = computed(() => {
   const value = Number(route.params.audienceId)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -41,7 +43,7 @@ function confirmDelete() {
     :error="id === null ? { status: 404 } : query.error.value"
     @retry="hydrated && query.refetch()"
   >
-    <template v-if="audience" #actions>
+    <template v-if="audience && manage" #actions>
       <UButton type="button" color="error" variant="ghost" icon="i-lucide-trash-2" :disabled="!hydrated || removing" :label="t('inbox.settings.delete')" data-testid="inbox-audience-delete" @click="confirming = true" />
     </template>
     <template v-if="audience && id">
@@ -50,7 +52,7 @@ function confirmDelete() {
         :confirm-label="t('inbox.settings.delete')" :pending="removing" @confirm="confirmDelete" @cancel="confirming = false"
       />
       <SharedRecordSection variant="panel" :title="t('inbox.campaigns.audiences.definition')">
-        <InboxAudienceForm :key="`${audience.id}-${editVersion}`" :audience="audience" :back-to="backTo" @saved="editVersion += 1" />
+        <InboxAudienceForm :key="`${audience.id}-${editVersion}`" :readonly="!manage" :audience="audience" :back-to="backTo" @saved="editVersion += 1" />
       </SharedRecordSection>
       <InboxAudienceMembers :audience-id="id" />
     </template>

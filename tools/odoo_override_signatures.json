@@ -450,7 +450,7 @@
     {
       "addon": "liwan_crm",
       "file": "odoo-addons/liwan_crm/models/crm_lead.py",
-      "line": 93,
+      "line": 94,
       "class": "CrmLead",
       "model": "crm.lead",
       "method": "_inverse_email_from",
@@ -469,7 +469,7 @@
     {
       "addon": "liwan_crm",
       "file": "odoo-addons/liwan_crm/models/crm_lead.py",
-      "line": 103,
+      "line": 104,
       "class": "CrmLead",
       "model": "crm.lead",
       "method": "_inverse_phone",
@@ -3126,6 +3126,143 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "b41de1d2a7b43337"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales_subscriptions",
+      "file": "odoo-addons/liwan_sales_subscriptions/models/payments.py",
+      "line": 21,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_post_process",
+      "stock": [
+        {
+          "module": "account_payment",
+          "file": "addons/account_payment/models/payment_transaction.py",
+          "line": 98,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "743859b0e8cbb29a"
+        },
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_transaction.py",
+          "line": 1112,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c24cb1c05370d161"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/payment_transaction.py",
+          "line": 40,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "1dc338e5b87e183b"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales_subscriptions",
+      "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order.py",
+      "line": 51,
+      "class": "SaleOrder",
+      "model": "sale.order",
+      "method": "_action_cancel",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order.py",
+          "line": 1332,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c8afb9156fe0bca6"
+        },
+        {
+          "module": "sale_purchase",
+          "file": "addons/sale_purchase/models/sale_order.py",
+          "line": 26,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "1269f156a5b9abb4"
+        },
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/models/sale_order.py",
+          "line": 252,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "a7714af6a113a175"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales_subscriptions",
+      "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order_line.py",
+      "line": 28,
+      "class": "SaleOrderLine",
+      "model": "sale.order.line",
+      "method": "_compute_qty_to_invoice",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order_line.py",
+          "line": 1048,
+          "class": "SaleOrderLine",
+          "decorators": [
+            "api.depends('qty_invoiced', 'qty_delivered', 'product_uom_qty', 'state')"
+          ],
+          "params": "self",
+          "body_sha256": "ad94a9d77ac94bb6"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales_subscriptions",
+      "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order_line.py",
+      "line": 33,
+      "class": "SaleOrderLine",
+      "model": "sale.order.line",
+      "method": "_compute_untaxed_amount_to_invoice",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order_line.py",
+          "line": 1155,
+          "class": "SaleOrderLine",
+          "decorators": [
+            "api.depends('state', 'product_id', 'untaxed_amount_invoiced', 'qty_delivered', 'product_uom_qty', 'price_unit')"
+          ],
+          "params": "self",
+          "body_sha256": "235f70e83f290069"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales_subscriptions",
+      "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order_line.py",
+      "line": 38,
+      "class": "SaleOrderLine",
+      "model": "sale.order.line",
+      "method": "_compute_amount_to_invoice",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order_line.py",
+          "line": 1203,
+          "class": "SaleOrderLine",
+          "decorators": [
+            "api.depends('discount', 'price_total', 'product_uom_qty', 'qty_delivered', 'qty_invoiced_posted')"
+          ],
+          "params": "self",
+          "body_sha256": "cfe675cd2943e9da"
         }
       ]
     },

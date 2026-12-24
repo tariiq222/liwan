@@ -2,10 +2,17 @@ import { useQuery } from '@tanstack/vue-query'
 import { TelephonyReportScheduleListSchema } from '@liwan/contracts'
 import { canUse, hasFeature } from '../../modules/registry'
 import { fetchAllPages } from '../../utils/pagedList'
+import { canView } from '../../utils/accessPolicy'
 
+/** The schedules are listed while telephony is readable; making or changing one is `useReportScheduleAccess`. */
+export function useReportScheduleViewAccess() {
+  const { me } = useMe()
+  return computed(() => canView(me.value, 'telephony.use') && canView(me.value, 'telephony.supervise') && hasFeature(me.value, 'telephony.queues'))
+}
 export function useReportScheduleAccess() {
   const { me } = useMe()
-  return computed(() => Boolean(me.value?.capabilities.includes('telephony.use') && me.value.capabilities.includes('telephony.supervise')) && canUse(me.value, 'telephony.use') && canUse(me.value, 'telephony.supervise') && hasFeature(me.value, 'telephony.queues'))
+  const view = useReportScheduleViewAccess()
+  return computed(() => view.value && canUse(me.value, 'telephony.use') && canUse(me.value, 'telephony.supervise'))
 }
 export function useReportSchedules(enabled: { readonly value: boolean }) {
   const { $api } = useApi()

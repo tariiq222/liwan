@@ -7,7 +7,7 @@ import { useInboxChannelEvents, useRetryInboxEvent } from '@/composables/inbox/u
 // of the same delivery are already stored; re-running applies only the missing ones, because a stored message is skipped
 // by its provider id. A pending delivery waits for the worker and a done one is applied, so only a failed row offers a retry.
 const STATES: InboxEventState[] = ['failed', 'pending', 'done']
-const props = defineProps<{ channelId: number }>()
+const props = defineProps<{ channelId: number; readonly?: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -55,7 +55,7 @@ function run(eventId: number) {
           <p v-if="event.error" class="break-words text-xs text-muted"><bdi dir="ltr">{{ event.error }}</bdi></p>
         </div>
         <UButton
-          v-if="event.state === 'failed'"
+          v-if="event.state === 'failed' && !props.readonly"
           type="button"
           size="sm"
           color="neutral"
