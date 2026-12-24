@@ -6,7 +6,7 @@ import { utcTimestampSchema } from '../events/envelope.js'
 import type { SourceClient } from './client.js'
 import { recordPaidInvoice } from './credits.js'
 import { openIssue } from './issues.js'
-import { packOf, type BillingSourceContext, type BillingSourceMapping, type Queryable } from './mapping.js'
+import { packOf, type BillingSourceContext, type Queryable } from './mapping.js'
 import { runFeedPass, type PassControl, type PullResult } from './pull.js'
 
 // A paid invoice reaches this source twice: as the event `finance.invoice.paid` and in the pull of the announcements (contract section 17).
@@ -38,20 +38,15 @@ const ledgerRows = async (client: Queryable, invoiceId: number): Promise<LedgerR
   (await client.query(`SELECT line_no,customer_ref,product_code,quantity::text AS quantity FROM billing_source_pack_credits
     WHERE invoice_id=$1 ORDER BY line_no`, [invoiceId])).rows
 
-/** A repeated delivery: the ledger has rows of the invoice, and every line the mapping puts in the ledger has its own. */
-function isReplay(rows: LedgerRow[], invoice: InvoicePaid, mapping: BillingSourceMapping): boolean {
-  const recorded = new Set(rows.map(row => row.line_no))
-  return rows.length > 0 && invoice.lines.every((line, position) => recorded.has(position) || line.product_code === null || packOf(mapping, line.product_code) === 'other')
-}
-
 /**
  * Applies one paid invoice in the caller's transaction. `paid.at` is the instant of the path it came by: the event's `occurred_at` or the
  * announcement's `announced_at`. Before the cutoff nothing is written. An invoice whose content differs from the ledger rows it already has
- * changes nothing and opens `invoice_conflict`; a replay changes nothing either, and its open rows wait for the evaluate pass or `handOver`
- * (the pull reads a day again on every pass, so most of what it brings is a replay). The advisory lock on the invoice id, taken before any other lock of this writer, keeps an
- * event and a pull of the same invoice from passing the comparison together.
+ * changes nothing and opens `invoice_conflict`. Only a line that belongs in the ledger and has no row is recorded; an invoice without one (a
+ * repeated delivery, or no pack line at all) takes no further lock, and the open rows it has wait for the evaluate pass or `handOver`. The pull
+ * reads a day again on every pass, so most of what it brings ends there. The advisory lock on the invoice id, taken before any other lock of
+ * this writer, keeps an event and a pull of the same invoice from passing the comparison together.
  */
-export async function applyPaidInvoice(client: PoolClient, paid: { at: string; invoice: InvoicePaid }, ctx: PaidInvoiceContext): Promise<'recorded' | 'replayed' | 'before_cutoff' | 'conflict'> {
+export async function applyPaidInvoice(client: PoolClient, paid: { at: string; invoice: InvoicePaid }, ctx: PaidInvoiceContext): Promise<'recorded' | 'nothing_to_record' | 'before_cutoff' | 'conflict'> {
   if (Date.parse(paid.at) < ctx.invoicesFrom.getTime()) return 'before_cutoff'
   const { invoice } = paid
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('billing-source-invoice:' || $1::text, 0))", [invoice.invoice_id])
@@ -61,8 +56,12 @@ export async function applyPaidInvoice(client: PoolClient, paid: { at: string; i
     await openIssue(client, { kind: 'invoice_conflict', subject: `invoice:${invoice.invoice_id}`, detail: { cause, count: others.length + 1 } })
     return 'conflict'
   }
-  if (isReplay(rows, invoice, ctx.mapping)) return 'replayed'
-  await recordPaidInvoice(client, invoice, ctx)
+  const recorded = new Set(rows.map(row => row.line_no))
+  const missing = invoice.lines.some((line, position) => !recorded.has(position) && line.product_code !== null && packOf(ctx.mapping, line.product_code) !== 'other')
+  if (!missing) return 'nothing_to_record'
+  // A line that has its row is passed without its code: the positions stay, and a credited code that has left the mapping is not reported as unmapped.
+  const lines = invoice.lines.map((line, position) => recorded.has(position) ? { ...line, product_code: null } : line)
+  await recordPaidInvoice(client, { ...invoice, lines }, ctx)
   return 'recorded'
 }
 

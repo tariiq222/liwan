@@ -202,6 +202,30 @@ suite('billing source: paid invoices by event and by pull', () => {
       expect(await pullInvoices(items, vi.fn(), mapping)).toEqual({ state: 'ok', items: 1, stored: 1 })
       expect(await ledger()).toMatchObject([{ line_no: 0, state: 'credited', amount: 100000 }, { line_no: 1, state: 'credited', amount: 3000 }])
     })
+
+    it('records such a line without reporting the credited one beside it whose code has left the mapping', async () => {
+      const { ref } = await creditable()
+      const items = [{ announced_at: after(60), data: paidBy(ref, [{ product_code: 'AI-CREDIT-100', quantity: 1 }, { product_code: 'SETUP-FEE', quantity: 3 }]) }]
+      await pullInvoices(items)
+      const { 'AI-CREDIT-100': _removed, ...others } = MAPPING.products
+      const mapping = withProducts({ ...others, 'SETUP-FEE': { kind: 'ai_pack', units_per_unit: 1000 } })
+      expect(await pullInvoices(items, vi.fn(), mapping)).toEqual({ state: 'ok', items: 1, stored: 1 })
+      expect(await ledger()).toMatchObject([{ line_no: 0, state: 'credited', amount: 100000 }, { line_no: 1, state: 'credited', amount: 3000 }])
+      expect(await issues()).toEqual([])
+    })
+  })
+
+  it('records nothing and waits for no subscription when an invoice has no pack line', async () => {
+    const { ref } = await creditable()
+    const holder = await pool.connect()
+    try {
+      await holder.query('BEGIN')
+      await holder.query('SELECT 1 FROM billing_source_subscriptions WHERE customer_ref=$1 FOR UPDATE', [ref])
+      const ordinary = paidBy(ref, [{ product_code: 'APP-CRM', quantity: 5 }, { product_code: null, quantity: 1.5 }])
+      expect(await pullInvoices([{ announced_at: after(60), data: ordinary }])).toEqual({ state: 'ok', items: 1, stored: 0 })
+    } finally { await holder.query('ROLLBACK'); holder.release() }
+    expect(await ledger()).toEqual([])
+    expect((await feedState()).cursor_at).toBe(after(60))
   })
 
   describe('the cutoff', () => {

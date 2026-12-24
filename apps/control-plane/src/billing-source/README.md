@@ -78,9 +78,9 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs |
 | `handover.ts` | `handOver` (to `billing_source`), `bindSubscription` (for C6); `parkBillingSubscription` and the settled check live in `commercial/billing-handover.ts` |
 
-## 3. Migrations (schema_100; schema_104 for the second feed)
+## 3. Migrations (schema_100; schema_105 for the second feed)
 
-`schema_100.sql`, with the pull state and the issue kinds as `schema_104.sql` leaves them:
+`schema_100.sql`, with the pull state and the issue kinds as `schema_105.sql` leaves them:
 
 ```sql
 -- Three sources feed a tenant; a release may come from any of them (C4 writes 'manual' releases with its own sink).
@@ -270,7 +270,7 @@ CREATE TABLE billing_source_issues (
 CREATE UNIQUE INDEX billing_source_issues_open ON billing_source_issues(kind, subject) WHERE resolved_at IS NULL;
 ```
 
-`schema_104.sql` keeps the row of the former single feed as `subscriptions` and seeds the row of `invoices`.
+`schema_105.sql` keeps the row of the former single feed as `subscriptions` and seeds the row of `invoices`.
 Runtime grants come from the default privileges of `schema_087`. No backfill: every existing tenant stays `billing`.
 The writer setting is a guard against a writer's mistake, not a security boundary: every writer is control-plane code.
 Tests that insert `entitlement_state` rows by hand declare a writer first.
@@ -448,6 +448,7 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 | Lost paid event | the invoices feed credits it on its next pass (section 8); issue `event_gap` still reports the gap once it is persistent |
 | The same paid invoice by event and by pull | one credit: the key is `(invoice_id, line position)` and the second arrival changes nothing |
 | A paid invoice that differs from its ledger rows (`customer_ref`, `product_code` or `quantity` at a position, or no line there) | nothing of the invoice is written or credited; issue `invoice_conflict` (subject `invoice:<id>`, detail the first difference and how many rows differ). A handled outcome: the event is `handled` and the cursor may move. The issue stays open, as `revision_conflict` does: a later matching copy does not settle which was right |
+| Liwan was restored and gives a used invoice id to another invoice | nothing tells the two apart but their content. The same customer, product codes and quantities at the ledger's positions count as a repeated delivery: the new invoice is not credited and no issue opens. A difference opens `invoice_conflict`. The team credits either by hand |
 | A paid invoice before the cutoff | nothing is written; the event is `handled` (section 9) |
 | Invoices feed failing | issue `pull_failing`, subject `pull:invoices`. Credits wait for the event or a later pass; subscriptions, their watermark and suspensions are not touched |
 | Liwan unreachable for a day | no suspension and no end: the gate cannot hold. Inbound events still apply permissive changes. Issues `pull_failing` (one per failing feed: error class, since when) and `coverage_unknown` (how many subscriptions passed their `covered_until` since the last success). Write-backs wait in their rows |
@@ -509,12 +510,13 @@ A paid invoice arrives as the event `finance.invoice.paid` and in the invoices p
 cutoff `LIWAN_BILLING_SOURCE_INVOICES_FROM` judges the event by `occurred_at` and the pull by `announced_at`, to the
 millisecond. An instant equal to it counts as at or after it; an earlier one writes nothing and those packs stay manual.
 The two instants of one invoice can differ by a moment: the path whose own instant is not before the cutoff credits.
-Then the invoice is compared with the ledger rows it already has (section 7). A repeated delivery, where those rows match
-and no line the mapping puts in the ledger lacks one, ends there: it writes nothing, opens no issue and locks no
-subscription, also when a credited code has left the mapping since. Its open rows are settled by the evaluate pass and
-`handOver`, not by the repetition. A first delivery, or one with a pack line that has no row yet (the mapping called it
-another kind before), goes to `recordPaidInvoice`: for each
-line with a product code, `packOf` decides. A pack or an unknown code inserts a ledger
+Then the invoice is compared with the ledger rows it already has (section 7). When they match, a line needs
+writing only if its position has no row, it has a product code and `packOf` does not call it another kind. An invoice with
+no such line, which is a repeated delivery or one without any pack line, ends there: it writes nothing, opens no issue and
+locks no subscription. Open rows are settled by the evaluate pass and `handOver`, not by such an invoice. Otherwise (a
+first delivery, or a line the mapping has made a pack since) the invoice goes to `recordPaidInvoice`, with the lines that
+already have a row passed without their code: they are not touched, and a credited code that has left the mapping opens no
+`unmapped_code`. For each line with a product code, `packOf` decides. A pack or an unknown code inserts a ledger
 row `ON CONFLICT (invoice_id, line_no) DO NOTHING`; other kinds and null codes are skipped. Then
 `resolveHeldCredits(customer_ref)`, which also runs in `handOver` (after the tenant is bound) and in every periodic
 evaluate pass for each customer with an open `unmapped` or `held` row: an `unmapped` row is read against the mapping again (now a pack: go on; now another
@@ -545,7 +547,7 @@ must subscribe to every event type of the company, or other types look like gaps
 | --- | --- | --- |
 | `LIWAN_BILLING_SOURCE_MAPPING` | control API, shared worker | absolute path; the file parses with the mapping schema; requires `LIWAN_SOURCE_URL` |
 | `LIWAN_BILLING_SOURCE_KEY` [SECRET] | shared worker only | `^liwan_sk_[A-Za-z0-9_-]{43}$` (a `liwan_pk_` key is refused); distinct from every service key and from `LIWAN_EVENTS_SECRET`; requires the mapping. Scopes on the Liwan side: `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `finance.paid_invoices.read` |
-| `LIWAN_BILLING_SOURCE_INVOICES_FROM` | control API, shared worker (the same value) | a real UTC timestamp ending in `Z`, no default. A malformed value is refused wherever the configuration loads; a missing one is refused by `requireInvoiceCutoff` in the processes that apply paid invoices (`main.ts`, the event handler factory, `runner.ts`). The CLI applies none and still runs without it |
+| `LIWAN_BILLING_SOURCE_INVOICES_FROM` | control API, shared worker (the same value) | a real UTC timestamp ending in `Z`, no default. A malformed value is refused wherever the configuration loads; a missing one is refused by `requireInvoiceCutoff` in the processes that apply paid invoices (`main.ts`, the event handler factory, `shared-worker-main.ts` before it starts anything, `runner.ts`). The CLI applies none and still runs without it |
 | `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC` | shared worker | integer 60 to 3600, default 300; both feeds |
 | `LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN` | shared worker | integer 5 to 1440, default 30: how long a hold, a held credit, a failing pull or write-back waits before its issue opens |
 
