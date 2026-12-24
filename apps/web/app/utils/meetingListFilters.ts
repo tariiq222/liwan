@@ -18,7 +18,7 @@ const MEETING_FILTER_KEYS = [
 export type MeetingFilterKey = typeof MEETING_FILTER_KEYS[number]
 type MeetingListQuery = Record<string, unknown>
 
-export type MeetingListFilters = {
+type MeetingListFilters = {
   q: string
   state: string
   mine: boolean

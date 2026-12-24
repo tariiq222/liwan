@@ -43,10 +43,12 @@ const ALL_STATES = '__all__'
 const routeFilters = computed(() => parseMeetingListFilters(route.query))
 const search = ref(routeFilters.value.q)
 const debouncedSearch = refDebounced(search, 250)
+const leaving = ref(false)
 watch(() => routeFilters.value.q, value => {
   if (value !== search.value) search.value = value
 })
 watch(debouncedSearch, value => {
+  if (leaving.value) return
   const trimmed = value.trim()
   if (trimmed !== routeFilters.value.q) patchFilters({ q: trimmed || undefined })
 })
@@ -76,9 +78,16 @@ function onScopeChange(value: unknown) {
   patchFilters({ mine: value === 'mine' })
 }
 const viewOptions = computed(() => meetingViewOptions(t))
-function onViewChange(value: string) {
-  if (value !== 'list' || !hydrated.value) return
-  void router.push({ path: '/meetings', query: meetingViewQuery({ ...routeFilters.value, q: search.value }) })
+async function onViewChange(value: string) {
+  if (value !== 'list' || !hydrated.value || leaving.value) return
+  leaving.value = true
+  try {
+    const failure = await router.push({ path: '/meetings', query: meetingViewQuery({ ...routeFilters.value, q: search.value }) })
+    if (failure) leaving.value = false
+  } catch (error) {
+    leaving.value = false
+    throw error
+  }
 }
 // The tone dot of an event chip, from the same tone map as the state pill.
 const STATE_DOT: Record<string, string> = { neutral: 'bg-accented', info: 'bg-info', success: 'bg-success', warning: 'bg-warning', destructive: 'bg-error', primary: 'bg-primary' }
