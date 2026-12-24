@@ -3,6 +3,8 @@ import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from markupsafe import escape
+
 from odoo import models
 from odoo.exceptions import UserError
 
@@ -13,6 +15,8 @@ from odoo.addons.liwan_finance.serializers.zatca import (
 )
 
 STOCK_JOURNAL_LOGGER = 'odoo.addons.l10n_sa_edi.models.account_journal'
+# Both customer names of a refusal and its advice fit the text the API returns (``serializers/zatca.py``, ``MAX_LOCAL_TEXT``).
+MAX_BUYER_NAME = 40
 _REDACT_GATEWAY_PAYLOAD = ContextVar('liwan_finance.zatca.redact_gateway_payload', default=False)
 _COMPLIANCE_LOG_FORMATS = {
     'ZATCA_ERROR: Compliance API returned an error for journal=%s (id=%s, company_id=%s, file=%s, error=%s)':
@@ -39,6 +43,13 @@ class _GatewayPayloadFilter(logging.Filter):
 
 
 logging.getLogger(STOCK_JOURNAL_LOGGER).addFilter(_GatewayPayloadFilter())
+
+
+def _buyer_name(partner):
+    """The name of ``partner`` for a stored refusal: escaped, because stock keeps the error as HTML, and without braces,
+    because the serializer hides a text that has them as a dumped response."""
+    name = ' '.join((partner.display_name or '').split()).replace('{', '(').replace('}', ')')
+    return escape(name if len(name) <= MAX_BUYER_NAME else f'{name[:MAX_BUYER_NAME - 1]}…')
 
 
 @contextmanager
@@ -122,10 +133,34 @@ class AccountEdiFormat(models.Model):
                 else:
                     error = self.env._('The document belongs to another ZATCA environment and is never sent to this one.')
                 return {invoice: {'error': error, 'blocking_level': 'error'}}
+            if invoice.commercial_partner_id != invoice.partner_id.commercial_partner_id:
+                return {invoice: {'error': self._liwan_buyer_changed_error(invoice), 'blocking_level': 'error'}}
             with _omit_gateway_log_payloads():
                 return post(invoice)
 
         return {**callbacks, 'post': guarded_post}
+
+    def _liwan_buyer_changed_error(self, invoice):
+        """Why ``invoice`` is not sent once its contact belongs to another customer than the one it was booked on.
+
+        Stock books the stored ``commercial_partner_id`` but names the contact's present customer to ZATCA
+        (``account_edi_ubl_cii/models/account_edi_xml_ubl_20.py:153``). Saving the customer on the draft books it again,
+        so an invoice that can return to draft is corrected there; one with a chain index cannot
+        (``zatca_content_final``) and is sent once its contact belongs to the booked customer again.
+        """
+        names = {
+            'booked': _buyer_name(invoice.commercial_partner_id),
+            'present': _buyer_name(invoice.partner_id.commercial_partner_id),
+        }
+        if invoice.l10n_sa_chain_index:
+            return self.env._(
+                'Booked for %(booked)s but its contact is now under %(present)s. '
+                'It cannot return to draft: undo the change of the contact, then send again.', **names,
+            )
+        return self.env._(
+            'Booked for %(booked)s but its contact is now under %(present)s. '
+            'Reset it to draft, choose the right customer, save and post again.', **names,
+        )
 
     def _liwan_refuse_demo_post(self, invoice):
         return {invoice: {'error': self.env._('A demo workspace sends nothing to ZATCA.'), 'blocking_level': 'error'}}
