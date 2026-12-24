@@ -27,7 +27,7 @@ STACK_COMPOSE = ROOT / 'deploy' / 'stack' / 'compose.yml'
 LOCAL_ENV = ROOT / 'deploy' / 'environments' / 'local.env.example'
 
 ZONES = ('liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_integration', 'liwan_api', 'liwan_public_appointments_ip', 'liwan_odoo_image',
-         'liwan_odoo', 'liwan_public_site', 'liwan_websocket', 'liwan_web', 'liwan_tiktok')
+         'liwan_odoo', 'liwan_public_site', 'liwan_demo', 'liwan_websocket', 'liwan_web', 'liwan_tiktok')
 SHARED_CADDYFILE = ROOT / 'deploy' / 'stack' / 'Caddyfile'
 RESERVED_PROXY = '192.0.2.1/32'  # TEST-NET-1: the default trusted list trusts no real peer
 CADDY_IMAGE_REPOSITORY = 'liwan-caddy-test'
@@ -53,6 +53,8 @@ SHARED_ZONE_CASES = (
     ('/api/auth/login', {'liwan_auth'}),
     ('/api/commercial/public/human-check', {'liwan_public_site', 'liwan_web'}),
     ('/api/commercial/public/contact', {'liwan_public_site', 'liwan_web'}),
+    ('/api/commercial/demo/status', {'liwan_demo', 'liwan_web'}),
+    ('/api/commercial/demo', {'liwan_web'}),
     ('/api/commercial/payment-callback', {'liwan_web'}),
     ('/web/image/res.company/1/logo', {'liwan_odoo_image'}),
     ('/api/v1/me', {'liwan_api'}),
@@ -559,6 +561,10 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         self.assertEqual(public_site['max_events'], 30)
         self.assertEqual(public_site['match'], [{'path': ['/api/commercial/public/*']}])
 
+        demo = zones['liwan_demo']
+        self.assertEqual((demo['max_events'], demo['window']), (30, 60000000000))
+        self.assertEqual(demo['match'], [{'path': ['/api/commercial/demo/*']}])
+
         self.assertEqual(zones['liwan_auth']['max_events'], 20)
         self.assertEqual(zones['liwan_auth']['match'][0]['path'], ['/api/auth/*', '/api/v1/auth/*', '/web/session/*', '/web/login'])
 
@@ -914,6 +920,7 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
                  '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x',
                  '/api/commercial/v1/deletion/request',
                  '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw',
+                 '/api/commercial/demo/start', '/api/commercial/demo/status', '/api/commercial/demo/enter',
                  '/api/v1/integration/crm/leads', '/api/v1/integration/crm/leads?x=1')
 
     def _probe(self, cases: list[tuple[dict[str, str], str]], *, host: str = HOST,
@@ -986,7 +993,7 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
         """Behavioral: the edge writes the socket peer on the addressed routes and on no other."""
         # The probes are GETs: the contact form's address belongs to its POST alone (asserted below).
         others = ('/', '/api/v1/me', '/api/v1/integrations/x', '/api/v1/integration', '/api/invitations/checks', '/api/commercial/payment-callbacks', '/api/commercial/v1/subscription',
-                  '/api/commercial/public/contact')
+                  '/api/commercial/public/contact', '/api/commercial/demo', '/demo/enter')
         results = self._probe([({}, path) for path in (*self.ADDRESSED, *others)])
         self.assertEqual([status for status, _ in results], [200] * len(results))
         seen = [headers.get(SEEN_CLIENT_HEADER, '') for _, headers in results]

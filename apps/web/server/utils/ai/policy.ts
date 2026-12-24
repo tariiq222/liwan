@@ -40,7 +40,7 @@ function assertBalance(policy: AiPolicy): void {
 
 /**
  * Refuses a change the caller would persist in the AI service (a conversation's title or archive flag, an own note's deletion) while Odoo says the
- * tenant may not act outward: 403 `tenant_read_only`, as Odoo answers a write of a read-only tenant.
+ * tenant is not active: 403 `tenant_read_only`, as Odoo answers a write of a read-only tenant.
  */
 export function assertTenantWritable(session: Pick<RunSession, 'tenantActive'>): void {
   if (!session.tenantActive) throw createError({ statusCode: 403, data: { code: 'tenant_read_only', message: 'this tenant is read-only' } })

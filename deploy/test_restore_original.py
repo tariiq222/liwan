@@ -387,6 +387,11 @@ class TestPreconditions(RestoreCase):
         self.assertEqual(self.stack.calls, [])
         self.assertEqual(self.record.read_text(encoding='utf-8'), 'x')
 
+    def test_keeping_the_bucket_of_a_tenant_without_a_storage_binding_is_refused_first(self):
+        code, _stdout, stderr = self.run_main('--keep-bucket')
+        self.assert_refused_with_nothing_done(code, stderr, message='--keep-bucket needs a configured original')
+        self.assertEqual(self.stack.calls, [])
+
     def test_no_flag_names_another_target(self):
         for flag in ('--db-name', '--target-db', '--filestore', '--control-plane', '--kind', '--pg-host'):
             with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
@@ -480,6 +485,14 @@ class TestRestore(RestoreCase):
         for text in (self.record.read_text(encoding='utf-8'), stdout, stderr):
             self.assertNotIn(SECRET, text)
             self.assertNotIn(test_backup.PASSPHRASE, text)
+
+    def test_the_reserved_and_the_final_record_name_the_default_bucket_mode(self):
+        reserved = []
+        self.stack.after['create'] = lambda: reserved.append(json.loads(self.record.read_text(encoding='utf-8')))
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual([(record['status'], record['bucket_mode']) for record in (*reserved, json.loads(stdout))],
+                         [('started', 'empty'), ('restored', 'empty')])
 
     def test_a_stage_that_fails_with_secret_output_leaves_the_secret_out_of_the_record(self):
         self.stack.fail['restore-db'] = f'password {SECRET} rejected'

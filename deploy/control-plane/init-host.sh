@@ -50,6 +50,10 @@
 #   restore-registry, demo-registry created when absent, owned by the effect account, group worker, 0775 (the worker writes files in them and cannot
 #                                   replace either directory; the sticky state directory lets only an entry's owner rename it, so a worker-owned one
 #                                   could become a link that dockerd follows when it bind-mounts it into the guard, web, ai or restore-odoo containers)
+#   demo-template.lock              created when absent, empty, owned by the effect account, group worker, 0640: the build lock of the golden demo
+#                                   template (deploy/release/demo_template.py, which never creates it). An account outside that group cannot
+#                                   open it, so it cannot hold the lock. An existing one must be a regular file of the effect account that group
+#                                   cannot write and other cannot open
 # The effect account must exist and is the only `docker` member.
 # Files are never written through a path a less trusted account can influence: they are built in a root-owned work directory and copied
 # in by `place` (exclusive create, final mode from the umask, chown -h, no-clobber rename), and every existing link is refused.
@@ -387,6 +391,16 @@ if [[ "$(id -u)" == 0 ]]; then
       printf 'created %s\n' "$directory"
     fi
   done
+  # The build lock of the golden demo template sits in the state directory itself, never in one that is bind-mounted into a stack container.
+  DEMO_LOCK="$STATE/demo-template.lock"
+  if [[ -e "$DEMO_LOCK" || -L "$DEMO_LOCK" ]]; then
+    plain "$DEMO_LOCK" f
+    [[ "$(owner_of "$DEMO_LOCK")" == "$EFFECT_UID" ]] && (( (8#$(mode_of "$DEMO_LOCK") & 027) == 0 )) \
+      || die "Refusing: $DEMO_LOCK must be owned by $EFFECT, not writable by group and closed to other (whoever can open it can block a demo template build). It holds nothing: remove it, then run again"
+    printf 'kept    %s\n' "$DEMO_LOCK"
+  else
+    write_file "$DEMO_LOCK" 0640 "$EFFECT" < /dev/null
+  fi
   if [[ -e "$SHARED_ENV_FILE" || -L "$SHARED_ENV_FILE" ]]; then
     plain "$SHARED_ENV_FILE" f
     trusted_parent "$SHARED_ENV_FILE"
