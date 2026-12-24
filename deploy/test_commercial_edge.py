@@ -892,19 +892,56 @@ PLATFORM_REFUSED = (
 )
 
 
-def _platform_paths() -> list[str]:
-    """One concrete path for every route the control plane mounts for the Liwan instance, read from the code."""
-    paths, declared = [], 0
-    for source in sorted((PLATFORM_SOURCE / 'platform').rglob('*.ts')):
+def _helper_suffixes(text: str, position: int, param: str) -> list[str]:
+    """What the calls of the local helper around `position` pass as its `param`; none unless the helper only puts it in the path and
+    every use of the helper is a call with a plain string."""
+    helpers = list(re.finditer(r'(?m)^([ \t]*)function (\w+)(?:<[^>()]*>)?\(', text[:position]))
+    if not helpers or re.search(r'(?m)^\}', text[helpers[-1].end():position]):
+        return []
+    indent, name = helpers[-1].groups()
+    before = re.match(rf'([^()]*?)\b{param}: string\b', text[helpers[-1].end():])
+    body = re.split(rf'(?m)^{indent}\}}', text[helpers[-1].end():])[0]
+    # Its declaration and the placeholder: any other use could change what reaches the path.
+    if not before or len(re.findall(rf'\b{param}\b', body)) != 2:
+        return []
+    code = re.sub(r'(?ms)^[ \t]*/\*.*?\*/|^[ \t]*//[^\n]*$', '', text)
+    uses = len(re.findall(rf"(?<![\w.']){name}(?![\w'])", code)) - 1
+    plain = r"'[^'\\\n]*',\s*" * before.group(1).count(',')
+    suffixes = re.findall(rf"(?<![\w.']){name}\({plain}'([^'\\\n]*)'\s*[,)]", code)
+    return suffixes if len(suffixes) == uses else []
+
+
+def _platform_routes(directory: Path) -> list[str]:
+    """One concrete path for every route declared under `directory`."""
+    paths, declared, unpaired = [], 0, []
+    for source in sorted(directory.rglob('*.ts')):
         if '__tests__' in source.parts:
             continue
         text = source.read_text(encoding='utf-8')
-        declared += len(re.findall(r'\bpattern: (?!RegExp\b)', text))
-        for literal, template in re.findall(r'\bpattern: (?:/\^(.+)\$/|new RegExp\(`\^(.+)\$`\)),', text):
-            path = (literal or template).replace('\\/', '/').replace('${uuidPath}', SAMPLE_ID).replace('([^/]{1,64})', SAMPLE_ID)
-            paths.append(path)
-    if not paths or len(paths) != declared or any(re.search(r'[^a-z0-9/-]', path) for path in paths):
-        raise AssertionError(f'the scan lost its grip on the platform routes: {declared} declared, read {paths}')
+        written = len(re.findall(r'\bpattern: (?!RegExp\b)', text))
+        declared += written
+        # Every route has both, the route type aside: a route whose pattern is written another way is not counted above.
+        typed = len(re.findall(r"\bmethod: 'POST'\s+pattern: RegExp\b", text))
+        if len(re.findall(r"\bmethod: 'POST'", text)) - typed != written:
+            unpaired.append(source.name)
+        for found in re.finditer(r'\bpattern: (?:/\^(.+)\$/|new RegExp\(`\^(.+)\$`\)),', text):
+            path = (found[1] or found[2]).replace('\\/', '/').replace('${uuidPath}', SAMPLE_ID).replace('([^/]{1,64})', SAMPLE_ID)
+            placeholder = re.search(r'\$\{(\w+)\}', path)
+            suffixes = _helper_suffixes(text, found.start(), placeholder[1]) if placeholder else []
+            if suffixes:
+                declared += len(suffixes) - 1
+                paths.extend(path.replace(placeholder[0], suffix) for suffix in suffixes)
+            else:
+                paths.append(path)
+    if unpaired or not paths or len(paths) != declared or any(re.search(r'[^a-z0-9/-]', path) for path in paths):
+        raise AssertionError(f'the scan lost its grip on the platform routes: {declared} declared, read {paths}, '
+                             f'method without a readable pattern in {unpaired}')
+    return paths
+
+
+def _platform_paths() -> list[str]:
+    """One concrete path for every route the control plane mounts for the Liwan instance, read from the code."""
+    paths = _platform_routes(PLATFORM_SOURCE / 'platform')
     receiver = (PLATFORM_SOURCE / 'events' / 'receiver.ts').read_text(encoding='utf-8')
     return [re.search(r"LIWAN_EVENTS_PATH = '([^']+)'", receiver).group(1), *paths]
 
@@ -930,6 +967,40 @@ def _platform_log(allow: str, method: str, headers: dict[str, str], body: str) -
               + f'--data {shlex.quote(body)} {url}{EVENTS_PATH}\nsleep 0.3\ncat /tmp/caddy.log\n')
     status, _, log = _caddy_container(script).stdout.partition('\n')
     return int(status), log
+
+
+class PlatformRouteScan(unittest.TestCase):
+    """The scan the allowlist is proven with: it reads a local route helper and refuses what it cannot read."""
+
+    HELPER = ("function route(name: string, path: string) {\n"
+              "  return { name, method: 'POST', pattern: new RegExp(`^/v1/platform/x${path}$`), }\n"
+              "}\n")
+
+    def scan(self, text: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'routes.ts').write_text(text, encoding='utf-8')
+            return _platform_routes(Path(directory))
+
+    def test_a_local_helper_is_read_once_for_every_call(self) -> None:
+        self.assertEqual(self.scan(self.HELPER + "route('a', '')\nroute('b', '/y')\n"), ['/v1/platform/x', '/v1/platform/x/y'])
+
+    def test_a_route_it_cannot_read_fails_loudly(self) -> None:
+        readable = "const a = { method: 'POST', pattern: /^\\/v1\\/platform\\/a$/, }\n"
+        for text in (
+            self.HELPER,
+            self.HELPER + "route('a', '')\nroute('b', suffix)\n",
+            self.HELPER + "route('a', '')\nroute('b', `/y`)\n",
+            self.HELPER + "route('a', '')\nroute('b', '/y' + more)\n",
+            self.HELPER + "route('a', '')\n;['/y'].map(route)\n",
+            self.HELPER.replace('  return', "  path = path.replace('-', '_')\n  return") + "route('a', '/y-z')\n",
+            self.HELPER.replace('${path}', '/${other}') + "route('a', '')\n",
+            readable + "const b = { method: 'POST', pattern: new RegExp(`^/v1/platform/${other}$`), }\n",
+            readable + "const b = { method: 'POST', pattern: joined('b'), }\n",
+            readable + "const b = { method: 'POST', pattern, }\n",
+            readable + "function read(name: string, pattern: RegExp) { return { name, method: 'POST', pattern, } }\n",
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(AssertionError, 'lost its grip'):
+                self.scan(text)
 
 
 class CaddyPlatformBehavior(unittest.TestCase):
