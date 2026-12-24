@@ -194,6 +194,75 @@ class TestHrVendorSupport(LeaveApprovalCase):
         hired = self.api('POST', f'{other_path}/hire', json={})
         self.assertEqual(hired.status_code, 200, hired.text)
 
+    def test_support_hires_nobody_onto_the_contact_of_an_account(self):
+        """Stock leaves a contact two employees share out of the work email: the second hire would keep another address."""
+        email = 'hr_support_twice@example.com'
+        user = new_test_user(
+            self.env, login=email, email=email, groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        # Without a company email stock hires on the applicant's own address, which changes nothing on the contact.
+        self.env.company.email = False
+        department = self.env['hr.department'].create({'name': 'Hiring twice', 'company_id': self.env.company.id})
+        job = self.env['hr.job'].create({
+            'name': 'Support hires twice', 'department_id': department.id, 'company_id': self.env.company.id,
+        })
+        applicants = '/api/v1/hr/recruitment/applicants'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+
+        def apply(name, address):
+            created = self.api('POST', applicants, json={'partner_name': name, 'job_id': job.id, 'email_from': address})
+            self.assertEqual(created.status_code, 201, created.text)
+            return self.env['hr.applicant'].browse(created.json()['id'])
+
+        def assert_hire_refused(applicant):
+            refused = self.api('POST', f'{applicants}/{applicant.id}/hire', json={})
+            self.assertEqual(
+                (refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text,
+            )
+            self.env.invalidate_all()
+            self.assertFalse(applicant.employee_id)
+
+        def assert_hired(applicant):
+            hired = self.api('POST', f'{applicants}/{applicant.id}/hire', json={})
+            self.assertEqual(hired.status_code, 200, hired.text)
+            self.env.invalidate_all()
+            self.assertEqual(applicant.employee_id.work_contact_id, applicant.partner_id)
+
+        first, second = apply(user.name, email), apply(user.name, email)
+        self.assertEqual((first.partner_id, second.partner_id), (user.partner_id, user.partner_id))
+        for applicant in (first, second):
+            assert_hire_refused(applicant)
+        self.login_as(self.officer)
+        assert_hired(first)
+        # The contact has an employee now, so the next hire would store the company's address and write no contact.
+        self.env.company.email = 'office@example.com'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        assert_hire_refused(second)
+        assert_hired(apply('Newcomer hired by support', 'newcomer.twice@example.com'))
+        self.login_as(self.officer)
+        assert_hired(second)
+
+    def test_support_creates_no_employee_on_the_contact_of_another_account(self):
+        user = new_test_user(
+            self.env, login='hr_support_contact', groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        contact = self.env['res.partner'].create({'name': 'Contact without an account'})
+        Employee = self.env['hr.employee'].with_user(self.support)
+        for model in (Employee, Employee.sudo()):
+            for method in (model.create, model._liwan_create):
+                with self.subTest(method=method.__name__, sudo=model.env.su):
+                    with self.assertRaises(LiwanAccessRule) as caught:
+                        method({'name': 'On an account', 'work_contact_id': user.partner_id.id})
+                    self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
+        for allowed in (contact, self.support.partner_id):
+            employee = Employee.create({'name': 'Allowed contact', 'work_contact_id': allowed.id})
+            self.assertEqual(employee.work_contact_id, allowed)
+        self.assertTrue(Employee.create({'name': 'New contact'}).work_contact_id)
+        by_customer = self.env['hr.employee'].with_user(self.officer).create({
+            'name': 'By the customer', 'work_contact_id': user.partner_id.id,
+        })
+        self.assertEqual(by_customer.work_contact_id, user.partner_id)
+
     def test_without_support_access_the_login_is_refused_and_no_capability_is_left(self):
         self.set_support_access(False)
         with self.assertRaises(AccessDenied):

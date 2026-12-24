@@ -254,6 +254,18 @@ class LiwanHrEmployee(models.Model):
         ):
             self.env['liwan.access.service']._liwan_require_account_administrator()
 
+    def _liwan_guard_account_contact(self):
+        """Support creates no employee on the contact of another person's account.
+
+        Stock leaves a contact two employees share out of the work email, so the employee would keep another address
+        and a later ordinary edit would write it onto the account, where its sign-in code goes.
+        """
+        service = self.env['liwan.access.service']
+        if not service._liwan_is_vendor_support(self.env.user):
+            return
+        if (self.work_contact_id - self.env.user.partner_id)._liwan_has_account():
+            service._liwan_require_account_administrator()
+
     def _liwan_refuse_company_move_with_records(self, company_id):
         """A warning or an insurance enrollment belongs to the employee's company: moving the employee would orphan it."""
         moving = self.filtered(lambda employee: employee.company_id.id != company_id)
@@ -268,21 +280,23 @@ class LiwanHrEmployee(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if self.env.is_superuser():
-            return super().create(vals_list)
-        self._liwan_require_capability('hr.employees.manage')
-        for vals in vals_list:
-            if 'user_id' in vals or 'active' in vals:
-                raise LiwanHrRule(
-                    INVALID_FIELD_CODE,
-                    'user access is managed by the access actions',
-                    field='user_id',
-                )
-            company_id = vals.get('company_id')
-            company = self.env['liwan.access.service']._liwan_native_hire_company() or self.env.company
-            if company_id and company_id != company.id:
-                raise AccessError(EMPLOYEE_SCOPE_ERROR)
-        return super().create(vals_list)
+        if not self.env.is_superuser():
+            self._liwan_require_capability('hr.employees.manage')
+            for vals in vals_list:
+                if 'user_id' in vals or 'active' in vals:
+                    raise LiwanHrRule(
+                        INVALID_FIELD_CODE,
+                        'user access is managed by the access actions',
+                        field='user_id',
+                    )
+                company_id = vals.get('company_id')
+                company = self.env['liwan.access.service']._liwan_native_hire_company() or self.env.company
+                if company_id and company_id != company.id:
+                    raise AccessError(EMPLOYEE_SCOPE_ERROR)
+        employees = super().create(vals_list)
+        # After stock, which takes the contact from the values or from the linked user.
+        employees._liwan_guard_account_contact()
+        return employees
 
     def _liwan_create(self, vals):
         self._liwan_require_capability('hr.employees.manage')
@@ -294,7 +308,9 @@ class LiwanHrEmployee(models.Model):
         vals['company_id'] = company.id
         vals.pop('user_id', None)
         with self.env.cr.savepoint():
-            return super().create(vals)
+            employee = super().create(vals)
+            employee._liwan_guard_account_contact()
+            return employee
 
     def _liwan_write(self, vals):
         self._liwan_validate_mutation()
