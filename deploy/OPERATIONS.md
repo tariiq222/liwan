@@ -848,7 +848,7 @@ no-overwrite condition against the selected provider before scheduling captures.
 ### On-demand backup of one workspace
 
 A person with the grant can ask the control plane for a backup of one workspace now. The shared worker passes the request to
-`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled hourly capture for that workspace alone
+`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled capture for that workspace alone
 (`tools/shared_saas_lifecycle/tenant_backup_effect.py`, behind the effect gate with `--scope backup`). It reads the environment file of the scheduled
 backup, writes to the same store as an `hourly` copy and takes the same locks. The scheduled run prunes the copy by the same 7-day rule.
 It prunes nothing, writes no run record, daily state or report, and never holds the prune key. Installation: A6.4b in

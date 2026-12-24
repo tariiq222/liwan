@@ -202,7 +202,7 @@ TENANT_BACKUP_TIMER = 'liwan-tenant-backup.timer'
 CONTROL_BACKUP_TIMER = 'liwan-control-backup.timer'
 # One `OnCalendar=` of a timer as `systemctl show --property=TimersCalendar` prints it (systemd 255), one line per entry.
 TIMER_CALENDAR = re.compile(r'OnCalendar=(.*?) ; next_elapse=')
-# A6.4b: the gate instance that captures one workspace on demand, with the settings and the locks of the hourly backup.
+# A6.4b: the gate instance that captures one workspace on demand, with the settings and the locks of the scheduled backup.
 TENANT_BACKUP_NOW_SOCKET = 'liwan-tenant-backup-now.socket'
 TENANT_BACKUP_NOW_UNIT = 'liwan-tenant-backup-now@bringup.service'
 BACKUP_SCOPE_ARGS = ['--scope', 'backup']
@@ -1594,7 +1594,7 @@ def timer_cadence(ctx: Context, timer: str) -> Status:
 
 
 def check_tenant_backup_now(ctx: Context) -> Status:
-    """A6.4b: the socket listens, and its loaded unit runs the backup scope and locks in the directory of the hourly backup."""
+    """A6.4b: the socket listens, and its loaded unit runs the backup scope and locks in the directory of the scheduled backup."""
     problems = [problem for problem in (running_unit(ctx, TENANT_BACKUP_NOW_SOCKET).detail,
                                         gate_scope_problem(ctx, TENANT_BACKUP_NOW_UNIT, BACKUP_SCOPE_ARGS),
                                         runtime_directory_problem(ctx, TENANT_BACKUP_NOW_UNIT)) if problem]
