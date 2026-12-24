@@ -49,7 +49,7 @@ FOUNDATION_RANKS = (0, 1, 2)
 SERVICE_RANK = 3
 APP_RANK = 4
 BRIDGE_RANK = 5
-GROUP_COUNT = {'apps': 3, 'bridges': 2}
+GROUP_COUNT = {'apps': 3, 'bridges': 3}
 
 
 class IsolationError(Exception):
