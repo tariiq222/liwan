@@ -64,7 +64,10 @@ export async function insertCustomer(pool: Pool, tenant: string, markers: string
   return customer
 }
 
-/** A shared registry binding (required by a shared job) and an onboarding row whose host, login and database names are markers. */
+/**
+ * A shared registry binding (required by a shared job). The row is permanent (a trigger refuses its delete) and every later publication
+ * on the database validates every binding, so the host must be a valid hostname.
+ */
 export async function insertBinding(pool: Pool, tenant: string, host: string, database: string) {
   const slug = `b${randomUUID().replaceAll('-', '')}`
   await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, host, database])

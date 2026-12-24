@@ -90,7 +90,7 @@ describe.skipIf(!url)('platform read: workspaces (live PostgreSQL)', () => {
 
     it('returns no column outside the allow-list, whatever the customer and onboarding rows hold', async () => {
       const markers = ['name', 'admin-name', 'admin-login', 'digest'].map(marker)
-      const host = marker('host'), database = databaseMarker()
+      const host = `${marker('host')}.example.test`.toLowerCase(), database = databaseMarker()
       const tenant = await insertWorkspace(pool, { name: prefix() })
       await insertCustomer(pool, tenant, markers)
       const slug = await insertBinding(pool, tenant, host, database)
@@ -159,7 +159,7 @@ describe.skipIf(!url)('platform read: workspaces (live PostgreSQL)', () => {
       const tenant = await insertWorkspace(pool, { catalog: true })
       const secrets = [marker('customer'), marker('admin-name'), marker('admin-login'), marker('digest')]
       await insertCustomer(pool, tenant, secrets)
-      const host = marker('host'), database = databaseMarker()
+      const host = `${marker('host')}.example.test`.toLowerCase(), database = databaseMarker()
       const slug = await insertBinding(pool, tenant, host, database)
       const onboarding = { host: marker('onboarding-host'), database: databaseMarker(), slug: `s${randomUUID().replaceAll('-', '')}`, adminLogin: marker('login'), adminName: marker('admin') }
       await insertOnboarding(pool, tenant, onboarding, null)
