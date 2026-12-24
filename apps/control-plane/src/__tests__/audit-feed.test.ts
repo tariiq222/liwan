@@ -44,7 +44,7 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
     const outsider = await vendorSession(pool, config.installationId, ['finance'], { key: config.key })
     ownerHeaders = owner.headers; outsiderHeaders = outsider.headers; accountId = owner.accountId
     await pool.query("UPDATE vendor_accounts SET display_name='Layla Operator' WHERE id=$1", [accountId])
-    for (const [id, name] of [[tenant, 'Acme Workspace'], [orphanTenant, 'Lonely Workspace'], [otherTenant, 'Other Workspace']]) await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,$2,'saas','dedicated_managed',$3,false)", [id, name, `target-${name}`])
+    for (const [id, name] of [[tenant, 'Acme Workspace'], [orphanTenant, 'Lonely Workspace'], [otherTenant, 'Other Workspace']]) await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,$2,'saas','dedicated_managed',$3,false)", [id, name, `target-${id}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id) VALUES($1,$2,$3),($4,$5,$6)', [customer, 'Acme Trading', tenant, otherCustomer, 'Other Co', otherTenant])
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [subscription, customer, tenant])
     await pool.query("INSERT INTO commercial_plans(id) VALUES($1)", [planId])
@@ -94,7 +94,7 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
     await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',0,'SAR',2)", [order, customer, subscription, randomUUID(), revision, randomUUID()])
     await pool.query("INSERT INTO invoices(id,number,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at) VALUES($1,'INV-2026-0042',$2,$3,$4,'initial','paid','SAR',2,100,15,115,'2026-01-01','2026-02-01',now())", [invoice, customer, subscription, order])
     await pool.query("INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,created_by,origin,cause) VALUES($1,$2,$3,'credit_note','fixture',115,'SAR',2,'test','vendor','vendor_refund')", [note, invoice, customer])
-    await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1::uuid,$2,$1::text,$3,$4,'t',7,'r')", [jobId, tenant, { operation: 'backup' }, 'a'.repeat(64)])
+    await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1::uuid,$2,$1::text,$3,$4,'t',7,'r')", [jobId, tenant, { operation: 'backup', requestId: randomUUID() }, 'a'.repeat(64)])
     for (const [action, subject] of [['invoice.voided', invoice], ['invoice.credit_refunded', note], ['shared_job.abandoned', jobId]] as const) await event('operator', action, subject, `named ${action}`, '2026-10-12T08:00:00Z')
     try {
       const refs = Object.fromEntries((await listAudit(pool, { from: '2026-10-12', to: '2026-10-12' })).items.map(item => [item.action, item.subject_ref]))

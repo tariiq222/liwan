@@ -125,7 +125,7 @@ suite('entitlement source guards (schema_100)', () => {
     it('waits for a tenant with a delivery job in flight, but not for an AI push', async () => {
       const tenant = await seedTenant(pool, 'billing_source')
       const job = (state: string, authority: object) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
-        VALUES($1,$2,$5,$3,repeat('a',64),'test',1,'seam test',$4)`, [randomUUID(), tenant, { operation: 'reconfigure', authority }, state, randomUUID()])
+        VALUES($1,$2,$5,$3,repeat('a',64),'test',1,'seam test',$4)`, [randomUUID(), tenant, { operation: 'reconfigure', requestId: randomUUID(), authority }, state, randomUUID()])
       await job('needs_intervention', { ai_push: true })
       await job('verified', {})
       await switchTo(tenant, 'manual')
@@ -214,7 +214,7 @@ suite('entitlement source guards (schema_100)', () => {
     it('does not close the jobs of another source\'s release as stale, and still closes billing\'s own', async () => {
       const own = await handedOver('billing_source')
       const queue = (tenant: string, orderId: string, revision: string) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason)
-        VALUES($1,$2,$4,$3,repeat('a',64),'test',1,'sweep test')`, [randomUUID(), tenant, { operation: 'reconfigure', authority: { order_id: orderId, target_revision_id: revision } }, randomUUID()])
+        VALUES($1,$2,$4,$3,repeat('a',64),'test',1,'sweep test')`, [randomUUID(), tenant, { operation: 'reconfigure', requestId: randomUUID(), authority: { order_id: orderId, target_revision_id: revision } }, randomUUID()])
       await pool.query("INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$2,$2,true,1)", [own.tenant, `s${own.tenant.replaceAll('-', '').slice(0, 20)}`, `${own.tenant}.example.test`])
       await queue(own.tenant, own.release.id, own.release.revisionId)
       await queue(own.tenant, randomUUID(), randomUUID())
