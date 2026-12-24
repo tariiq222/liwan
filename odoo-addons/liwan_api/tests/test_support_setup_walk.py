@@ -4,6 +4,7 @@ from odoo.tests import new_test_user, tagged
 
 from .common import LiwanApiCase
 from .support_settings import PASSWORD, SupportApprovalAsserts, open_support_access
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 MORNING = {'dayofweek': '0', 'day_period': 'morning', 'hour_from': 8, 'hour_to': 12, 'week_type': None}
 STEP = {'summary': 'Prepare the desk', 'responsible_type': 'manager', 'delay_count': 0, 'delay_unit': 'days', 'delay_from': 'before_plan_date'}
@@ -67,6 +68,7 @@ SETUP_STEPS = (
     ('liwan_hr', '/api/v1/hr/warning-types', {'name': 'Safety breach setup', 'severity': 25}),
     ('liwan_hr', '/api/v1/hr/shifts/schedules', {'name': 'Morning', 'tz': 'UTC', 'two_weeks': False, 'attendances': [MORNING]}),
     ('liwan_hr', '/api/v1/hr/onboarding/plans', {'name': 'Onboarding', 'steps': [STEP]}),
+    ('liwan_hr', '/api/v1/hr/offboarding/plans', {'name': 'Offboarding', 'steps': [STEP]}),
     ('liwan_hr', '/api/v1/hr/payroll/bank-profiles', {
         'name': 'Bank file', 'kind': 'bank', 'columns': [{'source': 'iban', 'label': 'IBAN'}],
     }),
@@ -74,6 +76,7 @@ SETUP_STEPS = (
     ('liwan_pmo', '/api/v1/projects', {'name': 'First project'}),
     ('liwan_pmo', '/api/v1/pmo/change-categories', {'name': 'Regulatory', 'sequence': 60}),
     ('liwan_pmo', '/api/v1/project-charter/catalogs/owning-units', {'name': 'Ops', 'sequence': 5}),
+    ('liwan_sales', '/api/v1/products', {'name': 'Consulting', 'type': 'service'}),
     ('liwan_sales', '/api/v1/sales/templates', {
         'name': 'Standard offer', 'validity_days': 14, 'terms': 'Net 14', 'lines': [{'kind': 'note', 'name': 'Delivery within a week'}],
     }),
@@ -123,6 +126,20 @@ class TestSupportSetupWalk(SupportApprovalAsserts, LiwanApiCase):
                 self.assertIn(created.status_code, (200, 201), created.text)
         recorded = self.api('PUT', '/api/v1/setup/progress', {'step': 'company', 'outcome': 'done'})
         self.assertEqual(recorded.status_code, 200, recorded.text)
+        self.assertFalse(self.support_entries())
+
+    def test_support_with_the_switch_off_adds_a_branch(self):
+        """Every application adds its own rows for the new company: that runs as the installer, not as support."""
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        # Fixture-only conversion: a customer's own server is where the administrator adds branches.
+        self.env.cr.execute(
+            "UPDATE liwan_tenant_profile SET commercial_mode='non_saas', entitlement_source='local_policy', valid_until=NULL "
+            "WHERE id=%s", [profile.id],
+        )
+        profile.invalidate_recordset()
+        profile.with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**profile.features, 'branches.extra_limit': 5}})
+        created = self.api('POST', '/api/v1/admin/branches', {'name': 'Second branch'})
+        self.assertEqual(created.status_code, 200, created.text)
         self.assertFalse(self.support_entries())
 
     def test_the_walk_covers_every_settings_page_support_may_save(self):

@@ -8,7 +8,12 @@ from odoo.exceptions import AccessDenied
 from odoo.tests import new_test_user, tagged
 
 from .common import make_archivable
-from .leave_approval_case import LeaveApprovalCase, next_monday
+from .leave_approval_case import (
+    PROCESS,
+    STAGE_OFFICERS,
+    LeaveApprovalCase,
+    next_monday,
+)
 from odoo.addons.liwan_api.tests.support_settings import (
     SupportApprovalAsserts,
     allow_support_approvals,
@@ -378,6 +383,25 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         self.assertEqual(department.manager_id, manager)
         self.assertNotIn(responsible, self.bystander.group_ids)
         self.assertFalse(self.support_entries())
+
+    def test_support_changes_no_leave_approval_process_while_the_switch_is_off(self):
+        process = self.process
+        before = (process.id, process.revision, process.step_ids.ids)
+        edited = {'process_id': process.id, 'revision': process.revision, 'name': 'By support', 'steps': [STAGE_OFFICERS]}
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        self.assertEqual(self.api('GET', PROCESS).status_code, 200)
+        self.assert_approval_refused(self.api('PATCH', f'{PROCESS}/editor', json=edited))
+        self.assert_approval_refused(self.api('DELETE', PROCESS, json={'revision': process.revision}))
+        self.env.invalidate_all()
+        self.assertEqual((self.process.id, self.process.revision, self.process.step_ids.ids), before)
+        self.archive_process()
+        self.env.flush_all()
+        self.assert_approval_refused(self.api('POST', f'{PROCESS}/default', json={}))
+        self.assertFalse(self.process)
+        allow_support_approvals(self.env)
+        created = self.api('POST', f'{PROCESS}/default', json={})
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertTrue(self.process)
 
     def test_support_adds_employees_and_departments_that_name_nobody_new(self):
         """The customer already chose the manager of the department, so a new employee under them names nobody."""

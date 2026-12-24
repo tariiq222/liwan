@@ -255,9 +255,11 @@ class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
             with self.subTest(refused=label):
                 self.assert_approval_refused(self.api('PATCH', path, body), label)
         self.assert_approval_refused(self.api('POST', '/api/v1/projects', {'name': 'Given', 'user_id': self.manager.id}))
-        self.assert_approval_refused(self.api('POST', '/api/v1/projects', {
-            'name': 'Another mode', 'liwan_completion_approval': 'project_manager', 'user_id': self.manager.id,
-        }))
+        # The create route takes no completion mode; the policy create under it does.
+        projects = self.env['project.project'].with_user(self.support)
+        self.assert_approval_refused_in_orm(lambda: projects._liwan_create_from_policy(
+            'Another mode', {'liwan_completion_approval': 'project_manager', 'user_id': False},
+        ))
         self.env.invalidate_all()
         self.assertEqual((self.project.user_id, self.project.liwan_sponsor_id), (self.manager, self.sponsor))
         self.assertFalse(self.support_entries())
@@ -270,7 +272,8 @@ class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
         self.as_support()
         created = self.api('POST', '/api/v1/projects', {'name': 'Under the policy'})
         self.assertEqual((created.status_code, created.json()['completion_approval']), (201, 'project_manager'), created.text)
-        self.assert_approval_refused(self.api('POST', '/api/v1/projects', {
-            'name': 'Around the policy', 'liwan_completion_approval': 'none',
-        }))
+        projects = self.env['project.project'].with_user(self.support)
+        self.assert_approval_refused_in_orm(lambda: projects._liwan_create_from_policy(
+            'Around the policy', {'liwan_completion_approval': 'none', 'user_id': self.support.id},
+        ))
         self.assertFalse(self.support_entries())
