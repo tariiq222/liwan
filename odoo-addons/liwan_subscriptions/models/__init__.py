@@ -13,6 +13,7 @@ from . import (
     res_partner,
     subscription,
     subscription_actions,
+    subscription_autocharge,
     subscription_billing,
     subscription_charge,
     subscription_events,

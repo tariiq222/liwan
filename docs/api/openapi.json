@@ -156330,7 +156330,9 @@
           "refund_old_period",
           "delivery_failed",
           "refund_due",
-          "delivery_unpaid"
+          "delivery_unpaid",
+          "charge_failed",
+          "charge_unknown"
         ],
         "type": "string"
       },

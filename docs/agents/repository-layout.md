@@ -193,7 +193,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   notices, the tenant's settings (grace, suspension, default cycle and notices), the `/api/v1/subscriptions` routes,
   `subscriptions.enabled`, the five `subscriptions.*` capabilities and the built-in role `subscriptions_manager`. A
   customer comes from `liwan_customers`, a product from `liwan_products`, and the mail and bell from `liwan_notify`. It
-  makes no invoice itself. Pages are under `/subscriptions` in `apps/web`, its settings at
+  makes no invoice itself; the invoice of a renewal is charged once to the customer's saved card through the shared
+  service `liwan_payments` (hourly cron). Pages are under `/subscriptions` in `apps/web`, its settings at
   `/settings/apps/subscriptions`; its AI agent and tool are registered inside `liwan_subscriptions` itself. It has no
   `sudo()`. Its contract is `odoo-addons/liwan_subscriptions/README.md`.
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
