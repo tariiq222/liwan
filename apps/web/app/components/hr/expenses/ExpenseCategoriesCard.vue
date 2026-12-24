@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { HrExpenseCategory, HrExpenseCategoryPatch } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { NO_RECORD, withCurrent, type FinanceChoice } from '@/utils/payrollFinanceSettings'
 
@@ -18,6 +19,7 @@ const props = defineProps<{
 }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const create = useCreateHrExpenseCategory()
 const patch = usePatchHrExpenseCategory()
 
@@ -69,7 +71,8 @@ async function save(category: HrExpenseCategory, change: Omit<HrExpenseCategoryP
   })
 }
 const saveName = (category: HrExpenseCategory, name: string) => name.trim() && name.trim() !== category.name ? save(category, { name: name.trim() }) : undefined
-const saveReceipt = (category: HrExpenseCategory, value: string) => save(category, { requires_receipt: value === POLICY ? null : value === 'required' })
+// The receipt rule is an approval setting; the rest of the category stays open.
+const saveReceipt = (category: HrExpenseCategory, value: string) => supportLocked.value ? undefined : save(category, { requires_receipt: value === POLICY ? null : value === 'required' })
 const saveAccount = (category: HrExpenseCategory, value: string) => save(category, { account_id: recordId(value) })
 const saveAnalytic = (category: HrExpenseCategory, value: string) => save(category, { analytic_account_id: recordId(value) })
 const setActive = (category: HrExpenseCategory, active: boolean) => save(category, { active })
@@ -106,8 +109,9 @@ async function reload() {
     :add-disabled="busy || !newName.trim()"
     @add="addCategory"
   >
-    <template v-if="conflict" #before>
-      <UButton class="justify-self-start" color="neutral" variant="outline" :label="t('hrExpenses.categories.reload')" :loading="reloading" :disabled="!hydrated || reloading" data-testid="hr-expense-categories-reload" @click="reload" />
+    <template v-if="conflict || supportReason" #before>
+      <UAlert v-if="supportReason" color="info" variant="subtle" icon="i-lucide-info" :title="supportReason" />
+      <UButton v-if="conflict" class="justify-self-start" color="neutral" variant="outline" :label="t('hrExpenses.categories.reload')" :loading="reloading" :disabled="!hydrated || reloading" data-testid="hr-expense-categories-reload" @click="reload" />
     </template>
     <SharedSettingsListRow
       v-for="category in rows"
@@ -122,7 +126,7 @@ async function reload() {
       @rename="name => saveName(category, name)"
       @toggle="active => setActive(category, active)"
     >
-      <USelect class="w-44" :model-value="receiptValue(category)" :items="receiptItems" :aria-label="t('hrExpenses.categories.receipt')" :disabled="locked || !category.active" @update:model-value="saveReceipt(category, String($event))" />
+      <USelect class="w-44" :model-value="receiptValue(category)" :items="receiptItems" :aria-label="t('hrExpenses.categories.receipt')" :disabled="locked || supportLocked || !category.active" @update:model-value="saveReceipt(category, String($event))" />
       <USelect
         v-if="category.finance && accounts"
         class="w-56"
