@@ -252,6 +252,8 @@ suite('live PostgreSQL vendor analytics', () => {
         solo.query(({ BEGIN: 'SAVEPOINT granting', COMMIT: 'RELEASE SAVEPOINT granting', ROLLBACK: 'ROLLBACK TO SAVEPOINT granting' } as Record<string, string>)[sql] ?? sql, params) }) as unknown as PoolClient } as unknown as Pool
       const grant = async (tenant: string) => {
         const slug = `t${tenant.replaceAll('-', '').slice(0, 20)}`
+        // A tenant with an enabled shared route is on the shared runtime; the fixture seeds a dedicated one.
+        await solo.query("UPDATE tenants SET hosting_model='shared_managed' WHERE id=$1", [tenant])
         await solo.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$2,$2,true,1)', [tenant, slug, `${slug}.example.test`])
         return grantPermanentEntitlement(nested, { tenantId: tenant, apps: 'all', replaces: 'billing', actor: 'cli:alice', reason: 'opened by hand', dryRun: false })
       }
