@@ -17,9 +17,11 @@ import { routesB } from '../commercial/routes-b.js'
 import { attention } from '../commercial/attention.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { sendVendorAlerts } from '../commercial/vendor-alerts.js'
+import { switchSource } from '../entitlements/source.js'
 import { confirmDeletion, expireDeletionCodes, markDueDeletions, requestDeletion, withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
+import { parkBillingSubscription } from '../commercial/billing-handover.js'
 import { sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from '../commercial/notice-timings.js'
 
@@ -271,6 +273,33 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     const free = await tenantFor('Free base customer')
     await confirmed(free)
     expect(await row(free.customer)).toMatchObject({ state: 'confirmed', renewal_outcome: 'not_cancellable', renewal_refusal: 'no_subscription' })
+  })
+
+  it.each(['manual', 'billing_source'] as const)('says the LiwanOS team manages a subscription parked for %s, never that its workspace is on the free base', async to => {
+    const f = await paidCustomer()
+    await transaction(pool, async tx => {
+      await parkBillingSubscription(tx, f.tenant)
+      await switchSource(tx, { tenantId: f.tenant, to, actor: 'cli:alice', reason: 'handed over' })
+    })
+    await confirmed(f)
+    expect(await row(f.customer)).toMatchObject({ state: 'confirmed', renewal_outcome: 'not_cancellable', renewal_refusal: 'nothing_to_cancel' })
+    await send()
+    const { text } = mailsTo(f).at(-1)!
+    expect(text).toContain('اشتراكك يديره فريق ليوان، فلا يوقفه طلب الحذف تلقائيًا. راسلنا إن أردت إيقافه أو كان لديك سؤال.')
+    expect(text).toContain('The LiwanOS team manages your subscription, so this request does not stop it by itself. Write to us to have it stopped or with any question.')
+    expect(text).not.toMatch(/free base|القاعدة المجانية/)
+  })
+
+  it('keeps the free-base sentence for a tenant billing feeds that has nothing to cancel, whatever its renewal date', async () => {
+    const f = await paidCustomer()
+    await transaction(pool, tx => parkBillingSubscription(tx, f.tenant))
+    await confirmed(f)
+    expect(await row(f.customer)).toMatchObject({ renewal_outcome: 'not_cancellable', renewal_refusal: 'nothing_to_cancel' })
+    await send()
+    const { text } = mailsTo(f).at(-1)!
+    expect(text).toContain('Your workspace is on the free base, so there is no paid renewal.')
+    expect(text).toContain('مساحتك على القاعدة المجانية، فلا يوجد اشتراك مدفوع يتجدد.')
+    expect(text).not.toMatch(/LiwanOS team manages|يديره فريق ليوان/)
   })
 
   it('opens no new paid period for a tenant whose deletion is confirmed, and says plainly when the renewal could not be stopped', async () => {

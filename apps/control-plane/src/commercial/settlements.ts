@@ -13,6 +13,7 @@ import { claimOutbox, completeOutbox, deferOutbox, enqueueOutbox } from './outbo
 import { creditedMinorSql, type CreditNoteCause } from './refund-credit.js'
 import { assertTopupUnused, markTopupRefunded } from './ai-ledger.js'
 import { armRefundLock } from './free-base-lock.js'
+import { billingFedSql } from '../entitlements/billing-fed.js'
 
 /** The `payment_attempts.provider` of money received by bank transfer: there is no provider payment to refund. */
 const BANK_TRANSFER_PROVIDER = 'bank_transfer'
@@ -490,7 +491,7 @@ const REFUND_LOCK_CAUSES: string[] = ['vendor_refund', 'provider_refund'] satisf
 export async function refundLockedInvoices(client: Pick<Pool, 'query'>, invoiceIds: string[], counted: ('refunded' | 'pending')[]): Promise<Set<string>> {
   if (!invoiceIds.length) return new Set()
   const rows = (await client.query(`SELECT i.id FROM invoices i JOIN orders o ON o.id=i.order_id JOIN subscriptions s ON s.id=i.subscription_id
-    WHERE i.id=ANY($1::uuid[]) AND o.fulfillment_state='applied' AND NOT o.cancelled AND s.state IN ('active','past_due','suspended')
+    WHERE i.id=ANY($1::uuid[]) AND o.fulfillment_state='applied' AND NOT o.cancelled AND s.state IN ('active','past_due','suspended') AND ${billingFedSql('s')}
       AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.invoice_id=i.id AND l.kind NOT IN ('ai_topup','tax') AND l.amount_minor>0)
       AND NOT EXISTS (SELECT 1 FROM invoices paid WHERE paid.subscription_id=i.subscription_id AND paid.id<>i.id
         AND paid.kind IN ('initial','renewal') AND paid.status IN ('paid','credit_pending') AND paid.total_minor>${creditedMinorSql('paid.id')})
