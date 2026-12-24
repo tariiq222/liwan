@@ -381,16 +381,16 @@ class LiwanAccessService(models.AbstractModel):
         return not self._liwan_is_vendor_support(self.env.user)
 
     @api.model
-    def _liwan_require_decider(self, message=None):
+    def _liwan_require_decider(self, message=None, reason=None):
         """Refuse a decision to the vendor support account, whatever capability it holds and even in a sudo environment.
 
         Every method that takes one approval decision of a person starts with this. An outcome a policy sets by itself
         (nothing to approve) is no such decision and does not call it. MESSAGE replaces the ordinary text where it should
-        say who does it instead.
+        say who does it instead, and REASON names that case to the client (``details.reason``).
         """
         if not self._liwan_may_decide():
             code = 'support_cannot_decide'
-            raise LiwanAccessRule(code, message, status=403)
+            raise LiwanAccessRule(code, message, status=403, details={'reason': reason} if reason else None)
 
     @api.model
     def _liwan_require_account_administrator(self):

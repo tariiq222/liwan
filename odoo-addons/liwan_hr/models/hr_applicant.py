@@ -7,6 +7,8 @@ HIRE_FRAME_ATTRIBUTE = '_liwan_hr_native_recruitment_hire'
 
 class LiwanHrApplicant(models.Model):
     _inherit = 'hr.applicant'
+    # An interviewer reads the applicant, and stock gives them its interviewer group.
+    _liwan_approval_fields = frozenset({'interviewer_ids'})
 
     # A commercial party (liwan_customers' ``liwan_party``, present only when that service is installed) has one
     # writer, the customers service. Stock links an applicant to the partner of its email and then writes the

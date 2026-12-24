@@ -8,7 +8,10 @@ SINGLE_STEP_VALIDATIONS = ('hr', 'manager')
 
 class HrLeaveType(models.Model):
     _inherit = 'hr.leave.type'
-    _liwan_approval_fields = frozenset({'responsible_ids', 'leave_validation_type', 'allocation_validation_type'})
+    # Who agrees to a leave, and how far below its balance an employee may go.
+    _liwan_approval_fields = frozenset({
+        'responsible_ids', 'leave_validation_type', 'allocation_validation_type', 'allows_negative', 'max_allowed_negative',
+    })
 
     def _liwan_approval_baseline(self, name):
         # The create below turns stock's default into this.

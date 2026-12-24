@@ -30,6 +30,7 @@ from . import (
     hr_department,
     hr_departure_wizard,
     hr_employee,
+    hr_job,
     hr_leave,
     hr_leave_allocation,
     hr_leave_type,

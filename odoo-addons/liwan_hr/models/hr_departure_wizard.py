@@ -13,7 +13,7 @@ class LiwanHrDepartureWizard(models.TransientModel):
             self.env['liwan.access.service']._liwan_require_decider(self.env._(
                 'This departure ends coming leaves of the employee or deletes a balance that has not started. '
                 "The customer's own HR staff record it.",
-            ))
+            ), reason='departure_needs_customer_hr')
         return super().action_register_departure()
 
     def _liwan_ends_leaves(self):

@@ -143,6 +143,13 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
             'departure_reason_id': self.env.ref('hr.departure_resigned').id, 'description': 'Resigned',
         })
 
+    def assert_departure_refused(self, response):
+        body = response.json()
+        self.assertEqual((response.status_code, body['code']), (403, 'support_cannot_decide'), response.text)
+        # The client words the refusal by its reason; the server's own text says the same.
+        self.assertEqual(body['details'], {'reason': 'departure_needs_customer_hr'})
+        self.assertIn("The customer's own HR staff record it.", body['message'])
+
     def test_support_records_no_departure_that_ends_a_leave(self):
         """Stock cancels, shortens or deletes a leave that outlasts the departure; the switch opens settings, no decision."""
         leave = self.file_leave(days=3)
@@ -154,7 +161,7 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
             with self.subTest(departure=label):
                 self.authenticate(self.support.login, SUPPORT_PASSWORD)
                 refused = self.register_departure(self.staff, departure_date)
-                self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_decide'), refused.text)
+                self.assert_departure_refused(refused)
         self.env.invalidate_all()
         self.assertFalse(self.staff.departure_date)
         self.assertEqual((leave.state, leave.request_date_to), ('confirm', first_day + timedelta(days=2)))
@@ -201,8 +208,7 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         allow_support_approvals(self.env)
         self.authenticate(self.support.login, SUPPORT_PASSWORD)
         refused = self.register_departure(self.staff, departure_date)
-        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_decide'), refused.text)
-        self.assertIn("The customer's own HR staff record it.", refused.json()['message'])
+        self.assert_departure_refused(refused)
         self.env.invalidate_all()
         self.assertFalse(self.staff.departure_date)
         self.assertEqual(
@@ -515,6 +521,80 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         self.assertEqual(created.status_code, 201, created.text)
         self.assertTrue(self.process)
 
+    def test_support_names_no_interviewer_and_no_negative_balance(self):
+        """An interviewer reads the applicants; a negative cap lets an employee take more than the balance."""
+        recruiter, other = (
+            new_test_user(
+                self.env, login=f'hr_{name}', groups='base.group_user,hr_recruitment.group_hr_recruitment_user',
+                company_id=self.env.company.id,
+            ) for name in ('recruiter', 'other_recruiter')
+        )
+        job = self.env['hr.job'].create({
+            'name': 'Interviewed', 'company_id': self.env.company.id, 'interviewer_ids': [Command.set(other.ids)],
+        })
+        applicant = self.env['hr.applicant'].create({'partner_name': 'Interviewed', 'job_id': job.id})
+        name_recruiter = {'interviewer_ids': [Command.link(recruiter.id)]}
+        # Stock holds that a cap above zero comes with the switch of the type, so both are sent.
+        negative = {'allows_negative': True, 'max_allowed_negative': 5}
+        for su in (False, True):
+            env = self.env(user=self.support.id, su=su)
+            for label, call in (
+                ('interviewer of a job', lambda: job.with_env(env).write(name_recruiter)),
+                ('job without its interviewer', lambda: job.with_env(env).write({'interviewer_ids': [Command.clear()]})),
+                ('new job with an interviewer', lambda: env['hr.job'].create({'name': 'New', **name_recruiter})),
+                ('interviewer of an applicant', lambda: applicant.with_env(env).write(name_recruiter)),
+                ('new applicant with an interviewer', lambda: env['hr.applicant'].create({
+                    'partner_name': 'New', 'job_id': job.id, **name_recruiter,
+                })),
+                ('negative balance', lambda: self.annual.with_env(env).write(negative)),
+                ('negative balance limit', lambda: self.annual.with_env(env).write({'max_allowed_negative': 3})),
+                ('new type with a negative balance', lambda: env['hr.leave.type'].sudo().create({'name': 'New', **negative})),
+            ):
+                with self.subTest(refused=label, sudo=su), closing(self.env.cr.savepoint()):
+                    self.assert_approval_refused_in_orm(call, label)
+        self.env.invalidate_all()
+        self.assertEqual((job.interviewer_ids, applicant.interviewer_ids.ids), (other, []))
+        self.assertFalse(self.annual.allows_negative)
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        support = self.env(user=self.support.id, su=True)
+        job.with_env(support).write(name_recruiter)
+        applicant.with_env(support).write(name_recruiter)
+        self.annual.with_env(support).write(negative)
+        self.assertEqual((job.interviewer_ids, applicant.interviewer_ids), (recruiter | other, recruiter))
+        self.assertEqual(
+            {entry.after['model'] for entry in self.support_entries()}, {'hr.job', 'hr.applicant', 'hr.leave.type'},
+        )
+        # The switch opens settings, never an account: somebody without the interviewer group would be given it.
+        with self.assertRaises(LiwanAccessRule) as caught, self.env.cr.savepoint():
+            job.with_env(support).write({'interviewer_ids': [Command.link(self.bystander.id)]})
+        self.assertEqual((caught.exception.code, caught.exception.status), ('forbidden', 403))
+        self.env.invalidate_all()
+        self.assertNotIn(self.env.ref('hr_recruitment.group_hr_recruitment_interviewer'), self.bystander.group_ids)
+
+    def test_support_recruits_and_adds_a_leave_type_that_name_nobody(self):
+        jobs, applicants = '/api/v1/hr/recruitment/jobs', '/api/v1/hr/recruitment/applicants'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        job = self.api('POST', jobs, json={'name': 'Opened by support'})
+        self.assertEqual(job.status_code, 201, job.text)
+        renamed = self.api('PATCH', f"{jobs}/{job.json()['id']}", json={'name': 'Renamed by support'})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        applied = self.api('POST', applicants, json={
+            'partner_name': 'Plain', 'job_id': job.json()['id'], 'email_from': 'plain.applicant@example.com',
+        })
+        self.assertEqual(applied.status_code, 201, applied.text)
+        path = f"{applicants}/{applied.json()['id']}"
+        edited = self.api('PATCH', path, json={'partner_name': 'Plain applicant'})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        hired = self.api('POST', f'{path}/hire', json={})
+        self.assertEqual(hired.status_code, 200, hired.text)
+        self.assertTrue(self.env['hr.applicant'].browse(applied.json()['id']).employee_id)
+        # No route adds a leave type and no access right lets support do it, so sudo() is the only way there.
+        leave_type = self.env['hr.leave.type'].with_user(self.support).sudo().create({'name': 'Study leave'})
+        leave_type.write({'name': 'Exam leave', 'allows_negative': False, 'max_allowed_negative': 0})
+        self.assertEqual((leave_type.name, leave_type.leave_validation_type), ('Exam leave', 'both'))
+        self.assertFalse(self.support_entries())
+
     def test_support_adds_employees_and_departments_that_name_nobody_new(self):
         """The customer already chose the manager of the department, so a new employee under them names nobody."""
         department = self.env['hr.department'].create({
@@ -538,8 +618,6 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         moved = self.support_employee('Moves department')
         patched = self.api('PATCH', f'/api/v1/hr/employees/{moved.id}', json={'department_id': department.id, 'job_title': 'Clerk'})
         self.assertEqual(patched.status_code, 200, patched.text)
-        leave_type = self.env['hr.leave.type'].with_user(self.support).sudo().create({'name': 'Study leave'})
-        self.assertEqual(leave_type.leave_validation_type, 'both')
         self.assertFalse(self.support_entries())
 
     def test_support_hires_into_a_department_with_a_manager(self):
