@@ -593,9 +593,12 @@ special file in a backup directory and refuses a symlinked `database.dump`.
 A run takes a non-blocking `flock` on `<db_name>.lock` and holds it until it
 exits, on every path including failure. A second run for the same database,
 whatever its store, is refused at once with `another backup of database
-<db_name> is already running (lock <path>); refusing a concurrent run` and exit
-code 2. Runs for different databases do not wait on each other. The lock is
-released if the process dies.
+<db_name> is already running (lock <path>); refusing a concurrent run`, the
+reason `backup_in_progress` in its JSON and exit code 75 (busy: try again
+later). The scheduled run reports such a database as busy: it raises no
+`backup_failed`, and a daily copy that is due stays owed for the next run. Runs
+for different databases do not wait on each other. The lock is released if the
+process dies.
 
 The lock file lives in `/run/liwan-backup-locks/` (`LIWAN_BACKUP_LOCK_DIR`
 overrides it for a caller that is not root, and an unset, unusable default is
@@ -823,6 +826,25 @@ and its ciphertext at once. Ciphertext is uploaded in parts of up to 32 MiB (at 
 10,000 parts). A keyed HMAC binds the tenant, backup kind, timestamp, digests and
 lengths. The manifest carries this tag and is written last. Test multipart completion and its
 no-overwrite condition against the selected provider before scheduling captures.
+
+### On-demand backup of one workspace
+
+A person with the grant can ask the control plane for a backup of one workspace now. The shared worker passes the request to
+`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled hourly capture for that workspace alone
+(`tools/shared_saas_lifecycle/tenant_backup_effect.py`, behind the effect gate with `--scope backup`). It reads the environment file of the scheduled
+backup, writes to the same store as an `hourly` copy and takes the same locks. The scheduled run prunes the copy by the same 7-day rule.
+It prunes nothing, writes no run record, daily state or report, and never holds the prune key. Installation: A6.4b in
+[environment bring-up](../docs/operations/environment-bringup.md).
+
+- One capture at a time per host (`MaxConnections=1`). A database the scheduled run is copying answers `backup_in_progress`, and one a release holds
+  answers `workspace_held`; nothing waits.
+- While an on-demand capture copies a database, a scheduled run reports it as busy (see "One backup per database"). `backup_stale` is still raised if the newest copy is
+  past the RPO at that moment.
+- Closing the stream (a release drains the worker, the person loses the grant, the workspace is being deleted) ends the capture, aborts its upload and removes its
+  files. The job then ends as failed. A release waits until the unit has ended. The staged files are in `<work root>/on-demand`, which the next on-demand run
+  empties first if a killed one left something there.
+- The answer is a time or one word, never a path, a bucket or a database name. The gate discards the detail of a `backup_failed`: run
+  `python3 -B -m deploy.backup capture` for that tenant with the same environment file, or read the alert of the next scheduled run.
 
 ### Evidence for the vendor console
 

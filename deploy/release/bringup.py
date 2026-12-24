@@ -184,10 +184,15 @@ EFFECT_NETWORK_ENV_FILE = ETC_LIWAN / 'effect-network.env'
 EFFECT_UNIT = 'liwan-effect@bringup.service'
 EFFECT_NETWORK_SOCKET = 'liwan-effect-network.socket'
 EFFECT_LOCAL_SCOPE_ARGS = ['--scope', 'local']
+BRINGUP_INSTANCE = '@bringup'
 EXEC_ARGV = re.compile(r'argv\[\]=([^;]*?)\s*;')
 # A6.4, A6.5: the lock directory the backups and the release share (`/run/liwan-backup-locks`), kept across runs.
 BACKUP_LOCK_RUNTIME = {'RuntimeDirectory': 'liwan-backup-locks', 'RuntimeDirectoryMode': '0700', 'RuntimeDirectoryPreserve': 'yes'}
 TENANT_BACKUP_UNIT = 'liwan-tenant-backup.service'
+# A6.4b: the gate instance that captures one workspace on demand, with the settings and the locks of the hourly backup.
+TENANT_BACKUP_NOW_SOCKET = 'liwan-tenant-backup-now.socket'
+TENANT_BACKUP_NOW_UNIT = 'liwan-tenant-backup-now@bringup.service'
+BACKUP_SCOPE_ARGS = ['--scope', 'backup']
 CONTROL_BACKUP_UNIT = 'liwan-control-backup@hourly.service'
 CONTROL_BACKUP_ENV_FILE = ETC_LIWAN / 'control-backup.env'
 CONTROL_BACKUP_STATE_ROOT = Path('/var/lib/liwan-control-backup')  # the unit's StateDirectory
@@ -1496,13 +1501,14 @@ def loaded_properties(ctx: Context, unit: str, *properties: str) -> dict[str, st
     return values if code == 0 and values.get('LoadState') == 'loaded' else None
 
 
-def effect_scope_problem(ctx: Context) -> str:
-    values = loaded_properties(ctx, EFFECT_UNIT, 'ExecStart')
+def gate_scope_problem(ctx: Context, unit: str, scope_args: list[str]) -> str:
+    template = unit.replace(BRINGUP_INSTANCE, '@')
+    values = loaded_properties(ctx, unit, 'ExecStart')
     if values is None:
-        return 'systemd has not loaded liwan-effect@.service'
+        return f'systemd has not loaded {template}'
     commands = EXEC_ARGV.findall(values.get('ExecStart', ''))
-    if len(commands) != 1 or commands[0].split()[-2:] != EFFECT_LOCAL_SCOPE_ARGS:
-        return f'the loaded liwan-effect@.service does not run the gate with {" ".join(EFFECT_LOCAL_SCOPE_ARGS)}'
+    if len(commands) != 1 or commands[0].split()[-2:] != scope_args:
+        return f'the loaded {template} does not run the gate with {" ".join(scope_args)}'
     return ''
 
 
@@ -1522,7 +1528,8 @@ def network_secret_problems(ctx: Context) -> list[str]:
 
 def check_effect_gate_scope(ctx: Context) -> Status:
     """A6.1, A6.1d: the docker gate runs with ``--scope local`` and no env file it reads carries a network secret."""
-    problems = [problem for problem in (effect_scope_problem(ctx),) if problem] + network_secret_problems(ctx)
+    scope_problem = gate_scope_problem(ctx, EFFECT_UNIT, EFFECT_LOCAL_SCOPE_ARGS)
+    problems = [problem for problem in (scope_problem,) if problem] + network_secret_problems(ctx)
     return missing('; '.join(problems)) if problems else OK
 
 
@@ -1542,6 +1549,14 @@ def check_tenant_backup_unit(ctx: Context) -> Status:
     """A6.4: the loaded unit keeps the backup lock directory the release reads."""
     problem = runtime_directory_problem(ctx, TENANT_BACKUP_UNIT)
     return missing(problem) if problem else OK
+
+
+def check_tenant_backup_now(ctx: Context) -> Status:
+    """A6.4b: the socket listens, and its loaded unit runs the backup scope and locks in the directory of the hourly backup."""
+    problems = [problem for problem in (running_unit(ctx, TENANT_BACKUP_NOW_SOCKET).detail,
+                                        gate_scope_problem(ctx, TENANT_BACKUP_NOW_UNIT, BACKUP_SCOPE_ARGS),
+                                        runtime_directory_problem(ctx, TENANT_BACKUP_NOW_UNIT)) if problem]
+    return missing('; '.join(problems)) if problems else OK
 
 
 def control_backup_state_problem(ctx: Context) -> str:
@@ -2038,6 +2053,8 @@ REGISTRY: list[Item] = [
     *[timer_item(unit) for unit in READINESS_TIMERS],
     Item('tenant-backup-unit', check_tenant_backup_unit,
          f'install the current {TENANT_BACKUP_UNIT} (its three RuntimeDirectory lines) and run systemctl daemon-reload (A6.4)'),
+    Item('tenant-backup-now', check_tenant_backup_now,
+         f'install and enable {TENANT_BACKUP_NOW_SOCKET} with its service from deploy/control-plane/ (A6.4b)'),
     Item('control-backup-unit', check_control_backup_unit,
          f'install the current liwan-control-backup@.service, run systemctl daemon-reload and keep the marker directory of '
          f'{CONTROL_BACKUP_ENV_FILE} inside {CONTROL_BACKUP_STATE_ROOT} (A6.5)'),

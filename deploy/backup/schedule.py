@@ -26,8 +26,8 @@ from deploy import alerts
 from deploy.backup import cli, daily, reports, runs
 from deploy.backup.capture import RPO_SECONDS
 from deploy.backup.errors import (
-    BackupError, BackupFormatError, CaptureLimitError, ObjectStorageUnsupportedError, StageCeilingError, StageStalledError,
-    StorageInsufficientError, require,
+    BackupBusyError, BackupError, BackupFormatError, CaptureLimitError, ObjectStorageUnsupportedError, StageCeilingError,
+    StageStalledError, StorageInsufficientError, require,
 )
 from deploy.backup.lock import open_lock_file
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_DAILY, KIND_HOURLY, parse_stamp, require_tenant
@@ -158,7 +158,8 @@ def send_alert(argv: list[str]) -> int:
     return alerts.main(argv)
 
 
-def _document(report: str) -> dict[str, object]:
+def report_document(report: str) -> dict[str, object]:
+    """The JSON object a backup command printed; empty when it printed none."""
     try:
         value = json.loads(report)
     except ValueError:
@@ -166,7 +167,8 @@ def _document(report: str) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _capture_stamp(document: Mapping[str, object], source: str, kind: str) -> datetime | None:
+def capture_stamp(document: Mapping[str, object], source: str, kind: str) -> datetime | None:
+    """When the capture took its copy, if ``document`` is the receipt of a finished one of this source and kind."""
     if document.get('status') == 'captured' and document.get('tenant') == source and document.get('kind') == kind:
         try:
             return parse_stamp(document.get('captured_at'))
@@ -185,7 +187,8 @@ def _timestamp(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc) if parsed.utcoffset() is not None else None
 
 
-def _retired(document: Mapping[str, object], source: str) -> bool:
+def is_retired(document: Mapping[str, object], source: str) -> bool:
+    """Whether the command skipped the tenant because the registry marks it retired."""
     return source != CONTROL_PLANE_SOURCE and document.get('source') == source and document.get('status') == 'skipped' \
         and document.get('reason') == 'retired'
 
@@ -206,8 +209,8 @@ def read_age(config, source: str, invoke: Invoke, clock: Clock = time.monotonic)
     checked = clock()
     if code not in (cli.EXIT_OK, cli.EXIT_NOT_VERIFIED):
         return Age()
-    payload = _document(raw)
-    if _retired(payload, source):
+    payload = report_document(raw)
+    if is_retired(payload, source):
         return Age(retired=True)
 
     age = payload.get('age_seconds')
@@ -368,10 +371,10 @@ class Run:
                     daily_status = OUTCOME_UNKNOWN
                     break
             code, raw = self.invoke(self.config.capture_arguments(source, kind))
-            payload = _document(raw)
-            if code == cli.EXIT_OK and _retired(payload, source):
+            payload = report_document(raw)
+            if code == cli.EXIT_OK and is_retired(payload, source):
                 return
-            captured_at = _capture_stamp(payload, source, kind) if code == cli.EXIT_OK else None
+            captured_at = capture_stamp(payload, source, kind) if code == cli.EXIT_OK else None
             if captured_at is not None:
                 outcomes.add(runs.OUTCOME_CAPTURED)
                 db_size = payload.get('ciphertext_bytes')
@@ -382,8 +385,11 @@ class Run:
                 if gap is None and prior.age is not None:
                     gap = prior.age + self.clock() - prior.checked
             elif code == cli.EXIT_HELD:
+                # Held by a release, or busy with a capture someone asked for: neither is a failure, and a due daily copy stays owed.
                 outcomes.add(runs.OUTCOME_HELD)
-                sys.stderr.write(f'backup-schedule: {source}: {kind} held by a release\n')
+                busy = payload.get('reason') == BackupBusyError.CODE
+                sys.stderr.write(f'backup-schedule: {source}: {kind} '
+                                 f'{"busy: another backup of it is running" if busy else "held by a release"}\n')
             else:
                 outcomes.add(runs.OUTCOME_FAILED)
                 word = payload.get('reason')
@@ -423,7 +429,7 @@ class Run:
         if outcomes:
             code, raw = self.invoke(['prune', *_source_arguments(source), '--work-root', str(self.config.work_root),
                                      *self.config.store_arguments()])
-            if code == cli.EXIT_OK and _retired(_document(raw), source):
+            if code == cli.EXIT_OK and is_retired(report_document(raw), source):
                 return
             prune = 'ok' if code == cli.EXIT_OK else 'failed'
             if prune == 'failed':

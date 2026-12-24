@@ -25,7 +25,7 @@ from unittest import mock
 
 from deploy import alerts
 from deploy.backup import cli, reports, schedule
-from deploy.backup.errors import BackupError
+from deploy.backup.errors import BackupBusyError, BackupError
 from deploy.backup.lock import DEFAULT_LOCK_DIR, LOCK_DIR_ENV, LOCK_DIR_NAME
 
 HERE = Path(__file__).resolve().parent / 'control-plane'
@@ -36,6 +36,7 @@ CONFIG = schedule.ScheduleConfig(
     work_root=Path('/work'), data_dir=Path('/data'), pg_dump=Path('/usr/bin/pg_dump'), pg_user='postgres',
 )
 STALE_REPORT = json.dumps({'age_seconds': 4000.4, 'stale': True})
+BUSY = (cli.EXIT_HELD, json.dumps({'status': 'refused', 'reason': BackupBusyError.CODE}))
 
 
 def ok_reply(argv, at=DAILY_HOUR, **sizes):
@@ -700,6 +701,21 @@ class TestRun(unittest.TestCase):
                 code, alert_calls = self.run_schedule(['a'], held, now=now, config=config)
                 self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
             self.assertEqual(schedule.daily.read(config.daily_path('a')).state, 'owed')
+
+    def test_a_busy_database_is_named_so_and_its_daily_stays_owed_without_an_alert(self):
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stderr(io.StringIO()) as stderr:
+            config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            alert_calls: list[list[str]] = []
+            code = schedule.run(config, now=DAILY_HOUR, tenants=lambda: ['a'], alert=lambda argv: alert_calls.append(argv) or 0,
+                                invoke=Recorder({('capture', 'a', 'hourly'): BUSY, ('capture', 'a', 'daily'): BUSY}))
+            self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
+            self.assertEqual(schedule.daily.read(config.daily_path('a')).state, 'owed')
+            self.assertEqual(outcome_of(work, 'a'), 'held')
+            self.assertIn('a: hourly busy: another backup of it is running\n', stderr.getvalue())
+            self.assertNotIn('held by a release', stderr.getvalue())
+            later = Recorder()
+            self.run_schedule(['a'], later, now=NOON, config=config)
+            self.assertEqual([call[call.index('--kind') + 1] for call in later.calls if call[0] == 'capture'], ['hourly', 'daily'])
 
     def test_a_tenant_held_past_the_rpo_is_still_reported_stale(self):
         invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, ''),

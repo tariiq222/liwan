@@ -5,11 +5,12 @@
 Exit codes follow the evidence: 0 the command did what it says, 2 refused (nothing was
 written or deleted), 3 not verified (the run finished but did not prove what it reports),
 5 refused because the workspace uses an object store the operator has not configured as a trusted source,
-75 held by a release, and 76 a transient provider failure during capture.
+75 held by a release or busy with another capture of the same database, and 76 a transient provider failure during capture.
 ``restore-original`` follows the same codes: 3 means the restore ran (or was terminated by a signal), failed and removed what
 it had created. It adds 4: the tenant is restored and verified but its record could not be written; the record is the JSON
 on stdout, and ``record_written`` is false in it.
-A refusal with a stable word (``errors.NamedRefusalError``) also prints it as ``reason`` in JSON on stdout.
+A refusal with a stable word (``errors.NamedRefusalError``) also prints it as ``reason`` in JSON on stdout: of the two
+that exit 75, the busy one has a word (``backup_in_progress``) and the held one prints nothing.
 A refusal is one line on stderr with the ``backup_pipeline:`` prefix the release and the
 alerts already match on, never a traceback.
 
@@ -43,7 +44,8 @@ from deploy.backup.capture import (
 from deploy.backup.drill import run_drill
 from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import (
-    BackupError, BackupHeldError, NamedRefusalError, ObjectStorageUnsupportedError, PurgeIncompleteError, TenantRetiredError, require,
+    BackupBusyError, BackupError, BackupHeldError, NamedRefusalError, ObjectStorageUnsupportedError, PurgeIncompleteError,
+    TenantRetiredError, require,
 )
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import BACKUP_KINDS, CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
@@ -69,7 +71,8 @@ EXIT_NOT_VERIFIED = 3
 EXIT_RECORD_UNWRITTEN = 4  # restore-original only: restored and verified, record not on disk
 EXIT_TRANSIENT = 76  # capture only: provider throttling or a confirmed timeout
 EXIT_OBJECT_STORAGE = 5  # capture only: unsupported or unconfigured attachment storage
-EXIT_HELD = 75  # EX_TEMPFAIL: try again later
+EXIT_HELD = 75  # EX_TEMPFAIL, held by a release or busy with another capture: try again later
+NAMED_REFUSAL_EXITS = {BackupBusyError: EXIT_HELD, ObjectStorageUnsupportedError: EXIT_OBJECT_STORAGE}  # any other: EXIT_REFUSED
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
 REGISTRY_TIMEOUT_SECONDS = 10
@@ -229,7 +232,7 @@ def main(
         # The word is for a caller that reports it (the hourly run, the release); the line is for a reader.
         _write_json({'status': 'refused', 'reason': error.CODE})
         sys.stderr.write(f'backup_pipeline: {error}\n')
-        return EXIT_OBJECT_STORAGE if isinstance(error, ObjectStorageUnsupportedError) else EXIT_REFUSED
+        return NAMED_REFUSAL_EXITS.get(type(error), EXIT_REFUSED)
     except (BackupError, s3_client.StorageError) as error:
         # s3_client's message carries no credential; this line never adds one.
         sys.stderr.write(f'backup_pipeline: {error}\n')

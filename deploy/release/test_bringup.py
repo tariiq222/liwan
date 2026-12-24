@@ -72,7 +72,8 @@ POOL_ROOT, POOL_STATE = f'{STATE}/pools', f'{STATE}/pools/default/state'
 EFFECT_EXEC = ('{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate '
                '--scope local ; ignore_errors=no ; start_time=[n/a] }')
 RECORD = str(bringup.RECOVERY_RECORD)
-READINESS_UNITS = {*bringup.READINESS_TIMERS, bringup.EFFECT_NETWORK_SOCKET}
+SOCKET_GATES = {bringup.EFFECT_NETWORK_SOCKET: 'effect-network-socket', bringup.TENANT_BACKUP_NOW_SOCKET: 'tenant-backup-now'}
+READINESS_UNITS = {*bringup.READINESS_TIMERS, *SOCKET_GATES}
 CONTROL_PLANE = HERE.parent / 'control-plane'
 CONTROL_BACKUP_ENV = str(bringup.CONTROL_BACKUP_ENV_FILE)
 CONTROL_BACKUP_ENV_TEXT = ('LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-control-backup/work\n'
@@ -406,6 +407,8 @@ def seeded_host(euid: int = 0) -> FakeHost:
     host.active |= READINESS_UNITS  # enabled with --now: the gates want these running
     host.loaded_units = {bringup.EFFECT_UNIT: {'ExecStart': EFFECT_EXEC},
                          bringup.TENANT_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME),
+                         bringup.TENANT_BACKUP_NOW_UNIT: {**bringup.BACKUP_LOCK_RUNTIME,
+                                                          'ExecStart': EFFECT_EXEC.replace('--scope local', '--scope backup')},
                          bringup.CONTROL_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME)}
     host.files[CONTROL_BACKUP_ENV] = regular(0o600, text=CONTROL_BACKUP_ENV_TEXT)
     host.files[RECORD] = regular(0o600, text=RECORD_TEXT)
@@ -2218,7 +2221,7 @@ class ReadinessGatesTest(unittest.TestCase):
     def test_every_gate_is_in_the_registry_and_passes_on_the_prepared_host(self):
         gates = ['alert-channel', 'effect-gate-scope', 'effect-network-socket', 'timer-control-backup',
                  'timer-control-backup-daily', 'timer-tenant-backup', 'timer-host-checks', 'timer-host-watch',
-                 'tenant-backup-unit', 'control-backup-unit']
+                 'tenant-backup-unit', 'tenant-backup-now', 'control-backup-unit']
         post = ['post-run-recovery-record', 'post-run-database-oom']
         by_name = {item.name: item for item in bringup.REGISTRY}
         self.assertTrue(all(not by_name[name].post_run for name in gates))
@@ -2299,7 +2302,8 @@ class ReadinessGatesTest(unittest.TestCase):
         self.assertIn('liwan-effect-network.socket is not enabled', self.line(host, 'effect-network-socket'))
 
     def test_the_loaded_backup_units_carry_the_three_runtime_directory_lines(self):
-        for item, unit in (('tenant-backup-unit', bringup.TENANT_BACKUP_UNIT), ('control-backup-unit', bringup.CONTROL_BACKUP_UNIT)):
+        for item, unit in (('tenant-backup-unit', bringup.TENANT_BACKUP_UNIT), ('tenant-backup-now', bringup.TENANT_BACKUP_NOW_UNIT),
+                           ('control-backup-unit', bringup.CONTROL_BACKUP_UNIT)):
             for key, wrong in (('RuntimeDirectory', ''), ('RuntimeDirectoryMode', '0755'), ('RuntimeDirectoryPreserve', 'no')):
                 with self.subTest(unit=unit, key=key):
                     host = seeded_host()
@@ -2311,6 +2315,16 @@ class ReadinessGatesTest(unittest.TestCase):
                 host = seeded_host()
                 del host.loaded_units[unit]
                 self.assertIn(f'systemd has not loaded {unit}', self.line(host, item))
+
+    def test_the_on_demand_backup_needs_its_socket_and_the_backup_scope(self):
+        host = seeded_host()
+        self.assertEqual('ok tenant-backup-now', self.line(host, 'tenant-backup-now'))
+        host.enabled.discard(bringup.TENANT_BACKUP_NOW_SOCKET)
+        self.assertIn('liwan-tenant-backup-now.socket is not enabled', self.line(host, 'tenant-backup-now'))
+        host = seeded_host()
+        host.loaded_units[bringup.TENANT_BACKUP_NOW_UNIT]['ExecStart'] = EFFECT_EXEC
+        self.assertIn('the loaded liwan-tenant-backup-now@.service does not run the gate with --scope backup',
+                      self.line(host, 'tenant-backup-now'))
 
     def test_the_control_backup_marker_directory_stays_inside_the_unit_state_directory(self):
         work = 'LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-control-backup/work\n'
@@ -2337,7 +2351,7 @@ class ReadinessGatesTest(unittest.TestCase):
                 host = seeded_host()
                 host.active.discard(unit)
                 found = statuses(run(host)[1])
-                name = 'effect-network-socket' if unit.endswith('.socket') else f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}'
+                name = SOCKET_GATES.get(unit, f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}')
                 self.assertEqual('MISSING', found[name])
                 self.assertIn(f'{unit} is not active', self.line(host, name))
 
@@ -2367,13 +2381,16 @@ class ReadinessGatesTest(unittest.TestCase):
             return parser['Service']
 
         for unit, file in ((bringup.TENANT_BACKUP_UNIT, 'liwan-tenant-backup.service'),
+                           (bringup.TENANT_BACKUP_NOW_UNIT, 'liwan-tenant-backup-now@.service'),
                            (bringup.CONTROL_BACKUP_UNIT, 'liwan-control-backup@.service')):
-            self.assertEqual(file, unit.replace('@hourly', '@'))
+            self.assertEqual(file, unit.replace('@hourly', '@').replace(bringup.BRINGUP_INSTANCE, '@'))
             self.assertEqual(bringup.BACKUP_LOCK_RUNTIME, {key: service(file)[key] for key in bringup.BACKUP_LOCK_RUNTIME})
         self.assertEqual(bringup.CONTROL_BACKUP_STATE_ROOT, Path('/var/lib') / service('liwan-control-backup@.service')['StateDirectory'])
         self.assertTrue(bringup.EFFECT_UNIT.startswith('liwan-effect@'))
         self.assertTrue(service('liwan-effect@.service')['ExecStart'].endswith(' '.join(bringup.EFFECT_LOCAL_SCOPE_ARGS)))
-        self.assertTrue((CONTROL_PLANE / bringup.EFFECT_NETWORK_SOCKET).is_file())
+        self.assertTrue(service('liwan-tenant-backup-now@.service')['ExecStart'].endswith(' '.join(bringup.BACKUP_SCOPE_ARGS)))
+        for socket in SOCKET_GATES:
+            self.assertTrue((CONTROL_PLANE / socket).is_file())
         self.assertIn(f'  {bringup.TENANT_DATABASE_SERVICE}:\n', REAL_STACK_COMPOSE)
         control = (CONTROL_PLANE / 'compose.production.yml').read_text(encoding='utf-8')
         self.assertIn(f'  {bringup.CONTROL_DATABASE_SERVICE}:\n', control)
