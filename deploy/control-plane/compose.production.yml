@@ -16,7 +16,8 @@
 #   control-api     HTTPS API of the control plane, one instance.
 #   control-worker  ordinary operator-job worker (profile `operator-jobs`); idle when LIWAN_TENANCY_MODE=shared, so it is off by default.
 #   control-admin   admin CLI (profile `admin`): bootstrap-owner, reset-account, catalog-import, catalog-sync, approve-restore, registry-recover (dev-owner is local development only),
-#                   and the break-glass commands suspend, resume, operation-retry, operation-cancel, actor-grant, actor-revoke, deletion-withdraw (each needs --reason and --operator).
+#                   and the break-glass commands suspend, resume, operation-retry, operation-cancel, actor-grant, actor-revoke, deletion-withdraw,
+#                   tenant-adopt, tenant-hosting (each needs --reason and --operator) and tenant-export (reads only).
 #   vendor-console  the vendor console (apps/vendor-admin), on its own origin behind the edge.
 #
 # Networks (all internal except egress): the API and the web tier meet on `control_api_web`; the API and the edge meet on

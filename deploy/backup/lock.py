@@ -3,7 +3,7 @@
 Two ``flock`` files per database live in one lock directory that every party on the host sees:
 
 * ``<db>.lock``: an exclusive, non-blocking lock a capture holds for the length of its dump, so a second capture of the
-  same database is refused at once.
+  same database is refused at once (:class:`BackupBusyError`).
 * ``<db>.hold``: a capture takes it shared and non-blocking before the lock above; a release takes it exclusive from
   before its snapshot until it commits or rolls back. A capture that meets the hold exits as held and writes nothing; a
   release that meets a running capture waits a bounded time and then refuses before it stops anything. The captures a
@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deploy.backup.errors import BackupError, BackupHeldError, require
+from deploy.backup.errors import BackupBusyError, BackupError, BackupHeldError, require
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -150,7 +150,7 @@ def _capture_lock(directory: Path, db: str) -> Iterator[None]:
     descriptor = open_lock_file(path)
     try:
         if not _flock(descriptor, fcntl.LOCK_EX, path):
-            raise BackupError(
+            raise BackupBusyError(
                 f'another backup of database {db} is already running (lock {path}); '
                 'refusing a concurrent run',
             )
@@ -164,8 +164,8 @@ def database_lock(db: str) -> Iterator[None]:
     """Hold this database's capture lock, once no release holds the database.
 
     The hold file is taken shared first: a release holding it refuses the run as :class:`BackupHeldError`, before anything
-    is written. Then the exclusive, non-blocking capture lock: another capture of the database refuses the run. The
-    captures a release starts itself skip the shared step, because the release's hold is exclusive: see
+    is written. Then the exclusive, non-blocking capture lock: another capture of the database refuses the run as
+    :class:`BackupBusyError`. The captures a release starts itself skip the shared step, because the release's hold is exclusive: see
     :func:`holds_exclusively`.
     """
     directory = lock_directory()

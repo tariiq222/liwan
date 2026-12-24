@@ -1,0 +1,72 @@
+# One on-demand backup of one workspace per connection, started by liwan-tenant-backup-now.socket (Accept=yes): stdin and stdout are the
+# accepted socket. It runs the same gate as liwan-effect@.service with `--scope backup`, so it serves only `tenant_backup_effect`: the hourly
+# capture liwan-tenant-backup.service runs for every tenant, for the workspace the request names. It prunes nothing and writes no
+# schedule state or report.
+#
+# Example, not an installer. Adjust the /opt/liwan/current prefix to the host; keep the shape. Install after liwan-tenant-backup.service,
+# whose environment file, state directory and lock directory it shares:
+#   install -m 0644 deploy/control-plane/liwan-tenant-backup-now.socket deploy/control-plane/liwan-tenant-backup-now@.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now liwan-tenant-backup-now.socket
+# Then set LIWAN_BACKUP_SOCKET for the control API (docs/operations/environment-bringup.md, A6.4b).
+#
+# It runs as root, like the scheduled backup, because it must see and take the same locks (/run/liwan-backup-locks belongs to root) and read the
+# Odoo data directory and the backup keyring of other accounts; CAP_DAC_READ_SEARCH is the one capability that takes. It has no docker: the docker
+# and containerd sockets are closed to it.
+#
+# /etc/liwan/tenant-backup.env also holds the prune key, the only key that can delete a copy. UnsetEnvironment= drops it before the gate
+# starts, and the gate refuses to run while it holds one (`network_secrets_present`). The capture gets the settings it needs and no other
+# variable of the file (`EFFECT_ENV` in tools/shared_saas_lifecycle/effect_gate.py).
+#
+# Written: the state directory and the lock directory below, nothing else. A work root (LIWAN_TENANT_BACKUP_WORK_ROOT) or a filesystem store
+# (LIWAN_TENANT_BACKUP_STORE_ROOT) outside /var/lib/liwan-tenant-backup needs its own ReadWritePaths= line in a host drop-in.
+[Unit]
+Description=Liwan on-demand tenant backup (one connection)
+Documentation=file:///opt/liwan/current/docs/operations/environment-bringup.md
+
+[Service]
+UMask=0077
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+WorkingDirectory=/opt/liwan/current
+EnvironmentFile=/etc/liwan/tenant-backup.env
+UnsetEnvironment=LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY LIWAN_BACKUP_S3_PRUNE_SECRET_KEY
+ExecStart=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate --scope backup
+StateDirectory=liwan-tenant-backup
+# The lock directory of the scheduled backup and the release, kept when this unit stops (see liwan-tenant-backup.service).
+RuntimeDirectory=liwan-backup-locks
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+KillMode=control-group
+# Above the gate's KILL_GRACE (60 s), so the unit is not killed while a stopped capture aborts its upload and removes its files.
+TimeoutStopSec=90
+# No fixed total time: the capture ends itself at the ceiling its workspace size allows (deploy/backup/watch.py), and the gate stops one that says
+# nothing for SILENCE_LIMIT and at once when the worker hangs up.
+RuntimeMaxSec=infinity
+# Sandbox. No MemoryDenyWriteExecute: the capture reads the tenant registry with node, whose JIT needs writable executable memory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/run/docker.sock -/run/containerd
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

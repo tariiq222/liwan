@@ -68,7 +68,10 @@ export async function actorHasCapability(db: Pool | PoolClient, userId: number, 
 }
 
 const JOB_ISSUER = 'platform'
-/** The actor stored on a shared job's recovery or abandonment request a Liwan user made. Only `requireJobRequestAuthority` accepts it. */
+/**
+ * The actor a Liwan user is on a shared job: on a recovery or abandonment request (`requireJobRequestAuthority`) and on an on-demand
+ * workspace backup (`requireCaptureGrant`). No other gate accepts it.
+ */
 export const platformJobActor = (userId: number): RegistryActor => ({ issuer: JOB_ISSUER, actorUid: userId })
 /** No vendor, enrollment or host actor carries this issuer: theirs end in a suffix of their own or are `operator`. */
 export const isPlatformJobActor = (actor: RegistryActor): boolean => actor.issuer === JOB_ISSUER

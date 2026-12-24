@@ -3,7 +3,7 @@ import {
   platformOperationsSwitchChangeSchema, platformOperationsSwitchInputSchema, platformOperationsSwitchSchema, platformOperationsSwitchSetInputSchema, type PlatformOperationsSwitchSetInput,
 } from '@liwan/commercial-contracts/platform'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
-import { onSharedRuntime } from '../entitlements/vendor-suspension.js'
+import { onSharedRuntime } from '../entitlements/source.js'
 import { setOperationsSwitch } from '../shared/operations-switch.js'
 import { recordAnswer, uuidPath } from './read/common.js'
 import type { PlatformRoute } from './routes.js'
