@@ -97,9 +97,15 @@ class FakeEffects implements DeletionEffects {
   }
   /** The answers `verify` gives, in order; the last one repeats. */
   verdicts: Record<string, unknown>[] = []
+  /** The databases really dropped, whichever runner's effects dropped them: `verify` finds them gone. */
+  private static dropped = new Set<string>()
+  /** The answers `verify` gives about a dropped database, in order; the last one repeats, and with none no copy is left. */
+  finalAnswers: Record<string, unknown>[] = []
   stage: DeletionEffects['stage'] = async input => {
     if (!input.dryRun) await input.assertOwned()
     await this.hit(input.dryRun ? `dry:${input.stage}` : input.stage)
+    if (input.stage === 'drop_database' && !input.dryRun) FakeEffects.dropped.add(input.plan.database)
+    if (input.stage === 'verify' && FakeEffects.dropped.has(input.plan.database)) return (this.finalAnswers.length > 1 ? this.finalAnswers.shift() : this.finalAnswers[0]) ?? { verdict: 'absent', remaining: [] }
     if (input.stage === 'verify') return (this.verdicts.length > 1 ? this.verdicts.shift() : this.verdicts[0]) ?? { verdict: 'ok', fenced: false, checks: { company: true, marker: 'match' } }
     return input.stage === 'stamp_marker' ? { state: input.dryRun ? 'would_stamp' : 'stamped', checks: { marker: 'match', company: true } } : { state: input.dryRun ? 'would' : 'done' }
   }
@@ -1281,6 +1287,98 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const fresh = await fixture()
     await run()
     expect((await req(fresh)).state).toBe('deleted')
+  })
+
+  describe('the last look for copies of the workspace on the host', () => {
+    const deletedMails = async (f: Fx) => (await pool.query('SELECT count(*)::int AS n FROM commercial_outbox WHERE dedupe_key=$1', [`deleted:${f.request}`])).rows[0].n
+    const expectNotDeleted = async (f: Fx) => {
+      expect(await req(f)).toMatchObject({ state: 'deleting', deleted_at: null })
+      expect(await deletedMails(f)).toBe(0)
+      expect(await steps(f)).not.toHaveProperty('anonymise_contacts')
+    }
+    /** Runs `fn` at every `verify` made after the last destructive step, i.e. at the look `finish` makes. */
+    const atLastLook = (fn: () => Promise<void>) => { effects.after = async name => { if (name === 'dry:verify' && effects.calls.includes('remove_side_files')) await fn() } }
+
+    it('queues the final mail only after the effect reports that no copy remains', async () => {
+      const f = await fixture()
+      const asked = vi.spyOn(effects, 'stage')
+      let looks = 0
+      atLastLook(async () => { looks++; await expectNotDeleted(f) })
+      await run()
+      expect(looks).toBe(1)
+      const last = asked.mock.lastCall![0]
+      const { plan } = await req(f)
+      expect(last).toMatchObject({ stage: 'verify', dryRun: true, plan: plan.effect, planDigest: planDigestOf(plan.effect) })
+      expect(await req(f)).toMatchObject({ state: 'deleted', stuck_code: null })
+      expect((await steps(f)).finish).toMatchObject({ state: 'done', evidence: { state: 'deleted', verdict: 'absent', remaining: [] } })
+      expect(await deletedMails(f)).toBe(1)
+      await drive(2)
+      expect(looks).toBe(1) // a deleted request is not looked at again
+    })
+
+    it('defers and alerts while a copy remains, sends no mail, and finishes once it is gone', async () => {
+      const cases: [Record<string, unknown>, string][] = [
+        [{ verdict: 'ok', fenced: false, checks: { marker: 'match' } }, 'database_still_present'],
+        [{ verdict: 'refused', code: 'database_fence_unproven', fenced: true }, 'database_still_present'],
+        [{ verdict: 'absent', remaining: ['release_snapshot'] }, 'database_still_present'],
+        [{ verdict: 'absent', remaining: ['filestore_pre', 'release_snapshot'] }, 'database_still_present'],
+        ...['filestore', 'filestore_pre', 'filestore_failed', 'restore_work', 'release_work', 'a_later_kind'].map((word): [Record<string, unknown>, string] => [{ verdict: 'absent', remaining: [word] }, 'files_still_present']),
+      ]
+      for (const [answer, code] of cases) {
+        const f = await fixture()
+        effects = new FakeEffects()
+        effects.finalAnswers = [answer]
+        await run()
+        for (let look = 1; look <= 3; look++) {
+          const label = `${JSON.stringify(answer)} look ${look}`
+          expect((await steps(f)).finish, label).toMatchObject({ state: 'pending', error_code: code, failures: 0, attempts: look, evidence: answer })
+          expect(await req(f), label).toMatchObject({ stuck_code: `finish:${code}` })
+          await expectNotDeleted(f)
+          await settle()
+          if (look === 3) effects.finalAnswers = []
+          await run()
+        }
+        expect(await req(f), code).toMatchObject({ state: 'deleted', stuck_code: null })
+        await drive(2)
+        expect(await deletedMails(f)).toBe(1)
+      }
+    })
+
+    it('sends no mail when the effect answers without the list, as a tool that looks for no copy does', async () => {
+      for (const answer of [{ verdict: 'absent' }, { verdict: 'absent', remaining: null }, { verdict: 'absent', remaining: 'none' }, { verdict: 'absent', remaining: [1] }]) {
+        const f = await fixture()
+        effects = new FakeEffects()
+        effects.finalAnswers = [answer]
+        await run()
+        expect((await steps(f)).finish, JSON.stringify(answer)).toMatchObject({ state: 'pending', error_code: 'operation_unavailable', evidence: answer })
+        expect(await req(f)).toMatchObject({ stuck_code: 'finish:operation_unavailable' })
+        await expectNotDeleted(f)
+      }
+    })
+
+    it('sends no mail when the final check cannot run', async () => {
+      const f = await fixture()
+      effects.after = async name => { if (name === 'remove_side_files') effects.failures.set('dry:verify', Array(5).fill('files_command_failed')) }
+      for (let failures = 1; failures <= 5; failures++) {
+        await settle(); await run()
+        const { finish } = await steps(f)
+        expect(finish).toMatchObject({ state: 'failed', error_code: 'files_command_failed', failures })
+        expect(finish.next_attempt_at).toBeInstanceOf(Date)
+        await expectNotDeleted(f)
+      }
+      expect((await req(f)).stuck_code).toBe('finish:files_command_failed')
+      await settle(); await run()
+      expect(await req(f)).toMatchObject({ state: 'deleted', stuck_code: null })
+      expect(await deletedMails(f)).toBe(1)
+    })
+
+    it('records nothing when the lease is lost during the look', async () => {
+      const f = await fixture()
+      atLastLook(async () => { await pool.query('UPDATE tenant_deletion_requests SET fence=fence+1 WHERE id=$1', [f.request]) })
+      await run()
+      expect((await steps(f)).finish).toMatchObject({ state: 'running' })
+      await expectNotDeleted(f)
+    })
   })
 
   describe('the off-site purge waits for the captures that began before access was stopped', () => {

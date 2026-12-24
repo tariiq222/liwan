@@ -689,15 +689,37 @@ async function ownedIds(client: Pick<PoolClient, 'query'>, customerId: string): 
   return rows.map(r => r.id as string)
 }
 
-/** S13: the request is `deleted`, the proof is the audit event, and the confirmation mail is queued for the address on record. */
+/** The words of the effect's `verify` that name a database copy (its `DATABASE_COPIES`); every other word of `remaining` is about files. */
+const DATABASE_COPY_WORDS = ['release_snapshot']
+const isWordList = (value: unknown): value is string[] => Array.isArray(value) && value.every(word => typeof word === 'string')
+
+/**
+ * Asks the drop effect, read-only, whether the host still holds any copy of the workspace. Null only when the database is gone and the list of copies is empty; anything
+ * else is a deferral with the effect's answer. An answer without the list comes from a tool that did not look for copies.
+ */
+async function remainingCopies(ctx: Ctx, row: Row): Promise<Extract<Outcome, { defer: string }> | null> {
+  const effect = planOf(row).effect
+  const answer = await ctx.effects.stage({ stage: 'verify', plan: effect, planDigest: planDigestOf(effect), dryRun: true, assertOwned: ownership(ctx, row.plan_digest, true) })
+  const waiting = (defer: string) => ({ defer, alert: true, evidence: answer })
+  if (answer.verdict !== 'absent') return waiting('database_still_present')
+  if (!isWordList(answer.remaining)) return waiting('operation_unavailable')
+  if (answer.remaining.some(word => DATABASE_COPY_WORDS.includes(word))) return waiting('database_still_present')
+  return answer.remaining.length ? waiting('files_still_present') : null
+}
+
+/** S13: once no copy of the workspace is left on the host, the request is `deleted`, the proof is the audit event, and the confirmation mail is queued for the address on record. */
 async function finish(ctx: Ctx): Promise<Outcome> {
+  const seen = await currentRow(ctx)
+  if (seen.state === 'deleted') return { evidence: { resumed: true } }
+  if (!seen.committed_at) throw Error('not_committed')
+  const left = await remainingCopies(ctx, seen)
+  if (left) return left
   return withTx(ctx, async (client, row) => {
-    if (row.state === 'deleted') return { evidence: { resumed: true } }
-    if (!row.committed_at) throw Error('not_committed')
+    if (row.state !== 'deleting') throw new StateChanged()
     await client.query("UPDATE tenant_deletion_requests SET state='deleted',deleted_at=now(),revision=revision+1 WHERE id=$1", [ctx.id])
     await audited(client, { actor: DELETION_SYSTEM_ACTOR, client_address: null }, 'tenant_deletion.deleted', row.customer_id, '', { request_id: ctx.id, plan_digest: row.plan_digest })
     await enqueueOutbox(client, dueNotice('deleted', ctx.id))
-    return { evidence: { state: 'deleted' } }
+    return { evidence: { state: 'deleted', verdict: 'absent', remaining: [] } }
   })
 }
 
@@ -874,7 +896,7 @@ const AFTER_COMMIT: [TenantDeletionStepName, string, (ctx: Ctx, info: StepInfo) 
   ['purge_offsite', 'purge the off-site prefix and verify it is empty', purgeOffsite],
   ['remove_side_files', 'remove the tenant side files', ctx => dropStage(ctx, 'remove_side_files')],
   ['clean_registry_rows', 'remove the operational rows of the tenant', cleanRegistryRows],
-  ['finish', 'mark the request deleted and queue the final mail', finish],
+  ['finish', 'prove that no copy is left, mark the request deleted and queue the final mail', finish],
   ['anonymise_contacts', 'remove the administrator contact from the records', anonymiseContacts],
 ]
 
