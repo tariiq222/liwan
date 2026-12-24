@@ -374,6 +374,13 @@
       "forbidden": "You do not have permission to send this kind of request.",
       "invalid": "The text was not accepted. Check the subject and details and try again.",
       "unavailable": "We could not send this now. Try again later."
+    },
+    "entry": {
+      "open": { "app_trial": "Request a trial", "subscription_change": "Request a subscription change", "subscription_cancel": "Request cancellation" },
+      "subject": { "app_trial": "Trial request", "subscription_change": "Subscription change request", "subscription_cancel": "Subscription cancellation request" },
+      "notice": "Your request goes to the Liwan team for review. Sending it does not open an application or change your subscription.",
+      "optional": "Optional. Leave it empty if you have nothing to add.",
+      "defaultBody": "I would like to try this application."
     }
   },
   "account": {

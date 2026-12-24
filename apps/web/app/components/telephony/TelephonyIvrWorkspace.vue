@@ -13,12 +13,13 @@ import TelephonyIvrReview from './TelephonyIvrReview.vue'
 import TelephonyPromptManager from '@/components/telephony/TelephonyPromptManager.vue'
 
 const { t } = useI18n()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const { me } = useMe()
 const { $api } = useApi()
 const hydrated = useHydrated()
 const queryClient = useQueryClient()
-const allowed = computed(() => can('telephony.manage') && hasFeature(me.value, 'telephony.ivr'))
+const allowed = computed(() => canView('telephony.manage') && hasFeature(me.value, 'telephony.ivr'))
+const manage = computed(() => can('telephony.manage'))
 const queueAllowed = computed(() => allowed.value && hasFeature(me.value, 'telephony.queues'))
 const ivrKey = ['telephony', 'ivr'] as const
 const promptKey = ['telephony', 'prompts'] as const
@@ -34,7 +35,7 @@ const loadError = computed(() => ready.value ? null : sources.value.find(query =
 const stale = computed(() => ready.value && sources.value.some(query => query.isError.value))
 const unread: TelephonyIvr = { revision: 0, draft: emptyIvr(), active: emptyIvr(), pending: false }
 const source = computed(() => settings.data.value ?? unread)
-const writable = computed(() => hydrated.value && allowed.value && ready.value)
+const writable = computed(() => hydrated.value && allowed.value && manage.value && ready.value)
 const { draft, valid, state, locked, denied, canActivate, activating, activationError, save, reload, activate, revert } = useIvrWorkspace({
   source: () => source.value,
   writable,
@@ -86,7 +87,7 @@ async function confirmActivation() {
               <span class="text-xs text-muted">{{ t('telephony.ivr.revision', { revision: source.revision }) }}</span>
 
             </div>
-            <div class="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <div v-if="manage" class="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
               <UButton type="button" color="neutral" variant="ghost" class="min-h-11 justify-center sm:min-h-0" :label="t('telephony.ivr.revertShort')" :aria-label="t('app.revert')" :disabled="locked || !state.dirty" @click="revert" />
               <UButton type="button" color="neutral" variant="outline" class="min-h-11 justify-center sm:min-h-0" icon="i-lucide-save" :label="t('telephony.ivr.saveShort')" :aria-label="t('telephony.ivr.saveDraft')" :loading="state.saving" :disabled="locked || !state.dirty || !valid" data-testid="ivr-save" @click="save" />
               <UButton type="button" class="min-h-11 justify-center sm:min-h-0" icon="i-lucide-check" :label="t('telephony.ivr.activateShort')" :aria-label="t(source.pending ? 'telephony.ivr.retryActivation' : 'telephony.ivr.activate')" :loading="activating" :disabled="!canActivate" data-testid="ivr-activate" @click="confirming = true" />
@@ -104,12 +105,12 @@ async function confirmActivation() {
         <UAlert v-if="state.reloadFailed" role="alert" color="error" variant="subtle" :description="t('app.reloadFailed')" />
         <UAlert v-if="activationError && !state.conflict" role="alert" color="error" variant="subtle" :title="t('telephony.ivr.activationFailed')" :description="activationError" />
         <div class="min-w-0"><UTabs v-model="currentTab" :items="workspaceTabs" :content="false" :ui="{ list: 'w-full', trigger: 'flex-1 min-w-0 px-2', leadingIcon: 'hidden sm:block', label: 'whitespace-nowrap' }" data-testid="ivr-workspace-tabs" /></div>
-        <TelephonyIvrEditor v-show="currentTab === 'routing' || currentTab === 'simulator'" :view="currentTab === 'simulator' ? 'simulator' : 'routing'" v-model="draft" :active="source.active" :lines="lines.data.value?.items ?? []" :hours="hours.data.value" :prompts="prompts.data.value?.items ?? []" :extensions="extensionOptions" :queues="queueOptions" :disabled="locked" @preview="preview" @routing="currentTab = 'routing'" />
+        <TelephonyIvrEditor v-show="currentTab === 'routing' || currentTab === 'simulator'" :view="currentTab === 'simulator' ? 'simulator' : 'routing'" v-model="draft" :active="source.active" :lines="lines.data.value?.items ?? []" :hours="hours.data.value" :prompts="prompts.data.value?.items ?? []" :extensions="extensionOptions" :queues="queueOptions" :disabled="locked" :readonly="!manage" @preview="preview" @routing="currentTab = 'routing'" />
         <div v-show="currentTab === 'review'" class="grid items-start gap-(--liwan-gap-card) lg:grid-cols-2">
           <SharedRecordSection variant="panel" :title="t('telephony.ivr.savedDraft')" :description="t('telephony.ivr.savedDraftHint')"><TelephonyIvrReview :config="source.draft" :prompts="prompts.data.value?.items ?? []" :extensions="extensionOptions" :queues="queueOptions" /></SharedRecordSection>
           <SharedRecordSection variant="panel" :title="t('telephony.ivr.currentActive')" :description="t('telephony.ivr.currentActiveHint')"><TelephonyIvrReview :config="source.active" :prompts="prompts.data.value?.items ?? []" :extensions="extensionOptions" :queues="queueOptions" /></SharedRecordSection>
         </div>
-        <TelephonyPromptManager v-show="currentTab === 'prompts'" ref="promptManager" :prompts="prompts.data.value?.items ?? []" :configs="[draft, source.draft, source.active]" :disabled="locked" @changed="prompts.refetch()" />
+        <TelephonyPromptManager v-show="currentTab === 'prompts'" ref="promptManager" :prompts="prompts.data.value?.items ?? []" :configs="[draft, source.draft, source.active]" :disabled="locked" :readonly="!manage" @changed="prompts.refetch()" />
       </template>
     </SharedPageState>
   </div>

@@ -10,6 +10,7 @@ export * from './finance'
 export * from './inventory'
 export * from './payments'
 export * from './reports'
+export * from './subscription'
 export * from './templates'
 
 // liwan_sales: staff quotations and orders on sale.order, plus the online orders other channels made, read-only here.
