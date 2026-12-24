@@ -1799,7 +1799,7 @@
     {
       "addon": "liwan_inventory_sales",
       "file": "odoo-addons/liwan_inventory_sales/models/sale_order_line.py",
-      "line": 35,
+      "line": 38,
       "class": "SaleOrderLine",
       "model": "sale.order.line",
       "method": "_compute_qty_to_invoice",
@@ -1820,7 +1820,7 @@
     {
       "addon": "liwan_inventory_sales",
       "file": "odoo-addons/liwan_inventory_sales/models/sale_order_line.py",
-      "line": 41,
+      "line": 44,
       "class": "SaleOrderLine",
       "model": "sale.order.line",
       "method": "_compute_untaxed_amount_to_invoice",
@@ -1841,7 +1841,7 @@
     {
       "addon": "liwan_inventory_sales",
       "file": "odoo-addons/liwan_inventory_sales/models/sale_order_line.py",
-      "line": 49,
+      "line": 52,
       "class": "SaleOrderLine",
       "model": "sale.order.line",
       "method": "_compute_amount_to_invoice",
@@ -3001,7 +3001,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 141,
+      "line": 148,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_get_order_lines_to_report",
@@ -3020,7 +3020,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 259,
+      "line": 266,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",
@@ -3033,6 +3033,69 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "eaa9b3d98f3bb40f"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales",
+      "file": "odoo-addons/liwan_sales/models/sale_order_line.py",
+      "line": 10,
+      "class": "SaleOrderLine",
+      "model": "sale.order.line",
+      "method": "_compute_qty_to_invoice",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order_line.py",
+          "line": 1048,
+          "class": "SaleOrderLine",
+          "decorators": [
+            "api.depends('qty_invoiced', 'qty_delivered', 'product_uom_qty', 'state')"
+          ],
+          "params": "self",
+          "body_sha256": "ad94a9d77ac94bb6"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales",
+      "file": "odoo-addons/liwan_sales/models/sale_order_line.py",
+      "line": 15,
+      "class": "SaleOrderLine",
+      "model": "sale.order.line",
+      "method": "_compute_untaxed_amount_to_invoice",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order_line.py",
+          "line": 1155,
+          "class": "SaleOrderLine",
+          "decorators": [
+            "api.depends('state', 'product_id', 'untaxed_amount_invoiced', 'qty_delivered', 'product_uom_qty', 'price_unit')"
+          ],
+          "params": "self",
+          "body_sha256": "235f70e83f290069"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales",
+      "file": "odoo-addons/liwan_sales/models/sale_order_line.py",
+      "line": 20,
+      "class": "SaleOrderLine",
+      "model": "sale.order.line",
+      "method": "_compute_amount_to_invoice",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order_line.py",
+          "line": 1203,
+          "class": "SaleOrderLine",
+          "decorators": [
+            "api.depends('discount', 'price_total', 'product_uom_qty', 'qty_delivered', 'qty_invoiced_posted')"
+          ],
+          "params": "self",
+          "body_sha256": "cfe675cd2943e9da"
         }
       ]
     },
@@ -3132,7 +3195,7 @@
     {
       "addon": "liwan_sales_subscriptions",
       "file": "odoo-addons/liwan_sales_subscriptions/models/payments.py",
-      "line": 21,
+      "line": 29,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -3200,69 +3263,6 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "a7714af6a113a175"
-        }
-      ]
-    },
-    {
-      "addon": "liwan_sales_subscriptions",
-      "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order_line.py",
-      "line": 28,
-      "class": "SaleOrderLine",
-      "model": "sale.order.line",
-      "method": "_compute_qty_to_invoice",
-      "stock": [
-        {
-          "module": "sale",
-          "file": "addons/sale/models/sale_order_line.py",
-          "line": 1048,
-          "class": "SaleOrderLine",
-          "decorators": [
-            "api.depends('qty_invoiced', 'qty_delivered', 'product_uom_qty', 'state')"
-          ],
-          "params": "self",
-          "body_sha256": "ad94a9d77ac94bb6"
-        }
-      ]
-    },
-    {
-      "addon": "liwan_sales_subscriptions",
-      "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order_line.py",
-      "line": 33,
-      "class": "SaleOrderLine",
-      "model": "sale.order.line",
-      "method": "_compute_untaxed_amount_to_invoice",
-      "stock": [
-        {
-          "module": "sale",
-          "file": "addons/sale/models/sale_order_line.py",
-          "line": 1155,
-          "class": "SaleOrderLine",
-          "decorators": [
-            "api.depends('state', 'product_id', 'untaxed_amount_invoiced', 'qty_delivered', 'product_uom_qty', 'price_unit')"
-          ],
-          "params": "self",
-          "body_sha256": "235f70e83f290069"
-        }
-      ]
-    },
-    {
-      "addon": "liwan_sales_subscriptions",
-      "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order_line.py",
-      "line": 38,
-      "class": "SaleOrderLine",
-      "model": "sale.order.line",
-      "method": "_compute_amount_to_invoice",
-      "stock": [
-        {
-          "module": "sale",
-          "file": "addons/sale/models/sale_order_line.py",
-          "line": 1203,
-          "class": "SaleOrderLine",
-          "decorators": [
-            "api.depends('discount', 'price_total', 'product_uom_qty', 'qty_delivered', 'qty_invoiced_posted')"
-          ],
-          "params": "self",
-          "body_sha256": "cfe675cd2943e9da"
         }
       ]
     },

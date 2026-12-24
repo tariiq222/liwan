@@ -65,6 +65,8 @@ class SaleOrder(models.Model):
         waits = self.liwan_subscription_cycle and self.state == 'sent' and not self.is_expired and not self._has_to_be_signed()
         return super()._liwan_attention(summary) or ('payment_awaits_confirmation' if waits and self._liwan_reached() else None)
 
-    def _liwan_invoice_figures(self, moves=None):
-        figures = super()._liwan_invoice_figures(moves)
-        return {**figures, 'to_invoice': 0.0} if self.liwan_subscription_cycle else figures
+    @api.depends('liwan_subscription_cycle')
+    def _compute_liwan_billed_elsewhere(self):
+        """Subscriptions bills an order with terms."""
+        super()._compute_liwan_billed_elsewhere()
+        self.filtered('liwan_subscription_cycle').liwan_billed_elsewhere = True

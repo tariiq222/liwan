@@ -89,3 +89,16 @@ class TestPrepaidInvoices(FinanceDealCase):
         self.assertEqual((block['status'], block['amount_to_invoice'], block['can_invoice'], block['can_down_payment']), ('none', 0.0, False, False))
         subscription, bill = self.first_bill(order)
         self.assertEqual((self.bills(subscription), order.invoice_ids.ids), (bill, []))
+
+    def test_the_credit_exposure_leaves_a_subscription_order_out_and_counts_an_ordinary_one(self):
+        """The two figures Finance adds up for an order's own exposure (``_unbilled_amount`` of its credit limit), and stock's."""
+        self.company.account_use_credit_limit = True
+        deal = self.accepted(self.seats_deal('off'))
+        self.opened(deal)
+        ordinary = self.quotation(lines=[self.deal_line(self.seats, 3, 115.0)], pricelist_id=self.sar_pricelist.id)
+        ordinary.action_confirm()
+        self.env.invalidate_all()
+        for order, untaxed, total in ((deal, 0.0, 0.0), (ordinary, 300.0, 345.0)):
+            with self.subTest(terms=order.liwan_subscription_cycle):
+                self.assertEqual((order.order_line.untaxed_amount_to_invoice, order.amount_to_invoice), (untaxed, total))
+                self.assertEqual(order.partner_id.with_company(self.company).credit_to_invoice, total)
