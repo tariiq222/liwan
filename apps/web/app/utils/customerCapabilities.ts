@@ -1,3 +1,5 @@
+import type { RequestTypeCode } from '@liwan/contracts'
+
 /**
  * Maps a LiwanOS user's real capabilities (liwan.access.service, /api/v1/me) to the
  * customer commercial capability set. One mapping used by the BFF (authoritative)
@@ -9,12 +11,24 @@
  *       (a settings reader may see plan/usage; no mutations)
  *   tenant.delete                                          ← settings.company.vat.manage
  *       (deleting the whole workspace is the system administrator's alone: that capability is held by the system_admin role only,
- *       never by a custom role or the vendor support role, unlike the capabilities above which a custom role can carry)
+ *       never by a custom role, unlike the capabilities above which a custom role can carry)
+ *
+ * The vendor support account reads the subscription and decides nothing about it: whatever it holds, only the two reads remain.
  */
 export const CUSTOMER_COMMERCIAL_CAPABILITIES = ['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read', 'tenant.delete'] as const
 export type CustomerCommercialCapability = (typeof CUSTOMER_COMMERCIAL_CAPABILITIES)[number]
 
-export function deriveCustomerCapabilities(liwanCapabilities: readonly string[] | undefined | null): CustomerCommercialCapability[] {
+const READ_CAPABILITIES: ReadonlySet<CustomerCommercialCapability> = new Set(['subscription.read', 'billing.read'])
+
+/**
+ * The vendor support account working in a customer's workspace. `/me` computes the role on the server and `vendor` wins
+ * over any other role the account also holds.
+ */
+export function isVendorSupportSession(session: { role?: string } | null | undefined): boolean {
+  return session?.role === 'vendor'
+}
+
+function capabilitiesHeldBy(liwanCapabilities: readonly string[] | undefined | null): CustomerCommercialCapability[] {
   const has = (c: string) => Array.isArray(liwanCapabilities) && liwanCapabilities.includes(c)
   const admin = has('settings.branding.manage') || has('access.roles.manage')
   if (admin) {
@@ -25,8 +39,15 @@ export function deriveCustomerCapabilities(liwanCapabilities: readonly string[] 
   return []
 }
 
-/** The parts of the session the commercial capabilities depend on; a `MeSchema` read fills all three. */
+/** Takes the session's role with its capabilities, both required, so no caller can leave out who is asking. */
+export function deriveCustomerCapabilities(session: { role: string | undefined; capabilities: readonly string[] | undefined | null }): CustomerCommercialCapability[] {
+  const held = capabilitiesHeldBy(session.capabilities)
+  return isVendorSupportSession(session) ? held.filter(capability => READ_CAPABILITIES.has(capability)) : held
+}
+
+/** The parts of the session the commercial capabilities depend on; a `MeSchema` read fills them all. */
 export type CustomerSession = {
+  role?: string
   capabilities?: readonly string[] | null
   /** `read_only` on `/me`; the shell's navigation identity keeps the same fact under `platform`. */
   read_only?: boolean
@@ -53,9 +74,20 @@ export function isRootCompanySession(session: { is_root_company?: boolean } | nu
 export function sessionCustomerCapabilities(session: CustomerSession | null | undefined): CustomerCommercialCapability[] {
   const rootCompany = isRootCompanySession(session)
   const readOnly = session?.read_only === true || session?.platform?.read_only === true
-  return deriveCustomerCapabilities(session?.capabilities).filter(capability => {
-    if (capability === 'subscription.read' || capability === 'billing.read') return true
+  return deriveCustomerCapabilities({ role: session?.role, capabilities: session?.capabilities }).filter(capability => {
+    if (READ_CAPABILITIES.has(capability)) return true
     if (readOnly) return false
     return rootCompany || capability === 'branches.manage'
   })
+}
+
+/**
+ * Whether the session may send this kind of request to the Liwan team: the one rule of the feedback route and of the
+ * request button. Feedback and problem reports are every signed-in user's. A trial is asked for by an account that takes
+ * writes and a plan change by who may write the subscription; vendor support asks for neither in the customer's name.
+ */
+export function maySendTeamRequest(kind: RequestTypeCode, session: CustomerSession | null | undefined): boolean {
+  if (kind === 'feedback' || kind === 'issue') return true
+  if (isVendorSupportSession(session)) return false
+  return kind === 'app_trial' ? session?.read_only !== true : sessionCustomerCapabilities(session).includes('subscription.manage')
 }
