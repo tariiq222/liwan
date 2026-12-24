@@ -35,6 +35,9 @@ const rows = computed(() => [...props.categories].sort((a, b) => a.sequence - b.
 const conflict = computed(() => failure.value instanceof ApiError && failure.value.status === 409 && failure.value.code === 'conflict')
 const busy = computed(() => create.isPending.value || savingId.value !== null || reloading.value || conflict.value)
 const locked = computed(() => !hydrated.value || !props.canEdit || busy.value)
+// While any category, archived included, has its own receipt rule, the list itself is an approval setting for a locked
+// support account: no add, rename, archive or restore. The finance accounts stay open.
+const listLocked = computed(() => supportLocked.value && props.categories.some(category => category.requires_receipt !== null))
 const message = computed(() => failure.value ? (conflict.value ? t('hrExpenses.categories.conflict') : saveErrorMessage(failure.value, t('errors.generic'), t('errors.saveUncertain'))) : '')
 const receiptItems = computed(() => [POLICY, 'required', 'optional'].map(value => ({ value, label: t(`hrExpenses.categories.receiptOption.${value}`) })))
 const receiptValue = (category: HrExpenseCategory) => category.requires_receipt === null ? POLICY : category.requires_receipt ? 'required' : 'optional'
@@ -70,17 +73,15 @@ async function save(category: HrExpenseCategory, change: Omit<HrExpenseCategoryP
     clearRevision(category.id)
   })
 }
-const saveName = (category: HrExpenseCategory, name: string) => name.trim() && name.trim() !== category.name ? save(category, { name: name.trim() }) : undefined
-// The receipt rule is an approval setting; the rest of the category stays open.
+const saveName = (category: HrExpenseCategory, name: string) => !listLocked.value && name.trim() && name.trim() !== category.name ? save(category, { name: name.trim() }) : undefined
+// The receipt rule is an approval setting.
 const saveReceipt = (category: HrExpenseCategory, value: string) => supportLocked.value ? undefined : save(category, { requires_receipt: value === POLICY ? null : value === 'required' })
 const saveAccount = (category: HrExpenseCategory, value: string) => save(category, { account_id: recordId(value) })
 const saveAnalytic = (category: HrExpenseCategory, value: string) => save(category, { analytic_account_id: recordId(value) })
-// Restoring a category that exempts claims from a receipt brings the exemption back, so it is an approval setting too.
-const restoreLocked = (category: HrExpenseCategory) => supportLocked.value && !category.active && category.requires_receipt === false
-const setActive = (category: HrExpenseCategory, active: boolean) => restoreLocked(category) ? undefined : save(category, { active })
+const setActive = (category: HrExpenseCategory, active: boolean) => listLocked.value ? undefined : save(category, { active })
 async function addCategory() {
   const name = newName.value.trim()
-  if (!name) return
+  if (!name || listLocked.value) return
   await run(null, async () => {
     await create.mutateAsync({ name })
     newName.value = ''
@@ -120,9 +121,8 @@ async function reload() {
       :key="`${category.id}-${reloadGeneration}`"
       :name="category.name"
       :active="category.active"
-      :can-edit="canEdit"
+      :can-edit="canEdit && !listLocked"
       :busy="busy"
-      :archive-disabled="restoreLocked(category)"
       :data-testid="`hr-expense-category-${category.id}`"
       @focusin="captureRevision(category)"
       @focusout="releaseRevision(category.id, $event)"
@@ -149,7 +149,7 @@ async function reload() {
         @update:model-value="saveAnalytic(category, String($event))"
       />
     </SharedSettingsListRow>
-    <template #add>
+    <template v-if="!listLocked" #add>
       <UInput v-model="newName" class="min-w-40 flex-1" :placeholder="t('hrExpenses.categories.namePlaceholder')" :aria-label="t('hrExpenses.categories.name')" :maxlength="100" :disabled="!hydrated || busy" />
     </template>
   </SharedSettingsList>

@@ -14,7 +14,7 @@ const code = ts.transpileModule(
 
 const category = { id: 1, name: 'Travel', active: true, sequence: 1, revision: 2, requires_receipt: null, finance: null }
 
-function load(supportLocked: boolean) {
+function load(supportLocked: boolean, categories: object[] = [category]) {
   const patch = vi.fn(async (_body: unknown) => ({}))
   const create = vi.fn(async (_body: unknown) => ({}))
   const bindings = {
@@ -26,42 +26,57 @@ function load(supportLocked: boolean) {
     usePatchHrExpenseCategory: () => ({ mutateAsync: patch, isPending: Vue.ref(false) }),
   }
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
-  const props = { categories: [category], canEdit: true, accounts: null, analyticAccounts: null, reloadCategories: async () => {} }
+  const props = { categories, canEdit: true, accounts: null, analyticAccounts: null, reloadCategories: async () => {} }
   return { state: component.setup(props, { expose: () => {}, emit: () => {} }), patch, create }
 }
 
+const withRule = { ...category, id: 2, active: false, requires_receipt: false }
+
+async function writeList(state: ReturnType<typeof load>['state']) {
+  await state.saveName(category, 'Trips')
+  await state.setActive(category, false)
+  await state.setActive({ ...category, active: false }, true)
+  state.newName.value = 'Fuel'
+  await state.addCategory()
+}
+
 describe('expense categories for a locked support account', () => {
-  it('never writes the receipt rule, while the rest of a category stays editable', async () => {
+  it('never writes the receipt rule', async () => {
     expect(descriptor.template!.content).toContain(':disabled="locked || supportLocked || !category.active"')
-    const { state, patch, create } = load(true)
+    const { state, patch } = load(true)
     await state.saveReceipt(category, 'required')
     expect(patch).not.toHaveBeenCalled()
-    await state.saveName(category, 'Trips')
-    expect(patch).toHaveBeenCalledWith({ id: 1, body: { name: 'Trips', revision: 2 } })
-    state.newName.value = 'Fuel'
-    await state.addCategory()
+  })
+  it('adds, renames, archives and restores while no category has its own receipt rule', async () => {
+    const { state, patch, create } = load(true)
+    expect(state.listLocked.value).toBe(false)
+    await writeList(state)
+    expect(patch.mock.calls.map(([call]) => call)).toEqual([
+      { id: 1, body: { name: 'Trips', revision: 2 } },
+      { id: 1, body: { active: false, revision: 2 } },
+      { id: 1, body: { active: true, revision: 2 } },
+    ])
     expect(create).toHaveBeenCalledWith({ name: 'Fuel' })
   })
-  it('restores no archived category that needs no receipt, and still archives and restores the others', async () => {
-    expect(descriptor.template!.content).toContain(':archive-disabled="restoreLocked(category)"')
-    const exempt = { ...category, active: false, requires_receipt: false }
-    const { state, patch } = load(true)
-    expect(state.restoreLocked(exempt)).toBe(true)
-    await state.setActive(exempt, true)
+  it('locks the list when only an archived category has a rule, and keeps the accounts open', async () => {
+    expect(descriptor.template!.content).toContain(':can-edit="canEdit && !listLocked"')
+    expect(descriptor.template!.content).toContain('<template v-if="!listLocked" #add>')
+    const { state, patch, create } = load(true, [category, withRule])
+    expect(state.listLocked.value).toBe(true)
+    await writeList(state)
     expect(patch).not.toHaveBeenCalled()
-    for (const other of [{ ...exempt, requires_receipt: true }, { ...exempt, requires_receipt: null }, { ...exempt, active: true }]) {
-      expect(state.restoreLocked(other)).toBe(false)
-      await state.setActive(other, !other.active)
-    }
-    expect(patch).toHaveBeenCalledTimes(3)
-    const unlocked = load(false)
-    expect(unlocked.state.restoreLocked(exempt)).toBe(false)
-    await unlocked.state.setActive(exempt, true)
-    expect(unlocked.patch).toHaveBeenCalledWith({ id: 1, body: { active: true, revision: 2 } })
+    expect(create).not.toHaveBeenCalled()
+    await state.saveAccount(category, '7')
+    await state.saveAnalytic(category, '8')
+    expect(patch).toHaveBeenCalledTimes(2)
   })
-  it('writes the receipt rule for everyone else', async () => {
-    const { state, patch } = load(false)
+  it('does not lock a user who may change approval settings', async () => {
+    const { state, patch, create } = load(false, [category, withRule])
+    expect(state.listLocked.value).toBe(false)
+    await writeList(state)
     await state.saveReceipt(category, 'required')
-    expect(patch).toHaveBeenCalledWith({ id: 1, body: { requires_receipt: true, revision: 2 } })
+    expect(patch).toHaveBeenLastCalledWith({ id: 1, body: { requires_receipt: true, revision: 2 } })
+    expect(patch).toHaveBeenCalledTimes(4)
+    expect(create).toHaveBeenCalledWith({ name: 'Fuel' })
   })
 })
