@@ -40,6 +40,18 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
             cls.service._liwan_replace_assignments(
                 user, [{'role_id': cls.employee_role.id, 'company_id': cls.env.company.id}],
             )
+        # Two accounts homed in a branch: one could join the company, the other is a member already.
+        company = cls.env.company
+        cls.branch = cls.env['res.company'].create({'name': 'Support branch', 'parent_id': company.id})
+        (cls.support | cls.target).write({'company_ids': [Command.link(cls.branch.id)]})
+        cls.newcomer, cls.member = (
+            new_test_user(
+                cls.env, login=f'support.{name}@example.com', name=name, groups='liwan_core.group_employee',
+                company_id=cls.branch.id, company_ids=[Command.set(companies.ids)],
+            ) for name, companies in (('newcomer', cls.branch), ('member', cls.branch | company))
+        )
+        for user in (cls.newcomer, cls.member):
+            cls.service._liwan_replace_assignments(user, [{'role_id': cls.employee_role.id, 'company_id': cls.branch.id}])
         cls.stopped.active = False
         cls.service._liwan_tokens()._liwan_issue(cls.pending, 'invite')
         cls.role, cls.disabled_role = cls.env['liwan.access.role'].create([
@@ -52,7 +64,7 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
         self.authenticate(self.support.login, SUPPORT_PASSWORD)
 
     def _operations(self):
-        """Every route that adds a person or changes an account, a role or a membership, with a valid body."""
+        """Every route that adds a person or changes an account, a role or a membership, with a body that changes something."""
         def version(user):
             return {'expected_version': self.service._liwan_user_version(user)}
 
@@ -67,23 +79,28 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
             ('POST', f'{pending}/invitation/resend', version(self.pending)),
             ('PATCH', f'{pending}/invitation', {'login': 'support.moved@example.com', **version(self.pending)}),
             ('POST', f'{pending}/invitation/cancel', version(self.pending)),
-            ('PATCH', f'{target}/access', {'assignments': assignments, **version(self.target)}),
             ('PATCH', f'{target}/access', {'assignments': [{**assignments[0], 'role_id': self.role.id}], **version(self.target)}),
             ('PATCH', f'{target}/seat', {'read_only': True, **version(self.target)}),
             ('POST', f'{target}/reset-link', version(self.target)),
             ('POST', f'{target}/second-step/reset', version(self.target)),
             ('POST', f'{target}/disable', version(self.target)),
             ('POST', f'{USERS}/{self.stopped.id}/reactivate', version(self.stopped)),
-            ('PATCH', f'{target}/branches', {'branches': [], **version(self.target)}),
+            ('PATCH', f'{target}/branches', {
+                'branches': [{'id': self.branch.id, 'role_ids': [self.employee_role.id]}],
+                'expected_version': self.service._liwan_user_branch_version(self.target),
+            }),
             ('POST', ROLES, {'name': {'ar': 'دور جديد', 'en': None}, 'description': '', 'permissions': []}),
             ('PATCH', role, {'description': 'Changed', **role_version(self.role)}),
             ('POST', f'{role}/clone', {'name': {'ar': 'نسخة من الدور', 'en': None}}),
             ('POST', f'{role}/disable', role_version(self.role)),
             ('POST', f'{ROLES}/{self.disabled_role.id}/enable', role_version(self.disabled_role)),
             ('DELETE', f"{role}?expected_version={role_version(self.role)['expected_version']}", None),
-            ('POST', MEMBERSHIPS, {'login': self.target.login, 'assignments': []}),
-            ('PATCH', f'{MEMBERSHIPS}/{self.target.id}', {'expected_version': 'x', 'assignments': []}),
-            ('DELETE', f'{MEMBERSHIPS}/{self.target.id}', None),
+            ('POST', MEMBERSHIPS, {'login': self.newcomer.login, 'assignments': []}),
+            ('PATCH', f'{MEMBERSHIPS}/{self.member.id}', {
+                'expected_version': self.service._liwan_membership_version(self.member, self.env.company),
+                'assignments': assignments,
+            }),
+            ('DELETE', f'{MEMBERSHIPS}/{self.member.id}', None),
             ('PATCH', BRANCH_POLICY, {'mode': 'isolated', 'branches': [], **policy}),
             ('PATCH', f'{BRANCH_POLICY}/preset', {'preset': 'group_of_companies', **policy}),
             ('PATCH', '/api/v1/admin/access/policy', {
@@ -116,7 +133,7 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
     def test_support_is_refused_every_account_and_role_change(self):
         self._refuse_all({'forbidden', REFUSED})
 
-    def test_the_methods_refuse_support_that_still_carries_the_capabilities(self):
+    def test_every_route_refuses_support_that_still_carries_the_capabilities(self):
         service_model = type(self.service)
         original = service_model._liwan_builtin_role_grants
 

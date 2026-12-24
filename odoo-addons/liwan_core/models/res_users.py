@@ -4,10 +4,13 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
+from .account_fence import ALL_FIELDS
 from .res_partner import PARTNER_GRANT_MARKER
 
 USER_CREATE_MARKER = 'liwan_core.access_user_create_depth'
 USER_WRITE_MARKER = 'liwan_core.access_user_write'
+# The accounts ``res.company.create`` itself makes members of the company it creates: its caller and the superuser.
+COMPANY_CREATION_MARKER = 'liwan_core.company_creation_user_ids'
 # The account service's two writes of the holder's own number: saving it (unverified) and stamping it verified.
 SELF_MOBILE_MARKER = 'liwan_core.self_mobile_write'
 SELF_MOBILE_FIELDS = frozenset({'liwan_mobile', 'liwan_mobile_verified_at'})
@@ -17,6 +20,7 @@ MOBILE_PATTERN = re.compile(r'\+[1-9][0-9]{7,14}')
 
 class LiwanResUsers(models.Model):
     _inherit = 'res.users'
+    _liwan_account_fields = ALL_FIELDS
 
     liwan_access_assignment_ids = fields.One2many(
         'liwan.access.assignment', 'user_id', string='LiwanOS access assignments',
@@ -80,32 +84,37 @@ class LiwanResUsers(models.Model):
             service._liwan_capability_keys(self) & service._liwan_customer_actor_keys(),
         )
 
-    @api.model
-    def _liwan_direct_account_write(self):
-        """Whether the caller may use the generic ORM on accounts: the system, or an Odoo administrator.
+    def _liwan_is_machine_account(self):
+        """Whether the account is no person: it has no user type (neither internal nor portal)."""
+        self.ensure_one()
+        return not (self._is_internal() or self._is_portal())
 
-        Vendor support carries the Odoo administrator group for the applications, never for the customer's accounts.
+    def _liwan_concerns_other_account(self, changes):
+        """Everything counts on another account, and on the caller's own all but what its holder may write.
+
+        Three system side effects pass: a new company makes its creator, the superuser and the machine accounts its
+        members; stock gives and takes groups that open nothing (several companies, display options) on these same
+        accounts; and an application names the groups support may still manage.
         """
-        return self.env.is_superuser() or (
-            self.env.user.has_group('base.group_system')
-            and not self.env['liwan.access.service']._liwan_is_vendor_support(self.env.user)
-        )
-
-    def _liwan_is_machine_membership(self, vals):
-        """Whether an Odoo administrator only changes the companies of machine accounts, which are no person.
-
-        A machine account has no user type (neither internal nor portal). Its application links it to every new company
-        inside ``res.company.create``, which vendor support may call.
-        """
-        return (
-            set(vals) == {'company_ids'} and bool(self.ids) and self.env.user.has_group('base.group_system')
-            and not any(user._is_internal() or user._is_portal() for user in self)
-        )
+        names = set(changes)
+        own = self == self.env.user
+        if names == {'company_ids'} and (
+            self._liwan_is_machine_account() or self.id in self.env.cr.precommit.data.get(COMPANY_CREATION_MARKER, ())
+        ):
+            return False
+        if names == {'group_ids'}:
+            groups = changes['group_ids'] - changes['group_ids']._liwan_support_managed_groups()
+            if not groups:
+                return False
+            if (own or self._is_superuser() or self._liwan_is_machine_account()) and not groups._liwan_bearing_access():
+                return False
+        return not own or bool(names - self._self_accessible_fields()[1] - {'password'})
 
     @api.model_create_multi
     def create(self, vals_list):
         if (
-            not self._liwan_direct_account_write()
+            not self.env.is_superuser()
+            and not self.env.user.has_group('base.group_system')
             and not self.env.cr.precommit.data.get(USER_CREATE_MARKER)
         ):
             msg = 'use_protected_liwan_access_operation:res_users_create'
@@ -132,14 +141,13 @@ class LiwanResUsers(models.Model):
             and not (set(vals) & SELF_MOBILE_FIELDS)
         )
         if (
-            not self._liwan_direct_account_write()
+            not self.env.is_superuser()
+            and not self.env.user.has_group('base.group_system')
             and not self.env.cr.precommit.data.get(USER_CREATE_MARKER)
             and not protected_write
             and not self_write
             and not own_mobile_write
         ):
-            if self._liwan_is_machine_membership(vals):
-                return self._liwan_marked_write(vals)
             fields = ','.join(sorted(vals))
             msg = f'use_protected_liwan_access_operation:res_users_write:{fields}'
             raise AccessError(msg)
@@ -180,7 +188,10 @@ class LiwanResUsers(models.Model):
         return False
 
     def unlink(self):
-        if not self._liwan_direct_account_write():
+        if (
+            not self.env.is_superuser()
+            and not self.env.user.has_group('base.group_system')
+        ):
             msg = 'use_protected_liwan_access_operation:res_users_unlink'
             raise AccessError(msg)
         return super().unlink()
@@ -188,7 +199,6 @@ class LiwanResUsers(models.Model):
     @api.model
     def _liwan_access_create(self, vals, capability='access.users.grant'):
         if not self.env.is_superuser():
-            self.env['liwan.access.service']._liwan_require_account_administrator()
             self.env['liwan.access.service']._liwan_require_capability(capability)
         partner_id = vals.get('partner_id')
         marker = self.env.cr.precommit.data
@@ -210,13 +220,8 @@ class LiwanResUsers(models.Model):
 
     def _liwan_access_write(self, vals, capability):
         if not self.env.is_superuser():
-            self.env['liwan.access.service']._liwan_require_account_administrator()
             self.env['liwan.access.service']._liwan_require_capability(capability)
             self.env['liwan.access.service']._liwan_assert_user_scope(self)
-        return self._liwan_marked_write(vals)
-
-    def _liwan_marked_write(self, vals):
-        """Write VALS past the guard of ``write``, with the group changes stock makes inside the same write."""
         marker = self.env.cr.precommit.data
         previous = marker.get(USER_WRITE_MARKER)
         allowed = dict(previous or {})
@@ -277,3 +282,9 @@ class LiwanResUsers(models.Model):
                 'access.users.assign_roles',
             )
         return True
+
+
+class LiwanResUsersApikeys(models.Model):
+    _inherit = 'res.users.apikeys'
+    _liwan_account_fields = ALL_FIELDS
+    _liwan_account_owner = 'user_id'

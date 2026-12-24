@@ -27,6 +27,9 @@ EXTENSION_BLOCKED_FIELDS = frozenset({'user_ids'})
 
 class LiwanResPartner(models.Model):
     _inherit = 'res.partner'
+    # Stock changes a contact's email through sudo() (from a job applicant, from an employee), and an account's sign-in
+    # code goes to that address.
+    _liwan_account_fields = frozenset({'email', 'user_ids'})
 
     def check_access(self, operation):
         if operation == 'create' and self.env.uid in self.env.cr.precommit.data.get(PARTNER_CREATE_MARKER, set()):
@@ -68,15 +71,11 @@ class LiwanResPartner(models.Model):
         users = self.env['res.users'].sudo().with_context(active_test=False)
         return bool(users.search_count([('partner_id', 'in', self.ids)], limit=1))
 
+    def _liwan_concerns_other_account(self, changes):
+        user = self.env.user
+        return bool(changes.get('user_ids', user) - user) or (self - user.partner_id)._liwan_has_account()
+
     def write(self, vals):
-        # Before the system exits: stock changes a contact's email through sudo() (from a job applicant, from a new
-        # employee), which keeps the caller, and an account's sign-in code goes to that address.
-        service = self.env['liwan.access.service']
-        if 'email' in vals and service._liwan_is_vendor_support(self.env.user):
-            email = vals['email'] or False
-            others = (self - self.env.user.partner_id).filtered(lambda partner: (partner.email or False) != email)
-            if others._liwan_has_account():
-                service._liwan_require_account_administrator()
         if self.env.is_superuser() or self.env.user.has_group('base.group_system'):
             return super().write(vals)
         company = self.env['res.company']
@@ -91,6 +90,7 @@ class LiwanResPartner(models.Model):
             and company._liwan_has_company_partner(self.ids)
         ):
             raise AccessError(self.env._('Only Odoo system administrators can change institution name and logo.'))
+        service = self.env['liwan.access.service']
         protected_actor = (
             self.env.user._liwan_is_customer_actor()
             or service._liwan_has_capability(self.env.user, 'settings.branding.manage')

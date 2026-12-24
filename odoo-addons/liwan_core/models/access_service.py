@@ -353,7 +353,7 @@ class LiwanAccessService(models.AbstractModel):
 
         It administers the applications, but it is never an approver, a reviewer or an approval recipient of the
         customer, even when a customer record names it: whoever resolves one of those leaves it out through this.
-        It adds no person and changes no account or role either (``_liwan_require_account_administrator``).
+        It adds no person and changes no account or role either (``account_fence``).
         """
         return user.has_group('liwan_core.group_vendor_support')
 
@@ -383,8 +383,8 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_require_account_administrator(self):
         """Refuse to add a person or change an account, a role or a membership to the vendor support account.
 
-        Whatever capability or group it still carries, and even in a sudo environment: every method that does one of
-        these starts with this. The system itself (provisioning, upgrades) is not that account and passes.
+        Whatever capability or group it still carries, and even in a sudo environment. The account fence
+        (``account_fence``) asks this for every ORM write; a method calls it only when the fence cannot see its write.
         """
         if self._liwan_is_vendor_support(self.env.user):
             code = 'support_cannot_manage_accounts'
@@ -531,7 +531,6 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_set_self_grant_policy(self, expected_version, value):
-        self._liwan_require_account_administrator()
         # The policy lives on the root company, so the caller needs both capabilities there, not only in a branch.
         company = self._liwan_policy_company()
         for key in ('access.users.assign_roles', 'settings.company.manage'):
@@ -667,7 +666,6 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_replace_assignments(self, user, assignments, expected_version=None):
-        self._liwan_require_account_administrator()
         self._liwan_require_capability('access.users.assign_roles') if not self.env.is_superuser() else None
         if not self.env.is_superuser():
             self._liwan_assert_user_scope(user)
@@ -756,7 +754,6 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_disable_user(self, user, expected_version):
-        self._liwan_require_account_administrator()
         self._liwan_require_capability('access.users.disable')
         self._liwan_assert_user_scope(user)
         if user == self.env.user:
@@ -917,8 +914,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_locked_target(self, user, expected_version, capability):
-        """USER after the caller, capability, scope, protection and version checks of an account mutation."""
-        self._liwan_require_account_administrator()
+        """USER after the capability, scope, protection and version checks of an account mutation."""
         self._liwan_require_capability(capability)
         self._liwan_assert_user_scope(user)
         if user.has_group('liwan_core.group_vendor_support'):
@@ -951,7 +947,6 @@ class LiwanAccessService(models.AbstractModel):
 
         PARTNER_ID reuses an existing contact. A user whose invitation was cancelled is invited again in place.
         """
-        self._liwan_require_account_administrator()
         self._liwan_require_capability('access.users.grant')
         self._liwan_assert_login_not_homed_elsewhere(login)
         existing = self.env['res.users'].with_context(active_test=False).search([('login', '=', login)], limit=1)
@@ -1096,7 +1091,6 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_forget_devices(self, user, keep=None):
         """The account holder (or an administrator of the user) revokes remembered devices, keeping one."""
         if user != self.env.user:
-            self._liwan_require_account_administrator()
             self._liwan_require_capability('access.users.disable')
             self._liwan_assert_user_scope(user)
         self._liwan_devices()._liwan_revoke_user(user, keep=keep)

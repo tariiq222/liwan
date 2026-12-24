@@ -1,15 +1,34 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.exceptions import AccessError
+from contextlib import closing
+from datetime import timedelta
+from unittest import mock
+
+from odoo import fields
 from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
+from odoo.tools import SQL
 
+from odoo.addons.liwan_core.models.access_branch import BRANCH_POLICY_MARKER
 from odoo.addons.liwan_core.models.access_service import (
     ACCOUNT_ADMINISTRATION_PERMISSIONS,
     SUPPORT_ROLE,
     LiwanAccessRule,
 )
+from odoo.addons.liwan_core.models.protected_write import marked
 
 REFUSAL = ('support_cannot_manage_accounts', 403)
+SCOPE = 'fence_probe'
+# Every table that says who has an account, what it may do and how it signs in.
+IDENTITY_TABLES = (
+    'res_users', 'res_groups', 'res_groups_users_rel', 'res_groups_implied_rel', 'res_company_users_rel',
+    'liwan_access_role', 'liwan_access_role_permission_rel', 'liwan_access_permission', 'liwan_access_assignment',
+    'liwan_access_branch_rule', 'liwan_access_branch_role_rel', 'liwan_access_branch_strict',
+    'liwan_account_token', 'liwan_login_code', 'liwan_login_device', 'res_users_apikeys',
+)
+IDENTITY_COLUMNS = (
+    ('res_partner', ('id', 'email')),
+    ('res_company', ('id', 'liwan_branch_access_mode', 'liwan_self_grant_policy')),
+)
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
@@ -20,19 +39,238 @@ class TestSupportAccountAdministration(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.company = cls.env.company
+        cls.branch = cls.env['res.company'].create({'name': 'Support branch', 'parent_id': cls.company.id})
+        cls.both = cls.company | cls.branch
         cls.service = cls.env['liwan.access.service']
-        cls.support = new_test_user(cls.env, login='accounts_support', groups='liwan_core.group_vendor_support')
-        cls.person = new_test_user(cls.env, login='accounts_person', groups='base.group_user')
-        cls.role = cls.env['liwan.access.role'].create({'name_ar': 'دور لا يغيّره الدعم', 'company_id': cls.company.id})
-        cls.assignment = cls.env['liwan.access.assignment'].create({
+        cls.support = cls._user('accounts_support', groups='liwan_core.group_vendor_support')
+        cls.admin = cls._user('accounts_admin')
+        cls.person = cls._user('accounts_person')
+        cls.pending = cls._user('accounts_pending')
+        cls.stopped = cls._user('accounts_stopped')
+        cls.newcomer = cls._user('accounts_newcomer', home=cls.branch, companies=cls.branch)
+        cls.member = cls._user('accounts_member', home=cls.branch)
+        cls.employee_role = cls.env.ref('liwan_core.role_employee')
+        cls.role, cls.spare_role = cls.env['liwan.access.role'].create([
+            {'name_ar': 'دور لا يغيّره الدعم', 'company_id': cls.company.id},
+            {'name_ar': 'دور بلا أحد', 'company_id': cls.company.id},
+        ])
+        Assignment = cls.env['liwan.access.assignment']
+        Assignment.create({
+            'user_id': cls.admin.id, 'role_id': cls.env.ref('liwan_core.role_system_admin').id, 'company_id': cls.company.id,
+        })
+        cls.assignment = Assignment.create({
             'user_id': cls.person.id, 'role_id': cls.role.id, 'company_id': cls.company.id,
         })
+        for user in (cls.newcomer, cls.member):
+            Assignment.create({'user_id': user.id, 'role_id': cls.employee_role.id, 'company_id': cls.branch.id})
+        cls.stopped.active = False
+        cls.invitation = cls.service._liwan_tokens()._liwan_issue(cls.pending, 'invite')[0]
+        cls.device = cls.service._liwan_devices()._liwan_issue(cls.person, 'browser')[0]
+        cls.env['res.users.apikeys'].with_user(cls.person).sudo()._generate('rpc', 'Key', False)
+        cls.api_key = cls.env['res.users.apikeys'].search([('user_id', '=', cls.person.id)])
+        cls.rule = cls.env['liwan.access.branch.rule'].create({'company_id': cls.company.id, 'branch_id': cls.branch.id})
+        # One group that opens something (it implies the administrator group) and one that opens nothing.
+        cls.admin_group = cls.env.ref('liwan_core.group_access_admin')
+        cls.wrapper_group, cls.feature_group = cls.env['res.groups'].create([
+            {'name': 'Fence wrapper', 'implied_ids': [Command.link(cls.admin_group.id)]}, {'name': 'Fence feature'},
+        ])
+        cls.contact = cls.env['res.partner'].create({'name': 'Contact', 'email': 'contact@example.com'})
+        cls.person.partner_id.email = 'accounts_person@example.com'
+
+    @classmethod
+    def _user(cls, login, groups='base.group_user', home=None, companies=None):
+        return new_test_user(
+            cls.env, login=login, groups=groups, company_id=(home or cls.company).id,
+            company_ids=[Command.set((companies or cls.both).ids)],
+        )
+
+    def setUp(self):
+        super().setUp()
+        service = type(self.service)
+        definitions = service._liwan_branch_strict_definitions
+        self.patch(service, '_liwan_branch_strict_definitions', lambda model: {**definitions(model), SCOPE: ('fence.', ())})
+        self.patch(type(self.env['liwan.account.mail']), '_liwan_send', lambda model, token, raw: None)
+
+    def env_of(self, user, su=False):
+        return self.env(user=user.id, su=su, context={'allowed_company_ids': self.both.ids})
 
     def assert_refused(self, call, label=None):
-        with self.assertRaises(LiwanAccessRule) as caught:
+        with self.assertRaises(LiwanAccessRule, msg=label) as caught:
             call()
         self.assertEqual((caught.exception.code, caught.exception.status), REFUSAL, label)
         self.assertNotEqual(caught.exception.message, caught.exception.code)
+
+    def state(self):
+        """A digest of every identity table."""
+        self.env.flush_all()
+        sources = [(table, SQL.identifier(table)) for table in IDENTITY_TABLES] + [
+            (table, SQL('(SELECT %s FROM %s)', SQL(', ').join(map(SQL.identifier, columns)), SQL.identifier(table)))
+            for table, columns in IDENTITY_COLUMNS
+        ]
+        digests = {}
+        for table, source in sources:
+            self.env.cr.execute(SQL("SELECT md5(string_agg(line::text, '|' ORDER BY line::text)) FROM %s line", source))
+            digests[table] = self.env.cr.fetchone()[0]
+        return digests
+
+    # --- what support is refused -----------------------------------------------------------------------------
+
+    def service_operations(self):
+        """Every operation of the access service on accounts, memberships and policies: ``(label, call)``."""
+        def on_service(name, *arguments):
+            return name, lambda env: getattr(env['liwan.access.service'], name)(*arguments)
+
+        def grant(role, company=self.company):
+            return [{'role_id': role.id, 'company_id': company.id}]
+
+        def version(user):
+            return self.service._liwan_user_version(user)
+        policy = self.service._liwan_branch_policy_version()
+        return [
+            on_service('_liwan_invite_account', 'Invitee', 'accounts.invitee@example.com', grant(self.employee_role)),
+            on_service('_liwan_resend_invitation', self.pending, version(self.pending)),
+            on_service('_liwan_change_invitation_login', self.pending, 'accounts.moved@example.com', version(self.pending)),
+            on_service('_liwan_cancel_invitation', self.pending, version(self.pending)),
+            on_service('_liwan_replace_assignments', self.person, grant(self.employee_role), version(self.person)),
+            on_service('_liwan_send_reset_link', self.person, version(self.person)),
+            on_service('_liwan_reset_second_step', self.person, version(self.person)),
+            on_service('_liwan_forget_devices', self.person),
+            on_service('_liwan_disable_user', self.person, version(self.person)),
+            on_service('_liwan_reactivate_user', self.stopped, version(self.stopped)),
+            on_service('_liwan_add_membership', self.newcomer.login, grant(self.employee_role)),
+            on_service(
+                '_liwan_replace_membership_roles', self.member.id, grant(self.employee_role),
+                self.service._liwan_membership_version(self.member, self.company),
+            ),
+            on_service('_liwan_remove_membership', self.member.id),
+            on_service(
+                '_liwan_update_user_branch_access', self.person, self.service._liwan_user_branch_version(self.person),
+                [{'id': self.branch.id, 'role_ids': [self.employee_role.id]}],
+            ),
+            on_service('_liwan_update_branch_policy', policy, 'isolated', []),
+            on_service('_liwan_apply_branch_preset', policy, 'group_of_companies'),
+            on_service('_liwan_set_self_grant_policy', self.service._liwan_access_policy_version(), 'allowed'),
+            on_service('_liwan_set_branch_strict', SCOPE, True),
+        ]
+
+    def role_writes(self):
+        """The protected writes of roles and assignments, which the role routes call: ``(label, call)``."""
+        values = {'user_id': self.person.id, 'role_id': self.employee_role.id, 'company_id': self.company.id}
+
+        def role(env):
+            return self.role.with_env(env)
+        return [
+            ('role create', lambda env: env['liwan.access.role']._liwan_access_create({'name_ar': 'دور جديد'})),
+            ('role write', lambda env: role(env)._liwan_access_write({'description': 'Changed'})),
+            ('role unlink', lambda env: self.spare_role.with_env(env)._liwan_access_unlink()),
+            ('assignment create', lambda env: env['liwan.access.assignment']._liwan_access_create(values)),
+            ('assignment write', lambda env: self.assignment.with_env(env)._liwan_access_write({'role_id': self.employee_role.id})),
+            ('assignment unlink', lambda env: self.assignment.with_env(env)._liwan_access_unlink()),
+        ]
+
+    def model_writes(self):
+        """The generic ORM on every table a later route could reach, stock side effects included: ``(label, call)``."""
+        expiry = fields.Datetime.now() + timedelta(days=1)
+        permission = self.env['liwan.access.permission'].search([('key', '=', 'access.users.read')])
+
+        def write(label, record, vals):
+            return label, lambda env: record.with_env(env).write(vals)
+
+        def under_policy(call):
+            """CALL with the branch policy open, as the policy operation opens it."""
+            def run(env):
+                with marked(env, {BRANCH_POLICY_MARKER: {self.company.id}}):
+                    return call(env)
+            return run
+        code = {
+            'user_id': self.person.id, 'channel': 'email', 'destination': 'accounts_person@example.com',
+            'code_hash': 'x', 'expires_at': expiry, 'cooldown_until': expiry,
+        }
+        return [
+            ('user create', lambda env: env['res.users'].create({'name': 'New', 'login': 'accounts_new'})),
+            write('user disable', self.person, {'active': False}),
+            write('user login', self.person, {'login': 'accounts_renamed'}),
+            write('user password', self.person, {'password': 'another_password_123'}),
+            write('user name', self.person, {'name': 'Renamed'}),
+            write('user groups', self.person, {'group_ids': [Command.link(self.admin_group.id)]}),
+            write('user companies', self.person, {'company_ids': [Command.unlink(self.branch.id)]}),
+            ('user unlink', lambda env: self.newcomer.with_env(env).unlink()),
+            write('contact email', self.person.partner_id, {'email': 'redirected@example.com'}),
+            write('contact email emptied', self.person.partner_id, {'email': False}),
+            write('contact taken by an account', self.contact, {'user_ids': [Command.link(self.person.id)]}),
+            write('group members', self.admin_group, {'user_ids': [Command.link(self.person.id)]}),
+            write('group implication', self.feature_group, {'implied_ids': [Command.link(self.admin_group.id)]}),
+            write('group implied by', self.admin_group, {'implied_by_ids': [Command.link(self.feature_group.id)]}),
+            ('group create', lambda env: env['res.groups'].create({
+                'name': 'Fence new', 'implied_ids': [Command.link(self.admin_group.id)],
+                'user_ids': [Command.link(self.person.id)],
+            })),
+            ('group unlink', lambda env: self.wrapper_group.with_env(env).unlink()),
+            write('company members', self.company, {'user_ids': [Command.link(self.newcomer.id)]}),
+            write('company branch mode', self.company, {'liwan_branch_access_mode': 'isolated'}),
+            write('company self-grant policy', self.company, {'liwan_self_grant_policy': 'allowed'}),
+            write('permission write', permission, {'sensitive': not permission.sensitive}),
+            ('permission create', lambda env: env['liwan.access.permission'].create({
+                'key': 'fence.items.read', 'name_ar': 'Probe', 'domain': 'fence', 'resource': 'items', 'action': 'read',
+                'group_xmlid': 'liwan_core.group_access_admin', 'description_ar': 'Probe',
+            })),
+            ('branch rule write', under_policy(lambda env: self.rule.with_env(env).write({'inherit': True}))),
+            ('branch rule unlink', under_policy(lambda env: self.rule.with_env(env).unlink())),
+            ('branch strict create', under_policy(
+                lambda env: env['liwan.access.branch.strict'].create({'company_id': self.company.id, 'scope': SCOPE}),
+            )),
+            ('link create', lambda env: env['liwan.account.token']._liwan_issue(self.person, 'reset')),
+            write('link write', self.invitation, {'expires_at': expiry}),
+            ('sign-in code create', lambda env: env['liwan.login.code'].create(code)),
+            ('device create', lambda env: env['liwan.login.device']._liwan_issue(self.person, 'planted')),
+            write('device write', self.device, {'expires_at': expiry}),
+            ('device unlink', lambda env: self.device.with_env(env).unlink()),
+            ('API key unlink', lambda env: self.api_key.with_env(env).unlink()),
+        ]
+
+    def test_support_is_refused_every_change_the_customers_administrator_makes(self):
+        """Each row is refused to support, with sudo and without, and changes something for the customer's administrator.
+
+        The access service answers the administrator as such. The generic ORM is closed to people, so those rows run in
+        the administrator's elevated environment, the one stock side effects and services run in.
+        """
+        customer, elevated = self.env_of(self.admin), self.env_of(self.admin, su=True)
+        rows = [
+            *((label, call, customer) for label, call in self.service_operations() + self.role_writes()),
+            *((label, call, elevated) for label, call in self.model_writes()),
+        ]
+        before = self.state()
+        # Whatever capability it still carries.
+        with mock.patch.object(type(self.service), '_liwan_has_capability', lambda *args, **kwargs: True):
+            for su in (False, True):
+                env = self.env_of(self.support, su)
+                for label, call, _allowed in rows:
+                    with self.subTest(refused=label, sudo=su):
+                        self.assert_refused(lambda: call(env), label)
+                        self.assertEqual(self.state(), before)
+        for label, call, allowed in rows:
+            with self.subTest(allowed=label):
+                # The savepoint takes the change back; the caches it filled go with it.
+                with closing(self.env.cr.savepoint()):
+                    call(allowed)
+                    self.assertNotEqual(self.state(), before)
+                self.env.invalidate_all()
+                self.env.registry.clear_all_caches()
+
+    def test_support_gives_itself_nothing(self):
+        for su in (False, True):
+            env = self.env_of(self.support, su)
+            own = self.support.with_env(env)
+            for vals in (
+                {'group_ids': [Command.link(self.admin_group.id)]}, {'login': 'accounts_other'},
+                {'company_ids': [Command.unlink(self.branch.id)]},
+            ):
+                with self.subTest(vals=vals, sudo=su):
+                    self.assert_refused(lambda: own.write(vals))
+            with self.subTest(sudo=su):
+                self.assert_refused(lambda: self.admin_group.with_env(env).write({'user_ids': [Command.link(own.id)]}))
+
+    # --- what support keeps ----------------------------------------------------------------------------------
 
     def test_the_support_role_reads_and_holds_no_account_administration(self):
         keys = self.service._liwan_builtin_role_grants()[SUPPORT_ROLE]
@@ -41,112 +279,59 @@ class TestSupportAccountAdministration(TransactionCase):
         stored = set(self.env.ref(SUPPORT_ROLE).permission_ids.mapped('key'))
         self.assertFalse(stored & ACCOUNT_ADMINISTRATION_PERMISSIONS)
 
-    def test_every_account_operation_refuses_support_whatever_it_carries_even_in_sudo(self):
-        self.patch(type(self.service), '_liwan_has_capability', lambda *args, **kwargs: True)
-        assignments = [{'role_id': self.role.id, 'company_id': self.company.id}]
-        version = self.service._liwan_user_version(self.person)
-        policy = self.service._liwan_branch_policy_version()
-        operations = {
-            '_liwan_invite_account': ('Invitee', 'invitee@example.com', assignments),
-            '_liwan_resend_invitation': (self.person, version),
-            '_liwan_change_invitation_login': (self.person, 'other@example.com', version),
-            '_liwan_cancel_invitation': (self.person, version),
-            '_liwan_replace_assignments': (self.person, assignments, version),
-            '_liwan_send_reset_link': (self.person, version),
-            '_liwan_reset_second_step': (self.person, version),
-            '_liwan_forget_devices': (self.person,),
-            '_liwan_disable_user': (self.person, version),
-            '_liwan_reactivate_user': (self.person, version),
-            '_liwan_add_membership': (self.person.login, []),
-            '_liwan_replace_membership_roles': (self.person.id, assignments, 'x'),
-            '_liwan_remove_membership': (self.person.id,),
-            '_liwan_update_user_branch_access': (self.person, 'x', []),
-            '_liwan_update_branch_policy': (policy, 'isolated', []),
-            '_liwan_apply_branch_preset': (policy, 'group_of_companies'),
-            '_liwan_set_self_grant_policy': ('x', 'allowed'),
-            '_liwan_set_branch_strict': ('sensitive_probe', True),
-        }
-        support = self.service.with_user(self.support)
-        for service in (support, support.sudo()):
-            for name, arguments in operations.items():
-                with self.subTest(operation=name, sudo=service.env.su):
-                    self.assert_refused(lambda: getattr(service, name)(*arguments), name)
+    def test_support_keeps_its_own_account(self):
+        env = self.env_of(self.support)
+        own = env.user
+        own.write({'tz': 'Asia/Riyadh', 'name': 'Support renamed', 'email': 'support@example.com'})
+        self.assertEqual((own.tz, own.name, own.partner_id.email), ('Asia/Riyadh', 'Support renamed', 'support@example.com'))
+        own._change_password('another_password_123')
+        own.write({'liwan_mobile': '+966590000077'})
+        self.assertEqual(own.liwan_mobile, '+966590000077')
+        service = env['liwan.access.service']
+        device = service._liwan_devices()._liwan_issue(own, 'own browser')[0]
+        service._liwan_forget_devices(own)
+        self.assertTrue(device.revoked_at)
 
-    def test_the_generic_orm_refuses_support_on_roles_and_assignments(self):
-        Role = self.env['liwan.access.role'].with_user(self.support)
-        Assignment = self.env['liwan.access.assignment'].with_user(self.support)
-        employee = self.env.ref('liwan_core.role_employee')
-        for call in (
-            lambda: Role.create({'name_ar': 'دور جديد'}),
-            lambda: self.role.with_user(self.support).write({'description': 'Changed'}),
-            lambda: employee.with_user(self.support).write({'description': 'Changed'}),
-            lambda: self.role.with_user(self.support).unlink(),
-            lambda: Assignment.create({
-                'user_id': self.person.id, 'role_id': employee.id, 'company_id': self.company.id,
-            }),
-            lambda: self.assignment.with_user(self.support).write({'role_id': employee.id}),
-            lambda: self.assignment.with_user(self.support).unlink(),
-            lambda: self.company.with_user(self.support).write({'user_ids': [Command.link(self.person.id)]}),
-        ):
-            self.assert_refused(call)
+    def test_support_keeps_what_changes_no_other_account(self):
+        env = self.env_of(self.support, su=True)
+        # Stock writes the address a contact already has; the use of a device is stamped before its account is known.
+        self.person.partner_id.with_env(env).write({'email': 'accounts_person@example.com'})
+        self.device.with_env(env).write({'last_used_at': fields.Datetime.now()})
+        self.contact.with_env(env).write({'email': 'moved@example.com'})
+        self.assertEqual(self.contact.email, 'moved@example.com')
 
-    def test_the_generic_orm_refuses_support_on_accounts_other_than_its_own(self):
-        person = self.person.with_user(self.support)
-        group = self.env.ref('liwan_core.group_access_admin')
-        for call in (
-            lambda: self.env['res.users'].with_user(self.support).create({'name': 'New', 'login': 'new@example.com'}),
-            lambda: person.write({'active': False}),
-            lambda: person.write({'password': 'another_password_123'}),
-            lambda: person.write({'group_ids': [Command.link(group.id)]}),
-            lambda: person.write({'company_ids': [Command.set(self.company.ids)]}),
-            person.unlink,
-        ):
-            with self.assertRaisesRegex(AccessError, 'use_protected_liwan_access_operation'):
-                call()
-        self.assert_refused(lambda: person._liwan_access_write({'name': 'Changed'}, 'access.users.grant'))
-        own = self.support.with_user(self.support)
-        own.write({'tz': 'Asia/Riyadh'})
-        self.assertEqual(own.tz, 'Asia/Riyadh')
-        with self.assertRaisesRegex(AccessError, 'use_protected_liwan_access_operation'):
-            own.write({'group_ids': [Command.link(group.id)]})
-
-    def test_support_changes_no_sign_in_email_through_the_contact(self):
-        self.person.partner_id.email = 'accounts_person@example.com'
-        contact = self.env['res.partner'].create({'name': 'Contact', 'email': 'contact@example.com'})
-        partner = self.person.partner_id.with_user(self.support)
-        for target in (partner, partner.sudo()):
-            for email in ('redirected@example.com', False):
-                with self.subTest(sudo=target.env.su, email=email):
-                    self.assert_refused(lambda: target.write({'email': email}))
-        # An unchanged address, a contact without an account and the support account's own contact pass.
-        partner.sudo().write({'email': 'accounts_person@example.com'})
-        contact.with_user(self.support).sudo().write({'email': 'moved@example.com'})
-        self.support.partner_id.with_user(self.support).sudo().write({'email': 'support@example.com'})
-        self.assertEqual((contact.email, self.support.email), ('moved@example.com', 'support@example.com'))
-        administrator = new_test_user(self.env, login='accounts_admin', groups='base.group_user')
-        self.env['liwan.access.assignment'].create({
-            'user_id': administrator.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id,
-            'company_id': self.company.id,
-        })
-        self.person.partner_id.with_user(administrator).sudo().write({'email': 'changed@example.com'})
-        self.assertEqual(self.person.email, 'changed@example.com')
+    def test_support_turns_a_feature_group_on_and_off_for_everyone(self):
+        """The way stock switches milestones, currencies or warehouses: a group that opens nothing."""
+        env = self.env_of(self.support, su=True)
+        everyone, feature = env.ref('base.group_user'), self.feature_group.with_env(env)
+        everyone.write({'implied_ids': [Command.link(feature.id)]})
+        self.assertIn(feature, everyone.implied_ids)
+        feature.write({'user_ids': [Command.link(self.person.id)]})
+        everyone.write({'implied_ids': [Command.unlink(feature.id)]})
+        feature.write({'user_ids': [Command.clear()]})
+        self.assertNotIn(feature, everyone.implied_ids)
+        self.assertFalse(feature.user_ids)
 
     def test_support_creates_a_company_and_its_machine_accounts_follow(self):
         machine_group = self.env['res.groups'].create({'name': 'Support test machine'})
         machine = self.env['res.users'].create({
             'name': 'Machine', 'login': 'accounts_machine', 'group_ids': [Command.set(machine_group.ids)],
         })
-        company = self.env['res.company'].with_user(self.support).create({'name': 'Created by support'})
+        Company = self.env['res.company'].with_user(self.support)
+        company = Company.create({'name': 'Created by support'})
+        self.assertIn(company, self.support.company_ids)
         machine.with_user(self.support).write({'company_ids': [Command.link(company.id)]})
-        self.assertIn(company.id, machine.company_ids.ids)
-        with self.assertRaisesRegex(AccessError, 'use_protected_liwan_access_operation'):
-            machine.with_user(self.support).write({'group_ids': [Command.link(self.env.ref('base.group_user').id)]})
+        self.assertIn(company, machine.company_ids)
+        for call in (
+            lambda: machine.with_user(self.support).write({'group_ids': [Command.link(self.env.ref('base.group_user').id)]}),
+            lambda: Company.create({'name': 'With a member', 'user_ids': [Command.link(self.person.id)]}),
+            lambda: self.person.with_user(self.support).write({'company_ids': [Command.link(company.id)]}),
+        ):
+            self.assert_refused(call)
 
     def test_the_system_and_the_people_of_the_customer_pass(self):
         for service in (self.service, self.service.with_user(self.person)):
             service._liwan_require_account_administrator()
-        # Support still forgets the remembered devices of its own account.
-        self.service.with_user(self.support)._liwan_forget_devices(self.support)
         administrator = new_test_user(self.env, login='accounts_odoo_admin', groups='base.group_system')
         self.person.with_user(administrator).write({'name': 'Renamed by an Odoo administrator'})
         self.assertEqual(self.person.name, 'Renamed by an Odoo administrator')

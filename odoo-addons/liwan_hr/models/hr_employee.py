@@ -53,6 +53,8 @@ EMPLOYEE_HISTORY_MODELS = (
 
 class LiwanHrEmployee(models.Model):
     _inherit = 'hr.employee'
+    # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
+    _liwan_account_fields = frozenset({'user_id', 'work_contact_id', 'work_email'})
 
     # Version fields behind a group are redeclared on the employee, like stock hr does.
     contract_date_start = fields.Date(
@@ -88,6 +90,16 @@ class LiwanHrEmployee(models.Model):
     departure_date = fields.Date(
         related='version_id.departure_date', readonly=False,
         inherited=True, groups=PAYROLL_OFFBOARDING_GROUPS)
+
+    def _liwan_concerns_other_account(self, changes):
+        """The employee is, or becomes, linked to another person's account or on that account's contact.
+
+        The contact counts without a link: stock leaves a contact two employees share out of the work email, so the
+        employee would keep another address and a later ordinary edit would write it onto the account.
+        """
+        user = self.env.user
+        contacts = (self.work_contact_id | changes.get('work_contact_id', self.work_contact_id)) - user.partner_id
+        return bool((self.user_id | changes.get('user_id', self.user_id)) - user) or contacts._liwan_has_account()
 
     @api.model
     def _search(
@@ -235,36 +247,7 @@ class LiwanHrEmployee(models.Model):
                 )
         if 'company_id' in vals:
             self._liwan_refuse_company_move_with_records(vals['company_id'])
-        self._liwan_guard_account_email(vals)
         return super().write(vals)
-
-    def _liwan_guard_account_email(self, vals):
-        """``work_email`` writes through to the contact of the linked account, where its sign-in code goes.
-
-        ``res.partner`` guards that contact itself; this also refuses a linked employee whose work contact is not the
-        account's own, or is shared with another employee.
-        """
-        if 'work_email' not in vals:
-            return
-        email = vals['work_email'] or False
-        if any(
-            email != (employee.work_email or False)
-            and (employee.user_id or employee.work_contact_id._liwan_has_account())
-            for employee in self
-        ):
-            self.env['liwan.access.service']._liwan_require_account_administrator()
-
-    def _liwan_guard_account_contact(self):
-        """Support creates no employee on the contact of another person's account.
-
-        Stock leaves a contact two employees share out of the work email, so the employee would keep another address
-        and a later ordinary edit would write it onto the account, where its sign-in code goes.
-        """
-        service = self.env['liwan.access.service']
-        if not service._liwan_is_vendor_support(self.env.user):
-            return
-        if (self.work_contact_id - self.env.user.partner_id)._liwan_has_account():
-            service._liwan_require_account_administrator()
 
     def _liwan_refuse_company_move_with_records(self, company_id):
         """A warning or an insurance enrollment belongs to the employee's company: moving the employee would orphan it."""
@@ -293,10 +276,7 @@ class LiwanHrEmployee(models.Model):
                 company = self.env['liwan.access.service']._liwan_native_hire_company() or self.env.company
                 if company_id and company_id != company.id:
                     raise AccessError(EMPLOYEE_SCOPE_ERROR)
-        employees = super().create(vals_list)
-        # After stock, which takes the contact from the values or from the linked user.
-        employees._liwan_guard_account_contact()
-        return employees
+        return super().create(vals_list)
 
     def _liwan_create(self, vals):
         self._liwan_require_capability('hr.employees.manage')
@@ -308,16 +288,13 @@ class LiwanHrEmployee(models.Model):
         vals['company_id'] = company.id
         vals.pop('user_id', None)
         with self.env.cr.savepoint():
-            employee = super().create(vals)
-            employee._liwan_guard_account_contact()
-            return employee
+            return super().create(vals)
 
     def _liwan_write(self, vals):
         self._liwan_validate_mutation()
         vals = dict(vals)
         if 'user_id' in vals or 'active' in vals:
             raise LiwanHrRule(INVALID_FIELD_CODE, 'user access is managed by the access actions', field='user_id')
-        self._liwan_guard_account_email(vals)
         with self.env.cr.savepoint():
             return super().write(vals)
 
@@ -445,6 +422,9 @@ class LiwanHrEmployee(models.Model):
 
 class LiwanHrResource(models.Model):
     _inherit = 'resource.resource'
+    # ``hr.employee.user_id`` is a stored copy of this field.
+    _liwan_account_fields = frozenset({'user_id'})
+    _liwan_account_owner = 'user_id'
 
     def write(self, vals):
         if not self.env.is_superuser():

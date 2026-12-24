@@ -7,6 +7,7 @@ from . import (
     access_permission,
     access_role,
     access_service,
+    account_fence,
     account_mail,
     account_token,
     ir_attachment,

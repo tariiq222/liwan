@@ -3,6 +3,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .access_service import SELF_GRANT_CHECKED_MARKER
+from .account_fence import ALL_FIELDS
 
 
 class LiwanAccessAssignment(models.Model):
@@ -11,6 +12,7 @@ class LiwanAccessAssignment(models.Model):
     _liwan_scope = 'company'
     _order = 'user_id, role_id, company_id'
     _check_company_auto = True
+    _liwan_account_fields = ALL_FIELDS
 
     user_id = fields.Many2one('res.users', required=True, ondelete='cascade', index=True)
     role_id = fields.Many2one('liwan.access.role', required=True, ondelete='restrict', index=True)
@@ -87,7 +89,6 @@ class LiwanAccessAssignment(models.Model):
 
     @api.model
     def _liwan_access_create(self, vals_list):
-        self.env['liwan.access.service']._liwan_require_account_administrator()
         if not self.env.is_superuser():
             self.env['liwan.access.service']._liwan_require_capability('access.users.assign_roles')
         if isinstance(vals_list, dict):
@@ -117,7 +118,6 @@ class LiwanAccessAssignment(models.Model):
         return self._liwan_access_write(vals)
 
     def _liwan_access_write(self, vals):
-        self.env['liwan.access.service']._liwan_require_account_administrator()
         if not self.env.is_superuser():
             self.env['liwan.access.service']._liwan_require_capability('access.users.assign_roles')
         old_users = self.mapped('user_id')
@@ -147,7 +147,6 @@ class LiwanAccessAssignment(models.Model):
         return self._liwan_access_unlink()
 
     def _liwan_access_unlink(self):
-        self.env['liwan.access.service']._liwan_require_account_administrator()
         if not self.env.is_superuser():
             self.env['liwan.access.service']._liwan_require_capability('access.users.assign_roles')
         users = self.mapped('user_id')

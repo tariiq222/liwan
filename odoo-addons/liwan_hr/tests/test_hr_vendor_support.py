@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import importlib.util
+from contextlib import closing
 from pathlib import Path
 
 from odoo import Command
@@ -83,6 +84,11 @@ class TestHrVendorSupport(LeaveApprovalCase):
         with self.assertRaises(LiwanAccessRule) as caught:
             self.service.with_user(self.support)._liwan_grant_employee_account(employee.id, payload['login'], assignments)
         self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_manage_accounts', 403))
+        # The link itself is raw SQL, which no ORM fence sees.
+        for service in (self.service.with_user(self.support), self.service.with_user(self.support).sudo()):
+            with self.assertRaises(LiwanAccessRule) as caught:
+                service._liwan_link_employee(employee.id, self.bystander.id)
+            self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
         employee.invalidate_recordset(['user_id'])
         self.assertFalse(employee.user_id)
 
@@ -262,6 +268,87 @@ class TestHrVendorSupport(LeaveApprovalCase):
             'name': 'By the customer', 'work_contact_id': user.partner_id.id,
         })
         self.assertEqual(by_customer.work_contact_id, user.partner_id)
+
+    def test_support_changes_no_tie_between_an_employee_and_an_account(self):
+        """Each row is refused to support and changes something for the customer's HR officer."""
+        def account(name):
+            return new_test_user(
+                self.env, login=f'hr_tie_{name}', email=f'hr_tie_{name}@example.com', groups='liwan_core.group_employee',
+                company_id=self.env.company.id,
+            )
+        user, free = account('linked'), account('free')
+        linked, plain = self.env['hr.employee'].create([
+            {'name': 'Linked', 'user_id': user.id, 'company_id': self.env.company.id},
+            {'name': 'Plain', 'company_id': self.env.company.id},
+        ])
+        job = self.env['hr.job'].create({'name': 'Interviewed', 'company_id': self.env.company.id})
+        interviewers = self.env.ref('hr_recruitment.group_hr_recruitment_interviewer')
+
+        def state():
+            self.env.flush_all()
+            self.env.invalidate_all()
+            return (
+                linked.exists().user_id, plain.user_id, linked.resource_id.user_id, linked.exists().work_contact_id,
+                plain.work_contact_id, linked.exists().work_email, user.email, interviewers in free.group_ids,
+            )
+        rows = [
+            ('work email', linked, {'work_email': 'moved.tie@example.com'}),
+            ('contact of an account', plain, {'work_contact_id': free.partner_id.id}),
+            ('contact of a linked employee', linked, {'work_contact_id': plain.work_contact_id.id}),
+            ('interviewer group', job, {'interviewer_ids': [Command.link(free.id)]}),
+        ]
+        # Without sudo the field rules of the employee and of its resource refuse everyone these three first.
+        elevated_rows = [
+            ('link', plain, {'user_id': free.id}),
+            ('unlink', linked, {'user_id': False}),
+            ('resource', linked.resource_id, {'user_id': False}),
+        ]
+        before = state()
+        support = self.env(user=self.support.id)
+        for env, checked in ((support, rows), (support(su=True), rows + elevated_rows)):
+            for label, record, vals in checked:
+                with self.subTest(refused=label, sudo=env.su):
+                    with self.assertRaises(LiwanAccessRule) as caught:
+                        record.with_env(env).write(vals)
+                    self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_manage_accounts', 403))
+                    self.assertEqual(state(), before)
+            with self.subTest(refused='delete', sudo=env.su), self.assertRaises(LiwanAccessRule) as caught:
+                linked.with_env(env).unlink()
+            self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
+        officer = self.env(user=self.officer.id, su=True)
+        for label, record, vals in rows + elevated_rows:
+            with self.subTest(allowed=label):
+                with closing(self.env.cr.savepoint()):
+                    record.with_env(officer).write(vals)
+                    self.assertNotEqual(state(), before)
+                self.env.invalidate_all()
+                self.env.registry.clear_all_caches()
+        linked.with_env(officer).unlink()
+        self.assertFalse(linked.exists())
+
+    def test_support_still_names_a_manager(self):
+        """Stock gives the time-off responsible group to a manager and takes it back: open question to the owner."""
+        responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
+        employee = self.support_employee('Managed by a colleague')
+        department = self.env['hr.department'].create({
+            'name': 'Managed', 'company_id': self.env.company.id, 'manager_id': self.manager_employee.id,
+        })
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        managed = employee.with_user(self.support)
+        managed.write({'parent_id': self.bystander_employee.id})
+        self.assertEqual(employee.leave_manager_id, self.bystander)
+        self.assertIn(responsible, self.bystander.group_ids)
+        managed.write({'leave_manager_id': False})
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        department.with_user(self.support).write({'manager_id': self.bystander_employee.id})
+        self.assertEqual(department.manager_id, self.bystander_employee)
+        # Only that group: another one beside it in the same write is refused.
+        officers = self.env.ref('hr_holidays.group_hr_holidays_user')
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.bystander.with_user(self.support).sudo().write({
+                'group_ids': [Command.link(responsible.id), Command.link(officers.id)],
+            })
+        self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
 
     def test_without_support_access_the_login_is_refused_and_no_capability_is_left(self):
         self.set_support_access(False)
