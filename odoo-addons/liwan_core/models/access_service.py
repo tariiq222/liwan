@@ -883,7 +883,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_invitation_states(self, users):
-        """User id -> ``{state, delivery, sent_at, expires_at}`` of an active user awaiting acceptance, else None."""
+        """User id -> ``{state, delivery, issued_at, sent_at, expires_at}`` of an active user awaiting acceptance, else None."""
         latest = self._liwan_tokens()._liwan_latest_invitations(users.ids)
         now = fields.Datetime.now()
         states = {}
@@ -895,6 +895,7 @@ class LiwanAccessService(models.AbstractModel):
             states[user.id] = {
                 'state': 'expired' if token.expires_at <= now else 'pending',
                 'delivery': token.delivery,
+                'issued_at': self._liwan_iso(token.create_date),
                 'sent_at': self._liwan_iso(token.sent_at),
                 'expires_at': self._liwan_iso(token.expires_at),
             }
@@ -1212,7 +1213,11 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_account_extra_fields(self, user_ids):
         """User id -> extra payload fields merged into the admin user shape. Bridges extend this through super()."""
         states = self._liwan_invitation_states(self.env['res.users'].with_context(active_test=False).browse(user_ids))
-        return {user_id: {'invitation': states[user_id]} for user_id in user_ids}
+        # The wire shape of an invitation carries no issue time.
+        return {
+            user_id: {'invitation': state and {key: value for key, value in state.items() if key != 'issued_at'}}
+            for user_id, state in states.items()
+        }
 
     @api.model
     def _liwan_assert_account_reactivation(self, user):

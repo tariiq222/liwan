@@ -4,6 +4,7 @@
 
 The rules are in liwan_platform/models/first_administrator.py. The invitation link is only ever in the email.
 """
+import contextlib
 import os
 import sys
 import time
@@ -22,10 +23,14 @@ except UserError as error:
 
 if user:
     deadline = time.monotonic() + DELIVERY_SECONDS
-    while (delivery := step._liwan_delivery(user)) == 'pending' and time.monotonic() < deadline:
-        time.sleep(1)
-        env.cr.rollback()  # noqa: F821
+    delivery = 'pending'
+    # Ctrl-C ends the wait, not the step: the invitation is withdrawn like any other that was not delivered.
+    with contextlib.suppress(KeyboardInterrupt):
+        while (delivery := step._liwan_delivery(user)) == 'pending' and time.monotonic() < deadline:
+            time.sleep(1)
+            env.cr.rollback()  # noqa: F821
     if delivery != 'sent':
+        env.cr.rollback()  # noqa: F821
         step._liwan_withdraw(user)
         env.cr.commit()  # noqa: F821
         sys.exit('first administrator: the invitation email was not delivered and the invitation was withdrawn; '

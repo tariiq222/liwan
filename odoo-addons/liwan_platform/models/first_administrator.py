@@ -1,13 +1,21 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import timedelta
 from urllib.parse import urlsplit
 
-from odoo import api, models
+from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 from odoo.tools import email_normalize
+
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 NAME_VARIABLE = 'FIRST_ADMIN_NAME'
 EMAIL_VARIABLE = 'FIRST_ADMIN_EMAIL'
 ADMINISTRATION = 'access.users.assign_roles'
+# The email thread dies with the shell that started it: a delivery still pending this long after the invitation was
+# issued (well above the script's wait) never happened.
+UNDELIVERED_AFTER = timedelta(minutes=10)
+# What inviting an address that already belongs to an account answers; ``not_found`` when it is homed elsewhere.
+TAKEN_LOGIN_CODES = frozenset({'account_exists', 'not_found'})
 # Stock seeds ``web.base.url`` with a loopback address, which no invitation may carry.
 LOOPBACK_HOSTS = frozenset({'localhost', '127.0.0.1', '::1'})
 
@@ -28,7 +36,8 @@ class LiwanFirstAdministrator(models.AbstractModel):
 
         It invites nobody, and reads no variable, in a workspace that is not non-SaaS, once a customer account that
         accepted holds system administration, or while an invitation to hold it can still be used. An invitation that
-        expired or whose email failed is cancelled first. Anything missing raises before a record changes.
+        expired, whose email failed or was never delivered is cancelled first. Anything missing raises before a
+        record changes.
         """
         if not self.env.user._is_superuser():
             msg = 'only the system identity invites the first administrator'
@@ -43,15 +52,27 @@ class LiwanFirstAdministrator(models.AbstractModel):
         invitations = service._liwan_invitation_states(holders)
         if not all(invitations.values()):
             return nobody, 'a customer account already administers this workspace; nobody was invited'
+        stalled = service._liwan_iso(fields.Datetime.now() - UNDELIVERED_AFTER)
         for invitation in invitations.values():
-            if invitation['state'] == 'pending' and invitation['delivery'] != 'failed':
+            undelivered = invitation['delivery'] == 'failed' or (
+                invitation['delivery'] == 'pending' and invitation['issued_at'] <= stalled
+            )
+            if invitation['state'] == 'pending' and not undelivered:
                 return nobody, f'an invitation is pending until {invitation["expires_at"]}; nobody was invited'
         name, login = self._liwan_invitee(values)
         self._liwan_require_outbound_mail()
-        for holder in holders:
-            self._liwan_withdraw(holder)
         role = self.env.ref('liwan_core.role_system_admin')
-        user = service._liwan_invite_account(name, login, [{'role_id': role.id, 'company_id': company.id}])
+        try:
+            # A refused address leaves the invitations it was to replace as they were.
+            with self.env.cr.savepoint():
+                for holder in holders:
+                    self._liwan_withdraw(holder)
+                user = service._liwan_invite_account(name, login, [{'role_id': role.id, 'company_id': company.id}])
+        except LiwanAccessRule as error:
+            if error.code not in TAKEN_LOGIN_CODES:
+                raise
+            msg = f'{EMAIL_VARIABLE} already belongs to an account'
+            raise UserError(msg) from None
         return user, 'invitation sent'
 
     @api.model
@@ -85,6 +106,10 @@ class LiwanFirstAdministrator(models.AbstractModel):
         if not login:
             msg = f'{EMAIL_VARIABLE} must be one email address'
             raise UserError(msg)
+        for support in self._liwan_service()._liwan_vendor_support_users():
+            if login in (email_normalize(support.email), email_normalize(support.login)):
+                msg = f"{EMAIL_VARIABLE} is a vendor support address; name the customer's own administrator"
+                raise UserError(msg)
         return name, login
 
     @api.model

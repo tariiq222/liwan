@@ -290,3 +290,9 @@ class LiwanResUsersApikeys(models.Model):
     _inherit = 'res.users.apikeys'
     _liwan_account_fields = ALL_FIELDS
     _liwan_account_owner = 'user_id'
+
+
+class LiwanResUsersDeletion(models.Model):
+    _inherit = 'res.users.deletion'
+    # A queued request makes the stock cron delete the account as the system, so every row is fenced.
+    _liwan_account_fields = ALL_FIELDS

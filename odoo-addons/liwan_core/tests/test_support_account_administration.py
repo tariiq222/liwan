@@ -26,7 +26,7 @@ IDENTITY_TABLES = (
     'res_users', 'res_groups', 'res_groups_users_rel', 'res_groups_implied_rel', 'res_company_users_rel',
     'liwan_access_role', 'liwan_access_role_permission_rel', 'liwan_access_permission', 'liwan_access_assignment',
     'liwan_access_branch_rule', 'liwan_access_branch_role_rel', 'liwan_access_branch_strict',
-    'liwan_account_token', 'liwan_login_code', 'liwan_login_device', 'res_users_apikeys',
+    'liwan_account_token', 'liwan_login_code', 'liwan_login_device', 'res_users_apikeys', 'res_users_deletion',
     'ir_model_access', 'ir_rule', 'rule_group_rel',
 )
 IDENTITY_COLUMNS = (
@@ -211,6 +211,7 @@ class TestSupportAccountAdministration(TransactionCase):
             write('user groups', self.person, {'group_ids': [Command.link(self.admin_group.id)]}),
             write('user companies', self.person, {'company_ids': [Command.unlink(self.branch.id)]}),
             ('user unlink', lambda env: self.newcomer.with_env(env).unlink()),
+            ('user deletion queued', lambda env: env['res.users.deletion'].create({'user_id': self.person.id})),
             write('contact email', self.person.partner_id, {'email': 'redirected@example.com'}),
             write('contact email emptied', self.person.partner_id, {'email': False}),
             write('contact taken by an account', self.contact, {'user_ids': [Command.link(self.person.id)]}),
@@ -302,6 +303,25 @@ class TestSupportAccountAdministration(TransactionCase):
                     self.assert_refused(lambda: own.write(vals))
             with self.subTest(sudo=su):
                 self.assert_refused(lambda: self.admin_group.with_env(env).write({'user_ids': [Command.link(own.id)]}))
+
+    def test_support_neither_leaves_its_group_nor_takes_more(self):
+        support_group = self.env.ref('liwan_core.group_vendor_support')
+        system_group = self.env.ref('base.group_system')
+        company = self.env['res.company'].create({'name': 'Not joined by support', 'parent_id': self.company.id})
+        before = self.state()
+        for su in (False, True):
+            env = self.env_of(self.support, su)
+            own = self.support.with_env(env)
+            for label, record, vals in (
+                ('leaves the support group', own, {'group_ids': [Command.unlink(support_group.id)]}),
+                ('takes system on itself', own, {'group_ids': [Command.link(system_group.id)]}),
+                ('takes system on the group', system_group, {'user_ids': [Command.link(own.id)]}),
+                ('is removed on the group', support_group, {'user_ids': [Command.unlink(own.id)]}),
+                ('joins a company', own, {'company_ids': [Command.link(company.id)]}),
+            ):
+                with self.subTest(refused=label, sudo=su):
+                    self.assert_refused(lambda: record.with_env(env).write(vals), label)
+                    self.assertEqual(self.state(), before)
 
     def test_support_takes_no_legacy_capability_from_an_unmanaged_account(self):
         """Empty roles for an account without any write nothing through the ORM: only the raw managed mark."""

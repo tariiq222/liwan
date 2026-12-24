@@ -156,8 +156,10 @@ env.cr.commit()
 ```
 
 The step exits with an error that names what is missing and creates nothing. It waits up to two minutes for the email to leave; if it
-does not, the invitation is cancelled and the step can run again. Another run cancels an invitation that expired unaccepted (72 hours)
-or whose email failed and sends a new one, to a corrected mailbox if the variable changed. While an invitation can still be accepted it
+does not, the invitation is cancelled and the step can run again. Interrupting it cancels the invitation too. Another run cancels an invitation that expired unaccepted (72 hours),
+whose email failed, or whose email was still pending ten minutes after it was issued (the run that issued it was killed), and sends
+a new one, to a corrected mailbox if the variable changed. A mailbox of the vendor support account, or one that already belongs to
+an account, is refused. While an invitation can still be accepted it
 invites nobody and says when that one expires; once a customer account administers the workspace it invites nobody and says so. The link
 is only in the email, never in the output or the log.
 

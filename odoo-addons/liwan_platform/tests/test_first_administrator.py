@@ -5,11 +5,13 @@ from unittest.mock import patch
 
 from odoo import fields
 from odoo.exceptions import AccessError, UserError
+from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_platform.models.first_administrator import (
     EMAIL_VARIABLE,
     NAME_VARIABLE,
+    UNDELIVERED_AFTER,
 )
 
 LOGIN = 'owner@acme.com.sa'
@@ -72,6 +74,13 @@ class TestFirstAdministrator(TransactionCase):
     def _expire(self, user):
         self._tokens(user).expires_at = fields.Datetime.now() - timedelta(minutes=1)
 
+    def _age(self, user, age):
+        self.env.flush_all()
+        self.env.cr.execute(
+            'UPDATE liwan_account_token SET create_date=%s WHERE user_id=%s', [fields.Datetime.now() - age, user.id],
+        )
+        self.env.invalidate_all()
+
     def _run_postcommit(self):
         """Run the postcommit hooks, then the delivery threads they started (captured, not spawned)."""
         started = []
@@ -113,6 +122,49 @@ class TestFirstAdministrator(TransactionCase):
                 self._assert_nobody_invited(values, before, expiry)
         self.assertTrue(user.active)
         self.assertFalse(self._tokens(user).revoked_at)
+
+    def test_a_delivery_still_pending_long_after_it_was_issued_is_cancelled_and_sent_again(self):
+        user, _message = self.step._liwan_invite(VALUES)
+        self._age(user, UNDELIVERED_AFTER - timedelta(minutes=1))
+        self._assert_nobody_invited(VALUES, self._accounts(), 'pending until')
+        self._age(user, UNDELIVERED_AFTER + timedelta(minutes=1))
+        self.assertEqual(self.step._liwan_invite(VALUES), (user, 'invitation sent'))
+        old, new = self._tokens(user)
+        self.assertTrue(old.revoked_at)
+        self.assertFalse(new.revoked_at)
+
+    def test_an_old_invitation_whose_email_left_still_stops_the_step(self):
+        user, _message = self.step._liwan_invite(VALUES)
+        self._tokens(user).delivery = 'sent'
+        self._age(user, UNDELIVERED_AFTER + timedelta(minutes=1))
+        self._assert_nobody_invited(VALUES, self._accounts(), 'pending until')
+
+    def test_a_vendor_support_address_is_refused_without_its_value(self):
+        self.support.write({'email': 'Support@Vendor.example', 'login': 'operator@vendor.example'})
+        for address in ('support@vendor.example', 'Vendor <OPERATOR@vendor.example>'):
+            with self.subTest(address=address):
+                message = self._assert_refused({**VALUES, EMAIL_VARIABLE: address}, EMAIL_VARIABLE, 'vendor support')
+                self.assertNotIn('vendor.example', message.lower())
+
+    def test_an_address_that_has_an_account_is_refused_and_a_failed_invitation_stays(self):
+        branch = self.env['res.company'].create({
+            'name': 'First admin branch', 'parent_id': self.tenant_profile.root_company_id.id,
+        })
+        new_test_user(self.env, login='taken@acme.com.sa', groups='base.group_user')
+        new_test_user(
+            self.env, login='elsewhere@acme.com.sa', groups='base.group_user',
+            company_id=branch.id, company_ids=[Command.set(branch.ids)],
+        )
+        invitee, _message = self.step._liwan_invite(VALUES)
+        self._expire(invitee)
+        for address in ('taken@acme.com.sa', 'elsewhere@acme.com.sa'):
+            with self.subTest(address=address):
+                message = self._assert_refused(
+                    {**VALUES, EMAIL_VARIABLE: address}, EMAIL_VARIABLE, 'already belongs to an account',
+                )
+                self.assertNotIn(address, message)
+                self.assertTrue(invitee.active)
+                self.assertFalse(self._tokens(invitee).revoked_at)
 
     def test_an_expired_invitation_is_cancelled_and_sent_again_to_the_same_account(self):
         user, _message = self.step._liwan_invite(VALUES)

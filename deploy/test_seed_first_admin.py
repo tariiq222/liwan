@@ -60,6 +60,14 @@ class TestSeedFirstAdmin(unittest.TestCase):
                 step._liwan_withdraw.assert_called_once_with(mock.sentinel.user)
                 self.assertEqual(cursor.method_calls[-1][0], 'commit')
 
+    def test_an_interrupted_wait_withdraws_the_invitation_and_fails(self):
+        step = self.step(mock.sentinel.user, 'invitation sent', 'pending', KeyboardInterrupt)
+        stopped, output, cursor = run(step)
+        self.assertIn('not delivered', stopped)
+        self.assertEqual(output, '')
+        step._liwan_withdraw.assert_called_once_with(mock.sentinel.user)
+        self.assertEqual([call[0] for call in cursor.method_calls[-2:]], ['rollback', 'commit'])
+
     def test_nothing_to_do_says_so_and_waits_for_nothing(self):
         step = self.step(None, 'an invitation is pending until 2026-12-27T09:00:00Z; nobody was invited')
         stopped, output, _cursor = run(step)

@@ -16,7 +16,7 @@ IDENTITY_RELATIONS = {
 DECLARING_MODELS = (
     'ir.model.access', 'ir.rule', 'liwan.access.assignment', 'liwan.access.branch.rule', 'liwan.access.branch.strict',
     'liwan.access.permission', 'liwan.access.role', 'liwan.account.token', 'liwan.login.code', 'liwan.login.device',
-    'res.company', 'res.groups', 'res.partner', 'res.users', 'res.users.apikeys',
+    'res.company', 'res.groups', 'res.partner', 'res.users', 'res.users.apikeys', 'res.users.deletion',
 )
 
 
