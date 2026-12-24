@@ -159,7 +159,7 @@ class TestFinanceTenantExport(TransactionCase):
                 'auto_match_scope', 'payment_reminders_enabled',
             ),
             'finance_payment_reminder_steps': ('id', 'company_id', 'settings_id', 'offset_days'),
-            'finance_paid_announcements': ('id', 'company_id', 'move_id', 'announced_at', 'customer_external_ref'),
+            'finance_paid_announcements': ('id', 'company_id', 'move_id', 'announced_at', 'commercial_partner_id', 'customer_external_ref'),
             'finance_paid_announcement_lines': ('id', 'company_id', 'announcement_id', 'position', 'product_code', 'quantity'),
             'finance_payment_reminders': ('id', 'company_id', 'move_id', 'offset_days', 'due_date', 'mail_id', 'create_date'),
             'finance_currency_rates': ('id', 'currency_id', 'company_id', 'rate'),

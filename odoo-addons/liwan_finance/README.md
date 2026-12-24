@@ -1594,7 +1594,7 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   counts as written. An invoice settled by credit notes alone (`reversed`) emits nothing, and a credit note posted after
   the event changes nothing.
 - What is announced is stored: `liwan.finance.paid.announcement` (one row per invoice: `announced_at` and `company_id` follow
-  the invoice, `customer_external_ref`) with its lines (`position`, `product_code`, `quantity`), written in the transaction
+  the invoice, `commercial_partner_id` is its commercial party at that moment, `customer_external_ref`) with its lines (`position`, `product_code`, `quantity`), written in the transaction
   of the claim also when no endpoint is active or a feature is off. `serializers/paid_invoice.py` builds the event and the
   pull from that row, so both carry the same `data` and later credit notes, product codes or customer references change
   neither. Nobody can write a row; it goes with its invoice, or with an erase of the customer (below).
@@ -1610,9 +1610,12 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   branch invoice may use the journal and products of its parent company, which a payer scoped to the branch cannot read, and
   a cheque of the parent may settle an invoice of a branch its bank clerk cannot read; announcing must refuse neither the
   payment nor the bank match.
-- An erase of the customer deletes the announcements that copied its `res.partner.ref` (free text a user typed), in the
-  transaction that clears the reference (`models/privacy_hooks.py`, preview item `finance_paid_announcements`). The invoice
-  keeps its mark, so it is not announced again, and it leaves the pull. The copy in the body of an event already in the
+- An erase of the customer deletes the announcements made about it, with their copy of its `res.partner.ref` (free text a
+  user typed), in the transaction that clears the reference (`models/privacy_hooks.py`, preview item
+  `finance_paid_announcements`). The party is the one stored on the announcement, whatever party the invoice names later.
+  The invoice keeps its mark, so it is not announced again, and it leaves the pull. A payment and an erase that overlap
+  never miss each other: the erase holds the customer, which the announcement refers to, and looks again in a new
+  snapshot; the one that comes second is replayed by Odoo, and an erase that meets a running payment answers 409. The copy in the body of an event already in the
   outbox stays until the outbox is purged (`liwan_integrations_sa`).
 
 ### Pull `GET /api/v1/integration/finance/paid-invoices`

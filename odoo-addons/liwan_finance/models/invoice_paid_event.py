@@ -73,6 +73,9 @@ class AccountMove(models.Model):
         invoice may use those of its parent company, which a payer scoped to the branch cannot read, and a cheque or
         payment of one of them may settle an invoice of the other, whose company the payer cannot even select; the
         announcement must neither refuse the payment nor depend on who paid.
+
+        The announcement refers to the customer whose reference it copies. An erase holds that customer's row, so the
+        insert waits for it and then fails with a serialization error, and the replay copies nothing (``privacy_hooks.py``).
         """
         paid = self.sudo().filtered(lambda move: move._liwan_paid_announceable()).sorted('id')
         uncollected = paid._liwan_uncollected_cheques()
@@ -145,6 +148,7 @@ class AccountMove(models.Model):
         data = self._liwan_paid_event_data()
         return {
             'move_id': data['invoice_id'],
+            'commercial_partner_id': self.commercial_partner_id.id,
             'customer_external_ref': data['customer_external_ref'],
             'line_ids': [Command.create({'position': position, **line}) for position, line in enumerate(data['lines'])],
         }

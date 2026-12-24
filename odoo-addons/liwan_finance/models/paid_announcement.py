@@ -11,8 +11,11 @@ class LiwanFinancePaidAnnouncement(models.Model):
     the same content whatever happens to the invoice, its products or its customer afterwards. No ACL row grants a write
     or a create. Invoices announced before this model existed have no row.
 
-    ``customer_external_ref`` is a copy of a text a user typed on the customer, so an erase of the customer deletes the
-    row (``privacy_hooks.py``). Otherwise a row lives as long as its invoice.
+    ``customer_external_ref`` is a copy of a text a user typed on ``commercial_partner_id``, the commercial party of the
+    invoice when it was announced. The invoice may name another party later (reset to draft and changed, or its customer
+    became a contact of another one), so the party is stored here: the row goes with the erase of that party
+    (``privacy_hooks.py``) and with its deletion, since the copied text must not outlive it. Otherwise a row lives as long
+    as its invoice.
     """
     _name = 'liwan.finance.paid.announcement'
     _description = 'LiwanOS paid invoice announcement'
@@ -23,6 +26,7 @@ class LiwanFinancePaidAnnouncement(models.Model):
     company_id = fields.Many2one(related='move_id.company_id', store=True, precompute=True, required=True)
     # The claim of the invoice, in whole seconds: the cursor of the pull round-trips.
     announced_at = fields.Datetime(related='move_id.liwan_paid_announced_at', store=True, precompute=True, required=True)
+    commercial_partner_id = fields.Many2one('res.partner', required=True, readonly=True, index=True, ondelete='cascade')
     customer_external_ref = fields.Char(readonly=True)
     line_ids = fields.One2many('liwan.finance.paid.announcement.line', 'announcement_id', readonly=True)
 

@@ -309,6 +309,7 @@ PAID_ANNOUNCEMENT_FIELDS = (
     'company_id',
     'move_id',
     'announced_at',
+    'commercial_partner_id',
     'customer_external_ref',
     'create_date',
 )

@@ -20,13 +20,20 @@ from odoo.addons.liwan_finance.models.privacy_hooks import (
 )
 from odoo.addons.liwan_finance.tests.common import LiwanFinanceCase
 from odoo.addons.liwan_finance.tests.paid_event_common import PaidEventMixin
-from odoo.addons.liwan_finance.tests.write_common import LiwanFinanceWriteCase
+from odoo.addons.liwan_finance.tests.write_common import (
+    INVOICES,
+    LiwanFinanceWriteCase,
+)
 
 NAME = 'Zahra Trading Establishment'
 PHONE = '+966501230001'
 EMAIL = 'zahra@example.test'
 CONTACT = 'Zahra Accounts Desk'
 SUBJECT_REF = 'ZAHRA-1010101010'
+OTHER = 'Noura Contracting'
+OTHER_REF = 'NOURA-2020202020'
+FORMER = 'Hind Services'
+FORMER_REF = 'HIND-3030303030'
 UNDO = 'undo the transaction'
 
 
@@ -289,12 +296,83 @@ class TestFinancePrivacyPaidAnnouncements(PrivacyAdminMixin, PaidEventMixin, Liw
         self.erase(self.contact)
         self.assertEqual(self.announcements(move).customer_external_ref, SUBJECT_REF)
 
-    def test_an_announcement_without_a_reference_stays(self):
+    def test_an_announcement_without_a_reference_goes_too(self):
         self.subject.ref = False
         move = self.paid_by(self.subject)
-        self.assertEqual(self.preview_item(self.subject)['count'], 0)
+        self.assertEqual(self.preview_item(self.subject)['count'], 1)
         self.erase(self.subject)
-        self.assertEqual(len(self.announcements(move)), 1)
+        self.assertFalse(self.announcements(move))
+
+    # --- the invoice names another party later ---------------------------------------------------------
+
+    def other_subject(self, **values):
+        party = self.env['liwan.customers.service']._liwan_create({
+            'name': OTHER, 'phone': '+966501230003', 'is_company': True, 'external_ref': OTHER_REF, **values,
+        })
+        party.company_id = self.company
+        return party
+
+    def moved_invoice(self, party):
+        """An invoice announced about ``self.subject``, then reset to draft, given to ``party`` and posted again."""
+        move = self.make_move(partner=self.subject, lines=[self.line(self.crm, 1, price_unit=0)])
+        self.assertEqual(self.announcements(move).customer_external_ref, SUBJECT_REF)
+        move.button_draft()
+        patched = self.api('PATCH', f'{INVOICES}/{move.id}', json={'partner_id': party.id})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.env.invalidate_all()
+        move.action_post()
+        self.assertEqual((move.commercial_partner_id, move.payment_state), (party, 'paid'))
+        self.assertEqual(self.announcements(move).commercial_partner_id, self.subject)
+        return move
+
+    def test_an_invoice_moved_to_another_customer_goes_with_the_one_it_was_announced_about(self):
+        _key, value = self.pull_key()
+        move = self.moved_invoice(self.other_subject())
+        self.assertEqual(self.preview_item(self.subject)['count'], 1)
+        self.erase(self.subject)
+        self.assertFalse(self.announcements(move))
+        self.assertEqual(self.pull_page(value), {'items': [], 'total': 0})
+
+    def test_the_erase_of_the_customer_an_invoice_was_moved_to_leaves_the_announcement(self):
+        party = self.other_subject()
+        move = self.moved_invoice(party)
+        self.assertEqual(self.preview_item(party)['count'], 0)
+        self.erase(party)
+        self.assertEqual(self.announcements(move).customer_external_ref, SUBJECT_REF)
+
+    def test_a_customer_that_became_a_contact_takes_its_announcement_with_it(self):
+        _key, value = self.pull_key()
+        party = self.other_subject()
+        sibling = self.env['res.partner'].create({
+            'name': 'Sibling Desk', 'parent_id': party.id, 'liwan_party': True, 'company_id': self.company.id,
+        })
+        former = self.env['liwan.customers.service']._liwan_create({
+            'name': FORMER, 'phone': '+966501230005', 'external_ref': FORMER_REF,
+        })
+        former.company_id = self.company
+        moved, own = self.paid_by(former), self.paid_by(party)
+        self.env['liwan.customers.service']._liwan_update(former, {'parent_id': party.id, 'external_ref': None})
+        self.assertEqual((moved.commercial_partner_id, former.commercial_partner_id), (party, party))
+        # Another contact of the company, and the company's own announcement: neither is about the former customer.
+        self.assertEqual(self.preview_item(sibling)['count'], 0)
+        self.erase(sibling)
+        self.assertEqual(self.announcements(moved).customer_external_ref, FORMER_REF)
+        self.assertEqual(self.preview_item(former)['count'], 1)
+        self.erase(former)
+        self.assertFalse(self.announcements(moved))
+        self.assertEqual([item['data']['invoice_id'] for item in self.pull_page(value)['items']], [own.id])
+        self.assertEqual(self.announcements(own).customer_external_ref, OTHER_REF)
+
+    def test_the_deletion_of_the_party_deletes_the_copy(self):
+        former = self.env['res.partner'].create({'name': FORMER, 'ref': FORMER_REF, 'liwan_party': True})
+        move = self.make_move(partner=former, lines=[self.line(self.crm, 1, price_unit=0)])
+        stored = self.announcements(move).ids
+        move.button_draft()
+        move.partner_id = self.customer
+        former.unlink()
+        self.env.invalidate_all()
+        self.assertFalse(self.announcements(move))
+        self.assertEqual(self.stored_lines(stored), 0)
 
     def test_a_caller_without_finance_reach_is_refused_and_the_announcement_stays(self):
         move = self.paid_by(self.subject)
@@ -302,7 +380,7 @@ class TestFinancePrivacyPaidAnnouncements(PrivacyAdminMixin, PaidEventMixin, Liw
             self.erase(self.subject, user=self.plain_admin)
         self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
         self.assertIn(
-            {'key': ANNOUNCEMENT_KEY, 'owner': 'liwan_finance', 'reason': 'caller_cannot_reach_all_records'},
+            {'key': DOCUMENT_KEY, 'owner': 'liwan_finance', 'reason': 'caller_cannot_reach_all_records'},
             caught.exception.details['incomplete'],
         )
         self.assertEqual(self.subject.ref, SUBJECT_REF)
@@ -325,12 +403,12 @@ class TestFinancePrivacyPaidAnnouncements(PrivacyAdminMixin, PaidEventMixin, Liw
             datasets = datasets_by_key(self.env)
             heads, lines = datasets['finance_paid_announcements'], datasets['finance_paid_announcement_lines']
             rows = [dict(zip(heads['header'], row)) for row in rows_of(heads)]
-            rows = {row['id']: (row['move_id'], row['customer_external_ref']) for row in rows if row['move_id'] in ours}
+            rows = {row['id']: (row['move_id'], row['commercial_partner_id'], row['customer_external_ref']) for row in rows if row['move_id'] in ours}
             parents = [dict(zip(lines['header'], row))['announcement_id'] for row in rows_of(lines)]
             return sorted(rows.values()), sum(parent in rows for parent in parents), set(parents) - {
                 dict(zip(heads['header'], row))['id'] for row in rows_of(heads)
             }
 
-        self.assertEqual(exported(), ([(erased.id, SUBJECT_REF), (kept.id, self.customer.ref)], 4, set()))
+        self.assertEqual(exported(), ([(erased.id, self.subject.id, SUBJECT_REF), (kept.id, self.customer.id, self.customer.ref)], 4, set()))
         self.erase(self.subject)
-        self.assertEqual(exported(), ([(kept.id, self.customer.ref)], 2, set()))
+        self.assertEqual(exported(), ([(kept.id, self.customer.id, self.customer.ref)], 2, set()))
