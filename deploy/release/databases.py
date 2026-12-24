@@ -85,6 +85,16 @@ def sync_filestore_copy(path: Path) -> None:
     sync_path(path.parent)
 
 
+def remove_tree(path: Path) -> None:
+    """Remove a folder that something else may be removing too: an entry that is already gone counts as removed, the rest of
+    the folder still goes, and any other error is raised."""
+    def accept_gone(_function, _path, error: OSError) -> None:
+        if not isinstance(error, FileNotFoundError):
+            raise error
+
+    shutil.rmtree(path, onexc=accept_gone)
+
+
 def restore_filestore(live: Path, inode: int) -> None:
     """Only the recorded copy can become live; its identity also proves an interrupted rename completed."""
     pre = live.with_name(live.name + FILESTORE_SNAPSHOT_SUFFIX)

@@ -381,7 +381,9 @@ When they are dropped:
 | an emergency restore | the snapshots become the live databases and the record is deleted |
 
 Dropping touches only the snapshot databases and filestore copies, never a live database, so a tenant deleted inside the period
-does not block it: its snapshot is dropped with the rest, and with it the copy of its data. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
+does not block it: its snapshot is dropped with the rest, and with it the copy of its data. A snapshot database or a filestore
+copy that is already gone, or that goes while the drop runs, counts as dropped; any other error stops the drop and keeps the
+record. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
 `emergency-restore` refuses it (`grace_snapshots_missing`) and the next drop clears it. `status` lists the record of every pool under
 `grace` (`commit`, `previous`, `snapshots`, `committedAt`, `expiresAt`), or `null`.
 

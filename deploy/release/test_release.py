@@ -5947,6 +5947,81 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(sorted(self.grace()['snapshots']), ['liwan_control', 'tenant_one'])
         self.assertEqual(self.kept_snapshot_databases(), sorted(databases.snapshot_name(name) for name in ('liwan_control', 'tenant_one')))
 
+    def remove_copies_of_tenant_two(self):
+        """A snapshot of a deleted tenant that is gone before the release drops it."""
+        self.postgres.databases.discard(databases.snapshot_name('tenant_two'))
+        shutil.rmtree(self.filestore('tenant_two').with_name('tenant_two.pre'))
+
+    @contextlib.contextmanager
+    def removing_entry(self, name, act):
+        """``act(unlink, *args, **kwargs)`` runs instead of the unlink of every entry called ``name`` inside a removed folder."""
+        unlink = os.unlink
+
+        def patched(path, *args, **kwargs):
+            if kwargs.get('dir_fd') is not None and path == name:
+                return act(unlink, path, *args, **kwargs)
+            return unlink(path, *args, **kwargs)
+
+        with mock.patch.object(os, 'unlink', patched):
+            yield
+
+    def test_dropping_the_kept_snapshots_accepts_a_copy_that_is_already_gone(self):
+        self.two_tenants()
+        self.committed()
+        copy = self.filestore('tenant_one').with_name('tenant_one.pre')
+        (copy / 'nested').mkdir()
+        for path in (copy / 'e', copy / 'g', copy / 'nested/f'):
+            path.write_text('old')
+        self.delete_tenant_two()
+        self.remove_copies_of_tenant_two()
+        self.pass_hours(24)
+
+        def gone_meanwhile(unlink, *args, **kwargs):
+            unlink(*args, **kwargs)
+            unlink(*args, **kwargs)  # another process was first: this one finds nothing
+
+        with self.removing_entry('f', gone_meanwhile):
+            self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'pruned the snapshots of {OLD}')
+        self.assertFalse(copy.exists())  # one vanished entry does not leave the rest of the folder behind
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertFalse(self.pool.grace.exists())
+
+    def test_a_kept_copy_that_cannot_be_removed_still_fails_the_drop_and_keeps_the_record(self):
+        self.committed()
+        self.pass_hours(24)
+
+        def denied(_unlink, *_args, **_kwargs):
+            raise PermissionError('denied')
+
+        with self.removing_entry('f', denied):
+            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed unexpected_error PermissionError')
+        self.assertTrue(self.pool.grace.exists() and self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse(self.pool.grace.exists() or self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+
+    def test_a_committed_run_finishes_its_cleanup_after_a_tenant_copy_was_removed(self):
+        for hours in ('0', '24'):
+            with self.subTest(grace_hours=hours):
+                self.setUp()
+                self.two_tenants()
+                self.append_config(f'{release.GRACE_HOURS_KEY}={hours}')
+                with mock.patch.object(release.Releaser, 'cleanup', side_effect=OSError('disk')):
+                    self.assertEqual(self.main(), release.EXIT_FAILED)
+                self.assertEqual(self.result(), f'incomplete {NEW} cleanup_failed')
+                self.assertTrue(self.worker_running)  # it has its permit, so a deletion can run before the next attempt
+                self.delete_tenant_two()
+                self.remove_copies_of_tenant_two()
+                self.assertEqual(self.main(), release.EXIT_OK)
+                self.assertEqual(self.result(), f'committed {NEW}')
+                self.assertFalse((self.state / 'run.json').exists())
+                self.assertEqual(self.pool.grace.exists(), hours == '24')
+                if hours == '0':
+                    self.assertEqual(self.kept_snapshot_databases(), [])
+                else:
+                    self.assert_refused_and_untouched('tenant_deleted_since')
+
     def test_the_emergency_restore_is_refused_when_a_tenant_was_deleted_since_the_commit(self):
         self.two_tenants()
         self.committed()
@@ -6034,8 +6109,7 @@ class ReleaseTest(unittest.TestCase):
         self.two_tenants()
         self.committed()
         self.delete_tenant_two()
-        self.postgres.databases.discard(databases.snapshot_name('tenant_two'))
-        shutil.rmtree(self.filestore('tenant_two').with_name('tenant_two.pre'))
+        self.remove_copies_of_tenant_two()
         self.assert_refused_and_untouched('tenant_deleted_since')
         self.assert_only_the_deleted_tenant_is_named()
 

@@ -2379,15 +2379,15 @@ class Releaser:
 
     def drop_snapshots(self, run: dict, checkout: Path) -> None:
         """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
-        after a commit, and a tenant deleted since may have no live database at all."""
+        after a commit, and a tenant deleted since may have no live database at all. A copy that is already gone counts as
+        dropped."""
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
             self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} '
                       'WITH (FORCE);\n', control=item['control'])
-            copy = Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX) if item['filestore'] else None
-            if copy is not None and copy.exists():
-                shutil.rmtree(copy)
+            if item['filestore']:
+                databases.remove_tree(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX))
 
     def prune(self, run: dict) -> None:
         """Keep every commit a pool serves or is upgrading, and the previous one; remove the images, records, run folders
