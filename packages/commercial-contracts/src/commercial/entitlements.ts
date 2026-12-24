@@ -56,6 +56,8 @@ export type EntitlementInput = {
   quantities: { users: number; storage_mb: number; extra_branches: number | null }
   /** Every limit that is set explicitly: each non-derived platform limit must be present, an application limit left out keeps the catalog value. */
   limits: CapacityMap
+  /** Opens applications the release installs but does not sell. Only the operator's manual grant sets it; nothing a customer buys does. */
+  unsold?: true
 }
 
 export function compileEntitlements(input: EntitlementInput): EntitlementSnapshot {
@@ -69,9 +71,9 @@ export function compileEntitlements(input: EntitlementInput): EntitlementSnapsho
   for (const id of input.apps) {
     const app = apps.get(id)
     if (!app) throw new CommercialError('unknown_app', 'selections')
-    // A tier the release installs but does not sell is never granted, however it is named. A catalog
-    // published before the flag existed declares nothing, so it sells nothing.
-    if (!isSellable(app)) throw new CommercialError('app_not_selectable', 'selections')
+    // A tier the release installs but does not sell is granted only when the input opens unsold tiers, and a core tier
+    // never is. A catalog published before the flag existed declares nothing, so it sells nothing.
+    if (!(input.unsold ? app.selectable : isSellable(app))) throw new CommercialError('app_not_selectable', 'selections')
     selectedApps.add(app.id)
   }
   // Selecting an application grants every selectable boolean it owns (spec §4.2.7): the

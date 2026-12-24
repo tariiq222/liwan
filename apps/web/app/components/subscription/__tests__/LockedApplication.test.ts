@@ -7,6 +7,7 @@ import * as Vue from 'vue'
 const component = resolve(__dirname, '../LockedApplication.vue')
 const messages: Record<string, string> = {
   'subscription.locked.title.notInPlan': 'T-notInPlan {app}', 'subscription.locked.title.readOnly': 'T-readOnly {app}', 'subscription.locked.title.notEnabled': 'T-notEnabled {app}',
+  'subscription.locked.cause.demo': 'C-demo {app}', 'subscription.locked.actions.quote': 'quote',
   'subscription.locked.cause.notInPlan': 'C-notInPlan', 'subscription.locked.cause.paymentSuspended': 'C-paymentSuspended', 'subscription.locked.cause.readOnly': 'C-readOnly', 'subscription.locked.cause.notEnabled': 'C-notEnabled',
   'subscription.locked.readable': 'R-readable', 'subscription.locked.askAdmin': 'A-admin', 'subscription.locked.askSubscriptionManager': 'A-subscription',
   'subscription.locked.thisApplication': 'this application',
@@ -14,7 +15,12 @@ const messages: Record<string, string> = {
   'subscription.locked.actions.seePlansLabel': 'L-plans {app}', 'subscription.locked.actions.payLabel': 'L-pay {app}', 'subscription.locked.actions.openDataLabel': 'L-data {app}',
 }
 const base = { application: 'CRM', cause: 'not_in_plan', audience: 'manager', dataPath: null }
-const render = (props: Record<string, unknown>) => renderShared(component, { ...base, ...props }, {}, { messages, globals: { useTemplateRef: Vue.useTemplateRef, onMounted: Vue.onMounted } })
+// The request entry has its own tests; here only whether, and for what, it is offered.
+const ShellTeamRequestEntry = Vue.defineComponent({
+  props: { kinds: { type: Array, required: true }, application: { type: String, default: '' } },
+  setup: props => () => Vue.h('i', { 'data-request': props.kinds.join(','), 'data-application': props.application }),
+})
+const render = (props: Record<string, unknown>) => renderShared(component, { ...base, ...props }, {}, { messages, stubs: { ShellTeamRequestEntry }, globals: { useTemplateRef: Vue.useTemplateRef, onMounted: Vue.onMounted } })
 
 describe('LockedApplication', () => {
   it('gives a manager one plans action when the application is not in the plan', async () => {
@@ -60,11 +66,34 @@ describe('LockedApplication', () => {
     expect(html).not.toContain('seePlans')
   })
 
+  it.each(['manager', 'member'])('offers a demo %s the quote request and no plan, payment or ask-your-admin line', async (audience) => {
+    const html = await render({ cause: 'demo', audience, dataPath: '/inbox' })
+    expect(html).toContain('T-readOnly CRM')
+    expect(html).toContain('C-demo CRM')
+    expect(html).toContain('href="/demo/quote"')
+    expect(html).toContain('href="/inbox"')
+    for (const absent of ['/subscription', 'seePlans', 'A-admin', 'A-subscription', 'R-readable']) expect(html).not.toContain(absent)
+  })
+
   it('falls back to a generic name and drops the heading on the standalone card', async () => {
     const html = await render({ application: null, heading: false })
     expect(html).toContain('C-notInPlan')
     expect(html).not.toContain('<h1')
     expect(await render({ application: null })).toContain('T-notInPlan this application')
+  })
+
+  it.each(['manager', 'member'])('offers a %s a trial request for a named application outside the plan', async (audience) => {
+    const html = await render({ audience })
+    expect(html).toContain('data-request="app_trial"')
+    expect(html).toContain('data-application="CRM"')
+  })
+
+  it.each(['demo', 'payment_suspended', 'read_only', 'not_enabled'])('offers no trial request when the cause is %s', async (cause) => {
+    expect(await render({ cause })).not.toContain('data-request')
+  })
+
+  it('offers no trial request for a path that names no application', async () => {
+    expect(await render({ application: null })).not.toContain('data-request')
   })
 
   it('focuses the heading on render', () => {

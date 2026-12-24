@@ -202,7 +202,7 @@ async function seedBillingSource(client: Client) {
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'delivery_failed','subscription:41',$2)", [ID.sourceIssue, JSON.stringify({ code: 'tenant_unreachable' })])
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail,resolved_at) VALUES($1,'event_gap','sequence:206-208',$2,now())", [ID.sourceIssueResolved, JSON.stringify({ from: '206', to: '208' })])
   const audit = (id: string, action: string, subject: string, metadata: unknown) => q("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'cli:fixture',$2,$3,'fixture',$4)", [id, action, subject, JSON.stringify(metadata)])
-  await audit(ID.auditGrant, 'entitlement.manual_granted', ID.sourceTenant, { apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true })
+  await audit(ID.auditGrant, 'entitlement.manual_granted', ID.sourceTenant, { apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true, ended_trial_ends_at: '2026-12-30T09:00:00.000Z' })
   await audit(ID.auditAdopted, 'tenant.billing_source_adopted', ID.sourceTenant, { subscription_id: '41', from_source: 'manual' })
   await audit(ID.auditSuspended, 'tenant.vendor_suspended', ID.sourceTenant, { source: 'billing_source' })
   await audit(ID.auditActivated, 'subscription.billing_source_activated', '41', { valid_until: '2026-12-31' })

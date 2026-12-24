@@ -64,7 +64,6 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^subscription$/ },
   { method: 'GET', pattern: /^catalog$/ },
   { method: 'POST', pattern: /^quotes$/ },
-  { method: 'POST', pattern: /^trial$/ },
   { method: 'POST', pattern: /^trial\/convert$/ },
   { method: 'GET', pattern: /^trial\/end-preview$/ },
   { method: 'POST', pattern: /^trial\/retry$/ },
@@ -94,7 +93,7 @@ const ROUTES: Route[] = [
 /** Capability each route needs; the control plane repeats this check, and the root-company rule below lives only here. */
 const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
   [/^deletion\/(request|confirm|withdraw)$/, 'POST', 'tenant.delete'],
-  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^trial(\/(convert|retry))?$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
+  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^trial\/(convert|retry)$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
   [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', 'subscription.manage'],
   [/^preview$/, 'POST', 'subscription.read'],
   [/^branch-quotes$/, 'POST', 'branches.manage'],

@@ -5,6 +5,7 @@ import { inboxSidebar } from './sidebar'
 const manifest: AppManifest = {
   id: 'inbox',
   feature: 'inbox.enabled',
+  opensReadOnly: true,
   routePrefixes: ['/inbox'],
   rail: [{ id: 'inbox', labelKey: 'inbox.title', shortLabelKey: 'inbox.railLabel', icon: 'i-lucide-messages-square', to: '/inbox', order: 90 }],
   nav: [

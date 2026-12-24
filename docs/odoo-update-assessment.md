@@ -146,15 +146,16 @@
 
 ## 9. Local workarounds over Odoo
 
-Both live in [deploy/security/odoo_secure.py](../deploy/security/odoo_secure.py), which every start of the image goes
-through (`deploy/odoo/entrypoint.sh`); `odoo-bin` run directly gets neither. Their tests are in
-[deploy/security/test_odoo_secure.py](../deploy/security/test_odoo_secure.py). Check this list before and after updating
+Entries 1 and 2 live in [deploy/security/odoo_secure.py](../deploy/security/odoo_secure.py), which every start of the image
+goes through (`deploy/odoo/entrypoint.sh`); `odoo-bin` run directly gets neither. Their tests are in
+[deploy/security/test_odoo_secure.py](../deploy/security/test_odoo_secure.py). Entry 3 is an addon override. Check this list before and after updating
 Odoo or pypdf. An entry is deleted with its code, its tests and its README paragraph.
 
 | # | Workaround | Check before or after updating Odoo or pypdf | Delete when |
 |---|---|---|---|
 | 1 | PDF trailer `/ID` (added 2026-12-23): wraps `OdooPdfFileWriter._set_id` in `odoo/tools/pdf/__init__.py`. Odoo stores the identifier in `self._ID`; pypdf 7.2.0 renamed it to `_file_identifiers`, so `convert_to_pdfa()` (ZATCA, Factur-X) wrote no `/ID`. | Read `_set_id` on the target commit and the pypdf pins in Odoo's `requirements.txt`. Run `test_odoo_secure.py` with the new versions: `test_stock_odoo_still_writes_no_trailer_id` fails once stock Odoo writes `/ID`. Checked 2026-12-23: the 19.0 branch still assigns `self._ID` and its requirements never go above PyPDF 5.4.0. | Odoo or pypdf changes this: stock `convert_to_pdfa()` writes `/ID` on the pinned pypdf. Remove the code and follow Odoo. |
 | 2 | Bounded decompressor: after importing Odoo, restores `pypdf.filters.decompress`, which `odoo/tools/pdf/__init__.py` replaces with an unbounded one. | Read that assignment on the target commit and check that pypdf still has `filters.decompress` and limits its output. Run `test_restores_pypdf_bounded_decompressor_after_real_odoo_import`. | Stock Odoo no longer replaces the function, or replaces it with a bounded one. |
+| 3 | Outstanding account of a branch payment (added 2026-12-24): `_get_outstanding_account` in [account_payment.py](../odoo-addons/liwan_finance/models/account_payment.py). Stock switches `allowed_company_ids` to the root company to read the chart, so a user who is a member of the branch only got 403 on a payment whose method line names no account. | Read `account.payment._get_outstanding_account` on the target commit; `tools/test_odoo_override_signatures.py` fails when it changes. Run `test_stock_still_switches_to_the_root_company` in [test_finance_branch_payments.py](../odoo-addons/liwan_finance/tests/test_finance_branch_payments.py): it fails once stock resolves the account without the root membership. | Stock resolves the account for a branch-only user. Remove the override and its canary test; keep the payment tests. |
 
 ## 10. حدود هذا المرجع
 

@@ -360,7 +360,7 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo-bridge')
     runs-on: ubuntu-24.04
-    # A group of five apps installs and tests five modules in one job, and overran thirty minutes on a slower runner.
+    # A job installs and tests every bridge of its group in turn; one group of 25 bridges took 58 to 59 minutes.
     timeout-minutes: 60
     strategy:
       fail-fast: false

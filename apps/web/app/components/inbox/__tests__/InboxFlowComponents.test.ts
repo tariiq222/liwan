@@ -68,6 +68,12 @@ describe('InboxFlowBuilder', () => {
     expect(save.mutateAsync).not.toHaveBeenCalled()
   })
 
+  it('says why a form takes no edit only when the form itself is the reason', () => {
+    expect(mountBuilder({ readonly: true }).state.readonlyReason).toBeUndefined()
+    expect(mountBuilder({ readonly: true, flow: { ...FLOW, status: 'published', editable: false } }).state.readonlyReason).toBe('inbox.flows.readonlyDescription')
+    expect(mountBuilder({ readonly: true, flow: { ...FLOW, supported: false, editable: false } }).state.readonlyReason).toBe('inbox.flows.externalDescription')
+  })
+
   it('adds, moves and removes screens within the limit and keeps the last one', () => {
     const { state } = mountBuilder()
     state.addScreen()
