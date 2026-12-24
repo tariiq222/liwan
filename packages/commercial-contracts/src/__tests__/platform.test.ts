@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { PLATFORM_CAPABILITIES, platformActorGrantSchema, platformAuditEventSchema, platformDeletionWithdrawInputSchema, platformRequestEnvelopeSchema } from '../platform/index'
 
 describe('platform contract', () => {
-  it('has exactly the nine capabilities', () => {
-    expect([...PLATFORM_CAPABILITIES]).toEqual(['workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'operations.manage', 'releases.read', 'backups.read', 'health.read', 'ai_provider.manage', 'audit.read'])
+  it('has exactly the ten capabilities', () => {
+    expect([...PLATFORM_CAPABILITIES]).toEqual(['workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'workspaces.admin_contact.manage', 'operations.manage', 'releases.read', 'backups.read', 'health.read', 'ai_provider.manage', 'audit.read'])
   })
 
   it('takes an actor id and a JSON object input, and nothing else', () => {

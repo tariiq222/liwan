@@ -99,8 +99,17 @@ async function insertInvitation(c: PoolClient, i: InvitationRequest) {
   return { id, expires_at: expires }
 }
 
-/** The one place a new invitation is issued for the vendor and the first issue: under the tenant lock. */
-export const issueInvitation = (pool: Pool, i: InvitationRequest) => withTenantInvitationLock(pool, i.tenant_id, c => insertInvitation(c, i))
+/** The customer's address on record, read on the connection that holds the tenant lock: a change of address (`changeAdminLogin`) holds the
+ *  same lock, so an invitation issued to this address is never one to the address a change has just replaced. */
+const addressUnderLock = async (c: PoolClient, customer_id: string): Promise<string | null> =>
+  (await c.query('SELECT admin_login FROM customers WHERE id=$1', [customer_id])).rows[0]?.admin_login ?? null
+
+/** Issues a new invitation to the customer's address on record, under the tenant lock. */
+export const issueInvitation = (pool: Pool, i: Omit<InvitationRequest, 'admin_login'>) => withTenantInvitationLock(pool, i.tenant_id, async c => {
+  const admin_login = await addressUnderLock(c, i.customer_id)
+  if (!admin_login) throw new InvitationError('no_address')
+  return insertInvitation(c, { ...i, admin_login })
+})
 
 /** Readiness rule: call only once the subscription's first fulfillment is applied.
  *  Answers with the id of the invitation row that is now in the database. A subscription that cannot yet name its
@@ -113,9 +122,11 @@ export async function onSubscriptionActivated(pool: Pool, subscription_id: strin
   const s = r.rows[0]
   if (!s || !s.tenant_id || !s.applied_revision_id || !s.admin_login) throw new InvitationError('not_ready')
   return withTenantInvitationLock(pool, s.tenant_id, async c => {
-    const existing = await c.query(`SELECT id FROM admin_invitations WHERE tenant_id=$1 AND admin_login=$2 ORDER BY created_at DESC LIMIT 1`, [s.tenant_id, s.admin_login])
+    const admin_login = await addressUnderLock(c, s.customer_id)
+    if (!admin_login) throw new InvitationError('not_ready')
+    const existing = await c.query(`SELECT id FROM admin_invitations WHERE tenant_id=$1 AND admin_login=$2 ORDER BY created_at DESC LIMIT 1`, [s.tenant_id, admin_login])
     if (existing.rowCount) return existing.rows[0].id as string
-    return (await insertInvitation(c, { customer_id: s.customer_id, tenant_id: s.tenant_id, admin_login: s.admin_login, ttl_seconds: opts.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS })).id
+    return (await insertInvitation(c, { customer_id: s.customer_id, tenant_id: s.tenant_id, admin_login, ttl_seconds: opts.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS })).id
   })
 }
 

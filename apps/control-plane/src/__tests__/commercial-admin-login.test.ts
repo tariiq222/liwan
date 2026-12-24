@@ -52,7 +52,7 @@ suite('the vendor changes the address on record of a workspace', () => {
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Acme', tenant, 'Manager', old])
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [subscription, customer, tenant])
     if (activated) {
-      await issueInvitation(pool, { customer_id: customer, tenant_id: tenant, admin_login: old, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })
+      await issueInvitation(pool, { customer_id: customer, tenant_id: tenant, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })
       await pool.query('UPDATE admin_invitations SET consumed_at=now() WHERE tenant_id=$1', [tenant])
     }
     return { customer, tenant, subscription, old }
@@ -86,7 +86,7 @@ suite('the vendor changes the address on record of a workspace', () => {
 
   it('refuses a workspace nobody has activated yet, writing and sending nothing', async () => {
     const f = await workspace(false)
-    await issueInvitation(pool, { customer_id: f.customer, tenant_id: f.tenant, admin_login: f.old, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })
+    await issueInvitation(pool, { customer_id: f.customer, tenant_id: f.tenant, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })
     expect(await change(f.customer, 'new@example.test')).toMatchObject({ status: 409, body: { code: 'workspace_not_activated' } })
     expect(await call(f.customer, { admin_login: 'new@example.test', dry_run: true })).toMatchObject({ status: 409, body: { code: 'workspace_not_activated' } })
     expect(await addressOf(f.customer)).toBe(f.old)
@@ -98,7 +98,7 @@ suite('the vendor changes the address on record of a workspace', () => {
   it('after a manager activated the workspace: moves where mail goes, revokes unused invitations to the old address, audits and tells both addresses', async () => {
     const f = await workspace()
     await pool.query('UPDATE admin_invitations SET consumed_at=NULL WHERE tenant_id=$1', [f.tenant])
-    await issueInvitation(pool, { customer_id: f.customer, tenant_id: f.tenant, admin_login: f.old, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })
+    await issueInvitation(pool, { customer_id: f.customer, tenant_id: f.tenant, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })
     await pool.query("UPDATE admin_invitations SET consumed_at=now() WHERE tenant_id=$1 AND revoked_at IS NOT NULL", [f.tenant])
     const unused = (await invitations(f.tenant)).filter(r => r.consumed_at === null && r.revoked_at === null).length
     expect(unused).toBe(1)
@@ -132,7 +132,7 @@ suite('the vendor changes the address on record of a workspace', () => {
     expect(await change(f.customer, 'new@example.test')).toMatchObject({ status: 200 })
     expect((await sharedProvisioningProgress(pool, f.tenant)).admin_login).toBe('new@example.test')
     // The password setter authorises the accepted invitation against the onboarding address: the new address passes it, the old one no longer does.
-    await issueInvitation(pool, { customer_id: f.customer, tenant_id: f.tenant, admin_login: 'new@example.test', ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })
+    await issueInvitation(pool, { customer_id: f.customer, tenant_id: f.tenant, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })
     const token = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')
     await pool.query("UPDATE admin_invitations SET token_hash=$2 WHERE tenant_id=$1 AND admin_login='new@example.test' AND revoked_at IS NULL", [f.tenant, hashToken(token)])
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new EventEmitter(), kill: () => true })
