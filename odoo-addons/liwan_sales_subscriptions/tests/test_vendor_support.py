@@ -11,6 +11,8 @@ from odoo.addons.liwan_sales.tests.payment_common import ORDERS, PUBLIC
 from odoo.addons.liwan_subscriptions.tests.common import SUBSCRIPTIONS
 
 WITHHELD = ('confirm', 'send', 'share-link', 'cancel')
+REPORTS = '/api/v1/sales/reports'
+ALL_STATES = 'state=draft,sent,confirmed,cancelled'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -191,6 +193,94 @@ class TestVendorSupportDeals(DealCase):
         order._portal_ensure_token()
         token = order.access_token
         self.assertIn(token, self.act(self.seller, order.id, 'share-link')['path'])
+
+    # ---- the link of the customer's page: whoever holds its token answers in the customer's name ----
+
+    def mailed(self):
+        """A quotation with terms the seller sent, which asks to be paid, once its mail is known to carry the token."""
+        order = self.sent_by_staff(self.prepared(payment_to_confirm='full'))
+        self.assertTrue(order.access_token)
+        self.assertIn(f'/quote/{order.id}?access_token={order.access_token}', self.mail_of(order).body_html)
+        return order
+
+    def mail_of(self, order):
+        return self.env['mail.mail'].search([
+            ('model', '=', 'sale.order'), ('res_id', '=', order.id), ('liwan_kind', '=', 'sales.quotation'),
+        ])
+
+    @staticmethod
+    def reads_of(order):
+        """Every route on which a support session reads something made from ``order``, but its PDF."""
+        return (
+            ORDERS, f'{ORDERS}?q={order.name}', f'{ORDERS}/{order.id}', f'{REPORTS}/summary',
+            f'{REPORTS}/breakdown?by=customer&{ALL_STATES}', f'{REPORTS}/export?{ALL_STATES}', '/api/v1/notifications',
+        )
+
+    def assert_no_link(self, order, content):
+        for secret in (order.access_token, '/quote/', '/pay/order/'):
+            self.assertNotIn(secret.encode(), content)
+
+    def test_no_answer_support_reads_carries_the_link(self):
+        order = self.mailed()
+        for state in ('sent', 'sale'):
+            if state == 'sale':
+                self.pay(order, order.amount_total)
+                self.env.invalidate_all()
+            self.assertEqual(order.state, state)
+            for url in self.reads_of(order):
+                with self.subTest(state=state, url=url):
+                    response = self.api_as(self.support, 'GET', url)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    if url.startswith((ORDERS, f'{REPORTS}/export')):
+                        self.assertIn(order.name.encode(), response.content)
+                    self.assert_no_link(order, response.content)
+            for action, body in (('assign', {'salesperson_id': self.seller.id}), ('duplicate', None)):
+                with self.subTest(state=state, action=action):
+                    response = self.api_as(self.support, 'POST', f'{ORDERS}/{order.id}/{action}', body)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assert_no_link(order, response.content)
+            # The web app's socket is fed from these rows.
+            self.assertFalse(self.env['bus.bus'].search_count([('message', 'like', order.access_token)]))
+
+    def test_the_document_support_downloads_does_not_print_the_link(self):
+        order = self.mailed()
+        with self.pdf_engine():
+            self.assertEqual(self.api_as(self.support, 'GET', f'{ORDERS}/{order.id}/pdf').status_code, 200)
+        # What that route renders, without the replaced engine: a test run gets the report's HTML.
+        document = self.env['liwan.sales.document']._liwan_pdf(order.with_user(self.support))
+        self.assertIn(order.name.encode(), document)
+        self.assert_no_link(order, document)
+
+    def test_the_sales_tools_of_the_assistant_read_only_the_routes_checked_here(self):
+        tools = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map().values()
+        paths = {tool['route']['path'] for tool in tools if tool.get('route')}
+        sales = {path for path in paths if path.startswith('/api/v1/sales/')}
+        self.assertTrue(sales)
+        self.assertLessEqual(sales, {url.partition('?')[0] for url in self.reads_of(self.ordinary())})
+
+    def test_the_other_ways_to_the_link_are_closed_to_support(self):
+        order = self.mailed()
+        self.pay(order, order.amount_total)
+        contract = self.contract_url(self.opened(order))
+        for method, url, body in (
+            ('GET', self.terms_url(order), None), ('GET', contract, None), ('GET', f'{contract}/pdf', None),
+            ('GET', '/api/v1/payments/orders', None), ('GET', f'/api/v1/payments/orders/{order.id}', None),
+            ('POST', '/api/v1/payments/links', {'invoice_id': 1}),
+            ('POST', f'/api/v1/customers/{order.partner_id.id}/privacy/export', {}),
+            ('GET', '/api/v1/admin/tenant-export', None), ('POST', '/api/v1/admin/tenant-export', None),
+        ):
+            with self.subTest(method=method, url=url):
+                self.refused(self.api_as(self.support, method, url, body), 403, 'forbidden')
+        # The chatter, the sent mail and its attachment have no route of LiwanOS, and Odoo's own are closed.
+        for method, url in (
+            ('POST', '/mail/thread/messages'), ('POST', '/web/dataset/call_kw/mail.mail/search_read'),
+            ('POST', '/web/dataset/call_kw/sale.order/get_portal_url'), ('POST', '/json/2/sale.order/read'),
+            ('GET', f'/mail/view?model=sale.order&res_id={order.id}'), ('GET', f'/my/orders/{order.id}'),
+            ('GET', f'/report/html/sale.report_saleorder/{order.id}'),
+            ('GET', f'/web/content/{self.mail_of(order).attachment_ids.id}'),
+        ):
+            with self.subTest(method=method, url=url):
+                self.assertEqual(self.api_as(self.support, method, url, {} if method == 'POST' else None).status_code, 404)
 
     def test_support_holds_none_of_the_subscription_and_refund_routes(self):
         draft = self.prepared()
