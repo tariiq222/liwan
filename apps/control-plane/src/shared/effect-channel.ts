@@ -10,7 +10,8 @@ import { signalGroup, terminateGroup } from '../process-group.js'
  * Wire protocol (identical on both transports, one JSON object per line):
  *   worker -> gate  line 1 `{"effect": <name>}`, line 2 the request (no `config`: the gate injects it), then any answers such as `{"proceed": true}`
  *   gate -> worker  the effect's own lines (`permit`, `result`, `error_code`), ending with `{"exit": <code>}` because a socket carries no exit status
- * The worker never half-closes before the `exit` line; ending the stream early is the signal to stop the effect.
+ * The worker never half-closes before the `exit` line; ending the stream early is the signal to stop the effect. A stopped backup is half-closed
+ * and waited for (`BACKUP_STOP_WAIT_MS`), every other effect's socket is destroyed at once.
  *
  * Transport: `LIWAN_EFFECT_SOCKET` set connects to that unix socket (systemd starts the gate as its own account there, and no worker
  * environment crosses); unset spawns the same gate as a child (local stack and tests) with an explicit `--scope local|network`. Spawn mode delivers the request and its scope to the gate only: `effectEnv()` passes none of the purges' settings or secrets (the bucket, the prune key, the drill store root, the telephony agent's address and token), by design, so in this mode the two purges cannot succeed (`offsite_purge_failed`, `not_configured`) and a tenant deletion stops at the preflight. The two purges that need the network (`scope: 'network'`)
@@ -24,6 +25,9 @@ export type EffectName = typeof EFFECT_NAMES[number]
 export const EFFECT_GATE_MODULE = 'tools.shared_saas_lifecycle.effect_gate'
 /** The gate itself waits `KILL_GRACE` (60 s) for an effect's cleanup — its `cancel` (25 s) plus the detached odoo restart (30 s) that only a restore may need — so SIGKILL comes only after that. */
 export const EFFECT_KILL_GRACE_MS = 75_000
+/** How long a stopped on-demand backup may take to end on the host before its socket is given up: above the 90 seconds its unit has for it
+ * (`TimeoutStopSec` of `liwan-tenant-backup-now@.service`), below what is left of the job's lease and of the worker's own stop. */
+export const BACKUP_STOP_WAIT_MS = 100_000
 /** The longest line either side accepts; the gate refuses a larger request. */
 export const EFFECT_MAX_LINE = 65_536
 
@@ -56,7 +60,8 @@ export function spawnGrouped(spawnChild: Spawner | undefined, command: string, a
 export type EffectChannel = {
   /** One JSON line to the gate; ignored once the channel is stopped or closed. */
   send: (message: unknown) => void
-  /** Ends the effect: destroys the socket, or signals the gate's process group. Idempotent. */
+  /** Ends the effect: destroys the socket, or signals the gate's process group. A backup's socket is half-closed instead and `onClose` waits for the
+   * host's side: its instance takes one connection at a time, so until then it would drop the next backup. Idempotent. */
   stop: () => void
 }
 
@@ -123,7 +128,12 @@ export function openEffectChannel(input: {
     socket.setEncoding('utf8')
     socket.on('data', feed); socket.on('error', fault); socket.on('close', close)
     write = text => { socket.write(text) }
-    halt = () => { socket.destroy() }
+    halt = () => {
+      if (input.scope !== 'backup') return void socket.destroy()
+      const giveUp = setTimeout(() => socket.destroy(), input.killGraceMs ?? BACKUP_STOP_WAIT_MS)
+      socket.once('close', () => clearTimeout(giveUp))
+      socket.end()
+    }
   } else {
     // The scope is always explicit: a spawned child's stdin is a socketpair on Unix, so the gate cannot tell a spawn from systemd activation by its stdin.
     const { child, stop: stopGroup } = spawnGrouped(input.deps?.spawnChild, config.python, ['-E', '-s', '-B', '-m', EFFECT_GATE_MODULE, '--scope', input.scope ?? 'local'],

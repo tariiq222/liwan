@@ -19,9 +19,9 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from deploy import s3_client
-from deploy.backup import cli, daily, runs, schedule, watch
+from deploy.backup import cli, daily, reports, runs, schedule, tenant_storage, watch
 from deploy.backup.errors import BackupError
-from deploy.backup.lock import LOCK_DIR_ENV, ReleaseHold, database_lock, lock_directory
+from deploy.backup.lock import LOCK_DIR_ENV, RELEASE_HOLD_FD_ENV, ReleaseHold, database_lock, lock_directory
 from tools.shared_saas_lifecycle import effect_gate as gate
 from tools.shared_saas_lifecycle import tenant_backup_effect as effect
 from tools.shared_saas_lifecycle.odoo_effect import EffectError
@@ -167,6 +167,22 @@ class CaptureTest(Host):
         self.capture_now()
         self.assertEqual([], list(self.work.iterdir()))
 
+    def test_what_a_killed_run_left_is_gone_before_the_next_dump(self):
+        left = self.work / effect.WORK_DIRECTORY / 'capture-killed'
+        left.mkdir(parents=True)
+        (left / 'database.dump').write_text('customer rows of a killed run')
+        with self.capture_in_progress():
+            self.assertFalse(left.exists())
+
+    def test_a_capture_reports_that_it_moves(self):
+        out = io.StringIO()
+        self.addCleanup(watch.report_progress_to, lambda: None)
+        with mock.patch.object(watch, 'PROGRESS_SECONDS', 0):  # every move is reported, not one in 30 seconds
+            self.assertEqual(0, effect.main(io.StringIO(json.dumps(request()) + '\n'), out))
+        *progress, result = map(json.loads, out.getvalue().splitlines())
+        self.assertIn({'progress': True}, progress)  # without it the gate and the worker end a long capture as silent
+        self.assertEqual('captured', result['result']['state'])
+
     def test_a_workspace_that_is_retired_or_not_bound_is_refused(self):
         for tenant, code in (('gone', 'workspace_retired'), ('nobody', 'workspace_not_bound'), ('control-plane', 'workspace_not_bound')):
             with self.subTest(tenant=tenant):
@@ -219,6 +235,34 @@ class LockTest(Host):
         self.assertEqual('captured', self.answer(child)[0]['result']['state'])  # and the run did not disturb the capture
 
 
+class SettingsTest(Host):
+    def test_the_effect_gets_every_variable_a_scheduled_capture_reads(self):
+        class Recorded(dict):
+            """The environment, noting every name a capture looks up in it."""
+            names = set()
+
+            def get(self, name, default=None):
+                self.names.add(name)
+                return super().get(name, default)
+
+            def __getitem__(self, name):
+                self.names.add(name)
+                return super().__getitem__(name)
+
+        bucket = {name: 'https://bucket.invalid' for name, _field in s3_client.ENVIRONMENT_FIELDS}
+        environ = Recorded({name: value for name, value in {**os.environ, **bucket}.items() if name != schedule.ENV_STORE_ROOT})
+        with mock.patch.object(os, 'environ', environ), \
+                mock.patch.object(s3_client, 'S3Store', lambda *_args, **_kwargs: s3_client.FilesystemStore(self.store)):
+            config = schedule.ScheduleConfig.from_environment(os.environ)
+            code, _report = schedule.invoke_cli(config.capture_arguments(TENANT, 'hourly'))
+        self.assertEqual(cli.EXIT_OK, code)
+        read = {name for name in environ.names if isinstance(name, str) and name.startswith('LIWAN_')}
+        self.assertLessEqual({tenant_storage.CONFIG_ENV, schedule.ENV_STORE_ROOT, LOCK_DIR_ENV, *bucket}, read, 'the record lost its grip on the capture')
+        handed = set(gate.child_env(dict.fromkeys(read, 'x'), gate.BACKUP_EFFECT, None, gate.BACKUP_SCOPE))
+        # Only what an on-demand capture must not have: the schedule's report directory and the hold a release passes to its own captures.
+        self.assertEqual({reports.REPORT_DIR_ENV, RELEASE_HOLD_FD_ENV}, read - handed)
+
+
 class StopTest(Host):
     def test_a_closed_stream_stops_the_capture_and_leaves_nothing(self):
         with self.capture_in_progress() as child:
@@ -243,9 +287,14 @@ class StopTest(Host):
         self.assertEqual([], list(self.work.iterdir()))
 
     def test_a_stop_during_the_upload_aborts_it_and_a_second_signal_does_not_cut_the_clean_up_short(self):
-        sent = []
+        sent, answered = [], []
 
         def transport(message):
+            answer = reply(message)
+            answered.append(message.method)
+            return answer
+
+        def reply(message):
             query = parse_qs(urlsplit(message.url).query, keep_blank_values=True)
             sent.append((message.method, 'uploadId' in query))
             if message.method == 'GET':
@@ -262,6 +311,7 @@ class StopTest(Host):
             self.assertEqual(1, effect.main(io.StringIO(json.dumps(request()) + '\n'), out))
         self.assertEqual({'error_code': 'backup_failed'}, json.loads(out.getvalue().splitlines()[-1]))
         self.assertEqual([('GET', False), ('POST', False), ('PUT', True), ('DELETE', True)], sent)  # never completed, and aborted
+        self.assertEqual(['GET', 'POST', 'DELETE'], answered)  # the second signal came during the abort and did not interrupt it
         self.assertEqual([], list(self.work.iterdir()))
 
 

@@ -5,7 +5,7 @@ import { connect as netConnect, createServer, type Server, type Socket } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { EFFECT_GATE_MODULE, effectEnv, openEffectChannel, spawnGrouped, type EffectName } from './effect-channel.js'
+import { BACKUP_STOP_WAIT_MS, EFFECT_GATE_MODULE, effectEnv, openEffectChannel, spawnGrouped, type EffectName } from './effect-channel.js'
 
 // A fake gate that speaks the documented protocol: line 1 the effect name, line 2 the request, the effect's lines, then {"exit": n}.
 const FAKE_GATE = `
@@ -213,6 +213,38 @@ describe('stopping an effect', () => {
     expect(await stopHanging(config(socketPath), pidfile)).toBeNull()
     const [gate, grandchild] = (await readFile(pidfile, 'utf8')).split(' ').map(Number)
     await vi.waitFor(() => { expect(alive(gate!)).toBe(false); expect(alive(grandchild!)).toBe(false) }, { timeout: 3000 })
+  })
+
+  /** A stopped backup against a host that takes `cleanup` ms to end it (null: never does); what each side saw, in order. */
+  async function stopBackup(cleanup: number | null, killGraceMs?: number) {
+    const path = join(root, `backup-${cleanup}.sock`), seen: string[] = [], sockets: Socket[] = []
+    const host = createServer({ allowHalfOpen: true }, socket => {
+      sockets.push(socket)
+      socket.on('error', () => {}); socket.once('data', () => socket.write('{"progress":true}\n'))
+      socket.on('end', () => { seen.push('stopped'); if (cleanup !== null) setTimeout(() => { seen.push('ended'); socket.end() }, cleanup) })
+    })
+    await new Promise<void>(resolve => host.listen(path, resolve))
+    try {
+      const exit = await new Promise<number | null>(resolve => {
+        const channel = openEffectChannel({ config: { ...config(), backupSocket: path }, effect: 'tenant_backup_effect', scope: 'backup', request: {}, ...(killGraceMs ? { killGraceMs } : {}),
+          onLine: () => { channel.stop(); channel.stop() }, onFault: () => { seen.push('fault') }, onClose: resolve })
+      })
+      return { exit, seen: [...seen, 'closed'] }
+    } finally { sockets.forEach(socket => socket.destroy()); await new Promise(resolve => host.close(resolve)) }
+  }
+
+  it('waits for the host to end a stopped backup, so the next one finds its one connection free', async () => {
+    expect(await stopBackup(200)).toEqual({ exit: null, seen: ['stopped', 'ended', 'closed'] })
+  })
+
+  it('gives up on a host that never ends a stopped backup', async () => {
+    expect(await stopBackup(null, 150)).toEqual({ exit: null, seen: ['stopped', 'closed'] })
+  })
+
+  it('waits longer than the backup unit may take to stop and less than the worker unit and the release allow', async () => {
+    const seconds = async (unit: string) => Number(/^TimeoutStopSec=(\d+)$/m.exec(await readFile(fileURLToPath(new URL(`../../../../deploy/control-plane/${unit}`, import.meta.url)), 'utf8'))![1])
+    expect(BACKUP_STOP_WAIT_MS).toBeGreaterThan(await seconds('liwan-tenant-backup-now@.service') * 1000)
+    expect(BACKUP_STOP_WAIT_MS).toBeLessThan(await seconds('liwan-shared-worker.service') * 1000 / 2)
   })
 
   it('spawnGrouped sends SIGTERM then SIGKILL to a child with no pid, and nothing after it closes', async () => {

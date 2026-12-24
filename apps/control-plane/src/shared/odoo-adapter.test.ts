@@ -141,6 +141,19 @@ describe('an on-demand backup', () => {
     expect(openEffectChannel).not.toHaveBeenCalled()
   })
 
+  it('keeps its place until the host has ended the stopped capture', async () => {
+    const halt = new AbortController(), stop = vi.fn(), settled = vi.fn()
+    vi.mocked(openEffectChannel).mockImplementation(input => { channel = input; return { send: vi.fn(), stop } })
+    const { ended } = await capturing(undefined, halt.signal)
+    void ended.then(settled)
+    halt.abort(new Error('release_in_progress'))
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(settled).not.toHaveBeenCalled()
+    channel.onClose(null)
+    expect(await ended).toBe('release_in_progress')
+  })
+
   it('opens nothing without a socket or once the lease is gone', async () => {
     expect(await (await capturing(undefined, undefined, '')).ended).toBe('backup_unavailable')
     expect(await (await capturing(vi.fn(async (): Promise<void> => { throw new Error('shared_lease_lost') }))).ended).toBe('shared_lease_lost')

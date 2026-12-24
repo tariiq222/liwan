@@ -763,7 +763,7 @@ timeouts and independent checks separate. A tenant's binding comes from the publ
 the schedule. Retirement removes it. A failed source does not prevent work on the remaining sources.
 
 Daily capture is due at 02:15 UTC (05:15 Riyadh), once per source and UTC date. A release hold defers it. A confirmed
-temporary storage failure permits one retry on a later tick that day. A permanent error, unclear interrupted attempt or
+temporary storage failure permits one retry on a later tick that day. A disk without room (`storage_insufficient`) leaves the copy owed, with an alert each time. Any other permanent error, unclear interrupted attempt or
 exhausted retry requires inspection. A missed UTC date is recorded separately. If delivery fails or is interrupted, a later run retries the dated notification. The next day's capture does not repair a missed day. Keep the state directory
 between invocations. The remote daily timestamp is checked so a second tick need not take a duplicate. A cleanup failure
 is reported separately. Freshness is measured after an attempt even when capture fails, within the service's time budget.
@@ -838,10 +838,14 @@ It prunes nothing, writes no run record, daily state or report, and never holds 
 
 - One capture at a time per host (`MaxConnections=1`). A database the scheduled run is copying answers `backup_in_progress`, and one a release holds
   answers `workspace_held`; nothing waits.
+- The disk of the work root must hold two captures at once, the on-demand one beside the scheduled one. When it does not, the later one is refused with
+  `storage_insufficient`; a daily copy refused for that raises its alert and stays owed for the next run.
 - While an on-demand capture copies a database, a scheduled run reports it as busy (see "One backup per database"). `backup_stale` is still raised if the newest copy is
   past the RPO at that moment.
 - Closing the stream (a release drains the worker, the person loses the grant, the workspace is being deleted) ends the capture, aborts its upload and removes its
-  files. The job then ends as failed. A release waits until the unit has ended. The staged files are in `<work root>/on-demand`, which the next on-demand run
+  files on the host. The job then ends as failed. One case leaves something in the bucket: a stop after the upload has finished and before the manifest is written leaves
+  one encrypted object without a manifest. It is never offered for a restore, the retention prune keeps it, and the purge of the deleted workspace removes it.
+  A release waits until the unit has ended. The staged files are in `<work root>/on-demand`, which the next on-demand run
   empties first if a killed one left something there.
 - The answer is a time or one word, never a path, a bucket or a database name. The gate discards the detail of a `backup_failed`: run
   `python3 -B -m deploy.backup capture` for that tenant with the same environment file, or read the alert of the next scheduled run.

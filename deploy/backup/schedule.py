@@ -404,7 +404,8 @@ class Run:
                         completed_daily = replace(owed, state='ok', attempts=attempts)
                         continue  # confirm the inventory before recording success
                     state = replace(owed, state='failed', attempts=attempts)
-                elif code == cli.EXIT_HELD:
+                elif code == cli.EXIT_HELD or payload.get('reason') == StorageInsufficientError.CODE:
+                    # Neither says anything about this copy: an on-demand capture of another workspace may have filled the disk for a while.
                     state = owed
                 else:
                     transient = code == cli.EXIT_TRANSIENT

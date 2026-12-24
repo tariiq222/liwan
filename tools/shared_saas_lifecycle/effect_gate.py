@@ -8,7 +8,8 @@ own stdio (a pipe or a socketpair) and gives it `--scope` itself. One wire proto
     in   line 2  the effect request, at most MAX_REQUEST bytes, without a `config` field, matching the effect's schema
              in effect_schema.py (known keys only, strict identifier patterns; refusal code `request_invalid`); an effect
              this instance's `--scope` does not serve is refused with `effect_scope_refused`
-    in   later   lines the effect reads itself, such as {"proceed": true}; the peer keeps the connection open
+    in   later   lines the effect reads itself, such as {"proceed": true} (dropped by the `backup` instance, whose effect reads
+             none); the peer keeps the connection open
     out  lines   the effect's own lines, relayed unchanged
     out  last    {"exit": <code>}          a socket carries no exit status
 
@@ -411,14 +412,17 @@ def stop_group(child, grace):
     child.wait()
 
 
-def relay(child, reader, in_fd, out_fd, stop, grace, silence):
-    """Two-way relay until the effect ends. Returns the effect's exit code, or None when the peer is gone."""
+def relay(child, reader, in_fd, out_fd, stop, grace, silence, takes_input):
+    """Two-way relay until the effect ends. Returns the effect's exit code, or None when the peer is gone. What the peer sends to an
+    effect that takes no input after its request is read and dropped: a pipe nobody empties would block the relay for good."""
     child_in, child_out = child.stdin.fileno(), child.stdout.fileno()
     pending = b''
     peer_gone = silent = False
     heard = time.monotonic()
 
     def forward(data):
+        if not takes_input:
+            return
         try:
             _write_all(child_in, data)
         except OSError:
@@ -533,7 +537,7 @@ def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_
         child.stdin.flush()
     except OSError:
         pass  # the effect ended before reading; its exit shows below
-    code = relay(child, reader, in_fd, out_fd, stop, grace, silence)
+    code = relay(child, reader, in_fd, out_fd, stop, grace, silence, takes_input=scope != BACKUP_SCOPE)
     for stream in (child.stdin, child.stdout):
         try:
             stream.close()

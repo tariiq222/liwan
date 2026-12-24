@@ -215,7 +215,8 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     return result.state
   }
   /** One workspace's scheduled capture, run now by the gate's backup instance. The stream is closed, which stops the capture, when the
-   * job is no longer this worker's to run, when `stopping` fires and when it takes longer than any capture may. */
+   * job is no longer this worker's to run, when `stopping` fires and when it takes longer than any capture may. A stopped capture settles only
+   * once the host has ended it, so the next one finds its instance free. */
   const capture:NonNullable<SharedFencedAdapter['capture']>=async({job,assertOwned,stopping})=>{
     if(!config.backupSocket)throw Error('backup_unavailable')
     let ownedAt=Date.now()

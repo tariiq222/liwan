@@ -585,12 +585,10 @@ class DeletionSwitchTests(GateCase):
                 self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(), env=env, scope='network')
 
     def test_the_backup_scope_serves_only_the_on_demand_backup_and_no_other_scope_does(self):
-        self.effects.update({name: 'echo' for name in gate.EFFECTS})
+        self.effects.update({**{name: 'echo' for name in gate.EFFECTS}, 'tenant_backup_effect': 'touch'})
         env = {'PATH': '/usr/bin:/bin'}  # no runtime config: this instance reads none and hands none to its effect
-        conn = self.connect({'effect': 'tenant_backup_effect'}, tenant_backup_request(), env=env, scope='backup', validator=schema.validate)
-        self.assertEqual({'request': tenant_backup_request()}, conn.read_line())
-        conn.send({'proceed': True})
-        conn.finish()
+        lines, _ = self.converse({'effect': 'tenant_backup_effect'}, tenant_backup_request(), env=env, scope='backup', validator=schema.validate)
+        self.assertEqual([{'request': tenant_backup_request()}, {'exit': 0}], lines)
         for scope in ('local', 'network', gate.INVALID_SCOPE):
             with self.subTest(scope=scope):
                 self.refused_as('effect_scope_refused', 'tenant_backup_effect', tenant_backup_request(), env=self.flagged(), scope=scope)
@@ -1034,6 +1032,21 @@ class KillTests(GateCase):
         self.assertLess(time.monotonic() - started, 3)
         self.assertFalse(alive(pid))
         conn.finish()
+
+    def test_input_after_a_backup_request_never_blocks_the_hang_up_or_the_stop(self):
+        self.effects['tenant_backup_effect'] = 'termexit'  # it never reads again, so anything passed on would fill its pipe
+        for end in ('hang up', 'stop'):
+            with self.subTest(end=end):
+                conn = self.connect({'effect': 'tenant_backup_effect'}, tenant_backup_request(), env={'PATH': '/usr/bin:/bin'}, scope='backup', grace=5)
+                pid = conn.read_line()['ready']
+                self.addCleanup(lambda pid=pid: alive(pid) and os.kill(pid, 9))
+                flood = threading.Thread(target=lambda: [os.write(conn.in_w, b'x' * 65536) for _ in range(16)], daemon=True)
+                flood.start()
+                flood.join(5)
+                self.assertFalse(flood.is_alive(), 'the gate stopped reading')
+                conn.close_input() if end == 'hang up' else conn.stop.set()
+                conn.finish()
+                self.assertFalse(alive(pid))
 
     def test_an_effect_that_says_nothing_is_stopped_and_named_whatever_the_worker_does(self):
         conn = self.connect({'effect': 'termexit'}, {}, grace=5, silence=0.5)

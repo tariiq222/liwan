@@ -717,6 +717,19 @@ class TestRun(unittest.TestCase):
             self.run_schedule(['a'], later, now=NOON, config=config)
             self.assertEqual([call[call.index('--kind') + 1] for call in later.calls if call[0] == 'capture'], ['hourly', 'daily'])
 
+    def test_a_daily_without_disk_room_alerts_and_stays_owed_while_another_refusal_ends_it(self):
+        for word, state, later_kinds in (('storage_insufficient', 'owed', ['hourly', 'daily']), ('artifact_limit', 'failed', ['hourly'])):
+            with self.subTest(word=word), tempfile.TemporaryDirectory() as work:
+                config = dataclasses.replace(CONFIG, work_root=Path(work))
+                refused = Recorder({('capture', 'a', 'daily'): (cli.EXIT_REFUSED, json.dumps({'status': 'refused', 'reason': word}))})
+                code, alert_calls = self.run_schedule(['a'], refused, now=DAILY_HOUR, config=config)
+                self.assertEqual(code, schedule.EXIT_FAILED)
+                self.assertEqual(alert_calls, [['backup_failed', '--database', 'a', '--reason', f'daily capture failed: {word}']])
+                self.assertEqual(schedule.daily.read(config.daily_path('a')).state, state)
+                later = Recorder()
+                self.run_schedule(['a'], later, now=NOON, config=config)
+                self.assertEqual([call[call.index('--kind') + 1] for call in later.calls if call[0] == 'capture'], later_kinds)
+
     def test_a_tenant_held_past_the_rpo_is_still_reported_stale(self):
         invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, ''),
                            ('age', 'a'): (cli.EXIT_NOT_VERIFIED, STALE_REPORT)})
