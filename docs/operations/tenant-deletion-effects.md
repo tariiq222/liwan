@@ -116,6 +116,37 @@ A real purge is refused with `deletion_disabled` unless the gate's own unit sets
 
 The [OCI 7-day retention rule](environment-bringup.md#a44d-backup-bucket-policy) blocks deletion until seven days after each object's last modification, even while the rule is unlocked. The purge can delete objects past that window but leaves younger objects in place. The window's expiry does not delete them: retry the purge and confirm the prefix is empty. PDPL erasure text must not promise immediate off-site erasure or a deadline that the retention rule can prevent.
 
+### The wait before the purge
+
+A capture reads `retired` from the registry once, before its dump, and uploads much later. One that began just before access was stopped could upload after the purge had answered `empty`, and nothing lists that prefix again. So the control plane does not call the real purge until 25 hours after `stop_access` finished (`CAPTURE_DRAIN_SECONDS` in `tenant-deletion-run.ts`), measured on the database clock. No backup job lives longer than 24 hours, whatever its size (`MAXIMUM_JOB_SECONDS` in `deploy/backup/watch.py`): it is ended at that limit. When the purge runs, every such capture is over, and its final listing is the proof that the prefix is empty.
+
+A job ended at the limit normally reports `stage_ceiling`. When the bucket refuses to abort its multipart upload, it reports a storage error instead and the parts already uploaded remain. The purge cannot see them; the bucket's lifecycle rule for uncommitted uploads is what removes them.
+
+During the wait `purge_offsite` is `pending` with the code `captures_draining` and the end of the wait in its evidence (`until`). The step is looked at every 15 minutes, the request is not flagged stuck for it (the 24-hour rule counts only from the first attempt after the wait), and the final mail waits with it. A restarted worker or a retry does not shorten the wait, and no setting does. If the end of `stop_access` is not recorded, the step fails with `access_not_stopped` and nothing is purged. The dry runs of the preflight and the commit check do not wait.
+
+The wait assumes that:
+
+- every capture of a tenant runs through `python3 -m deploy.backup capture`, which is what puts it under the 24-hour limit;
+- the host that captures reads the registry the control plane publishes. A host that holds a stale copy still sees the tenant as live and can start a capture later; the wait does not cover it.
+
+The manual copy (`capture --kind candidate --db-name ... --filestore ...`) is also skipped (`retired`) for a retired tenant. A copy into the bucket is refused when `LIWAN_TENANT_REGISTRY_PATH` does not name a readable registry. Only a copy into a directory (`--store-root`) is still made without a registry, and no deletion purges that directory.
+
+`python3 -m deploy.backup purge`, run by hand, does not have this wait. Run it only when access was stopped more than 25 hours ago.
+
+To check workspaces that were deleted before this wait existed, list what is left under each retired tenant. The check only reads. Run it from `/opt/liwan/current` on the host that holds `/etc/liwan/tenant-backup.env`, with that file loaded (the capture key it uses cannot delete):
+
+```
+python3 -B - <<'EOF'
+import json, os; from pathlib import Path; from deploy.backup.store import build_store
+store = build_store(None, os.environ)
+rows = json.loads(Path(os.environ['LIWAN_TENANT_REGISTRY_PATH']).read_text())['targets']
+for t in sorted({r['tenantId'] for r in rows if r.get('retired')}):
+    keys = store.list(f'{t}/'); print(t, len(keys), max((k.split('/')[2] for k in keys), default='-'))
+EOF
+```
+
+Each line is the tenant, the number of objects and the newest capture time. Every deleted workspace must show 0; one that is still `deleting` may show more. Compare the names with the control database: `SELECT plan->'offsite'->>'prefix', deleted_at FROM tenant_deletion_requests WHERE state='deleted';`. The listing does not show the parts of an unfinished upload; list those with `oci os multipart list --bucket-name <bucket> --namespace-name <namespace>`.
+
 ## Telephony cell purge
 
 `tenant_telephony_effect` with `operation: 'purge'` asks the telephony cell's agent to empty what the company left in the cell: `DELETE <agent>/internal/tenants/<tenantId>?database=<database>` with the cell's admin token. The request always carries `database` (the tenant's database name, `^[a-z][a-z0-9_]{0,62}$`); the schema refuses a purge without it and refuses it on every other operation. Its `requestId` is the deletion request id of the plan, which the gate checks against its deletion ledger (see Arming). Result: `{state: 'purged' | 'absent', cell_rows_deleted, queue_rows_deleted, sessions_deleted, recordings_deleted}`, or `{state: 'not_configured'}` when neither the agent address nor the token is set in the gate's environment (the step is recorded as skipped), or `{state: 'would_purge'}` for a dry run. One of the two missing, a non-http(s) address with credentials, a query or a fragment, or a token under 32 bytes or with whitespace is `telephony_settings_invalid`; an unreachable agent is `telephony_purge_unreachable`; a non-200 answer, a redirect (never followed) or a malformed body is `telephony_purge_failed`.
@@ -210,7 +241,6 @@ A clean dry run of all stages proves: the plan and its digest, every name guard,
 - `docker compose exec` into `db`, `restore-db`, `odoo` and `restore-odoo`: the argument lists are tested, no container was started.
 - Backup artifacts the control plane writes as `<backupRoot>/<id>.json` (`shared-backup.ts`) are not under `<stateDir>/backups/` and are not removed here.
 - A real `drop` of a bucket and an IAM user: the OCI call shapes are read from Oracle's own SDK (`POST .../actions/batchDeleteObjects`, `GET/DELETE .../u` for multipart uploads), and are proven against the fake OCI in `test_oci_provision.py` and `test_tenant_storage_effect.py`, not against the account.
-- A capture that started before the retirement may still be running outside the settle wait.
 
 ## Order of the steps and what the control plane gates (second review)
 

@@ -32,6 +32,7 @@ const DELETION_CODES = [
   'binding_changed',
   'binding_found',
   'binding_unavailable',
+  'captures_draining',
   'card_delete_failed',
   'card_not_deleted',
   'control_plane_restored',
