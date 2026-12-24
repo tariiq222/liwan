@@ -15,6 +15,7 @@ import json
 import os
 import re
 import signal
+import subprocess
 import time
 import unittest
 from pathlib import Path
@@ -22,8 +23,9 @@ from unittest import mock
 
 from deploy import s3_client
 from deploy.backup import cli, watch
+from deploy.backup.errors import BackupError
 from deploy.s3_client import FilesystemStore
-from deploy.test_backup import ATTACHMENT_BYTES, TENANT, PipelineCase, Runner
+from deploy.test_backup import ATTACHMENT_BYTES, TENANT, PipelineCase
 from tools.shared_saas_lifecycle import tenant_offsite_purge_effect as purge_effect
 from tools.shared_saas_lifecycle.odoo_effect import EffectError
 
@@ -76,16 +78,38 @@ class TestDeletionDrain(PipelineCase):
 
     @contextlib.contextmanager
     def unusable_registry(self, reason: str):
-        """The three ways no registry can be read: the variable is unset, its file is missing, or the file is not a registry."""
+        """The ways no registry can be read: the variable is unset, its file is missing or not a registry, or a publication is pending."""
+        pending = self.root / 'registry.json.pending'
         with mock.patch.dict(os.environ):
             if reason == 'unset':
                 del os.environ[cli.REGISTRY_ENVIRONMENT_VARIABLE]
             elif reason == 'missing':
                 self.registry.unlink()
+            elif reason == 'pending':
+                pending.touch()
             else:
                 self.registry.write_text('{"schemaVersion": 1', encoding='utf-8')
             yield
+        pending.unlink(missing_ok=True)
         self.publish(retired=False)
+
+    @contextlib.contextmanager
+    def decisive_read(self, answer: subprocess.CompletedProcess | Exception):
+        """Only the resolver's read of one tenant gives ``answer``; every other process runs for real. Yields the resolver's calls."""
+        reads, real = [], subprocess.run
+
+        def run(argv, **options):
+            if argv[:2] != ['node', str(cli.REGISTRY_RESOLVER)]:
+                return real(argv, **options)
+            reads.append(argv[2:])
+            if argv[2].startswith('--'):
+                return real(argv, **options)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch.object(subprocess, 'run', run):
+            yield reads
 
     def purge(self, sleep=lambda _seconds: None) -> dict:
         return purge_effect.execute(
@@ -136,7 +160,7 @@ class TestDeletionDrain(PipelineCase):
                 self.assertEqual(len(self.store.list(f'{name}/candidate/')), 3)
 
     def test_a_manual_copy_into_the_bucket_is_refused_when_no_registry_can_be_read(self):
-        for reason in ('unset', 'missing', 'unreadable'):
+        for reason in ('unset', 'missing', 'unreadable', 'pending'):
             name = f'copy_{reason}'
             with self.subTest(reason=reason), self.unusable_registry(reason):
                 code, answer = self.capture_command(candidate_of=name, to_bucket=True)
@@ -144,6 +168,31 @@ class TestDeletionDrain(PipelineCase):
                 self.assertNotEqual(answer.get('status'), 'skipped')
                 self.assertIn('LIWAN_TENANT_REGISTRY_PATH', self.stderr.getvalue())
                 self.assertEqual((self.runner.calls, self.store.list(f'{name}/')), ([], []))
+
+    def test_a_manual_copy_into_the_bucket_is_refused_when_the_read_that_decides_fails_alone(self):
+        def answered(code: int, output: str) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess([], code, output, '')
+
+        live = json.dumps({'database': 'liwan_scratch', 'filestore': 'liwan_scratch', 'retired': False})
+        self.publish(retired=True)
+        for failure, answer in {
+            'unavailable': answered(2, ''),
+            'unknown exit code': answered(1, live),
+            'node itself broken': answered(3, ''),
+            'killed': answered(-9, live),
+            'timeout': subprocess.TimeoutExpired('node', cli.REGISTRY_TIMEOUT_SECONDS),
+            'no node': FileNotFoundError('node'),
+            'no output': answered(0, ''),
+            'not an object': answered(0, '[]'),
+            'no retired': answered(0, '{"database": "liwan_scratch", "filestore": "liwan_scratch"}'),
+            'retired is not a boolean': answered(0, live.replace('false', '"true"')),
+        }.items():
+            with self.subTest(failure=failure), self.decisive_read(answer) as reads:
+                code, _answer = self.capture_command(candidate_of=TENANT, to_bucket=True)
+                self.assertEqual(code, cli.EXIT_REFUSED)
+                self.assertIn('LIWAN_TENANT_REGISTRY_PATH', self.stderr.getvalue())
+                self.assertEqual((self.runner.calls, self.objects()), ([], []))
+                self.assertEqual(reads, [[str(self.registry), TENANT]])
 
     def test_a_manual_copy_into_the_bucket_of_a_retired_tenant_is_skipped(self):
         self.publish(retired=True)
@@ -157,9 +206,11 @@ class TestDeletionDrain(PipelineCase):
                 code, answer = self.capture_command(candidate_of=name, to_bucket=True)
                 self.assertEqual((code, answer['status']), (cli.EXIT_OK, 'captured'))
                 self.assertEqual(len(self.store.list(f'{name}/candidate/')), 3)
+        with self.assertRaises(BackupError):  # every other reader still takes an unbound name for an error
+            cli.registry_binding('unbound')
 
     def test_a_manual_copy_into_a_directory_needs_no_registry(self):
-        for reason in ('unset', 'missing', 'unreadable'):
+        for reason in ('unset', 'missing', 'unreadable', 'pending'):
             name = f'copy_{reason}'
             with self.subTest(reason=reason), self.unusable_registry(reason):
                 code, answer = self.capture_command(candidate_of=name)

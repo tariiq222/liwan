@@ -583,6 +583,20 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(effects.calls).toEqual([])
   })
 
+  it('keeps the clock of a step that defers without a bound, so looks that each defer add up to the 24 hours', async () => {
+    const f = await fixture({ dueNotice: false })
+    await run()
+    await pool.query("UPDATE tenant_deletion_steps SET started_at=now() - interval '23 hours 30 minutes' WHERE request_id=$1", [f.request])
+    const { started_at: clock } = (await steps(f)).preflight
+    await settle(); await run()
+    expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'due_notice_delivered', started_at: clock })
+    expect((await req(f)).stuck_code).toBeNull()
+    // Half an hour later: only a clock that the deferral left alone has reached the limit.
+    await pool.query("UPDATE tenant_deletion_steps SET started_at=started_at - interval '30 minutes' WHERE request_id=$1", [f.request])
+    await settle(); await run()
+    expect((await req(f)).stuck_code).toBe('preflight:due_notice_delivered')
+  })
+
   it('serializes a withdrawal and the commit: exactly one wins and the loser sees the other', async () => {
     for (let i = 0; i < 4; i++) {
       effects = new FakeEffects()

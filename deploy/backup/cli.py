@@ -73,6 +73,7 @@ EXIT_HELD = 75  # EX_TEMPFAIL: try again later
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
 REGISTRY_TIMEOUT_SECONDS = 10
+REGISTRY_UNBOUND = 40  # the resolver read the registry, and it does not bind the tenant
 
 _JSON_OUTPUT: ContextVar[TextIO | None] = ContextVar('backup_cli_json_output', default=None)
 
@@ -260,9 +261,8 @@ def _capture_source(args: argparse.Namespace) -> CaptureSource:
         require(args.db_name is not None, '--filestore needs --db-name: the two name one copy')
         require(args.data_dir is None, '--data-dir and --filestore name two different sources')
         # The copy would land under the prefix the tenant's deletion purges; a name the registry does not bind is allowed.
-        if args.store_root is None:
-            _require_readable_registry()
-        if _tenant_is_retired(args):
+        retired = _bucket_copy_is_retired(args.tenant) if args.store_root is None else _tenant_is_retired(args)
+        if retired:
             raise TenantRetiredError(args.tenant)
         filestore = validate_filestore(args.filestore, args.db_name)
         return CaptureSource(args.db_name, DirectoryBucket(filestore), args.pg_dump,
@@ -272,12 +272,20 @@ def _capture_source(args: argparse.Namespace) -> CaptureSource:
     return _registry_source(args)
 
 
-def _require_readable_registry() -> None:
-    """Refuse a copy into the bucket when nothing can say whether its tenant was deleted: the deletion purges only there."""
+def _bucket_copy_is_retired(tenant: str) -> bool:
+    """Whether the registry marks the tenant of a copy into the bucket retired; a name it does not bind is not.
+
+    One read decides, and any doubt refuses the copy (``_tenant_is_retired`` answers no): the deletion purged that prefix.
+    """
     try:
-        require(registry_path().is_file(), 'the tenant registry does not exist')
-        registry_tenants()
-    except (OSError, BackupError) as error:
+        code, output = resolve_registry(['node', str(REGISTRY_RESOLVER), str(registry_path()), tenant])
+        if code == REGISTRY_UNBOUND:
+            return False
+        require(code == 0, 'tenant registry is unavailable')
+        retired = json.loads(output)['retired']
+        require(isinstance(retired, bool), 'the tenant registry binding is malformed')
+        return retired
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, BackupError) as error:
         raise BackupError(
             f'a copy into the backup bucket needs {REGISTRY_ENVIRONMENT_VARIABLE} to name a readable tenant registry') from error
 
