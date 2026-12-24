@@ -119,6 +119,16 @@ class TestPrepaidRefundClock(FailedDeliveryMoves, DealCase):
         self.assertEqual((subscription.status, charge.settlement, charge.invoice_id), ('active', 'manual', move.id))
         self.assertEqual((move.state, move.amount_residual), ('posted', 150.0))
 
+    def credited_half(self):
+        """``(subscription, prepayment, receivable)`` of a half prepaid deal: the open receivable is that of the posted credit
+        note of its whole invoice."""
+        self.today = self.START
+        _order, subscription, move = self.half_prepaid()
+        prepayment = self.env['account.payment'].search([('liwan_subscription_id', '=', subscription.id)])
+        note = move._reverse_moves([{'date': move.date, 'invoice_date': move.invoice_date}])
+        note.action_post()
+        return subscription, prepayment, note.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+
     # ---- before the first invoice ----
 
     def test_a_deal_paid_in_full_is_due_before_its_first_invoice(self):
@@ -259,13 +269,25 @@ class TestPrepaidRefundClock(FailedDeliveryMoves, DealCase):
     def test_what_a_credit_note_of_the_open_invoice_paid_out_is_not_due_again(self):
         for amount, due in ((100.0, True), (150.0, False)):
             with self.subTest(amount=amount):
-                self.today = self.START
-                _order, subscription, move = self.half_prepaid()
-                prepayment = self.env['account.payment'].search([('liwan_subscription_id', '=', subscription.id)])
-                note = move._reverse_moves([{'date': move.date, 'invoice_date': move.invoice_date}])
-                note.action_post()
-                receivable = note.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+                subscription, prepayment, receivable = self.credited_half()
                 (receivable | self.pay_out(prepayment, amount)._liwan_open_receivables()).reconcile()
+                self.delivery_fails(subscription)
+                self.assertEqual(self.clock_at(subscription, HOURS), due)
+                self.assertEqual(self.announced(subscription), (int(due), int(not due)))
+
+    def test_what_a_bank_statement_line_paid_out_on_the_credit_note_is_not_due_again(self):
+        """The bank line is matched straight to the credit note, so no payment exists: 300 is the whole note, 150 the money."""
+        for amount, due in ((100.0, True), (150.0, False), (300.0, False)):
+            with self.subTest(amount=amount):
+                subscription, prepayment, receivable = self.credited_half()
+                bank_line = self.env['account.bank.statement.line'].create({
+                    'journal_id': prepayment.journal_id.id, 'date': receivable.date, 'payment_ref': 'given back',
+                    'partner_id': receivable.partner_id.id, 'amount': -amount, 'counterpart_account_id': receivable.account_id.id,
+                })
+                returned = bank_line.move_id.line_ids.filtered(lambda line: line.account_id == receivable.account_id)
+                self.assertEqual((returned.debit, bool(returned.payment_id)), (amount, False))
+                (receivable | returned).reconcile()
+                self.assertEqual(receivable.amount_residual, amount - 300.0)
                 self.delivery_fails(subscription)
                 self.assertEqual(self.clock_at(subscription, HOURS), due)
                 self.assertEqual(self.announced(subscription), (int(due), int(not due)))
@@ -380,6 +402,23 @@ class TestPrepaidRefundClock(FailedDeliveryMoves, DealCase):
         self.assertEqual((self.money_left(subscription), self.clock_of(subscription)), (0.0, (False, False)))
         self.hourly_run(HOURS + 1)
         self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, False), (1, 0)))
+
+    def test_a_refund_after_the_receivable_account_changed_is_recorded_and_the_money_stays_due(self):
+        order, subscription = self.prepaid_deal()
+        own = subscription.liwan_prepayment_line_ids.account_id
+        self.delivery_fails(subscription)
+        self.ended_and_cancelled(order, subscription)
+        self.hourly_run(HOURS)
+        order.partner_id.with_company(self.company).property_account_receivable_id = own.copy({'code': '199997'})
+        self.refund_in_sales(order, 300.0, 'GW-MOVED')
+        refund = order.transaction_ids.child_transaction_ids
+        self.assertEqual((refund.operation, refund.state, refund.provider_reference), ('refund', 'done', 'GW-MOVED'))
+        self.assertEqual((refund.payment_id.payment_type, refund.payment_id.amount), ('outbound', 300.0))
+        given_back = refund.payment_id._liwan_open_receivables()
+        self.assertEqual((given_back.amount_residual, given_back.account_id == own), (300.0, False))
+        self.assertEqual((self.money_left(subscription), self.clock_of(subscription)), (300.0, (self.MARKED, self.MOMENT)))
+        self.hourly_run(HOURS + 1)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
 
     def test_processing_a_refund_again_changes_nothing(self):
         self.seats.liwan_refund_amounts = 'any'
