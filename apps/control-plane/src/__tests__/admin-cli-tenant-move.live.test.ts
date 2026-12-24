@@ -13,7 +13,7 @@ import type { DeletionEffects } from '../commercial/tenant-deletion-effects.js'
 import { buildDeletionPlan, planDigestOf } from '../commercial/tenant-deletion-plan.js'
 import { runTenantDeletions } from '../commercial/tenant-deletion-run.js'
 import type { Config } from '../config.js'
-import { createPool, loadMigrations, migrate, transaction } from '../db.js'
+import { createPool, migrate, transaction } from '../db.js'
 import { writeSourceStatus } from '../entitlements/lifecycle.js'
 import { grantPermanentEntitlement } from '../entitlements/manual.js'
 import { declareWriter, switchSource, type TenantSource } from '../entitlements/source.js'
@@ -29,6 +29,7 @@ import { client as vendorApi, setup, url } from './commercial-helpers.js'
 import { runAdminCli } from './helpers/admin-cli.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
 import { heldAt, waitsForLock } from './helpers/lock-race.js'
+import { migrateBelow } from './helpers/migrations.js'
 import { vendorAccount } from './helpers/vendor-session.js'
 
 vi.setConfig({ testTimeout: 90_000 })
@@ -568,19 +569,7 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
     beforeAll(async () => {
       before = await newDatabase('movebefore')
       const pool = createPool(databaseUrl(before), { max: 1 })
-      try {
-        await transaction(pool, async client => {
-          await client.query('CREATE TABLE schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
-          for (const [version, body] of await loadMigrations()) {
-            if (version >= MOVE_VERSION) continue
-            // An empty database has no payment token to seal; the data-step migrations only check that the step is open.
-            await client.query("SET LOCAL liwan.seal_payment_tokens = 'on'")
-            await client.query(body)
-            await client.query("SET LOCAL liwan.seal_payment_tokens = 'off'")
-            await client.query('INSERT INTO schema_migrations(version) VALUES($1)', [version])
-          }
-        })
-      } finally { await pool.end() }
+      try { await migrateBelow(pool, MOVE_VERSION) } finally { await pool.end() }
     })
     afterEach(async () => { for (const pool of pools.splice(0)) await pool.end() })
 
@@ -602,6 +591,29 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
       await on.pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,status) VALUES($1,'Unbound','saas',$2,$3,true,'active')", [id, hostingModel, `move-${id}`])
       return id
     }
+    const retire = (on: Plane, w: Workspace) => on.pool.query('UPDATE shared_registry_bindings SET enabled=false,retired=true,registry_revision=registry_revision+1 WHERE control_tenant_id=$1', [w.id])
+    const setStatus = (on: Plane, w: Workspace, status: string) => on.pool.query('UPDATE tenants SET status=$2,operations_enabled=false WHERE id=$1', [w.id, status])
+    /** A deletion request of the workspace that is `deleting`, with its plan frozen. */
+    async function deleting(on: Plane, w: Workspace): Promise<string> {
+      const customer = await customerOf(on, w), request = randomUUID()
+      const plan = await buildDeletionPlan(on.pool, { id: request, customer_id: customer })
+      await on.pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
+        VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),$3,$4,'not_cancellable','no_subscription')`, [request, customer, plan, planDigestOf(plan)])
+      return request
+    }
+    /** One pass of the deletion runner; returns the state of each step of the request. The gate lets a deletion run and refuses the workspace's identity, so a run stops at its commit, before anything is deleted. */
+    async function runDeletion(on: Plane, request: string): Promise<Record<string, string>> {
+      const armed = { state: 'armed' as const, armedAt: 0, matureAt: 0, expiresAt: Number.MAX_SAFE_INTEGER }
+      const effects: Pick<DeletionEffects, 'arm' | 'status' | 'stage'> = { arm: async () => armed, status: async () => armed, stage: async () => ({ verdict: 'refused', code: 'identity_marker_mismatch' }) }
+      await runTenantDeletions({ pool: on.pool, config: { installationId: 'tenant-move-test' } as Config, effects: effects as DeletionEffects, enabled: true, registryPath: registry })
+      return Object.fromEntries((await on.pool.query('SELECT step,state FROM tenant_deletion_steps WHERE request_id=$1', [request])).rows.map(row => [row.step, row.state]))
+    }
+    /** Disables the route of a workspace as the vendor does. */
+    async function disableRoute(on: Plane, w: Workspace) {
+      const { registry_revision: revision } = await binding(on, w)
+      await publishRegistryMutation(on.pool, registry, vendor, { controlTenantId: w.id, expectedSnapshotRevision: (await published()).snapshotRevision, reason: 'Disable the route',
+        target: { host: w.host, tenantId: w.slug, database: w.database, filestore: w.database, enabled: false, retired: false, registryRevision: revision + 1 } })
+    }
     const models = async (on: Plane) => Object.fromEntries((await on.pool.query('SELECT id,hosting_model FROM tenants')).rows.map(row => [row.id, row.hosting_model]))
 
     it('makes a dedicated tenant with a binding, enabled or not, a shared one, keeps its route published, and leaves the others as they were', async () => {
@@ -621,22 +633,44 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
       expect(await publishedTarget(disabled)).toMatchObject({ host: disabled.host, enabled: false })
     })
 
-    it('refuses a customer-hosted tenant with a binding, enabled or not, by its id, changes nothing, and runs once it is settled', async () => {
+    it('settles a deleted customer-hosted tenant by its binding, and leaves one without a binding as it was', async () => {
+      const on = await at103(), w = await bound(on, 'customer_hosted'), hosted = await unbound(on, 'customer_hosted')
+      await retire(on, w)
+      await setStatus(on, w, 'deleted')
+      expect(await migrate(on.pool)).toMatchObject({ before: MOVE_VERSION - 1 })
+      expect(await models(on)).toEqual({ [w.id]: 'shared_managed', [hosted]: 'customer_hosted' })
+    })
+
+    it('refuses a live customer-hosted tenant with a binding, changes nothing, and names the SQL that settles it', async () => {
       const on = await at103()
-      const contradictory = [await bound(on, 'customer_hosted'), await bound(on, 'customer_hosted', false)]
-      const dedicated = await bound(on, 'dedicated_managed'), hosted = await unbound(on, 'customer_hosted')
+      const routed = await bound(on, 'customer_hosted'), disabled = await bound(on, 'customer_hosted', false), leaving = await bound(on, 'customer_hosted')
+      await retire(on, leaving)
+      await setStatus(on, leaving, 'deleting')
+      const deleted = await bound(on, 'customer_hosted', false), dedicated = await bound(on, 'dedicated_managed'), hosted = await unbound(on, 'customer_hosted')
+      await setStatus(on, deleted, 'deleted')
       const rows = await dump(on)
 
       const refusal = await migrate(on.pool).then(() => 'migrated', error => (error as Error).message)
       expect(refusal).toContain('customer_hosted_with_shared_binding')
-      for (const w of contradictory) expect(refusal).toContain(w.id)
-      for (const id of [dedicated.id, hosted]) expect(refusal).not.toContain(id)
+      const correction = /UPDATE tenants [^;]*;/.exec(refusal)?.[0] ?? ''
+      for (const w of [routed, disabled, leaving]) expect(correction).toContain(w.id)
+      for (const id of [deleted.id, dedicated.id, hosted]) expect(refusal).not.toContain(id)
       // The rows of schema_migrations are among them: the database is still at version 103.
       expect(await dump(on)).toEqual(rows)
 
-      await on.pool.query("UPDATE tenants SET hosting_model='shared_managed' WHERE id=ANY($1)", [contradictory.map(w => w.id)])
+      expect((await on.pool.query(correction)).rowCount).toBe(3)
       expect(await migrate(on.pool)).toMatchObject({ before: MOVE_VERSION - 1 })
-      expect(await models(on)).toMatchObject({ [dedicated.id]: 'shared_managed', [hosted]: 'customer_hosted' })
+      expect(await models(on)).toEqual({ ...Object.fromEntries([routed, disabled, leaving, deleted, dedicated].map(w => [w.id, 'shared_managed'])), [hosted]: 'customer_hosted' })
+
+      // The rest of the message: one that the customer really hosts is recorded so afterwards, and the next publication leaves it out.
+      await vendorAccount(on.pool, ['sales_manager', 'operations'], vendor.actorUid)
+      await publish(on)
+      await disableRoute(on, routed)
+      await on.pool.query("UPDATE tenants SET hosting_model='customer_hosted' WHERE id=$1", [routed.id])
+      await disableRoute(on, dedicated)
+      expect(await publishedTarget(routed)).toBeUndefined()
+      expect(await publishedTarget(dedicated)).toMatchObject({ enabled: false })
+      await expect(disableRoute(on, routed)).rejects.toMatchObject({ code: 'tenant_hosted_elsewhere' })
     })
 
     it('leaves a route that a registry mutation can disable', async () => {
@@ -644,8 +678,7 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
       await migrate(on.pool)
       await vendorAccount(on.pool, ['sales_manager', 'operations'], vendor.actorUid)
       await publish(on)
-      await publishRegistryMutation(on.pool, registry, vendor, { controlTenantId: w.id, expectedSnapshotRevision: (await published()).snapshotRevision, reason: 'Disable the route',
-        target: { host: w.host, tenantId: w.slug, database: w.database, filestore: w.database, enabled: false, retired: false, registryRevision: 2 } })
+      await disableRoute(on, w)
       expect(await binding(on, w)).toMatchObject({ enabled: false, registry_revision: 2 })
       expect(await publishedTarget(w)).toMatchObject({ enabled: false })
     })
@@ -654,19 +687,26 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
       const on = await at103(), w = await bound(on, 'dedicated_managed', enabled)
       await migrate(on.pool)
       await publish(on)
-      const customer = await customerOf(on, w), request = randomUUID()
-      const plan = await buildDeletionPlan(on.pool, { id: request, customer_id: customer })
-      await on.pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
-        VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),$3,$4,'not_cancellable','no_subscription')`, [request, customer, plan, planDigestOf(plan)])
-      // The gate lets the deletion run and refuses the workspace's identity, so the run stops at its commit, before anything is deleted.
-      const armed = { state: 'armed' as const, armedAt: 0, matureAt: 0, expiresAt: Number.MAX_SAFE_INTEGER }
-      const effects: Pick<DeletionEffects, 'arm' | 'status' | 'stage'> = { arm: async () => armed, status: async () => armed, stage: async () => ({ verdict: 'refused', code: 'identity_marker_mismatch' }) }
-      await runTenantDeletions({ pool: on.pool, config: { installationId: 'tenant-move-test' } as Config, effects: effects as DeletionEffects, enabled: true, registryPath: registry })
-
-      const steps = (await on.pool.query('SELECT step,state FROM tenant_deletion_steps WHERE request_id=$1', [request])).rows
-      expect(Object.fromEntries(steps.map(row => [row.step, row.state]))).toEqual({ preflight: 'done', stop_access: 'done', commit: 'pending' })
+      expect(await runDeletion(on, await deleting(on, w))).toEqual({ preflight: 'done', stop_access: 'done', commit: 'pending' })
       expect(await binding(on, w)).toMatchObject({ enabled: false, retired: true })
       expect(await publishedTarget(w)).toMatchObject({ enabled: false, retired: true })
+    })
+
+    it('lets a deletion that was withdrawn after it had retired the route reinstate it', async () => {
+      const on = await at103(), w = await bound(on, 'dedicated_managed')
+      const request = await deleting(on, w)
+      // What the release before left: access stopped, then the request withdrawn before the commit.
+      await on.pool.query("INSERT INTO tenant_deletion_steps(request_id,step,state,evidence) VALUES($1,'stop_access','done',$2)", [request, { prior: { registry_enabled: true, operations_enabled: true, tenant_status: 'active' } }])
+      await retire(on, w)
+      await setStatus(on, w, 'deleting')
+      await on.pool.query("UPDATE tenant_deletion_requests SET state='withdrawn',withdrawn_at=now(),withdrawn_by='vendor',withdrawn_actor='t',withdraw_reason='Kept' WHERE id=$1", [request])
+
+      await migrate(on.pool)
+      await publish(on)
+      expect(await runDeletion(on, request)).toEqual({ stop_access: 'done', reinstate: 'done' })
+      expect(await binding(on, w)).toMatchObject({ enabled: true, retired: false, registry_revision: 3 })
+      expect(await publishedTarget(w)).toMatchObject({ enabled: true, retired: false })
+      expect((await on.pool.query('SELECT status,operations_enabled FROM tenants WHERE id=$1', [w.id])).rows).toEqual([{ status: 'active', operations_enabled: true }])
     })
   })
 })
