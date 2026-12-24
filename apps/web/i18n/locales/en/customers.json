@@ -306,7 +306,10 @@
         "inbox_campaign_recipients": "Campaign deliveries",
         "payment_orders": "Payment orders",
         "payment_order_lines": "Payment order lines",
+        "payment_order_signatures": "Order signatures",
+        "payment_contact_signatures": "Contact signatures on another customer's orders",
         "payment_transactions": "Payment transactions",
+        "payment_contact_transactions": "Contact payments on another customer's records",
         "payment_tokens": "Saved payment cards"
       },
       "keptWhy": {
@@ -317,7 +320,9 @@
         "inbox_conversations": "The conversation stays without its texts to prove how contact went.",
         "inbox_consent": "Proof of the customer's consent or refusal must be kept.",
         "payment_orders": "Payment orders feed tax returns and accounting documents.",
-        "payment_order_lines": "Order lines follow their order."
+        "payment_order_lines": "Order lines follow their order.",
+        "payment_contact_signatures": "Kept as part of the other customer's record. A request made for the contact itself covers it.",
+        "payment_contact_transactions": "Kept as part of the other customer's payment record. A request made for the contact itself covers it."
       },
       "notCoveredKeys": {
         "chatter_history": "The history of notes and changes on records",
