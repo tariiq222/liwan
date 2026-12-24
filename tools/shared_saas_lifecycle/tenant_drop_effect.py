@@ -13,19 +13,27 @@ states and counts. Nothing returned or logged holds a secret, a file name below 
 
 The reservation files under `<stateDir>/reservations/` are never touched: they are the tombstone that keeps the
 name from being reused. See docs/operations/tenant-deletion-effects.md for the stage contracts.
+
+A release keeps a copy of every workspace beside it (`deploy/release/databases.py`). The copies of this tenant go with what they
+were made from, by the names derived from `plan.database` and never from a record of the release: a copy that no record names
+goes too. `verify` lists what is left once the live database is gone.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
 import unicodedata
 
+from deploy.backup.tenant_restore import WORK_DIRECTORY_PREFIX as RESTORE_WORK_PREFIX
+from deploy.release import databases as release_copies
 from deploy.release.tenant_postgres import session_role
 from tools.shared_saas_lifecycle import tenant_drop_files as files
 from tools.shared_saas_lifecycle.odoo_effect import (
@@ -48,6 +56,15 @@ CONFIG_KEYS = frozenset({'schemaVersion', 'projectName', 'composeFile', 'envFile
 OPTIONAL_CONFIG_KEYS = frozenset({'aiEgressDir'})
 SERVICES = {'tenant': ('db', 'odoo'), 'restore': ('restore-db', 'restore-odoo')}
 FENCE_WAIT_SECONDS = 30
+# The copies of a workspace beside the live one, by the word `verify` reports each with, and how each name follows from the
+# database's. The removal and the proof both walk these tables: a new kind of copy is one row.
+DATABASE_COPIES = {'release_snapshot': release_copies.snapshot_name}
+FILESTORE_COPIES = {
+    'filestore_pre': lambda database: database + release_copies.FILESTORE_SNAPSHOT_SUFFIX,
+    'filestore_failed': lambda database: database + release_copies.FILESTORE_FAILED_SUFFIX,
+}
+RELEASE_OWNER = 0  # the release command runs as root; tests name their own account
+MAX_COPIES_MARKER = 65536
 
 # Non-secret refusal codes that may cross the boundary; anything else is reported as `tenant_drop_failed`.
 ERROR_CODES = frozenset({
@@ -394,16 +411,19 @@ class TenantDrop:
         payload = files.filestore_payload(self.backend.data_dir(service), name, self.plan['requestId'], dry_run)
         return self.backend.filestore(service, payload)
 
-    def _remove_filestore(self, service, name, stage):
-        """Observe (dry), permit, rename and remove, observe again. The same call serves a dry run."""
-        seen = self._files(service, name, dry_run=True)
-        if seen['state'] == 'absent' or self.dry_run:
-            return seen
+    def _remove_filestores(self, service, names, stage):
+        """Observe every name (dry), permit, rename and remove each, observe all again; the evidence by name. A name that is refused
+        (a link, an ambiguous twin) refuses before the first removal. The same call serves a dry run."""
+        evidence = {name: self._files(service, name, dry_run=True) for name in names}
+        present = [name for name in names if evidence[name]['state'] != 'absent']
+        if not present or self.dry_run:
+            return evidence
         self._permit(stage)
-        done = self._files(service, name, dry_run=False)
-        if self._files(service, name, dry_run=True)['state'] != 'absent':
+        for name in present:
+            evidence[name] = self._files(service, name, dry_run=False)
+        if any(self._files(service, name, dry_run=True)['state'] != 'absent' for name in names):
             raise EffectError('files_still_present')
-        return done
+        return evidence
 
     def _remove_tree(self, parent, name, pattern, stage):
         if not self._directory_present(parent):
@@ -476,12 +496,13 @@ class TenantDrop:
         """Cheap and read-only: one verdict (`ok`, `refused` or `absent`) with the facts that decided it.
 
         `ok` means a drop would pass its identity gate now. A refusal is returned, not raised, so a caller can log
-        every fact; name and plan errors still raise because nothing can be said about a database then.
+        every fact; name and plan errors still raise because nothing can be said about a database then. `absent` comes
+        with `remaining`, the copies this host still holds (`_remaining`); only an empty list says that none is left.
         """
         database = validate_tenant_database(self.plan)
         state = self._database_state('db', database)
         if state is None:
-            return {'database': database, 'verdict': 'absent'}
+            return {'database': database, 'verdict': 'absent', 'remaining': self._remaining(database)}
         if not state['allow']:
             if state['stamp'] == self.stamp:
                 return {'database': database, 'verdict': 'ok', 'fenced': True}
@@ -490,6 +511,54 @@ class TenantDrop:
         if code:
             return {'database': database, 'verdict': 'refused', 'code': code, 'fenced': False, 'checks': checks}
         return {'database': database, 'verdict': 'ok', 'fenced': False, 'checks': checks}
+
+    def _remaining(self, database):
+        """One word for each copy of an absent workspace that is still on this host, each looked up by its exact name. What cannot
+        be read raises, or for the release's work is reported as held: it never reads as nothing left."""
+        try:
+            entries = os.listdir(self.state_dir)
+        except OSError:
+            raise EffectError('path_invalid') from None
+        filestores = {'filestore': database, **self._names(FILESTORE_COPIES, database)}
+        held = {
+            **{word: self._exists('db', name) for word, name in self._names(DATABASE_COPIES, database).items()},
+            **{word: self._files('odoo', name, dry_run=True)['state'] != 'absent' for word, name in filestores.items()},
+            'restore_work': any(entry.startswith(f'{RESTORE_WORK_PREFIX}{database}-') for entry in entries),
+            'release_work': release_copies.COPIES_DIRECTORY in entries and self._release_may_hold(database),
+        }
+        return [word for word, present in held.items() if present]
+
+    @staticmethod
+    def _names(copies, database):
+        return {word: name_of(database) for word, name_of in copies.items()}
+
+    def _release_may_hold(self, database):
+        """Whether a marker of the release names this database, or the markers cannot be trusted or read."""
+        try:
+            directory = os.open(self.state_dir / release_copies.COPIES_DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                if not release_copies.only_owner_writes(os.fstat(directory), RELEASE_OWNER):
+                    return True
+                # Another name is what a killed atomic write left: its run had copied nothing yet.
+                markers = [name for name in os.listdir(directory) if name.endswith(release_copies.COPIES_MARKER_SUFFIX)]
+                named = [release_copies.marked_databases(self._read_copies_marker(directory, name)) for name in markers]
+            finally:
+                os.close(directory)
+        except (OSError, ValueError):
+            return True
+        return any(database in names for names in named)
+
+    @staticmethod
+    def _read_copies_marker(directory, name):
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            info = os.fstat(descriptor)
+            if (not stat.S_ISREG(info.st_mode) or info.st_size > MAX_COPIES_MARKER
+                    or not release_copies.only_owner_writes(info, RELEASE_OWNER)):
+                raise ValueError('copies_marker_rejected')
+            return json.loads(os.read(descriptor, MAX_COPIES_MARKER))
+        finally:
+            os.close(descriptor)
 
     def stamp_marker(self):
         """Backfill the control-tenant marker of an existing tenant that has none. Never overwrites a value.
@@ -522,25 +591,33 @@ class TenantDrop:
         return {'database': database, 'state': 'stamped', 'checks': again}
 
     def drop_database(self):
+        """The copies of the database go first, so a run killed in between resumes with the live database still there to prove
+        the identity from. With no live database left, the copies go by their names."""
         database = validate_tenant_database(self.plan)
+        copies = self._names(DATABASE_COPIES, database)
+        absent = {'state': 'absent', 'sessionsTerminated': 0}
         proven = self._prove_identity(database)
-        if proven is None:
-            return {'database': database, 'state': 'absent', 'sessionsTerminated': 0}
         if self.dry_run:
-            return {'database': database, **self._drop_database('db', database)}
+            return {'database': database, **self._drop_database('db', database), 'copies': self._drop_copies(copies)}
+        if proven is None and not any(self._exists('db', name) for name in copies.values()):
+            return {'database': database, **absent, 'copies': dict.fromkeys(copies, absent)}
         self._permit('drop-database')
         # Authority and database content are both current: prove again after the permit.
         proven = self._prove_identity(database)
         if proven is None:
-            return {'database': database, 'state': 'absent', 'sessionsTerminated': 0}
+            return {'database': database, **absent, 'copies': self._drop_copies(copies)}
         sessions = self._sessions('db', database)
         if not proven['fenced']:
             self._stamp_database(database)
             self._fence('db', database, quote_identifier(database))
+        dropped = self._drop_copies(copies)
         result = self._drop_database('db', database)
         if result['state'] == 'dropped':
             result['sessionsTerminated'] = max(result['sessionsTerminated'], sessions)
-        return {'database': database, **result}
+        return {'database': database, **result, 'copies': dropped}
+
+    def _drop_copies(self, copies):
+        return {word: self._drop_database('db', name) for word, name in copies.items()}
 
     def _stamp_database(self, database):
         """Written only after a full successful identity check: a fenced database can be resumed without a connection."""
@@ -550,12 +627,15 @@ class TenantDrop:
             raise EffectError('database_fence_failed') from None
 
     def remove_filestore(self):
+        """The live files and their copies, under one permit."""
         database = validate_tenant_database(self.plan)
-        if self._exists('db', database):
-            if self.dry_run:
-                return {'name': database, 'blockedBy': 'database_still_present', **self._files('odoo', database, dry_run=True)}
+        blocked = self._exists('db', database)
+        if blocked and not self.dry_run:
             raise EffectError('database_still_present')
-        return {'name': database, **self._remove_filestore('odoo', database, 'remove-filestore')}
+        copies = self._names(FILESTORE_COPIES, database)
+        evidence = self._remove_filestores('odoo', (database, *copies.values()), 'remove-filestore')
+        return {'name': database, **({'blockedBy': 'database_still_present'} if blocked else {}),
+                **evidence[database], 'copies': {word: evidence[name] for word, name in copies.items()}}
 
     def _prove_restore_copy(self, name):
         """A copy is dropped only when the marker inside it names THIS tenant (a restore carries the source's marker)."""
@@ -616,7 +696,7 @@ class TenantDrop:
             copies.append({
                 'name': name,
                 'database': self._drop_database('restore-db', name),
-                'filestore': self._remove_filestore('restore-odoo', name, 'remove-restore-copies'),
+                'filestore': self._remove_filestores('restore-odoo', (name,), 'remove-restore-copies')[name],
                 'classification': self._remove_file(self.state_dir / 'classifications', name + '.json', 'remove-restore-copies'),
                 'restoreEffect': self._remove_file(self.state_dir / 'restore-effects', name + '.json', 'remove-restore-copies'),
             })

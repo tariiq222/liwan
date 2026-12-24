@@ -19,6 +19,7 @@ import unittest
 from unittest import mock
 import uuid
 
+from deploy.release import databases as release_copies
 from tools.shared_saas_lifecycle import tenant_drop_effect as effect
 from tools.shared_saas_lifecycle import tenant_drop_files as files
 from tools.shared_saas_lifecycle.odoo_effect import EffectError
@@ -296,6 +297,17 @@ class FilesModuleTests(unittest.TestCase):
         shutil.rmtree(self.data / 'filestore')
         self.assertEqual(self.operation('liwan_drop_test_a')['state'], 'absent')
 
+    def test_the_files_module_accepts_only_the_suffixes_the_release_uses(self):
+        suffixes = (release_copies.FILESTORE_SNAPSHOT_SUFFIX, release_copies.FILESTORE_FAILED_SUFFIX)
+        self.assertEqual([name_of('acme') for name_of in effect.FILESTORE_COPIES.values()], ['acme' + suffix for suffix in suffixes])
+        for suffix in ('', *suffixes):
+            store = self.populate('acme' + suffix)
+            self.assertEqual(self.operation('acme' + suffix)['state'], 'removed')
+            self.assertFalse(store.exists())
+        for suffix in ('.old', '.pre.failed', '.pre.pre', '.pre2', '.PRE', '.', '.deleting-' + self.REQUEST, '.pre/..', '.pre\n', ' .pre', '-pre'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.operation('acme' + suffix), {'refused': 'name_invalid'})
+
     def test_a_crash_between_rename_and_remove_is_finished_on_resume(self):
         store = self.populate('liwan_drop_test_a')
         with mock.patch.object(files, '_remove_tree', side_effect=files.FileRefused('remove_failed')):
@@ -547,7 +559,7 @@ class RealDropTests(unittest.TestCase):
         self.plan = make_plan(self.database)
 
     def tearDown(self):
-        for name in self.cluster.sql('postgres', "SELECT datname FROM pg_database WHERE datname LIKE 'liwan\\_drop\\_test\\_%' OR datname LIKE 'liwan\\_scratch\\_%'").split():
+        for name in self.cluster.sql('postgres', "SELECT datname FROM pg_database WHERE datname LIKE 'liwan\\_drop\\_test\\_%' OR datname LIKE 'liwan\\_scratch\\_%' OR datname LIKE 'liwan\\_pre\\_%'").split():
             self.cluster.sql('postgres', f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
     # ---- fixtures -------------------------------------------------------------------------------------
@@ -567,6 +579,42 @@ class RealDropTests(unittest.TestCase):
         (store / 'tenant_exports').mkdir()
         (store / 'tenant_exports' / 'export.zip').write_bytes(b'archive')
         return store
+
+    def create_snapshot(self, database=None):
+        """The snapshot a release takes of an existing database, by the release's own statements."""
+        database = database or self.database
+        self.cluster.sql('postgres', release_copies.snapshot_sql(database))
+        return release_copies.snapshot_name(database)
+
+    def create_copy_of_files(self, suffix, database=None):
+        """A copy beside the live files that shares their content through hard links, as `cp -al` makes it."""
+        store = self.root / 'data' / 'filestore' / (database or self.database)
+        return Path(shutil.copytree(store, store.with_name(store.name + suffix), copy_function=os.link))
+
+    def create_restore_work(self, database=None):
+        work = self.state / f'.restore-original-{database or self.database}-abc_1234'  # the name `deploy/test_restore_original.py` pins
+        work.mkdir(mode=0o700)
+        (work / 'database.dump').write_bytes(b'decrypted')
+        return work
+
+    def mark_release_copies(self, *names, commit='a' * 40):
+        """The marker a release run leaves while it may hold plain copies; the test's account stands in for root."""
+        patcher = mock.patch.object(effect, 'RELEASE_OWNER', os.getuid())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        marker = release_copies.copies_marker(self.state, 'default', commit)
+        marker.parent.mkdir(mode=0o755, exist_ok=True)
+        marker.write_text(json.dumps(release_copies.copies_payload(list(names))))
+        marker.chmod(0o644)
+        return marker
+
+    def remaining(self, **options):
+        result = self.run_stage('verify', **options)
+        self.assertEqual(result['verdict'], 'absent')
+        return result['remaining']
+
+    def filestores(self):
+        return sorted(path.name for path in (self.root / 'data' / 'filestore').iterdir())
 
     def create_backup(self, backup_id=None, tenant='acme'):
         """A local console backup as the backup effect leaves it: `reservation.json` and `store/<tenant>/candidate/<stamp>/...`."""
@@ -611,7 +659,7 @@ class RealDropTests(unittest.TestCase):
         self.assertEqual(self.permits, [])
 
     def test_verify_of_an_absent_database_is_absent_not_an_error(self):
-        self.assertEqual(self.run_stage('verify'), {'stage': 'verify', 'dryRun': False, 'database': self.database, 'verdict': 'absent'})
+        self.assertEqual(self.run_stage('verify'), {'stage': 'verify', 'dryRun': False, 'database': self.database, 'verdict': 'absent', 'remaining': []})
 
     def test_the_company_name_is_compared_after_unicode_normalisation(self):
         self.create_tenant(company='Áhmed Co')
@@ -673,6 +721,8 @@ class RealDropTests(unittest.TestCase):
         self.create_tenant()
         self.create_copy(copy)
         store = self.create_filestore()
+        snapshot = self.create_snapshot()
+        file_copies = [self.create_copy_of_files(suffix) for suffix in ('.pre', '.failed')]
         copy_store = self.create_filestore('restore-data', copy)
         side = self.create_side_files()
         copy_side = [self.state / 'restore-effects' / (copy + '.json'), self.state / 'classifications' / (copy + '.json')]
@@ -683,15 +733,18 @@ class RealDropTests(unittest.TestCase):
         self.assertEqual(results['drop_database']['state'], 'would_drop')
         self.assertEqual(results['remove_filestore']['state'], 'would_remove')
         self.assertEqual(results['remove_filestore']['blockedBy'], 'database_still_present')
+        self.assertEqual(results['drop_database']['copies'], {'release_snapshot': {'state': 'would_drop', 'sessionsTerminated': 0}})
+        self.assertEqual({word: seen['state'] for word, seen in results['remove_filestore']['copies'].items()},
+                         {'filestore_pre': 'would_remove', 'filestore_failed': 'would_remove'})
         self.assertEqual(results['remove_restore_copies']['copies'][0]['database']['state'], 'would_drop')
         self.assertEqual(results['purge_local_backups']['backups'][0]['state'], 'would_remove')
         self.assertEqual({key: value['state'] for key, value in results['remove_side_files'].items() if isinstance(value, dict)},
                          {'credentials': 'would_remove', 'classification': 'would_remove', 'aiEgress': 'would_remove'})
-        self.assertTrue(self.cluster.exists(self.database) and self.cluster.exists(copy))
+        self.assertTrue(self.cluster.exists(self.database) and self.cluster.exists(copy) and self.cluster.exists(snapshot))
         self.assertTrue(store.is_dir() and copy_store.is_dir() and backup.is_dir())
         self.assertTrue(all(path.exists() for path in [*side.values(), *copy_side]))
         self.assertEqual(self.permits, [])
-        self.assertEqual(len(list((self.root / 'data' / 'filestore').iterdir())), 1)
+        self.assertEqual(self.filestores(), sorted(path.name for path in (store, *file_copies)))
 
     def test_the_real_drop_removes_the_database_after_a_permit_and_keeps_the_filestore_for_its_own_stage(self):
         self.create_tenant()
@@ -747,6 +800,251 @@ class RealDropTests(unittest.TestCase):
         with self.assertRaisesRegex(EffectError, '^identity_marker_mismatch$'):
             effect.execute(make_request(self.root, 'drop_database', self.plan), self.backend, change_marker)
         self.assertTrue(self.cluster.exists(self.database))
+
+    # ---- the copies a release keeps beside a workspace ------------------------------------------------------
+
+    def test_the_drop_removes_a_snapshot_made_by_the_releases_own_statements(self):
+        self.create_tenant()
+        snapshot = self.create_snapshot()
+        result = self.run_stage('drop_database')
+        self.assertEqual((result['state'], result['copies']['release_snapshot']['state']), ('dropped', 'dropped'))
+        self.assertFalse(self.cluster.exists(self.database) or self.cluster.exists(snapshot))
+        self.assertEqual(self.permits, ['drop-database'])
+
+    def test_the_drop_removes_the_snapshot_when_the_live_database_is_already_gone(self):
+        self.create_tenant()
+        snapshot = self.create_snapshot()
+        self.cluster.sql('postgres', f'DROP DATABASE "{self.database}"')
+        self.assertEqual(self.run_stage('drop_database', dry_run=True)['copies']['release_snapshot']['state'], 'would_drop')
+        self.assertTrue(self.cluster.exists(snapshot) and self.permits == [])
+        for state, permits in (('dropped', ['drop-database']), ('absent', ['drop-database'])):  # the second run asks for nothing
+            result = self.run_stage('drop_database')
+            self.assertEqual((result['state'], result['copies']['release_snapshot']['state']), ('absent', state))
+            self.assertEqual(self.permits, permits)
+        self.assertFalse(self.cluster.exists(snapshot))
+
+    def test_a_snapshot_that_a_release_left_half_made_is_removed_by_its_name(self):
+        """No record names it. PostgreSQL marks a database whose copy or drop was cut short invalid (`datconnlimit` -2)."""
+        self.create_tenant()
+        self.create_filestore()
+        snapshot = self.create_snapshot()
+        self.cluster.sql('postgres', f"UPDATE pg_database SET datconnlimit = -2 WHERE datname = '{snapshot}'")
+        partial = self.root / 'data' / 'filestore' / (self.database + '.pre')
+        (partial / 'ab').mkdir(parents=True)
+        self.run_stage('drop_database')
+        self.run_stage('remove_filestore')
+        self.assertFalse(self.cluster.exists(snapshot) or partial.exists())
+        self.assertEqual(self.remaining(), [])
+
+    def test_a_refused_identity_leaves_the_snapshot_alone(self):
+        self.create_tenant(marker='00000000-0000-4000-8000-000000000000')
+        snapshot = self.create_snapshot()
+        for dry_run in (True, False):
+            with self.assertRaisesRegex(EffectError, '^identity_marker_mismatch$'):
+                self.run_stage('drop_database', dry_run=dry_run)
+        self.assertEqual(self.permits, [])
+        self.assertTrue(self.cluster.exists(snapshot) and self.cluster.exists(self.database))
+
+    def test_a_refused_permit_or_an_identity_that_changed_after_it_leaves_the_snapshot_alone(self):
+        self.create_tenant()
+        snapshot = self.create_snapshot()
+
+        def refuse(_stage):
+            raise EffectError('authority_lost')
+
+        def change_marker(_stage):
+            self.cluster.sql(self.database, "UPDATE ir_config_parameter SET value = 'changed' WHERE key = 'liwan.control.tenant_id'")
+
+        for permit, code in ((refuse, 'authority_lost'), (change_marker, 'identity_marker_mismatch')):
+            with self.subTest(code=code), self.assertRaisesRegex(EffectError, '^' + code + '$'):
+                effect.execute(make_request(self.root, 'drop_database', self.plan), self.backend, permit)
+            self.assertTrue(self.cluster.exists(snapshot) and self.cluster.exists(self.database))
+
+    def test_a_drop_that_dies_between_the_snapshot_and_the_live_database_resumes(self):
+        self.create_tenant()
+        snapshot = self.create_snapshot()
+        request = make_request(self.root, 'drop_database', self.plan)
+        with self.assertRaisesRegex(EffectError, '^database_drop_failed$'):
+            effect.execute(request, self.fail_the_drop_once(self.database), self.permits.append)
+        self.assertEqual((self.cluster.exists(snapshot), self.cluster.exists(self.database)), (False, True))
+        result = effect.execute(request, self.backend, self.permits.append)
+        self.assertEqual((result['state'], result['copies']['release_snapshot']['state']), ('dropped', 'absent'))
+        self.assertFalse(self.cluster.exists(self.database))
+
+    def test_the_copies_of_other_tenants_are_untouched_when_the_names_share_a_prefix(self):
+        """The deleted tenant is `..._ab`; one neighbour's name continues it and the other's is its beginning."""
+        mine, neighbours = self.database + '_ab', (self.database + '_ab_x', self.database)
+        for name in (mine, *neighbours):
+            self.cluster.create_tenant_database(name, tenant_schema_sql(self.plan))
+            self.create_snapshot(name)
+            self.create_filestore(name=name)
+            for suffix in ('.pre', '.failed'):
+                self.create_copy_of_files(suffix, name)
+        works = [self.create_restore_work(name) for name in neighbours]
+        marker = self.mark_release_copies(*neighbours)
+        plan = {**self.plan, 'database': mine, 'filestore': mine}
+        self.run_stage('drop_database', plan=plan)
+        self.run_stage('remove_filestore', plan=plan)
+        self.assertEqual(self.remaining(plan=plan), [])
+        for name in neighbours:
+            self.assertTrue(self.cluster.exists(name) and self.cluster.exists(release_copies.snapshot_name(name)))
+        self.assertEqual(self.filestores(), sorted(name + suffix for name in neighbours for suffix in ('', '.pre', '.failed')))
+        self.assertTrue(marker.exists() and all(work.is_dir() for work in works))
+        self.cluster.sql('postgres', f'DROP DATABASE "{neighbours[1]}"')  # and each neighbour still sees its own
+        self.assertEqual(self.remaining(), ['release_snapshot', 'filestore', 'filestore_pre', 'filestore_failed', 'restore_work', 'release_work'])
+
+    def test_the_filestore_stage_removes_the_hard_linked_copies(self):
+        store = self.create_filestore()
+        copies = [self.create_copy_of_files(suffix) for suffix in ('.pre', '.failed')]
+        self.assertEqual((store / 'ab' / ('d' * 40)).stat().st_nlink, 3)
+        result = self.run_stage('remove_filestore')
+        self.assertEqual((result['state'], result['files']), ('removed', 2))
+        self.assertEqual({word: (done['state'], done['files']) for word, done in result['copies'].items()},
+                         {'filestore_pre': ('removed', 2), 'filestore_failed': ('removed', 2)})
+        self.assertFalse(store.exists() or any(copy.exists() for copy in copies))
+        self.assertEqual(self.permits, ['remove-filestore'])
+        again = self.run_stage('remove_filestore')
+        self.assertEqual({again['state'], *(done['state'] for done in again['copies'].values())}, {'absent'})
+        self.assertEqual(self.permits, ['remove-filestore'])
+
+    def test_a_filestore_stage_killed_at_any_removal_resumes(self):
+        """The kill comes after the rename of the first, the second or the third directory: its twin is left, the later ones whole."""
+        remove = files._remove_tree
+        for finished in range(3):
+            with self.subTest(finished=finished):
+                self.create_filestore()
+                for suffix in ('.pre', '.failed'):
+                    self.create_copy_of_files(suffix)
+                left = [remove] * finished + [mock.Mock(side_effect=KeyboardInterrupt)]
+                with mock.patch.object(files, '_remove_tree', lambda path, left=left: left.pop(0)(path)), self.assertRaises(KeyboardInterrupt):
+                    self.run_stage('remove_filestore')
+                self.assertEqual(len(self.filestores()), 3 - finished)
+                self.assertEqual(self.remaining(), ['filestore', 'filestore_pre', 'filestore_failed'][finished:])
+                result = self.run_stage('remove_filestore')
+                self.assertEqual([result['state'], *(done['state'] for done in result['copies'].values())],
+                                 ['absent'] * finished + ['resumed'] + ['removed'] * (2 - finished))
+                self.assertEqual(self.filestores(), [])
+
+    def test_a_link_planted_as_a_copy_removes_nothing(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (outside / 'keep').write_text('x')
+        store = self.create_filestore()
+        for suffix in ('.pre', '.failed'):
+            planted = store.with_name(store.name + suffix)
+            planted.symlink_to(outside)
+            for dry_run in (True, False):
+                with self.subTest(suffix=suffix, dry_run=dry_run), self.assertRaisesRegex(EffectError, '^path_symlink$'):
+                    self.run_stage('remove_filestore', dry_run=dry_run)
+            with self.assertRaisesRegex(EffectError, '^path_symlink$'):
+                self.run_stage('verify')
+            self.assertTrue((store / 'tenant_exports' / 'export.zip').exists() and (outside / 'keep').exists())
+            planted.unlink()
+        self.assertEqual(self.permits, [])
+
+    # ---- what `verify` says is left ---------------------------------------------------------------------------
+
+    def test_verify_of_an_absent_workspace_names_every_copy_that_remains(self):
+        self.create_tenant()
+        self.create_filestore()
+        twin = f'.deleting-{self.plan["requestId"]}'
+        self.create_snapshot()
+        self.cluster.sql('postgres', f'DROP DATABASE "{self.database}"')
+        store = self.root / 'data' / 'filestore' / self.database
+        removals = [('release_snapshot', lambda: self.run_stage('drop_database'))]
+        for word, suffix in (('filestore_pre', '.pre'), ('filestore_failed', '.failed')):
+            copy = self.create_copy_of_files(suffix)
+            removals.append((word, lambda copy=copy: shutil.rmtree(copy)))
+        store.rename(store.with_name(store.name + twin))  # half removed by an earlier run of this request
+        removals.append(('filestore', lambda: shutil.rmtree(store.with_name(store.name + twin))))
+        work = self.create_restore_work()
+        removals.append(('restore_work', lambda: shutil.rmtree(work)))
+        marker = self.mark_release_copies('another_tenant', self.database)
+        removals.append(('release_work', marker.unlink))
+        words = [word for word, _remove in removals]
+        self.assertEqual(sorted(self.remaining()), sorted(words))
+        while removals:
+            word, remove = removals.pop(0)
+            with self.subTest(word=word):
+                self.assertIn(word, self.remaining(dry_run=True))
+                remove()
+                self.assertEqual(sorted(self.remaining(dry_run=True)), sorted(left for left, _remove in removals))
+        self.assertEqual(self.permits, ['drop-database'])
+
+    def test_verify_changes_nothing_and_says_nothing_of_copies_while_the_database_is_there(self):
+        self.create_tenant()
+        self.create_snapshot()
+        self.assertNotIn('remaining', self.run_stage('verify'))
+
+    def test_a_release_whose_work_folder_is_stuck_is_reported_until_its_marker_is_removed(self):
+        stuck = self.mark_release_copies('another_tenant', self.database)
+        other = self.mark_release_copies('another_tenant', commit='b' * 40)
+        (other.parent / 'tmpk3v9').write_text('{"databases": ["')  # an atomic write that was cut short: nothing was copied yet
+        self.assertEqual(self.remaining(), ['release_work'])
+        stuck.unlink()
+        self.assertEqual(self.remaining(), [])
+
+    def test_a_marker_that_cannot_be_trusted_or_read_counts_as_a_copy_that_is_held(self):
+        def replace(marker, content):
+            marker.write_bytes(content)
+
+        def link(marker):
+            marker.rename(marker.with_suffix('.txt'))
+            marker.symlink_to(marker.with_suffix('.txt'))
+
+        def pipe(marker):
+            marker.unlink()
+            os.mkfifo(marker)
+
+        cases = {
+            'not json': lambda marker: replace(marker, b'x'),
+            'not text': lambda marker: replace(marker, b'\xff\xfe'),
+            'empty': lambda marker: replace(marker, b''),
+            'another shape': lambda marker: replace(marker, b'["another_tenant"]'),
+            'another key': lambda marker: replace(marker, b'{"databases": [], "more": 1}'),
+            'not a name': lambda marker: replace(marker, b'{"databases": ["Another Tenant"]}'),
+            'too large': lambda marker: replace(marker, b'{"databases": []}' + b' ' * effect.MAX_COPIES_MARKER),
+            'writable by its group': lambda marker: marker.chmod(0o664),
+            'writable by others': lambda marker: marker.chmod(0o646),
+            'unreadable': lambda marker: marker.chmod(0),
+            'a link': link,
+            'a pipe': pipe,
+            'a directory': lambda marker: (marker.unlink(), marker.mkdir()),
+        }
+        for label, spoil in cases.items():
+            with self.subTest(label):
+                marker = self.mark_release_copies('another_tenant')
+                self.assertEqual(self.remaining(), [])
+                spoil(marker)
+                self.assertEqual(self.remaining(), ['release_work'])
+                shutil.rmtree(marker.parent)
+
+    def test_a_marker_directory_that_is_not_the_releases_own_counts_as_a_copy_that_is_held(self):
+        directory = self.mark_release_copies('another_tenant').parent
+        self.assertEqual(self.remaining(), [])
+        for mode in (0o775, 0o757, 0):
+            with self.subTest(mode=oct(mode)):
+                directory.chmod(mode)
+                self.assertEqual(self.remaining(), ['release_work'])
+                directory.chmod(0o755)
+        with mock.patch.object(effect, 'RELEASE_OWNER', os.getuid() + 1):
+            self.assertEqual(self.remaining(), ['release_work'])
+        moved = directory.rename(self.root / 'elsewhere')
+        directory.symlink_to(moved)
+        self.assertEqual(self.remaining(), ['release_work'])
+        directory.unlink()
+        directory.touch()
+        self.assertEqual(self.remaining(), ['release_work'])
+
+    def test_a_directory_that_cannot_be_read_never_reads_as_nothing_left(self):
+        self.state.chmod(0o300)
+        self.addCleanup(self.state.chmod, 0o700)
+        with self.assertRaisesRegex(EffectError, '^path_invalid$'):
+            self.run_stage('verify')
+        self.state.chmod(0o700)
+        shutil.rmtree(self.root / 'data')
+        with self.assertRaisesRegex(EffectError, '^path_invalid$'):
+            self.run_stage('verify')
 
     # ---- filestore, side files, backups, restore copies ---------------------------------------------------
 
@@ -834,12 +1132,12 @@ class RealDropTests(unittest.TestCase):
 
     # ---- resume after the fence ---------------------------------------------------------------------------
 
-    def fail_the_drop_once(self):
-        """A backend whose first DROP DATABASE dies, as a kill between the fence and the drop would."""
+    def fail_the_drop_once(self, target=''):
+        """A backend whose first DROP DATABASE (of ``target``, or of any) dies, as a kill between the fence and the drop would."""
         real, state = self.backend.psql, {'failed': False}
 
         def psql(service, database, sql):
-            if sql.startswith('DROP DATABASE') and not state['failed']:
+            if sql.startswith(f'DROP DATABASE "{target}') and not state['failed']:
                 state['failed'] = True
                 raise EffectError('database_command_failed')
             return real(service, database, sql)

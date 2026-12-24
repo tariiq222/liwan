@@ -19,7 +19,8 @@ import re
 import shutil
 import sys
 
-DATABASE_NAME = re.compile(r'[a-z][a-z0-9_]{0,62}')
+# A filestore is named like its database; a release keeps two copies beside it (the suffixes of `deploy/release/databases.py`).
+FILESTORE_NAME = re.compile(r'[a-z][a-z0-9_]{0,62}(?:\.pre|\.failed)?')
 UUID_NAME = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 FILE_NAME = re.compile(r'[a-z][a-z0-9_]{0,62}\.(?:json|hosts)')
 EXPORT_DIRECTORY = 'tenant_exports'
@@ -207,7 +208,7 @@ def _operation_remove_filestore(payload):
     store = root / 'filestore'
     if not store.is_symlink() and not store.exists():
         return {'state': 'absent', 'files': 0, 'directories': 0, 'bytes': 0, 'exportFiles': 0}
-    return remove_tree(store, payload['name'], DATABASE_NAME, payload['requestId'], payload['dryRun'])
+    return remove_tree(store, payload['name'], FILESTORE_NAME, payload['requestId'], payload['dryRun'])
 
 
 def filestore_payload(data_dir, name, request_id, dry_run):
