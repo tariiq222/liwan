@@ -19,22 +19,3 @@ class SaleOrderLine(models.Model):
             prices.update(order._liwan_subscription_prices())
         for line in self:
             line.liwan_subscription_price = prices.get(line, 0.0)
-
-    def _liwan_subscription_billed(self):
-        """The lines Subscriptions bills, so Sales has nothing to invoice on them."""
-        return self.filtered(lambda line: line.order_id.liwan_subscription_cycle)
-
-    @api.depends('order_id.liwan_subscription_cycle')
-    def _compute_qty_to_invoice(self):
-        super()._compute_qty_to_invoice()
-        self._liwan_subscription_billed().qty_to_invoice = 0.0
-
-    @api.depends('order_id.liwan_subscription_cycle')
-    def _compute_untaxed_amount_to_invoice(self):
-        super()._compute_untaxed_amount_to_invoice()
-        self._liwan_subscription_billed().untaxed_amount_to_invoice = 0.0
-
-    @api.depends('order_id.liwan_subscription_cycle')
-    def _compute_amount_to_invoice(self):
-        super()._compute_amount_to_invoice()
-        self._liwan_subscription_billed().amount_to_invoice = 0.0
