@@ -157,12 +157,12 @@ describe('SubscriptionsReasonPanel settling a period', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it('sends nothing for a record with no period to settle', async () => {
+  it.each(['ar', 'en'] as const)('%s: sends nothing for a record with no period to settle, and says only that', async (locale) => {
     const run = vi.fn()
-    const panel = mount({ subscription: { ...overdueSubscription, settle_period: null }, kind: 'cover' }, run)
+    const panel = mount({ subscription: { ...overdueSubscription, settle_period: null }, kind: 'cover' }, run, locale)
     await panel.type('cash')
     await panel.confirm()
     expect(run).not.toHaveBeenCalled()
-    expect(panel.text()).toContain(ar.subscriptions.errors.conflict.period_mismatch)
+    expect(panel.text()).toContain(messages[locale].subscriptions.errors.noSettlePeriod)
   })
 })

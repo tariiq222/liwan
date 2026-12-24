@@ -20,6 +20,8 @@ const { mutateAsync: run, isPending } = useSubscriptionAction()
 const reason = ref('')
 const day = ref<string | null>(null)
 const failure = ref<unknown>(null)
+// The panel's own finding, not a server refusal: the record has no period to settle, for a reason it does not say.
+const NO_PERIOD = Symbol('no period')
 // Read once: a refetch behind the open panel must not change which period the user is confirming.
 const seenPeriod = props.subscription.settle_period
 let closed = false
@@ -32,6 +34,7 @@ const dayReady = computed(() => props.kind !== 'foundingEnd' || (!!day.value && 
 const changed = computed(() => subscriptionChangedPeriod(failure.value))
 const periodDays = (start: string, end: string) => ({ start: formatDate(start), end: formatDate(end) })
 const message = computed(() => {
+  if (failure.value === NO_PERIOD) return t('subscriptions.errors.noSettlePeriod')
   const key = subscriptionRefusalKey(failure.value)
   if (!key) return saveErrorMessage(failure.value, t('errors.generic'), t('errors.saveUncertain'))
   const said = changed.value ? t(key, periodDays(changed.value.period_start, changed.value.period_end)) : t(key)
@@ -55,7 +58,7 @@ async function proceed() {
   failure.value = null
   // A record with no period to settle cannot name one: nothing is sent.
   if ((props.kind === 'activate' || props.kind === 'cover') && !seenPeriod) {
-    failure.value = { status: 409, code: 'conflict', details: { reason: 'period_mismatch' } }
+    failure.value = NO_PERIOD
     return
   }
   try {

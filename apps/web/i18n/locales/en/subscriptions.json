@@ -263,6 +263,7 @@
         "reason": "The reason is required."
       },
       "requestedPeriod": "Your request was for the period {start} to {end} and changed nothing for it.",
+      "noSettlePeriod": "This subscription has no period to settle now. Refresh the page.",
       "featureNotIncluded": "This application is not included in your plan.",
       "forbidden": "You do not have permission for this action.",
       "notFound": "The subscription does not exist."
