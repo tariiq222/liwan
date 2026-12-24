@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -31,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUEST_ID = '687674dc-5789-4a99-b151-12d69f010cc3'
 TENANT, DATABASE = 'acme', 'liwan_acme'
 WAIT_SECONDS = 30
+STEP_SECONDS = 5 * 60  # what one uploaded part or one downloaded file takes on the fake clock
 PRUNE_KEYS = ('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY')
 # `pg_dump` stops half way through its file while `block` lies beside it, as a long dump would.
 CLIENTS = {
@@ -184,13 +186,26 @@ class CaptureTest(Host):
         self.assertIn({'progress': True}, progress)  # without it the gate and the worker end a long capture as silent
         self.assertEqual('captured', result['result']['state'])
 
-    def test_an_upload_longer_than_the_silence_limit_keeps_reporting(self):
-        part_seconds, spent, said = 5 * 60, [0], []
+    def assert_never_silent(self, transport, spent, environ):
+        """A capture that spends `spent[0]` seconds in `transport`, more than the silence limit, is never quiet for longer than one step."""
+        said = []
 
         class Stream(io.StringIO):
             def write(self, text):
                 said.append(spent[0])
                 return super().write(text)
+
+        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + spent[0])
+        self.addCleanup(watch.report_progress_to, lambda: None)
+        with mock.patch.dict(os.environ, environ), mock.patch.object(watch, 'time', clock), mock.patch.object(watch, '_reported_at', 0.0), \
+                mock.patch.object(s3_client, 'urlopen_transport', transport), mock.patch.object(s3_client, 'MULTIPART_PART_BYTES', 1024):
+            self.assertEqual(0, effect.main(io.StringIO(json.dumps(request()) + '\n'), Stream()))
+        self.assertGreater(spent[0], gate.SILENCE_LIMIT)
+        moments = [0, *said, spent[0]]
+        self.assertLessEqual(max(later - earlier for earlier, later in zip(moments, moments[1:])), STEP_SECONDS)
+
+    def test_an_upload_longer_than_the_silence_limit_keeps_reporting(self):
+        spent = [0]
 
         def transport(message):
             query = parse_qs(urlsplit(message.url).query, keep_blank_values=True)
@@ -199,19 +214,34 @@ class CaptureTest(Host):
             if 'uploads' in query:
                 return 200, {}, b'<InitiateMultipartUploadResult><UploadId>one</UploadId></InitiateMultipartUploadResult>'
             if 'partNumber' in query:
-                spent[0] += part_seconds
+                spent[0] += STEP_SECONDS
             return 200, {'etag': '"part"'}, b'<CompleteMultipartUploadResult/>'
 
         bucket = {name: 'https://bucket.invalid' for name, _field in s3_client.ENVIRONMENT_FIELDS}
-        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + spent[0])
-        out = Stream()
-        self.addCleanup(watch.report_progress_to, lambda: None)
-        with mock.patch.dict(os.environ, {**bucket, schedule.ENV_STORE_ROOT: ''}), mock.patch.object(watch, 'time', clock), \
-                mock.patch.object(s3_client, 'urlopen_transport', transport), mock.patch.object(s3_client, 'MULTIPART_PART_BYTES', 1024):
-            self.assertEqual(0, effect.main(io.StringIO(json.dumps(request()) + '\n'), out))
-        self.assertGreater(spent[0], gate.SILENCE_LIMIT)
-        moments = [0, *said, spent[0]]
-        self.assertLessEqual(max(later - earlier for earlier, later in zip(moments, moments[1:])), part_seconds)  # one part, not the whole upload
+        self.assert_never_silent(transport, spent, {**bucket, schedule.ENV_STORE_ROOT: ''})
+
+    def test_a_download_of_external_files_longer_than_the_silence_limit_keeps_reporting(self):
+        spent, payload = [0], b'invoice'
+        location = {'endpoint': 'https://fixture.compat.objectstorage.me-jeddah-1.oraclecloud.com', 'bucket': 'liwan-tenant-acme',
+                    'access_key': 'fixture-access', 'secret_key': 'fixture-secret'}
+        config = self.root / 'storage.json'
+        config.write_text(json.dumps({'schema_version': 1, 'tenants': {TENANT: {'database': DATABASE, 'source': location}}}))
+        config.chmod(0o600)
+        options = {**tenant_storage.PROVISIONED_OPTIONS, 'endpoint_url': location['endpoint'], 'key': 'fixture-access', 'secret': 'fixture-secret'}
+        (self.clients / 'fs_storage.sql').write_text(
+            f'COPY public.fs_storage ({", ".join(tenant_storage.STORAGE_COLUMNS)}) FROM stdin;\n'
+            f'{tenant_storage.STORAGE_CODE}\ts3\t{location["bucket"]}\t{json.dumps(options)}\tf\n\\.\n')
+        rows = ''.join(f'{number}\tinvoice\t{tenant_storage.STORAGE_CODE}://47/invoice-{number}\t{len(payload)}\t{hashlib.sha1(payload).hexdigest()}\n'
+                       for number in range(12))
+        (self.clients / 'ir_attachment.sql').write_text(TABLES['ir_attachment'].replace('\\.\n', rows + '\\.\n'))
+
+        def transport(message):
+            if message.method == 'GET':
+                spent[0] += STEP_SECONDS
+                message.download.write(payload)
+            return 200, {'content-length': str(len(payload))}, b''
+
+        self.assert_never_silent(transport, spent, {tenant_storage.CONFIG_ENV: str(config)})
 
     def test_a_workspace_that_is_retired_or_not_bound_is_refused(self):
         for tenant, code in (('gone', 'workspace_retired'), ('nobody', 'workspace_not_bound'), ('control-plane', 'workspace_not_bound')):

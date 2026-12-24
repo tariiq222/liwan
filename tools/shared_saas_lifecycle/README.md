@@ -21,6 +21,14 @@ and `apps/control-plane/src/shared/admin-password-runner.ts`.
 | `scratch_effect.py` | Scratch-only driver used by the plans acceptance test. |
 | `catalog_source.py` | Re-export of the registered catalog source resolver from `tools/liwan_cli`. |
 
+## On-demand tenant backup: known limit
+
+`tenant_backup_effect` reports progress for every block it copies, hashes or dumps, every uploaded part and every file downloaded from an external
+bucket. The archive step reports only after each whole file, so one file stays silent until it is written. The worker ends a capture that says nothing for
+30 minutes (`CAPTURE_SILENCE_MS` in `apps/control-plane/src/shared/odoo-adapter.ts`), before the gate's own 45 (`SILENCE_LIMIT`). At an assumed local disk
+speed of 100 MiB/s, only a single file above about 175 GiB takes that long. The operator then sees `shared_effect_timeout`; the scheduled copy has no
+silence limit and still covers the workspace.
+
 ## Tenant storage effect
 
 `tenant_storage_effect` (operations `ensure`, `verify`, `rotate` and `drop`) keeps no
