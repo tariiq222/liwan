@@ -34,6 +34,8 @@ REF_TAKEN = 'this external reference is already used by another customer'
 # liwan.customers.service marks the caller's uid while it creates a party: nobody else creates one.
 PARTY_CREATE_MARKER = 'liwan_customers.party_create'
 PARTY_WRITER_GROUP = 'liwan_customers.group_customers_party_writer'
+# The fields that decide which customer (commercial partner) a contact belongs to.
+CONTACT_LINK_FIELDS = frozenset({'parent_id', 'is_company'})
 # The erase of one contact clears the copies stock keeps of its company's address and tax number; with this context key the
 # write skips the sync up to the parent (it would write the parent as the caller, which the liwan_core guard refuses), and the
 # parent keeps its own values.
@@ -95,7 +97,46 @@ class ResPartner(models.Model):
                 _refuse('write', vals)
             if not all(self.mapped('liwan_party')) and self._liwan_party_writer_only('write'):
                 _refuse('write', vals)
-        return super().write(vals)
+        links = self._liwan_contact_links() if CONTACT_LINK_FIELDS.intersection(vals) else {}
+        result = super().write(vals)
+        former = self._liwan_former_customers(links)
+        if former:
+            self._liwan_contacts_left(former)
+        return result
+
+    def _liwan_contact_links(self):
+        """``{contact: (its parent, its customer)}`` of the contacts in ``self``; a customer is its own commercial partner
+        and is left out."""
+        return {
+            partner: (partner.parent_id, partner.commercial_partner_id)
+            for partner in self if partner.commercial_partner_id != partner
+        }
+
+    @api.model
+    def _liwan_former_customers(self, links):
+        """``{contact: the customer it left}`` once the contacts of ``links`` (``_liwan_contact_links``) were written.
+
+        A contact left when its own parent or company flag changed and its customer with it; the contacts under it follow
+        it, archived ones included. One that only follows a customer that became a contact did not leave it.
+        """
+        former = {
+            contact: customer for contact, (parent, customer) in links.items()
+            if contact.commercial_partner_id != customer and (contact.is_company or contact.parent_id != parent)
+        }
+        level = list(former)
+        while level:
+            level = self.with_context(active_test=False).search([
+                ('parent_id', 'in', [contact.id for contact in level]), ('is_company', '=', False),
+                ('id', 'not in', [contact.id for contact in former]),
+            ]).with_env(self.env)
+            former.update({contact: former[contact.parent_id] for contact in level})
+        return former
+
+    @api.model
+    def _liwan_contacts_left(self, former):
+        """Contacts left their customer in the write that just ended: ``former`` is ``{contact: the res.partner that was its
+        commercial partner before}``. Called once per write, in the caller's own environment, and only when a contact left.
+        Nothing here: the owner of a document that names a contact extends it through ``super()``."""
 
     def _fields_sync(self, values):
         """Stock's sync, without its two writes up to the parent when ``SKIP_UPSTREAM_SYNC`` is set: only the children
