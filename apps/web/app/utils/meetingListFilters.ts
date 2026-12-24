@@ -1,5 +1,6 @@
 import type { LocationQueryRaw } from 'vue-router'
 import { isCalendarDate } from '@liwan/ui/app/composables/calendarDate'
+import type { ListViewOption } from '@liwan/ui/app/utils/listView'
 import { parsePositiveId } from './routeParams'
 import { firstQuery } from './routeQuery'
 
@@ -82,4 +83,25 @@ export function clearMeetingListFilters(query: MeetingListQuery): LocationQueryR
   const next = { ...query, offset: undefined } as LocationQueryRaw
   for (const key of MEETING_FILTER_KEYS) next[key] = undefined
   return next
+}
+
+export function meetingViewQuery(filters: MeetingListFilters): Record<string, string> {
+  const query: Record<string, string> = {}
+  const q = filters.q.trim()
+  if (q) query.q = q
+  if (filters.state) query.state = filters.state
+  if (filters.mine) query.mine = '1'
+  if (filters.projectId) query.project_id = String(filters.projectId)
+  if (filters.organizerId) query.organizer_id = String(filters.organizerId)
+  if (filters.dateFrom) query.date_from = filters.dateFrom
+  if (filters.dateTo) query.date_to = filters.dateTo
+  if (filters.seriesId) query.series_id = String(filters.seriesId)
+  return query
+}
+
+export function meetingViewOptions(t: (key: string) => string): ListViewOption[] {
+  return [
+    { value: 'list', label: t('meetingsUi.listView'), icon: 'i-lucide-list', testId: 'meeting-view-list' },
+    { value: 'calendar', label: t('nav.meetingCalendar'), icon: 'i-lucide-calendar-days', testId: 'meeting-view-calendar' },
+  ]
 }
