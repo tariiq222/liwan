@@ -1035,7 +1035,9 @@ class TestPublishWorkflow(unittest.TestCase):
                          ['LIWAN_STAGING_HOOK_TOKEN', 'LIWAN_STAGING_HOOK_URL'])
         self.assertEqual(staging['needs'], ['plan', 'release'])
         run = staging['steps'][0]['run']
-        self.assertIn('curl -fsS -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL"', run)
+        self.assertIn('curl -fsS -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30', run)
+        self.assertNotRegex(run, r'(?m)^[^#\n]*--retry')  # curl would resend a POST the panel may already have accepted
+        self.assertIn('2> /dev/null', run)  # curl's own error names the host of the secret URL
         self.assertNotIn('--data', run)
         self.assertNotIn('-d ', run)
         self.assertIn('exit 1', run)

@@ -198,7 +198,7 @@ jobs:
       ${{ !cancelled() && needs.plan.result == 'success'
       && (needs.plan.outputs.state == 'published' || needs.release.result == 'success') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - name: Tell staging a release is ready
         run: |
@@ -207,7 +207,35 @@ jobs:
             echo "LIWAN_STAGING_HOOK_URL and LIWAN_STAGING_HOOK_TOKEN must both be set as repository secrets, because the release is published but staging was not told" >&2
             exit 1
           fi
-          curl -fsS -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" > /dev/null
+          # No curl --retry: it also resends after --max-time, when the POST may already have started a release. Retried here
+          # only when the request was never sent (time_pretransfer 0) or the answer is 5xx; curl's stderr is dropped, it names the host.
+          for attempt in 1 2 3; do
+            status=0
+            result=$(curl -fsS -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30 \
+              -o /dev/null -w '%{http_code} %{time_pretransfer}' 2> /dev/null) || status=$?
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            read -r code pretransfer <<< "$result"
+            sent=true
+            if [[ "$pretransfer" =~ ^0(\.0+)?$ ]]; then
+              sent=false
+            fi
+            if [ "$attempt" -eq 3 ] || { [ "$sent" = true ] && [[ "$code" != 5* ]]; }; then
+              break
+            fi
+            echo "Attempt $attempt failed (curl exit $status, HTTP $code), trying again"
+            sleep 5
+          done
+          if [ "$status" -eq 22 ]; then
+            failure="the panel answered with HTTP $code"
+          elif [ "$sent" = false ]; then
+            failure="could not connect to the panel within the time limit (curl exit $status)"
+          else
+            failure="the request was sent but no answer came back (curl exit $status), so the job may already be running: check its runs first"
+          fi
+          echo "::error::The release images and the release document ARE published, but staging was NOT told: $failure. The panel runs on the production host, so a connection failure usually means that host is stopped or unreachable. Start the Openship job liwan-staging-release by hand (docs/operations/environment-bringup.md, section A7. Openship job and hook)."
+          exit 1
         env:
           HOOK_URL: ${{ secrets.LIWAN_STAGING_HOOK_URL }}
           HOOK_TOKEN: ${{ secrets.LIWAN_STAGING_HOOK_TOKEN }}
