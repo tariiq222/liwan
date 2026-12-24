@@ -37,9 +37,11 @@ class ResPartner(models.Model):
     def _liwan_contacts_left(self, former):
         """The invoices, bills, credit notes and receipts of a contact stay with the customer they were booked on.
 
-        Each one that names the contact and is booked on its former customer is addressed to that customer, in every
-        state; amounts, journal items, due dates, terms and matching do not change. Only a person who picks another
-        customer on a draft changes its customer.
+        Each one that names the contact but is not booked on its present customer is addressed to the customer it was
+        booked on, in every state, whichever customer the contact left last (the booked one may itself have become a
+        contact since). A delivery address that names the contact becomes that customer too, unless the document belongs to
+        a customer the contact did not leave. Amounts, journal items, due dates, terms and matching do not change. Only a
+        person who picks another customer on a draft changes its customer.
 
         A local workaround over stock Odoo (docs/odoo-update-assessment.md, section 9). A move stores the customer it was
         booked on (``commercial_partner_id``), but the ZATCA document takes the buyer from ``partner_id`` as it is when
@@ -54,38 +56,50 @@ class ResPartner(models.Model):
         contacts the caller cannot read: only their ids are used here.
         """
         super()._liwan_contacts_left(former)
-        moves = self.env['account.move'].sudo().search([
-            ('move_type', 'in', self.env['account.move'].get_invoice_types(include_receipts=True)),
-            ('partner_id', 'in', [contact.id for contact in former]),
-        ]).filtered(lambda move: move.commercial_partner_id == former[move.partner_id])
+        contact_ids = [contact.id for contact in former]
+        moves = self.env['account.move'].sudo()
+        groups = moves.search([
+            ('move_type', 'in', moves.get_invoice_types(include_receipts=True)),
+            '|', ('partner_id', 'in', contact_ids), ('partner_shipping_id', 'in', contact_ids),
+        ]).grouped(lambda move: self._liwan_left_addresses(move, former))
+        groups.pop((), None)
+        moves = moves.union(*groups.values())
         self._liwan_refuse_frozen_drafts(moves)
         self._liwan_hold_zatca_sends(moves.edi_document_ids.filtered(
             lambda document: document.edi_format_id.code == ZATCA_FORMAT_CODE,
         ).move_id.company_id)
-        # The delivery address may be another contact that left with this one.
-        for (customer, ships_to_leaver), group in moves.grouped(
-            lambda move: (move.commercial_partner_id, former.get(move.partner_shipping_id) == move.commercial_partner_id),
-        ).items():
-            vals, kept = {'partner_id': customer.id}, [*BOOKED_MOVE_FIELDS]
-            if ships_to_leaver:
-                vals['partner_shipping_id'] = customer.id
-            else:
-                kept.append('partner_shipping_id')
-            with group.env.protecting([group._fields[name] for name in kept if name in group._fields], group):
-                group.with_context(**HEADER_ONLY_CONTEXT).write(vals)
-        # A reminder still in the mail queue carries the address of the contact.
-        moves._liwan_cancel_payment_reminders()
+        for addresses, group in groups.items():
+            kept = [name for name in (*BOOKED_MOVE_FIELDS, 'partner_shipping_id') if name in group._fields and name not in addresses]
+            for (customer, owner), booked in group.grouped(lambda move: (move.commercial_partner_id, move.line_ids.partner_id)).items():
+                vals = dict.fromkeys(addresses, customer.id)
+                if 'partner_id' in addresses and len(owner) == 1 and owner != customer:
+                    # The booked customer joined another one since, and stock re-booked the items on that one but not this
+                    # header. The header follows its items: written as it is, stock would rewrite the posted items.
+                    vals['commercial_partner_id'] = owner.id
+                with booked.env.protecting([booked._fields[name] for name in kept], booked):
+                    booked.with_context(**HEADER_ONLY_CONTEXT).write(vals)
+            if 'partner_id' in addresses:
+                group._liwan_redirect_payment_reminders()
+
+    @api.model
+    def _liwan_left_addresses(self, move, former):
+        """The address fields of ``move`` (read elevated) that name a contact of ``former`` and must name its booked customer."""
+        customer, partner, delivery = move.commercial_partner_id, move.partner_id, move.partner_shipping_id
+        stays = partner in former and customer not in (partner, partner.commercial_partner_id)
+        # The customer the contact left may be the one the booked customer belongs to now.
+        delivered = delivery in former and (former[delivery] == customer.commercial_partner_id or (stays and delivery == partner))
+        return (*(('partner_id',) if stays else ()), *(('partner_shipping_id',) if delivered else ()))
 
     @api.model
     def _liwan_refuse_frozen_drafts(self, moves):
         """422 ``approval_frozen`` naming the drafts of ``moves`` that wait for or hold an approval, which freezes them.
 
-        The caller may hold no invoice right: a draft is named by its own display name (and its id while it has no
-        number), nothing else."""
+        The caller may hold no invoice right, and a draft may be another company's: each is named by its kind and number
+        (its id while it has none), never by its free-text reference."""
         frozen = moves.filtered(lambda move: move.state == 'draft' and move.liwan_approval_request_id)
         if not frozen:
             return
-        names = [move.display_name if move.name else f'{move.display_name} #{move.id}' for move in frozen]
+        names = [f'{move._get_move_display_name()}{"" if move.name else f" #{move.id}"}' for move in frozen]
         code = 'approval_frozen'
         raise LiwanAccessRule(code, self.env._(
             'This contact has draft documents under approval: %(documents)s. Withdraw their approval or post them, then '

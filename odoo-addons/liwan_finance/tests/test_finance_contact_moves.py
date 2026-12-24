@@ -262,6 +262,47 @@ class TestFinanceContactMoves(LiwanZatcaCase):
         self.assertMoved(self.new_customer)
         self.assertEqual((invoice.partner_id, invoice.partner_shipping_id), (self.customer, site))
 
+    def test_a_former_customer_that_became_a_contact_itself_keeps_its_documents(self):
+        invoice, draft = self.document(), self.document(post=False)
+        group = self.env['res.partner'].create({
+            'name': 'ZetaCo', 'company_type': 'company', 'liwan_party': True, 'country_id': self.customer.country_id.id,
+        })
+        self.customer.vat = False  # stock joins only parties of one VAT number
+        self.customer.write({'is_company': False, 'parent_id': group.id})
+        self.assertEqual(self.contact.commercial_partner_id, group)
+        # Stock re-booked the items on the new owner of the customer, and not the header.
+        self.assertEqual(((invoice | draft).commercial_partner_id, (invoice | draft).line_ids.partner_id), (self.customer, group))
+        self.new_customer.vat = False
+        before = self.rows()
+        self.assertMoved(self.new_customer)
+        changed = self.changed_columns(before)
+        self.assertEqual(set(changed), {('account_move', invoice.id), ('account_move', draft.id)})
+        self.assertLessEqual(set().union(*changed.values()), ADDRESS_COLUMNS | DRAFT_STAMP | {'commercial_partner_id'})
+        for move in (invoice, draft):
+            self.assertEqual((move.partner_id, move.partner_shipping_id), (self.customer, self.customer))
+            self.assertEqual((move.commercial_partner_id, move.line_ids.partner_id), (group, group))
+        self.assertEqual(self.buyer(invoice)[0], {'ZetaCo'})
+
+    def test_a_delivery_address_that_left_becomes_the_customer(self):
+        own = self.document(partner=self.customer, partner_shipping_id=self.contact.id)
+        of_colleague = self.document(partner=self.colleague, partner_shipping_id=self.contact.id)
+        draft = self.document(partner=self.customer, partner_shipping_id=self.contact.id, post=False)
+        other = self.env['res.partner'].create({
+            'name': 'GammaCo', 'company_type': 'company', 'liwan_party': True, 'country_id': self.customer.country_id.id,
+        })
+        foreign = self.document(partner=other, partner_shipping_id=self.contact.id)
+        self.change_customer_defaults()
+        before = self.rows()
+        self.assertMoved(self.new_customer)
+        changed = self.changed_columns(before)
+        stamps = {'write_uid', 'write_date'}
+        for move in (own, of_colleague, draft):
+            self.assertEqual(changed['account_move', move.id] - stamps - DRAFT_STAMP, {'partner_shipping_id'})
+            self.assertEqual(move.partner_shipping_id, self.customer)
+        self.assertEqual((own.partner_id, of_colleague.partner_id, draft.partner_id), (self.customer, self.colleague, self.customer))
+        self.assertLessEqual(changed.get(('account_move', foreign.id), set()), stamps)
+        self.assertEqual(foreign.partner_shipping_id, self.contact)
+
     def test_other_documents_are_untouched(self):
         for partner in (self.colleague, self.customer, self.new_customer):
             self.document(partner=partner)
@@ -335,8 +376,8 @@ class TestFinanceContactMoves(LiwanZatcaCase):
     def test_a_draft_under_approval_refuses_the_move_by_name(self):
         self.configure_approvals()
         numbered = self.document(post=False)
-        numbered.name = 'PLS/2026/00077'
-        unnumbered = self.document(post=False)
+        numbered.write({'name': 'PLS/2026/00077', 'ref': 'PRIVATE-REFERENCE'})
+        unnumbered = self.document(post=False, ref='PRIVATE-REFERENCE')
         free = self.document(post=False)
         for draft in (numbered, unnumbered):
             flow = f'{INVOICES}/{draft.id}/approval'
@@ -353,6 +394,7 @@ class TestFinanceContactMoves(LiwanZatcaCase):
         self.assertIn('Draft Invoice PLS/2026/00077', message)
         self.assertIn(f'Draft Invoice #{unnumbered.id}', message)
         self.assertNotIn(f'#{free.id}', message)
+        self.assertNotIn('PRIVATE-REFERENCE', message)
         self.assertEqual(self.contact.parent_id, self.customer)
         self.assertEqual((numbered | unnumbered | free).partner_id, self.contact)
 
@@ -427,12 +469,22 @@ class TestFinanceContactMoves(LiwanZatcaCase):
         self.customer.email = 'new@alpha.example'
         self.assertEqual(self.remind(invoice), [('new@alpha.example', 'outgoing')])
 
-    def test_a_queued_reminder_to_the_contact_is_cancelled(self):
+    def test_a_queued_reminder_to_the_contact_goes_to_the_former_customer_instead(self):
         self.enable_reminders()
         invoice = self.document(invoice_payment_term_id=False, invoice_date_due=REMINDER_DAY)
         self.assertEqual(self.remind(invoice), [('charlie@people.example', 'outgoing')])
         self.assertMoved(self.new_customer)
         self.assertEqual(self.reminders_of(invoice), [('charlie@people.example', 'cancel')])
+        self.assertEqual(set(self.remind(invoice)), {('charlie@people.example', 'cancel'), ('accounts@alpha.example', 'outgoing')})
+        self.assertEqual(len(self.remind(invoice)), 2)
+
+    def test_a_reminder_that_left_is_not_sent_again(self):
+        self.enable_reminders()
+        invoice = self.document(invoice_payment_term_id=False, invoice_date_due=REMINDER_DAY)
+        self.remind(invoice)
+        self.env['mail.mail'].search([('model', '=', 'account.move'), ('res_id', '=', invoice.id)]).state = 'sent'
+        self.assertMoved(self.new_customer)
+        self.assertEqual(self.remind(invoice), [('charlie@people.example', 'sent')])
 
 
 @tagged('post_install', '-at_install', 'liwan')

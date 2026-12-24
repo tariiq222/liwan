@@ -271,15 +271,17 @@ from the code.
 A document belongs to the customer it was booked on. When a contact moves to another customer or becomes independent, its
 invoices, bills, credit notes and receipts stay with the former customer, in every state and in every company
 (`res.partner._liwan_contacts_left` of `liwan_customers`, extended in `models/res_partner.py`): `partner_id`, and
-`partner_shipping_id` where it was a contact that left, become the former customer. Amounts, journal items, due dates, terms, fiscal
-position and matching do not change. The ZATCA document, the PDF and the payment reminders then name that customer, no longer
-the contact. Only a person who picks another customer on a draft changes its customer. Documents addressed to the customer
-itself or to its other contacts, and those of a customer that becomes a contact, are not touched.
+`partner_shipping_id` where it was a contact that left, become the customer the document was booked on. An invoice of that
+customer or of its other contacts that only delivers to the contact keeps its `partner_id` and gets the customer as delivery
+address. Amounts, journal items, due dates, terms, fiscal position and matching do not change. The ZATCA document, the PDF
+and the payment reminders then name that customer, no longer the contact. Only a person who picks another customer on a draft
+changes its customer. Other documents of the customer and of its other contacts, those of another customer that deliver to
+the contact, and those of a customer that becomes a contact, are not touched.
 
 The save of the contact is refused, and nothing is written, with:
 
 - 422 `approval_frozen` when a draft of the contact waits for or holds an approval; the message names each draft by its
-  display name only (and `#<id>` while it has no number), because the caller may hold no finance right;
+  kind and number only (`#<id>` while it has none), never its reference, because the caller may hold no finance right;
 - 409 `zatca_environment_busy` when one of the documents is a ZATCA one and a ZATCA operation runs for its company: retry.
 
 This works around stock Odoo; the removal rule is in `docs/odoo-update-assessment.md`, section 9.
@@ -1582,7 +1584,7 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   invoice partner's email or its commercial partner's; no deliverable email skips the invoice, and
   `reminder_email_missing` on the invoice detail response is then `true` (a posted customer invoice with something left to
   pay, in a company whose schedule is on), which the invoice page shows as a warning. The invoices of a contact that left its customer go to that customer's own email, and a reminder
-  already queued for the contact is cancelled. The bilingual body
+  still queued for the contact is cancelled and its step goes to that email in the next run. The bilingual body
   (`views/payment_reminder_mail.xml`, Arabic then English) carries the amount due, the due date, the days late or left
   and, when the tenant has `payments.enabled` and the invoice is payable, the pay link
   `/pay/invoice/<id>?access_token=…` of `liwan_payments`. A reminder that may still leave (queued, held back or

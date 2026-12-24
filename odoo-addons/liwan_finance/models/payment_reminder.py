@@ -93,7 +93,8 @@ class LiwanFinancePaymentReminderStep(models.Model):
 class LiwanFinancePaymentReminder(models.Model):
     """One reminder step sent for a customer invoice, and the engine of the daily run (``_liwan_run_payment_reminders``).
 
-    Only the cron writes these rows. ``(move_id, offset_days, due_date)`` is unique, so a step is sent at most once per
+    Only the cron writes these rows, and ``account.move._liwan_redirect_payment_reminders`` removes those of a mail it
+    cancels. ``(move_id, offset_days, due_date)`` is unique, so a step is sent at most once per
     due date. Each invoice is locked (skipped when another transaction holds it) before its payment state is read again,
     and two overlapping runs that still meet fail the loser's insert, which rolls its mail back with it.
     """
@@ -292,6 +293,15 @@ class AccountMove(models.Model):
     def _liwan_cancel_payment_reminders(self):
         """These invoices are no longer to be reminded: their reminders that may still leave are cancelled."""
         self.env['liwan.mail.send']._liwan_cancel_queued(self._name, self.ids, MAIL_KIND)
+
+    def _liwan_redirect_payment_reminders(self):
+        """These invoices are addressed to another partner now: their reminders that may still leave are cancelled and
+        their steps forgotten, so the next run sends them to the new address. A step whose mail left stays sent."""
+        waiting = self.env['liwan.finance.payment.reminder'].search([('move_id', 'in', self.ids)]).filtered(
+            lambda log: log.mail_id and log.mail_id.state != 'cancel',
+        )
+        self._liwan_cancel_payment_reminders()
+        waiting.filtered(lambda log: log.mail_id.state == 'cancel').unlink()
 
     def _invoice_paid_hook(self):
         """An invoice just paid (or on its way to be)."""
