@@ -19,10 +19,19 @@ const filterBar = Vue.defineComponent({
   setup(_, { attrs, slots }) { return () => Vue.h('div', { ...attrs, 'data-testid': 'filter-bar' }, slots.default?.()) },
 })
 const choice = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('div', attrs) } })
+// The shared stand-in draws no slot on an empty state; the card's «connect account» action lives there.
+const pageState = Vue.defineComponent({
+  inheritAttrs: false, props: ['loading', 'error', 'empty'],
+  setup(props, { attrs, slots }) {
+    return () => props.empty && !props.loading && !props.error
+      ? Vue.h('div', { 'data-testid': 'page-state-empty' }, slots.emptyAction?.())
+      : Vue.h(pageStateStub, { ...attrs, ...props }, slots)
+  },
+})
 const stubs = {
   ...DEFAULT_STUBS,
   ...Object.fromEntries(['SharedRecordSection', 'SharedInlineConfirm', 'SharedDataTable', 'SharedStatusBadge'].map(name => [name, passthrough])),
-  SharedPageState: pageStateStub,
+  SharedPageState: pageState,
   SharedFilterBar: filterBar,
   SharedFilterChoice: choice,
 }
@@ -35,6 +44,7 @@ interface MountOptions {
   connectionsLoaded?: boolean
   providersError?: unknown
   providersLoaded?: boolean
+  canManage?: boolean
 }
 
 async function mount(accounts: unknown[], senderRows: unknown[] = [], options: MountOptions = {}) {
@@ -94,7 +104,7 @@ async function mount(accounts: unknown[], senderRows: unknown[] = [], options: M
       useToast: () => ({ add: () => undefined }),
     },
   })
-  const app = hostRenderer.createApp(component, { canManage: true })
+  const app = hostRenderer.createApp(component, { canManage: options.canManage ?? true })
   for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
   const root = createHostNode()
   app.mount(root)
@@ -103,6 +113,7 @@ async function mount(accounts: unknown[], senderRows: unknown[] = [], options: M
     hasFilterBar: () => byTestId(root, 'filter-bar') !== undefined,
     hasAddButton: () => byTestId(root, 'communication-sender-add') !== undefined,
     hasEmptyState: () => byTestId(root, 'page-state-empty') !== undefined,
+    hasConnectAccount: () => byTestId(root, 'communication-connect-account') !== undefined,
     pageError: () => byTestId(root, 'page-state-error')?.props.error,
     channel: () => byTestId(root, 'communication-senders-channel')?.props.modelValue,
     channelChoices: () => values(byTestId(root, 'communication-senders-channel')!.props.items),
@@ -122,6 +133,11 @@ async function mount(accounts: unknown[], senderRows: unknown[] = [], options: M
 }
 
 describe('CommunicationSendersCard channels by account provider', () => {
+  it('offers to connect an account, on an empty card, to a manager only', async () => {
+    expect((await mount([])).hasConnectAccount()).toBe(true)
+    expect((await mount([], [], { canManage: false })).hasConnectAccount()).toBe(false)
+  })
+
   it('shows only SMS for a tenant with only a Unifonic account', async () => {
     const card = await mount([unifonic])
     expect(card.channelChoices()).toEqual(['', 'sms'])

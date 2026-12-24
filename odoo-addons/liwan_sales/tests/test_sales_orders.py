@@ -55,6 +55,16 @@ class TestSalesOrdersShape(LiwanSalesCase):
         detail = self.detail(self.agent, order)
         self.assertEqual((detail['source'], detail['salesperson'], detail['terms']), ('online', None, ''))
 
+    def test_by_default_sales_bills_a_confirmed_staff_order_and_an_online_order_whole(self):
+        for staff in (True, False):
+            with self.subTest(staff=staff):
+                order = self.make_order(self.agent if staff else None, staff=staff)
+                order.action_confirm()
+                line = order.order_line
+                self.assertFalse(order.liwan_billed_elsewhere)
+                self.assertEqual((line.qty_to_invoice, line.untaxed_amount_to_invoice, line.amount_to_invoice), (2.0, 90.0, 90.0))
+                self.assertEqual((order.invoice_status, order._liwan_invoice_figures()['to_invoice']), ('to invoice', 90.0))
+
     def test_the_four_stock_states_map_to_the_wire_states(self):
         orders = {state: self.make_order(self.agent) for state in ('draft', 'sent', 'sale', 'cancel')}
         for state, order in orders.items():

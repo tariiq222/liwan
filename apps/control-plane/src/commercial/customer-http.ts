@@ -14,7 +14,7 @@ import { parseBody } from './http.js'
 import { controlTenantForSigned } from './signed-tenant.js'
 import { getSubscription } from './subscriptions.js'
 import { buildQuote, createQuoteForCustomer } from './quotes.js'
-import { convertTrial, startTrial } from './trial.js'
+import { convertTrial } from './trial.js'
 import { acceptQuote, cancelOrder, cancelOrderBodySchema, customerOrderStatusView } from './orders.js'
 import { listInvoices, getCustomerInvoice } from './invoices.js'
 import { planWire } from './plans.js'
@@ -165,7 +165,6 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     return {status:200,data:await trialEndPreview(pool, customerId)}
   }
   if (m==='POST' && path==='/trial/convert') {requireCapability(principal,'subscription.manage');const payment=needPayment(runtime);return {status:201,data:await convertTrial(pool,{customer_id:customerId,now:new Date(),returnOrigin:payment.returnOrigin})}}
-  if (m==='POST' && path==='/trial') {requireCapability(principal,'subscription.manage');return {status:201,data:await startTrial(pool,{customer_id:customerId,request:parseBody(input.raw,quoteRequestSchema.omit({subscription_id:true,ai_topup_minor:true})),principal})}}
   if (m==='POST' && path==='/quotes') {requireCapability(principal,'subscription.manage');return {status:201,data:await createQuoteForCustomer(pool,{customer_id:customerId,request:{...parseBody(input.raw,quoteRequestSchema),effective_date:undefined}})}}
   if (m==='POST' && path==='/preview') {
     requireCapability(principal,'subscription.read')

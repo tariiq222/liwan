@@ -152234,6 +152234,204 @@
         ],
         "type": "string"
       },
+      "SalesOrderSubscriptionPutSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "admin_login": {
+            "maxLength": 254,
+            "minLength": 1,
+            "type": "string"
+          },
+          "admin_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "cycle": {
+            "enum": [
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "founding_ends_on": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cycle",
+          "founding_ends_on",
+          "admin_name",
+          "admin_login"
+        ],
+        "type": "object"
+      },
+      "SalesOrderSubscriptionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "problem": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "subscriptions_closed",
+                      "currency",
+                      "administrator_missing",
+                      "seller_not_allowed",
+                      "customer_unavailable",
+                      "customer_has_live_subscription",
+                      "no_product_line",
+                      "quantity_not_whole",
+                      "price_negative",
+                      "product_repeated",
+                      "product_unavailable",
+                      "product_code_missing"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason",
+                  "message"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subscription": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "reference": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "founding",
+                      "active",
+                      "suspended",
+                      "ended"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "reference",
+                  "status"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terms": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "admin_login": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "admin_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "currency": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "cycle": {
+                    "enum": [
+                      "monthly",
+                      "quarterly",
+                      "yearly"
+                    ],
+                    "type": "string"
+                  },
+                  "founding_ends_on": {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  "lines": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "product_id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "unit_price": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "product_id",
+                        "name",
+                        "quantity",
+                        "unit_price"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "cycle",
+                  "founding_ends_on",
+                  "admin_name",
+                  "admin_login",
+                  "currency",
+                  "lines"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "terms",
+          "problem",
+          "subscription"
+        ],
+        "type": "object"
+      },
       "SalesPaymentToConfirmSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -153665,6 +153863,123 @@
         ],
         "type": "string"
       },
+      "SalesSubscriptionLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "number"
+          },
+          "unit_price": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "product_id",
+          "name",
+          "quantity",
+          "unit_price"
+        ],
+        "type": "object"
+      },
+      "SalesSubscriptionProblemReasonSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "subscriptions_closed",
+          "currency",
+          "administrator_missing",
+          "seller_not_allowed",
+          "customer_unavailable",
+          "customer_has_live_subscription",
+          "no_product_line",
+          "quantity_not_whole",
+          "price_negative",
+          "product_repeated",
+          "product_unavailable",
+          "product_code_missing"
+        ],
+        "type": "string"
+      },
+      "SalesSubscriptionTermsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "admin_login": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "admin_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "cycle": {
+            "enum": [
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "founding_ends_on": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "product_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "quantity": {
+                  "type": "number"
+                },
+                "unit_price": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "product_id",
+                "name",
+                "quantity",
+                "unit_price"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cycle",
+          "founding_ends_on",
+          "admin_name",
+          "admin_login",
+          "currency",
+          "lines"
+        ],
+        "type": "object"
+      },
       "SalesTemplateCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -154905,6 +155220,123 @@
           "settled_on",
           "refunded_on",
           "lines"
+        ],
+        "type": "object"
+      },
+      "SubscriptionContractSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_total": {
+            "type": "number"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "enum": [
+                  "accepted",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answered_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "cycle": {
+            "enum": [
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "founding_ends_on": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "order": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "number": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "draft",
+                  "sent",
+                  "confirmed",
+                  "cancelled"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "number",
+              "state"
+            ],
+            "type": "object"
+          },
+          "prepaid": {
+            "type": "number"
+          },
+          "signature_method": {
+            "anyOf": [
+              {
+                "enum": [
+                  "drawn",
+                  "typed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "order",
+          "cycle",
+          "founding_ends_on",
+          "currency",
+          "amount_total",
+          "prepaid",
+          "answer",
+          "answered_at",
+          "signed_by",
+          "signed_at",
+          "signature_method"
         ],
         "type": "object"
       },
@@ -228639,6 +229071,164 @@
         }
       }
     },
+    "/api/v1/sales/orders/{order_id}/subscription": {
+      "delete": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.clear_terms.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "clear_terms",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "sales",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "clear_terms",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "get": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.get_terms.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_terms",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "sales",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_terms",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "put": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.set_terms.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "set_terms",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "sales",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "set_terms",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/sales/orders/{order_id}/unlock": {
       "post": {
         "operationId": "liwan_sales.SalesOrdersController.move_order.post.sales.orders.unlock",
@@ -230060,6 +230650,113 @@
           "handler": "activate",
           "readonly": false,
           "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/subscriptions/{subscription_id}/contract": {
+      "get": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.get_contract.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_contract",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "subscriptions",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_contract",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/subscriptions/{subscription_id}/contract/pdf": {
+      "get": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.contract_pdf.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "contract_pdf",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "contract_namespace": "subscriptions",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "contract_pdf",
+          "readonly": true,
+          "route_type": "http"
         }
       }
     },
@@ -234231,6 +234928,7 @@
     "liwan_sales",
     "liwan_sales_crm",
     "liwan_sales_finance",
+    "liwan_sales_subscriptions",
     "liwan_subscriptions",
     "liwan_tasks",
     "liwan_tasks_pmo",

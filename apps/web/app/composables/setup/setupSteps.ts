@@ -15,7 +15,8 @@ const TARGETS: Record<SetupStepKey, SetupTarget> = {
   capacity: { to: '/subscription/change', path: '/subscription/change' },
   access: { to: '/settings/team/users', path: '/settings/team/users', capability: 'access.users.read' },
   team: { to: '/settings/team/users', path: '/settings/team/users', capability: 'access.users.read' },
-  channels: { to: '/settings/apps/inbox?tab=channels#channels', path: '/settings/apps/inbox', capability: 'inbox.channels.manage', feature: 'inbox.enabled' },
+  // Connecting is a change, so the step asks for the create page: the channels tab itself also opens read-only.
+  channels: { to: '/settings/apps/inbox?tab=channels#channels', path: '/settings/apps/inbox/channels/new', capability: 'inbox.channels.manage', feature: 'inbox.enabled' },
   contacts: { to: '/customers', path: '/customers', capability: 'customers.read', feature: 'customers.enabled' },
 }
 

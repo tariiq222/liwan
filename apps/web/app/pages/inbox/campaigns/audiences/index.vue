@@ -4,7 +4,8 @@ import InboxAudienceList from '@/components/inbox/campaigns/InboxAudienceList.vu
 // The audiences list and the contact import. Creating an audience is the route-backed panel at /new over this page.
 const route = useRoute()
 const { t } = useI18n()
-const createTo = computed(() => ({ path: '/inbox/campaigns/audiences/new', query: route.query }))
+const { can } = useAccess()
+const createTo = computed(() => can('inbox.campaigns.manage') ? { path: '/inbox/campaigns/audiences/new', query: route.query } : undefined)
 </script>
 
 <template>

@@ -1884,6 +1884,12 @@ msgstr "حدّث طرفي التحويل معًا."
 #. module: liwan_finance
 #. odoo-python
 #: code:addons/liwan_finance/models/account_payment.py:0
+msgid "No outstanding account could be found to make the payment"
+msgstr "لم يتم العثور على أي حساب مستحق لسداد المدفوعات"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
 msgid "Cancel the draft and register the payment again."
 msgstr "ألغِ المسودة وسجّل الدفعة من جديد."
 

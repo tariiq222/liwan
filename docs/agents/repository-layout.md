@@ -392,6 +392,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   the hourly run that makes and posts the customer invoice of what Subscriptions says is due, the `liwan_subscription_id` of
   an invoice, and the reports of a posted, paid, voided or refunded invoice back to Subscriptions. It adds no route and no
   model, and has no `sudo()`; see its `README.md`.
+- `odoo-addons/liwan_sales_subscriptions` (bridge, rank 5, `auto_install` on `liwan_sales` and `liwan_subscriptions`) owns the
+  subscription terms of a quotation (`sale.order.liwan_subscription_cycle` and its neighbours), the subscription its
+  confirmation opens through the one Sales confirm path, the `liwan_subscription_id` of an order and of a payment that prepays
+  the subscription, and the routes `/api/v1/sales/orders/<id>/subscription` and `/api/v1/subscriptions/<id>/contract`. It
+  adds no model and has no `sudo()`; see its `README.md`.
 - `odoo-addons/liwan_inventory_finance` (bridge, rank 5, `auto_install` on `liwan_inventory` and `liwan_finance`, depends on stock
   `stock_account`) owns the two inventory settings `valuation` (`periodic | real_time`) and `cost_method`
   (`standard | average | fifo`), stored on the root company's stock fields (`inventory_valuation`, `cost_method`), declared

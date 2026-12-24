@@ -58,7 +58,7 @@ lines that cannot wait for them, for the quantity (`qty_to_invoice`) and both am
 
 An order confirmed before the loss with an open delivery keeps it and is billed as it is delivered. A line whose delivery was
 cancelled stays with stock too, so nothing undelivered is billed: its order can be cancelled and made again. Any other line
-keeps stock's figure.
+keeps stock's figure, and a line of an order billed elsewhere (`liwan_billed_elsewhere` of Sales) keeps the figure Sales gave it.
 
 ## The route
 
