@@ -84,6 +84,36 @@ describe('leave decisions on a stale page', () => {
     expect(record.refetch).toHaveBeenCalled()
   })
 
+  it('approves the state shown now, not the one an open refusal captured', async () => {
+    const { mutateAsync, bindings } = staleWrites()
+    const record = query(leave(true))
+    const state = setup('LeaveRecord.vue', false, {
+      ...writes, useLeaveApprovalDecision: mutation, ...bindings,
+      useRoute: () => ({ params: { leaveId: '7' }, query: {}, hash: '' }), useMe: () => ({ me: Vue.ref(null) }),
+      useHrLeaveRequest: () => record, useMyHrLeaveRequest: () => record, useHrLeaveApproval: () => query(undefined),
+    })
+    state.beginConfirm('refuse')
+    record.data.value = { ...leave(true), state: 'validate1' }
+    await state.decide('approve')
+    expect(mutateAsync).toHaveBeenCalledWith({ id: 7, decision: 'approve', state: 'validate1', reason: undefined, mine: false })
+  })
+
+  it('keeps the refusal open after a conflict while the caller may still review', async () => {
+    const { bindings } = staleWrites()
+    const record = query(leave(true))
+    const approval = query({ can_review: true, revision: 2 })
+    const state = setup('LeaveRecord.vue', false, {
+      ...writes, ...bindings,
+      useLeaveApprovalDecision: () => ({ isPending: Vue.ref(false), mutateAsync: vi.fn().mockRejectedValue(new Conflict()) }),
+      useRoute: () => ({ params: { leaveId: '7' }, query: {}, hash: '' }), useMe: () => ({ me: Vue.ref(null) }),
+      useHrLeaveRequest: () => record, useMyHrLeaveRequest: () => record, useHrLeaveApproval: () => approval,
+    })
+    state.beginConfirm('refuse')
+    await state.onConfirm('No cover')
+    expect(approval.refetch).toHaveBeenCalled()
+    expect(state.confirming.value).toBe('refuse')
+  })
+
   it('sends the row state from the list, then reports the conflict and reloads', async () => {
     const { mutateAsync, bindings } = staleWrites()
     const requests = query(undefined)

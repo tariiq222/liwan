@@ -17,6 +17,8 @@ import {
   type HrLeaveAllocation,
   type HrLeaveAllocationCreate,
   type HrLeaveAllocationPatch,
+  type HrLeaveApprove,
+  type HrLeaveRefuse,
   type HrLeaveRequestCreate,
   type HrLeaveState,
 } from '@liwan/contracts'
@@ -217,8 +219,17 @@ export function useLeaveDecision() {
   const { $api } = useApi()
   return useMutation({
     // `state` is what the caller saw; approve and refuse send it so a moved-on leave answers 409.
-    mutationFn: ({ id, decision, state, reason, revision, mine = false }: { id: number; decision: HrLeaveDecision; state: HrLeaveState; reason?: string; revision?: number; mine?: boolean }) =>
-      $api(`/api/v1/hr/leave/requests/${id}/${decision}`, { method: 'POST', query: decision === 'cancel' ? mineQuery(mine) : undefined, body: { ...(decision === 'cancel' ? {} : { expected_state: state }), ...(reason ? { reason } : {}), ...(revision ? { revision } : {}) }, schema: HrLeaveSchema }),
+    mutationFn: ({ id, decision, state, reason, revision, mine = false }: { id: number; decision: HrLeaveDecision; state: HrLeaveState; reason?: string; revision?: number; mine?: boolean }) => {
+      // Approve and refuse are offered only on a request still in a state their contract lists.
+      const seen = { expected_state: state as HrLeaveApprove['expected_state'] }
+      const note = reason ? { reason } : {}
+      const body = decision === 'approve'
+        ? seen satisfies HrLeaveApprove
+        : decision === 'refuse'
+          ? { ...seen, ...note } satisfies HrLeaveRefuse
+          : { ...note, ...(revision ? { revision } : {}) }
+      return $api(`/api/v1/hr/leave/requests/${id}/${decision}`, { method: 'POST', query: decision === 'cancel' ? mineQuery(mine) : undefined, body, schema: HrLeaveSchema })
+    },
     onSuccess: () => refreshLeave(qc),
   })
 }

@@ -77,7 +77,8 @@ async function decide(kind: HrLeaveDecision, reason?: string) {
     if (canReview.value && approval.value && (kind === 'approve' || kind === 'refuse')) {
       await approvalDecision.mutateAsync({ id: leave.value.id, action: kind === 'approve' ? 'approve' : 'reject', revision: approval.value.revision, comment: reason })
     } else {
-      const state = confirming.value ? confirmationState.value ?? leave.value.state : leave.value.state
+      // Approve acts on the record as shown now; the others act on what their confirmation opened with.
+      const state = kind === 'approve' ? leave.value.state : confirmationState.value ?? leave.value.state
       await decision.mutateAsync({ id: leave.value.id, decision: kind, state, reason, mine: !!props.personal })
     }
     confirming.value = null
@@ -85,7 +86,11 @@ async function decide(kind: HrLeaveDecision, reason?: string) {
     decisionError.value = cause instanceof ApiError && cause.status === 409 && !canReview.value
       ? t('hr.leave.cancellationConflict')
       : cause instanceof ApiError ? cause.message : t('errors.generic')
-    if (cause instanceof ApiError && cause.status === 409) { confirming.value = null; await Promise.all([query.value.refetch(), approvalQuery.refetch()]) }
+    if (cause instanceof ApiError && cause.status === 409) {
+      await Promise.all([query.value.refetch(), approvalQuery.refetch()])
+      // A reviewer who may still review keeps the open confirmation and the comment typed in it.
+      if (!canReview.value) confirming.value = null
+    }
   }
 }
 
