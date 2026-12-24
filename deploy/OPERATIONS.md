@@ -1212,6 +1212,35 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
    release or the alert pass: it would then be served and run cron like a tenant.
 4. After a refusal, run `rollback` first: the candidate is recorded in `failed.json` and `run` does nothing for it until `rollback` clears it. Then run the release again. For the alert alone, wait for the next `liwan-host-checks.timer` run; it clears when the database is gone.
 
+## A control migration refused with `customer_hosted_with_shared_binding`
+
+Raised by `control-migrate` at version 104, which changes nothing when it refuses. In a release this is the rehearsal, so the run ends with
+`control_migration_rehearsal_failed` and the served control database is untouched. The tenants the message names are recorded as
+`customer_hosted` but have a row in `shared_registry_bindings`. That row is permanent, and this upgrade records every tenant that has one at
+that moment as `shared_managed`. This is what the upgrade does once, not a lasting rule: a workspace handed over later with
+`tenant-hosting --to dedicated` keeps its row and is correctly `dedicated_managed`; never change that by hand. A deleted `customer_hosted`
+workspace with such a row is settled by the upgrade itself and is not named. A live one, or one being deleted, needs a person:
+
+1. Run the SQL of the message on the control database (`liwan_control`). It has the ids filled in:
+
+   ```sql
+   UPDATE tenants SET hosting_model = 'shared_managed' WHERE id IN (<ids from the message>);
+   ```
+
+2. Repeat the upgrade. For a release run `rollback` first, which clears the recorded candidate, then run the release again.
+
+**This version has no supported hand-over for a workspace the customer really hosts while it holds a shared binding.** After the upgrade it is
+recorded as `shared_managed`, and nothing an operator can run takes it out of the published registry or records it as `customer_hosted` again:
+
+- No operator client sends a registry mutation: the vendor console does not forward `POST /v1/registry/mutations`, and no admin command sends one
+  for such a workspace.
+- `tenant-hosting --to dedicated` hands over only a workspace that runs here, because the workspace itself must confirm its suspension, and it
+  records `dedicated_managed`.
+- A hand edit of `hosting_model` publishes nothing, so the workspace stays in the published file, and in releases and scheduled backups, until
+  another publication; it also makes the workspace's deletion answer `tenant_hosted_elsewhere`.
+
+Leave the workspace as `shared_managed` and report it to engineering.
+
 ## Error reporting (owner decision 2026-11-18)
 
 Odoo, `apps/web` and `apps/ai-service` can report errors to a self-hosted Sentry. It runs as an Openship project on the Contabo
