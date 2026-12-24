@@ -40,7 +40,7 @@ suite('service health on PostgreSQL', () => {
     const tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,$2,'saas','dedicated_managed',$2,false)", [tenant, `health-${tenant}`])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$2,$2,$2,false,1)', [tenant, `h${tenant.slice(0, 8)}`])
-    await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'k',$4,$3,'health-test',7,'Fixture','queued')", [randomUUID(), tenant, 'a'.repeat(64), { operation }])
+    await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'k',$4,$3,'health-test',7,'Fixture','queued')", [randomUUID(), tenant, 'a'.repeat(64), { operation, requestId: randomUUID() }])
     await pool.query("UPDATE shared_jobs SET state='running', attempt_id=$1, fence=1, lease_until=" + lease + " WHERE control_tenant_id=$2", [randomUUID(), tenant])
   }
 

@@ -310,7 +310,7 @@ suite('subscription suspension reaches the tenant', () => {
       const running = async (tenantId: string, operation: string) => {
         const job = randomUUID()
         await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason)
-          VALUES($1::uuid,$2,$1::text,$3,$4,'suspension-test',7,'fixture')`, [job, tenantId, { operation }, 'a'.repeat(64)])
+          VALUES($1::uuid,$2,$1::text,$3,$4,'suspension-test',7,'fixture')`, [job, tenantId, { operation, requestId: randomUUID() }, 'a'.repeat(64)])
         await pool.query("UPDATE shared_jobs SET state='running',attempt_id=gen_random_uuid(),lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1", [job])
         return job
       }

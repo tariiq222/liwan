@@ -141,7 +141,7 @@ suite('vendor attention list on PostgreSQL', () => {
         const jobId = randomUUID(); ids.push(jobId)
         await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,created_at)
           VALUES($1::uuid,$2,$1::text,$3,$4,'attention-test',7,'fixture',$5,now() - make_interval(mins => $6::int))`,
-        [jobId, tenantId, { operation, ...(authority ? { authority } : {}) }, 'a'.repeat(64), state, 60 - index])
+        [jobId, tenantId, { operation, requestId: randomUUID(), ...(authority ? { authority } : {}) }, 'a'.repeat(64), state, 60 - index])
       }
       return { tenantId, ids }
     }
@@ -340,7 +340,7 @@ suite('vendor attention list on PostgreSQL', () => {
       await subscription(customer, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10), tenantId)
       await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,false,1)', [tenantId, slug, `${slug}.h.test`, `liwan_scratch_${hex}`])
       const jobId = randomUUID(), digest = 'a'.repeat(64)
-      await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'provision',$3,$4,'attention-test',7,'fixture',$5)", [jobId, tenantId, { operation: 'provision' }, digest, jobState])
+      await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'provision',$3,$4,'attention-test',7,'fixture',$5)", [jobId, tenantId, { operation: 'provision', requestId: randomUUID() }, digest, jobState])
       await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,job_digest,stage,error_code)
         VALUES($1,$1,'attention-test',7,$2,'A','a@b.test',$3,$4,$5,$6,$7,$8,$9)`, [tenantId, digest, `${slug}.h.test`, slug, `liwan_scratch_${hex}`, jobId, digest, stage, error])
       return { customer, tenantId, name }

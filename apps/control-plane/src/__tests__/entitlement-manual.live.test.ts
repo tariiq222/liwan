@@ -152,7 +152,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
   it('refuses a busy billing tenant with the switch error unchanged and keeps billing\'s renewal', async () => {
     const t = await billingTenant()
     await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
-      VALUES($1,$2,$3,$4,repeat('a',64),'test',1,'busy','queued')`, [randomUUID(), t.tenantId, randomUUID(), { operation: 'reconfigure', authority: {} }])
+      VALUES($1,$2,$3,$4,repeat('a',64),'test',1,'busy','queued')`, [randomUUID(), t.tenantId, randomUUID(), { operation: 'reconfigure', requestId: randomUUID(), authority: {} }])
     await expect(grant(t.tenantId, { replaces: 'billing' })).rejects.toThrow('entitlement_source_switch_busy')
     await expect(grant(t.tenantId, { replaces: 'billing', dryRun: true })).rejects.toThrow('entitlement_source_switch_busy')
     expect((await source(t.tenantId)).source).toBe('billing')
