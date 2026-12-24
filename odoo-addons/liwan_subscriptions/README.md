@@ -62,8 +62,8 @@ An active subscription whose coverage moves (a payment, a manual cover) stays ac
 | End (reason) | yes | yes | yes | refused `ended` |
 | Stop renewal (reason) | yes, not while overdue | yes, not while overdue | refused `not_billing` | refused |
 | Resume renewal (reason) | yes | yes | refused | refused |
-| Activate by hand (reason, `period_start`) | only from the first billing day on | refused `not_activatable` | yes | refused |
-| Cover by hand (reason, `period_start`) | refused `not_active` | only while overdue (`nothing_due`) | refused | refused |
+| Activate by hand (reason, the period) | only from the first billing day on | refused `not_activatable` | yes | refused |
+| Cover by hand (reason, the period) | refused `not_active` | only while overdue (`nothing_due`) | refused | refused |
 | Edit lines, quantities, prices, free days (reason) | only while no charge has a live invoice | yes, billed from the next charge | refused `not_editable` | refused |
 | Change the cycle (reason, a new price per line) | only while no charge has a live invoice | refused `not_founding` | refused | refused |
 | Edit administrator, external reference, salesperson (reason) | yes | yes | yes | refused `ended` |
@@ -208,11 +208,13 @@ charge is unsettled at a time (a partial unique index). The coverage moves only 
 the coverage; any other charge is stamped, logged and announced (`mismatch`) and moves nothing. A manual settlement rebuilds an
 unsettled charge that has no live invoice from today's lines and period before it settles it.
 
-A manual settlement names the period it means by its first day (`period_start`, required). `_liwan_settle_period()` answers the
-period the settlement acts on: the period of the invoice that waits for its payment, else the one after the coverage; the
-detail shows it as `settle_period`. Under the row lock and after the state refusals, another `period_start` is refused with 409
-`period_changed` and the period that is due, before anything is written, so a repeated or stale request never settles the
-period after the one it meant.
+A manual settlement names the period it means by its first and last day (`period_start` and `period_end`, both required).
+`_liwan_settle_period()` answers the period the settlement covers: the period of the invoice that waits for its payment, else
+the one after the coverage, re-anchored to today by the rule the settlement itself uses (`_liwan_covered_period()`). The detail
+shows it as `settle_period`, counting a suspension that is due and not yet performed. Under the row lock and after the state
+refusals, any other start or end is refused with 409 `period_changed` and the period that would be covered, before anything is
+written, so a repeated or stale request never settles a period it did not name. A re-anchored period starts today, so a request
+sent after midnight is refused with the new one.
 
 ### What the billing bridge calls (all on `liwan.subscription`)
 
@@ -338,7 +340,8 @@ Capabilities: `subscriptions.read`; `subscriptions.manage` (create, edit, lines,
 Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured 403/404/409/422): GET list (`status`,
 `customer_id`, `q`, paging); POST create; GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cycle`,
 `/founding-end`, `/renewal/stop`, `/renewal/resume`, `/activate`, `/cover`, `/end`; GET and PUT `/settings`. The detail carries
-`today`, the day the server judges by, and `settle_period`, whose `period_start` the bodies of `/activate` and `/cover` name. `product_id` on the wire is the product service's id; `customer_id` is the customer's.
+`today`, the day the server judges by, and `settle_period`, whose `period_start` and `period_end` the bodies of `/activate` and
+`/cover` name. `product_id` on the wire is the product service's id; `customer_id` is the customer's.
 
 ## Assumed defaults that need the owner
 

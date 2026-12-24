@@ -156,7 +156,7 @@ export const SubscriptionRefundSchema = z.object({
   reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding']),
 }).strict()
 
-/** The period a manual activation or cover would settle now; the request names its `period_start`. */
+/** The period a manual activation or cover asked for now would cover (from today when the subscription is suspended or the due period is over); the request names both days. */
 export const SubscriptionSettlePeriodSchema = z.object({ period_start: IsoDay, period_end: IsoDay }).strict()
 
 export const SubscriptionSchema = SubscriptionSummarySchema.extend({
@@ -277,10 +277,10 @@ export const SubscriptionFoundingEndSchema = z.object({ reason: Reason, founding
 /** Body of renewal stop/resume and end. */
 export const SubscriptionReasonBodySchema = z.object({ reason: Reason }).strict()
 
-/** Body of activate and cover: `period_start` is the first day of the period the user saw (`settle_period`). */
-export const SubscriptionSettleBodySchema = z.object({ reason: Reason, period_start: IsoDay }).strict()
+/** Body of activate and cover: the first and last day of the period the user saw (`settle_period`). */
+export const SubscriptionSettleBodySchema = SubscriptionSettlePeriodSchema.extend({ reason: Reason }).strict()
 
-/** `details` of the 409 `conflict` when another period is due than the one the body names: the period that is due. Nothing was written. */
+/** `details` of the 409 `conflict` when the settlement would cover another period than the one the body names: the period it would cover. Nothing was written. */
 export const SubscriptionPeriodChangedDetailsSchema = SubscriptionSettlePeriodSchema.extend({
   reason: z.literal('period_changed'),
 }).strict()
@@ -355,6 +355,5 @@ export type SubscriptionFoundingEnd = z.infer<typeof SubscriptionFoundingEndSche
 export type SubscriptionReasonBody = z.infer<typeof SubscriptionReasonBodySchema>
 export type SubscriptionSettlePeriod = z.infer<typeof SubscriptionSettlePeriodSchema>
 export type SubscriptionSettleBody = z.infer<typeof SubscriptionSettleBodySchema>
-export type SubscriptionPeriodChangedDetails = z.infer<typeof SubscriptionPeriodChangedDetailsSchema>
 export type SubscriptionsSettings = z.infer<typeof SubscriptionsSettingsSchema>
 export type SubscriptionsSettingsUpdate = z.infer<typeof SubscriptionsSettingsUpdateSchema>

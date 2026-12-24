@@ -15,6 +15,7 @@ from .errors import conflict, invalid
 from .integration_registry import EVENT_CREATED
 from .periods import CYCLES
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
+from .subscription_timers import SUSPEND
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
@@ -203,20 +204,26 @@ class LiwanSubscriptionActions(models.Model):
         self._liwan_log('renewal', 'seller', reason, detail='resumed')
         return self
 
-    def _liwan_settle_period(self):
-        """``(start, end)`` of the period a manual settlement acts on: the period of the invoice that waits for its
-        payment, else the one after the coverage. None when the paid-until day ends no period. A pure read."""
-        self.ensure_one()
+    def _liwan_settle_period(self, today, suspended):
+        """``(start, end)`` of the period a manual settlement on ``today`` covers: the period of the invoice that waits
+        for its payment, else the one after the coverage, re-anchored as the settlement does it. None when the paid-until
+        day ends no period. A pure read."""
         charge = self._liwan_unsettled_charge()
-        if charge.invoice_id:
-            return charge.period_start, charge.period_end
-        return self._liwan_expected_period(strict=False)
+        due = (charge.period_start, charge.period_end) if charge.invoice_id else self._liwan_expected_period(strict=False)
+        return due and self._liwan_covered_period(*due, today, suspended)[:2]
 
-    def _liwan_manual_settle(self, reason, mode, period_start):
+    def _liwan_offered_period(self):
+        """The period a manual settlement asked for now would cover, for the reader to name in the request. The action
+        first performs the due timer step, so a suspension that is due already counts."""
+        self.ensure_one()
+        today = self._liwan_today(self.company_id)
+        return self._liwan_settle_period(today, self.status == 'suspended' or self._liwan_timer_decision(today) == SUSPEND)
+
+    def _liwan_manual_settle(self, reason, mode, period_start, period_end):
         """Settle the due period by hand. ``activate``: a founding subscription after its first billing day, or a
         suspended one, becomes active; ``cover``: an active subscription whose payment is overdue is covered.
-        ``period_start`` is the first day of the period the caller means: 409 ``period_changed`` with the period that
-        is due when it is another one, so a repeated request never settles the period after it."""
+        ``period_start`` and ``period_end`` name the period the caller means: 409 ``period_changed`` with the period the
+        settlement would cover when that is another one, so a repeated or stale request never settles an unnamed period."""
         reason = clean_reason(reason)
         self._liwan_begin()
         today = self._liwan_today(self.company_id)
@@ -231,23 +238,23 @@ class LiwanSubscriptionActions(models.Model):
             if not self._liwan_is_overdue(today):
                 conflict('nothing_due', 'no payment is overdue')
         charge = self._liwan_unsettled_charge()
-        if not charge.invoice_id:
-            # No live invoice: the charge row, if a voided invoice left one, is rebuilt from today's lines and period.
+        if charge.invoice_id:
+            if (charge.period_start, charge.period_end) != self._liwan_expected_period():
+                conflict('period_mismatch', 'the charge is not the period after the coverage')
+        else:
             due = self._liwan_due_charge(today)
             if not due:
                 conflict('nothing_due', 'no payment is due')
-        period = self._liwan_settle_period()
-        if period != self._liwan_expected_period():
-            conflict('period_mismatch', 'the charge is not the period after the coverage')
-        start, end = period
-        if start != period_start:
+        start, end = self._liwan_settle_period(today, self.status == 'suspended')
+        if (start, end) != (period_start, period_end):
             conflict(
-                'period_changed', 'another period is due than the one the request names',
+                'period_changed', 'the settlement would cover another period than the one the request names',
                 period_start=fields.Date.to_string(start), period_end=fields.Date.to_string(end),
             )
         if not charge.invoice_id:
+            # No live invoice: the charge row, if a voided invoice left one, is rebuilt from today's lines and period.
             charge = self._liwan_new_charge(due)
-        self._liwan_settle_charge(charge, 'manual', 'seller', reason)
+        self._liwan_settle_charge(charge, 'manual', 'seller', reason, today)
         return self
 
     # ---- the content ----

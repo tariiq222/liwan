@@ -168,26 +168,35 @@ class LiwanSubscriptionBilling(models.Model):
         with gate.opened('liwan.subscription.charge'):
             charge.write({'settlement': settlement, 'settled_on': self._liwan_today(self.company_id), **values})
 
-    def _liwan_settle_charge(self, charge, settlement, trigger, reason=None):
+    def _liwan_covered_period(self, start, end, today, suspended):
+        """``(start, end, anchor)`` the settlement on ``today`` of the due period ``start`` to ``end`` really covers: that
+        period, with no new anchor, or the one that starts ``today`` and anchors the series there when the subscription
+        is ``suspended`` or the due period is already over."""
+        self.ensure_one()
+        if suspended or end < today:
+            return today, period_end(today, CYCLE_MONTHS[self.cycle], 0), today
+        return start, end, None
+
+    def _liwan_settle_charge(self, charge, settlement, trigger, reason=None, today=None):
         """Settle ``charge`` and move the coverage to its period end: founding or suspended becomes active, an active
         subscription's paid-until day moves, the grace and suspension dates clear. A reactivation after a suspension, or
         a payment whose period is already over, re-anchors: the paid period starts today, so the subscription is never
         active and overdue at once. A charge that is not the period after the coverage is stamped and announced, and
         nothing moves. Answers ``applied`` or ``mismatch``."""
         self.ensure_one()
-        today = self._liwan_today(self.company_id)
+        today = today or self._liwan_today(self.company_id)
         expected = self._liwan_expected_period(strict=False)
         if expected != (charge.period_start, charge.period_end):
             self._liwan_stamp_charge(charge, settlement)
             self._liwan_log('alert', trigger, detail=f'charge period {charge.period_start} is not the next period', charge=charge)
             self._liwan_notify('period_mismatch', today, step=charge.id, customer=False)
             return MISMATCH
-        start, end = charge.period_start, charge.period_end
+        start, end, anchor = self._liwan_covered_period(
+            charge.period_start, charge.period_end, today, self.status == 'suspended',
+        )
         values = {'paid_until': end, 'grace_ends_on': False, 'suspension_ends_on': False}
-        if self.status == 'suspended' or end < today:
-            start = today
-            end = period_end(today, CYCLE_MONTHS[self.cycle], 0)
-            values.update(paid_until=end, anchor_date=today)
+        if anchor:
+            values['anchor_date'] = anchor
         before = self.paid_until
         self._liwan_stamp_charge(charge, settlement, period_start=start, period_end=end)
         if self.status == 'active':

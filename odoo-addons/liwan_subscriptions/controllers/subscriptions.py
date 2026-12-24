@@ -132,16 +132,16 @@ class SubscriptionsController(http.Controller):
     @requires_feature(FEATURE, operation='write')
     @requires_capability(ACTIVATE)
     def activate(self, subscription_id, **payload):
-        period_start, reason = parse_settle(payload)
-        return dump_subscription(_subscription(subscription_id)._liwan_manual_settle(reason, 'activate', period_start))
+        start, end, reason = parse_settle(payload)
+        return dump_subscription(_subscription(subscription_id)._liwan_manual_settle(reason, 'activate', start, end))
 
     @http.route(f'{ITEM}/cover', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature(FEATURE, operation='write')
     @requires_capability(ACTIVATE)
     def cover(self, subscription_id, **payload):
-        period_start, reason = parse_settle(payload)
-        return dump_subscription(_subscription(subscription_id)._liwan_manual_settle(reason, 'cover', period_start))
+        start, end, reason = parse_settle(payload)
+        return dump_subscription(_subscription(subscription_id)._liwan_manual_settle(reason, 'cover', start, end))
 
     @http.route(f'{ITEM}/end', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

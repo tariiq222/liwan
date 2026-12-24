@@ -128,10 +128,11 @@ def parse_founding_end(payload):
 
 
 def parse_settle(payload):
-    """``(period_start, reason)`` of a manual settlement."""
-    refuse_unknown(payload, ('reason', 'period_start'))
-    require(payload, 'reason', 'period_start')
-    return parse_date(payload['period_start'], 'period_start'), parse_text(payload['reason'], 'reason')
+    """``(period_start, period_end, reason)`` of a manual settlement."""
+    refuse_unknown(payload, ('reason', 'period_start', 'period_end'))
+    require(payload, 'reason', 'period_start', 'period_end')
+    start, end = (parse_date(payload[name], name) for name in ('period_start', 'period_end'))
+    return start, end, parse_text(payload['reason'], 'reason')
 
 
 def parse_set_lines(payload):

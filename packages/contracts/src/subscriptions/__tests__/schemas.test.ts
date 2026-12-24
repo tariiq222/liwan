@@ -121,14 +121,19 @@ describe('session bodies', () => {
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly' }).success).toBe(false)
   })
 
-  it('a manual settlement names the period with an ISO day, and no other reason body takes one', () => {
-    const body = { reason: 'cheque', period_start: '2027-02-24' }
+  it('a manual settlement names the first and last day of the period, and no other reason body takes them', () => {
+    const body = { reason: 'cheque', period_start: '2027-02-24', period_end: '2027-03-23' }
     expect(SubscriptionSettleBodySchema.parse(body)).toEqual(body)
-    expect(SubscriptionSettleBodySchema.safeParse({ reason: 'cheque' }).success).toBe(false)
-    for (const period_start of [null, '', '2027-2-4', '2027-02-30', '2027-02-24T00:00:00Z', 20270224]) {
-      expect(SubscriptionSettleBodySchema.safeParse({ ...body, period_start }).success, String(period_start)).toBe(false)
+    for (const key of ['reason', 'period_start', 'period_end'] as const) {
+      const { [key]: _removed, ...rest } = body
+      expect(SubscriptionSettleBodySchema.safeParse(rest).success, key).toBe(false)
     }
-    expect(SubscriptionSettleBodySchema.safeParse({ ...body, period_end: '2027-03-23' }).success).toBe(false)
+    for (const key of ['period_start', 'period_end']) {
+      for (const value of [null, '', '2027-2-4', '2027-02-30', '2027-02-24T00:00:00Z', 20270224]) {
+        expect(SubscriptionSettleBodySchema.safeParse({ ...body, [key]: value }).success, `${key} ${value}`).toBe(false)
+      }
+    }
+    expect(SubscriptionSettleBodySchema.safeParse({ ...body, amount: 700 }).success).toBe(false)
     expect(SubscriptionReasonBodySchema.safeParse(body).success).toBe(false)
   })
 

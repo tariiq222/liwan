@@ -9,6 +9,8 @@ from .common import (
     MANAGE,
     SUBSCRIPTIONS,
     LiwanSubscriptionsCase,
+    billing_period,
+    period_json,
 )
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 
@@ -139,7 +141,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         }
 
     def settle_body(self):
-        return {'reason': 'r', 'period_start': self.subscription.founding_ends_on.isoformat()}
+        return {'reason': 'r', **period_json(billing_period(self.subscription.founding_ends_on))}
 
     def test_create_returns_the_detail_with_the_defaults_the_settings_state(self):
         body = self.call(self.manager, 'POST', SUBSCRIPTIONS, self.create_body())
@@ -191,12 +193,12 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         self.assertFalse(resumed['renewal_stopped'])
         self.today = self.subscription.founding_ends_on
         activated = self.call(self.manager, 'POST', f'{self.base}/activate', {
-            'reason': 'paid by cheque', 'period_start': self.today.isoformat(),
+            'reason': 'paid by cheque', **period_json(billing_period(self.today, months=12)),
         })
         self.assertEqual(activated['status'], 'active')
         self.today = self.subscription.renewal_date
         covered = self.call(self.manager, 'POST', f'{self.base}/cover', {
-            'reason': 'second cheque', 'period_start': self.today.isoformat(),
+            'reason': 'second cheque', **period_json(billing_period(self.subscription.founding_ends_on, 1, months=12)),
         })
         self.assertEqual(covered['status'], 'active')
         ended = self.call(self.manager, 'POST', f'{self.base}/end', {'reason': 'left'})

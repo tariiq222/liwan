@@ -7,9 +7,8 @@ from psycopg2.errors import SerializationFailure
 from odoo import SUPERUSER_ID, api, fields
 from odoo.tests import TransactionCase, new_test_user, tagged
 
-from .common import MANAGER_ROLE
+from .common import MANAGER_ROLE, billing_period, period_json
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_subscriptions.models.periods import period_end
 
 
 class CommittedCustomerCase(TransactionCase):
@@ -115,54 +114,68 @@ class TestOneSettlementPerRequestAcrossTransactions(CommittedCustomerCase):
         with self.registry.cursor() as cursor:
             self.subscription_id = self.create(cursor, self.today).id
 
-    def settle(self, cursor, mode, period_start):
+    def settle(self, cursor, mode, period):
         env = api.Environment(cursor, self.user_id, self.context)
-        env['liwan.subscription'].browse(self.subscription_id)._liwan_manual_settle('cheque', mode, period_start)
+        env['liwan.subscription'].browse(self.subscription_id)._liwan_manual_settle('cheque', mode, *period)
 
     def settled(self):
-        """The first days of the settled periods, in order."""
+        """The settled periods, in order."""
         with self.registry.cursor() as cursor:
             cursor.execute(
-                'SELECT period_start FROM liwan_subscription_charge WHERE subscription_id = %s AND settlement IS NOT NULL ORDER BY sequence',
+                'SELECT period_start, period_end FROM liwan_subscription_charge '
+                'WHERE subscription_id = %s AND settlement IS NOT NULL ORDER BY sequence',
                 [self.subscription_id],
             )
-            return [row[0] for row in cursor.fetchall()]
+            return cursor.fetchall()
 
-    def race(self, mode, period_start):
+    def race(self, mode, period):
         """Two identical requests on two cursors: the first commits, the second loses the row."""
         with self.registry.cursor() as first, self.registry.cursor() as second:
             for cursor in (first, second):
                 cursor.execute('SELECT status FROM liwan_subscription WHERE id = %s', [self.subscription_id])
-            self.settle(first, mode, period_start)
+            self.settle(first, mode, period)
             first.commit()
             with self.assertRaises(SerializationFailure):
-                self.settle(second, mode, period_start)
+                self.settle(second, mode, period)
             second.rollback()
 
-    def replay_details(self, mode, period_start):
+    def replay_details(self, mode, period):
         """The details of the 409 the replayed request answers."""
         with self.registry.cursor() as cursor, self.assertRaises(LiwanAccessRule) as caught:
-            self.settle(cursor, mode, period_start)
+            self.settle(cursor, mode, period)
         self.assertEqual((caught.exception.status, caught.exception.code), (409, 'conflict'))
         return caught.exception.details
 
     def test_two_identical_activations_settle_one_period_and_the_other_is_409(self):
-        first = self.today
+        first = billing_period(self.today)
         self.race('activate', first)
         self.assertEqual(self.replay_details('activate', first), {'reason': 'not_activatable'})
         self.assertEqual(self.settled(), [first])
 
     def test_two_identical_covers_settle_one_period_and_the_other_is_409(self):
-        first = self.today
+        anchor = self.today
+        first, second, third = (billing_period(anchor, index) for index in range(3))
         with self.registry.cursor() as cursor:
             self.settle(cursor, 'activate', first)
-        second = period_end(first, 1, 0) + timedelta(days=1)
         # The last day of the second period: covered today, the third one is due at midnight.
-        self.today = period_end(first, 1, 1)
+        self.today = second[1]
         self.race('cover', second)
         self.assertEqual(self.replay_details('cover', second), {'reason': 'nothing_due'})
-        self.today += timedelta(days=1)
-        self.assertEqual(self.replay_details('cover', second), {
-            'reason': 'period_changed', 'period_start': self.today.isoformat(), 'period_end': period_end(first, 1, 2).isoformat(),
-        })
+        self.today = third[0]
+        self.assertEqual(self.replay_details('cover', second), {'reason': 'period_changed', **period_json(third)})
         self.assertEqual(self.settled(), [first, second])
+
+    def test_two_identical_covers_of_a_period_that_starts_today_settle_it_once(self):
+        first, second = billing_period(self.today), billing_period(self.today, 1)
+        with self.registry.cursor() as cursor:
+            self.settle(cursor, 'activate', first)
+        # The second period is over: the cover starts today, and the request after it names a day that has passed.
+        self.today = second[1] + timedelta(days=1)
+        lapsed = billing_period(self.today)
+        self.race('cover', lapsed)
+        self.assertEqual(self.replay_details('cover', lapsed), {'reason': 'nothing_due'})
+        self.today = lapsed[1] + timedelta(days=1)
+        self.assertEqual(self.replay_details('cover', lapsed), {
+            'reason': 'period_changed', **period_json(billing_period(lapsed[0], 1)),
+        })
+        self.assertEqual(self.settled(), [first, lapsed])
