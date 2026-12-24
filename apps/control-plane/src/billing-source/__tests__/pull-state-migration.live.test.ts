@@ -6,9 +6,9 @@ import { loadMigrations, migrate } from '../../db.js'
 import { ISSUE_KINDS, openIssue } from '../issues.js'
 
 const suite = url ? describe : describe.skip
-const FEEDS_VERSION = 104
+const FEEDS_VERSION = 105
 
-suite('schema_104 carries the pull state of a database that ran schema_001..103', () => {
+suite('schema_105 carries the pull state of a database that ran schema_001..104', () => {
   const dbName = `liwan_control_scratch_feeds${randomUUID().slice(0, 8)}`
   const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
   let pool: Pool
