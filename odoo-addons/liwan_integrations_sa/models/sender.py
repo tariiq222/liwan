@@ -109,7 +109,12 @@ class LiwanIntegrationSender(models.Model):
             previous.flush_recordset(['is_default'])
 
     def _liwan_check_on_account(self):
-        """An active number sender of SMS or voice must be one of the account's numbers with that capability."""
+        """An active number sender of SMS or voice must be one of the account's numbers with that capability.
+
+        A demo workspace cannot ask the provider and keeps the sender unchecked.
+        """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return
         for sender in self.filtered(lambda row: row.active and row.kind == 'number' and row.channel in ACCOUNT_NUMBER_CHANNELS):
             available = sender.connection_id._liwan_account_numbers()
             if not any(number['value'] == sender.value and number[sender.channel] for number in available):

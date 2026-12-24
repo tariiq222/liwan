@@ -113,6 +113,13 @@ class LiwanEntitlementService(models.AbstractModel):
         return not profile.is_demo
 
     @api.model
+    def _liwan_require_external_comms(self):
+        """403 ``demo_external_disabled`` where ``_liwan_external_comms_allowed`` is False."""
+        if not self._liwan_external_comms_allowed():
+            code = 'demo_external_disabled'
+            raise LiwanAccessRule(code, 'a demo workspace sends nothing outward', status=403)
+
+    @api.model
     def _liwan_may_act_outward(self):
         """False while the tenant is not paid up or is a demo: nothing may be sent to an end customer, and no job may spend the vendor's money.
 
