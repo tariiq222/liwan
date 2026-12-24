@@ -5,7 +5,7 @@ const NOW = new Date('2026-11-13T09:00:00Z')
 const day = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString()
 const sub = (over: Partial<NoticeSubscription> = {}): NoticeSubscription => ({ state: 'active', trial_ends_at: null, grace_ends_at: null, cancellation: null, pending_free_base_lock: null, ...over })
 const inputs = (over: Partial<ShellNoticeInputs> = {}): ShellNoticeInputs => ({
-  now: NOW, commercialMode: 'saas', platformState: 'active', userReadOnly: false, canManage: true, subscription: sub(), isDismissed: () => false, ...over,
+  now: NOW, commercialMode: 'saas', platformState: 'active', userReadOnly: false, canManage: true, vendorSupport: false, subscription: sub(), isDismissed: () => false, ...over,
 })
 const key = (over: Partial<ShellNoticeInputs>) => selectNotice(inputs(over))?.key ?? null
 const memoryStorage = () => {
@@ -103,6 +103,42 @@ describe('workspace deletion notice', () => {
     expect(key({ userReadOnly: true, subscription: confirmed })).toBe('user_read_only')
     expect(key({ subscription: sub({ state: 'past_due', grace_ends_at: day(2), deletion: confirmed.deletion }) })).toBe('payment_overdue')
     expect(key({ subscription: confirmed, isDismissed: n => n.key === 'workspace_deletion' })).toBeNull()
+  })
+})
+
+describe('the vendor support account', () => {
+  const asSupport = (over: Partial<ShellNoticeInputs>) => selectNotice(inputs({ canManage: false, vendorSupport: true, ...over }))
+  const deletion = (state: string) => sub({ deletion: { state, due_at: '2027-02-11T21:30:00Z', hold_until: '2027-02-14T08:00:00Z' } })
+  const FACTS: Array<[string, Partial<ShellNoticeInputs>, string]> = [
+    ['a payment suspension', { platformState: 'payment_suspended' }, 'paymentSuspended'],
+    ['an overdue payment', { subscription: sub({ state: 'past_due', grace_ends_at: day(5) }) }, 'paymentOverdue'],
+    ['an overdue payment in its last days', { subscription: sub({ state: 'past_due', grace_ends_at: day(2) }) }, 'paymentOverdue'],
+    ['a trial that ends', { subscription: sub({ state: 'trialing', trial_ends_at: day(5) }) }, 'trialEnding'],
+    ['a confirmed workspace deletion', { subscription: deletion('confirmed') }, 'workspaceDeletion.scheduled'],
+    ['a workspace deletion in its final hold', { subscription: deletion('due') }, 'workspaceDeletion.hold'],
+    ['a scheduled cancellation', { subscription: sub({ cancellation: { effective_on: '2026-12-12' } }) }, 'cancellationScheduled'],
+    ['a pending free-base lock', { subscription: sub({ pending_free_base_lock: 'trial_end' }) }, 'freeBaseLockPending'],
+  ]
+  it.each(FACTS)('is told of %s like a manager, in its own words, with only a link to read the subscription', (_name, over, message) => {
+    const { action: _action, messageKey: _messageKey, ...fact } = selectNotice(inputs(over))!
+    expect(asSupport(over)).toEqual({ ...fact, messageKey: `subscription.notice.support.${message}`, action: { labelKey: 'subscription.status.viewSubscription', to: '/subscription' } })
+  })
+  it('is told its own account is read-only without being sent to an administrator', () => {
+    const notice = asSupport({ userReadOnly: true })!
+    expect(notice).toMatchObject({ key: 'user_read_only', messageKey: 'subscription.notice.support.userReadOnly' })
+    expect(notice.action).toBeUndefined()
+  })
+  it('reads the one review text, with nothing to press, while a transfer waits for finance', () => {
+    for (const over of [{ platformState: 'payment_suspended', subscription: sub({ state: 'suspended', transfer_under_review: true }) }, { subscription: sub({ state: 'past_due', grace_ends_at: day(5), transfer_under_review: true }) }]) {
+      const notice = asSupport(over)!
+      expect(notice.messageKey).toBe('subscription.bankTransfer.review.pending')
+      expect(notice.action).toBeUndefined()
+    }
+  })
+  it('has nothing to read for a healthy subscription, in non_saas or once dismissed', () => {
+    expect(asSupport({})).toBeNull()
+    expect(asSupport({ commercialMode: 'non_saas', platformState: 'payment_suspended' })).toBeNull()
+    expect(asSupport({ subscription: deletion('confirmed'), isDismissed: n => noticeId(n) === 'workspace_deletion:scheduled' })).toBeNull()
   })
 })
 

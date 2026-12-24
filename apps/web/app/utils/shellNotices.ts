@@ -41,6 +41,8 @@ export interface ShellNoticeInputs {
   userReadOnly: boolean
   /** The user derives `subscription.manage`; managers alone see billing detail. */
   canManage: boolean
+  /** The vendor support account: it is told the same facts as a manager, about the customer, and is offered nothing that changes them. */
+  vendorSupport: boolean
   /** The subscription view, only ever loaded for a user who derives `subscription.read`. */
   subscription: NoticeSubscription | null
   /** Whether a dismissal of this notice is still in force. */
@@ -61,6 +63,7 @@ const PAY = { labelKey: 'subscription.notice.actions.pay', to: '/subscription' }
 const CHOOSE_PLAN = { labelKey: 'subscription.notice.actions.choosePlan', to: '/subscription/change' }
 const REVIEW_DELETION = { labelKey: 'subscription.notice.actions.reviewDeletion', to: '/subscription#delete-workspace' }
 const RESUME = { labelKey: 'subscription.notice.actions.resume', to: '/subscription' }
+const READ_SUBSCRIPTION = { labelKey: 'subscription.status.viewSubscription', to: '/subscription' }
 const DAILY = { hours: NOTICE_DISMISS_HOURS }
 
 /** The dismissal id: the key, plus the band when the notice has one. */
@@ -94,7 +97,7 @@ function deletionNotice(deletion: NoticeSubscription['deletion']): ShellNotice |
  * (same). A candidate whose input is missing is simply absent.
  */
 function candidates(input: ShellNoticeInputs): ShellNotice[] {
-  const { subscription: sub, canManage, now } = input
+  const { subscription: sub, canManage, vendorSupport, now } = input
   const list: ShellNotice[] = []
   if (input.platformState === 'payment_suspended') {
     // While a recorded transfer waits for finance there is nothing to pay: the notice says so and offers no action.
@@ -108,7 +111,7 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
   if (input.userReadOnly) {
     list.push({ key: 'user_read_only', severity: 'warning', params: {}, dismissible: false, messageKey: 'subscription.notice.userReadOnly' })
   }
-  if (canManage && sub) {
+  if ((canManage || vendorSupport) && sub) {
     const grace = sub.state === 'past_due' ? trialDaysRemaining(sub.grace_ends_at, now) : null
     if (grace !== null) {
       const final = grace <= OVERDUE_FINAL_DAYS
@@ -146,10 +149,31 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
   return list
 }
 
+const SUPPORT_MESSAGES: Record<ShellNoticeKey, string> = {
+  payment_suspended: 'subscription.notice.support.paymentSuspended',
+  user_read_only: 'subscription.notice.support.userReadOnly',
+  payment_overdue: 'subscription.notice.support.paymentOverdue',
+  trial_ending: 'subscription.notice.support.trialEnding',
+  workspace_deletion: 'subscription.notice.support.workspaceDeletion',
+  cancellation_scheduled: 'subscription.notice.support.cancellationScheduled',
+  free_base_lock_pending: 'subscription.notice.support.freeBaseLockPending',
+}
+
+/** The same fact as the vendor support account reads it: about the customer, with a link that only opens the subscription. */
+function forSupport({ action: _action, ...fact }: ShellNotice): ShellNotice {
+  if (fact.messageKey === REVIEW_MESSAGE) return fact
+  const message = SUPPORT_MESSAGES[fact.key]
+  return {
+    ...fact, messageKey: fact.key === 'workspace_deletion' ? `${message}.${fact.level}` : message,
+    ...(fact.key === 'user_read_only' ? {} : { action: READ_SUBSCRIPTION }),
+  }
+}
+
 /** The single notice to show, or null. A dismissed notice steps aside for the next one in priority order. */
 export function selectNotice(input: ShellNoticeInputs): ShellNotice | null {
   if (input.commercialMode === 'non_saas') return null
-  return candidates(input).find(notice => !input.isDismissed(notice)) ?? null
+  const notice = candidates(input).find(candidate => !input.isDismissed(candidate)) ?? null
+  return notice && input.vendorSupport ? forSupport(notice) : notice
 }
 
 const STORAGE_PREFIX = 'liwan:shell-notice:'

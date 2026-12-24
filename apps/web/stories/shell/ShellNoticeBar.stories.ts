@@ -29,6 +29,15 @@ export const PaymentSuspendedMember: Story = {
     notice: { key: 'payment_suspended', severity: 'error', params: {}, dismissible: false, messageKey: 'subscription.notice.paymentSuspended.member' },
   },
 }
+export const TrialEndingVendorSupport: Story = {
+  name: 'اقتراب نهاية التجربة لحساب دعم المورّد',
+  args: {
+    notice: {
+      key: 'trial_ending', level: 'early', severity: 'info', params: { days: 6 }, messageKey: 'subscription.notice.support.trialEnding',
+      action: { labelKey: 'subscription.status.viewSubscription', to: '/subscription' }, dismissible: { hours: 24 },
+    },
+  },
+}
 export const TrialEnding: Story = {
   name: 'اقتراب نهاية التجربة قابل للإغلاق',
   args: {
