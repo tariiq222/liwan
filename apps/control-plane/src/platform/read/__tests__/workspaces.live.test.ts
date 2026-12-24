@@ -18,8 +18,13 @@ const stateOf = (id: string) => `/v1/platform/workspaces/${id}/state`
 
 describe.skipIf(!url)('platform read: workspaces (live PostgreSQL)', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
+  const onboardings: string[] = []
   beforeAll(async () => { await migrate(pool) })
-  afterAll(async () => { await pool.end() })
+  afterAll(async () => {
+    // An unfinished onboarding beside an enabled binding makes every later registry recovery on this database fail.
+    await pool.query('DELETE FROM shared_onboardings WHERE request_id=ANY($1::uuid[])', [onboardings])
+    await pool.end()
+  })
 
   const prefix = () => `ReadWs-${randomUUID().slice(0, 8)}`
 
@@ -94,7 +99,7 @@ describe.skipIf(!url)('platform read: workspaces (live PostgreSQL)', () => {
       const tenant = await insertWorkspace(pool, { name: prefix() })
       await insertCustomer(pool, tenant, markers)
       const slug = await insertBinding(pool, tenant, host, database)
-      await insertOnboarding(pool, tenant, { host: marker('onboarding-host'), database: databaseMarker(), slug: `s${randomUUID().replaceAll('-', '')}`, adminLogin: marker('login'), adminName: marker('admin') }, null)
+      onboardings.push(await insertOnboarding(pool, tenant, { host: marker('onboarding-host'), database: databaseMarker(), slug: `s${randomUUID().replaceAll('-', '')}`, adminLogin: marker('login'), adminName: marker('admin') }, null))
       const actor = await grantedActor(pool)
       const answer = await askAs(pool, actor, LIST, { q: (await pool.query('SELECT name FROM tenants WHERE id=$1', [tenant])).rows[0].name })
       expect(platformWorkspaceListSchema.parse(answer.data).items).toHaveLength(1)
@@ -135,7 +140,7 @@ describe.skipIf(!url)('platform read: workspaces (live PostgreSQL)', () => {
     it('shows the provisioning stage of a shared onboarding without its host or first admin', async () => {
       const tenant = await insertWorkspace(pool, { status: 'provisioning' })
       const secrets = { host: marker('host'), database: databaseMarker(), slug: `s${randomUUID().replaceAll('-', '')}`, adminLogin: marker('login'), adminName: marker('admin') }
-      await insertOnboarding(pool, tenant, secrets, null)
+      onboardings.push(await insertOnboarding(pool, tenant, secrets, null))
       const actor = await grantedActor(pool)
       const answer = await askAs(pool, actor, stateOf(tenant))
       expect(platformWorkspaceStateSchema.parse(answer.data).provisioning).toEqual({ job_id: null, status: 'provisioning', stage: 'verifying', error_code: 'onboarding_pending' })
@@ -162,7 +167,7 @@ describe.skipIf(!url)('platform read: workspaces (live PostgreSQL)', () => {
       const host = `${marker('host')}.example.test`.toLowerCase(), database = databaseMarker()
       const slug = await insertBinding(pool, tenant, host, database)
       const onboarding = { host: marker('onboarding-host'), database: databaseMarker(), slug: `s${randomUUID().replaceAll('-', '')}`, adminLogin: marker('login'), adminName: marker('admin') }
-      await insertOnboarding(pool, tenant, onboarding, null)
+      onboardings.push(await insertOnboarding(pool, tenant, onboarding, null))
       const operationSecret = marker('operation')
       await insertLegacyOperation(pool, { tenant, status: 'failed', result: { note: operationSecret, deployment_ready: false }, secret: operationSecret })
       const actor = await grantedActor(pool)

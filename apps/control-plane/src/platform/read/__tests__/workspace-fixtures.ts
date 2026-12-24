@@ -75,9 +75,11 @@ export async function insertBinding(pool: Pool, tenant: string, host: string, da
 }
 
 export async function insertOnboarding(pool: Pool, tenant: string, secrets: { host: string; database: string; slug: string; adminLogin: string; adminName: string }, job: string | null) {
+  const request = randomUUID()
   await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,stage,error_code)
     VALUES($1,$2,'fixture-issuer',7,$3,$4,$5,$6,$7,$8,$9,'verifying','onboarding_pending')`,
-    [randomUUID(), tenant, 'a'.repeat(64), secrets.adminName, secrets.adminLogin, secrets.host, secrets.slug, secrets.database, job])
+    [request, tenant, 'a'.repeat(64), secrets.adminName, secrets.adminLogin, secrets.host, secrets.slug, secrets.database, job])
+  return request
 }
 
 type LegacyOperation = { tenant: string; type?: string; status?: string; stage?: string; createdAt?: string; result?: Record<string, unknown> | null; secret?: string }
