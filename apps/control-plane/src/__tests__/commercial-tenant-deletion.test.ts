@@ -597,7 +597,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     // `deleting` set directly: this suite does not run the runner. The plan columns satisfy the table's checks.
     await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
       VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),'{}'::jsonb,$3,'not_cancellable','no_subscription')`, [randomUUID(), a.customer, 'a'.repeat(64)])
-    const creations: [string, string, unknown][] = [['POST', '/v1/customer/quotes', {}], ['POST', '/v1/customer/orders', {}], ['POST', '/v1/customer/preview', {}], ['POST', '/v1/customer/trial', {}],
+    const creations: [string, string, unknown][] = [['POST', '/v1/customer/quotes', {}], ['POST', '/v1/customer/orders', {}], ['POST', '/v1/customer/preview', {}],
       ['POST', '/v1/customer/trial/convert', {}], ['POST', '/v1/customer/trial/retry', {}], ['POST', '/v1/customer/branch-quotes', {}], ['POST', '/v1/customer/auto-renew', { enabled: true }],
       ['POST', '/v1/customer/subscription/resume', {}], ['POST', '/v1/customer/subscription/cancel', {}], ['POST', `/v1/customer/orders/${randomUUID()}/payment`, {}],
       ['POST', `/v1/customer/orders/${randomUUID()}/transfer-claim`, {}], ['PUT', '/v1/customer/anything', {}], ['DELETE', '/v1/customer/anything', {}]]

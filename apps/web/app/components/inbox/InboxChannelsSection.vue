@@ -13,32 +13,32 @@ import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useIn
 // may work on and the entry to their own section, never the channel page, its secrets or its connect buttons.
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { can } = useAccess()
-const canManage = computed(() => can('inbox.channels.manage'))
+const { can, canView } = useAccess()
+const administers = computed(() => canView('inbox.channels.manage'))
 const templatesOn = useInboxTemplatesEnabled()
 const flowsOn = useInboxFlowsEnabled()
-const admin = useInboxChannels(computed(() => canManage.value))
-const work = useInboxChannelWork(computed(() => !canManage.value))
+const admin = useInboxChannels(computed(() => administers.value))
+const work = useInboxChannelWork(computed(() => !administers.value))
 // A reference row is offered only when the viewer can do one of its actions; a templates manager never sees a TikTok
 // row it cannot open, and automation alone opens both kinds.
-const workable = (channel: InboxChannelWork) => can('inbox.automation.manage')
-  || (channel.kind === 'whatsapp' && ((templatesOn.value && can('inbox.templates.manage')) || (channelCanManageMeta(channel) && flowsOn.value && can('inbox.flows.manage'))))
-const adminRows = computed(() => (canManage.value ? admin.data.value?.items ?? [] : []))
-const workRows = computed(() => (canManage.value ? [] : (work.data.value?.items ?? []).filter(workable)))
+const workable = (channel: InboxChannelWork) => canView('inbox.automation.manage')
+  || (channel.kind === 'whatsapp' && ((templatesOn.value && canView('inbox.templates.manage')) || (channelCanManageMeta(channel) && flowsOn.value && canView('inbox.flows.manage'))))
+const adminRows = computed(() => (administers.value ? admin.data.value?.items ?? [] : []))
+const workRows = computed(() => (administers.value ? [] : (work.data.value?.items ?? []).filter(workable)))
 const hasRows = computed(() => adminRows.value.length > 0 || workRows.value.length > 0)
-const isLoading = computed(() => (canManage.value ? admin.isLoading.value : work.isLoading.value))
-const error = computed(() => (canManage.value ? admin.error.value : work.error.value))
-const refetch = () => (canManage.value ? admin.refetch() : work.refetch())
+const isLoading = computed(() => (administers.value ? admin.isLoading.value : work.isLoading.value))
+const error = computed(() => (administers.value ? admin.error.value : work.error.value))
+const refetch = () => (administers.value ? admin.refetch() : work.refetch())
 </script>
 
 <template>
-  <SharedRecordSection id="channels" variant="list" class="liwan-settings-anchor" :title="t('inbox.settings.channels.title')" :description="canManage ? t('inbox.settings.channels.hint') : t('inbox.settings.channels.workHint')">
+  <SharedRecordSection id="channels" variant="list" class="liwan-settings-anchor" :title="t('inbox.settings.channels.title')" :description="administers ? t('inbox.settings.channels.hint') : t('inbox.settings.channels.workHint')">
     <template #actions>
-      <UButton v-if="canManage" to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-connect" />
+      <UButton v-if="can('inbox.channels.manage')" to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-connect" />
     </template>
     <SharedLoadingSkeleton v-if="isLoading" class="m-4" />
     <SharedPageState v-else-if="error" class="m-4" :error="error" @retry="refetch()" />
-    <p v-else-if="!hasRows" class="px-(--liwan-card-pad) py-4 text-sm text-muted">{{ canManage ? t('inbox.settings.channels.empty') : t('inbox.settings.channels.workEmpty') }}</p>
+    <p v-else-if="!hasRows" class="px-(--liwan-card-pad) py-4 text-sm text-muted">{{ administers ? t('inbox.settings.channels.empty') : t('inbox.settings.channels.workEmpty') }}</p>
     <template v-else>
       <NuxtLink
         v-for="channel in adminRows"
@@ -76,9 +76,9 @@ const refetch = () => (canManage.value ? admin.refetch() : work.refetch())
           </span>
         </span>
         <span class="flex flex-wrap items-center gap-2">
-          <UButton v-if="channel.kind === 'whatsapp' && templatesOn && can('inbox.templates.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel.id}`" :label="t('inbox.templates.title')" :data-testid="`inbox-work-templates-${channel.id}`" />
-          <UButton v-if="channelCanManageMeta(channel) && flowsOn && can('inbox.flows.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel.id}`" :label="t('inbox.flows.title')" :data-testid="`inbox-work-flows-${channel.id}`" />
-          <UButton v-if="can('inbox.automation.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel.id}`" :label="t('inbox.automation.messages.title')" :data-testid="`inbox-work-automation-${channel.id}`" />
+          <UButton v-if="channel.kind === 'whatsapp' && templatesOn && canView('inbox.templates.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel.id}`" :label="t('inbox.templates.title')" :data-testid="`inbox-work-templates-${channel.id}`" />
+          <UButton v-if="channelCanManageMeta(channel) && flowsOn && canView('inbox.flows.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel.id}`" :label="t('inbox.flows.title')" :data-testid="`inbox-work-flows-${channel.id}`" />
+          <UButton v-if="canView('inbox.automation.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel.id}`" :label="t('inbox.automation.messages.title')" :data-testid="`inbox-work-automation-${channel.id}`" />
         </span>
       </div>
     </template>
