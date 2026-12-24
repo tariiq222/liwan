@@ -119,6 +119,14 @@ class SupportSettingsMixin(SupportApprovalAsserts):
         self.assertEqual(self.stored_values(everything), before)
         self.assertFalse(self.support_entries())
 
+    def test_support_deletes_no_stored_protected_setting(self):
+        """Without the row the application falls back to its defaults, or makes the row again with them."""
+        record = self.stored_settings()
+        record.write(self.protected_settings)
+        self.assert_approval_refused_in_orm(record.with_env(self.env(user=self.settings_support.id, su=True)).unlink)
+        self.assertEqual(self.stored_values(self.protected_settings), self.protected_settings)
+        self.assertFalse(self.support_entries())
+
     def test_support_still_saves_the_other_settings(self):
         protected = self.stored_values(self.protected_settings)
         # The form sends the protected ones back as it read them.

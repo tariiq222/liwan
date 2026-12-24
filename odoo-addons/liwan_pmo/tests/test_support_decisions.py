@@ -132,6 +132,20 @@ class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
         self.assertEqual(self.copied_manager('Its own copy')['id'], self.support.id)
         self.assertFalse(self.support_entries())
 
+    def test_a_copy_takes_the_completion_mode_of_the_company(self):
+        """Left open to support on purpose: the copy is a new project under the company's policy, and its source keeps its own."""
+        self.as_support()
+        for company_mode, source_mode in (('none', 'project_manager'), ('project_manager', 'none')):
+            with self.subTest(company=company_mode, source=source_mode):
+                self.set_completion_default(company_mode)
+                self.project.liwan_completion_approval = source_mode
+                self.copied_manager(f'Copy under {company_mode}')
+                self.env.invalidate_all()
+                copy = self.env['project.project'].search([('name', '=', f'Copy under {company_mode}')])
+                self.assertEqual(copy.liwan_completion_approval, company_mode)
+                self.assertEqual(self.project.liwan_completion_approval, source_mode)
+        self.assertFalse(self.support_entries())
+
     def test_a_copy_by_support_keeps_a_manager_who_may_decide(self):
         allow_support_approvals(self.env)
         self.set_completion_default('project_manager')
