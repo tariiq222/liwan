@@ -97,10 +97,12 @@ the next ones. An error is not caught: a prepaid invoice that could not be settl
 
 Subscriptions keeps a failed delivery 72 hours, then announces the refund (`refund_due`, `refund_due_at`) or that nothing was
 paid (`delivery_unpaid`). Beside the paid charges it counts prepaid money that is open, and prepaid money that the invoice of
-the unsettled charge took, less what was paid out on the credit notes of that invoice. So a deal paid in advance is announced as
-due before its first invoice, one paid by half as well while that invoice is open, and a payment that arrives after
-`delivery_unpaid` is announced by the next hourly run. Once the invoice is paid its charge decides. The mark stays while any
-prepaid money is left, a few halalas included, even after the refund of a charge.
+any charge not settled `paid` took, less what was paid out on the credit notes of that invoice. So a deal paid in advance is
+announced as due before its first invoice, one paid by half as well while that invoice is open, and a payment that arrives after
+`delivery_unpaid` is announced by the next hourly run. Activating or covering the subscription by hand settles the charge
+`manual` and leaves its invoice open: the half on it still counts. Once the invoice is paid its charge decides, and a refunded
+one is not counted again. The mark stays while any prepaid money is left, a few halalas included, even after the refund of a
+charge.
 
 Ending the subscription gives no money back, so an ended one that still holds money is announced as due too. Money refunded in
 Sales before the 72 hours are over is not: `delivery_unpaid` is sent and the clock stops; after a partial refund the rest is due.
@@ -147,7 +149,6 @@ quotations.
   `refund_due_at` stays, while a refund is refused from then on (`_liwan_refund_allowed()` answers no after the first billing
   day). Handing a due refund to Finance is part P4e of the plan, and clearing the mark belongs there. An outbound payment that is
   not allocated to the prepayment leaves the money open, so it still counts as due.
-- Prepaid money on the invoice of a charge that staff settled by hand (`manual`) is not counted.
 - The erase preview does not announce `open_subscription_terms`; the erase itself refuses, as for a live subscription.
 - A customer who opens only the link of the quotation sees neither the billing cycle nor the first billing day: the public page
   does not carry them, because `dump_public_quotation` has no hook for a bridge, and only the PDF states them. Terms should not

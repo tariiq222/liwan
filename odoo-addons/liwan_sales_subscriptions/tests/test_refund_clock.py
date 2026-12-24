@@ -31,6 +31,7 @@ class FailedDeliveryMoves:
 
     def delivery_fails(self, subscription):
         """The report that starts the clock at ``MOMENT``."""
+        self.moment = self.MOMENT
         answer = subscription._liwan_apply_delivery('failed', self.MOMENT.replace(tzinfo=timezone.utc), reason='no capacity')
         self.assertTrue(answer['applied'])
         self.assertEqual((subscription.delivery_state, subscription.delivery_failed_at), ('failed', self.MOMENT))
@@ -108,6 +109,15 @@ class TestPrepaidRefundClock(FailedDeliveryMoves, DealCase):
         self.assertEqual((move.amount_residual, self.money_left(subscription)), (150.0, 0.0))
         self.assertFalse(subscription.charge_ids.settlement)
         return order, subscription, move
+
+    def settle_by_hand(self, subscription, mode, move):
+        """Staff ``activate`` or ``cover`` the subscription, from its first billing day on: the charge keeps ``move`` open."""
+        self.today = max(self.today, subscription.founding_ends_on)
+        subscription.with_user(self.boss)._liwan_manual_settle('cash', mode)
+        self.env.invalidate_all()
+        charge = subscription.charge_ids[-1]
+        self.assertEqual((subscription.status, charge.settlement, charge.invoice_id), ('active', 'manual', move.id))
+        self.assertEqual((move.state, move.amount_residual), ('posted', 150.0))
 
     # ---- before the first invoice ----
 
@@ -259,6 +269,71 @@ class TestPrepaidRefundClock(FailedDeliveryMoves, DealCase):
                 self.delivery_fails(subscription)
                 self.assertEqual(self.clock_at(subscription, HOURS), due)
                 self.assertEqual(self.announced(subscription), (int(due), int(not due)))
+
+    # ---- half paid in advance, settled by hand ----
+
+    def test_half_a_deal_activated_by_hand_is_due_once(self):
+        _order, subscription, move = self.half_prepaid()
+        self.settle_by_hand(subscription, 'activate', move)
+        self.delivery_fails(subscription)
+        self.hourly_run(HOURS - 1)
+        self.assertEqual((self.clock_of(subscription)[0], self.announced(subscription)), (False, (0, 0)))
+        self.hourly_run(HOURS)
+        self.hourly_run(HOURS + 1)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+        self.assertEqual(subscription._liwan_refund_allowed(), ALLOWED)
+
+    def test_an_activation_by_hand_after_the_mark_keeps_the_refund_allowed(self):
+        _order, subscription, move = self.half_prepaid()
+        self.delivery_fails(subscription)
+        self.assertTrue(self.clock_at(subscription, HOURS))
+        self.settle_by_hand(subscription, 'activate', move)
+        self.hourly_run(HOURS + 1)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+        self.assertEqual(subscription._liwan_refund_allowed(), ALLOWED)
+
+    def test_the_rest_paid_after_an_activation_by_hand_leaves_it_to_the_charge(self):
+        order, subscription, move = self.half_prepaid()
+        self.settle_by_hand(subscription, 'activate', move)
+        # The charge is settled, so its invoice takes no more of the prepayment by itself: the accountant allocates the rest.
+        self.pay(order, 150.0)
+        self.assertEqual(self.money_left(subscription), 150.0)
+        owed = move.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        (owed | subscription.liwan_prepayment_line_ids).reconcile()
+        self.assertEqual((move.amount_residual, self.money_left(subscription)), (0.0, 0.0))
+        self.assertEqual(subscription._liwan_report_invoice_paid(move.id), 'applied')
+        self.assertEqual(subscription.charge_ids.settlement, 'paid')
+        self.delivery_fails(subscription)
+        self.assertTrue(self.clock_at(subscription, HOURS))
+        self.assertEqual((self.announced(subscription), subscription._liwan_refund_allowed()), ((1, 0), ALLOWED))
+        # The refunded charge is not counted again by what its invoice took.
+        self.assertEqual(subscription._liwan_report_invoice_refunded(move.id), 'applied')
+        self.assertEqual((self.clock_of(subscription), subscription._liwan_refund_allowed()), ((False, False), REFUSED))
+
+    def test_half_a_cycle_covered_by_hand_on_an_active_subscription_is_due(self):
+        order, subscription = self.prepaid_deal((150.0,))
+        self.today = subscription.founding_ends_on
+        # The first cycle is settled without an invoice, so the money waits for the second.
+        subscription.with_user(self.boss)._liwan_manual_settle('cash', 'activate')
+        self.today = subscription.paid_until + timedelta(days=1)
+        move = self.report_created(subscription, self.subscription_invoice(order))
+        self.assertEqual((move.amount_residual, self.money_left(subscription)), (150.0, 0.0))
+        self.settle_by_hand(subscription, 'cover', move)
+        self.assertEqual(subscription.charge_ids.mapped('settlement'), ['manual', 'manual'])
+        self.delivery_fails(subscription)
+        self.assertTrue(self.clock_at(subscription, HOURS))
+        self.assertEqual((self.announced(subscription), subscription._liwan_refund_allowed()), ((1, 0), ALLOWED))
+
+    def test_an_invoice_voided_after_an_activation_by_hand_leaves_the_open_money_due(self):
+        _order, subscription, move = self.half_prepaid()
+        self.settle_by_hand(subscription, 'activate', move)
+        move.button_cancel()
+        self.assertEqual(subscription._liwan_report_invoice_voided(move.id), 'settled')
+        self.assertEqual((subscription.charge_ids.invoice_id, self.money_left(subscription)), (move.id, 150.0))
+        self.delivery_fails(subscription)
+        self.assertTrue(self.clock_at(subscription, HOURS))
+        self.give_back(subscription.liwan_prepayment_line_ids.payment_id, 150.0)
+        self.assertEqual((self.money_left(subscription), subscription._liwan_refund_allowed()), (0.0, REFUSED))
 
     def test_an_invoice_number_the_prepayment_never_settled_counts_nothing(self):
         _order, subscription = self.prepaid_deal()

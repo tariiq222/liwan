@@ -1,16 +1,20 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Hostile sequences around one quotation with subscription terms: repeated and reordered answers and notifications,
-terms changed under money already received, a salesperson who is gone, strangers on the routes, a year of billing and an
-accountant who takes the prepayment off its invoice."""
+terms changed under money already received, a salesperson who is gone, strangers on the routes, a year of billing, an
+accountant who takes the prepayment off its invoice, and the refund clock of a failed delivery over that prepayment."""
+from datetime import timedelta, timezone
+
 from dateutil.relativedelta import relativedelta
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from .common import SALES_AGENT, SALES_MANAGER, DealCase
 from .finance_common import FinanceDealCase
+from .test_refund_clock import ALLOWED, HOURS, REFUSED, FailedDeliveryMoves
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
 from odoo.addons.liwan_sales.tests.common import FAKE_PDF, Scope
 from odoo.addons.liwan_sales.tests.payment_common import ORDERS, PUBLIC
 from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE, SUBSCRIPTIONS
@@ -542,3 +546,224 @@ class TestAdversarialBilling(DealMoves, FinanceDealCase):
                 body = self.by_accountant(f'{PAYMENTS}/{payment.id}/allocate', {'invoice_ids': bill.ids}, expect=422)
                 self.assertEqual(body['code'], 'nothing_to_allocate')
                 self.assert_money_kept(payment, subscription)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestAdversarialRefundClock(FailedDeliveryMoves, DealMoves, DealCase):
+
+    MARKED = FailedDeliveryMoves.MOMENT + timedelta(hours=HOURS)
+
+    def hourly_run(self, hours):
+        """The hourly timers ``hours`` after ``MOMENT``, as the user of their cron."""
+        self.moment = self.MOMENT + timedelta(hours=hours)
+        cron = self.env.ref('liwan_subscriptions.ir_cron_liwan_subscriptions_timers')
+        self.env['liwan.subscription'].with_user(cron.user_id)._liwan_run_timers()
+        self.env.invalidate_all()
+
+    def report(self, subscription, state, after_hours):
+        """The delivery report of the machine identity, ``after_hours`` after ``MOMENT``."""
+        self.moment = self.MOMENT + timedelta(hours=after_hours)
+        context = {**self.env.context, 'allowed_company_ids': self.company.ids}
+        machine = self.env(user=self.env.ref(INTEGRATION_USER), context=context)
+        answer = subscription.with_env(machine)._liwan_apply_delivery(state, self.moment.replace(tzinfo=timezone.utc))
+        self.assertTrue(answer['applied'])
+        self.env.invalidate_all()
+
+    def failures_told(self, subscription):
+        return self.env['liwan.subscription.notice'].search_count([
+            ('subscription_id', '=', subscription.id), ('kind', '=', 'delivery_failed'), ('audience', '=', 'team'),
+        ])
+
+    def paid_halves(self):
+        """``(order, subscription)`` of a deal of 300 paid in two halves: the one that confirmed it, then the rest."""
+        order = self.deal('percent', 50)
+        self.notify(self.checkout(order, 150.0))
+        subscription = self.opened(order)
+        self.notify(self.checkout(order, 150.0))
+        self.assertEqual(self.money_left(subscription), 300.0)
+        return order, subscription
+
+    def pay_out(self, payment, amount):
+        outbound = self.env['account.payment'].create({
+            'payment_type': 'outbound', 'partner_type': 'customer', 'partner_id': payment.partner_id.id,
+            'journal_id': payment.journal_id.id, 'currency_id': payment.currency_id.id, 'amount': amount,
+        })
+        outbound.action_post()
+        return outbound
+
+    def give_back(self, payment, amount):
+        (payment | self.pay_out(payment, amount))._liwan_open_receivables().reconcile()
+
+    def test_two_payments_refunded_in_sales_after_the_mark_are_due_once_until_nothing_is_left(self):
+        self.seats.liwan_refund_amounts = 'any'
+        # One payment whole and then the other; one refund that takes a whole payment and part of the other; all at once.
+        for refunds in ((150.0, 150.0), (200.0, 100.0), (300.0,)):
+            with self.subTest(refunds=refunds):
+                self.today, self.moment = self.START, self.MOMENT
+                order, subscription = self.paid_halves()
+                self.delivery_fails(subscription)
+                self.end_by_route(subscription)
+                self.act(self.boss, order.id, 'cancel')
+                self.hourly_run(HOURS)
+                self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+                self.today = subscription.founding_ends_on + timedelta(days=1)
+                left = 300.0
+                for number, amount in enumerate(refunds):
+                    self.ask(self.refunder, 'POST', f'{ORDERS}/{order.id}/refunds', {'amount': amount, 'reference': f'GW-{number}'})
+                    left -= amount
+                    self.env.invalidate_all()
+                    self.hourly_run(HOURS + 1 + number)
+                    order.invalidate_recordset()
+                    self.assertEqual((self.money_left(subscription), order.liwan_refund_due_amount), (left, left))
+                    self.assertEqual(self.clock_of(subscription), (self.MARKED, self.MOMENT) if left else (False, False))
+                    self.assertEqual(subscription._liwan_refund_allowed(), ALLOWED if left else REFUSED)
+                    self.assertEqual((subscription.refund_due, self.announced(subscription)), (bool(left), (1, 0)))
+
+    def test_the_report_of_the_delivery_route_starts_the_clock_the_hourly_cron_user_marks(self):
+        _order, subscription = self.paid_halves()
+        Key = self.env['liwan.integration.key'].with_company(self.company)
+        _key, value = Key._liwan_create_key({
+            'name': 'Control plane', 'kind': 'secret', 'scopes': ['subscriptions.delivery.write'],
+        })
+        self.authenticate(None, None)
+        self.env.flush_all()
+        response = self.url_open(
+            f'/api/v1/integration/subscriptions/{subscription.id}/delivery', method='PUT',
+            headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {value}'},
+            json={'state': 'failed', 'reason': 'no capacity', 'reported_at': fields.Datetime.now().strftime('%Y-%m-%dT%H:%M:%SZ')},
+        )
+        self.assertEqual((response.status_code, response.json().get('applied')), (200, True), response.text)
+        self.assertEqual(self.clock_of(subscription), (False, self.MOMENT))
+        self.hourly_run(HOURS - 1)
+        self.assertEqual((self.clock_of(subscription)[0], self.announced(subscription)), (False, (0, 0)))
+        self.hourly_run(HOURS)
+        self.hourly_run(HOURS + 1)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+        self.assertEqual(self.failures_told(subscription), 1)
+        self.today = subscription.founding_ends_on + timedelta(days=1)
+        self.assertEqual((subscription.refund_due, subscription._liwan_refund_allowed()), (True, ALLOWED))
+
+    def test_delivery_after_the_mark_drops_it_and_a_later_failure_is_a_new_episode(self):
+        order, subscription = self.paid_halves()
+        self.report(subscription, 'failed', 0)
+        self.hourly_run(HOURS)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+        self.report(subscription, 'delivered', HOURS + 2)
+        self.hourly_run(HOURS + 28)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, False), (1, 0)))
+        self.assertFalse(subscription.refund_due)
+
+        move = self.report_created(subscription, self.subscription_invoice(order))
+        self.assertEqual((move.amount_residual, self.money_left(subscription)), (0.0, 0.0))
+
+        # It fails again while all the money is on an invoice that nobody reported paid yet.
+        again = self.MOMENT + timedelta(hours=200)
+        self.report(subscription, 'failed', 200)
+        self.hourly_run(200 + HOURS - 1)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, again), (1, 0)))
+        self.hourly_run(200 + HOURS)
+        marked = again + timedelta(hours=HOURS)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((marked, again), (2, 0)))
+        self.assertEqual(self.failures_told(subscription), 2)
+        self.assertEqual(subscription._liwan_report_invoice_paid(move.id), 'applied')
+        self.hourly_run(200 + HOURS + 1)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((marked, again), (2, 0)))
+
+    def test_due_money_is_what_was_received_less_what_was_given_back_and_what_a_paid_charge_holds(self):
+        order, subscription = self.paid_halves()
+        payments = self.env['account.payment'].search([('liwan_subscription_id', '=', subscription.id)])
+        move = self.report_created(subscription, self.subscription_invoice(order, 200.0))
+        self.assertEqual(subscription._liwan_report_invoice_paid(move.id), 'applied')
+
+        def taken():
+            """What the invoice holds of the payments."""
+            partials = payments.move_id.line_ids.matched_debit_ids
+            return sum(partials.filtered(lambda partial: partial.debit_move_id.move_id == move).mapped('amount'))
+
+        self.assertEqual((len(payments), taken(), self.money_left(subscription)), (2, 200.0, 100.0))
+        self.give_back(payments.filtered(lambda payment: payment._liwan_open_receivables()), 40.0)
+        self.assertEqual(self.money_left(subscription), 300.0 - 40.0 - taken())
+        self.delivery_fails(subscription)
+        self.hourly_run(HOURS)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+
+        # The consumed part goes back by a credit note paid out, then is reported: no paid charge holds anything now.
+        note = move._reverse_moves([{'date': move.date, 'invoice_date': move.invoice_date}])
+        note.action_post()
+        receivable = note.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        (receivable | self.pay_out(payments[0], 200.0)._liwan_open_receivables()).reconcile()
+        self.assertEqual(subscription._liwan_report_invoice_refunded(move.id), 'applied')
+        given_back = 40.0 + 200.0
+        self.today = subscription.founding_ends_on + timedelta(days=1)
+        self.assertEqual((subscription.status, self.money_left(subscription)), ('ended', 300.0 - given_back))
+        self.assertEqual((self.clock_of(subscription), subscription._liwan_refund_allowed()), ((self.MARKED, self.MOMENT), ALLOWED))
+        self.give_back(payments.filtered(lambda payment: payment._liwan_open_receivables()), 60.0)
+        self.hourly_run(HOURS + 1)
+        self.assertEqual((self.money_left(subscription), subscription._liwan_refund_allowed()), (0.0, REFUSED))
+        self.assertEqual(self.announced(subscription), (1, 0))
+
+    def test_money_on_the_open_invoice_of_a_deal_activated_by_hand_is_still_due(self):
+        """Half paid in advance, the rest never settled on the invoice, and the seller activates by hand: the 150 is still
+        held and no paid charge counts it."""
+        for marked_first in (False, True):
+            with self.subTest(marked_first=marked_first):
+                self.today, self.moment = self.START, self.MOMENT
+                order = self.deal('percent', 50)
+                self.notify(self.checkout(order, 150.0))
+                subscription = self.opened(order)
+                move = self.report_created(subscription, self.subscription_invoice(order))
+                self.delivery_fails(subscription)
+                if marked_first:
+                    self.assertTrue(self.clock_at(subscription, HOURS))
+                self.today = subscription.founding_ends_on + timedelta(days=1)
+                self.ask(self.boss, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/activate', {'reason': 'the rest at the counter'})
+                self.env.invalidate_all()
+                self.assertEqual(
+                    (subscription.status, subscription.charge_ids.settlement, move.amount_residual), ('active', 'manual', 150.0),
+                )
+                if not marked_first:
+                    self.hourly_run(HOURS)
+                self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+                self.assertEqual(subscription._liwan_refund_allowed(), ALLOWED)
+
+    def test_a_recompute_of_one_mixed_batch_leaves_sales_everything_of_the_orders_without_terms(self):
+        ordinary = self.quotation(lines=[self.deal_line(self.seats)], pricelist_id=self.sar_pricelist.id)
+        ordinary.action_confirm()
+        online = self.online_order()
+        online.action_confirm()
+        audit = self.plan('Audit', 'DEAL-AUDIT')
+        audit.invoice_policy = 'delivery'
+        delivered = self.quotation(lines=[self.deal_line(audit)], pricelist_id=self.sar_pricelist.id)
+        delivered.action_confirm()
+        delivered.order_line.qty_delivered = 2.0
+        terms = self.accepted(self.deal())
+        self.opened(terms)
+
+        orders = terms | ordinary | online | delivered
+        lines = orders.order_line
+        self.env.flush_all()
+        # Spoil the stored columns, so only the recompute of the whole batch can give the figures back.
+        self.env.cr.execute(
+            "UPDATE sale_order_line SET qty_to_invoice = 99, untaxed_amount_to_invoice = 99, invoice_status = 'invoiced' "
+            "WHERE id IN %s", (tuple(lines.ids),),
+        )
+        self.env.cr.execute("UPDATE sale_order SET invoice_status = 'invoiced' WHERE id IN %s", (tuple(orders.ids),))
+        self.env.invalidate_all()
+        for name in ('qty_to_invoice', 'untaxed_amount_to_invoice', 'invoice_status'):
+            self.env.add_to_compute(lines._fields[name], lines)
+        self.env.add_to_compute(orders._fields['invoice_status'], orders)
+        self.env.flush_all()
+        self.env.invalidate_all()
+
+        amounts = dict(zip(lines, lines.mapped('amount_to_invoice')))
+        expected = (
+            (terms, (0.0, 0.0, 0.0, 0.0, 'no')), (ordinary, (3.0, 300.0, 300.0, 300.0, 'to invoice')),
+            (online, (1.0, 115.0, 115.0, 115.0, 'to invoice')), (delivered, (2.0, 200.0, 200.0, 300.0, 'to invoice')),
+        )
+        for order, figures in expected:
+            with self.subTest(products=order.order_line.product_id.mapped('name')):
+                line = order.order_line
+                self.assertEqual((
+                    line.qty_to_invoice, line.untaxed_amount_to_invoice, amounts[line],
+                    order._liwan_invoice_figures()['to_invoice'], order.invoice_status,
+                ), figures)

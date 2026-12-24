@@ -14,13 +14,18 @@ class AccountPayment(models.Model):
             lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted' and not line.reconciled,
         )
 
-    def _liwan_kept_by_invoice(self, invoice_id):
-        """What the invoice numbered ``invoice_id`` took of these payments, less what was paid out on its credit notes. The
-        number is only compared with the documents these payments settled, so one that names no such invoice keeps nothing."""
-        taken = self.move_id.line_ids.matched_debit_ids.filtered(lambda partial: partial.debit_move_id.move_id.id == invoice_id)
-        credited = taken.debit_move_id.move_id.reversal_move_ids.line_ids.matched_debit_ids
-        returned = credited.filtered(lambda partial: partial.debit_move_id.payment_id.payment_type == 'outbound')
-        return sum(taken.mapped('amount')) - sum(returned.mapped('amount'))
+    def _liwan_kept_by_invoices(self, invoice_ids):
+        """What the invoices numbered ``invoice_ids`` took of these payments, each less what was paid out on its own credit
+        notes. The numbers are only compared with the documents these payments settled, so one that names no such invoice
+        keeps nothing."""
+        kept = 0.0
+        settled = self.move_id.line_ids.matched_debit_ids.grouped(lambda partial: partial.debit_move_id.move_id)
+        for invoice, taken in settled.items():
+            if invoice.id in invoice_ids:
+                credited = invoice.reversal_move_ids.line_ids.matched_debit_ids
+                returned = credited.filtered(lambda partial: partial.debit_move_id.payment_id.payment_type == 'outbound')
+                kept += max(sum(taken.mapped('amount')) - sum(returned.mapped('amount')), 0.0)
+        return kept
 
 
 class PaymentTransaction(models.Model):

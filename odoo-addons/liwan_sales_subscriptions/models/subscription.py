@@ -9,14 +9,15 @@ class LiwanSubscription(models.Model):
     # What is left of the payments that prepay this subscription. Computed elevated: whoever posts an invoice learns that
     # there is money for it, and one who cannot reach that money is refused instead of posting the invoice as unpaid.
     liwan_prepayment_line_ids = fields.Many2many('account.move.line', compute='_compute_liwan_prepayment', compute_sudo=True)
-    # Whether prepaid money may still go back that no paid charge counts: it is open, or on the invoice of the unsettled charge.
+    # Whether prepaid money may still go back that no paid charge counts: it is open, or on the invoice of another charge.
     liwan_prepayment_refundable = fields.Boolean(compute='_compute_liwan_prepayment', compute_sudo=True)
 
     def _compute_liwan_prepayment(self):
         for subscription in self:
             payments = self.env['account.payment'].search([('liwan_subscription_id', '=', subscription.id)])
             subscription.liwan_prepayment_line_ids = payments._liwan_open_receivables().filtered(lambda line: line.amount_residual < 0)
-            kept = payments._liwan_kept_by_invoice(subscription._liwan_unsettled_charge().invoice_id)
+            unpaid = subscription.charge_ids.filtered(lambda charge: charge.settlement != 'paid')
+            kept = payments._liwan_kept_by_invoices(unpaid.mapped('invoice_id'))
             subscription.liwan_prepayment_refundable = (
                 bool(subscription.liwan_prepayment_line_ids) or subscription.currency_id.compare_amounts(kept, 0.0) > 0
             )
