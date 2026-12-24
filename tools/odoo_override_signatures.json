@@ -450,7 +450,7 @@
     {
       "addon": "liwan_crm",
       "file": "odoo-addons/liwan_crm/models/crm_lead.py",
-      "line": 93,
+      "line": 94,
       "class": "CrmLead",
       "model": "crm.lead",
       "method": "_inverse_email_from",
@@ -469,7 +469,7 @@
     {
       "addon": "liwan_crm",
       "file": "odoo-addons/liwan_crm/models/crm_lead.py",
-      "line": 103,
+      "line": 104,
       "class": "CrmLead",
       "model": "crm.lead",
       "method": "_inverse_phone",
@@ -3169,7 +3169,7 @@
     {
       "addon": "liwan_sales_subscriptions",
       "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order.py",
-      "line": 56,
+      "line": 51,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",
