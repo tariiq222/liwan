@@ -1,21 +1,22 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The pause of a subscription's grace or suspension clock while a received cheque for its invoice is not past its date.
+"""What a received cheque does to the grace, the suspension and the billed period of a subscription (the table in the README).
 
-What is waited for is always read from Finance's cheques (``account.move._liwan_cheques_awaited_until``). Two facts are
-stored on the charge because nothing keeps them: the day up to which the deadline already counts the pause (Finance keeps no
-trace of a settlement that was undone, so the days a bounced or cancelled cheque paused could not be read back from it) and
-the last day served before a suspension. They also tell which periods were served because of a cheque and are billed as
-themselves however late the money comes.
+What is waited for is always read from Finance's cheques (``account.move._liwan_covering_cheques``). Two days are stored on
+the charge because nothing keeps them: the day up to which the stored deadline of each clock already counts the pause
+(Finance keeps no trace of a settlement that was undone, so the days a bounced or cancelled cheque paused could not be read
+back from it). The one of the grace also marks the charge as touched: that period is billed as itself however late.
 """
 from datetime import timedelta
 
 from odoo import fields, models
 
+from .account_move import TIMERS_CRON, awaited_until
 from odoo.addons.liwan_subscriptions.models import gate
 from odoo.addons.liwan_subscriptions.models.gated import GatedMixin
 from odoo.addons.liwan_subscriptions.models.subscription_timers import (
+    AWAIT_INVOICE,
+    END_SUSPENSION,
     START_GRACE,
-    SUSPEND,
 )
 
 DAY = timedelta(days=1)
@@ -26,10 +27,11 @@ class LiwanSubscriptionCharge(GatedMixin, models.Model):
     # have a ``__dict__``); it adds no second check, the class order holds it once.
     _inherit = 'liwan.subscription.charge'
 
-    # The first day the clock of this unpaid period runs again; the stored deadline of the subscription counts it already.
+    # The first day the grace of this unpaid period runs again; the stored deadline of the subscription counts it already.
+    # Set once a cheque paused the grace, and never cleared: it alone says that the period was touched.
     liwan_clock_resumes_on = fields.Date(readonly=True, copy=False)
-    # The last day of grace before the subscription was suspended for this unpaid period.
-    liwan_served_until = fields.Date(readonly=True, copy=False)
+    # The same for the suspension, which touches nothing.
+    liwan_suspension_resumes_on = fields.Date(readonly=True, copy=False)
 
     def _liwan_write_clock(self, **values):
         with gate.opened(self._name, self.ids):
@@ -39,32 +41,50 @@ class LiwanSubscriptionCharge(GatedMixin, models.Model):
 class LiwanSubscription(models.Model):
     _inherit = 'liwan.subscription'
 
+    def _liwan_clock_fields(self):
+        """The fields of the clock that runs in this state: its last day here, and the day it runs again on the charge."""
+        if self.status == 'suspended':
+            return 'suspension_ends_on', 'liwan_suspension_resumes_on'
+        return 'grace_ends_on', 'liwan_clock_resumes_on'
+
     def _liwan_clock_resumes_on(self):
-        return self._liwan_unsettled_charge().liwan_clock_resumes_on or super()._liwan_clock_resumes_on()
+        return self._liwan_unsettled_charge()[self._liwan_clock_fields()[1]] or super()._liwan_clock_resumes_on()
+
+    def _liwan_grace_waits_until(self, charge, cheque_day):
+        """The last day the grace of ``charge`` waits for a cheque dated ``cheque_day``: never after the period it pays, so the
+        next period does not fall due during a wait."""
+        return min(cheque_day, charge.period_end)
 
     def _liwan_refresh_clock(self):
         """Move the deadline by the days the pause gained or lost since the last look: a new cheque adds the days up to the
-        one after its date, and a cheque that is gone takes back the days that have not passed yet. A second call changes
-        nothing. The caller holds the lock of the subscription."""
+        one after its date (or the cap of the grace), and a cheque that is gone takes back the days that have not passed yet. A
+        second call changes nothing. The caller holds the lock of the subscription; when the user may not read what settled the
+        invoice, the timers are asked to run now instead."""
         super()._liwan_refresh_clock()
         charge = self._liwan_unsettled_charge()
         if not charge or self.status == 'ended':
             return
+        cheques = self._liwan_charge_invoice(charge)._liwan_covering_cheques()
+        if cheques is None:
+            self.env.ref(TIMERS_CRON)._trigger()
+            return
         today = self._liwan_today(self.company_id)
-        awaited_until = self.env['account.move'].browse(charge.invoice_id).exists()._liwan_cheques_awaited_until()
-        resumes_on = max(awaited_until + DAY, today) if awaited_until else today
-        counted_until = max(charge.liwan_clock_resumes_on or today, today)
+        waits_until = min(map(awaited_until, cheques), default=None)
+        if waits_until and self.status != 'suspended':
+            waits_until = self._liwan_grace_waits_until(charge, waits_until)
+        resumes_on = max(waits_until + DAY, today) if waits_until else today
+        deadline, resumes = self._liwan_clock_fields()
+        counted_until = max(charge[resumes] or today, today)
         if resumes_on != counted_until:
-            charge._liwan_write_clock(liwan_clock_resumes_on=resumes_on)
-            self._liwan_shift_deadline(resumes_on - counted_until, today)
+            charge._liwan_write_clock(**{resumes: resumes_on})
+            self._liwan_shift_deadline(deadline, resumes_on - counted_until, today)
         if self._liwan_clock_held(today) and self._liwan_timer_decision(today) == START_GRACE:
             # Started now, not when the pause ends: the days that ran before the cheque stay counted.
             self._liwan_perform_decision(START_GRACE, today)
 
-    def _liwan_shift_deadline(self, shift, today):
-        """Move the stored end of the grace or of the suspension, when one runs, by ``shift``. One that ended without its step
-        (no job ran) has no day left, never fewer."""
-        field = 'grace_ends_on' if self.grace_ends_on else 'suspension_ends_on'
+    def _liwan_shift_deadline(self, field, shift, today):
+        """Move the stored last day ``field``, when its clock runs, by ``shift``. One that ended without its step (no job ran)
+        has no day left, never fewer."""
         before = self[field]
         if before:
             self._liwan_write({field: max(before, today - DAY) + shift})
@@ -73,26 +93,23 @@ class LiwanSubscription(models.Model):
                 detail=f'{field}: the clock runs again on {self._liwan_clock_resumes_on()}',
             )
 
-    def _liwan_perform_decision(self, decision, today):
-        """A suspension clears the grace date: the charge keeps it as the last day served."""
-        if decision == SUSPEND:
-            self._liwan_unsettled_charge()._liwan_write_clock(liwan_served_until=self.grace_ends_on)
-        super()._liwan_perform_decision(decision, today)
+    def _liwan_charge_invoice(self, charge):
+        return self.env['account.move'].browse(charge.invoice_id).exists()
+
+    def _liwan_timer_decision(self, today):
+        """A suspension whose days are over does not end yet while an uncollected cheque covers the invoice, past its date or
+        not, nor while a touched period has no invoice (the seller is alerted: an ended subscription is never invoiced). A user
+        who may not read the settlement leaves the end to the hourly run."""
+        decision = super()._liwan_timer_decision(today)
+        if decision != END_SUSPENSION:
+            return decision
+        charge = self._liwan_unsettled_charge()
+        invoice = self._liwan_charge_invoice(charge)
+        if not invoice:
+            return AWAIT_INVOICE if charge.liwan_clock_resumes_on else decision
+        cheques = invoice._liwan_covering_cheques()
+        return None if cheques is None or cheques else decision
 
     def _liwan_bills_past_period(self, charge):
-        """A period is billed as itself when it fell due while the cheque of an earlier period was waited for, or when it was
-        served to its end because of such a wait: its own cheque's, or that of the period before, settled after its end."""
-        earlier = self.charge_ids.filtered('settlement') - charge
-        start = charge.period_start
-        if any(row.liwan_clock_resumes_on and start < min(row.liwan_clock_resumes_on, row.settled_on) for row in earlier):
-            return True
-        waited = charge.liwan_clock_resumes_on or any(row.period_end + DAY == start <= row.settled_on for row in earlier)
-        return bool(waited and self._liwan_served_to_its_end(charge)) or super()._liwan_bills_past_period(charge)
-
-    def _liwan_served_to_its_end(self, charge):
-        """Whether the grace that runs, if any, reaches the end of the period of ``charge`` and no suspension fell in it."""
-        end = charge.period_end
-        return (not self.grace_ends_on or end <= self.grace_ends_on) and all(
-            end <= row.liwan_served_until or (row.settled_on and row.settled_on <= charge.period_start)
-            for row in self.charge_ids.filtered('liwan_served_until')
-        )
+        """A touched period is billed as itself however late it is settled."""
+        return bool(charge.liwan_clock_resumes_on) or super()._liwan_bills_past_period(charge)

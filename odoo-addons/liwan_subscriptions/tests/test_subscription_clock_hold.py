@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The hooks through which a billing bridge pauses the grace and suspension clocks and bills a period served meanwhile."""
+"""The hooks through which a billing bridge pauses the grace and suspension clocks and bills a late period as itself."""
 from odoo.tests import tagged
 
 from .common import LiwanSubscriptionsCase
+from odoo.addons.liwan_subscriptions.models.periods import period_end
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -55,6 +56,45 @@ class TestClockHold(LiwanSubscriptionsCase):
                 self.assertEqual((charge.period_start, charge.period_end) == period, as_itself)
                 self.assertEqual((subscription.status, subscription.anchor_date), ('active', False if as_itself else self.today))
                 self.assertEqual(subscription.paid_until, charge.period_end)
+
+    def test_a_period_kept_after_a_suspension_past_its_end_restarts_the_series_on_the_payment_day(self):
+        """Suspended and paid within the period, or on its last day: the calendar stays. Paid later: the next one starts today."""
+        self.patch(type(self.env['liwan.subscription']), '_liwan_bills_past_period', lambda record, row: True)
+        for paid_on, restarts in ((20, False), (30, False), (31, True), (45, True)):
+            with self.subTest(paid_on=paid_on):
+                self.today = self.START
+                subscription = self.make(founding_in=0)
+                charge = self.bill(subscription)
+                period = (charge.period_start, charge.period_end)
+                subscription._liwan_settle_timers()
+                self.today = self.day(1, subscription.grace_ends_on)
+                subscription._liwan_settle_timers()
+                self.assertEqual(subscription.status, 'suspended')
+                self.today = self.day(paid_on, self.START)
+                self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'applied')
+                self.assertEqual((charge.period_start, charge.period_end, subscription.paid_until), (*period, period[1]))
+                starts = self.today if restarts else self.day(1, period[1])
+                self.assertEqual((subscription.status, subscription.anchor_date), ('active', self.today if restarts else False))
+                self.assertEqual((subscription.renewal_date, subscription._liwan_next_invoice_on()), (starts, starts))
+                self.today = starts
+                following = self.bill(subscription)
+                self.assertEqual((following.period_start, following.period_end), (starts, period_end(starts, 1, 0)))
+                subscription._liwan_settle_timers()
+                self.assertEqual(subscription.grace_ends_on, self.day(6))
+                self.assertEqual(subscription._liwan_report_invoice_paid(following.invoice_id), 'applied')
+                self.assertEqual(subscription.paid_until, following.period_end)
+                self.assertEqual(subscription.renewal_date, self.day(1, following.period_end))
+
+    def test_a_suspension_tells_the_day_its_refreshed_clock_ends(self):
+        subscription = self.make(founding_in=0)
+        subscription._liwan_settle_timers()
+        self.today = self.day(1, subscription.grace_ends_on)
+        ends_on = self.day(50)
+        self.patch(
+            type(self.env['liwan.subscription']), '_liwan_refresh_clock', lambda record: record._liwan_write({'suspension_ends_on': ends_on}),
+        )
+        subscription._liwan_settle_timers()
+        self.assertEqual((subscription.status, self.told(subscription)[-1]), ('suspended', ('suspended', ends_on)))
 
     def test_a_held_clock_neither_suspends_nor_ends(self):
         subscription = self.make(founding_in=0)

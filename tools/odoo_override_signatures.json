@@ -3151,7 +3151,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 144,
+      "line": 148,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -3215,7 +3215,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 233,
+      "line": 237,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -3243,7 +3243,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 257,
+      "line": 261,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",

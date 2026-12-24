@@ -121,7 +121,7 @@ class TestGracePause(PauseCase):
                     self.assertEqual(self.told(subscription, 'payment_overdue'), [GRACE_END, 16])
                 self.assert_suspended_after(subscription, 16)
 
-    def test_a_replaced_cheque_waits_for_the_new_date(self):
+    def test_a_replaced_cheque_waits_for_the_new_date_up_to_the_end_of_the_period(self):
         for undo in (self.cancel, self.unallocate):
             for run_between in (False, True):
                 with self.subTest(undo=undo.__name__, run_between=run_between):
@@ -134,8 +134,8 @@ class TestGracePause(PauseCase):
                         self.go_to(14)
                     self.cheque_of(invoice, dated=40)
                     self.go_to(14)
-                    self.assert_grace_ends(subscription, 43)
-                    self.assert_suspended_after(subscription, 43)
+                    self.assert_grace_ends(subscription, 33)
+                    self.assert_suspended_after(subscription, 33)
 
     def test_a_second_cheque_after_the_clock_went_on_adds_only_its_own_pause(self):
         subscription, invoice = self.overdue(4)
@@ -367,7 +367,8 @@ class TestWhoPauses(PauseCase):
         self.env.invalidate_all()
         return (
             subscription.status, subscription.grace_ends_on, subscription.revision, subscription.write_date,
-            subscription.charge_ids.liwan_clock_resumes_on, subscription.charge_ids.write_date, len(subscription.log_ids),
+            subscription.charge_ids.liwan_clock_resumes_on, subscription.charge_ids.liwan_suspension_resumes_on,
+            subscription.charge_ids.write_date, len(subscription.log_ids),
             self.env['liwan.subscription.notice'].search_count([('subscription_id', '=', subscription.id)]),
         )
 

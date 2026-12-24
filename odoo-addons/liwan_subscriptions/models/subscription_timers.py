@@ -38,7 +38,7 @@ class LiwanSubscriptionTimers(models.Model):
         starts on the renewal date; with one it starts on the later of the renewal date and the day the invoice was
         reported, and never starts for a customer who was not invoiced (the seller is alerted daily instead)."""
         self.ensure_one()
-        renewal = self._liwan_coverage_end() + timedelta(days=1)
+        renewal = self._liwan_next_period_start()
         if not self._liwan_invoicing_linked():
             return renewal
         invoiced_on = self._liwan_unsettled_charge().invoiced_on
@@ -49,7 +49,8 @@ class LiwanSubscriptionTimers(models.Model):
         stored deadline already counts the pause, so this only holds the steps and the notices until that day."""
 
     def _liwan_refresh_clock(self):
-        """Hook: bring the pause of the clock and its stored deadline up to date, under the row lock. Nothing here."""
+        """Hook: bring the pause of the clock and its stored deadline up to date, under the row lock, in the hourly run and
+        when a suspension starts. Nothing here."""
 
     def _liwan_clock_held(self, today):
         """Whether the clock is paused on ``today``."""
@@ -103,7 +104,8 @@ class LiwanSubscriptionTimers(models.Model):
             self._liwan_transition(
                 'suspended', 'timer', 'grace_over', {'suspension_ends_on': ends_on, 'grace_ends_on': False},
             )
-            self._liwan_notify('suspended', ends_on)
+            self._liwan_refresh_clock()
+            self._liwan_notify('suspended', self.suspension_ends_on)
         elif decision == PERIOD_MISMATCH:
             self._liwan_alert('period_mismatch', today, detail='the paid-until day ends no billing period')
         else:

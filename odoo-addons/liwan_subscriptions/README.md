@@ -17,9 +17,9 @@ picked through the product service) and `liwan_notify` (the seller's bell and th
   starts. Every start is computed from `A`, never from the previous start, so an anchor on the 31st or on 29 February returns
   to its own day whenever the month allows it (`models/periods.py`).
 - `paid_until` is the last paid day, null until the first payment. The next period is the one that starts the day after
-  `paid_until`, or the first one while nothing is paid. It is derived from the coverage, never from the calendar.
-- `covered_until` (computed) is `paid_until`. `renewal_date` (computed) is `paid_until + 1`, or `founding_ends_on` while nothing
-  is paid; it is null when the subscription is ended or its renewal is stopped.
+  `paid_until` (or on the later day the series restarts on), or the first one while nothing is paid. It is derived from the coverage, never from the calendar.
+- `covered_until` (computed) is `paid_until`. `renewal_date` (computed) is `paid_until + 1`, or the later day a restarted series
+  begins on (see Re-anchor), or `founding_ends_on` while nothing is paid; it is null when the subscription is ended or its renewal is stopped.
 - The **coverage end** (internal) is `paid_until`, or `founding_ends_on - 1` while nothing is paid. A subscription is
   **overdue** when it is founding or active, its renewal is not stopped and today is after the coverage end.
 
@@ -31,9 +31,12 @@ the series restarts there, and `paid_until` is `period_end(today, m, 0)`. The ch
 that was really covered. A subscription is therefore never active and overdue on the same day. A payment inside its period
 keeps the calendar.
 
-The one exception is the bridge's: when `_liwan_bills_past_period(charge)` answers True, because the period was served while
-its payment was waited for, the payment pays for that very period, the calendar stays, and the subscription is active and
-overdue until the period after it is invoiced, with its own full grace.
+The one exception is the bridge's: when `_liwan_bills_past_period(charge)` answers True, the payment pays for that very period
+with its own dates. Settled while the subscription is live, or suspended before that period's end, the calendar stays and the
+next period follows it. Settled while suspended after that end, the series restarts today without moving `paid_until`:
+`anchor_date` is then later than `paid_until`, the next period starts on it, `renewal_date` shows it, and nothing is billed for
+the days between. In both cases the subscription may be active and overdue until the next period is invoiced, with its own
+full grace.
 
 ## States and transitions
 
@@ -122,7 +125,7 @@ who the caller is, and none uses `sudo()`.
 | `_liwan_invoicing_linked()` | hook, False here; the bridge answers True. Then the grace clock waits for an invoice |
 | `_liwan_on_ended()` | hook, nothing here; the bridge voids the open invoices |
 | `_liwan_clock_resumes_on()`, `_liwan_refresh_clock()` | hooks, None and nothing here; the bridge pauses the clocks (see Timers) |
-| `_liwan_bills_past_period(charge)` | hook, False here; the bridge answers True for a period served on a cheque (see Re-anchor) |
+| `_liwan_bills_past_period(charge)` | hook, False here; the bridge answers True for a period whose grace a cheque paused (see Re-anchor) |
 | `_liwan_billing_subscriptions()` | the subscriptions that can be invoiced: founding, active or suspended, renewal not stopped |
 | `_liwan_due_charge(today=None, ahead=False)` | the description of the charge due, or None; `ahead` gives the next one before its day |
 | `_liwan_due_charges(today=None, ahead=False)` | on these subscriptions, the due charges with an amount above 0; none on an empty recordset; a subscription whose paid-until day ends no period is skipped and its seller told |
@@ -165,7 +168,8 @@ never moves a date already stored.
 
 A billing bridge may pause the grace and suspension clocks through two hooks. `_liwan_clock_resumes_on()` answers the day the
 clock runs again (None here: no clock pauses), and `_liwan_refresh_clock()` brings that day and the stored deadline up to date
-(nothing here); the hourly run calls it under the row lock before it settles. Until that day `suspend` and `end_suspension` are
+(nothing here); the hourly run calls it under the row lock before it settles, and a suspension calls it when it starts, before
+its notice. Until that day `suspend` and `end_suspension` are
 not due and `payment_overdue`, `suspended` and `suspension_ending` are not sent; a grace that starts meanwhile stores its date
 with the wait added (one whose days already ran out ends with the wait). The notices then go with the deadline as it stands, so a moved date is told once.
 

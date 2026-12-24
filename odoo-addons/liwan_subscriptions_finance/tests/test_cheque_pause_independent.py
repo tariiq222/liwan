@@ -301,7 +301,7 @@ class TestIndependentSuspensionPause(IndependentPauseCase):
         subscription, invoice = self.suspended()
         self.walk(8, 34)
         self.assertEqual(self.told(subscription, 'suspension_ending'), [36])
-        self.cheque_of(invoice, dated=40)
+        cheque = self.cheque_of(invoice, dated=40)
         # Three days were left on day 34.
         self.assert_suspension_ends(subscription, 43)
         self.walk(34, 40)
@@ -312,6 +312,10 @@ class TestIndependentSuspensionPause(IndependentPauseCase):
         self.walk(42, 43)
         self.assert_suspension_ends(subscription, 43)
         self.go_to(44)
+        # The days are over, the cheque is still at the bank: the end waits until it is gone.
+        self.assert_suspension_ends(subscription, 43)
+        self.bounce_on(cheque, 46)
+        self.go_to(46)
         self.assertEqual(subscription.status, 'ended')
         self.assertEqual(self.told(subscription, 'suspended'), [36, 43])
         self.assertEqual(self.told(subscription, 'suspension_ending'), [36, 43, 43])

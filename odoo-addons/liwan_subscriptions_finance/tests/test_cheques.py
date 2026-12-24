@@ -265,7 +265,7 @@ class TestChequeAndTheRun(ChequeCase):
         self.assertEqual((charge.settlement, subscription.paid_until), ('paid', paid_until))
         self.assert_paid_once(subscription, invoice)
 
-    def test_a_cheque_collected_after_the_end_is_stamped_for_a_refund_and_a_bounced_one_leaves_an_invoice_to_cancel(self):
+    def test_a_cheque_collected_after_the_end_is_stamped_for_a_refund_and_a_bounced_one_leaves_its_invoice_open(self):
         collected, invoice = self.billed()
         self.today = self.START
         returned, unpaid = self.billed()
@@ -278,17 +278,20 @@ class TestChequeAndTheRun(ChequeCase):
         self.assertEqual((collected.status, collected.charge_ids.paid_on_ended), ('ended', True))
         self.bounce(bad)
         self.run_billing()
-        self.assertEqual((invoice.state, unpaid.state, returned.charge_ids.settlement), ('posted', 'cancel', False))
+        # The cheque paused the grace, so the invoice of the served period stays a receivable.
+        self.assertEqual((invoice.state, unpaid.state, returned.charge_ids.settlement), ('posted', 'posted', False))
 
-    def test_a_cheque_collected_after_the_suspension_restarts_the_subscription_from_today(self):
+    def test_a_cheque_that_paused_the_grace_and_is_collected_after_the_suspension_pays_its_own_period(self):
         subscription, invoice = self.billed()
         cheque = self.record_cheque(invoice)
         subscription._liwan_settle_timers()
         self.today = self.day(10)
         subscription._liwan_settle_timers()
         self.assertEqual(subscription.status, 'suspended')
+        period_end = subscription.charge_ids.period_end
         self.collect(cheque)
-        self.assertEqual((subscription.status, subscription.anchor_date, subscription.charge_ids.settlement), ('active', self.today, 'paid'))
+        self.assertEqual((subscription.status, subscription.anchor_date, subscription.charge_ids.settlement), ('active', False, 'paid'))
+        self.assertEqual(subscription.paid_until, period_end)
 
     def test_a_collection_is_reported_while_subscriptions_is_off_or_the_cheques_section_is_closed(self):
         for closed in ('subscriptions', 'cheques'):

@@ -9,6 +9,8 @@ raises for a business state: a payment that cannot move anything is stamped, ann
 The caller of these methods holds the technical group ``group_subscriptions_billing`` (the bridge's own roles imply it);
 they check nothing about who the caller is.
 """
+from datetime import timedelta
+
 from psycopg2 import IntegrityError
 
 from odoo import api, models
@@ -46,17 +48,24 @@ class LiwanSubscriptionBilling(models.Model):
         return False
 
     def _liwan_bills_past_period(self, charge):
-        """Hook: whether a late settlement of ``charge`` pays for its own period instead of one that starts today, because
-        that period was served while its payment was waited for. False here: a late payment re-anchors."""
+        """Hook: whether a late settlement of ``charge`` pays for its own period instead of one that starts today. False here:
+        a late payment re-anchors."""
         return False
 
     # ---- what is due ----
 
+    def _liwan_next_period_start(self):
+        """The first day of the period after the coverage: the day after it, or the later day the series restarts on."""
+        start = self._liwan_coverage_end() + timedelta(days=1)
+        return max(start, self.anchor_date) if self.anchor_date else start
+
     def _liwan_expected_period(self, strict=True):
         """``(start, end)`` of the period after the coverage; None (or 409 when ``strict``) when the paid-until day does
-        not end a period of the series."""
+        not end a period of the series. A series that restarts after the paid-until day begins with its first period."""
         self.ensure_one()
-        period = next_period(self.anchor_date or self.founding_ends_on, CYCLE_MONTHS[self.cycle], self.paid_until or None)
+        anchor = self.anchor_date or self.founding_ends_on
+        covered = self.paid_until if self.paid_until and self.paid_until >= anchor else None
+        period = next_period(anchor, CYCLE_MONTHS[self.cycle], covered)
         if period is None and strict:
             conflict('period_mismatch', 'the paid-until day does not end a billing period')
         return period
@@ -174,8 +183,9 @@ class LiwanSubscriptionBilling(models.Model):
         """Settle ``charge`` and move the coverage to its period end: founding or suspended becomes active, an active
         subscription's paid-until day moves, the grace and suspension dates clear. A reactivation after a suspension, or
         a payment whose period is already over, re-anchors: the paid period starts today, so the subscription is never
-        active and overdue at once (unless ``_liwan_bills_past_period`` keeps the period). A charge that is not the period after the coverage is stamped and announced, and
-        nothing moves. Answers ``applied`` or ``mismatch``."""
+        active and overdue at once. When ``_liwan_bills_past_period`` keeps the period, the next one follows it, or starts
+        today when the subscription was suspended after that period's end. A charge that is not the period after the coverage
+        is stamped and announced, and nothing moves. Answers ``applied`` or ``mismatch``."""
         self.ensure_one()
         today = self._liwan_today(self.company_id)
         expected = self._liwan_expected_period(strict=False)
@@ -186,7 +196,10 @@ class LiwanSubscriptionBilling(models.Model):
             return MISMATCH
         start, end = charge.period_start, charge.period_end
         values = {'paid_until': end, 'grace_ends_on': False, 'suspension_ends_on': False}
-        if (self.status == 'suspended' or end < today) and not self._liwan_bills_past_period(charge):
+        if self._liwan_bills_past_period(charge):
+            if self.status == 'suspended' and end < today:
+                values['anchor_date'] = today
+        elif self.status == 'suspended' or end < today:
             start = today
             end = period_end(today, CYCLE_MONTHS[self.cycle], 0)
             values.update(paid_until=end, anchor_date=today)

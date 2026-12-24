@@ -10,7 +10,7 @@ on the Subscriptions side.
 from datetime import timedelta
 
 from odoo import Command, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 SUBSCRIPTION_MOVE = 'out_invoice'
 PAID_STATES = ('in_process', 'paid')
@@ -110,12 +110,16 @@ class AccountMove(models.Model):
         self.ensure_one()
         return self.payment_state in SETTLED_STATES and any(self._liwan_money()) and not self._liwan_uncollected_cheques()
 
-    def _liwan_cheques_awaited_until(self):
-        """The last day the uncollected cheques that settled this invoice in full are waited for (the earliest of them
-        decides), or None: a short cheque leaves the invoice partly paid and is not waited for."""
-        if self.state != 'posted' or self.payment_state not in SETTLED_STATES:
+    def _liwan_covering_cheques(self):
+        """The uncollected cheques, past their date or not, that settled this invoice in full (a short cheque leaves it partly
+        paid and covers nothing), or None when the user may not read everything that settled it."""
+        try:
+            if self and not self._liwan_settlement_readable():
+                return None
+            covered = self.state == 'posted' and self.payment_state in SETTLED_STATES
+            return self._liwan_uncollected_cheques() if covered else self.env['account.payment']
+        except AccessError:
             return None
-        return min(map(awaited_until, self._liwan_uncollected_cheques()), default=None)
 
     def _liwan_money_returned(self):
         """Whether this credit note was paid back to the customer by an outbound payment."""
