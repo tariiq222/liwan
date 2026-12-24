@@ -1035,9 +1035,18 @@ class TestPublishWorkflow(unittest.TestCase):
                          ['LIWAN_STAGING_HOOK_TOKEN', 'LIWAN_STAGING_HOOK_URL'])
         self.assertEqual(staging['needs'], ['plan', 'release'])
         run = staging['steps'][0]['run']
-        self.assertIn('curl -fsS -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30', run)
+        self.assertIn('curl -fs -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30 \\\n', run)
         self.assertNotRegex(run, r'(?m)^[^#\n]*--retry')  # curl would resend a POST the panel may already have accepted
         self.assertIn('2> /dev/null', run)  # curl's own error names the host of the secret URL
+        self.assertIn('for attempt in 1 2 3; do', run)
+        self.assertIn("-w '%{http_code} %{time_pretransfer}'", run)
+        self.assertIn('[[ "$pretransfer" =~ ^0(\\.0+)?$ ]]', run)  # what counts as never sent
+        self.assertIn('[ "$status" -eq 0 ] && [[ "$code" == 2?? ]]', run)  # a redirect started no job
+        # Resent only when never sent or answered 502/503, and never when curl could not use the address.
+        self.assertIn('[[ "$status" == [23] ]] || { [ "$sent" = true ] && [[ "$code" != 50[23] ]]; }', run)
+        self.assertIn('ARE published, but staging was NOT told', run)
+        self.assertIn('A7. Openship job and hook', run)
+        self.assertEqual(staging['timeout-minutes'], 3)
         self.assertNotIn('--data', run)
         self.assertNotIn('-d ', run)
         self.assertIn('exit 1', run)

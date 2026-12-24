@@ -209,33 +209,35 @@ jobs:
           fi
           # No curl --retry (it resends after --max-time): the POST is resent only if never sent (time_pretransfer 0) or answered 502/503,
           # the edge speaking for a panel that is down or starting. 500, 504 and the rest fail at once. stderr names the host: dropped.
+          # A 502 can also follow a panel that took the request and died: the release run lock (deploy/release/release.py) covers that.
           for attempt in 1 2 3; do
             status=0
-            result=$(curl -fsS -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30 \
+            result=$(curl -fs -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30 \
               -o /dev/null -w '%{http_code} %{time_pretransfer}' 2> /dev/null) || status=$?
-            if [ "$status" -eq 0 ]; then
+            read -r code pretransfer <<< "$result"
+            if [ "$status" -eq 0 ] && [[ "$code" == 2?? ]]; then
               exit 0
             fi
-            read -r code pretransfer <<< "$result"
             sent=true
             if [[ "$pretransfer" =~ ^0(\.0+)?$ ]]; then
               sent=false
             fi
-            if [ "$attempt" -eq 3 ] || { [ "$sent" = true ] && [[ "$code" != 50[23] ]]; }; then
+            if [ "$attempt" -eq 3 ] || [[ "$status" == [23] ]] || { [ "$sent" = true ] && [[ "$code" != 50[23] ]]; }; then
               break
             fi
             echo "Attempt $attempt failed (curl exit $status, HTTP $code), trying again"
             sleep 5
           done
-          if [ "$status" -eq 22 ]; then
+          if [[ "$status" == [23] ]]; then
+            failure="curl could not use the hook address (curl exit $status): check the LIWAN_STAGING_HOOK_URL secret"
+          elif [ "$status" -eq 0 ] || [ "$status" -eq 22 ]; then
             failure="the panel answered with HTTP $code"
           elif [ "$sent" = false ]; then
-            failure="could not connect to the panel within the time limit (curl exit $status)"
+            failure="could not connect to the panel within the time limit (curl exit $status; is the production host up?)"
           else
-            failure="the request was sent but no answer came back (curl exit $status), so the job may already be running: check its runs first"
+            failure="the request was sent but no answer came back (curl exit $status)"
           fi
-          echo "::error::The release images and the release document ARE published, but staging was NOT told: $failure. The panel runs on the production host, so a connection failure usually means that host is stopped or unreachable."
-          echo "Start the Openship job liwan-staging-release by hand (docs/operations/environment-bringup.md, section A7. Openship job and hook)."
+          echo "::error::The release images and the release document ARE published, but staging was NOT told: $failure. Check the runs of the Openship job liwan-staging-release first; if none started for this release, start it by hand (docs/operations/environment-bringup.md, A7. Openship job and hook)."
           exit 1
         env:
           HOOK_URL: ${{ secrets.LIWAN_STAGING_HOOK_URL }}
