@@ -6,7 +6,7 @@ export type SubscriptionField = typeof SUBSCRIPTION_FIELDS[number]
 
 /** The state conflicts (409 `conflict`, `details.reason`) the screens explain in their own words. */
 const CONFLICT_REASONS = [
-  'founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'external_ref_taken',
+  'founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed', 'external_ref_taken',
   'customer_has_live_subscription', 'charge_invoiced', 'not_founding', 'ended', 'not_billing', 'already_stopped',
   'overdue', 'not_stopped', 'not_editable',
 ] as const
@@ -16,6 +16,14 @@ const INVALID_REASONS = ['unchanged', 'customer_not_commercial', 'product_code_m
 
 const reasonOf = (failure: Refusal): string | undefined => (failure.details as { reason?: unknown } | undefined)?.reason as string | undefined
 const isOneOf = <T extends string>(list: readonly T[], value: string | undefined): value is T => value !== undefined && (list as readonly string[]).includes(value)
+
+/** The period the server would settle now, when it refused because the one the user saw is no longer it; null otherwise. */
+export function subscriptionChangedPeriod(error: unknown): { period_start: string; period_end: string } | null {
+  const failure = error as Refusal | null
+  if (failure?.status !== 409 || reasonOf(failure) !== 'period_changed') return null
+  const { period_start, period_end } = failure.details as { period_start: string; period_end: string }
+  return { period_start, period_end }
+}
 
 /** The field of a form a 422 names; null for any other refusal or a field this application does not know. */
 export function subscriptionFormField(error: unknown): SubscriptionField | null {

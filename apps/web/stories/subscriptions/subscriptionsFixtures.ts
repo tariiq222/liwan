@@ -34,6 +34,7 @@ export const foundingSubscription: Subscription = {
   delivery_state: 'pending', delivery_reason: null, workspace_url: null,
   usage_reported_at: null, delivery_failed_at: null, refund_due_at: null,
   lines, charges: [], refund: { allowed: true, reason: 'within_founding' }, created_at: '2026-12-18T08:00:00Z', today: '2026-12-22',
+  settle_period: { period_start: '2027-01-15', period_end: '2027-02-14' },
 }
 
 const firstCharge: Subscription['charges'][number] = {
@@ -46,6 +47,7 @@ export const activeSubscription: Subscription = {
   ...foundingSubscription, id: 2, reference: 'SUB/2026/00002', status: 'active', founding_ends_on: '2026-11-01', renewal_date: '2026-12-01',
   covered_until: '2026-11-30', paid_until: '2026-11-30', anchor_date: '2026-11-01', delivery_state: 'delivered', workspace_url: 'https://alnakheel.example.test',
   charges: [firstCharge], refund: { allowed: false, reason: 'after_founding' },
+  settle_period: { period_start: '2026-12-01', period_end: '2026-12-31' },
   usage_reported_at: '2026-12-21T18:30:00Z', lines: [{ ...lines[0]!, usage_used: 7, usage_limit: 10 }, { ...lines[1]!, usage_used: 1 }],
 }
 
@@ -62,10 +64,10 @@ export const suspendedSubscription: Subscription = {
 
 export const endedSubscription: Subscription = {
   ...activeSubscription, id: 5, reference: 'SUB/2026/00005', status: 'ended', renewal_date: null, ended_on: '2026-12-10', renewal_stopped: true,
-  refund: { allowed: true, reason: 'payment_on_ended' },
+  refund: { allowed: true, reason: 'payment_on_ended' }, settle_period: null,
 }
 
-const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, usage_reported_at: _usage, delivery_failed_at: _failed, refund_due_at: _refundDue, lines: _lines, charges: _charges, refund: _refund, created_at: _created, today: _today, ...rest }: Subscription): SubscriptionSummary => rest
+const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, usage_reported_at: _usage, delivery_failed_at: _failed, refund_due_at: _refundDue, lines: _lines, charges: _charges, refund: _refund, created_at: _created, today: _today, settle_period: _settle, ...rest }: Subscription): SubscriptionSummary => rest
 export const subscriptionRows: SubscriptionSummary[] = [
   summary(foundingSubscription), summary(activeSubscription), summary(overdueSubscription), summary(suspendedSubscription),
   { ...summary(endedSubscription), renewal_stopped: true },

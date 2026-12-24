@@ -7,7 +7,7 @@ with ``details.reason``, a bad value 422 ``invalid``, and a refusal changes noth
 """
 from datetime import timedelta
 
-from odoo import api, models
+from odoo import api, fields, models
 
 from . import gate
 from .access_service import READ
@@ -15,7 +15,6 @@ from .errors import conflict, invalid
 from .integration_registry import EVENT_CREATED
 from .periods import CYCLES
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
-from .subscription_billing import MISMATCH
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
@@ -204,9 +203,20 @@ class LiwanSubscriptionActions(models.Model):
         self._liwan_log('renewal', 'seller', reason, detail='resumed')
         return self
 
-    def _liwan_manual_settle(self, reason, mode):
+    def _liwan_settle_period(self):
+        """``(start, end)`` of the period a manual settlement acts on: the period of the invoice that waits for its
+        payment, else the one after the coverage. None when the paid-until day ends no period. A pure read."""
+        self.ensure_one()
+        charge = self._liwan_unsettled_charge()
+        if charge.invoice_id:
+            return charge.period_start, charge.period_end
+        return self._liwan_expected_period(strict=False)
+
+    def _liwan_manual_settle(self, reason, mode, period_start):
         """Settle the due period by hand. ``activate``: a founding subscription after its first billing day, or a
-        suspended one, becomes active; ``cover``: an active subscription whose payment is overdue is covered."""
+        suspended one, becomes active; ``cover``: an active subscription whose payment is overdue is covered.
+        ``period_start`` is the first day of the period the caller means: 409 ``period_changed`` with the period that
+        is due when it is another one, so a repeated request never settles the period after it."""
         reason = clean_reason(reason)
         self._liwan_begin()
         today = self._liwan_today(self.company_id)
@@ -226,9 +236,18 @@ class LiwanSubscriptionActions(models.Model):
             due = self._liwan_due_charge(today)
             if not due:
                 conflict('nothing_due', 'no payment is due')
-            charge = self._liwan_new_charge(due)
-        if self._liwan_settle_charge(charge, 'manual', 'seller', reason) == MISMATCH:
+        period = self._liwan_settle_period()
+        if period != self._liwan_expected_period():
             conflict('period_mismatch', 'the charge is not the period after the coverage')
+        start, end = period
+        if start != period_start:
+            conflict(
+                'period_changed', 'another period is due than the one the request names',
+                period_start=fields.Date.to_string(start), period_end=fields.Date.to_string(end),
+            )
+        if not charge.invoice_id:
+            charge = self._liwan_new_charge(due)
+        self._liwan_settle_charge(charge, 'manual', 'seller', reason)
         return self
 
     # ---- the content ----

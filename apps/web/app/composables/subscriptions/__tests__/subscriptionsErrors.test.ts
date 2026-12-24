@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../useApi'
-import { subscriptionFormField, subscriptionRefusalKey } from '../subscriptionsErrors'
+import { subscriptionChangedPeriod, subscriptionFormField, subscriptionRefusalKey } from '../subscriptionsErrors'
 
 const conflict = (reason: string) => new ApiError(409, 'conflict', 'conflict', undefined, { reason })
 
@@ -28,6 +28,16 @@ describe('subscriptionRefusalKey', () => {
   it('leaves any other failure to the generic message', () => {
     expect(subscriptionRefusalKey(new ApiError(503, 'unavailable', 'x'))).toBeNull()
     expect(subscriptionRefusalKey(null)).toBeNull()
+  })
+})
+
+describe('subscriptionChangedPeriod', () => {
+  it('reads the period the server reports, only from a period_changed conflict', () => {
+    const changed = new ApiError(409, 'conflict', 'x', undefined, { reason: 'period_changed', period_start: '2027-01-01', period_end: '2027-01-31' })
+    expect(subscriptionRefusalKey(changed)).toBe('subscriptions.errors.conflict.period_changed')
+    expect(subscriptionChangedPeriod(changed)).toEqual({ period_start: '2027-01-01', period_end: '2027-01-31' })
+    expect(subscriptionChangedPeriod(conflict('nothing_due'))).toBeNull()
+    expect(subscriptionChangedPeriod(null)).toBeNull()
   })
 })
 

@@ -90,7 +90,7 @@ class TestOneInvoicePerPeriod(AdversarialCase):
     def test_the_draft_of_a_period_covered_by_hand_is_not_issued_as_the_next_period(self):
         subscription, _draft = self.waiting_draft()
         first_start = subscription.founding_ends_on
-        subscription.with_user(self.manager)._liwan_manual_settle('paid in cash', 'activate')
+        subscription.with_user(self.manager)._liwan_manual_settle('paid in cash', 'activate', subscription.founding_ends_on)
         self.env.invalidate_all()
         self.assertEqual(subscription.status, 'active')
         self.today = self.day(1, subscription.paid_until)
@@ -106,7 +106,7 @@ class TestOneInvoicePerPeriod(AdversarialCase):
 
     def test_the_draft_of_a_period_covered_by_hand_cannot_be_posted_by_hand_as_the_next_period(self):
         subscription, draft = self.waiting_draft()
-        subscription.with_user(self.manager)._liwan_manual_settle('paid in cash', 'activate')
+        subscription.with_user(self.manager)._liwan_manual_settle('paid in cash', 'activate', subscription.founding_ends_on)
         self.env.invalidate_all()
         with self.assertRaises(UserError):
             draft.action_post()

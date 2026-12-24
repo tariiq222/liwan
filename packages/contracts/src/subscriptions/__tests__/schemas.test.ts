@@ -10,10 +10,14 @@ import {
   SubscriptionEditSchema,
   SubscriptionNoticeEventSchema,
   SubscriptionLineSchema,
+  SubscriptionPeriodChangedDetailsSchema,
+  SubscriptionReasonBodySchema,
   SubscriptionSchema,
   SubscriptionPullQuerySchema,
   SubscriptionPullResponseSchema,
+  SubscriptionSettleBodySchema,
   SubscriptionSnapshotSchema,
+  SubscriptionSummarySchema,
   SubscriptionUsageWriteSchema,
   SubscriptionWriteAnswerSchema,
   SubscriptionsSettingsUpdateSchema,
@@ -116,6 +120,25 @@ describe('session bodies', () => {
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly', prices: [{ product_id: 1, unit_price: 10 }] }).success).toBe(true)
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly' }).success).toBe(false)
   })
+
+  it('a manual settlement names the period with an ISO day, and no other reason body takes one', () => {
+    const body = { reason: 'cheque', period_start: '2027-02-24' }
+    expect(SubscriptionSettleBodySchema.parse(body)).toEqual(body)
+    expect(SubscriptionSettleBodySchema.safeParse({ reason: 'cheque' }).success).toBe(false)
+    for (const period_start of [null, '', '2027-2-4', '2027-02-30', '2027-02-24T00:00:00Z', 20270224]) {
+      expect(SubscriptionSettleBodySchema.safeParse({ ...body, period_start }).success, String(period_start)).toBe(false)
+    }
+    expect(SubscriptionSettleBodySchema.safeParse({ ...body, period_end: '2027-03-23' }).success).toBe(false)
+    expect(SubscriptionReasonBodySchema.safeParse(body).success).toBe(false)
+  })
+
+  it('the refusal of a changed period carries the period that is due', () => {
+    const details = { reason: 'period_changed', period_start: '2027-02-24', period_end: '2027-03-23' }
+    expect(SubscriptionPeriodChangedDetailsSchema.parse(details)).toEqual(details)
+    expect(SubscriptionPeriodChangedDetailsSchema.safeParse({ ...details, reason: 'nothing_due' }).success).toBe(false)
+    expect(SubscriptionPeriodChangedDetailsSchema.safeParse({ reason: 'period_changed', period_start: '2027-02-24' }).success).toBe(false)
+    expect(SubscriptionPeriodChangedDetailsSchema.safeParse({ ...details, period_end: null }).success).toBe(false)
+  })
 })
 
 describe('the session record', () => {
@@ -134,6 +157,15 @@ describe('the session record', () => {
       expect(field.safeParse('2027-01-10T09:00:00Z').success).toBe(true)
       expect(field.safeParse('2027-01-10').success).toBe(false)
     }
+  })
+
+  it('carries the period a manual settlement acts on, in the detail alone', () => {
+    const field = SubscriptionSchema.shape.settle_period
+    expect(field.safeParse({ period_start: '2027-02-24', period_end: '2027-03-23' }).success).toBe(true)
+    expect(field.safeParse(null).success).toBe(true)
+    expect(field.safeParse(undefined).success).toBe(false)
+    expect(field.safeParse({ period_start: '2027-02-24' }).success).toBe(false)
+    expect(Object.keys(SubscriptionSummarySchema.shape)).not.toContain('settle_period')
   })
 
   it('names the seventeen events a seller\'s bell can carry', () => {

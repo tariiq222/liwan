@@ -149,7 +149,7 @@ class TestBridgeAlerts(LiwanSubscriptionsCase):
     def test_an_invoice_paid_after_a_manual_cover_is_a_double_payment_the_seller_hears_of_once(self):
         subscription = self.make(founding_in=0)
         charge = self.bill(subscription)
-        subscription._liwan_manual_settle('cash', 'activate')
+        subscription._liwan_manual_settle('cash', 'activate', subscription.founding_ends_on)
         paid_until = subscription.paid_until
         self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'applied')
         self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'already')

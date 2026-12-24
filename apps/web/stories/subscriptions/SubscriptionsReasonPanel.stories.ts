@@ -24,3 +24,4 @@ export const ResumeRenewal: Story = { name: 'استئناف التجديد', arg
 export const Activate: Story = { name: 'تفعيل يدوي', args: { subscription: suspendedSubscription, kind: 'activate' }, parameters: accepted('activate', activeSubscription) }
 export const Cover: Story = { name: 'تغطية الفترة المستحقة', args: { subscription: overdueSubscription, kind: 'cover' }, parameters: accepted('cover', activeSubscription) }
 export const Refused: Story = { name: 'رفض الخادم', args: { kind: 'cover' }, parameters: refused(2, 'cover', { code: 'conflict', message: 'nothing due', details: { reason: 'nothing_due' } }, 409) }
+export const PeriodChanged: Story = { name: 'تغيّرت الفترة منذ فتح الصفحة', args: { subscription: overdueSubscription, kind: 'cover' }, parameters: refused(3, 'cover', { code: 'conflict', message: 'period changed', details: { reason: 'period_changed', period_start: '2027-01-01', period_end: '2027-01-31' } }, 409) }

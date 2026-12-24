@@ -203,7 +203,7 @@ class TestRefundClock(SubscriptionEventsCase):
         self.assertTrue(self.run_clock(subscription, HOURS))
         charge = subscription.charge_ids.filtered(lambda row: row.settlement == 'paid')
         self.today = subscription.paid_until + timedelta(days=1)
-        subscription._liwan_manual_settle('cheque', 'cover')
+        subscription._liwan_manual_settle('cheque', 'cover', subscription.renewal_date)
         self.assertEqual(subscription._liwan_report_invoice_refunded(charge.invoice_id), 'applied')
         self.assertEqual(subscription.status, 'active')
         self.assertEqual((subscription.refund_due_at, subscription.delivery_failed_at), (False, self.MOMENT))

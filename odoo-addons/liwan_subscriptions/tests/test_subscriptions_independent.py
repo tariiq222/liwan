@@ -100,8 +100,8 @@ class TestEndedAndProtectedWrites(IndependentCase):
             'end': lambda: subscription._liwan_end('r'),
             'stop': lambda: subscription._liwan_stop_renewal('r'),
             'resume': lambda: subscription._liwan_resume_renewal('r'),
-            'activate': lambda: subscription._liwan_manual_settle('r', 'activate'),
-            'cover': lambda: subscription._liwan_manual_settle('r', 'cover'),
+            'activate': lambda: subscription._liwan_manual_settle('r', 'activate', self.day()),
+            'cover': lambda: subscription._liwan_manual_settle('r', 'cover', self.day()),
             'edit': lambda: subscription._liwan_edit({'admin_name': 'Zed'}, 'r'),
             'lines': lambda: subscription._liwan_set_lines(lines, 'r'),
             'cycle': lambda: subscription._liwan_change_cycle('yearly', {self.crm.id: 1, self.desk.id: 1}, 'r'),
@@ -541,7 +541,7 @@ class TestBridgeIdempotency(IndependentCase):
         self.today = subscription.renewal_date
         charge = self.bill(subscription, 7160)
         self.today += timedelta(days=1)
-        subscription._liwan_manual_settle('cash received', 'cover')
+        subscription._liwan_manual_settle('cash received', 'cover', charge.period_start)
         covered = subscription.paid_until
         self.assertEqual(subscription._liwan_report_invoice_paid(7160), 'applied')
         self.assertEqual((subscription.paid_until, charge.settlement), (covered, 'paid'))
@@ -1017,8 +1017,8 @@ class TestRouteAuthorization(IndependentCase):
             ('POST', f'{base}/founding-end', {'reason': 'r', 'founding_ends_on': self.day(40).isoformat()}, MANAGE),
             ('POST', f'{base}/renewal/stop', {'reason': 'r'}, MANAGE),
             ('POST', f'{base}/renewal/resume', {'reason': 'r'}, MANAGE),
-            ('POST', f'{base}/activate', {'reason': 'r'}, ACTIVATE),
-            ('POST', f'{base}/cover', {'reason': 'r'}, ACTIVATE),
+            ('POST', f'{base}/activate', {'reason': 'r', 'period_start': self.day().isoformat()}, ACTIVATE),
+            ('POST', f'{base}/cover', {'reason': 'r', 'period_start': self.day().isoformat()}, ACTIVATE),
             ('POST', f'{base}/end', {'reason': 'r'}, END),
         )
 
@@ -1086,19 +1086,21 @@ class TestRouteAuthorization(IndependentCase):
 
     def test_the_sensitive_actions_demand_a_real_reason(self):
         self.today = self.subscription.founding_ends_on
-        for path in ('activate', 'cover', 'end', 'renewal/stop'):
+        settle = {'period_start': self.today.isoformat()}
+        for path, extra in (('activate', settle), ('cover', settle), ('end', {}), ('renewal/stop', {})):
             for reason in ('', '   ', 'x' * 501, None, 5):
                 with self.subTest(path=path, reason=reason):
-                    body = self.call(self.manager, 'POST', f'{self.base}/{path}', {'reason': reason}, expect=422)
-                    self.assertEqual(body['code'], 'invalid')
+                    body = self.call(self.manager, 'POST', f'{self.base}/{path}', {'reason': reason, **extra}, expect=422)
+                    self.assertEqual((body['code'], body['field']), ('invalid', 'reason'))
         self.assertEqual(self.subscription.status, 'founding')
 
     def test_the_activation_of_a_founding_subscription_one_day_early_is_refused_and_on_the_day_allowed(self):
         self.today = self.subscription.founding_ends_on - timedelta(days=1)
-        body = self.call(self.activate_only, 'POST', f'{self.base}/activate', {'reason': 'cash'}, expect=409)
+        payload = {'reason': 'cash', 'period_start': self.subscription.founding_ends_on.isoformat()}
+        body = self.call(self.activate_only, 'POST', f'{self.base}/activate', payload, expect=409)
         self.assertEqual(body['details']['reason'], 'founding_not_ended')
         self.today = self.subscription.founding_ends_on
-        body = self.call(self.activate_only, 'POST', f'{self.base}/activate', {'reason': 'cash'})
+        body = self.call(self.activate_only, 'POST', f'{self.base}/activate', payload)
         self.assertEqual((body['status'], body['charges'][0]['settlement']), ('active', 'manual'))
 
     def test_lists_are_envelopes_even_when_empty_or_paged_past_the_end(self):

@@ -60,6 +60,12 @@ def dump_charge(charge):
     }
 
 
+def dump_settle_period(subscription):
+    """The period a manual settlement would act on now; the request to settle names its first day."""
+    period = subscription._liwan_settle_period()
+    return {'period_start': day(period[0]), 'period_end': day(period[1])} if period else None
+
+
 def dump_subscription_summary(subscription):
     today = subscription._liwan_today(subscription.company_id)
     return {
@@ -82,8 +88,8 @@ def dump_subscription_summary(subscription):
 
 
 def dump_subscription(subscription):
-    """The whole subscription: its summary, the administrator, the dates of the clocks, the lines, the charges and what a
-    refund may do. Never a raw ``read()``."""
+    """The whole subscription: its summary, the administrator, the dates of the clocks, the lines, the charges, the period
+    a manual settlement acts on and what a refund may do. Never a raw ``read()``."""
     refund = subscription._liwan_refund_allowed()
     return {
         **dump_subscription_summary(subscription),
@@ -103,6 +109,7 @@ def dump_subscription(subscription):
         'refund_due_at': iso(subscription.refund_due_at),
         'lines': [dump_line(line) for line in subscription.line_ids],
         'charges': [dump_charge(charge) for charge in subscription.charge_ids],
+        'settle_period': dump_settle_period(subscription),
         'refund': refund,
         'created_at': iso(subscription.create_date),
     }

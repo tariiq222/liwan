@@ -30,7 +30,7 @@ class TestManualSettlementAfterAVoid(LiwanSubscriptionsCase):
     def test_void_then_a_cycle_change_then_a_manual_activation_bills_the_new_cycle(self):
         subscription = self.voided()
         subscription._liwan_change_cycle('yearly', {self.crm.id: 1200.0, self.desk.id: 480.0}, 'annual deal')
-        subscription._liwan_manual_settle('cash', 'activate')
+        subscription._liwan_manual_settle('cash', 'activate', subscription.founding_ends_on)
         charge = subscription.charge_ids
         self.assertEqual((subscription.status, subscription.cycle), ('active', 'yearly'))
         self.assertEqual(subscription.paid_until, period_end(subscription.founding_ends_on, 12, 0))
@@ -43,7 +43,7 @@ class TestManualSettlementAfterAVoid(LiwanSubscriptionsCase):
         subscription._liwan_report_invoice_voided(9002)
         subscription._liwan_set_founding_end(self.day(2), 'sooner')
         self.today = self.day(3)
-        subscription._liwan_manual_settle('cash', 'activate')
+        subscription._liwan_manual_settle('cash', 'activate', subscription.founding_ends_on)
         charge = subscription.charge_ids
         self.assertEqual((charge.period_start, charge.due_on), (self.day(-1), self.day(-1)))
         self.assertEqual(subscription.paid_until, period_end(self.day(-1), 1, 0))
@@ -52,7 +52,7 @@ class TestManualSettlementAfterAVoid(LiwanSubscriptionsCase):
     def test_void_then_a_line_edit_then_a_manual_activation_bills_the_new_lines(self):
         subscription = self.voided()
         subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 2, 'unit_price': 50.0}], 'smaller')
-        subscription._liwan_manual_settle('cash', 'activate')
+        subscription._liwan_manual_settle('cash', 'activate', subscription.founding_ends_on)
         charge = subscription.charge_ids
         self.assertEqual([(line.product_id, line.quantity, line.unit_price) for line in charge.line_ids], [(self.crm.product_variant_id, 2, 50.0)])
         self.assertEqual(subscription.status, 'active')

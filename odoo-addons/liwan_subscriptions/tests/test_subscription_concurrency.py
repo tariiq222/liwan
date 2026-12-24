@@ -9,11 +9,12 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 
 from .common import MANAGER_ROLE
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_subscriptions.models.periods import period_end
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestOneLivePerCustomerAcrossTransactions(TransactionCase):
-    """Real cursors, not the test cursor: two transactions whose snapshots both open before the first commits."""
+class CommittedCustomerCase(TransactionCase):
+    """A committed seller, product and customer for tests on real cursors, not the test cursor; all of it is removed at
+    the end."""
 
     def setUp(self):
         super().setUp()
@@ -44,7 +45,13 @@ class TestOneLivePerCustomerAcrossTransactions(TransactionCase):
         with self.registry.cursor() as cursor:
             cursor.execute('SELECT id FROM liwan_subscription WHERE partner_id = %s', [self.partner_id])
             ids = tuple(row[0] for row in cursor.fetchall()) or (0,)
-            for table in ('liwan_subscription_notice', 'liwan_subscription_log', 'liwan_subscription_line'):
+            cursor.execute(
+                'DELETE FROM liwan_subscription_charge_line WHERE charge_id IN '
+                '(SELECT id FROM liwan_subscription_charge WHERE subscription_id IN %s)', [ids],
+            )
+            for table in (
+                'liwan_subscription_notice', 'liwan_subscription_log', 'liwan_subscription_charge', 'liwan_subscription_line',
+            ):
                 cursor.execute(f'DELETE FROM {table} WHERE subscription_id IN %s', [ids])
             cursor.execute('DELETE FROM liwan_subscription WHERE id IN %s', [ids])
             env = api.Environment(cursor, SUPERUSER_ID, self.context)
@@ -53,14 +60,19 @@ class TestOneLivePerCustomerAcrossTransactions(TransactionCase):
             env['liwan.access.service']._liwan_replace_assignments(env['res.users'].browse(self.user_id), [])
             env['res.users'].browse(self.user_id).unlink()
 
-    def create(self, cursor):
+    def create(self, cursor, founding_ends_on=None):
         """The first create of the customer's subscription as the seller, on ``cursor``."""
         env = api.Environment(cursor, self.user_id, self.context)
         return env['liwan.subscription']._liwan_create_subscription({
             'customer_id': self.partner_id, 'lines': [{'product_id': self.template_id, 'quantity': 1}],
             'admin_name': 'Sara', 'admin_login': 'sara@rowad.example.sa',
-            'founding_ends_on': fields.Date.today() + timedelta(days=10),
+            'founding_ends_on': founding_ends_on or fields.Date.today() + timedelta(days=10),
         })
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestOneLivePerCustomerAcrossTransactions(CommittedCustomerCase):
+    """Two transactions whose snapshots both open before the first commits."""
 
     def live(self):
         with self.registry.cursor() as cursor:
@@ -85,3 +97,72 @@ class TestOneLivePerCustomerAcrossTransactions(TransactionCase):
             self.create(cursor)
         self.assertEqual((caught.exception.status, caught.exception.details['reason']), (409, 'customer_has_live_subscription'))
         self.assertEqual(self.live(), 1)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestOneSettlementPerRequestAcrossTransactions(CommittedCustomerCase):
+    """Two identical manual settlements whose snapshots both open before the first commits: Odoo replays the one that
+    loses the row on a fresh snapshot, and there it is refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.today = fields.Date.today()
+        case = self
+        Subscription = type(self.env['liwan.subscription'])
+        self.patch(Subscription, '_liwan_today', lambda model, company=None: case.today)
+        self.patch(Subscription, '_liwan_invoicing_linked', lambda record: False)
+        self.patch(Subscription, '_liwan_notify', lambda record, *args, **kwargs: False)
+        with self.registry.cursor() as cursor:
+            self.subscription_id = self.create(cursor, self.today).id
+
+    def settle(self, cursor, mode, period_start):
+        env = api.Environment(cursor, self.user_id, self.context)
+        env['liwan.subscription'].browse(self.subscription_id)._liwan_manual_settle('cheque', mode, period_start)
+
+    def settled(self):
+        """The first days of the settled periods, in order."""
+        with self.registry.cursor() as cursor:
+            cursor.execute(
+                'SELECT period_start FROM liwan_subscription_charge WHERE subscription_id = %s AND settlement IS NOT NULL ORDER BY sequence',
+                [self.subscription_id],
+            )
+            return [row[0] for row in cursor.fetchall()]
+
+    def race(self, mode, period_start):
+        """Two identical requests on two cursors: the first commits, the second loses the row."""
+        with self.registry.cursor() as first, self.registry.cursor() as second:
+            for cursor in (first, second):
+                cursor.execute('SELECT status FROM liwan_subscription WHERE id = %s', [self.subscription_id])
+            self.settle(first, mode, period_start)
+            first.commit()
+            with self.assertRaises(SerializationFailure):
+                self.settle(second, mode, period_start)
+            second.rollback()
+
+    def replay_details(self, mode, period_start):
+        """The details of the 409 the replayed request answers."""
+        with self.registry.cursor() as cursor, self.assertRaises(LiwanAccessRule) as caught:
+            self.settle(cursor, mode, period_start)
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'conflict'))
+        return caught.exception.details
+
+    def test_two_identical_activations_settle_one_period_and_the_other_is_409(self):
+        first = self.today
+        self.race('activate', first)
+        self.assertEqual(self.replay_details('activate', first), {'reason': 'not_activatable'})
+        self.assertEqual(self.settled(), [first])
+
+    def test_two_identical_covers_settle_one_period_and_the_other_is_409(self):
+        first = self.today
+        with self.registry.cursor() as cursor:
+            self.settle(cursor, 'activate', first)
+        second = period_end(first, 1, 0) + timedelta(days=1)
+        # The last day of the second period: covered today, the third one is due at midnight.
+        self.today = period_end(first, 1, 1)
+        self.race('cover', second)
+        self.assertEqual(self.replay_details('cover', second), {'reason': 'nothing_due'})
+        self.today += timedelta(days=1)
+        self.assertEqual(self.replay_details('cover', second), {
+            'reason': 'period_changed', 'period_start': self.today.isoformat(), 'period_end': period_end(first, 1, 2).isoformat(),
+        })
+        self.assertEqual(self.settled(), [first, second])
