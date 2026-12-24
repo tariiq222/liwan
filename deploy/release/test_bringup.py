@@ -397,6 +397,17 @@ class FakeHost:
             Path(path).write_text(text, encoding='utf-8')
 
 
+# `systemctl show --property=TimersCalendar` lines captured verbatim on the staging host (systemd 255).
+CAPTURED_TENANT = 'TimersCalendar={ OnCalendar=*-*-* *:15:00 UTC ; next_elapse=Thu 2026-12-24 10:15:00 UTC }'
+CAPTURED_CONTROL = 'TimersCalendar={ OnCalendar=*-*-* *:00,30:00 ; next_elapse=Thu 2026-12-24 10:00:00 UTC }'
+CAPTURED_DAILY = 'TimersCalendar={ OnCalendar=*-*-* 02:15:00 UTC ; next_elapse=Fri 2026-12-25 02:15:00 UTC }'
+DAILY_TIMER = 'liwan-control-backup-daily.timer'
+
+
+def captured(line: str) -> dict[str, str]:
+    return {'TimersCalendar': line.removeprefix('TimersCalendar=')}
+
+
 def timer_properties(*calendars: str) -> dict[str, str]:
     """``TimersCalendar`` as `systemctl show` prints it: one line per entry, the key repeated."""
     entries = [f'{{ OnCalendar={calendar} ; next_elapse=Thu 2026-12-24 10:15:00 UTC }}' for calendar in calendars]
@@ -2362,7 +2373,40 @@ class ReadinessGatesTest(unittest.TestCase):
     def test_an_hourly_control_drop_in_is_reported_against_the_rpo(self):
         self.assert_hourly_drop_in_reported(bringup.CONTROL_BACKUP_TIMER)
 
+    def test_the_captured_hourly_tenant_timer_is_reported_with_what_to_do(self):
+        host = seeded_host()
+        host.loaded_units[bringup.TENANT_BACKUP_TIMER] = captured(CAPTURED_TENANT)
+        line = self.line(host, 'tenant-backup-cadence')
+        self.assertTrue(line.startswith('MISSING tenant-backup-cadence:'), line)
+        for part in ('reinstall liwan-tenant-backup.timer from deploy/control-plane/', 'daemon-reload', 'restart the timer',
+                     'reset-failed liwan-tenant-backup.service', '3600 s pass between two starts'):
+            self.assertIn(part, line)
+
+    def test_the_captured_control_timer_without_a_zone_passes(self):
+        host = seeded_host()
+        host.loaded_units[bringup.CONTROL_BACKUP_TIMER] = captured(CAPTURED_CONTROL)
+        host.loaded_units[DAILY_TIMER] = captured(CAPTURED_DAILY)
+        self.assertEqual('ok control-backup-cadence', self.line(host, 'control-backup-cadence'))
+
+    def test_the_daily_control_timer_alone_does_not_keep_the_rpo(self):
+        host = seeded_host()
+        del host.loaded_units[bringup.CONTROL_BACKUP_TIMER]
+        host.loaded_units[DAILY_TIMER] = captured(CAPTURED_DAILY)
+        line = self.line(host, 'control-backup-cadence')
+        self.assertTrue(line.startswith('MISSING control-backup-cadence:'), line)
+        self.assertIn('systemd has not loaded liwan-control-backup.timer', line)
+
+    def test_each_cadence_item_shows_one_shipped_timer_per_call(self):
+        # Several units in one call print blocks split by an empty line; one call each keeps them apart.
+        host = seeded_host()
+        run(host)
+        shows = [call for call in host.calls if call[:2] == ['systemctl', 'show'] and 'TimersCalendar' in call[2]]
+        self.assertEqual([[timer] for timer in CADENCE_GATES], [call[3:] for call in shows])
+        for timer in CADENCE_GATES:
+            self.assertTrue((CONTROL_PLANE / timer).is_file(), timer)
+
     def test_every_calendar_entry_of_a_timer_counts(self):
+        # Built from systemd's documented form (one line per entry); no captured host has a timer with two entries.
         line = self.cadence_line(bringup.TENANT_BACKUP_TIMER, '*-*-* *:15:00 UTC', '*-*-* *:45:00 UTC')
         self.assertEqual('ok tenant-backup-cadence', line)
 

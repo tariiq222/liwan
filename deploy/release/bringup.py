@@ -197,8 +197,10 @@ EXEC_ARGV = re.compile(r'argv\[\]=([^;]*?)\s*;')
 BACKUP_LOCK_RUNTIME = {'RuntimeDirectory': 'liwan-backup-locks', 'RuntimeDirectoryMode': '0700', 'RuntimeDirectoryPreserve': 'yes'}
 TENANT_BACKUP_UNIT = 'liwan-tenant-backup.service'
 TENANT_BACKUP_TIMER = 'liwan-tenant-backup.timer'
+# The control timer that keeps the RPO, and the only one the cadence rule judges: `liwan-control-backup-daily.timer` feeds
+# the 30-day copies, once a day, and neither fails the rule nor satisfies it.
 CONTROL_BACKUP_TIMER = 'liwan-control-backup.timer'
-# One `OnCalendar=` of a timer as `systemctl show --property=TimersCalendar` prints it, one line per entry.
+# One `OnCalendar=` of a timer as `systemctl show --property=TimersCalendar` prints it (systemd 255), one line per entry.
 TIMER_CALENDAR = re.compile(r'OnCalendar=(.*?) ; next_elapse=')
 # A6.4b: the gate instance that captures one workspace on demand, with the settings and the locks of the hourly backup.
 TENANT_BACKUP_NOW_SOCKET = 'liwan-tenant-backup-now.socket'
@@ -2217,16 +2219,16 @@ REGISTRY: list[Item] = [
     Item('tenant-backup-unit', check_tenant_backup_unit,
          f'install the current {TENANT_BACKUP_UNIT} (its three RuntimeDirectory lines) and run systemctl daemon-reload (A6.4)'),
     Item('tenant-backup-cadence', lambda ctx: timer_cadence(ctx, TENANT_BACKUP_TIMER),
-         f'install the current {TENANT_BACKUP_TIMER}, remove any drop-in that lengthens its calendar, run systemctl daemon-reload '
-         'and restart the timer (A6.4)'),
+         f'reinstall {TENANT_BACKUP_TIMER} from deploy/control-plane/ of the release, remove any drop-in that lengthens its '
+         f'calendar, then systemctl daemon-reload, restart the timer and systemctl reset-failed {TENANT_BACKUP_UNIT} (A6.4)'),
     Item('tenant-backup-now', check_tenant_backup_now,
          f'install and enable {TENANT_BACKUP_NOW_SOCKET} with its service from deploy/control-plane/ (A6.4b)'),
     Item('control-backup-unit', check_control_backup_unit,
          f'install the current liwan-control-backup@.service, run systemctl daemon-reload and keep the marker directory of '
          f'{CONTROL_BACKUP_ENV_FILE} inside {CONTROL_BACKUP_STATE_ROOT} (A6.5)'),
     Item('control-backup-cadence', lambda ctx: timer_cadence(ctx, CONTROL_BACKUP_TIMER),
-         f'install the current {CONTROL_BACKUP_TIMER}, remove any drop-in that lengthens its calendar, run systemctl daemon-reload '
-         'and restart the timer (A6.5)'),
+         f'reinstall {CONTROL_BACKUP_TIMER} from deploy/control-plane/ of the release, remove any drop-in that lengthens its '
+         f'calendar, then systemctl daemon-reload, restart the timer and systemctl reset-failed {CONTROL_BACKUP_UNIT} (A6.5)'),
     Item('tenant-backup-storage', check_tenant_backup_storage,
          f'set {BACKUP_STORAGE_KEY} in the release config and {TENANT_BACKUP_ENV_FILE} to a private file with source and '
          'original for each named tenant; the release job\'s process environment is not read (deploy/OPERATIONS.md, '

@@ -10,7 +10,8 @@ import re
 
 from deploy.backup.capture import RPO_SECONDS
 
-# The minute-list form the shipped and documented timers use; any other form is refused, never assumed to pass.
+# The minute-list form the shipped and documented timers use; any other form is refused, never assumed to pass. A calendar
+# without a zone (the control timer) is read in the host's zone; the interval between these starts does not depend on it.
 CALENDAR = re.compile(r'\*-\*-\* \*:(\d{1,2}(?:,\d{1,2})*):00(?: UTC)?')
 
 
