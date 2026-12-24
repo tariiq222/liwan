@@ -893,13 +893,16 @@ PLATFORM_REFUSED = (
 
 
 def _helper_suffixes(text: str, position: int, param: str) -> list[str]:
-    """What the calls of the local helper around `position` pass as its `param`; none unless every use is a call with a plain string."""
-    helpers = list(re.finditer(r'(?m)^[ \t]*function (\w+)(?:<[^>()]*>)?\(', text[:position]))
+    """What the calls of the local helper around `position` pass as its `param`; none unless the helper only puts it in the path and
+    every use of the helper is a call with a plain string."""
+    helpers = list(re.finditer(r'(?m)^([ \t]*)function (\w+)(?:<[^>()]*>)?\(', text[:position]))
     if not helpers or re.search(r'(?m)^\}', text[helpers[-1].end():position]):
         return []
-    name = helpers[-1].group(1)
+    indent, name = helpers[-1].groups()
     before = re.match(rf'([^()]*?)\b{param}: string\b', text[helpers[-1].end():])
-    if not before:
+    body = re.split(rf'(?m)^{indent}\}}', text[helpers[-1].end():])[0]
+    # Its declaration and the placeholder: any other use could change what reaches the path.
+    if not before or len(re.findall(rf'\b{param}\b', body)) != 2:
         return []
     code = re.sub(r'(?ms)^[ \t]*/\*.*?\*/|^[ \t]*//[^\n]*$', '', text)
     uses = len(re.findall(rf"(?<![\w.']){name}(?![\w'])", code)) - 1
@@ -915,9 +918,11 @@ def _platform_routes(directory: Path) -> list[str]:
         if '__tests__' in source.parts:
             continue
         text = source.read_text(encoding='utf-8')
-        declared += len(re.findall(r'\bpattern: (?!RegExp\b)', text))
-        # Every route (and the route type) has both: a route whose pattern is written another way is not counted above.
-        if len(re.findall(r"\bmethod: 'POST'", text)) != len(re.findall(r'\bpattern: ', text)):
+        written = len(re.findall(r'\bpattern: (?!RegExp\b)', text))
+        declared += written
+        # Every route has both, the route type aside: a route whose pattern is written another way is not counted above.
+        typed = len(re.findall(r"\bmethod: 'POST'\s+pattern: RegExp\b", text))
+        if len(re.findall(r"\bmethod: 'POST'", text)) - typed != written:
             unpaired.append(source.name)
         for found in re.finditer(r'\bpattern: (?:/\^(.+)\$/|new RegExp\(`\^(.+)\$`\)),', text):
             path = (found[1] or found[2]).replace('\\/', '/').replace('${uuidPath}', SAMPLE_ID).replace('([^/]{1,64})', SAMPLE_ID)
@@ -987,10 +992,12 @@ class PlatformRouteScan(unittest.TestCase):
             self.HELPER + "route('a', '')\nroute('b', `/y`)\n",
             self.HELPER + "route('a', '')\nroute('b', '/y' + more)\n",
             self.HELPER + "route('a', '')\n;['/y'].map(route)\n",
+            self.HELPER.replace('  return', "  path = path.replace('-', '_')\n  return") + "route('a', '/y-z')\n",
             self.HELPER.replace('${path}', '/${other}') + "route('a', '')\n",
             readable + "const b = { method: 'POST', pattern: new RegExp(`^/v1/platform/${other}$`), }\n",
             readable + "const b = { method: 'POST', pattern: joined('b'), }\n",
             readable + "const b = { method: 'POST', pattern, }\n",
+            readable + "function read(name: string, pattern: RegExp) { return { name, method: 'POST', pattern, } }\n",
         ):
             with self.subTest(text=text), self.assertRaisesRegex(AssertionError, 'lost its grip'):
                 self.scan(text)
