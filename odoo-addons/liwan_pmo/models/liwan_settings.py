@@ -130,14 +130,32 @@ class IrConfigParameter(models.Model):
     _inherit = 'ir.config_parameter'
     _liwan_approval_fields = frozenset({'key', 'value'})
 
+    @api.model
+    def _liwan_is_approval_param(self, key):
+        return bool(key) and key.rpartition('.')[0] in APPROVAL_PARAMS
+
     def _liwan_approval_changes(self, vals):
-        """The key goes with every change: a write of the value alone would not say in the access log which policy it is."""
+        """The key goes with every change: a write of the value alone would not say in the access log which policy it is.
+
+        The value goes only when every key the row has or takes is a policy: another parameter may hold a secret.
+        """
         changes = super()._liwan_approval_changes(vals)
-        return changes and {'key': (self.key, self.key), **changes}
+        if not changes:
+            return changes
+        changes = {'key': (self.key, self.key), **changes}
+        if not all(self._liwan_is_approval_param(key) for key in changes['key'] if key):
+            changes.pop('value', None)
+        return changes
 
     def _liwan_approval_matters(self, changes):
-        keys = {self.key, *changes.get('key', ())}
-        return any(key and key.rpartition('.')[0] in APPROVAL_PARAMS for key in keys)
+        return any(self._liwan_is_approval_param(key) for key in changes['key'])
+
+    @api.model
+    def _liwan_audited_value(self, name, value):
+        """The log leaves out a text field; a policy's value is a short choice, the only one ``_liwan_approval_changes`` keeps."""
+        if name == 'value':
+            return value or None
+        return super()._liwan_audited_value(name, value)
 
 
 class LiwanPmoSettings(models.AbstractModel):

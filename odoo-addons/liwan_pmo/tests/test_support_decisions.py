@@ -240,6 +240,23 @@ class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
             ({'key': key, 'value': 'managers'}, {'key': key, 'value': 'members'}),
         )
 
+    def test_the_access_log_holds_no_value_of_another_parameter(self):
+        """A parameter renamed to or from a policy is logged by its keys: the other parameter may hold a secret."""
+        policy, other = f'liwan_pmo.finance_readers.{self.env.company.id}', 'liwan_pmo.support_probe_secret'
+        params = self.env['ir.config_parameter'].with_user(self.support).sudo()
+        allow_support_approvals(self.env)
+        for before, after in ((other, policy), (policy, other)):
+            with self.subTest(renamed_from=before):
+                known = self.support_entries()
+                self.env['ir.config_parameter'].search([('key', 'in', (policy, other))]).unlink()
+                stored = self.env['ir.config_parameter'].create({'key': before, 'value': 'old-secret'})
+                params.browse(stored.id).write({'key': after, 'value': 'new-secret'})
+                entry = self.support_entries() - known
+                self.assertEqual((entry.before['values'], entry.after['values']), ({'key': before}, {'key': after}))
+        known = self.support_entries()
+        params.set_param(other, 'newer-secret')
+        self.assertFalse(self.support_entries() - known)
+
     def test_support_resends_unchanged_project_settings(self):
         """The form sends every setting back: a policy nobody ever chose is not chosen by that."""
         parameters = self.env['ir.config_parameter'].search([('key', '=like', f'liwan_pmo.%.{self.env.company.id}')])
