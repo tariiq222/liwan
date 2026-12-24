@@ -2298,6 +2298,7 @@ class ReadinessGatesTest(unittest.TestCase):
         for name, exec_start in (('network scope', EFFECT_EXEC.replace('--scope local', '--scope network')),
                                  ('no scope', EFFECT_EXEC.replace(' --scope local', '')),
                                  ('scope not last', EFFECT_EXEC.replace('--scope local', '--scope local --extra')),
+                                 ('a second command', f'{EFFECT_EXEC}\nExecStart={EFFECT_EXEC}'),
                                  ('no argv', '{ path=/usr/bin/python3 }'), ('nothing', '')):
             with self.subTest(name):
                 host = seeded_host()
