@@ -44,7 +44,8 @@ from deploy.backup.bucket import BUCKET_REFERENCE_SEPARATOR  # noqa: E402 - path
 from deploy.backup.dump import MAINTENANCE_DATABASE  # noqa: E402 - path set above
 from deploy.backup.errors import BackupError  # noqa: E402 - path set above
 from deploy.backup.manifest import require_tenant  # noqa: E402 - path set above
-from deploy.backup.tenant_storage import CONFIG_ENV as BACKUP_STORAGE_KEY, STORAGE_CODE, tenant_storage  # noqa: E402
+from deploy.backup.tenant_storage import CONFIG_ENV as BACKUP_STORAGE_KEY  # noqa: E402 - path set above
+from deploy.backup.tenant_storage import STORAGE_CODE, tenant_storage  # noqa: E402 - path set above
 from deploy.release import common, demo_state, pools, proof  # noqa: E402
 from deploy.release.release import (  # noqa: E402
     CONFIG_KEYS, CONTROL_DB_PORT, PROOF_DIR_KEY, PROOF_KEY_FILE_KEY, PROOF_PUBLIC_KEY_KEY, PROOF_URL_KEY, RELEASE_FOLDER,
@@ -201,9 +202,11 @@ CONTROL_BACKUP_STATE_SUFFIX = '.state'
 TENANT_BACKUP_ENV_FILE = ETC_LIWAN / 'tenant-backup.env'
 PGPASS_KEY = 'PGPASSFILE'
 CONTROL_BACKUP_DB_KEY = 'LIWAN_CONTROL_BACKUP_DB_NAME'
-# What `deploy/backup` connects with when the control-backup env file names no value: the libpq defaults of a unit that runs as root.
-CONTROL_BACKUP_CONNECTION = (('LIWAN_CONTROL_BACKUP_PG_HOST', 'localhost'), ('LIWAN_CONTROL_BACKUP_PG_PORT', '5432'),
-                             ('LIWAN_CONTROL_BACKUP_PG_USER', 'root'))
+# The host, port and user the control backup connects with, each from the first that the env file sets: the variable
+# `deploy/backup/schedule.py` passes as a flag, the libpq variable the clients inherit, the default of a unit that runs as root.
+CONTROL_BACKUP_CONNECTION = (('LIWAN_CONTROL_BACKUP_PG_HOST', 'PGHOST', 'localhost'),
+                             ('LIWAN_CONTROL_BACKUP_PG_PORT', 'PGPORT', '5432'),
+                             ('LIWAN_CONTROL_BACKUP_PG_USER', 'PGUSER', 'root'))
 PGPASS_FIELD = re.compile(r'((?:\\.|[^:\\])*):')
 # What a tenant database holds when it keeps files on object storage (`deploy/backup/snapshot.py`, `tenant_storage.py`).
 TENANT_SEARCH_PATH_SQL = 'SET search_path = pg_catalog; '
@@ -1592,7 +1595,8 @@ def registry_tenant_bindings(ctx: Context, registry: Path) -> list[tuple[str, st
         raise unreadable
     try:
         bindings = [(require_tenant(row['tenantId']), row['database']) for row in json.loads(output)]
-        if not all(IDENTIFIER.fullmatch(database) for _, database in bindings):
+        # A tenant bound to the maintenance database would be opened with the admin role (`session_role`).
+        if not all(IDENTIFIER.fullmatch(database) and database != MAINTENANCE_DATABASE for _, database in bindings):
             raise unreadable
     except (ValueError, KeyError, TypeError, BackupError):
         raise unreadable from None
@@ -1618,13 +1622,13 @@ def keeps_object_storage(ctx: Context, database: str) -> bool:
 
 def storage_binding_problem(tenant: str, database: str, environ: dict[str, str]) -> str:
     """Why a capture or a restore would refuse this tenant with the environment of one env file: empty when neither would.
-    The file is read by the backup's own loader, whose refusals name no value."""
+    The file is read by the backup's own loader, whose refusals can echo a name from it, so none is repeated."""
     if not environ.get(BACKUP_STORAGE_KEY):
         return f'{BACKUP_STORAGE_KEY} is not set'
     try:
         binding = tenant_storage(tenant, database, environ)
-    except BackupError as error:
-        return str(error)
+    except BackupError:
+        return 'the storage config is unreadable or malformed'
     if binding is None:
         return 'no binding for the tenant'
     return '' if binding.original is not None else 'the binding has source but no original'
@@ -1658,9 +1662,9 @@ def check_tenant_backup_storage(ctx: Context) -> Status:
     return missing('; '.join(problems)) if problems else OK
 
 
-def pgpass_fields(line: str) -> list[str] | None:
-    """Host, port, database and user of a pgpass line as libpq reads them (``\\`` escapes), never the password; None for
-    a comment or a line that has no password field."""
+def pgpass_fields(line: str) -> list[str | None] | None:
+    """Host, port, database and user of a pgpass line as libpq reads them (``\\`` escapes), never the password; a field is
+    None when it is the unescaped ``*``. None for a comment or a line that has no password field."""
     if line.startswith('#'):
         return None
     fields, position = [], 0
@@ -1668,13 +1672,13 @@ def pgpass_fields(line: str) -> list[str] | None:
         found = PGPASS_FIELD.match(line, position)
         if found is None:
             return None
-        fields.append(found[1] if found[1] == '*' else re.sub(r'\\(.)', r'\1', found[1]))
+        fields.append(None if found[1] == '*' else re.sub(r'\\(.)', r'\1', found[1]))
         position = found.end()
     return fields
 
 
 def pgpass_covers(text: str, wanted: list[str]) -> bool:
-    return any(fields is not None and all(field in ('*', value) for field, value in zip(fields, wanted))
+    return any(fields is not None and all(field in (None, value) for field, value in zip(fields, wanted))
                for fields in map(pgpass_fields, text.splitlines()))
 
 
@@ -1695,7 +1699,7 @@ def check_control_backup_pgpass(ctx: Context) -> Status:
         return missing(f'{pgpass} permissions allow group or others')
     if info.st_uid != ROOT_UID:
         return missing(f'{pgpass} is not owned by root, the user of the unit')
-    host, port, user = (values.get(key) or default for key, default in CONTROL_BACKUP_CONNECTION)
+    host, port, user = (values.get(key) or values.get(libpq) or default for key, libpq, default in CONTROL_BACKUP_CONNECTION)
     text = ctx.host.read_text(Path(pgpass))
     databases = (('maintenance', MAINTENANCE_DATABASE), ('control', values[CONTROL_BACKUP_DB_KEY]))
     uncovered = [f'the {role} database {name}' for role, name in databases

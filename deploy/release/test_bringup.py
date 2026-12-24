@@ -2489,16 +2489,16 @@ class TenantBackupStorageTest(unittest.TestCase):
         return self.config_file({'acme': {'database': 'tenant_acme', 'source': self.location('acme-live'),
                                           'original': self.location('acme-original')}})
 
-    def host(self, release=None, scheduled=None, record='f', external='t'):
+    def host(self, release=None, scheduled=None, record='f', external='t', table='t', database='tenant_acme'):
         """One tenant; ``release`` and ``scheduled`` are the storage file each env file names, None for unset."""
         host = seeded_host()
         line = 'LIWAN_TENANT_BACKUP_STORAGE_CONFIG={}\n'
         host.files[CONFIG] = regular(0o600, text=CONFIG_TEXT + (line.format(release) if release else ''))
         host.files[self.TENANT_ENV] = regular(0o600, text=line.format(scheduled) if scheduled else '')
         host.files[self.REGISTRY] = regular(0o640)
-        answers = {bringup.STORAGE_TABLE_SQL: 't', bringup.STORAGE_RECORD_SQL: record,
+        answers = {bringup.STORAGE_TABLE_SQL: table, bringup.STORAGE_RECORD_SQL: record,
                    bringup.EXTERNAL_ATTACHMENT_SQL: external}
-        tenants = json.dumps([{'tenantId': 'acme', 'database': 'tenant_acme'}])
+        tenants = json.dumps([{'tenantId': 'acme', 'database': database}])
         host.overrides = [(lambda argv: argv[0] == 'node', (0, tenants))] + [
             (lambda argv, sql=sql: argv[-1].endswith(sql) and 'tenant_acme' in argv, (0, f'{answer}\n'))
             for sql, answer in answers.items()]
@@ -2527,6 +2527,33 @@ class TenantBackupStorageTest(unittest.TestCase):
     def test_an_unreadable_file_is_reported(self):
         absent = str(self.directory / 'absent.json')
         self.assert_missing(self.line(self.host(release=absent, scheduled=absent)), 'unreadable or malformed')
+
+    def test_nothing_read_from_a_malformed_storage_file_is_printed(self):
+        marker = 'Planted KEY TEXT'
+        path = self.config_file({marker: {'database': 'tenant_acme', 'source': self.location('acme-live')}})
+        line = self.line(self.host(release=path, scheduled=path))
+        self.assert_missing(line, 'the storage config is unreadable or malformed')
+        self.assertNotIn(marker, line)
+
+    def test_an_absent_scheduled_backup_env_file_is_reported(self):
+        path = self.complete()
+        host = self.host(release=path, scheduled=path)
+        del host.files[self.TENANT_ENV]
+        self.assertIn(f'{self.TENANT_ENV} does not exist', self.line(host))
+
+    def test_without_the_storage_table_only_the_attachments_decide(self):
+        host = self.host(table='f', record='t', external='f')
+        self.assertIn('no tenant keeps files', self.line(host))
+        self.assertNotIn(bringup.STORAGE_RECORD_SQL, ' '.join(argv[-1] for argv in host.calls))
+        self.assert_missing(self.line(self.host(table='f', external='t')), 'is not set')
+
+    def test_a_database_name_the_tenant_may_not_have_fails_the_item(self):
+        for database in ('Tenant-Acme', 'postgres'):
+            with self.subTest(database):
+                host = self.host(database=database)
+                line = self.line(host)
+                self.assertTrue(line.startswith('FAILED tenant-backup-storage: cannot read the tenants of '), line)
+                self.assertEqual([], [argv for argv in host.calls if database in argv])
 
     def test_a_file_without_a_binding_for_the_tenant_is_reported(self):
         path = self.config_file({})
@@ -2616,6 +2643,26 @@ class ControlBackupPgpassTest(unittest.TestCase):
                            ('no password field', '127.0.0.1:5432:postgres:liwan_control_backup\n')):
             with self.subTest(name):
                 self.assert_missing(self.line(text + self.CONTROL), 'the maintenance database postgres')
+
+    def test_fields_are_unescaped_and_only_a_raw_star_is_a_wildcard(self):
+        line = '{}:5432:{}:liwan_control_backup:' + PGPASS_PASSWORD + '\n'
+        for name, field, host in (('escaped colon', r'h\:x', 'h:x'), ('escaped backslash', r'a\\b', r'a\b')):
+            with self.subTest(name):
+                env = CONTROL_BACKUP_ENV_TEXT.replace('PG_HOST=127.0.0.1', f'PG_HOST={host}')
+                self.assertEqual('ok control-backup-pgpass', self.line(line.format(field, '*'), env))
+        with self.subTest('escaped star'):
+            self.assert_missing(self.line(line.format('127.0.0.1', r'\*')), 'no line for the maintenance database postgres and')
+        with self.subTest('CRLF'):
+            self.assertEqual('ok control-backup-pgpass', self.line((self.MAINTENANCE + self.CONTROL).replace('\n', '\r\n')))
+
+    def test_the_connection_is_read_in_the_order_the_clients_use(self):
+        libpq = 'PGHOST=db.internal\nPGPORT=6000\nPGUSER=backup\n'
+        line = '{}:{}:*:{}:' + PGPASS_PASSWORD + '\n'
+        base = f'PGPASSFILE={PGPASS}\nLIWAN_CONTROL_BACKUP_DB_NAME=control_db\n'
+        self.assertEqual('ok control-backup-pgpass', self.line(line.format('db.internal', 6000, 'backup'), base + libpq))
+        self.assertEqual('ok control-backup-pgpass', self.line(line.format('127.0.0.1', 5432, 'liwan_control_backup'),
+                                                               CONTROL_BACKUP_ENV_TEXT + libpq))
+        self.assert_missing(self.line(line.format('db.internal', 6000, 'backup'), CONTROL_BACKUP_ENV_TEXT + libpq), 'no line for')
 
     def test_a_file_libpq_or_the_unit_would_not_trust_is_missing(self):
         text = self.MAINTENANCE + self.CONTROL
