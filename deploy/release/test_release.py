@@ -6442,11 +6442,8 @@ class ReleaseTest(unittest.TestCase):
         def cannot_start(_argv, _stdin):
             raise OSError('node is missing')
 
-        def timed_out(argv, _stdin):
-            raise CommandFailed(argv, release.TIMED_OUT)
-
         for answer, reason in ((not_json, 'tenant_registry_unavailable'), (bad_entry, 'invalid_tenant_registry'),
-                               (cannot_start, 'tenant_registry_unavailable'), (timed_out, 'tenant_registry_unavailable')):
+                               (cannot_start, 'tenant_registry_unavailable')):
             with self.subTest(answer=answer.__name__):
                 self.setUp()
                 self.two_tenants()
@@ -6460,6 +6457,43 @@ class ReleaseTest(unittest.TestCase):
 
                 self.runner.answer = answering
                 self.assert_refused_after_the_drain(reason)
+
+    @contextlib.contextmanager
+    def the_listing_hangs(self, when=lambda: True):
+        """The registry listing never answers while ``when()``: the real ``Runner`` gets the timeout the release passed and
+        its child runs past it, so the failure is the one a host would see."""
+        real, expired = self.runner.answer, []
+
+        def answering(argv, stdin):
+            if argv[0] != 'node' or '--list' not in argv or not when():
+                return real(argv, stdin)
+            expired.append(self.runner.timeouts[-1])
+            with mock.patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired(argv, expired[-1])):
+                return Runner(make_log([], self.log_stream))(argv, timeout=expired[-1])
+
+        with mock.patch.object(self.runner, 'answer', answering):
+            yield
+        self.assertEqual(expired, [release.cli.REGISTRY_TIMEOUT_SECONDS])
+        self.assertIn('the tenant registry could not be compared with the kept snapshots (the registry listing did not answer '
+                      f'within {release.cli.REGISTRY_TIMEOUT_SECONDS} seconds)', self.log_stream.getvalue())
+
+    def test_the_emergency_restore_is_refused_before_anything_when_the_first_registry_listing_hangs(self):
+        self.two_tenants()
+        self.committed()
+        kept, permit = self.kept_snapshot_databases(), self.permit.read_text()
+        with self.the_listing_hangs():
+            self.assert_refused_and_untouched('tenant_registry_unavailable')
+        self.assertTrue(self.worker_running)
+        self.assertEqual(self.permit.read_text(), permit)
+        self.assertEqual(self.kept_snapshot_databases(), kept)
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists())
+        self.assert_all_lockable()
+
+    def test_the_emergency_restore_gives_the_worker_back_when_the_second_registry_listing_hangs(self):
+        self.two_tenants()
+        self.committed()
+        with self.the_listing_hangs(when=lambda: not self.worker_running):
+            self.assert_refused_after_the_drain('tenant_registry_unavailable')
 
     def test_the_emergency_restore_is_refused_when_the_registry_file_is_gone_at_the_second_comparison(self):
         self.two_tenants()

@@ -1044,9 +1044,12 @@ class Releaser:
         if not registry_file.exists():
             return None
         try:
-            return self.run_command(['node', str(checkout / 'deploy/shared/backup-binding.mjs'), option, str(registry_file)])[1]
-        except CommandFailed:
-            raise ReleaseError('tenant_registry_unavailable') from None
+            return self.run_command(['node', str(checkout / 'deploy/shared/backup-binding.mjs'), option, str(registry_file)],
+                                    timeout=cli.REGISTRY_TIMEOUT_SECONDS)[1]
+        except CommandFailed as error:
+            detail = (f'the registry listing did not answer within {cli.REGISTRY_TIMEOUT_SECONDS} seconds'
+                      if error.returncode == TIMED_OUT else '')
+            raise ReleaseError('tenant_registry_unavailable', detail=detail) from None
 
     def tenants(self, checkout: Path) -> list[dict]:
         output = self.registry_listing(checkout, '--list')
@@ -2963,9 +2966,10 @@ class Releaser:
         try:
             present = {tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve())}
         except (ReleaseError, OSError) as error:
-            reason = error.reason if isinstance(error, ReleaseError) else 'tenant_registry_unavailable'
+            reason, detail = ((error.reason, error.detail or error.reason) if isinstance(error, ReleaseError)
+                              else ('tenant_registry_unavailable', error))
             raise ReleaseError(reason, EXIT_REFUSED,
-                               f'the tenant registry could not be compared with the kept snapshots ({error})') from error
+                               f'the tenant registry could not be compared with the kept snapshots ({detail})') from error
         if present - kept:
             raise ReleaseError('tenant_created_since', EXIT_REFUSED,
                                f'the registry holds {", ".join(sorted(present - kept))}, created after the kept snapshots were taken')
