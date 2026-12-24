@@ -76987,6 +76987,24 @@
         ],
         "type": "object"
       },
+      "HrLeaveApproveSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_state": {
+            "enum": [
+              "confirm",
+              "validate1",
+              "validate"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_state"
+        ],
+        "type": "object"
+      },
       "HrLeaveBalanceListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -77532,6 +77550,27 @@
         ],
         "type": "object"
       },
+      "HrLeaveRefuseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_state": {
+            "enum": [
+              "confirm",
+              "validate1",
+              "validate"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_state"
+        ],
+        "type": "object"
+      },
       "HrLeaveRequestCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -77816,7 +77855,6 @@
         },
         "required": [
           "cancellation_policy",
-          "approval_mode",
           "revision"
         ],
         "type": "object"

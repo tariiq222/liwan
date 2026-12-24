@@ -59,3 +59,44 @@ describe('leave approve and refuse buttons', () => {
     expect(listActions(true, true)).toEqual([])
   })
 })
+
+describe('leave decisions on a stale page', () => {
+  class Conflict extends Error { status = 409 }
+  const staleWrites = () => {
+    const mutateAsync = vi.fn().mockRejectedValue(new Conflict())
+    return { mutateAsync, bindings: { useLeaveDecision: () => ({ isPending: Vue.ref(false), mutateAsync }), ApiError: Conflict } }
+  }
+
+  it('sends the state the record showed when the refusal opened, then reports the conflict and reloads', async () => {
+    const { mutateAsync, bindings } = staleWrites()
+    const record = query(leave(true))
+    const state = setup('LeaveRecord.vue', false, {
+      ...writes, useLeaveApprovalDecision: mutation, ...bindings,
+      useRoute: () => ({ params: { leaveId: '7' }, query: {}, hash: '' }), useMe: () => ({ me: Vue.ref(null) }),
+      useHrLeaveRequest: () => record, useMyHrLeaveRequest: () => record, useHrLeaveApproval: () => query(undefined),
+    })
+    state.beginConfirm('refuse')
+    record.data.value = { ...leave(true), state: 'validate1' }
+    await state.onConfirm('No cover')
+    expect(mutateAsync).toHaveBeenCalledWith({ id: 7, decision: 'refuse', state: 'confirm', reason: 'No cover', mine: false })
+    expect(state.decisionError.value).toBe('hr.leave.cancellationConflict')
+    expect(state.confirming.value).toBeNull()
+    expect(record.refetch).toHaveBeenCalled()
+  })
+
+  it('sends the row state from the list, then reports the conflict and reloads', async () => {
+    const { mutateAsync, bindings } = staleWrites()
+    const requests = query(undefined)
+    const state = setup('LeaveList.vue', false, {
+      ...writes, ...bindings,
+      useRoute: () => ({ path: '/hr/leave', query: {}, hash: '' }), useRouter: () => ({ replace: vi.fn() }),
+      useKpiVisibility: () => ({ shown: Vue.ref(false) }), useMyHrProfile: () => query(null),
+      useHrLeaveRequests: () => requests, useHrLeaveBalances: () => query(undefined),
+      hrLeaveKpiQueries: () => ({}), hrLeaveKpiTiles: () => [], RecordNumber: {}, recordNumberHeader: String,
+    })
+    await state.decide(leave(true), 'approve')
+    expect(mutateAsync).toHaveBeenCalledWith({ id: 7, decision: 'approve', state: 'confirm', reason: undefined, mine: false })
+    expect(state.decisionError.value).toBe('hr.leave.cancellationConflict')
+    expect(requests.refetch).toHaveBeenCalled()
+  })
+})

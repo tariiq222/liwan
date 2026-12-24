@@ -6,6 +6,9 @@ import {
   HrLeaveRequestCreateSchema,
   HrLeaveSchema,
   HrLeaveSettingsSchema,
+  HrLeaveSettingsPatchSchema,
+  HrLeaveApproveSchema,
+  HrLeaveRefuseSchema,
   HrLeaveCancellationDecisionSchema,
   HrLeaveCancellationRefusalSchema,
   HrLeaveTypeListSchema,
@@ -320,5 +323,21 @@ describe('leave cancellation contracts', () => {
     expect(HrLeaveCancellationDecisionSchema.parse({ revision: 1 })).toEqual({ revision: 1 })
     for (const body of [{}, { revision: 0 }, { revision: true }, { revision: 1, requester_id: 1 }]) expect(() => HrLeaveCancellationDecisionSchema.parse(body)).toThrow()
     expect(() => HrLeaveCancellationRefusalSchema.parse({ revision: 1, reason: '  ' })).toThrow()
+  })
+})
+
+describe('leave write inputs', () => {
+  it('lets a settings PATCH omit approval_mode while the read shape requires it', () => {
+    const body = { cancellation_policy: 'manager_only', revision: 2 }
+    expect(HrLeaveSettingsPatchSchema.parse(body)).toEqual(body)
+    expect(() => HrLeaveSettingsSchema.parse(body)).toThrow()
+    expect(() => HrLeaveSettingsPatchSchema.parse({ ...body, approval_mode: 'manager_only' })).toThrow()
+  })
+
+  it('requires the seen state on approve and refuse', () => {
+    for (const expected_state of ['confirm', 'validate1', 'validate']) expect(HrLeaveApproveSchema.parse({ expected_state }).expected_state).toBe(expected_state)
+    expect(HrLeaveRefuseSchema.parse({ expected_state: 'confirm', reason: 'No cover' }).reason).toBe('No cover')
+    expect(() => HrLeaveApproveSchema.parse({})).toThrow()
+    expect(() => HrLeaveRefuseSchema.parse({ expected_state: 'cancel' })).toThrow()
   })
 })

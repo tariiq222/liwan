@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import Command, fields, models
-from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.exceptions import AccessError, LockError, UserError, ValidationError
 from odoo.fields import Domain
 
 from .leave_approval_constants import (
@@ -9,6 +9,7 @@ from .leave_approval_constants import (
     LEAVE_APPROVE,
 )
 from .notification_types import DECISION_KINDS, FINAL_APPROVAL_KIND, FIRST_APPROVAL_KIND
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_approval_service.models.common import EXTERNAL_CLOSE
 
 # ``(LEAVE_APPROVAL_TOKEN, employee id)`` while a direct manager gives the first approval: stock's balance check of that
@@ -120,6 +121,21 @@ class HrLeave(models.Model):
             approve = is_hr and self.state != 'validate' and self.can_validate
             refuse = is_hr
         return bool(approve), bool(refuse and self.can_refuse)
+
+    def _liwan_claim_decision(self, expected_state):
+        """Lock the request for one decision on the state its caller saw; a stale or repeated decision is a 409.
+
+        The row stays locked until the decision commits, so a concurrent repeat is refused here, or Odoo replays it
+        and it then reads the state the first decision left.
+        """
+        self.ensure_one()
+        try:
+            self.lock_for_update(allow_referencing=True)
+        except LockError as error:
+            raise ApiError(409, 'conflict', 'the request is being decided; reload before deciding') from error
+        self.invalidate_recordset()
+        if self.state != expected_state:
+            raise ApiError(409, 'conflict', 'the request changed; reload before deciding')
 
     def _liwan_approve(self):
         """One approval by the caller: the first of two (confirm to validate1), or the final one."""

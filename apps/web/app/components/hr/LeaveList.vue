@@ -135,7 +135,7 @@ async function decide(leave: HrLeave, kind: HrLeaveDecision, reason?: string) {
   if (!hydrated.value || writing.value) return
   decisionError.value = ''
   try {
-    await decision.mutateAsync({ id: leave.id, decision: kind, reason, mine: !!props.personal })
+    await decision.mutateAsync({ id: leave.id, decision: kind, state: leave.state, reason, mine: !!props.personal })
     cancelling.value = null
     refusing.value = null
   } catch (cause) {

@@ -107,3 +107,15 @@ class TestLeaveSettings(LeaveCancellationCase):
             self.assertFalse(self.env['liwan.access.service']._liwan_has_capability(user, 'hr.leave.config'))
             with self.assertRaises(AccessError):
                 self.env['liwan.hr.leave.settings'].with_user(user).action_save('direct_employee', 0)
+
+    def test_the_effective_settings_refuse_whoever_cannot_read_them(self):
+        """A hidden row never passes for the defaults: the caller is refused instead."""
+        settings = self.env['liwan.hr.leave.settings']
+        row = settings.create({'company_id': self.env.company.id, 'cancellation_policy': 'manager_only', 'approval_mode': 'hr_only'})
+        reader = self._user_with_leave_role('leave_mode_effective', 'Read only', ['hr.leave.read', 'hr.employees.read'])
+        self.assertEqual(settings.with_user(reader)._liwan_effective_approval_mode(self.env.company), 'hr_only')
+        outsider = self._user_with_leave_role('leave_mode_hidden', 'Employees only', ['hr.employees.read'])
+        for method in ('_liwan_effective_approval_mode', '_liwan_effective_policy'):
+            with self.assertRaises(AccessError):
+                getattr(settings.with_user(outsider), method)(self.env.company)
+        self.assertFalse(row.with_user(outsider).has_access('read'))

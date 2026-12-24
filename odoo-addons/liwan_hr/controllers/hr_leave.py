@@ -33,6 +33,7 @@ from odoo.addons.liwan_hr.serializers.hr_leave import (
     parse_allocation_patch,
     parse_cancel_reason,
     parse_cancellation_action,
+    parse_expected_state,
     parse_leave_request,
     parse_settings,
     parse_state_filter,
@@ -309,12 +310,14 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/approve', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('hr.enabled', operation='write')
-    def approve_request(self, leave_id, **payload):
+    def approve_request(self, leave_id, expected_state=None, **payload):
         leave = _decidable_leave(leave_id)
         _require_no_fields(payload)
+        expected_state = parse_expected_state(expected_state)
         _reject_governed(leave)
         _reject_self_decision(leave)
-        if leave.state not in ('confirm', 'validate1'):
+        leave._liwan_claim_decision(expected_state)
+        if leave.state == 'validate':
             raise ApiError(422, 'invalid', 'only a request waiting for a decision can be approved', field='state')
         leave._liwan_approve()
         leave._liwan_notify_decision()
@@ -323,14 +326,14 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/refuse', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('hr.enabled', operation='write')
-    def refuse_request(self, leave_id, reason=None, **payload):
+    def refuse_request(self, leave_id, expected_state=None, reason=None, **payload):
         leave = _decidable_leave(leave_id)
         _require_no_fields(payload)
         reason = parse_cancel_reason(reason)
+        expected_state = parse_expected_state(expected_state)
         _reject_governed(leave)
         _reject_self_decision(leave)
-        if leave.state not in ('confirm', 'validate1', 'validate'):
-            raise ApiError(422, 'invalid', 'only a pending or approved request can be refused', field='state')
+        leave._liwan_claim_decision(expected_state)
         leave._liwan_refuse(reason)
         leave._liwan_notify_decision()
         return dump_leave(leave)

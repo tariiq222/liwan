@@ -115,7 +115,7 @@ class TestLeaveApproval(LeaveApprovalCase):
         leave = self.file_leave()
         self.login_as(self.officer)
         for action in ('approve', 'refuse'):
-            response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={})
+            response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={'expected_state': 'confirm'})
             self.assertEqual((response.status_code, response.json()['code']), (409, 'approval_governed'), response.text)
         dumped = self.api('GET', f'{LEAVES}/{leave.id}').json()
         self.assertEqual((dumped['can_approve'], dumped['can_refuse']), (False, False))
@@ -144,7 +144,7 @@ class TestLeaveApproval(LeaveApprovalCase):
         leave = self.file_leave()
         self.assertFalse(leave.liwan_approval_request_ids)
         self.login_as(self.officer)
-        self.assertEqual(self.api('POST', f'{LEAVES}/{leave.id}/approve', json={}).status_code, 200)
+        self.assertEqual(self.api('POST', f'{LEAVES}/{leave.id}/approve', json={'expected_state': 'confirm'}).status_code, 200)
         leave.invalidate_recordset()
         self.assertEqual(leave.state, 'validate')
 
@@ -156,7 +156,7 @@ class TestLeaveApproval(LeaveApprovalCase):
             (self.officer, 403, 'confirm'), (self.manager_user, 200, 'validate1'), (self.officer, 200, 'validate'),
         ):
             self.login_as(user)
-            response = self.api('POST', f'{LEAVES}/{leave.id}/approve', json={})
+            response = self.api('POST', f'{LEAVES}/{leave.id}/approve', json={'expected_state': leave.state})
             self.assertEqual(response.status_code, status, response.text)
             leave.invalidate_recordset()
             self.assertEqual(leave.state, state)
@@ -166,7 +166,7 @@ class TestLeaveApproval(LeaveApprovalCase):
         new = self.file_leave(weeks=2)
         self.assertEqual(self.approval_request(new).state, 'pending')
         self.login_as(self.officer)
-        self.assertEqual(self.api('POST', f'{LEAVES}/{pending.id}/approve', json={}).status_code, 409)
+        self.assertEqual(self.api('POST', f'{LEAVES}/{pending.id}/approve', json={'expected_state': 'confirm'}).status_code, 409)
         record = self.approval_request(pending)
         self.login_as(self.officer)
         archived = self.api('DELETE', PROCESS, json={'revision': self.process.revision})
@@ -276,7 +276,7 @@ class TestLeaveApproval(LeaveApprovalCase):
             self.reject(record, own)
         self.login_as(own)
         for action, payload in (('approve', {}), ('refuse', {'reason': 'x'})):
-            response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json=payload)
+            response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={'expected_state': 'confirm', **payload})
             self.assertEqual((response.status_code, response.json()['code']), (409, 'approval_governed'), response.text)
         for action in ('approve', 'reject'):
             response = self.api('POST', f'/api/v1/operations/requests/{record.id}/{action}', json={'revision': record.revision, 'comment': 'x'})

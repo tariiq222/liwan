@@ -71,14 +71,9 @@ class LiwanHrIrRule(models.Model):
             domain &= self._liwan_insurance_read_fence(model_name)
         if model_name == 'liwan.hr.leave.settings' and not self.env.su:
             service = self.env['liwan.access.service']
-            if mode == 'read':
-                # The policies hold no sensitive data, and a direct manager without a leave capability must read
-                # the approval mode that decides their right. The settings route keeps its capability gate.
-                companies = set(service._liwan_membership_company_ids())
-            else:
-                companies = set()
-                for key in ('hr.leave.read', 'hr.leave.config'):
-                    companies.update(service._liwan_operation_capability_company_ids(key))
+            companies = set()
+            for key in ('hr.leave.read', 'hr.leave.config'):
+                companies.update(service._liwan_operation_capability_company_ids(key))
             domain &= Domain('company_id', 'in', sorted(companies))
         if model_name == 'liwan.hr.leave.cancellation' and not self.env.su:
             # Aggregate history requires its own actor grant and the native leave

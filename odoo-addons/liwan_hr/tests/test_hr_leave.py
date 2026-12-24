@@ -133,7 +133,7 @@ class TestHrLeave(LiwanHrCase):
     def test_employee_cannot_approve(self):
         self._as_staff()
         leave_id = self._request().json()['id']
-        res = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/approve', json={})
+        res = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/approve', json={'expected_state': 'confirm'})
         self.assertEqual(res.status_code, 403)
         self.assertEqual(res.json()['code'], 'forbidden')
 
@@ -202,40 +202,40 @@ class TestHrLeave(LiwanHrCase):
         self.assertIn(first, {item['id'] for item in listed})
         detail = self.api('GET', f'/api/v1/hr/leave/requests/{first}').json()
         self.assertTrue(detail['can_approve'])
-        res = self.api('POST', f'/api/v1/hr/leave/requests/{first}/approve', json={})
+        res = self.api('POST', f'/api/v1/hr/leave/requests/{first}/approve', json={'expected_state': 'confirm'})
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json()['state'], 'validate')
-        refused = self.api('POST', f'/api/v1/hr/leave/requests/{first}/refuse', json={})
+        refused = self.api('POST', f'/api/v1/hr/leave/requests/{first}/refuse', json={'expected_state': 'validate'})
         self.assertEqual(refused.json()['state'], 'refuse')
 
     def test_hr_approves_twice_without_a_direct_manager_in_the_default_mode(self):
         self._as_staff()
         first = self._request(days=1).json()['id']
         self._as_manager()
-        for state in ('validate1', 'validate'):
-            res = self.api('POST', f'/api/v1/hr/leave/requests/{first}/approve', json={})
+        for expected, state in (('confirm', 'validate1'), ('validate1', 'validate')):
+            res = self.api('POST', f'/api/v1/hr/leave/requests/{first}/approve', json={'expected_state': expected})
             self.assertEqual((res.status_code, res.json().get('state')), (200, state), res.text)
-        refused = self.api('POST', f'/api/v1/hr/leave/requests/{first}/refuse', json={})
+        refused = self.api('POST', f'/api/v1/hr/leave/requests/{first}/refuse', json={'expected_state': 'validate'})
         self.assertEqual(refused.json()['state'], 'refuse')
 
     def test_a_decided_request_cannot_be_approved_again(self):
         self._as_staff()
         leave_id = self._request(days=1).json()['id']
         self._as_manager()
-        self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/refuse', json={})
+        self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/refuse', json={'expected_state': 'confirm'})
         detail = self.api('GET', f'/api/v1/hr/leave/requests/{leave_id}').json()
         self.assertFalse(detail['can_approve'])
-        res = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/approve', json={})
-        self.assertEqual((res.status_code, res.json()['field']), (422, 'state'))
+        res = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/approve', json={'expected_state': 'confirm'})
+        self.assertEqual((res.status_code, res.json()['code']), (409, 'conflict'))
         self.assertEqual(self.env['hr.leave'].browse(leave_id).state, 'refuse')
 
     def test_a_refused_request_cannot_be_cancelled_or_refused_again(self):
         self._as_staff()
         leave_id = self._request(days=1).json()['id']
         self._as_manager()
-        self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/refuse', json={})
-        again = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/refuse', json={})
-        self.assertEqual((again.status_code, again.json()['field']), (422, 'state'))
+        self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/refuse', json={'expected_state': 'confirm'})
+        again = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/refuse', json={'expected_state': 'confirm'})
+        self.assertEqual((again.status_code, again.json()['code']), (409, 'conflict'))
         self._as_staff()
         own = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/cancel', json={})
         self.assertEqual((own.status_code, own.json()['field']), (422, 'state'))
@@ -260,7 +260,7 @@ class TestHrLeave(LiwanHrCase):
         self._as_staff()
         leave_id = self._request(days=1).json()['id']
         self._as_manager()
-        refused = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/refuse', json={'reason': 'Team is short that week'})
+        refused = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/refuse', json={'expected_state': 'confirm', 'reason': 'Team is short that week'})
         self.assertEqual(refused.status_code, 200, refused.text)
         self.assertEqual(refused.json()['state'], 'refuse')
         leave = self.env['hr.leave'].browse(leave_id)
@@ -381,7 +381,7 @@ class TestHrLeave(LiwanHrCase):
         self.assertFalse(created.json()['can_approve'])
         self.assertFalse(created.json()['can_refuse'])
         for decision in ('approve', 'refuse'):
-            res = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/{decision}', json={})
+            res = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/{decision}', json={'expected_state': 'confirm'})
             self.assertEqual(res.status_code, 403, decision)
         self.assertEqual(self.env['hr.leave'].browse(leave_id).state, 'confirm')
 
@@ -509,6 +509,6 @@ class TestHrLeave(LiwanHrCase):
         self.assertFalse(detail['can_approve'])
         self.assertFalse(detail['can_refuse'])
         for decision in ('approve', 'refuse'):
-            res = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/{decision}', json={})
+            res = self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/{decision}', json={'expected_state': 'confirm'})
             self.assertEqual((res.status_code, res.json()['code']), (409, 'approval_governed'), decision)
         self.assertEqual(self.env['hr.leave'].browse(leave_id).state, 'confirm')

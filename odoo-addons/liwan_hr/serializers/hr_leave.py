@@ -11,6 +11,7 @@ from odoo.addons.liwan_api.serializers.common import ref
 from odoo.addons.liwan_hr.serializers.dates import parse_optional_date
 
 LEAVE_STATES = ('confirm', 'validate1', 'validate', 'refuse', 'cancel')
+DECIDABLE_STATES = ('confirm', 'validate1', 'validate')
 REQUEST_FIELDS = {'leave_type_id', 'date_from', 'date_to', 'notes', 'employee_id'}
 MAX_ALLOCATION_DAYS = 1000
 ALLOCATION_FIELDS = {'employee_id', 'leave_type_id', 'number_of_days', 'date_from', 'date_to'}
@@ -196,6 +197,13 @@ def parse_cancel_reason(value):
     if not isinstance(value, str):
         raise ApiError(422, 'invalid', 'reason must be a string', field='reason')
     return value.strip()
+
+
+def parse_expected_state(value):
+    """The state the caller saw when they decided, so a stale or repeated decision is refused."""
+    if value not in DECIDABLE_STATES:
+        raise ApiError(422, 'invalid', f"expected_state must be one of {', '.join(DECIDABLE_STATES)}", field='expected_state')
+    return value
 
 
 def parse_state_filter(value):

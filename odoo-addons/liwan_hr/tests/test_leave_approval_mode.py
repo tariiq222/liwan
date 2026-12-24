@@ -1,10 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import date, timedelta
 
-from odoo.tests import new_test_user, tagged
+from psycopg2.errors import SerializationFailure
 
-from .common import LiwanHrCase
+from odoo import SUPERUSER_ID, api
+from odoo.tests import TransactionCase, new_test_user, tagged
+from odoo.tools import mute_logger
+
+from .common import LiwanHrCase, set_hr_feature
 from .leave_approval_case import LeaveApprovalCase
+from odoo.addons.liwan_api.controllers.common import REPLAYED_BY_ODOO, ApiError
+from odoo.addons.liwan_api.tests.common import WorkingCompanyCase
 
 LEAVES = '/api/v1/hr/leave/requests'
 FIRST = 'hr.leave_awaits_first_approval'
@@ -73,7 +79,8 @@ class TestLeaveApprovalMode(LiwanHrCase):
 
     def _decide(self, user, leave_id, action, status=200):
         self._as(user)
-        response = self.api('POST', f'{LEAVES}/{leave_id}/{action}', json={})
+        payload = {'expected_state': self._state(leave_id)} if action in ('approve', 'refuse') else {}
+        response = self.api('POST', f'{LEAVES}/{leave_id}/{action}', json=payload)
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
@@ -344,7 +351,7 @@ class TestLeaveApprovalMode(LiwanHrCase):
         self.assertEqual(self._bells(self.hr, FIRST), [leave_id])
         self._as(outsider)
         for action in ('approve', 'refuse'):
-            response = self.api('POST', f'{LEAVES}/{leave_id}/{action}', json={})
+            response = self.api('POST', f'{LEAVES}/{leave_id}/{action}', json={'expected_state': 'confirm'})
             self.assertIn(response.status_code, (403, 404), response.text)
         self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate1')
 
@@ -415,7 +422,7 @@ class TestLeaveApprovalMode(LiwanHrCase):
         self.env.cr.execute("UPDATE hr_leave_allocation SET state = 'refuse' WHERE id IN %s", [tuple(allocation.ids)])
         self.env.invalidate_all()
         self._as(self.boss)
-        response = self.api('POST', f'{LEAVES}/{leave_id}/approve', json={})
+        response = self.api('POST', f'{LEAVES}/{leave_id}/approve', json={'expected_state': 'confirm'})
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self._state(leave_id), 'confirm')
         self.assertEqual(self._bells(self.hr, FINAL), [])
@@ -461,6 +468,141 @@ class TestLeaveApprovalMode(LiwanHrCase):
         })
         self.assertEqual((response.status_code, response.json()['field']), (422, 'approval_mode'), response.text)
 
+    def test_a_repeated_or_stale_decision_is_refused(self):
+        self.staff.leave_manager_id = self.hr
+        leave_id = self._file()
+        self._as(self.hr)
+        for action in ('approve', 'refuse'):
+            for payload in ({}, {'expected_state': None}, {'expected_state': 'refuse'}, {'expected_state': ['confirm']}):
+                response = self.api('POST', f'{LEAVES}/{leave_id}/{action}', json=payload)
+                self.assertEqual((response.status_code, response.json().get('field')), (422, 'expected_state'), response.text)
+        stale = {'expected_state': 'confirm'}
+        self.assertEqual(self.api('POST', f'{LEAVES}/{leave_id}/approve', json=stale).json()['state'], 'validate1')
+        for action in ('approve', 'refuse'):
+            response = self.api('POST', f'{LEAVES}/{leave_id}/{action}', json=stale)
+            self.assertEqual((response.status_code, response.json()['code']), (409, 'conflict'), response.text)
+            self.assertEqual(self._state(leave_id), 'validate1')
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestLeaveDecisionRace(TransactionCase):
+    """Two transactions decide one request: real cursors, so the fixture is committed and removed."""
+
+    def _env(self, cursor):
+        return api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': self.env.company.ids})
+
+    def _committed_leave(self):
+        self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'Committed fixtures require an isolated scratch database.')
+        with self.registry.cursor() as cursor:
+            env = self._env(cursor)
+            employee = env['hr.employee'].create({'name': 'Decision race', 'company_id': self.env.company.id})
+            kind = env['hr.leave.type'].create({'name': 'Decision race', 'requires_allocation': False, 'company_id': self.env.company.id})
+            day = date.today() + timedelta(days=60)
+            day += timedelta(days=(0 - day.weekday()) % 7)
+            leave = env['hr.leave'].create({
+                'employee_id': employee.id, 'holiday_status_id': kind.id, 'request_date_from': day, 'request_date_to': day,
+            })
+            cursor.commit()
+            ids = leave.id, employee.id, kind.id
+        self.addCleanup(self._remove, *ids)
+        return ids[0]
+
+    def _remove(self, leave_id, employee_id, kind_id):
+        with self.registry.cursor() as cursor:
+            env = self._env(cursor)
+            leave = env['hr.leave'].browse(leave_id)
+            leave.action_refuse()
+            leave.unlink()
+            env['hr.employee'].browse(employee_id).unlink()
+            env['hr.leave.type'].browse(kind_id).unlink()
+            cursor.commit()
+
+    def _assert_conflict(self, leave):
+        with self.assertRaises(ApiError) as error:
+            leave._liwan_claim_decision('confirm')
+        self.assertEqual((error.exception.status, error.exception.code), (409, 'conflict'))
+
+    def test_a_concurrent_repeat_gives_no_second_approval(self):
+        leave_id = self._committed_leave()
+        with self.registry.cursor() as second:
+            repeated = self._env(second)['hr.leave'].browse(leave_id)
+            self.assertEqual(repeated.state, 'confirm')
+            with self.registry.cursor() as first:
+                leave = self._env(first)['hr.leave'].browse(leave_id)
+                leave._liwan_claim_decision('confirm')
+                leave.action_approve(check_state=False)
+                leave.flush_recordset()
+                # The first decision still holds the row.
+                self._assert_conflict(repeated)
+                first.commit()
+            # Committed after this transaction's snapshot: Odoo replays the request on this failure.
+            self.assertTrue(issubclass(SerializationFailure, REPLAYED_BY_ODOO))
+            with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
+                repeated._liwan_claim_decision('confirm')
+            second.rollback()
+        with self.registry.cursor() as replay:
+            leave = self._env(replay)['hr.leave'].browse(leave_id)
+            self._assert_conflict(leave)
+            self.assertEqual(leave.state, 'validate1')
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestLeaveApprovalModePerCompany(WorkingCompanyCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        set_hr_feature(cls, 'hr.enabled')
+        cls.manager = cls._member('lam_two', cls.branch_a, [cls.branch_a, cls.branch_b],
+                                  {cls.branch_a: cls.employee_role, cls.branch_b: cls.employee_role})
+        cls.kind = cls.env['hr.leave.type'].create({
+            'name': 'Two companies', 'company_id': False, 'country_id': False, 'requires_allocation': False,
+        })
+        cls.leave_a, cls.leave_b = cls._report_leave(cls.branch_a), cls._report_leave(cls.branch_b)
+        cls.settings_b = cls.env['liwan.hr.leave.settings'].create({'company_id': cls.branch_b.id, 'approval_mode': 'hr_only'})
+
+    @classmethod
+    def _report_leave(cls, company):
+        """A leave, outside the approval workflow, of a direct report of the manager in ``company``."""
+        employee = cls.env['hr.employee'].with_company(company).create({'name': f'Report {company.name}', 'company_id': company.id})
+        employee.leave_manager_id = cls.manager
+        day = date.today() + timedelta(days=30)
+        day += timedelta(days=(0 - day.weekday()) % 7)
+        return cls.env['hr.leave'].with_company(company).create({
+            'employee_id': employee.id, 'holiday_status_id': cls.kind.id, 'request_date_from': day, 'request_date_to': day,
+        })
+
+    def _assert_reads(self, *leaves):
+        response = self.api('GET', LEAVES)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual({item['id'] for item in response.json()['items']}, {leave.id for leave in leaves})
+        for leave in (self.leave_a, self.leave_b):
+            self.assertEqual(self.api('GET', f'{LEAVES}/{leave.id}').status_code, 200 if leave in leaves else 404)
+
+    def _decide(self, leave, action, status):
+        response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={'expected_state': 'confirm'})
+        self.assertEqual(response.status_code, status, response.text)
+        leave.invalidate_recordset()
+        return leave.state
+
+    def test_the_manager_decides_only_in_the_working_company_under_its_mode(self):
+        self.sign_in('lam_two')
+        self._assert_reads(self.leave_a)
+        for action in ('approve', 'refuse'):
+            self.assertEqual(self._decide(self.leave_b, action, 403), 'confirm')
+        self.assertEqual(self.switch(self.branch_b).status_code, 200)
+        self._assert_reads()
+        for leave in (self.leave_a, self.leave_b):
+            for action in ('approve', 'refuse'):
+                self.assertEqual(self._decide(leave, action, 403), 'confirm')
+        self.settings_b.approval_mode = 'manager_then_hr'
+        self._assert_reads(self.leave_b)
+        self.assertEqual(self._decide(self.leave_a, 'approve', 403), 'confirm')
+        self.assertEqual(self._decide(self.leave_b, 'approve', 200), 'validate1')
+        self.assertEqual(self.switch(self.branch_a).status_code, 200)
+        self._assert_reads(self.leave_a)
+        self.assertEqual(self._decide(self.leave_a, 'approve', 200), 'validate1')
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestLeaveApprovalModeGoverned(LeaveApprovalCase):
@@ -475,7 +617,7 @@ class TestLeaveApprovalModeGoverned(LeaveApprovalCase):
         for user, status in ((self.manager_user, 403), (self.officer, 409)):
             self.login_as(user)
             for action in ('approve', 'refuse'):
-                response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={})
+                response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={'expected_state': 'confirm'})
                 self.assertEqual(response.status_code, status, response.text)
         leave.invalidate_recordset()
         self.assertEqual(leave.state, 'confirm')
@@ -488,7 +630,7 @@ class TestLeaveApprovalModeGoverned(LeaveApprovalCase):
         self.assertFalse(as_manager.search([('id', '=', leave.id)]))
         self.login_as(self.bystander)
         for action in ('approve', 'refuse'):
-            response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={})
+            response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={'expected_state': 'confirm'})
             self.assertEqual(response.status_code, 403, response.text)
         leave.invalidate_recordset()
         self.assertEqual(leave.state, 'confirm')

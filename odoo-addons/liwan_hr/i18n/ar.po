@@ -854,9 +854,3 @@ msgstr "أعطت الموارد البشرية الموافقة الأولى ل�
 #: code:addons/liwan_hr/models/hr_leave.py:0
 msgid "A leave request of %(employee)s waits for your approval"
 msgstr "طلب إجازة %(employee)s بانتظار اعتمادك"
-
-#. module: liwan_hr
-#. odoo-python
-#: code:addons/liwan_hr/models/leave_settings.py:0
-msgid "Leave approval mode is read by the members of its company."
-msgstr "طريقة اعتماد الإجازات يقرؤها أعضاء الشركة فقط."

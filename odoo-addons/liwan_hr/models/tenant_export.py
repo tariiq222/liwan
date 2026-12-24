@@ -105,6 +105,7 @@ LEAVE_FIELDS = (
     'duration_display',
     'first_approver_id',
     'second_approver_id',
+    'liwan_manager_decider_id',
     'notes',
     'create_date',
     'write_date',

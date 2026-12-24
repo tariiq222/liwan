@@ -39,7 +39,11 @@ class LiwanHrLeaveSettings(models.Model):
         return self.search([('company_id', '=', self.env.company.id)], limit=1)
 
     @api.model
-    def _liwan_effective_policy(self, company):
+    def _liwan_effective_row(self, company):
+        """The company's saved settings, or no row while it uses the defaults.
+
+        Whoever cannot read them is refused, so a row hidden from the caller never passes for the defaults.
+        """
         service = self.env['liwan.access.service']
         if not self.env.is_superuser() and (
             company.id not in service._liwan_scoped_company_ids()
@@ -47,20 +51,16 @@ class LiwanHrLeaveSettings(models.Model):
                        for key in ('hr.leave.read', 'hr.leave.config'))
         ):
             raise AccessError(self.env._('Leave policy read permission in the owning company is required.'))
-        row = self.search([('company_id', '=', company.id)], limit=1)
+        return self.search([('company_id', '=', company.id)], limit=1)
+
+    @api.model
+    def _liwan_effective_policy(self, company):
+        row = self._liwan_effective_row(company)
         return row.cancellation_policy if row else 'manager_approval'
 
     @api.model
     def _liwan_effective_approval_mode(self, company):
-        """The company's approval mode, for any member working in it.
-
-        It checks no capability: a direct manager decides by relationship and may hold neither the read nor the
-        configuration capability of leave settings, and a mode silently read as the default would let them decide in
-        an HR only company. The mode is no sensitive data; the settings route keeps its own capability gate.
-        """
-        if not self.env.is_superuser() and company.id not in self.env['liwan.access.service']._liwan_scoped_company_ids():
-            raise AccessError(self.env._('Leave approval mode is read by the members of its company.'))
-        row = self.search([('company_id', '=', company.id)], limit=1)
+        row = self._liwan_effective_row(company)
         return row.approval_mode if row else 'manager_then_hr'
 
     @api.model_create_multi
