@@ -69,6 +69,8 @@ describe('subscription translations resolve', () => {
     const keys = ['subscription.state.freeBase', 'subscription.summary.subscribeNow', 'subscription.pay.kinds.first_payment', 'subscription.pay.period', 'subscription.pay.periodRange',
       'subscription.pay.trialPaidStarts', 'subscription.trialEnd.details.settledConverted', 'subscription.trialEnd.cadence.month', 'subscription.trialEnd.cadence.year', 'subscription.cadence.month', 'subscription.cadence.year',
       'subscription.change.usageUnavailable', 'subscription.change.downgradeBelowUsage', 'subscription.support.title', 'subscription.cancel.readOnly', 'subscription.autoRenew.readOnly',
+      'subscription.notice.actions.viewSubscription', 'subscription.invoices.dueBy', 'subscription.invoices.dueOn',
+      ...['requestedBy', 'supportRequestedBy'].flatMap(key => ['customer', 'vendor'].map(by => `subscription.cancel.${key}.${by}`)),
       ...['paymentSuspended', 'userReadOnly', 'paymentOverdue', 'trialEnding', 'cancellationScheduled', 'freeBaseLockPending', 'workspaceDeletion.scheduled', 'workspaceDeletion.hold'].map(key => `subscription.notice.support.${key}`)]
     for (const key of keys) { expect(locales.ar.has(key), `ar ${key}`).toBe(true); expect(locales.en.has(key), `en ${key}`).toBe(true) }
     expect(locales.ar.has('subscription.trialEnd.noInvoiceShown')).toBe(false)

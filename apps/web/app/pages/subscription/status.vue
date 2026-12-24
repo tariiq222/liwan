@@ -70,6 +70,12 @@ function readPaymentStarted() {
 }
 onMounted(readPaymentStarted)
 watch(outcome, readPaymentStarted)
+// These outcomes describe a step for the customer (pay, or ask support): vendor support reads the title alone.
+const CUSTOMER_STEP_OUTCOMES: readonly string[] = ['awaiting_payment', 'activation_failed', 'reversed']
+const outcomeDescription = computed(() => {
+  if (!outcome.value || (vendorSupport.value && CUSTOMER_STEP_OUTCOMES.includes(outcome.value))) return undefined
+  return t(cameBackUnpaid.value ? 'subscription.status.notCompleted.description' : `subscription.status.outcomes.${outcome.value}.description`)
+})
 // Owner decision 2026-10-29: a customer cancels only its own unpaid first order.
 const canCancel = computed(() => outcome.value === 'awaiting_payment' && !underReview.value && order.value?.kind === 'new' && can('subscription.manage'))
 const cancelOpen = ref(false); const cancelReason = ref(''); const cancelAttempted = ref(false); const cancelBusy = ref(false); const cancelError = ref<string | undefined>()
@@ -97,7 +103,7 @@ definePageMeta({ middleware: 'customer-commercial' })
           <UAlert
             v-else-if="order && outcome" data-testid="order-outcome" :data-outcome="cameBackUnpaid ? 'not_completed' : outcome" variant="subtle"
             :color="cameBackUnpaid ? 'warning' : OUTCOME_COLOR[outcome]"
-            :title="t(cameBackUnpaid ? 'subscription.status.notCompleted.title' : `subscription.status.outcomes.${outcome}.title`)" :description="t(cameBackUnpaid ? 'subscription.status.notCompleted.description' : `subscription.status.outcomes.${outcome}.description`)"
+            :title="t(cameBackUnpaid ? 'subscription.status.notCompleted.title' : `subscription.status.outcomes.${outcome}.title`)" :description="outcomeDescription"
           />
           <SharedPropertiesPanel v-if="order && outcome !== 'applied'" data-testid="order-status">
             <SharedPropertyRow :label="t('subscription.status.payment')" :value="t(underReview ? 'subscription.status.payments.under_review' : `subscription.status.payments.${order.payment_state}`)" />

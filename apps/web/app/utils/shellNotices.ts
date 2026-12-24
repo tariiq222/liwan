@@ -39,7 +39,7 @@ export interface ShellNoticeInputs {
   platformState: string | null | undefined
   /** `/me` `read_only`: this user is read-only (for example above the seat limit). */
   userReadOnly: boolean
-  /** The user derives `subscription.manage`; managers alone see billing detail. */
+  /** The user derives `subscription.manage`; managers and vendor support alone see billing detail. */
   canManage: boolean
   /** The vendor support account: it is told the same facts as a manager, about the customer, and is offered nothing that changes them. */
   vendorSupport: boolean
@@ -63,7 +63,7 @@ const PAY = { labelKey: 'subscription.notice.actions.pay', to: '/subscription' }
 const CHOOSE_PLAN = { labelKey: 'subscription.notice.actions.choosePlan', to: '/subscription/change' }
 const REVIEW_DELETION = { labelKey: 'subscription.notice.actions.reviewDeletion', to: '/subscription#delete-workspace' }
 const RESUME = { labelKey: 'subscription.notice.actions.resume', to: '/subscription' }
-const READ_SUBSCRIPTION = { labelKey: 'subscription.status.viewSubscription', to: '/subscription' }
+const READ_SUBSCRIPTION = { labelKey: 'subscription.notice.actions.viewSubscription', to: '/subscription' }
 const DAILY = { hours: NOTICE_DISMISS_HOURS }
 
 /** The dismissal id: the key, plus the band when the notice has one. */

@@ -121,7 +121,7 @@ describe('the vendor support account', () => {
   ]
   it.each(FACTS)('is told of %s like a manager, in its own words, with only a link to read the subscription', (_name, over, message) => {
     const { action: _action, messageKey: _messageKey, ...fact } = selectNotice(inputs(over))!
-    expect(asSupport(over)).toEqual({ ...fact, messageKey: `subscription.notice.support.${message}`, action: { labelKey: 'subscription.status.viewSubscription', to: '/subscription' } })
+    expect(asSupport(over)).toEqual({ ...fact, messageKey: `subscription.notice.support.${message}`, action: { labelKey: 'subscription.notice.actions.viewSubscription', to: '/subscription' } })
   })
   it('is told its own account is read-only without being sent to an administrator', () => {
     const notice = asSupport({ userReadOnly: true })!

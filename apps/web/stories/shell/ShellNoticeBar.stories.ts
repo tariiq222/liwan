@@ -34,7 +34,7 @@ export const TrialEndingVendorSupport: Story = {
   args: {
     notice: {
       key: 'trial_ending', level: 'early', severity: 'info', params: { days: 6 }, messageKey: 'subscription.notice.support.trialEnding',
-      action: { labelKey: 'subscription.status.viewSubscription', to: '/subscription' }, dismissible: { hours: 24 },
+      action: { labelKey: 'subscription.notice.actions.viewSubscription', to: '/subscription' }, dismissible: { hours: 24 },
     },
   },
 }

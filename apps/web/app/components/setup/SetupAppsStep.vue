@@ -103,7 +103,7 @@ function addonPrices(addon: AvailableAddonModel) {
     <section v-if="showCommercialAddons" class="space-y-3 border-t border-default pt-5" data-testid="setup-apps-addons">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h4 class="text-sm font-semibold text-highlighted">{{ t('setup.apps.addonsTitle') }}</h4>
-        <span class="text-xs text-muted">{{ t('setup.apps.addonsSubtitle') }}</span>
+        <span v-if="!vendorSupport" class="text-xs text-muted">{{ t('setup.apps.addonsSubtitle') }}</span>
       </div>
 
       <div v-if="commercialLoading && !availableAddons.length" class="grid gap-3 sm:grid-cols-2" aria-busy="true" data-testid="setup-apps-addons-loading">

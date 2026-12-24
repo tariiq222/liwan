@@ -23,7 +23,7 @@ const stripImports = (source: string) => source.replace(/^import\s[\s\S]*?from\s
 
 const money = { minor: 34_500, currency: 'SAR', exponent: 2 }
 const order = { id: 'order-1', kind: 'new', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false, due_now: money, created_at: '2026-11-14T08:00:00.000Z' }
-const invoice = { id: 'inv-1', number: 'INV-0001', order_id: 'order-1', status: 'issued', total: money, subtotal: money, tax: money, lines: [], period_start: '2026-11-14', period_end: '2026-12-14' }
+const invoice = { id: 'inv-1', number: 'INV-0001', order_id: 'order-1', status: 'issued', total: money, subtotal: money, tax: money, lines: [], period_start: '2026-11-14', period_end: '2026-12-14', due_at: '2026-11-21T09:00:00.000Z' }
 const subscription = {
   id: 'sub-1', revision: 1, state: 'active', pending_order: null, cancellation: null, cancellable: true, deletion: null, trial_ends_at: null, trial_outcome: null, pending_free_base_lock: null,
   renewal_at: '2026-12-01', on_free_base: false, applied: { plan_revision_id: 'p', cadence: { unit: 'month', count: 1 }, bundle_revision_ids: [], entitlement: { features: {} } },
@@ -130,9 +130,31 @@ describe('the subscription pages for the vendor support account', () => {
     expect(branch.html).toContain('data-testid="pay-under-review"')
     const stale = await mountPage('pay/[order].vue', support, { ...subscription, state: 'trialing' }, { order: { kind: 'renewal' } })
     expect(stale.html).toContain(NOTICE); expect(stale.html).toContain('data-testid="pay-checkout-expired"')
+    expect(stale.html).toContain('subscription.pay.checkoutExpired.title'); expect(stale.html).not.toContain('subscription.pay.checkoutExpired.description')
+    const staleForAdministrator = await mountPage('pay/[order].vue', administrator, { ...subscription, state: 'trialing' }, { order: { kind: 'renewal' } })
+    expect(staleForAdministrator.html).toContain('subscription.pay.checkoutExpired.description')
     for (const { html } of [review, branch, stale]) { expect(html).not.toContain('data-testid="pay-continue"'); expect(html).not.toContain('data-testid="pay-by-transfer"') }
     expect((await mountPage('status.vue', support, subscription, { transfer: { transfer_under_review: true } })).html).toContain('data-testid="order-under-review"')
     expect((await mountPage('invoices/[id].vue', support, subscription, { transfer: { transfer_under_review: true } })).html).toContain('data-testid="bank-transfer-review"')
+  })
+  it.each([
+    ['awaiting_payment', {}], ['activation_failed', { payment_state: 'not_required', fulfillment_state: 'failed' }], ['reversed', { payment_state: 'reversed' }],
+  ])('names the order outcome %s without the step it asks of the customer', async (outcome, state) => {
+    const asSupport = (await mountPage('status.vue', support, subscription, { order: state })).html
+    expect(asSupport).toContain(`subscription.status.outcomes.${outcome}.title`); expect(asSupport).not.toContain(`subscription.status.outcomes.${outcome}.description`)
+    expect((await mountPage('status.vue', administrator, subscription, { order: state })).html).toContain(`subscription.status.outcomes.${outcome}.description`)
+  })
+  it('keeps the description of an outcome that asks for nothing', async () => {
+    expect((await mountPage('status.vue', support, subscription, { order: { cancelled: true } })).html).toContain('subscription.status.outcomes.cancelled.description')
+  })
+  it.each([
+    ['invoices/[id].vue', 'subscription.bankTransfer.hint'], ['invoices/[id].vue', 'subscription.invoices.dueBy'], ['branches/new.vue', 'subscription.branches.newDescription'],
+  ])('%s leaves out the text that tells the customer how to buy or pay', async (file, text) => {
+    expect((await mountPage(file, support)).html).not.toContain(text)
+    expect((await mountPage(file, administrator)).html).toContain(text)
+  })
+  it('still reads when the invoice is due', async () => {
+    expect((await mountPage('invoices/[id].vue', support)).html).toContain('subscription.invoices.dueOn')
   })
   it('states the reason on a workspace with no subscription too', async () => {
     expect((await mountPage('index.vue', support, null)).html).toContain(NOTICE)
@@ -153,6 +175,8 @@ describe('the support reason in the subscription panels', () => {
   ])('%s says why to support and keeps its own line for anyone else', async (name, props, ownLine) => {
     const asSupport = await renderShared(panel(name), { ...props, canManage: false, vendorSupport: true }, {}, { modules })
     expect(asSupport).toContain('subscription.support.title'); expect(asSupport).not.toContain(ownLine); expect(asSupport).not.toContain('<button')
+    for (const own of ['subscription.cancel.intro', 'subscription.cancel.requestedBy']) expect(asSupport).not.toContain(own)
+    if ('cancellation' in props && props.cancellation) expect(asSupport).toContain('subscription.cancel.supportRequestedBy.customer')
     const asReader = await renderShared(panel(name), { ...props, canManage: false }, {}, { modules })
     expect(asReader).toContain(ownLine); expect(asReader).not.toContain('subscription.support.title')
   })

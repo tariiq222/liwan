@@ -22,12 +22,12 @@ watch(() => props.cancellation, (value) => {
 <template>
   <div class="space-y-3" data-slot="cancel-panel">
     <template v-if="cancellation">
-      <p class="text-sm text-muted">{{ t(`subscription.cancel.requestedBy.${cancellation.requested_by}`, { date: formatDate(cancellation.requested_at, 'Asia/Riyadh') }) }}</p>
+      <p class="text-sm text-muted">{{ t(`subscription.cancel.${vendorSupport ? 'supportRequestedBy' : 'requestedBy'}.${cancellation.requested_by}`, { date: formatDate(cancellation.requested_at, 'Asia/Riyadh') }) }}</p>
       <p v-if="!canManage" class="text-sm text-muted">{{ t(vendorSupport ? 'subscription.support.title' : 'subscription.cancel.readOnly') }}</p>
       <UButton v-else :disabled="blocked" :loading="pending" @click="emit('resume')">{{ t('subscription.cancel.resume') }}</UButton>
     </template>
     <template v-else-if="cancellable">
-      <p class="text-sm text-muted">{{ t('subscription.cancel.intro', { date: endDate }) }}</p>
+      <p v-if="!vendorSupport" class="text-sm text-muted">{{ t('subscription.cancel.intro', { date: endDate }) }}</p>
       <p v-if="!canManage" class="text-sm text-muted">{{ t(vendorSupport ? 'subscription.support.title' : 'subscription.cancel.readOnly') }}</p>
       <UButton v-else-if="!confirming" color="neutral" variant="outline" :disabled="blocked" @click="confirming = true">{{ t('subscription.cancel.open') }}</UButton>
       <SharedInlineConfirm

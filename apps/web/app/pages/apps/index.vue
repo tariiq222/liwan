@@ -47,7 +47,7 @@ const groups = computed(() => (['included', 'addon'] as const)
         />
       </div>
     </HomeSection>
-    <HomeSection v-if="availableAddons.length || addonsLoading || addonsFailed" mark="diamond" :title="t('launcher.available.title')" :subtitle="t('launcher.available.subtitle')" data-testid="apps-available">
+    <HomeSection v-if="availableAddons.length || addonsLoading || addonsFailed" mark="diamond" :title="t('launcher.available.title')" :subtitle="vendorSupport ? undefined : t('launcher.available.subtitle')" data-testid="apps-available">
       <div v-if="addonsLoading && !availableAddons.length" class="grid gap-(--liwan-gap-card) sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" data-testid="apps-available-loading">
         <USkeleton v-for="i in 2" :key="i" class="h-20 rounded-card" />
       </div>

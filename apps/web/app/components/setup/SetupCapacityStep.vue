@@ -158,7 +158,7 @@ const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(pl
   <div class="flex flex-col gap-5" data-testid="setup-step-panel-capacity">
     <div class="space-y-1">
       <h3 class="text-base font-semibold text-highlighted">{{ t('setup.steps.capacity.title') }}</h3>
-      <p class="text-sm text-muted">{{ t('setup.steps.capacity.purpose') }}</p>
+      <p v-if="!vendorSupport" class="text-sm text-muted">{{ t('setup.steps.capacity.purpose') }}</p>
     </div>
 
     <!-- Non-SaaS mode: cleanly hides commercial pricing per Rule R8 -->
@@ -303,7 +303,7 @@ const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(pl
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h4 class="text-sm font-semibold text-highlighted">{{ t('setup.capacity.summaryTitle') }}</h4>
             <UButton
-              v-if="!hasAppliedSubscription"
+              v-if="!hasAppliedSubscription && !vendorSupport"
               type="button"
               color="neutral"
               variant="ghost"
@@ -323,7 +323,7 @@ const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(pl
               :label="bundle.name"
             />
           </div>
-          <p v-else class="text-xs text-muted">{{ t('setup.capacity.noSelectedApps') }}</p>
+          <p v-else-if="!vendorSupport" class="text-xs text-muted">{{ t('setup.capacity.noSelectedApps') }}</p>
 
           <div class="space-y-1 border-t border-default pt-3" data-testid="setup-capacity-recurring-totals">
             <p class="text-xs text-muted">{{ t('setup.capacity.estimatedTotal') }}</p>

@@ -56,7 +56,7 @@ const note = computed(() => {
           <h2 class="text-base font-semibold text-highlighted">{{ t(`setup.steps.${props.stepKey}.title`) }}</h2>
           <SharedStatusBadge :tone="TONES[state]" :label="t(`setup.state.${state}`)" size="sm" data-testid="setup-step-state" />
         </div>
-        <p class="mt-1 text-sm text-muted">{{ t(`setup.steps.${props.stepKey}.purpose`) }}</p>
+        <p v-if="props.access.kind !== 'support'" class="mt-1 text-sm text-muted">{{ t(`setup.steps.${props.stepKey}.purpose`) }}</p>
         <p v-if="note && props.outcome === null && !props.disabled" class="mt-1 text-sm text-muted" data-testid="setup-step-note">{{ note }}</p>
       </div>
     </div>

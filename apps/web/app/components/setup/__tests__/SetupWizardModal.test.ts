@@ -709,14 +709,18 @@ describe('the purchase steps for the vendor support account', () => {
   it('says why on each application, and keeps the ask-your-administrator line for a customer reader', async () => {
     const support = await step(appsFile, true)
     expect(support).toContain('subscription.support.title'); expect(support).not.toContain('subscription.addons.readOnlyHint')
-    expect(support).not.toContain('href="/subscription/change')
-    expect(await step(appsFile, false)).toContain('subscription.addons.readOnlyHint')
+    expect(support).not.toContain('href="/subscription/change'); expect(support).not.toContain('setup.apps.addonsSubtitle')
+    const reader = await step(appsFile, false)
+    expect(reader).toContain('subscription.addons.readOnlyHint'); expect(reader).toContain('setup.apps.addonsSubtitle')
   })
   it.each([false, true])('says why the capacity cannot be chosen (applied subscription: %s)', async (applied) => {
     const support = await step(capacityFile, true, applied)
     expect(support).toContain('data-support-notice'); expect(support).not.toContain('setup.capacity.existingSubDescription')
     expect(support).not.toContain('setup-capacity-open-billing'); expect(support).toContain('data-testid="setup-capacity-summary"')
-    expect(await step(capacityFile, false, applied)).not.toContain('data-support-notice')
+    const reader = await step(capacityFile, false, applied)
+    expect(reader).not.toContain('data-support-notice')
+    for (const buying of ['setup.steps.capacity.purpose', 'setup.capacity.noSelectedApps']) { expect(support).not.toContain(buying); expect(reader).toContain(buying) }
+    expect(support).not.toContain('setup.capacity.editApps'); expect(reader.includes('setup.capacity.editApps')).toBe(!applied)
   })
 })
 

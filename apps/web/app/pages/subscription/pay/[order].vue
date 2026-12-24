@@ -130,7 +130,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
         <SubscriptionSupportNotice v-if="vendorSupport" />
 
         <div v-if="staleCheckout" class="space-y-3" data-testid="pay-checkout-expired">
-          <UAlert color="warning" variant="subtle" role="alert" :title="t('subscription.pay.checkoutExpired.title')" :description="t('subscription.pay.checkoutExpired.description')" />
+          <UAlert color="warning" variant="subtle" role="alert" :title="t('subscription.pay.checkoutExpired.title')" :description="vendorSupport ? undefined : t('subscription.pay.checkoutExpired.description')" />
           <UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>
         </div>
 
