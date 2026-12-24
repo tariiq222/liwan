@@ -2,6 +2,7 @@
 import json
 import secrets
 from contextlib import contextmanager
+from typing import NamedTuple
 
 from psycopg2 import IntegrityError, errorcodes
 
@@ -21,8 +22,9 @@ MIN_PASSWORD_LENGTH = 12
 MOBILE_SEPARATORS = str.maketrans('', '', ' -()')
 MOBILE_INDEX = 'res_users_liwan_mobile_unique'
 
-# Marks the one operation allowed to write res.company.liwan_self_grant_policy.
-SELF_GRANT_POLICY_MARKER = 'liwan_core.self_grant_policy'
+# Marks the one operation allowed to write the access policy fields of res.company.
+ACCESS_POLICY_MARKER = 'liwan_core.access_policy'
+ACCESS_POLICY_FIELDS = frozenset({'liwan_self_grant_policy', 'liwan_support_approval_settings'})
 # Users whose whole proposed access one operation has already compared with the access they held before it.
 SELF_GRANT_CHECKED_MARKER = 'liwan_core.self_grant_checked'
 SELF_GRANT_POLICIES = ('restricted', 'allowed')
@@ -88,6 +90,10 @@ ARABIC_MESSAGES = {
     'url_attachment_has_content': 'مرفق الرابط لا يجوز أن يحمل محتوى ملف.',
     'support_cannot_decide': 'حساب دعم المورّد لا يعتمد الطلبات ولا يرفضها. القرار لموظفي المنشأة.',
 }
+# The ``forbidden`` vendor support meets on an approval setting: unlike an ordinary one, somebody can lift it.
+SUPPORT_APPROVAL_REFUSAL = (
+    'يغيّر هذا الإعداد مسؤول النظام في المنشأة، ويمكنه السماح به لحساب الدعم من إعدادات الفريق.'
+)
 
 
 class LiwanAccessRule(AccessError, ValidationError):
@@ -99,6 +105,13 @@ class LiwanAccessRule(AccessError, ValidationError):
         self.field = field
         self.status = status
         self.details = details
+
+
+class AccessPolicyValues(NamedTuple):
+    """The access policy a tenant's root company stores."""
+    self_grant: str
+    support_approval_settings: bool
+    version: str
 
 
 class LiwanAccessService(models.AbstractModel):
@@ -390,6 +403,46 @@ class LiwanAccessService(models.AbstractModel):
             raise LiwanAccessRule(code, status=403)
 
     @api.model
+    def _liwan_may_change_approval_settings(self):
+        """Whether the caller may change who approves, up to what limit, and how far other people's roles reach.
+
+        Everybody the capabilities allow may, except vendor support: it may while the customer's administrator lets it.
+        """
+        return (
+            not self._liwan_is_vendor_support(self.env.user)
+            or self._liwan_policy_values().support_approval_settings
+        )
+
+    @api.model
+    def _liwan_support_changes_approvals(self, record, before, after):
+        """Refuse vendor support, the caller, the change of an approval setting on RECORD, or record it if allowed.
+
+        The approval fence (``approval_fence``) asks this. BEFORE and AFTER are ``{field: value}``, null for a row that
+        did not exist or is deleted. The entry goes to the log of the root company, whose administrators own the
+        switch, and names the company the record belongs to. It is written at once: a callback of the cursor would be
+        lost with the next savepoint rollback.
+        """
+        if not self._liwan_may_change_approval_settings():
+            code = 'forbidden'
+            raise LiwanAccessRule(code, SUPPORT_APPROVAL_REFUSAL, status=403)
+        owner = record.company_id if 'company_id' in record._fields else self.env['res.company']
+        if record._name == 'res.company':
+            owner = record
+
+        def entry(values):
+            return None if values is None else {'model': record._name, 'record_id': record.id, 'values': values}
+        self.env['liwan.access.audit']._liwan_log(
+            'support.approval_settings_changed', owner or self.env.company,
+            before=entry(before), after=entry(after), company=self._liwan_policy_company(),
+        )
+        self._liwan_support_changed_approvals(record)
+
+    @api.model
+    def _liwan_support_changed_approvals(self, record):
+        """Vendor support changed an approval setting on RECORD. A shared service extends this through super() to tell
+        the customer's administrators."""
+
+    @api.model
     def _liwan_users_with_capability(self, company, key, query=None):
         """The active internal members of ``company`` who hold ``key`` there, by name then id.
 
@@ -507,53 +560,82 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_policy_values(self, company=None):
-        """(self-grant policy, policy version) of the root COMPANY follows, readable from any branch of the tenant.
+        """The access policy of the root COMPANY follows, readable from any branch of the tenant.
 
         A caller working in a branch need not belong to the root company, whose record ``res_company_rule_employee``
-        then hides. Only these two settings are read elevated; the record itself stays in the caller's environment.
+        then hides. Only these settings are read elevated; the record itself stays in the caller's environment.
         """
         root = self._liwan_policy_company(company).sudo()
-        return root.liwan_self_grant_policy, f'p{root.id}-v{root.liwan_access_policy_version}'
+        return AccessPolicyValues(
+            root.liwan_self_grant_policy, root.liwan_support_approval_settings,
+            f'p{root.id}-v{root.liwan_access_policy_version}',
+        )
 
     @api.model
     def _liwan_access_policy_version(self):
-        return self._liwan_policy_values()[1]
+        return self._liwan_policy_values().version
 
     @api.model
     def _liwan_access_policy(self):
         self._liwan_require_capability('access.roles.read')
-        self_grant, version = self._liwan_policy_values()
+        policy = self._liwan_policy_values()
         return {
-            'self_grant': self_grant,
-            'version': version,
+            'self_grant': policy.self_grant,
+            'version': policy.version,
         }
 
     @api.model
     def _liwan_set_self_grant_policy(self, expected_version, value):
-        # The policy lives on the root company, so the caller needs both capabilities there, not only in a branch.
-        company = self._liwan_policy_company()
-        for key in ('access.users.assign_roles', 'settings.company.manage'):
-            if not self._liwan_has_capability(self.env.user, key, company=company):
-                msg = 'forbidden'
-                raise AccessError(msg)
         if value not in SELF_GRANT_POLICIES:
             msg = 'invalid'
             raise LiwanAccessRule(msg, field='self_grant')
+        self._liwan_write_access_policy(expected_version, 'self_grant', 'liwan_self_grant_policy', value)
+        return self._liwan_access_policy()
+
+    @api.model
+    def _liwan_support_access(self):
+        """What the customer allows the vendor support account, with the version a change of it names."""
+        self._liwan_require_capability('access.roles.read')
+        policy = self._liwan_policy_values()
+        return {
+            'approval_settings': policy.support_approval_settings,
+            'version': policy.version,
+        }
+
+    @api.model
+    def _liwan_set_support_approval_settings(self, expected_version, value):
+        """Let vendor support change approval settings, or stop it. Support itself never does (``res.company``)."""
+        if not isinstance(value, bool):
+            msg = 'invalid'
+            raise LiwanAccessRule(msg, field='approval_settings')
+        self._liwan_write_access_policy(
+            expected_version, 'support_approval_settings', 'liwan_support_approval_settings', value,
+        )
+        return self._liwan_support_access()
+
+    @api.model
+    def _liwan_write_access_policy(self, expected_version, key, field, value):
+        """Write VALUE to FIELD of the root company's access policy, audited as KEY, if EXPECTED_VERSION is current."""
+        # The policy lives on the root company, so the caller needs both capabilities there, not only in a branch.
+        company = self._liwan_policy_company()
+        for capability in ('access.users.assign_roles', 'settings.company.manage'):
+            if not self._liwan_has_capability(self.env.user, capability, company=company):
+                msg = 'forbidden'
+                raise AccessError(msg)
         self._liwan_lock_company(company)
         self.env.invalidate_all()
         current = self._liwan_access_policy_version()
         if not isinstance(expected_version, str) or expected_version != current:
             msg = 'conflict'
             raise LiwanAccessRule(msg, 'access policy was changed', status=409, details={'current_version': current})
-        before = {'self_grant': company.liwan_self_grant_policy}
-        if before['self_grant'] != value:
-            with marked(self.env, {SELF_GRANT_POLICY_MARKER: {company.id}}):
-                company.write({'liwan_self_grant_policy': value})
+        before = company[field]
+        if before != value:
+            with marked(self.env, {ACCESS_POLICY_MARKER: {company.id}}):
+                company.write({field: value})
             self._liwan_bump_policy(company)
             self.env['liwan.access.audit']._liwan_log(
-                'access.policy_changed', company, before=before, after={'self_grant': value},
+                'access.policy_changed', company, before={key: before}, after={key: value},
             )
-        return self._liwan_access_policy()
 
     @api.model
     def _liwan_assert_self_grant(self, user, company, keys_before, keys_after=None, roles=(), branch=None, elevated=None):
@@ -565,7 +647,7 @@ class LiwanAccessService(models.AbstractModel):
         ELEVATED is KEYS_AFTER beyond KEYS_BEFORE and the baseline when the caller already computed it, so the
         named roles and the refused keys come from one set; a caller that passes it omits KEYS_AFTER.
         """
-        if self.env.is_superuser() or user != self.env.user or self._liwan_policy_values(company)[0] == 'allowed':
+        if self.env.is_superuser() or user != self.env.user or self._liwan_policy_values(company).self_grant == 'allowed':
             return
         if elevated is None:
             elevated = set(keys_after) - set(keys_before) - self._liwan_self_grant_baseline()

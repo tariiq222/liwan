@@ -1161,6 +1161,18 @@
       "handler": "role",
       "no_capability_reason": null
     },
+    "GET /api/v1/admin/support-access": {
+      "addon": "liwan_api",
+      "auth": "user",
+      "capability_keys": [
+        "access.roles.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [],
+      "handler": "support_access",
+      "no_capability_reason": null
+    },
     "GET /api/v1/admin/tenant-export": {
       "addon": "liwan_api",
       "auth": "user",
@@ -8933,6 +8945,19 @@
       "capability_source": "body",
       "feature_keys": [],
       "handler": "patch_role",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/admin/support-access": {
+      "addon": "liwan_api",
+      "auth": "user",
+      "capability_keys": [
+        "access.users.assign_roles",
+        "settings.company.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [],
+      "handler": "update_support_access",
       "no_capability_reason": null
     },
     "PATCH /api/v1/admin/users/{user_id}/access": {

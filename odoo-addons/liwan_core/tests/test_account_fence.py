@@ -5,6 +5,7 @@ from odoo import api
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_core.models.account_fence import ALL_FIELDS, LiwanAccountFence
+from odoo.addons.liwan_core.models.approval_fence import LiwanApprovalFence
 
 FAMILIES = ('liwan.access.', 'liwan.login.', 'liwan.account.')
 # The relation tables that say who is in which group and company, what a group implies and what a role grants.
@@ -91,6 +92,7 @@ class TestAccountFence(TransactionCase):
     def test_a_model_that_declares_nothing_pays_no_query(self):
         Category = self.env['res.partner.category'].with_user(self.support).sudo()
         self.assertIsNone(Category._liwan_account_fields)
+        self.assertIsNone(Category._liwan_approval_fields)
 
         def queries(label):
             """The queries of one create, write and delete, flushed."""
@@ -106,7 +108,11 @@ class TestAccountFence(TransactionCase):
         # The first runs fill the access caches.
         for label in ('warm', 'warmer'):
             queries(label)
-        with mock.patch.object(LiwanAccountFence, '_liwan_fence_accounts', side_effect=AssertionError('fenced')):
+        asked = AssertionError('asked')
+        with (
+            mock.patch.object(LiwanAccountFence, '_liwan_fence_accounts', side_effect=asked),
+            mock.patch.object(LiwanApprovalFence, '_liwan_fence_approvals', side_effect=asked),
+        ):
             fenced = queries('fenced')
         with mock.patch.multiple(
             LiwanAccountFence,
@@ -121,7 +127,7 @@ class TestAccountFence(TransactionCase):
     def test_a_declaring_model_compares_values_for_support_alone(self):
         contact = self.env['res.partner'].create({'name': 'Contact', 'email': 'contact@example.com'})
         person = new_test_user(self.env, login='fence_person', groups='base.group_user')
-        compared = mock.patch.object(LiwanAccountFence, '_liwan_account_changes', side_effect=AssertionError('compared'))
+        compared = mock.patch.object(LiwanAccountFence, '_liwan_declared_changes', side_effect=AssertionError('compared'))
         with compared:
             contact.write({'email': 'system@example.com'})
             contact.with_user(person).sudo().write({'email': 'person@example.com'})

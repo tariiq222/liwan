@@ -105,6 +105,9 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
             ('PATCH', '/api/v1/admin/access/policy', {
                 'self_grant': 'allowed', 'expected_version': self.service._liwan_access_policy_version(),
             }),
+            ('PATCH', '/api/v1/admin/support-access', {
+                'approval_settings': True, 'expected_version': self.service._liwan_access_policy_version(),
+            }),
         ]
 
     def _state(self):
@@ -116,7 +119,10 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
             [(user.id, user.login, user.active, user.liwan_read_only, user.liwan_access_version, user.company_ids.ids) for user in users],
             [(role.id, role.name_ar, role.description, role.active, role.version) for role in roles],
             [(item.user_id.id, item.role_id.id, item.company_id.id) for item in assignments],
-            (self.env.company.liwan_branch_access_mode, self.env.company.liwan_self_grant_policy),
+            (
+                self.env.company.liwan_branch_access_mode, self.env.company.liwan_self_grant_policy,
+                self.env.company.liwan_support_approval_settings,
+            ),
             self.env['liwan.access.audit'].search_count([]),
         )
 
