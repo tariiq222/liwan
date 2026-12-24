@@ -24,7 +24,6 @@ from odoo.addons.liwan_crm.models.integration_registry import (
     LEADS_CREATE_SCOPE,
 )
 from odoo.addons.liwan_crm.providers import turnstile
-from odoo.addons.liwan_crm.serializers.free_mail import is_business_email
 from odoo.addons.liwan_crm.serializers.intake import parse_lead_body
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
     charge_publishable_key,
@@ -41,6 +40,7 @@ from odoo.addons.liwan_integrations_sa.models.ir_http import (
     once_per_request,
 )
 from odoo.addons.liwan_integrations_sa.providers.errors import ProviderError
+from odoo.addons.liwan_platform.free_mail import is_business_email
 
 _logger = logging.getLogger(__name__)
 

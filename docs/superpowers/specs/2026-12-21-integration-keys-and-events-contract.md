@@ -446,7 +446,8 @@ another one.
     A match never overwrites a field that is set: it fills empty fields, appends the submission as a message on the
     lead and adds the intake's tags. The lead keeps every intake that created or matched it.
   - `business_email_only: true` refuses a free-mail address with 422 `invalid`, `field: "email"`. The free-mail list
-    moves from `apps/control-plane/src/public-site/free-mail.ts` into `liwan_crm` (P5).
+    is `liwan_platform/data/free_mail_domains.txt`; the control plane's contact form still
+    checks its own copy, `apps/control-plane/src/public-site/free-mail.ts`.
   - `human_check: turnstile` verifies `human_check_token` with Cloudflare Turnstile on the server before the lead is
     written; a missing or failed token is 422 `invalid`, `field: "human_check"`. The `hostname` that Turnstile returns
     must be the host of one of the key's `allowed_origins`. The Turnstile site key and secret are

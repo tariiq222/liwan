@@ -1,0 +1,111 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from urllib.parse import urlsplit
+
+from odoo import api, models
+from odoo.exceptions import AccessError, UserError
+from odoo.tools import email_normalize
+
+from odoo.addons.liwan_platform.free_mail import is_business_email
+
+NAME_VARIABLE = 'FIRST_ADMIN_NAME'
+EMAIL_VARIABLE = 'FIRST_ADMIN_EMAIL'
+ADMINISTRATION = 'access.users.assign_roles'
+# Stock seeds ``web.base.url`` with a loopback address, which no invitation may carry.
+LOOPBACK_HOSTS = frozenset({'localhost', '127.0.0.1', '::1'})
+
+
+class LiwanFirstAdministrator(models.AbstractModel):
+    """The customer's first administrator of a non-SaaS workspace, invited by the operator (``deploy/seed_first_admin.py``).
+
+    After such an install the only account is vendor support, which adds no person (``account_fence``). The system
+    identity therefore sends the ordinary invitation, once. A SaaS workspace gets its administrator from provisioning.
+    """
+    _name = 'liwan.first.administrator'
+    _description = 'LiwanOS First Customer Administrator'
+    _liwan_scope = 'global'
+
+    @api.model
+    def _liwan_invite(self, values):
+        """Invite the person VALUES names (the operator's environment): ``(outcome, user)``.
+
+        The outcome is ``invited``, ``administered`` (a customer account, a pending invitee included, already holds
+        system administration) or ``commercial`` (not a non-SaaS workspace); the last two change nothing and read no
+        variable. Anything missing raises before a record is created.
+        """
+        if not self.env.user._is_superuser():
+            msg = 'only the system identity invites the first administrator'
+            raise AccessError(msg)
+        nobody = self.env['res.users']
+        profile = self.env['liwan.entitlement.service']._liwan_profile()
+        if profile.commercial_mode != 'non_saas':
+            return 'commercial', nobody
+        service = self._liwan_service()
+        company = service.env.company
+        if service._liwan_users_with_capability(company, ADMINISTRATION):
+            return 'administered', nobody
+        name, login = self._liwan_invitee(values)
+        self._liwan_require_outbound_mail()
+        role = self.env.ref('liwan_core.role_system_admin')
+        return 'invited', service._liwan_invite_account(name, login, [{'role_id': role.id, 'company_id': company.id}])
+
+    @api.model
+    def _liwan_delivery(self, user):
+        """``pending``, ``sent`` or ``failed``: what became of the email of USER's invitation."""
+        invitation = self._liwan_service()._liwan_invitation_states(user)[user.id]
+        # No pending invitation is left once the invitee has accepted, so the email arrived.
+        return invitation['delivery'] if invitation else 'sent'
+
+    @api.model
+    def _liwan_withdraw(self, user):
+        """Cancel the invitation of USER, whose email never left, so the step can run again."""
+        service = self._liwan_service()
+        service._liwan_cancel_invitation(user.with_env(service.env), service._liwan_user_version(user))
+
+    @api.model
+    def _liwan_service(self):
+        """The account service, working in the root company of the workspace."""
+        root = self.env['liwan.entitlement.service']._liwan_profile().root_company_id
+        return self.env['liwan.access.service'].with_company(root)
+
+    @api.model
+    def _liwan_invitee(self, values):
+        """The name and the login of the invitee. An error names the variable and never repeats its value."""
+        name, address = ((values.get(variable) or '').strip() for variable in (NAME_VARIABLE, EMAIL_VARIABLE))
+        missing = [variable for variable, value in ((NAME_VARIABLE, name), (EMAIL_VARIABLE, address)) if not value]
+        if missing:
+            msg = f'set {" and ".join(missing)}'
+            raise UserError(msg)
+        login = email_normalize(address)
+        if not login:
+            msg = f'{EMAIL_VARIABLE} must be one email address'
+            raise UserError(msg)
+        if not is_business_email(login):
+            msg = f'{EMAIL_VARIABLE} must be a business address, not one of a free mail provider'
+            raise UserError(msg)
+        return name, login
+
+    @api.model
+    def _liwan_require_outbound_mail(self):
+        """Refuse, naming what is missing, while an invitation could not reach its reader."""
+        outbound = self.env['liwan.outbound.mail']
+        sender = outbound._liwan_sender()
+        host = urlsplit(outbound._liwan_base_url()).hostname
+        missing = []
+        if not sender:
+            missing.append('a sender address (mail.default.from, or email_from in the Odoo configuration)')
+        if not host or host in LOOPBACK_HOSTS:
+            missing.append('the public address of the workspace (web.base.url)')
+        if missing:
+            msg = f'outgoing mail is not configured: set {" and ".join(missing)}'
+            raise UserError(msg)
+        try:
+            # None while a test runs: stock then opens no connection.
+            session = self.env['ir.mail_server']._connect__(smtp_from=sender)
+            if session:
+                session.quit()
+        except (OSError, UserError) as error:
+            msg = (
+                'outgoing mail is not configured: no outgoing mail server accepted the connection '
+                f'(ir.mail_server, or smtp_server in the Odoo configuration): {type(error).__name__}'
+            )
+            raise UserError(msg) from None

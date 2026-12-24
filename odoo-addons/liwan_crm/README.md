@@ -23,7 +23,7 @@ Writable fields:
 - `team_id`, `user_id`, `tag_ids`: the team and the agent must belong to the company and the agent must be eligible for
   opportunities. An agent set here takes every new lead; otherwise the company's distribution does (see "Who takes a new lead").
 - `dedup`: `email`, `phone` or `email_or_phone` (default).
-- `business_email_only`: refuses a free-mail address (`serializers/free_mail.py`, `data/free_mail_domains.txt`) and a
+- `business_email_only`: refuses a free-mail address (`free_mail.py` and `data/free_mail_domains.txt` of `liwan_platform`) and a
   submission without an email.
 - `human_check`: `off` or `turnstile`. A `web_form` intake requires `turnstile` (and turning it on needs a connected
   Turnstile account); a `server` intake (a secret key) allows only `off`: 422 `invalid` naming `human_check`, and a

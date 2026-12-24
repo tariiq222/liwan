@@ -6,6 +6,7 @@ from . import (
     entitlement_service_seats,
     entitlement_service_storage,
     feature_registry,
+    first_administrator,
     ir_attachment,
     ir_binary,
     ir_http,

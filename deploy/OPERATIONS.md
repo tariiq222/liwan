@@ -126,6 +126,39 @@ To back up a Compose customer, the operator must supply **host paths** for
 mounting the volume themselves. This tool does not `docker exec`, `docker cp`,
 `docker compose stop`, or read secrets from `deploy/.env`.
 
+### First administrator of a non-SaaS workspace
+
+A customer-hosted (`commercial_mode` = `non_saas`) install starts with one account, `base.user_admin`, which is vendor support and
+can invite nobody. `deploy/seed_first_admin.py` sends the customer's first administrator the ordinary invitation, with the system
+administrator role. Shared SaaS and managed dedicated workspaces (`saas`) get theirs from provisioning: there the step changes
+nothing and needs no variable. Run it from the checkout after `deploy/seed_legacy_policy.py` and
+`deploy/seed_branding.py`, with the deployment's own Compose file and env file options and `db` set to its database:
+
+```sh
+FIRST_ADMIN_NAME='<full name>' FIRST_ADMIN_EMAIL='<business mailbox>' \
+  docker compose run --rm --no-deps --pull never -T -e FIRST_ADMIN_NAME -e FIRST_ADMIN_EMAIL \
+  --entrypoint /usr/local/bin/liwan-odoo odoo shell -c /etc/odoo/odoo.conf -d "$db" --no-http < deploy/seed_first_admin.py
+```
+
+| Variable | Value |
+| --- | --- |
+| `FIRST_ADMIN_NAME` | Full name of the customer's first administrator |
+| `FIRST_ADMIN_EMAIL` | The administrator's business mailbox, which becomes the login; free mail providers are refused |
+
+Outgoing mail comes first: a sender (`mail.default.from`, or `email_from` in the Odoo configuration), an outgoing server
+(`ir.mail_server`, or `smtp_server` in the Odoo configuration) and the public address in `web.base.url`, which the link in the email
+starts from. Pin that address in an Odoo shell on the same database:
+
+```python
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+env['liwan.tenant.profile'].search([]).with_context(**{OPERATOR_CONTEXT: True})._liwan_set_public_origin('<public host>')
+env.cr.commit()
+```
+
+The step exits with an error that names what is missing and creates nothing. It waits up to two minutes for the email to leave; if it
+does not, the invitation is withdrawn and the step can run again. Once a customer account administers the workspace or holds a pending
+invitation, another run invites nobody and says so. The link is only in the email, never in the output or the log.
+
 ## Rotate Odoo stored-secret keys
 
 The `LIWAN_SECRET_KEYS` ring is deployment-wide, not per tenant.
