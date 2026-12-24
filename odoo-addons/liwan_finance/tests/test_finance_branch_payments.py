@@ -22,7 +22,11 @@ STANDALONE = f'{PAYMENTS}/standalone'
 PARTNER_STATEMENT = '/api/v1/finance/reports/partner-statement'
 RECEIPTS = 'account_journal_payment_debit_account_id'
 DISBURSEMENTS = 'account_journal_payment_credit_account_id'
+SETTINGS = '/api/v1/finance/settings'
+PROCESSES = '/api/v1/finance/approval-processes'
 AMOUNT = 100
+# Above the approval threshold the isolation tests set; every other document stays under it.
+LARGE = 10 * AMOUNT
 
 
 class BranchPaymentCase(LiwanFinanceWriteCase):
@@ -54,15 +58,15 @@ class BranchPaymentCase(LiwanFinanceWriteCase):
 
     @classmethod
     def _member(cls, login, companies, granted=None):
-        """A member of ``companies`` only, working in the first one and finance manager in ``granted`` only."""
+        """A member of ``companies`` only, working in the first one and finance manager in each of ``granted`` only."""
         user = new_test_user(
             cls.env, login=login, password=PASSWORD, name=login, groups='liwan_core.group_employee',
             company_id=companies[0].id, company_ids=[Command.set(companies.ids)],
         )
-        if granted:
-            cls.env['liwan.access.service']._liwan_replace_assignments(
-                user, [{'role_id': cls.env.ref('liwan_finance.role_finance_manager').id, 'company_id': granted.id}],
-            )
+        for company in granted or ():
+            cls.env['liwan.access.assignment']._liwan_access_create({
+                'user_id': user.id, 'role_id': cls.env.ref('liwan_finance.role_finance_manager').id, 'company_id': company.id,
+            })
         return user
 
     def setUp(self):
@@ -110,13 +114,13 @@ class BranchPaymentCase(LiwanFinanceWriteCase):
         lines = journal.inbound_payment_method_line_ids | journal.outbound_payment_method_line_ids
         self.assertFalse(lines.filtered(lambda line: line.code == 'manual').payment_account_id)
 
-    def document(self, company, move_type='out_invoice', post=True):
+    def document(self, company, move_type='out_invoice', post=True, amount=AMOUNT):
         journal = self._journal(company, 'sale' if move_type == 'out_invoice' else 'purchase')
         move = self.env['account.move'].with_company(company).create({
             'move_type': move_type, 'company_id': company.id, 'journal_id': journal.id, 'invoice_date': '2026-10-18',
             'partner_id': (self.partner if move_type == 'out_invoice' else self.vendor).id,
             'invoice_line_ids': [Command.create({
-                'name': 'Service', 'quantity': 1, 'price_unit': AMOUNT, 'tax_ids': [Command.clear()],
+                'name': 'Service', 'quantity': 1, 'price_unit': amount, 'tax_ids': [Command.clear()],
             })],
         })
         if post:
@@ -163,10 +167,19 @@ class BranchPaymentCase(LiwanFinanceWriteCase):
                 result = self.api('POST', STANDALONE, json=self.standalone_body(journal, payment_type))
                 self.assert_booked(result, self.branch, outstanding)
 
+    def assert_unavailable(self, result, field):
+        """The refusal of a record id in the body that the caller cannot see, told by its message from any other 422."""
+        self.assertRefused(result, 422, 'invalid', field)
+        self.assertEqual(result.json()['message'], f'{field} does not reference an available record')
+
     def assert_nothing_created(self, path, body, status, code, field=None):
         """``POST path`` is refused with exactly this answer and leaves no payment or entry behind."""
         counts = [self.env[model].search_count([]) for model in ('account.payment', 'account.move')]
-        self.assertRefused(self.api('POST', path, json=body), status, code, field)
+        result = self.api('POST', path, json=body)
+        if code == 'invalid':
+            self.assert_unavailable(result, field)
+        else:
+            self.assertRefused(result, status, code, field)
         self.assertEqual([self.env[model].search_count([]) for model in ('account.payment', 'account.move')], counts)
 
 
@@ -410,8 +423,8 @@ class TestFinanceBranchCheques(BranchPaymentCase):
 @tagged('post_install', '-at_install', 'liwan')
 class TestFinanceBranchIsolation(BranchPaymentCase):
     """The branch manager reaches his own invoices, payments, cheques and deposits, and none of the sibling branch or of
-    the root company. Every request is first shown to succeed on his own records, so a foreign refusal comes from the
-    company fence and not from a section, a capability or a state."""
+    the root company. Each request is first sent for his own records, so a foreign refusal comes from the company fence and
+    not from a section, a capability or a state."""
 
     @classmethod
     def setUpClass(cls):
@@ -434,6 +447,29 @@ class TestFinanceBranchIsolation(BranchPaymentCase):
             payment.action_post()
         return payment
 
+    def require_approval(self):
+        """The root company, whose policy its branches follow, asks for an approval above the threshold."""
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        kinds = ('customer_invoice', 'payment')
+        for kind in kinds:
+            self.answer('POST', f'{PROCESSES}/{kind}/default', {'revision': self.answer('GET', SETTINGS)['revision']}, status=201)
+        self.answer('PATCH', SETTINGS, {
+            'revision': self.answer('GET', SETTINGS)['revision'], 'payment_posting_mode': 'draft_then_post',
+            'policy': {kind: {'approval': 'above_threshold', 'threshold': 2 * AMOUNT} for kind in kinds},
+        })
+        self.authenticate('branch_payer', PASSWORD)
+
+    def received_cheque(self, receiving, number):
+        return self.payment(
+            receiving, liwan_is_cheque=True, liwan_cheque_number=number, liwan_cheque_bank_name='Drawer Bank',
+            payment_method_line_id=cheque_method(receiving, 'inbound').id,
+        )
+
+    def draft_deposit(self, receiving, bank):
+        return self.env['account.check.deposit'].with_company(bank.company_id).create({
+            'journal_id': receiving.id, 'bank_journal_id': bank.id, 'company_id': bank.company_id.id, 'deposit_date': DAY,
+        })
+
     def books(self, company):
         """The records of ``company`` that ``requests`` names, each in the state its request needs."""
         bank = self._journal(company, 'bank')
@@ -444,16 +480,11 @@ class TestFinanceBranchIsolation(BranchPaymentCase):
             'payment_type': 'outbound', 'partner_type': 'supplier', 'partner_id': self.vendor.id,
             'payment_method_line_id': cheque_method(bank, 'outbound').id,
         }
-        received = self.payment(
-            receiving, liwan_is_cheque=True, liwan_cheque_number='IN-1', liwan_cheque_bank_name='Drawer Bank',
-            payment_method_line_id=cheque_method(receiving, 'inbound').id,
-        )
-        deposit = self.env['account.check.deposit'].with_company(company).create({
-            'journal_id': receiving.id, 'bank_journal_id': bank.id, 'company_id': company.id, 'deposit_date': DAY,
-        })
+        received, *loose = (self.received_cheque(receiving, number) for number in ('IN-1', 'IN-2', 'IN-3'))
+        deposit = self.draft_deposit(receiving, bank)
         deposit._liwan_edit_batch({}, received)
         return SimpleNamespace(
-            bank=bank, receiving=receiving, received=received, deposit=deposit,
+            bank=bank, receiving=receiving, received=received, loose=self.env['account.payment'].union(*loose), deposit=deposit,
             invoices=self.env['account.move'].union(*(self.document(company) for _index in range(3))),
             draft=self.document(company, post=False), unwanted=self.document(company, post=False),
             payment=self.payment(bank), refund=self.payment(bank, 'outbound'), draft_payment=self.payment(bank, post=False),
@@ -461,26 +492,68 @@ class TestFinanceBranchIsolation(BranchPaymentCase):
             draft_cheque=self.payment(bank, check_number='00052', post=False, **issued),
         )
 
-    def requests(self, books, invoice, credit):
-        """``(method, path, body, status, field)`` of every route that names a record of ``books``: the status when the
-        record is the manager's own, and the body field naming it (none when the path does). ``invoice`` and ``credit``
-        are an open invoice and an open receipt of the manager to settle against ``books``. The order lets each succeed."""
+    def approvals(self, books, maker):
+        """``{route: documents}``: an invoice and a payment to submit, then one of each submitted to approve, to reject and
+        to withdraw. A requester never decides his own request and only he withdraws it, so ``maker`` submits them all
+        except the one the branch manager withdraws in his own branch."""
+        company = books.bank.company_id
+        requests = self.env['liwan.operation.request'].with_context(
+            allowed_company_ids=company.ids, liwan_pinned_company_ids=company.ids,
+        )
+        withdrawer = self.branch_manager if company == self.branch else maker
+        documents = {
+            INVOICES: self.env['account.move'].union(*(self.document(company, post=False, amount=LARGE) for _index in range(4))),
+            PAYMENTS: self.env['account.payment'].union(*(self.payment(books.bank, post=False, amount=LARGE) for _index in range(4))),
+        }
+        for records in documents.values():
+            for record, requester in zip(records[1:], (maker, maker, withdrawer)):
+                submission = requests.with_user(requester)
+                submission._liwan_submit_finance(record.with_env(submission.env), record.liwan_control_revision)
+        return documents
+
+    def counterparts(self, books):
+        """Fresh open records of the manager, to settle or deposit the records of a company against."""
+        return SimpleNamespace(
+            invoice=self.document(books.bank.company_id), credit=self.payment(books.bank, amount=2 * AMOUNT),
+            deposit=self.draft_deposit(books.receiving, books.bank), bank=books.bank, receiving=books.receiving,
+        )
+
+    def requests(self, books, mine):
+        """``(method, path, body, answer, field)`` of the routes under ``/invoices``, ``/payments`` and ``/cheques`` that take
+        the id of a record of ``books``. ``answer`` is what the manager gets when the record is his own: a status, or a status
+        and a refusal code where the fixture cannot succeed (no journal is onboarded with ZATCA). ``field`` is the body field
+        naming the record, none when the path or ``invoice_id`` names it. ``mine`` are the manager's ``counterparts``. The
+        order lets each request succeed."""
         def at(route, record, action=''):
             return f'{route}/{record.id}{action}'
 
+        def decision(record, **values):
+            request = record.liwan_approval_request_id
+            return {'request_id': request.id, 'revision': request.revision, **values}
+
         paid, by_cheque, allocated = books.invoices
-        cheque = {'cheque_number': 'IN-2', 'cheque_bank_name': 'Drawer Bank'}
+        to_batch, to_deposit = books.loose
+        cheque = {'cheque_number': 'IN-9', 'cheque_bank_name': 'Drawer Bank'}
+        batch = {'journal_id': mine.receiving.id, 'bank_journal_id': mine.bank.id, 'deposit_date': DAY}
+        preview = {
+            'invoice_id': books.draft.id, 'move_type': 'out_invoice', 'partner_id': self.partner.id,
+            'lines': [{'name': 'Service', 'quantity': 1, 'price_unit': AMOUNT, 'tax_ids': []}],
+        }
+        not_zatca = (422, 'zatca_not_applicable')
         return (
             *(('GET', path, None, 200, None) for path in (
                 at(INVOICES, paid), at(INVOICES, paid, '/pdf'), at(INVOICES, paid, '/approval'), at(INVOICES, paid, '/zatca'),
                 at(PAYMENTS, books.payment), at(PAYMENTS, books.payment, '/approval'), at(PAYMENTS, books.cheque),
                 at(CHEQUES, books.cheque), at(CHEQUES, books.cheque, '/pdf'), at(DEPOSITS, books.deposit), at(DEPOSITS, books.deposit, '/pdf'),
             )),
+            *(('POST', at(INVOICES, paid, action), {}, not_zatca, None) for action in ('/zatca/submit', '/zatca/retry')),
+            ('POST', f'{INVOICES}/tax-preview', preview, 200, None),
+            ('POST', f'{PAYMENTS}/withholding-preview', self.register_body(paid, books.bank), 200, 'invoice_ids'),
             ('POST', PAYMENTS, self.register_body(paid, books.bank), 201, 'invoice_ids'),
             ('POST', CHEQUES, {**self.register_body(by_cheque, books.receiving), **cheque}, 201, 'invoice_ids'),
-            ('POST', at(PAYMENTS, credit, '/allocate'), {'invoice_ids': allocated.ids}, 200, 'invoice_ids'),
-            ('POST', at(PAYMENTS, credit, '/allocate'), {'payment_ids': books.refund.ids}, 200, 'payment_ids'),
-            ('POST', at(PAYMENTS, books.payment, '/allocate'), {'invoice_ids': invoice.ids}, 200, None),
+            ('POST', at(PAYMENTS, mine.credit, '/allocate'), {'invoice_ids': allocated.ids}, 200, 'invoice_ids'),
+            ('POST', at(PAYMENTS, mine.credit, '/allocate'), {'payment_ids': books.refund.ids}, 200, 'payment_ids'),
+            ('POST', at(PAYMENTS, books.payment, '/allocate'), {'invoice_ids': mine.invoice.ids}, 200, None),
             ('POST', at(PAYMENTS, books.payment, '/unallocate'), {}, 200, None),
             ('PATCH', at(PAYMENTS, books.draft_payment), {'memo': 'Taken'}, 200, None),
             *(('POST', at(PAYMENTS, books.draft_payment, action), {}, 200, None) for action in ('/post', '/cancel', '/reset-to-draft')),
@@ -488,49 +561,74 @@ class TestFinanceBranchIsolation(BranchPaymentCase):
             *(('POST', at(CHEQUES, books.draft_cheque, action), {}, 200, None)
               for action in ('/post', '/mark-printed', '/cancel', '/reset-to-draft')),
             ('POST', at(CHEQUES, books.cheque, '/bounce'), {'bounce_date': DAY, 'reason': 'Taken'}, 200, None),
+            ('PATCH', at(DEPOSITS, mine.deposit), {'cheque_ids': to_batch.ids}, 200, 'cheque_ids'),
+            ('POST', DEPOSITS, {**batch, 'cheque_ids': to_deposit.ids}, 201, 'cheque_ids'),
             ('PATCH', at(DEPOSITS, books.deposit), {'deposit_date': '2026-10-20'}, 200, None),
             *(('POST', at(DEPOSITS, books.deposit, action), {}, 200, None) for action in ('/validate', '/reset-to-draft')),
             ('DELETE', at(DEPOSITS, books.deposit), None, 204, None),
             ('PATCH', at(INVOICES, books.draft), {'ref': 'Taken'}, 200, None),
-            *(('POST', at(INVOICES, books.draft, action), {}, 200, None) for action in ('/post', '/reset-to-draft')),
+            ('PUT', at(INVOICES, books.draft, '/schedule'), {'auto_post': 'at_date', 'until': None}, 200, None),
+            ('DELETE', at(INVOICES, books.draft, '/schedule'), None, 200, None),
+            *(('POST', at(INVOICES, books.draft, action), {}, 200, None) for action in ('/post', '/reset-to-draft', '/cancel')),
             ('DELETE', at(INVOICES, books.unwanted), None, 204, None),
             ('POST', at(INVOICES, allocated, '/credit-note'), {}, 201, None),
+            ('POST', at(INVOICES, allocated, '/debit-note'), {'copy_lines': True}, 201, None),
+            *(('POST', at(route, record, f'/approval/{action}'), body, answer, None)
+              for route, (fresh, approved, rejected, withdrawn) in books.approvals.items()
+              for record, action, body, answer in (
+                  (fresh, 'submit', {'document_revision': fresh.liwan_control_revision}, 201),
+                  (approved, 'approve', decision(approved), 200),
+                  (rejected, 'reject', decision(rejected, comment='Taken'), 200),
+                  (withdrawn, 'withdraw', decision(withdrawn, reason='Taken'), 200),
+              )),
         )
 
-    def contents(self, books):
-        """What the writes of ``requests`` change on ``books``, and how many documents exist at all."""
+    def contents(self, books, mine):
+        """What the writes of ``requests`` change on ``books`` and on ``mine``, and how many documents exist at all."""
         self.env.invalidate_all()
-        payments = books.payment | books.refund | books.draft_payment | books.cheque | books.draft_cheque | books.received
+        moves = books.invoices | books.draft | books.unwanted | mine.invoice | books.approvals[INVOICES]
+        cheques = books.received | books.loose
+        payments = (books.payment | books.refund | books.draft_payment | books.cheque | books.draft_cheque | cheques | mine.credit
+                    | books.approvals[PAYMENTS])
         return (
-            (books.invoices | books.draft | books.unwanted).read(['state', 'ref', 'amount_residual', 'payment_state']),
-            payments.read(['state', 'memo', 'is_sent', 'is_reconciled', 'liwan_cheque_bounce_date']),
-            books.deposit.read(['state', 'deposit_date', 'check_payment_ids']),
-            [self.env[model].search_count([]) for model in ('account.move', 'account.payment', 'account.check.deposit')],
+            moves.read(['state', 'ref', 'amount_residual', 'payment_state', 'auto_post', 'liwan_approval_request_id']),
+            payments.read(['state', 'memo', 'is_sent', 'is_reconciled', 'liwan_cheque_bounce_date', 'liwan_approval_request_id']),
+            cheques.move_id.line_ids.read(['check_deposit_id']),
+            (moves.liwan_approval_request_id | payments.liwan_approval_request_id).read(['state', 'revision']),
+            (books.deposit | mine.deposit).read(['state', 'deposit_date', 'check_payment_ids']),
+            [self.env[model].search_count([]) for model in (
+                'account.move', 'account.payment', 'account.check.deposit', 'liwan.operation.request')],
         )
 
-    def test_every_route_serves_own_records_and_refuses_foreign_ones(self):
-        own = self.books(self.branch)
-        foreign = [self.books(company) for company in self.sibling | self.company]
-        invoice, credit = self.document(self.branch), self.payment(own.bank, amount=2 * AMOUNT)
-        for method, path, body, status, _field in self.requests(own, invoice, credit):
+    def test_routes_serve_own_records_and_refuse_foreign_ones(self):
+        companies = self.branch | self.sibling | self.company
+        maker = self._member('approval_maker', companies, granted=companies)
+        self._member('approval_reviewer', companies, granted=companies)
+        self.require_approval()
+        own, *foreign = (self.books(company) for company in companies)
+        for books in (own, *foreign):
+            books.approvals = self.approvals(books, maker)
+        for method, path, body, answer, _field in self.requests(own, self.counterparts(own)):
             result = self.api(method, path, json=body)
-            self.assertEqual(result.status_code, status, f'{method} {path}: {result.text}')
+            if isinstance(answer, tuple):
+                self.assertRefused(result, *answer)
+            else:
+                self.assertEqual(result.status_code, answer, f'{method} {path}: {result.text}')
 
         # Open again, so that only the fence stands between them and the foreign records.
-        invoice, credit = self.document(self.branch), self.payment(own.bank, amount=2 * AMOUNT)
+        mine = self.counterparts(own)
         for mode in ('isolated', 'delegated', 'inherited'):
             self.set_branch_access(mode)
             for books in foreign:
-                before = self.contents(books)
-                for method, path, body, _status, field in self.requests(books, invoice, credit):
-                    with self.subTest(mode=mode, company=books.bank.company_id.name, method=method, path=path):
+                before = self.contents(books, mine)
+                for method, path, body, _answer, field in self.requests(books, mine):
+                    with self.subTest(mode=mode, company=books.bank.company_id.name, method=method, path=path, field=field):
                         result = self.api(method, path, json=body)
                         if field:
-                            self.assertRefused(result, 422, 'invalid', field)
-                            self.assertEqual(result.json()['message'], f'{field} does not reference an available record')
+                            self.assert_unavailable(result, field)
                         else:
                             self.assertRefused(result, 404, 'not_found')
-                self.assertEqual(self.contents(books), before)
+                self.assertEqual(self.contents(books, mine), before)
 
     def test_lists_and_totals_hold_own_records_only(self):
         def totals():
@@ -540,7 +638,7 @@ class TestFinanceBranchIsolation(BranchPaymentCase):
             ))]
 
         def listed(books):
-            cheques = books.cheque | books.draft_cheque | books.received
+            cheques = books.cheque | books.draft_cheque | books.received | books.loose
             payments = cheques | books.payment | books.refund | books.draft_payment
             return (INVOICES, books.invoices | books.draft), (PAYMENTS, payments), (CHEQUES, cheques), (DEPOSITS, books.deposit)
 
