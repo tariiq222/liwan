@@ -14,7 +14,6 @@ USERS = '/api/v1/admin/users'
 ROLES = '/api/v1/admin/roles'
 MEMBERSHIPS = '/api/v1/admin/memberships'
 BRANCH_POLICY = '/api/v1/admin/access/branches'
-REFUSED = 'support_cannot_manage_accounts'
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
@@ -121,17 +120,16 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
             self.env['liwan.access.audit'].search_count([]),
         )
 
-    def _refuse_all(self, codes):
+    def _refuse_all(self):
         before = self._state()
         for method, path, payload in self._operations():
             with self.subTest(method=method, path=path):
                 response = self.api(method, path, payload)
-                self.assertEqual(response.status_code, 403, response.text)
-                self.assertIn(response.json()['code'], codes)
+                self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'), response.text)
         self.assertEqual(self._state(), before)
 
     def test_support_is_refused_every_account_and_role_change(self):
-        self._refuse_all({'forbidden', REFUSED})
+        self._refuse_all()
 
     def test_every_route_refuses_support_that_still_carries_the_capabilities(self):
         service_model = type(self.service)
@@ -144,7 +142,7 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
         self.patch(service_model, '_liwan_builtin_role_grants', carried)
         self.service._liwan_clear_branch_cache()
         self.assertLessEqual(ACCOUNT_ADMINISTRATION_PERMISSIONS, self.service._liwan_capability_keys(self.support))
-        self._refuse_all({REFUSED})
+        self._refuse_all()
 
     def test_a_branch_seat_is_changed_by_the_administrator_and_never_by_support(self):
         company = self.env.company
@@ -161,8 +159,10 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
         })
         path = f'/api/v1/admin/branches/{branch.company_id.id}/seat'
         before = (branch.read_only, branch.seat_choice, branch.restore_priority)
+        # The route's own capability is carried, so the fence is what refuses.
+        self.assertIn('settings.company.manage', self.service._liwan_capability_keys(self.support))
         refused = self.api('PATCH', path, {'read_only': True, 'priority': 1})
-        self.assertEqual((refused.status_code, refused.json()['code']), (403, REFUSED), refused.text)
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
         branch.invalidate_recordset()
         self.assertEqual((branch.read_only, branch.seat_choice, branch.restore_priority), before)
         self.authenticate(admin.login, 'support_seat_admin_pass_123')

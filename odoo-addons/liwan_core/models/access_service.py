@@ -87,7 +87,6 @@ ARABIC_MESSAGES = {
     'self_grant_restricted': 'سياسة الشركة تمنعك من منح نفسك صلاحيات تتجاوز مسؤول النظام. اطلب من مسؤول آخر منحك إياها.',
     'url_attachment_has_content': 'مرفق الرابط لا يجوز أن يحمل محتوى ملف.',
     'support_cannot_decide': 'حساب دعم المورّد لا يعتمد الطلبات ولا يرفضها. القرار لموظفي المنشأة.',
-    'support_cannot_manage_accounts': 'حساب دعم المورّد لا يضيف أشخاصًا ولا يغيّر الحسابات أو الأدوار. هذا لمسؤولي المنشأة.',
 }
 
 
@@ -387,7 +386,7 @@ class LiwanAccessService(models.AbstractModel):
         (``account_fence``) asks this for every ORM write; a method calls it only when the fence cannot see its write.
         """
         if self._liwan_is_vendor_support(self.env.user):
-            code = 'support_cannot_manage_accounts'
+            code = 'forbidden'
             raise LiwanAccessRule(code, status=403)
 
     @api.model

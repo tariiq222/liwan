@@ -24,7 +24,7 @@ class TestSupportSeats(TransactionCase):
     def assert_refused(self, call):
         with self.assertRaises(LiwanAccessRule) as caught:
             call()
-        self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_manage_accounts', 403))
+        self.assertEqual((caught.exception.code, caught.exception.status), ('forbidden', 403))
 
     def seats(self):
         return (
@@ -33,6 +33,8 @@ class TestSupportSeats(TransactionCase):
         )
 
     def test_support_writes_no_seat(self):
+        # Whatever it carries: the seat service's own administrator check would otherwise answer the same refusal.
+        self.patch(type(self.env['liwan.access.service']), '_liwan_has_capability', lambda *args, **kwargs: True)
         before = self.seats()
         for su in (False, True):
             env = self.env(user=self.support.id, su=su)

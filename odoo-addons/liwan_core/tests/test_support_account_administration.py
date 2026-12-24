@@ -17,7 +17,7 @@ from odoo.addons.liwan_core.models.access_service import (
 )
 from odoo.addons.liwan_core.models.protected_write import marked
 
-REFUSAL = ('support_cannot_manage_accounts', 403)
+REFUSAL = ('forbidden', 403)
 SCOPE = 'fence_probe'
 # Without sudo, record rules or the protected ORM guard refuse these rows before the fence is reached.
 REFUSED_BEFORE_THE_FENCE = ('user unlink', 'company branch mode', 'company self-grant policy')
@@ -101,7 +101,6 @@ class TestSupportAccountAdministration(TransactionCase):
         with self.assertRaises(LiwanAccessRule, msg=label) as caught:
             call()
         self.assertEqual((caught.exception.code, caught.exception.status), REFUSAL, label)
-        self.assertNotEqual(caught.exception.message, caught.exception.code)
 
     def assert_access_refused(self, call, label=None):
         with self.assertRaises(AccessError, msg=label) as caught:

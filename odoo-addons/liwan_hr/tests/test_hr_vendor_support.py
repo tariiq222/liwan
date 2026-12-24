@@ -83,12 +83,12 @@ class TestHrVendorSupport(LeaveApprovalCase):
         self.patch(type(self.service), '_liwan_has_capability', lambda *args, **kwargs: True)
         with self.assertRaises(LiwanAccessRule) as caught:
             self.service.with_user(self.support)._liwan_grant_employee_account(employee.id, payload['login'], assignments)
-        self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_manage_accounts', 403))
+        self.assertEqual((caught.exception.code, caught.exception.status), ('forbidden', 403))
         # The link itself is raw SQL, which no ORM fence sees.
         for service in (self.service.with_user(self.support), self.service.with_user(self.support).sudo()):
             with self.assertRaises(LiwanAccessRule) as caught:
                 service._liwan_link_employee(employee.id, self.bystander.id)
-            self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
+            self.assertEqual(caught.exception.code, 'forbidden')
         employee.invalidate_recordset(['user_id'])
         self.assertFalse(employee.user_id)
 
@@ -100,7 +100,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
         plain = self.support_employee('Leaver without an account')
         self.authenticate(self.support.login, SUPPORT_PASSWORD)
         refused = self.api('POST', f'/api/v1/hr/employees/{leaver.id}/archive', json={})
-        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text)
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
         self.env.invalidate_all()
         self.assertTrue(leaver.active)
         self.assertTrue(user.active)
@@ -114,6 +114,8 @@ class TestHrVendorSupport(LeaveApprovalCase):
     def test_support_reads_the_branch_switches_and_changes_neither(self):
         Strict = self.env['liwan.access.branch.strict']
         before = Strict.search([]).mapped('scope')
+        # Both write capabilities are carried, so the fence is what refuses.
+        self.assertLessEqual({'hr.employees.manage', 'hr.payroll.config'}, self.service._liwan_capability_keys(self.support))
         self.authenticate(self.support.login, SUPPORT_PASSWORD)
         for scope, path in (('hr', '/api/v1/hr/branch-strictness'), ('payroll', '/api/v1/hr/payroll/branch-strictness')):
             with self.subTest(scope=scope):
@@ -121,7 +123,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
                 self.assertEqual(read.status_code, 200, read.text)
                 refused = self.api('PATCH', path, json={'enabled': not read.json()['enabled']})
                 self.assertEqual(
-                    (refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text,
+                    (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
                 )
         self.env.invalidate_all()
         self.assertEqual(Strict.search([]).mapped('scope'), before)
@@ -139,7 +141,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
         for value in ('redirected@example.com', ''):
             refused = self.api('PATCH', path, json={'work_email': value})
             self.assertEqual(
-                (refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text,
+                (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
             )
         for sudo in (False, True):
             employee = linked.with_user(self.support)
@@ -147,7 +149,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
             for method in (employee.write, employee._liwan_write):
                 with self.subTest(method=method.__name__, sudo=sudo), self.assertRaises(LiwanAccessRule) as caught:
                     method({'work_email': 'redirected@example.com'})
-                self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
+                self.assertEqual(caught.exception.code, 'forbidden')
         self.env.invalidate_all()
         self.assertEqual((linked.work_email, user.email), (email, email))
         unchanged = self.api('PATCH', path, json={'work_email': email, 'job_title': 'Accountant'})
@@ -184,7 +186,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
         ):
             refused = self.api(method, url, json=body)
             self.assertEqual(
-                (refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text,
+                (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
             )
         self.env.invalidate_all()
         self.assertEqual(user.email, email)
@@ -223,7 +225,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
         def assert_hire_refused(applicant):
             refused = self.api('POST', f'{applicants}/{applicant.id}/hire', json={})
             self.assertEqual(
-                (refused.status_code, refused.json()['code']), (403, 'support_cannot_manage_accounts'), refused.text,
+                (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
             )
             self.env.invalidate_all()
             self.assertFalse(applicant.employee_id)
@@ -259,7 +261,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
                 with self.subTest(method=method.__name__, sudo=model.env.su):
                     with self.assertRaises(LiwanAccessRule) as caught:
                         method({'name': 'On an account', 'work_contact_id': user.partner_id.id})
-                    self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
+                    self.assertEqual(caught.exception.code, 'forbidden')
         for allowed in (contact, self.support.partner_id):
             employee = Employee.create({'name': 'Allowed contact', 'work_contact_id': allowed.id})
             self.assertEqual(employee.work_contact_id, allowed)
@@ -314,11 +316,11 @@ class TestHrVendorSupport(LeaveApprovalCase):
                 with self.subTest(refused=label, sudo=env.su):
                     with self.assertRaises(LiwanAccessRule) as caught:
                         record.with_env(env).write(vals)
-                    self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_manage_accounts', 403))
+                    self.assertEqual((caught.exception.code, caught.exception.status), ('forbidden', 403))
                     self.assertEqual(state(), before)
             with self.subTest(refused='delete', sudo=env.su), self.assertRaises(LiwanAccessRule) as caught:
                 linked.with_env(env).unlink()
-            self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
+            self.assertEqual(caught.exception.code, 'forbidden')
         officer = self.env(user=self.officer.id, su=True)
         for label, record, vals in rows + elevated_rows:
             with self.subTest(allowed=label):
@@ -352,7 +354,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
             self.bystander.with_user(self.support).sudo().write({
                 'group_ids': [Command.link(responsible.id), Command.link(officers.id)],
             })
-        self.assertEqual(caught.exception.code, 'support_cannot_manage_accounts')
+        self.assertEqual(caught.exception.code, 'forbidden')
 
     def test_without_support_access_the_login_is_refused_and_no_capability_is_left(self):
         self.set_support_access(False)

@@ -350,7 +350,6 @@
       "weak_password": "The password is too weak. Choose a stronger one.",
       "transition_forbidden": "This transition is not allowed in the current state.",
       "support_cannot_decide": "The vendor support account cannot approve or refuse requests. Your own people decide them.",
-      "support_cannot_manage_accounts": "The vendor support account cannot add people or change accounts or roles. Your own administrators do that.",
       "invalid_state": "This action cannot be done right now.",
       "pdf_unavailable": "Could not generate the PDF right now. Try again shortly.",
       "commercial_unavailable": "This service is not available in this edition.",
