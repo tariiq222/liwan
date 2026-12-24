@@ -28,6 +28,7 @@ from deploy.stack import render as stack_render
 from deploy.release.common import CommandFailed, Runner, make_log, read_env_file, sensitive_values, unsafe_shared_file
 from deploy.release.test_image_prune import FakeDocker, image_id
 from deploy.release.test_proof import fake_owner_lstat
+from tools.shared_saas_lifecycle import tenant_drop_files
 
 OLD = 'a' * 40
 NEW = 'b' * 40
@@ -6855,6 +6856,32 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(renamed.exists())
         self.assert_only_the_partial_copy_is_gone(partial)
         self.assertEqual([(other / 'f').read_text() for other in others], ['kept'] * len(others))
+
+    def test_a_name_that_no_deletion_gives_a_partial_copy_of_files_is_ignored_and_never_printed(self):
+        """The Odoo user can create entries beside the copies, and the log prints a command that root runs."""
+        partial, _recorded = self.killed_in_the_second_copy()
+        renamed = self.renamed_by_a_deletion(partial)
+        link, file = partial.with_name(partial.name + ".deleting-';touch INJECTED;'"), partial.with_name(partial.name + ".deleting-a'b")
+        folders = [renamed.with_name(renamed.name + suffix) for suffix in ("';touch INJECTED;'", '\n', '0')]
+        link.symlink_to(self.filestore('tenant_one'))
+        file.write_text('planted')
+        for folder in folders:
+            folder.mkdir()
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
+        self.assertNotIn('.deleting-', self.log_stream.getvalue())
+        self.assertTrue(link.is_symlink() and file.is_file() and all(folder.is_dir() for folder in folders))
+        self.assert_only_the_partial_copy_is_gone(partial)
+
+    def test_the_release_finds_a_copy_under_the_name_the_deletion_really_gives_it(self):
+        self.assertEqual(databases.DELETION_REQUEST_ID.pattern, tenant_drop_files.UUID_NAME.pattern)
+        copy, request = self.filestore('tenant_two').resolve().with_name('tenant_two.pre'), '0a1b2c3d-2222-4333-8444-5555555eeeff'
+        copy.mkdir(parents=True)
+        with mock.patch.object(tenant_drop_files, '_remove_tree', side_effect=tenant_drop_files.FileRefused('remove_failed')), \
+                self.assertRaisesRegex(tenant_drop_files.FileRefused, 'remove_failed'):
+            tenant_drop_files.remove_tree(copy.parent, copy.name, tenant_drop_files.FILESTORE_NAME, request, False)
+        self.assertFalse(copy.exists())
+        self.assertEqual(databases.renamed_by_deletion(copy), [copy.with_name(f'{copy.name}.deleting-{request}')])
 
     def test_a_partial_copy_of_files_that_a_deletion_renames_during_its_removal_does_not_outlive_the_run(self):
         partial, _recorded = self.killed_in_the_second_copy()

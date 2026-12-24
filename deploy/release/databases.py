@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import stat
 from pathlib import Path
@@ -12,7 +13,8 @@ from deploy.release.tenant_postgres import identifier
 
 FILESTORE_SNAPSHOT_SUFFIX = '.pre'  # <filestore>.pre: the hard-linked copy taken with the snapshot database
 FILESTORE_FAILED_SUFFIX = '.failed'  # <filestore>.failed: the live files a rollback set aside, until the copy is live
-FILESTORE_DELETING_PATTERN = '.deleting-*'  # <any of these>.deleting-<request id>: renamed by a workspace deletion (tenant_drop_files.py)
+FILESTORE_DELETING = '.deleting-'  # <any of these>.deleting-<request id>: renamed by a workspace deletion (tenant_drop_files.py)
+DELETION_REQUEST_ID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')  # its UUID_NAME; a test ties the two
 # What tells an account that cannot read the release's root-only state which databases a run may hold a plain copy of. A run
 # writes `<control state dir>/release-copies/<pool>.<commit>.json` before its first capture and removes it after its work folder.
 COPIES_DIRECTORY = 'release-copies'
@@ -119,6 +121,13 @@ def remove_tree(path: Path) -> None:
             raise error
 
     shutil.rmtree(path, onexc=accept_gone)
+
+
+def renamed_by_deletion(copy: Path) -> list[Path]:
+    """What workspace deletions renamed ``copy`` to. The Odoo user can write beside it, so any other name is not one of them: a
+    caller removes these as root and prints their paths in a command."""
+    prefix = copy.name + FILESTORE_DELETING
+    return sorted(path for path in copy.parent.glob(prefix + '*') if DELETION_REQUEST_ID.fullmatch(path.name.removeprefix(prefix)))
 
 
 def restore_filestore(live: Path, inode: int) -> None:

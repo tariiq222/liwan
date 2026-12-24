@@ -2501,7 +2501,7 @@ class Releaser:
             try:
                 databases.remove_tree(copy)
                 # Looked up only now: a deletion may rename the copy while it is being removed. No database name holds a dot.
-                for left in sorted(copy.parent.glob(copy.name + databases.FILESTORE_DELETING_PATTERN)):
+                for left in databases.renamed_by_deletion(copy):
                     databases.remove_tree(left)
                 if copy.parent.exists():
                     sync_path(copy.parent)
