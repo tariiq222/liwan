@@ -123,7 +123,7 @@ who the caller is, and none uses `sudo()`.
 | Method | Answer |
 | --- | --- |
 | `_liwan_invoicing_linked()` | hook, False here; the bridge answers True. Then the grace clock waits for an invoice |
-| `_liwan_on_ended()` | hook, nothing here; the bridge voids the open invoices |
+| `_liwan_on_ended()` | hook, nothing here; the bridge voids the unpaid invoices it does not keep |
 | `_liwan_clock_resumes_on()`, `_liwan_refresh_clock()` | hooks, None and nothing here; the bridge pauses the clocks (see Timers) |
 | `_liwan_bills_past_period(charge)` | hook, False here; the bridge answers True for a period whose grace a cheque paused (see Re-anchor) |
 | `_liwan_billing_subscriptions()` | the subscriptions that can be invoiced: founding, active or suspended, renewal not stopped |

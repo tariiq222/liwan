@@ -320,4 +320,4 @@ class LiwanSubscription(models.Model):
             self._liwan_notify('ended', self.ended_on)
 
     def _liwan_on_ended(self):
-        """Hook: the subscription just ended. Nothing here; the billing bridge voids the open invoices."""
+        """Hook: the subscription ended. Nothing here; the bridge voids the unpaid invoices it does not keep."""

@@ -178,6 +178,8 @@ Accepted limits, not fixed:
 - Every reissue after the period's end while live gives a new full grace, and no clock runs between the void and the reissue;
   those days can be free. The seller is alerted daily until the reissue.
 - Money that arrives after the end is stamped and told to the seller, who decides on a refund, as today, for a touched `P` too.
+- The kept unpaid invoice of a touched `P` of an ended subscription that a user resets to draft leaves the unpaid charge; posting it
+  again is refused (nothing is due once ended) and the next hourly run cancels the draft, so that receivable is lost.
 
 A credit-and-reissue correction (the credit note reconciled only against the invoice, no money out) reports nothing about
 the credit note; it only voids an unpaid invoice.
