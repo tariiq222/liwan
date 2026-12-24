@@ -126,6 +126,20 @@ class LiwanHrEmployee(models.Model):
         contact = changes['work_contact_id'][1]
         return bool(contact) and (contact.email or False) != (self.work_email or False)
 
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Deleting a manager empties the manager of an employee or a department too, through the foreign key and without
+        a write: the fence is asked about each of them as if it were written."""
+        super()._liwan_fence_approvals(vals, deleted=deleted)
+        if not deleted:
+            return
+
+        def managed(model, field):
+            # The foreign key empties archived rows and those of any company; the caller may not find them all.
+            records = self.env[model]
+            return records.browse(records._search([(field, 'in', self.ids)], active_test=False, bypass_access=True))
+        (managed('hr.employee', 'parent_id') - self)._liwan_fence_approvals({'parent_id': False})
+        managed('hr.department', 'manager_id')._liwan_fence_approvals({'manager_id': False})
+
     def _liwan_without_unchanged_manager(self, vals):
         """VALS without a manager that stays the same, for a caller who may name nobody.
 

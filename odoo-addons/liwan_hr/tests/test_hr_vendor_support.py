@@ -591,6 +591,77 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         self.assertFalse(leave_type.requires_allocation)
         self.assertFalse(self.support_entries())
 
+    def test_support_restores_no_leave_type_with_an_exemption(self):
+        exempt = self.env['hr.leave.type'].create([
+            {'name': name, 'active': False, **vals} for name, vals in (
+                ('No balance', {'requires_allocation': False}),
+                ('Negative balance', {'allows_negative': True, 'max_allowed_negative': 5}),
+                ('No validation', {'leave_validation_type': 'no_validation'}),
+                ('No validation of the balance', {'allocation_validation_type': 'no_validation'}),
+            )
+        ])
+        plain = self.env['hr.leave.type'].create({
+            'name': 'Plain', 'active': False, 'responsible_ids': [Command.link(self.officer.id)],
+        })
+        self.env.flush_all()
+        support = self.env(user=self.support.id, su=True)
+        for leave_type in exempt:
+            for su in (False, True):
+                env = self.env(user=self.support.id, su=su)
+                with self.subTest(refused=leave_type.name, sudo=su):
+                    self.assert_approval_refused_in_orm(lambda: leave_type.with_env(env).write({'active': True}), leave_type.name)
+        self.env.invalidate_all()
+        self.assertFalse(any(exempt.mapped('active')))
+        plain.with_env(support).write({'active': True})
+        self.assertTrue(plain.active)
+        # The customer's own people restore an exemption, and support may still archive it.
+        exempt.with_env(self.env(user=self.officer.id, su=True)).write({'active': True})
+        self.assertTrue(all(exempt.mapped('active')))
+        (exempt | plain).with_env(support).write({'active': False})
+        self.assertFalse(any((exempt | plain).mapped('active')))
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        exempt[0].with_env(support).write({'active': True})
+        self.assertEqual(self.support_entries().after['values'], {'active': True})
+
+    def test_support_deletes_no_manager(self):
+        """The foreign key would empty the manager of an employee or a department without a write."""
+        def employee(name, **vals):
+            return self.env['hr.employee'].create({'name': name, 'company_id': self.env.company.id, **vals})
+        nobody, leader, head, former = (employee(name) for name in ('Nobody', 'Leader', 'Head', 'Former leader'))
+        member = employee('Member', parent_id=leader.id)
+        department = self.env['hr.department'].create({
+            'name': 'Headed', 'company_id': self.env.company.id, 'manager_id': head.id,
+        })
+        retired = self.support_employee('Retired')
+        retired.parent_id = former
+        retired.action_archive()
+        self.env.flush_all()
+        support = self.env(user=self.support.id, su=True)
+        for manager in (leader, head, former):
+            for su in (False, True):
+                env = self.env(user=self.support.id, su=su)
+                with self.subTest(refused=manager.name, sudo=su), closing(self.env.cr.savepoint()):
+                    self.assert_approval_refused_in_orm(lambda: manager.with_env(env).unlink(), manager.name)
+        self.env.invalidate_all()
+        self.assertEqual((member.parent_id, department.manager_id, retired.parent_id), (leader, head, former))
+        nobody.with_env(support).unlink()
+        self.assertFalse(nobody.exists())
+        # The customer's own people still delete a manager.
+        leader.with_env(self.env(user=self.officer.id, su=True)).unlink()
+        self.env.invalidate_all()
+        self.assertFalse(leader.exists() | member.parent_id)
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        head_id = head.id
+        head.with_env(support).unlink()
+        self.env.invalidate_all()
+        self.assertFalse(department.manager_id)
+        entry = self.support_entries()
+        self.assertEqual((entry.before, entry.after['values']), (
+            {'model': 'hr.department', 'record_id': department.id, 'values': {'manager_id': head_id}}, {'manager_id': None},
+        ))
+
     def test_support_recruits_and_adds_a_leave_type_that_name_nobody(self):
         jobs, applicants = '/api/v1/hr/recruitment/jobs', '/api/v1/hr/recruitment/applicants'
         self.authenticate(self.support.login, SUPPORT_PASSWORD)
