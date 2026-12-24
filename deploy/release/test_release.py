@@ -7275,6 +7275,54 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
                 self.assertEqual((self.served(), self.worker_running), (OLD, True))
 
+    def test_a_render_that_hangs_at_a_resumed_rollback_ending_halts_it_and_rollback_finishes(self):
+        for command in (('run', '--environment', 'staging'), ('rollback', '--environment', 'staging')):
+            with self.subTest(command[0]):
+                self.setUp()
+                self.reboot_after_rollback_permit()  # the permit is written and the marker gone: both fences have to close again
+                self.reboot_worker()
+                self.assertTrue(self.worker_running)
+                swaps = self.renames()
+                self.alerts.clear()
+                with self.hanging(lambda argv: 'deploy.stack.render' in argv) as expired:
+                    self.assertEqual(self.main(*command), release.EXIT_ROLLBACK_FAILED)
+                self.assertEqual((self.result(), expired), ('halted check_script_timed_out', [release.CHECK_SCRIPT_TIMEOUT_SECONDS]))
+                self.assertIn('deploy.stack.render', self.last_detail())
+                halted = release.read_json(self.state / 'halted.json')
+                self.assertEqual((halted['commit'], halted['reason'], halted['event']), (NEW, 'check_script_timed_out', 'deploy_rollback_failed'))
+                self.assertEqual([argv[3] for argv in self.alerts], ['deploy_rollback_failed'])
+                self.assertTrue(self.pool.marker.exists())
+                self.assertFalse(self.permit.exists() or self.worker_running)
+                self.assertEqual(self.phase_record()['phase'], 'rolled_back')
+                self.assertEqual((self.main(), self.result()), (release.EXIT_HALTED, 'halted check_script_timed_out'))
+                self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+                self.assertEqual((self.served(), self.worker_running, self.pool.marker.exists()), (OLD, True, False))
+                self.assertFalse((self.state / 'halted.json').exists() or (self.state / 'run.json').exists())
+                self.assertEqual(self.renames(), swaps)
+
+    def test_a_worker_that_does_not_stop_never_hides_the_halt_of_a_rollback_that_cannot_render(self):
+        self.reboot_after_rollback_permit()
+        self.stop_times_out = True
+        with self.hanging(lambda argv: 'deploy.stack.render' in argv):
+            self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted check_script_timed_out')
+        self.assertIn('the shared worker may still be running', self.log_stream.getvalue())
+        self.assertTrue(self.pool.marker.exists() and (self.state / 'halted.json').exists())
+        self.assertFalse(self.permit.exists())
+
+    def test_a_check_script_that_hangs_on_a_resume_before_the_stop_refuses_the_candidate_and_starts_the_worker(self):
+        for phase in ('quiescing', 'captured'):
+            with self.subTest(phase):
+                self.setUp()
+                self.interrupted(phase)
+                self.assertFalse(self.worker_running)
+                with self.hanging(lambda argv: 'deploy.stack.render' in argv) as expired:
+                    self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual((self.result(), expired), ('refused check_script_timed_out', [release.CHECK_SCRIPT_TIMEOUT_SECONDS]))
+                failed = release.read_json(self.state / 'failed.json')
+                self.assertEqual((failed['commit'], failed['reason']), (NEW, 'check_script_timed_out'))
+                self.assert_the_served_release_has_its_worker('rolled_back')
+
     def test_a_render_that_was_killed_half_way_is_never_used(self):
         """Its folder is cleared before the next render, by the same process and by the next one."""
         checkout = self.paths.releases / OLD

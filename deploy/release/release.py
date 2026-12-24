@@ -2729,13 +2729,18 @@ class Releaser:
 
     def rollback_halt(self, run: dict, error: Exception) -> int:
         reason = error.reason if isinstance(error, ReleaseError) else 'rollback_command_failed'
+        if isinstance(error, ReleaseError) and error.detail:
+            self.log(error.detail)
         self.halt(run, run['failedPhase'], reason, 'deploy_rollback_failed')
         return self.finish(EXIT_ROLLBACK_FAILED, f'halted {reason}')
 
     def finish_rollback(self, run: dict, *, resumed: bool) -> int:
         previous = run['previous']['commit']
         checkout = self.checkout(previous)
-        command = self.compose(checkout)
+        try:
+            command = self.compose(checkout)
+        except (ReleaseError, CommandFailed, OSError, ValueError) as error:
+            return self.halt_unrendered_rollback(run, error)
         try:
             if resumed:
                 # A permit from an earlier attempt does not prove readiness after a reboot.
@@ -2764,6 +2769,17 @@ class Releaser:
         self.alert('deploy_failed', run['commit'], run['failedPhase'], reason)
         self.record_failure(run['commit'], reason)
         return self.end_run(run, EXIT_FAILED, f'rolled back {reason}')
+
+    def halt_unrendered_rollback(self, run: dict, error: Exception) -> int:
+        """Halt an ending whose previous stack cannot be rendered. No command can stop its proxy without those files, so the marker
+        alone closes the site. A crash after the permit was written leaves the worker running, so it is stopped here."""
+        self.enter_maintenance()
+        self.fence_worker()
+        try:
+            self.stop_worker()
+        except CommandFailed as stop_error:
+            self.log(f'the shared worker may still be running: {stop_error}')
+        return self.rollback_halt(run, error)
 
     def conclude_emergency(self, run: dict) -> None:
         """The snapshots are the databases again: the pool serves the previous release and keeps nothing for the one it left."""
