@@ -513,6 +513,8 @@ class Releaser:
         if halted is not None:
             self.log('halted: fix the cause, then run "rollback" to finish and clear it')
             return self.finish(EXIT_HALTED, f'halted {halted.get("reason", "unknown")}')
+        if unfinished is not None and (code := self.finish_ended(unfinished)) is not None:
+            return code
         self.open_source(tag, credential)
         if unfinished is not None:  # an unfinished emergency restore needs its snapshots, expired or not
             return self.resume(unfinished)
@@ -2493,19 +2495,6 @@ class Releaser:
             return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} {error.reason}')
         return self.finish(ended['code'], ended['result'])
 
-    def run_or_end(self) -> int:
-        """The ``run`` command. A recorded ending is finished without a login, a service or a statement, behind the refusals of
-        ``run``; an unfinished rebuild and a halt record are answered by ``run`` itself."""
-        run = self.read_run()
-        if run is None or 'ended' not in run or rebuilding(run) or self.file('halted.json').exists():
-            return self.run()
-        explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag)
-        Credential.from_environment(self.environ)
-        self.set_platform()
-        self.require_worker_fence()
-        self.require_current_symlink()
-        return self.finish_ended(run)
-
     def clear_run(self, run: dict) -> None:
         """Remove what a run leaves once its ending is recorded. The journal goes last, so a run that could not remove its capture
         work, or was killed there, is still unfinished and ``finish_ended`` takes it up."""
@@ -3028,7 +3017,7 @@ def run_pools(releasers: list[Releaser]) -> int:
             if not held:
                 return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
             try:
-                code = releaser.run_or_end()
+                code = releaser.run()
             finally:
                 releaser.release_hold()
         if code != EXIT_OK:

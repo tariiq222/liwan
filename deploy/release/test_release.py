@@ -586,9 +586,9 @@ class FakeRunner:
 
 
 class FakePoolRelease:
-    """One pool's release as ``run_pools`` drives it: a lock in its own state directory, ``run_or_end`` and ``finish``.
+    """One pool's release as ``run_pools`` drives it: a lock in its own state directory, ``run`` and ``finish``.
 
-    ``run_or_end`` records what the pool is left serving: the new release when it returns EXIT_OK, the one it served before
+    ``run`` records what the pool is left serving: the new release when it returns EXIT_OK, the one it served before
     when it fails, which is what ``Releaser.run`` does by rolling back only that pool.
     """
     def __init__(self, pool, outcome):
@@ -600,7 +600,7 @@ class FakePoolRelease:
     def file(self, name):
         return self.pool.state / name
 
-    def run_or_end(self):
+    def run(self):
         self.starts.append(self.pool.id)
         if self.outcome == release.EXIT_OK:
             self.served = 'new'
@@ -3191,6 +3191,16 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.alert_events(), ['deploy_failed'])
         self.assertEqual(self.phase_record(), run)
         self.assertFalse(self.commands('psql') or self.commands('up') or self.compose_stops())
+
+    def test_a_refused_argument_is_answered_before_the_journal_is_read(self):
+        self.interrupted('upgrading')
+        run = self.phase_record()
+        run['snapshots']['tenant_one'] = True
+        release.write_json(self.state / 'run.json', run)
+        self.assertEqual(self.main('run', '--environment', 'staging', '--tag', 'release/19.0.1.0.7'), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused tag_not_allowed')
+        self.assertFalse((self.state / 'halted.json').exists() or self.alerts or self.runner.calls)
+        self.assertEqual(self.phase_record(), run)
 
     def test_resume_halts_before_using_legacy_snapshot_records(self):
         self.assert_unsupported_journal_halts('upgrading')
