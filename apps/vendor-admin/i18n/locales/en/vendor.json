@@ -946,6 +946,10 @@
             "mailed": "Workspace address mailed to the manager"
           }
         },
+        "workspace_maintenance": {
+          "closed": "Workspace opened again after maintenance",
+          "opened": "Workspace closed for maintenance"
+        },
         "workspace_backup": {
           "failed": "On-demand workspace backup failed",
           "finished": "On-demand workspace backup finished",
@@ -1905,7 +1909,8 @@
             "no_restore_pending": "No restore is pending",
             "no_shared_job": "No shared job is running",
             "no_transfer_pending": "No bank transfer is pending",
-            "no_unfulfilled_order": "No order is unfulfilled"
+            "no_unfulfilled_order": "No order is unfulfilled",
+            "no_workspace_maintenance": "The workspace is not closed for maintenance"
           },
           "states": {
             "pending": "Pending",

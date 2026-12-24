@@ -24,25 +24,26 @@ export function operatorName(flag: string | undefined): string {
   return `cli:${flag}`
 }
 
-export type ParsedArgs = { positional: string[]; reason: string; operator: string; dryRun: boolean; options: Record<string, string> }
+export type ParsedArgs = { positional: string[]; reason: string; operator: string; dryRun: boolean; options: Record<string, string>; switches: ReadonlySet<string> }
 
 /**
  * Splits a command's arguments into its positionals and flags. `--reason`, `--operator` and `--dry-run` are always accepted;
- * `spec.options` names the command's own `--name value` flags. An unknown or repeated flag, a flag without a value, and a
+ * `spec.options` names the command's own `--name value` flags and `spec.switches` its flags without a value. An unknown or repeated flag, a flag without a value, and a
  * missing or extra positional are refused, so nothing runs on a mistyped command.
  */
-export function parseArgs(args: string[], spec: { positional: readonly string[]; options?: readonly string[] }): ParsedArgs {
+export function parseArgs(args: string[], spec: { positional: readonly string[]; options?: readonly string[]; switches?: readonly string[] }): ParsedArgs {
   const valued = new Set(['reason', 'operator', ...(spec.options ?? [])])
   const positional: string[] = []
   const flags: Record<string, string> = {}
-  let dryRun = false
+  const valueless = new Set(['dry-run', ...(spec.switches ?? [])])
+  const switches = new Set<string>()
   for (let at = 0; at < args.length; at++) {
     const token = args[at]!
     if (!token.startsWith('--')) { positional.push(token); continue }
     const name = token.slice(2)
-    if (name === 'dry-run') {
-      if (dryRun) throw new Error('--dry-run given twice')
-      dryRun = true
+    if (valueless.has(name)) {
+      if (switches.has(name)) throw new Error(`${token} given twice`)
+      switches.add(name)
       continue
     }
     if (!valued.has(name)) throw new Error(`unknown flag ${token}`)
@@ -53,7 +54,8 @@ export function parseArgs(args: string[], spec: { positional: readonly string[];
   }
   if (positional.length !== spec.positional.length) throw new Error(`expected ${spec.positional.length} argument(s): ${spec.positional.join(' ') || '(none)'}`)
   const { reason: reasonFlag, operator: operatorFlag, ...options } = flags
-  return { positional, reason: reason(reasonFlag), operator: operatorName(operatorFlag), dryRun, options }
+  const dryRun = switches.delete('dry-run')
+  return { positional, reason: reason(reasonFlag), operator: operatorName(operatorFlag), dryRun, options, switches }
 }
 
 export type CliContext = { pool: Pool; config: Config; out: (line: string) => void }

@@ -21,6 +21,7 @@ import type { ArmBinding, ArmStatus, DeletionEffects } from '../commercial/tenan
 import { createDeletionEffects } from '../shared/tenant-deletion-effects-runner.js'
 import { publishRegistryMutation } from '../shared/registry-store.js'
 import { tenantDeletionActor } from '../shared/tenant-deletion-authority.js'
+import { closeMaintenance, openMaintenance } from '../shared/workspace-maintenance.js'
 import { lockTenantJobs } from '../shared/job-store.js'
 import { transaction } from '../db.js'
 import { recordStep } from '../commercial/process-log.js'
@@ -1032,6 +1033,42 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await settle(); await run()
     expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
     expect(await listed()).toBeUndefined()
+  })
+
+  it('backs the reinstatement off while the workspace is closed for maintenance and finishes it after --off, with nothing left stuck', async () => {
+    const f = await fixture()
+    effects.holdAtCommit()
+    await run()
+    // Withdrawn before its route was stopped: the request is over, so the workspace can be closed for maintenance, and the reinstatement comes meanwhile.
+    await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'vendor', reason: 'Mistake' })
+    await pool.query('UPDATE shared_registry_bindings SET enabled=true,retired=false,registry_revision=registry_revision+1 WHERE control_tenant_id=$1', [f.tenant])
+    await pool.query("UPDATE tenants SET status='active',operations_enabled=true WHERE id=$1", [f.tenant])
+    const maintenance = { tenantId: f.tenant, operator: 'cli:alice', reason: 'Restore to yesterday', dryRun: false }
+    try {
+      expect(await openMaintenance(pool, registryPath, { ...maintenance, artifactAt: null })).toEqual({ result: 'closed' })
+      const closed = await binding(f)
+      for (let pass = 0; pass < 6; pass++) { await settle(); await run() }
+      expect((await steps(f)).reinstate).toMatchObject({ state: 'failed', error_code: 'workspace_maintenance_open' })
+      expect(await binding(f)).toEqual(closed)
+      expect(await closeMaintenance(pool, registryPath, { ...maintenance, outcome: 'restored' })).toBe('opened')
+      await settle(); await run()
+      expect((await steps(f)).reinstate).toMatchObject({ state: 'done' })
+      expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
+      expect(await req(f)).toMatchObject({ state: 'withdrawn', stuck_code: null })
+    } finally { await pool.query('DELETE FROM workspace_maintenance WHERE control_tenant_id=$1', [f.tenant]) }
+  })
+
+  it('defers while the workspace is closed for maintenance: nothing is stopped or deleted, and the request goes on once it is open', async () => {
+    const f = await fixture()
+    await pool.query("INSERT INTO workspace_maintenance(control_tenant_id,operator,reason) VALUES($1,'cli:alice','Restore to yesterday')", [f.tenant])
+    try {
+      await run()
+      expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'no_workspace_maintenance', failures: 0 })
+      expect(await req(f)).toMatchObject({ state: 'due', stuck_code: null })
+      expect(effects.calls).toEqual([])
+    } finally { await pool.query('DELETE FROM workspace_maintenance WHERE control_tenant_id=$1', [f.tenant]) }
+    await settle(); await run()
+    expect((await req(f)).state).toBe('deleted')
   })
 
   it('reinstates exactly the state the tenant had: a tenant the vendor disabled, or one needing intervention, does not come back active', async () => {

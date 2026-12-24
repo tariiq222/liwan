@@ -13,6 +13,7 @@ import { suspend } from './suspend.js'
 import { tenantAdopt } from './tenant-adopt.js'
 import { tenantExport } from './tenant-export.js'
 import { tenantHosting } from './tenant-hosting.js'
+import { workspaceMaintenance } from './workspace-maintenance.js'
 
 /** The break-glass commands of `admin.ts`, by the name typed after `admin --`. */
 export const commands: Record<string, CliCommand> = {
@@ -30,4 +31,5 @@ export const commands: Record<string, CliCommand> = {
   'tenant-export': tenantExport,
   'tenant-adopt': tenantAdopt,
   'tenant-hosting': tenantHosting,
+  'workspace-maintenance': workspaceMaintenance,
 }
