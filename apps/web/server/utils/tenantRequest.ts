@@ -3,7 +3,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import { createError, getHeader, type H3Event } from 'h3'
 import { readTenantRegistrySnapshot, type TenantRegistrySnapshot } from './tenantRegistry'
-import { isRestoreHost, type TenantHostTarget } from './tenantHostResolver'
+import { isDemoHost, isDemoTarget, isRestoreHost, type TenantHostTarget } from './tenantHostResolver'
 
 // Weak ownership bounds retention to live requests; no identity/registry TTL crosses calls.
 const snapshots = new WeakMap<H3Event, { snapshot: TenantRegistrySnapshot; tenant: Readonly<TenantHostTarget> }>()
@@ -40,6 +40,14 @@ export function tenantRequest(event: H3Event) {
       try { snapshot = readTenantRegistrySnapshot(process.env.LIWAN_RESTORE_REGISTRY_PATH ?? '', previous?.snapshot) }
       catch { throw new Error('restore_registry_unavailable') }
       tenant = snapshot.hosts[name]
+    }
+    if (!tenant && name && isDemoHost(name)) {
+      // Demo hosts live in the control plane's separate demo registry, under the same rule: the guard has already refused
+      // a demo registry that clashes with the others, and one that is missing or unpublished here is a 403 for the demo host alone.
+      try { snapshot = readTenantRegistrySnapshot(process.env.LIWAN_DEMO_REGISTRY_PATH ?? '', previous?.snapshot) }
+      catch { throw new Error('demo_registry_unavailable') }
+      tenant = snapshot.hosts[name]
+      if (tenant && !isDemoTarget(tenant)) throw Error()
     }
     if (!tenant?.enabled || getHeader(event, 'x-liwan-tenant-revision') !== String(tenant.registryRevision)) throw Error()
     // A request never changes its tenant binding, even if configuration is replaced

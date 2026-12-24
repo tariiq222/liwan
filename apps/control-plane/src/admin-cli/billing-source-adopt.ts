@@ -1,8 +1,8 @@
 import { handOver } from '../billing-source/handover.js'
+import { fedTenant } from '../entitlements/vendor-suspension.js'
 import { runAudited } from './audit.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
 import { billingSourceContext, liwanSubscriptionId } from './billing-source-support.js'
-import { tenantSource } from './tenant-subscription.js'
 
 /**
  * `billing-source-adopt <tenant-id> <liwan-subscription-id> --reason ...`: hands a workspace to the Liwan instance as its billing
@@ -14,7 +14,7 @@ export const billingSourceAdopt: CliCommand = async ({ pool, config, out }, args
   const tenantId = uuid(parsed.positional[0])
   const subscriptionId = liwanSubscriptionId(parsed.positional[1])
   const ctx = billingSourceContext(config)
-  const source = await tenantSource(pool, tenantId)
+  const { source } = await fedTenant(pool, tenantId)
   const bound = (await pool.query('SELECT control_tenant_id FROM billing_source_subscriptions WHERE subscription_id=$1', [subscriptionId])).rows[0]?.control_tenant_id
   const where = `tenant ${tenantId} subscription ${subscriptionId}`
   if (source === 'billing_source' && bound === tenantId) { out(`already adopted: ${where}`); return }
