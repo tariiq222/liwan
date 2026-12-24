@@ -10,7 +10,6 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-import re
 import unittest
 from unittest import mock
 
@@ -25,12 +24,10 @@ VERSION_OK = (0, f'{release.RESTORED_VERSION_MARKER}\n')
 
 
 class RebuildRunner(FakeRunner):
-    """The fake host, plus the answer of the restored-version check each tenant's Odoo shell gives, and which databases
-    a statement closed to connections (the fake PostgreSQL does not track that)."""
+    """The fake host, plus the answer of the restored-version check each tenant's Odoo shell gives."""
 
     def __init__(self, case):
         super().__init__(case)
-        self.closed = set()
         self.fail_reopen = False  # a statement that opens a database to connections fails
         self.version_answers = {}  # database -> (exit code, output); the default is an accepted database
         self.version_checks = []  # (index of the command, database) in the order they ran
@@ -45,11 +42,6 @@ class RebuildRunner(FakeRunner):
         if 'psql' in argv:
             if self.fail_reopen and 'ALLOW_CONNECTIONS true' in stdin:
                 return 1, 'psql: error: connection to server failed'
-            for database, allowed in re.findall(r'ALTER DATABASE "([^"]+)" ALLOW_CONNECTIONS (true|false)', stdin):
-                (self.closed.discard if allowed == 'true' else self.closed.add)(database)
-            named = re.search(r"SELECT datallowconn FROM pg_database WHERE datname = '([^']+)'", stdin)
-            if named:
-                return 0, ('f\n' if named.group(1) in self.closed else 't\n')
         return super().answer(argv, stdin)
 
 
@@ -74,6 +66,7 @@ class RebuildTest(unittest.TestCase):
         for path in (case.state / 'served.json', case.state / 'release.env', case.registry_file, case.permit,
                      case.pool.current, case.paths.current):
             path.unlink()
+        case.postgres.databases -= {'tenant_one', 'tenant_two'}
         case.reboot_worker()
         case.runner.reachable.clear()
 
@@ -90,6 +83,8 @@ class RebuildTest(unittest.TestCase):
         directory = case.state / 'runs' / NEW / 'restore'
         (directory / 'control').mkdir(parents=True, exist_ok=True)
         for tenant, database in tenants:
+            case.postgres.databases.add(database)
+            case.postgres.restored.add(database)
             self.write_record(f'{tenant}.json', self.tenant_record(tenant, database))
         if control:
             self.write_record(release.CONTROL_RESTORE_RECORD, {'restore_verified': True, 'target_db': 'liwan_control'})
@@ -424,7 +419,7 @@ class RebuildTest(unittest.TestCase):
 
     def test_a_tenant_database_closed_to_connections_is_refused_by_name_never_as_a_version_problem(self):
         self.waiting()
-        self.case.runner.closed.add('tenant_one')
+        self.case.postgres.closed.add('tenant_one')
         self.refused('tenant_database_closed')
         self.assertIn('ALLOW_CONNECTIONS true', self.case.log_stream.getvalue())
         self.assertEqual(self.case.runner.version_checks, [])
@@ -551,14 +546,11 @@ class RebuildTest(unittest.TestCase):
         self.waiting()
         case.fail_upgrade_of = 'tenant_one'
         self.assertEqual(self.rebuild(), release.EXIT_FAILED)
-        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
-        self.assertFalse((case.state / 'halted.json').exists())
-        case.alerts.clear()  # the failure's own alert was sent when it halted
         records = sorted(path.name for path in (case.state / 'runs' / NEW / 'restore').rglob('*.json'))
         self.assertEqual(records, ['control-plane-restore.json', 't1.json'])
         case.fail_upgrade_of = None
-        self.assertEqual(self.rebuild(), release.EXIT_HALTED)  # the first call again: the host is prepared, not restored again
-        self.assertEqual(case.result(), f'waiting {NEW} restore')
+        self.start_over('tenant_one')
+        self.assertFalse((case.state / 'halted.json').exists())
         self.committed(tenants=2)  # the failed attempt's upgrade is counted too
         self.assertEqual(sorted(path.name for path in (case.state / 'runs' / NEW / 'restore').rglob('*.json')), records)
 
@@ -582,14 +574,11 @@ class RebuildTest(unittest.TestCase):
         case.sign_in = 'fails'  # the canary t1 fails its sign-in probe while t2 is closed
         self.assertEqual(self.rebuild(), release.EXIT_FAILED)
         self.assert_halted('canary_probe_failed')
-        self.assertEqual(case.runner.closed, set())  # t2 is open again: nothing is left closed by the halt
-        case.alerts.clear()
-        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
-        self.assertEqual(self.rebuild(), release.EXIT_HALTED)
-        self.assertEqual(case.result(), f'waiting {NEW} restore')
+        self.assertEqual(case.postgres.closed, set())  # t2 is open again: nothing is left closed by the halt
+        self.start_over('tenant_one', 'tenant_two')
         case.sign_in = 'passes'
         self.committed(tenants=3)  # the failed attempt upgraded the canary once
-        self.assertEqual(case.runner.closed, set())
+        self.assertEqual(case.postgres.closed, set())
 
     def reopen_and_stop_calls(self):
         """The index of the first statement that opens a database to connections, and of every compose `stop` before it."""
@@ -623,7 +612,7 @@ class RebuildTest(unittest.TestCase):
         case.runner.fail_reopen = False
         self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)  # finishes the halt like a first deploy's
         self.assertEqual(case.result(), 'halted canary_probe_failed')
-        self.assertEqual(case.runner.closed, set())
+        self.assertEqual(case.postgres.closed, set())
         self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
         self.assertFalse((case.state / 'halted.json').exists() or (case.state / 'run.json').exists())
 
@@ -773,13 +762,47 @@ class RebuildTest(unittest.TestCase):
         self.committed()
 
     def assert_the_rebuild_can_start_over(self):
-        case = self.case
-        self.assertFalse((case.state / 'run.json').exists() or case.permit.exists() or case.worker_running)
-        case.alerts.clear()
-        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
-        self.assertEqual(self.rebuild(), release.EXIT_HALTED)
-        self.assertEqual(case.result(), f'waiting {NEW} restore')
+        self.assertFalse((self.case.state / 'run.json').exists() or self.case.permit.exists() or self.case.worker_running)
+        self.start_over('tenant_one')
         self.committed(tenants=len(self.upgrades()) + 1)
+
+    # --- starting over with the restored databases in place ----------------------------------------------------------
+    def allow_connections(self, allowed, *names):
+        """The statement the README gives the operator, run on the database server; ``names`` are what the registry binds."""
+        statement = 'ALTER DATABASE \\"$db\\" ALLOW_CONNECTIONS ' + allowed
+        self.assertIn(statement, (test_release.REPOSITORY / 'deploy/release/README.md').read_text(encoding='utf-8'))
+        for name in names:
+            sql = statement.replace('\\"', '"').replace('$db', name) + ';\n'
+            self.assertEqual(self.case.postgres.run(sql, self.case), (0, ''))
+
+    def start_over(self, *names):
+        """README, "Starting over with the restored databases in place", up to the second call."""
+        case = self.case
+        case.alerts.clear()  # the failure's own alert was sent when it ended
+        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+        self.allow_connections('false', *names)
+        self.assertEqual(self.rebuild(), release.EXIT_HALTED, case.result())
+        self.assertEqual(case.result(), f'waiting {NEW} restore')
+        self.allow_connections('true', *names)
+
+    def test_a_first_call_beside_open_restored_databases_is_refused_by_name_and_the_start_over_still_works(self):
+        case = self.case
+        self.waiting(self.two_tenants())
+        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)  # the operator abandons the wait
+        self.assertEqual(self.rebuild(), release.EXIT_REFUSED)
+        self.assertEqual(case.result(), 'refused runtime_role_rejected')
+        self.assertIn('unbound_database_granted: tenant_one, tenant_two', case.log_stream.getvalue())
+        self.start_over('tenant_one', 'tenant_two')
+        self.committed(tenants=2)
+
+    def test_a_restored_database_left_closed_is_refused_by_the_second_call_with_nothing_changed(self):
+        self.waiting()
+        self.assertEqual(self.case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+        self.allow_connections('false', 'tenant_one')
+        self.assertEqual(self.rebuild(), release.EXIT_HALTED)
+        self.refused('tenant_database_closed')
+        self.allow_connections('true', 'tenant_one')
+        self.committed()
 
     def test_a_bound_list_that_hangs_after_the_checks_ends_the_rebuild_and_the_restores_stay(self):
         self.waiting()

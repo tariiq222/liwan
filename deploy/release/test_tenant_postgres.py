@@ -166,6 +166,21 @@ class RuntimeRoleOnAClusterTests(unittest.TestCase):
         self.assertEqual({'postgres': 't', 'closed_stray': 't', 'template_stray': 't', 'public_only': 'f'}, entries)
         self.assertIsNone(refusal(self.cluster, self.assertion([*BOUND, *RETIRED, *STRAY])))  # none of IGNORED is in the list given
 
+    def test_a_restored_database_passes_the_check_of_a_list_without_it_only_while_it_accepts_no_connection(self):
+        """The start-over of a rebuild (deploy/release/README.md): its first call binds no tenant, its second binds the restored ones."""
+        others = [*BOUND, *RETIRED, *STRAY]
+        self.cluster.sql('postgres', tenant_create_database_sql('restored_one'))
+        try:
+            self.cluster.sql('postgres', tenant_isolation_sql('restored_one', ODOO_RUNTIME_ROLE))  # what a restore grants
+            self.assertEqual(('unbound_database_granted', 'restored_one'), refusal(self.cluster, self.assertion(others)))
+            self.cluster.sql('postgres', 'ALTER DATABASE "restored_one" ALLOW_CONNECTIONS false')
+            self.assertIsNone(refusal(self.cluster, self.assertion(others)))
+            self.cluster.sql('postgres', 'ALTER DATABASE "restored_one" ALLOW_CONNECTIONS true')
+            self.assertIsNone(refusal(self.cluster, self.assertion([*others, 'restored_one'])))
+            self.assertIn('restored_one', self.cluster.sql('postgres', self.listing, role='odoo').splitlines())  # Odoo serves it again
+        finally:
+            self.cluster.sql('postgres', 'DROP DATABASE restored_one')
+
     def test_the_rule_flags_what_the_odoo_listing_shows_the_role_minus_the_bound_list(self):
         listed = self.cluster.sql('postgres', self.listing, role='odoo').splitlines()
         self.assertEqual(sorted([*BOUND, *RETIRED, *STRAY]), listed)

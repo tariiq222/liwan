@@ -133,6 +133,8 @@ class FakePostgres:
 
     def __init__(self):
         self.databases = {'postgres', 'tenant_one', 'tenant_two', 'liwan_control'}
+        self.restored = set()  # the tenant databases a restore made: it grants the runtime role CONNECT on each (tenant_isolation_sql)
+        self.closed = set()  # databases that accept no connection
         self.oids = {}
         self.next_oid = 100
         isolated = lambda: {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},  # noqa: E731
@@ -229,13 +231,20 @@ class FakePostgres:
             if case.runtime_role_violation:
                 return 'privileged_or_missing_role: odoo'
             bound = set(re.findall(r"'([^']+)'", re.search(r'ARRAY\[(.*?)\]', statement).group(1)))
-            granted = case.stray_databases | set(filter(demo_state.is_ephemeral, self.databases))  # odoo holds CONNECT on every open demo
+            demos = set(filter(demo_state.is_ephemeral, self.databases))  # odoo holds CONNECT on every open demo
+            granted = (case.stray_databases | demos | (self.restored & self.databases)) - self.closed
             stray = sorted(granted - bound) if 'unbound_database_granted' in statement else []
             return f'unbound_database_granted: {", ".join(stray)}' if stray else None
         if statement.startswith(('GRANT', 'REVOKE')):
             return self.require(names[0], True) or self.change_acl(statement, names)
         if statement.startswith('ALTER DATABASE'):
+            if 'ALLOW_CONNECTIONS' in statement:
+                (self.closed.discard if statement.endswith('true') else self.closed.add)(names[0])
             return self.require(names[0], True)
+        if statement.startswith('SELECT datallowconn FROM pg_database'):
+            name = re.search(r"datname = '([^']+)'", statement).group(1)
+            output += [] if name not in self.databases else ['f' if name in self.closed else 't']
+            return None
         if statement.startswith('SELECT 1 / count(*) FROM pg_database WHERE'):
             parked, oid = re.search(r"datname = '([^']+)' AND oid = ([0-9]+)", statement).groups()
             if parked not in self.databases or self.oid(parked) != int(oid):

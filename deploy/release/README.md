@@ -1324,7 +1324,8 @@ for `run`, before the document image is pulled, and nothing skips it.
 `release.env`, the shared compose file and the `current` link (`activate`), starts only `db` and `control-db`, and makes
 the control roles. It records the run as mode `rebuild`, phase `restoring`, and ends with `RESULT: waiting <commit> restore`
 (exit 3, no halt record). No application starts and no worker permit is written. A first call that was killed resumes
-from its journal when the same command is run again, and a rebuild that was abandoned with `rollback` starts over from this call.
+from its journal when the same command is run again, and a rebuild that was abandoned with `rollback` starts over from this call
+(with tenants restored already, as in "Starting over" below).
 
 **Between the calls** the operator restores the control plane into `liwan_control`, recovers the registry, and restores
 each tenant with `restore-original`. `<pool state>` is `/var/lib/liwan-release/<env>/pools/default/state`.
@@ -1363,23 +1364,42 @@ permit, the proof and the cleanup. Neither `served.json` nor the permit is writt
 
 A failure before the open halts like a first deploy: the stack stops, then the databases the canary had closed are opened again
 (after the stop, so no cron of the candidate picks one up on the old schema), the halt record is written, and nothing is served.
-If opening one fails, the halt is `tenant_reopen_failed` (exit 5) with the stack still stopped, and `rollback` repeats it. Run `rollback`, then the first call again (the restored databases,
-filestores and records stay), then the second call. A tenant whose upgrade was half applied is dropped and restored again by
+If opening one fails, the halt is `tenant_reopen_failed` (exit 5) with the stack still stopped, and `rollback` repeats it. Then start over as below (the restored databases,
+filestores and records stay). A tenant whose upgrade was half applied is dropped and restored again by
 hand first. A rebuild killed before the upgrade resumes with the same command and takes the backup hold again; one killed at or
 after `opened` resumes the same way and ends `committed`.
 
 **A failure after the checks and before the stop** (phases `quiescing` and `captured`: the registry stopped answering, for example) ends the
-rebuild without a halt: `rolled back <reason>` (or `refused <reason>`) with the candidate in `failed.json` and no worker started. Run
-`rollback`, then the first call and the second call again. The restored databases, filestores and records stay, so start over in the
-operator-managed form, without `--restore-plan`, also when the rebuild had begun from pinned approvals: the plan was journaled in the run that ended,
-and its restores refuse a target that is occupied.
+rebuild without a halt: `rolled back <reason>` (or `refused <reason>`) with the candidate in `failed.json` and no worker started. The restored
+databases, filestores and records stay. Fix the cause and start over as below.
+
+**Starting over with the restored databases in place.** The first call checks the database role before it knows any tenant, so every
+restored database the `odoo` role can connect to is a stray one to it: it refuses `runtime_role_rejected` with
+`unbound_database_granted: <names>`. The databases are therefore closed to connections for the first call and opened again for the second. No
+application runs in between, and nothing in them changes.
+
+1. `rollback`. It ends what is unfinished and clears the halt and failed records.
+2. Close every database the registry binds, as root (`docker start <LIWAN_RELEASE_PROJECT>-db-1` first when the database is down):
+
+   ```sh
+   for db in $(node /opt/liwan/current/deploy/shared/backup-binding.mjs --databases <LIWAN_TENANT_REGISTRY_DIR>/registry.json); do
+     docker exec <LIWAN_RELEASE_PROJECT>-db-1 psql -U postgres -d postgres -c "ALTER DATABASE \"$db\" ALLOW_CONNECTIONS false"
+   done
+   ```
+
+   A `does not exist` answer for a retired tenant is expected: its database is not restored.
+3. The first call, in the operator-managed form: without `--restore-plan` and its confirmations, also when the rebuild had begun from pinned
+   approvals. The plan was journaled in the run that ended, and with it the call refuses a registry that holds data. It ends
+   `waiting <commit> restore`. If it was made too early and refused, go back to step 1: the refusal is recorded in `failed.json`.
+4. The same loop with `ALTER DATABASE \"$db\" ALLOW_CONNECTIONS true`. The second call refuses one that is still closed (`tenant_database_closed`).
+5. The second call. It restores nothing: it reads the records of the restores that were made.
 
 **A failure during or after the control migration.** The rebuild takes no snapshot of `liwan_control` and the run keeps no
 note that its migration started, so the second call cannot tell a restored control database from one the failed attempt already
 migrated: the record still says verified. A halt in `starting`, or in `upgrading` with the `control-migrate` command in the
 log, leaves it migrated. Do this by hand before the second call:
 
-1. `rollback`, then the first call again (it starts `control-db` and leaves the control services stopped).
+1. Steps 1 to 4 of "Starting over" above (the first call starts `control-db` and leaves the control services stopped).
 2. Drop the database as the bootstrap superuser, in the form the release uses for its own queries:
    `docker compose -p liwan-control -f /opt/liwan/current/deploy/control-plane/compose.production.yml -f /opt/liwan/current/deploy/control-plane/compose.host-link.yml --env-file <LIWAN_SHARED_ENV_FILE> --env-file <pool state>/release.env exec -T control-db psql -U liwan_control -d postgres -c 'DROP DATABASE liwan_control WITH (FORCE)'`.
 3. Remove the old record: `rm -r <pool state>/runs/<commit>/restore/control` (`--scratch-root` refuses a path that exists).
