@@ -12,6 +12,7 @@ connects as and no grant to a role missing from the host is needed.
 """
 from __future__ import annotations
 
+import http.client
 import inspect
 import json
 import os
@@ -33,6 +34,7 @@ from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from deploy import s3_client
 from deploy.backup import bucket
 from deploy.backup.artifact import (
     CONTENTS_MEMBER, DATABASE_MEMBER, MANIFEST_NAME, OBJECTS_DIRECTORY, footprints, tar_members,
@@ -41,7 +43,7 @@ from deploy.backup.bucket import BUCKET_REFERENCE_SEPARATOR
 from deploy.backup.capture import RTO_SECONDS
 from deploy.backup.disk_space import STORAGE_RESERVE_BYTES, Disk, require_restore_storage, space_for
 from deploy.backup.dump import build_pg_restore_table_argv
-from deploy.backup.errors import BackupError, BackupHeldError, StorageInsufficientError, require
+from deploy.backup.errors import BackupError, BackupHeldError, NamedRefusalError, StorageInsufficientError, require
 from deploy.backup.lock import ReleaseHold, lock_directory
 from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, BackupManifest, as_utc, parse_stamp, require_tenant
 from deploy.backup.recover import FetchedArtifact, PinnedArtifact, fetch_artifact, pin_artifact, require_pinned, select_pinned
@@ -276,7 +278,8 @@ for _,name,checksum,size in attachments:
 #
 # One tenant's newest retention artifact is restored under the database name and filestore its published registry
 # binding names, on a host whose database and filestore are gone. Everything it creates this run is removed again when a
-# stage or the read-back fails, and nothing that existed before the run is ever dropped or overwritten.
+# stage or the read-back fails, and nothing that existed before the run is ever dropped or overwritten. The attachment
+# bucket is either empty and filled from the artifact, or, for a workspace that moves to another host, kept: only read.
 # ---------------------------------------------------------------------------------------------------------------------
 
 RECORD_SCHEMA_VERSION = 1
@@ -295,6 +298,9 @@ STOPPED_STATES = ('exited', 'dead')
 TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 WORK_DIRECTORY_PREFIX = '.restore-original-'
 WORK_DIRECTORY_MODE = 0o700
+# What a record says was done with the attachment bucket: it had to be empty, or it was kept and only read.
+BUCKET_MODE_EMPTY = 'empty'
+BUCKET_MODE_KEEP = 'keep'
 # One stage may take the whole recovery budget: at 50 MB/s that is a database or a filestore of 700 GB.
 STAGE_TIMEOUT_SECONDS = RTO_SECONDS
 # The PostgreSQL clients run inside a `db` container, so the password reaches libpq through the service environment only.
@@ -323,6 +329,22 @@ class RestoreStageError(BackupError):
     def __init__(self, stage: str, reason: str) -> None:
         super().__init__(f'restore stage {stage} failed: {reason}')
         self.stage, self.reason = stage, reason
+
+
+class KeptBucketUnprovenError(NamedRefusalError):
+    """The bucket to keep does not hold every external object of the artifact, byte for byte.
+
+    The message carries counts only: an attachment key is tenant data. ``unconfirmed`` is an object the bucket holds with
+    another size, or one this run could not read: the storage client reports both as one failure. The second may be a
+    passing fault of the provider (HTTP 500, a dropped connection, a truncated body), because only what the client calls
+    transient (HTTP 429, 502, 503 and 504, a timeout) ends the run as :class:`deploy.s3_client.TransientStorageError`.
+    """
+
+    CODE = 'kept_bucket_unproven'
+
+    def __init__(self, missing: int, altered: int, unconfirmed: int) -> None:
+        super().__init__(f'the bucket to keep does not prove the external objects of the artifact: {missing} missing, '
+                         f'{altered} altered, {unconfirmed} of another size or unreadable')
 
 
 @dataclass(frozen=True)
@@ -375,9 +397,15 @@ class RestoreRequest:
     captured_at: str | None = None
     attachment_storage: TenantStorage | None = field(default=None, repr=False)
     artifact_ref: PinnedArtifact | None = None
+    keep_bucket: bool = False  # the workspace moves to another host: its bucket is proven and never written
 
     def __post_init__(self) -> None:
         require_tenant(self.tenant)
+        require(not self.keep_bucket or (self.attachment_storage is not None and self.attachment_storage.original is not None),
+                '--keep-bucket needs a configured original attachment bucket for this tenant')
+        # The newest artifact may predate the lock of the old copy: its later rows would be lost without a sign.
+        require(not self.keep_bucket or self.artifact_ref is not None,
+                '--keep-bucket needs --artifact-ref: the pin of the capture taken after the old copy was locked')
         require(self.captured_at is None or self.artifact_ref is None,
                 '--captured-at and --artifact-ref are mutually exclusive')
         require(0 < len(self.reason) <= MAX_REASON_CHARACTERS and self.reason.isprintable(),
@@ -748,6 +776,10 @@ class _OriginalRestore:
             return self.mutate(fetched, integrity, work_path, index, target)
 
     def prepare_bucket(self, artifact_dir: Path, work: Path, index: dict[str, str]) -> bucket.TenantBucket | None:
+        """The tenant's own bucket once the dump's record matches the trusted binding, or None without external objects.
+
+        The bucket must be empty, or with ``keep_bucket`` hold every external object of the artifact already.
+        """
         external_keys = [key for key in index if bucket.is_external_key(key)]
         storage = self.request.attachment_storage
         restore_argv = build_pg_restore_table_argv(table='fs_storage', container=True)
@@ -767,7 +799,8 @@ class _OriginalRestore:
                     'the artifact has an unexpected storage binding')
             remote = storage.original_bucket()
             require_storage_record(rows, storage.original, require_runtime_keys=True)
-            remote.require_empty()
+            if not self.request.keep_bucket:
+                remote.require_empty()
         finally:
             script.unlink()
         self.bucket_binding_verified = True
@@ -776,7 +809,27 @@ class _OriginalRestore:
         target = bucket.TenantBucket(None, remote, STORAGE_CODE)
         for key in external_keys:
             target.remote_key(key)
+        if self.request.keep_bucket:
+            self.prove_kept_objects(target, artifact_dir / OBJECTS_DIRECTORY, {key: index[key] for key in external_keys})
         return target
+
+    def prove_kept_objects(self, target: bucket.TenantBucket, objects: Path, digests: dict[str, str]) -> None:
+        """Read every external object back from the bucket and compare it with the artifact; nothing is written."""
+        missing = altered = unconfirmed = 0
+        for key, digest in digests.items():
+            try:
+                if target.readback_sha256(key, (objects / key).stat().st_size) != digest:
+                    altered += 1
+            except s3_client.TransientStorageError:
+                raise  # says nothing about the object: the operator runs the command again
+            except s3_client.ObjectNotFound:
+                missing += 1
+            except (s3_client.StorageError, http.client.HTTPException):
+                # A storage message can name the key, so only the count goes on; the transport lets a broken HTTP answer through.
+                unconfirmed += 1
+        if missing or altered or unconfirmed:
+            raise KeptBucketUnprovenError(missing, altered, unconfirmed)
+        self.bucket_objects_verified = len(digests)
 
     def mutate(self, fetched, integrity, work: Path, index: dict[str, str], target: bucket.TenantBucket | None) -> dict[str, object]:
         verified, failure, checks = False, None, None
@@ -824,7 +877,7 @@ class _OriginalRestore:
         self.unpack_files(fetched, work, index)
         try:
             checks = read_back(self.query, lambda: self.check_attachments(fetched, index, target), integrity)
-            if checks['verified'] and target is not None:
+            if checks['verified'] and target is not None and not self.request.keep_bucket:
                 self.require_still_not_served()
                 target.remote.require_empty()
                 self.bucket_writes_attempted = True
@@ -948,6 +1001,7 @@ class _OriginalRestore:
             'elapsed_seconds': elapsed,
             'data_loss_window_seconds': (self.started_at - captured_at).total_seconds(),
             'checks': (checks or {}).get('checks', {}),
+            'bucket_mode': BUCKET_MODE_KEEP if self.request.keep_bucket else BUCKET_MODE_EMPTY,
             'bucket_references': self.bucket_references,
             'bucket_objects_verified': self.bucket_objects_verified,
             'bucket_binding_verified': self.bucket_binding_verified,

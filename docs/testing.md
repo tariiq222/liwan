@@ -255,8 +255,8 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   --modules` prints the list (empty means all).
 - `odoo` still installs the whole release but runs only the affected modules' tests, split by test weight over
   as few shards as the weight and planning units need: one shard per sixth of the release's total test weight, up to 6,
-  dividing any module heavier than the mean shard by test file (`shard_count_for` and `shard_numbers` in
-  `tools/odoo_shards.py`). The scope job passes the list to the shards as `ODOO_TEST_MODULES`
+  dividing any module heavier than the mean shard by test file, except those in `WHOLE_MODULES`
+  (`shard_count_for` and `shard_numbers` in `tools/odoo_shards.py`). The scope job passes the list to the shards as `ODOO_TEST_MODULES`
   (`ODOO_TEST_MODULES=a,b deploy/ci/odoo.sh --shard k/N`).
 - `odoo-app-standalone` and `odoo-bridge` run only the applications and bridges among the affected modules
   (a bridge is affected through either side); with none, the stage is not selected, and `ci-result` does not
@@ -382,13 +382,17 @@ a dependency. The lightest shard of the plan (shard 1 of a single-shard run; `to
 registries, so it never shares the release database or the release list) and the vendor addon `liwan_platform_center` (`vendor/odoo-addons/`, never in the release) the same way. Shard 1 (or a single-shard run) also runs `tools/test_odoo_override_signatures.py` against the pinned Odoo checkout (it skips in `static`, which has none) and `tools/test_odoo_shards.py` to verify the file-tag selector against Odoo's real `TagsSelector`: the signature test fails when the stock signature or body behind one of our private-method overrides of a stock model differs from `tools/odoo_override_signatures.json`, and the record is refreshed, reviewed in the diff, with `python3 -B tools/odoo_override_signatures.py --write`. Every shard installs the whole release module list on
 its own Postgres service, runs only its share of the tests (`--test-tags`) so cross-module behaviour is exercised in
 each, and prints Odoo's per-module test statistics (`odoo.tests.stats` lines) to the job log after each test run.
-`tools/odoo_shards.py` weights modules and test files by their `def test_` counts times `COST_FACTOR` (seconds per
-test relative to the median module, measured for `liwan_finance`, `liwan_hr`, `liwan_pmo` and four bridges; the comment
-in `tools/odoo_shards.py` records how; refit the factors when the shard times drift apart), planning each unit as
+`tools/odoo_shards.py` weights modules and test files by their static `test_` method counts (each subclass's own
+`test_` methods, plus methods inherited from resolved same-addon base classes only when the class sets, or inherits
+from them, `allow_inherited_tests_method = True`) times `COST_FACTOR` (measured seconds per static test
+relative to the median module across CI `odoo.tests.stats`, fitted 2026-12-23 for modules with at least 20 static tests
+that differ from 1 by more than 1.4x; the comment in `tools/odoo_shards.py` records the run and method; refit the
+factors when the shard times drift apart), planning each unit as
 either a whole module or a test file (`<module>/tests/test_*.py`) of a split module. Any module heavier than the mean
 shard weight (total weight divided by the shard count) with at least two test files is cut automatically into the
 fewest balanced groups of whole test files that fit that mean (today dividing `liwan_finance` across two of the six
-`odoo` shards, while a single-shard run splits nothing), and those groups and remaining whole modules are assigned
+`odoo` shards, while a single-shard run splits nothing), except the modules in `WHOLE_MODULES`, whose file weights do not
+show where their time goes, and those groups and remaining whole modules are assigned
 greedily, heaviest first, to the lightest shard; `python3 -B tools/odoo_shards.py plan` shows the split and its
 weights. A split module must collect its tests through `import_all_tests(__name__)` in `tests/__init__.py` with no
 tests outside `tests/test_*.py`, or `tools/odoo_shards.py` refuses with an error naming the module. Run one shard
@@ -432,8 +436,9 @@ refusing with 403 `module_disabled`. An answering module's routes must return 2x
 the probe does not invent) and it must serve at least one such route; the routes of a switched-off side must
 refuse with 403 `feature_not_included`, and a module asked to answer needs at least one 2xx; a bridge's routes with one side off, and a shared service's routes
 (gated by the keys applications register, so closed with the application side) may refuse but never fail
-with a 5xx. It checks the route surface, not bridge-specific fields inside a side's responses: those stay with
-the bridge's own tests. Run one locally with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`, for example
+with a 5xx. A route with `auth='integration_key'` is for a key and never for a session: it must answer the probe user
+404 in every case and does not count as an answer. It checks the route surface, not bridge-specific fields inside a side's
+responses: those stay with the bridge's own tests. Run one locally with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`, for example
 `deploy/ci/odoo-app-standalone.sh liwan_hr` or `deploy/ci/odoo-bridge.sh liwan_tasks_pmo`. The
 control-plane PostgreSQL suites run serially because they share their isolated scratch databases. The stage also runs
 a Mailpit service (`LIWAN_MAILPIT_SMTP_PORT`, `LIWAN_MAILPIT_API_PORT`; locally

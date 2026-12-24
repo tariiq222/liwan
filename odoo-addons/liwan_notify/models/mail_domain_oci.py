@@ -106,7 +106,13 @@ class LiwanMailDomainOci(models.AbstractModel):
 
     @api.model
     def _liwan_call(self, method, url, body=None, params=None):
-        """One signed call; the decoded JSON body (``{}`` when empty). Any failure is a ``MailProviderError`` with its status."""
+        """One signed call; the decoded JSON body (``{}`` when empty). Any failure is a ``MailProviderError`` with its status.
+
+        A demo makes no call, whoever asks: ``demo_external_disabled`` with status 403.
+        """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            msg = 'demo_external_disabled'
+            raise MailProviderError(msg, 403)
         if not self._liwan_configured():
             msg = 'the mail provider is not configured'
             raise MailProviderError(msg)
