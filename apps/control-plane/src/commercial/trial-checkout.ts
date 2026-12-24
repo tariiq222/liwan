@@ -3,6 +3,7 @@ import { riyadhDate } from '@liwan/commercial-contracts'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { randomUUID } from 'node:crypto'
 import { transaction } from '../db.js'
+import { billingFedSql } from '../entitlements/billing-fed.js'
 import { dateOnly } from './date-only.js'
 import { pushCommercialExpiry } from './expiry-push.js'
 import { claimUnderReviewSql, trialHeldSql } from './invoice-due.js'
@@ -143,11 +144,13 @@ const AUDIT_LAG = "interval '5 minutes'"
 
 /**
  * After a maintenance of the workspace: a trial deadline that could not be pushed while it was closed (`trial.expiry_push_failed`, which nothing retries) is
- * sent as it stands now. Nothing is sent when no push failed since the last maintenance opened or a later push already carries the deadline.
+ * sent as it stands now. Nothing is sent when no push failed since the last maintenance opened, when a later push already carries the deadline, or when
+ * another source feeds the workspace by now: its trial, though still written on the subscription, is not enforced there any more.
  */
 export async function resendMissedTrialEnd(pool: Pool, tenantId: string): Promise<void> {
   await transaction(pool, async client => {
-    const subscription = (await client.query('SELECT id,trial_ends_at,trial_outcome,COALESCE(suspended_from,state) AS state FROM subscriptions WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE', [tenantId])).rows[0]
+    const subscription = (await client.query(`SELECT s.id,s.trial_ends_at,s.trial_outcome,COALESCE(s.suspended_from,s.state) AS state FROM subscriptions s
+      WHERE s.tenant_id=$1 AND ${billingFedSql('s')} ORDER BY s.created_at DESC,s.id DESC LIMIT 1 FOR UPDATE OF s`, [tenantId])).rows[0]
     if (!subscription) return
     const missed = (await client.query(`SELECT a.metadata->>'order_id' AS order_id FROM audit_events a
       WHERE a.action='trial.expiry_push_failed' AND a.subject=$1::text

@@ -33,7 +33,7 @@ import { queueWorkspaceLookup, runWorkspaceLookups, WORKSPACE_LOOKUP_NOTICE_KIND
 import type { Config } from '../config.js'
 import { createPool, migrate, transaction } from '../db.js'
 import { recordStatusPushed } from '../entitlements/lifecycle.js'
-import { declareWriter, type TenantSource } from '../entitlements/source.js'
+import { declareWriter, switchSource, type TenantSource } from '../entitlements/source.js'
 import { insertRelease, markApplied } from '../entitlements/store.js'
 import { moveVendorSuspension } from '../entitlements/vendor-suspension.js'
 import { dispatchSharedOnce } from '../shared/job-dispatcher.js'
@@ -694,6 +694,17 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
         await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1", [w.id])
         await on(w.id); await off(w.id)
         expect(await deadlines(w)).toHaveLength(1)
+      })
+
+      it('is not sent to a workspace the team feeds by now, though its subscription still runs a trial', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const w = await trialing()
+        await on(w.id)
+        await push(w)
+        await transaction(pool, client => switchSource(client, { tenantId: w.id, to: 'manual', actor: 'cli:alice', reason: 'By hand from now on' }))
+        await off(w.id)
+        expect(await jobs(w)).toEqual([])
+        expect(await failures(w)).toHaveLength(1)
       })
 
       it('is sent by a second --off when the first one died after its commit', async () => {
