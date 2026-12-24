@@ -488,7 +488,7 @@
     {
       "addon": "liwan_customers",
       "file": "odoo-addons/liwan_customers/models/res_partner.py",
-      "line": 100,
+      "line": 145,
       "class": "ResPartner",
       "model": "res.partner",
       "method": "_fields_sync",
@@ -1014,7 +1014,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 275,
+      "line": 306,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -1042,7 +1042,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 291,
+      "line": 322,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",
@@ -2457,6 +2457,25 @@
       ]
     },
     {
+      "addon": "liwan_payments_customers",
+      "file": "odoo-addons/liwan_payments_customers/models/payment_transaction.py",
+      "line": 8,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_create_payment",
+      "stock": [
+        {
+          "module": "account_payment",
+          "file": "addons/account_payment/models/payment_transaction.py",
+          "line": 133,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, **extra_create_values",
+          "body_sha256": "bf4c557aabfde16e"
+        }
+      ]
+    },
+    {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_attachment.py",
       "line": 63,
@@ -3195,7 +3214,7 @@
     {
       "addon": "liwan_sales_subscriptions",
       "file": "odoo-addons/liwan_sales_subscriptions/models/payments.py",
-      "line": 29,
+      "line": 34,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
