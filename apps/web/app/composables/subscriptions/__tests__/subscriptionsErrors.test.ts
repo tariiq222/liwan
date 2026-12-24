@@ -34,7 +34,7 @@ describe('subscriptionRefusalKey', () => {
 describe('subscriptionChangedPeriod', () => {
   it('reads the period the server reports, only from a period_changed conflict', () => {
     const named = { requested_period_start: '2026-12-01', requested_period_end: '2026-12-31' }
-    const nothingDue = new ApiError(409, 'conflict', 'x', undefined, { reason: 'nothing_due', ...named, period_start: '2027-01-01', period_end: '2027-01-31' })
+    const nothingDue = new ApiError(409, 'conflict', 'x', undefined, { reason: 'nothing_due', ...named, period_start: null, period_end: null })
     expect(subscriptionSettleRefusal(nothingDue)).toMatchObject(named)
     expect(subscriptionChangedPeriod(nothingDue)).toBeNull()
     expect(subscriptionSettleRefusal(conflict('nothing_due'))).toBeNull()
@@ -43,9 +43,11 @@ describe('subscriptionChangedPeriod', () => {
     expect(subscriptionChangedPeriod(changed)).toEqual({ period_start: '2027-01-01', period_end: '2027-01-31' })
     expect(subscriptionChangedPeriod(conflict('nothing_due'))).toBeNull()
     expect(subscriptionChangedPeriod(null)).toBeNull()
-    const empty = conflict('period_changed')
-    expect(subscriptionChangedPeriod(empty)).toBeNull()
-    expect(subscriptionRefusalKey(empty)).toBe('subscriptions.errors.conflict.other')
+    const nameless = new ApiError(409, 'conflict', 'x', undefined, { reason: 'period_changed', ...named, period_start: null, period_end: null })
+    for (const empty of [conflict('period_changed'), nameless]) {
+      expect(subscriptionChangedPeriod(empty)).toBeNull()
+      expect(subscriptionRefusalKey(empty)).toBe('subscriptions.errors.conflict.other')
+    }
   })
 })
 

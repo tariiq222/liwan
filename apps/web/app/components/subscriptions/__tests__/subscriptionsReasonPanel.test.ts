@@ -87,8 +87,8 @@ function mount(props: Record<string, unknown>, run: (args: unknown) => Promise<u
 }
 
 const named = { requested_period_start: '2026-12-01', requested_period_end: '2026-12-31' }
-const refused = (reason: string) => new ApiError(409, 'conflict', 'x', undefined, { reason, ...named, period_start: '2027-01-01', period_end: '2027-01-31' })
-const periodChanged = () => refused('period_changed')
+const refused = (reason: string, period_start: string | null = null, period_end: string | null = null) => new ApiError(409, 'conflict', 'x', undefined, { reason, ...named, period_start, period_end })
+const periodChanged = () => refused('period_changed', '2027-01-01', '2027-01-31')
 const requested = (locale: 'ar' | 'en') => messages[locale].subscriptions.errors.requestedPeriod.replace('{start}', '01/12/2026').replace('{end}', '31/12/2026')
 
 describe('SubscriptionsReasonPanel settling a period', () => {
