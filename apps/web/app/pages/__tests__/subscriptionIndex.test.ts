@@ -57,7 +57,7 @@ async function mountPage(view: Record<string, unknown> | null, capabilities = ['
     app.component(name, Vue.defineComponent({
       name, inheritAttrs: false,
       setup(_, { attrs, slots }) {
-        return () => Vue.h('div', { 'data-component': name, 'data-testid': attrs['data-testid'] as string | undefined, 'data-state': attrs['data-state'] as string | undefined, 'data-to': attrs.to as string | undefined },
+        return () => Vue.h('div', { 'data-component': name, 'data-testid': attrs['data-testid'] as string | undefined, 'data-state': attrs['data-state'] as string | undefined, 'data-to': attrs.to as string | undefined, 'data-kinds': attrs.kinds ? String(attrs.kinds) : undefined },
           [[attrs.title, attrs.label, attrs.value].filter(Boolean).join(' '), slots.default?.(), slots.actions?.()])
       },
     }))
@@ -90,6 +90,27 @@ describe('the subscription page of a workspace on the free base', () => {
     const pending = { id: 'o1', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false }
     const { html } = await mountPage(sub({ on_free_base: true, pending_order: pending }))
     expect(html).toContain('data-state="awaiting_payment"')
+  })
+})
+
+describe('what the customer may ask the Liwan team', () => {
+  it('offers a trial request in place of a link to start one when there is no subscription', async () => {
+    const { html } = await mountPage(null)
+    expect(html).toContain('data-kinds="app_trial"')
+    expect(html).not.toContain('startSetup'); expect(html).not.toContain('subscription_change')
+  })
+  it('offers a change and a cancellation for a running subscription', async () => {
+    const { html } = await mountPage(sub())
+    expect(html).toContain('data-kinds="subscription_change,subscription_cancel"')
+  })
+  it.each([
+    ['a first order never paid', sub({ state: 'pending', applied: null })],
+    ['a cancelled subscription', sub({ state: 'cancelled' })],
+    ['a scheduled cancellation', sub({ cancellation: { effective_on: '2026-12-01' } })],
+    ['the free base', sub({ on_free_base: true })],
+  ])('offers only a change for %s', async (_name, view) => {
+    const { html } = await mountPage(view)
+    expect(html).toContain('data-kinds="subscription_change"')
   })
 })
 

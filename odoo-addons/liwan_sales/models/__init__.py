@@ -15,6 +15,7 @@ from . import (
     reports_service,
     res_users,
     sale_order,
+    sale_order_line,
     sale_report,
     sales_service,
     sales_settings,

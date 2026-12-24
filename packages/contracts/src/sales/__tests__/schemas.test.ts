@@ -26,16 +26,17 @@ const ITEM = {
   salesperson: { id: 2, name: 'Maha', user_id: 2 }, validity_date: '2026-12-14', date: '2026-11-14T08:00:00Z', terms: '',
   currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 180, amount_tax: 27, amount_total: 207,
 }
-const ORDER = { ...ITEM, lines: [SECTION, LINE], actions: ACTIONS, resend_refused: false }
+const ORDER = { ...ITEM, lines: [SECTION, LINE], actions: ACTIONS, resend_refused: false, support_refused: false }
 
 describe('SalesOrderSchema', () => {
   it('accepts the serializer fields and refuses any other', () => {
     expect(SalesOrderSchema.parse(ORDER)).toEqual(ORDER)
     expect(Object.keys(SalesOrderSchema.shape).sort()).toEqual([
       'actions', 'amount_tax', 'amount_total', 'amount_untaxed', 'currency', 'customer', 'customer_answer', 'date', 'delivery', 'expired', 'id', 'invoicing', 'lines',
-      'locked', 'number', 'opportunity', 'payment', 'resend_refused', 'salesperson', 'source', 'state', 'terms', 'validity_date',
+      'locked', 'number', 'opportunity', 'payment', 'resend_refused', 'salesperson', 'source', 'state', 'support_refused', 'terms', 'validity_date',
     ])
     expect(() => SalesOrderSchema.parse({ ...ORDER, resend_refused: undefined })).toThrow()
+    expect(() => SalesOrderSchema.parse({ ...ORDER, support_refused: undefined })).toThrow()
     expect(() => SalesOrderSchema.parse({ ...ORDER, state: 'sale' })).toThrow()
     expect(() => SalesOrderSchema.parse({ ...ORDER, source: 'shop' })).toThrow()
     expect(() => SalesOrderSchema.parse({ ...ORDER, actions: { ...ACTIONS, print: true } })).toThrow()

@@ -57,7 +57,7 @@ watch(() => order.value?.state, (state, previous) => {
 })
 const canShareLink = computed(() => {
   const current = order.value
-  if (!current || current.source !== 'staff' || current.state === 'cancelled') return false
+  if (!current || current.source !== 'staff' || current.state === 'cancelled' || current.support_refused) return false
   if (!can('sales.quotations.manage')) return false
   return can('sales.documents.assign') || current.salesperson?.user_id === me.value?.id
 })
@@ -303,6 +303,7 @@ const headerTags = computed<PageHeaderTag[]>(() => {
     </template>
     <UAlert v-if="order?.source === 'online'" color="info" variant="subtle" icon="i-lucide-globe" :title="t('sales.record.onlineTitle')" :description="t('sales.record.online')" data-testid="sales-online" />
     <UAlert v-if="sendRefused" color="info" variant="subtle" icon="i-lucide-info" :title="t('sales.record.sendRefused')" data-testid="sales-send-refused" />
+    <UAlert v-if="order?.support_refused" color="info" variant="subtle" icon="i-lucide-info" :title="t('sales.record.supportRefused')" data-testid="sales-support-refused" />
     <UAlert v-if="creditWarning" role="status" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('sales.record.creditWarningTitle')" :description="t('sales.record.creditWarningBody')" data-testid="sales-credit-warning" />
     <UAlert v-if="actionError" role="alert" color="error" variant="subtle" :title="t('sales.record.actionError')" :description="actionMessage" data-testid="sales-action-error" />
     <SharedInlineConfirm

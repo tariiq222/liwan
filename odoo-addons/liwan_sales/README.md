@@ -68,6 +68,9 @@ confirmation share. The finance bridge uses the settings and the staff-shape hoo
 extends `sale.order._liwan_actions` (an order with a posted invoice is not cancelled) and stock's
 `account.move.action_post` (a final invoice that lost the deposit behind a deduction does not post).
 
+`sale.order.liwan_billed_elsewhere` (computed, not stored, false in Sales) says that another application bills the order: a bridge
+overrides `_compute_liwan_billed_elsewhere`, and the three line figures of what is left to invoice and the room for a down payment are 0.
+
 `sale.order._liwan_lines()` is the lines Sales shows, edits and prints: the order lines without the section and the line
 stock adds for a down payment (`is_downpayment`). The staff and public shapes, the lines write (it never names or removes
 such a line), the product-line check and the quotation PDF (`_get_order_lines_to_report`, for a staff document) all use it,
@@ -150,6 +153,13 @@ the routes authorise each move from it.
 
 A `sent` staff document confirms and cancels as a `draft` does, and only a `draft` is edited: staff reopen a sent
 quotation to change it and send it again.
+
+The vendor support account prepares an order billed by another application (`liwan_billed_elsewhere`) and the customer's own
+staff commit to it. For support, send, share-link, confirm, cancel and the reopen of a `sent` one (it erases the customer's
+answer and closes their page) are 403 `support_cannot_decide`, their `actions` are false and `support_refused` is true; it
+still edits a draft, reopens a cancelled one, assigns and duplicates. `sale.order.action_confirm` holds the same guard for
+every other path into a confirmation. The send or the share that opens the customer's page of such an order gives it a new
+access token, so a link taken while it was an ordinary quotation answers nothing.
 
 A move outside the table is 403 `transition_forbidden`; a document the caller cannot read is 404; a document that is
 not theirs to write is 403 `forbidden`. Confirm and send on an expired quotation are 422 `quotation_expired`, ahead of
@@ -382,7 +392,8 @@ holds may go back (`amount_refundable`); a confirmed one keeps its total, as an 
 ### Money due back
 
 Any money a quotation holds once it is cancelled (declined included), expired or reopened to a draft is due back, whatever
-its amount: `held` names the state, `amount_to_refund` equals `amount_refundable`, and each payment that arrives on such a
+its amount. A reopened quotation counts as a draft until staff send or share it again, also when a pending payment moved it
+to `sent` meanwhile. `held` names the state, `amount_to_refund` equals `amount_refundable`, and each payment that arrives on such a
 quotation gets one chatter note. Sending it again does not confirm it (see "Sending again").
 
 ### What each page says

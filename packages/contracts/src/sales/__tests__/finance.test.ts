@@ -23,6 +23,7 @@ const ORDER = {
   amount_untaxed: 0, amount_tax: 0, amount_total: 0, lines: [],
   actions: { edit: false, confirm: false, cancel: true, reopen: false, lock: true, unlock: false, duplicate: true, assign: false, send: false },
   resend_refused: false,
+  support_refused: false,
 }
 const INVOICE = {
   id: 9, number: null, state: 'draft', kind: 'down_payment', payment_state: 'not_paid', invoice_date: null, invoice_date_due: '2026-11-30',
@@ -50,7 +51,7 @@ describe('the invoicing of an order', () => {
   })
 
   it('does not change the list row', () => {
-    const { lines: _lines, actions: _actions, resend_refused: _refused, ...row } = ORDER
+    const { lines: _lines, actions: _actions, resend_refused: _refused, support_refused: _support, ...row } = ORDER
     expect(SalesOrderListSchema.parse({ items: [row], total: 1 }).items).toHaveLength(1)
     expect(() => SalesOrderListSchema.parse({ items: [{ ...row, invoicing: INVOICING }], total: 1 })).toThrow()
   })

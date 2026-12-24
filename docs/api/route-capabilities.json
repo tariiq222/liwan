@@ -865,6 +865,22 @@
       "handler": "delete_stakeholder",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.quotations.manage",
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "clear_terms",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/tasks/{task_id}/attachments/{attachment_id}": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -7997,6 +8013,22 @@
       "handler": "order_pdf",
       "no_capability_reason": null
     },
+    "GET /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "get_terms",
+      "no_capability_reason": null
+    },
     "GET /api/v1/sales/reports/breakdown": {
       "addon": "liwan_sales",
       "auth": "user",
@@ -8251,6 +8283,38 @@
         "subscriptions.enabled"
       ],
       "handler": "get_subscription",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}/contract": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "get_contract",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}/contract/pdf": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "contract_pdf",
       "no_capability_reason": null
     },
     "GET /api/v1/subscriptions/{subscription_id}/log": {
@@ -18904,6 +18968,22 @@
         "pmo.enabled"
       ],
       "handler": "reorder_stages",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.quotations.manage",
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "set_terms",
       "no_capability_reason": null
     },
     "PUT /api/v1/setup/progress": {

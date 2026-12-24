@@ -169,7 +169,8 @@ class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
     def test_support_creates_a_project_without_naming_a_manager(self):
         self.set_completion_default('project_manager')
         self.as_support()
-        self.assertIsNone(self.api('GET', '/api/v1/settings/projects/create-defaults').json()['default_manager_id'])
+        # url_open, not api: the recorded contract sample of this route is the ordinary manager's answer.
+        self.assertIsNone(self.url_open('/api/v1/settings/projects/create-defaults').json()['default_manager_id'])
         created = self.api('POST', '/api/v1/projects', {'name': 'Open manager'})
         self.assertEqual((created.status_code, created.json().get('manager')), (201, None), created.text)
         self.assertEqual(created.json()['completion_approval'], 'project_manager')
