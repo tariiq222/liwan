@@ -69,6 +69,8 @@ describe('managed registration HTTP slice', () => {
         tenant.operations_enabled = params[0]
         return { rowCount: 1, rows: [tenant] }
       }
+      // No registered target here ever had a route on the shared runtime.
+      if (sql.startsWith('SELECT t.hosting_model FROM tenants t JOIN shared_registry_bindings')) return { rowCount: 0, rows: [] }
       if (sql.startsWith('UPDATE tenants SET status=')) return { rowCount: 1, rows: [] }
       if (sql.startsWith('INSERT INTO tenants')) {
         const row = { id: randomUUID(), name: params[1], commercial_mode: params[2], hosting_model: params[3], inventory_target: params[4], catalog_version: params[5], catalog_tier: params[6], status: 'registered', operations_enabled: params[7] }

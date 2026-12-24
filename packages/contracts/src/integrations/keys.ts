@@ -13,6 +13,7 @@ export const IntegrationKeyScopeSchema = z.enum([
   'subscriptions.delivery.write',
   'subscriptions.usage.write',
   'crm.leads.reference.write',
+  'finance.paid_invoices.read',
 ])
 
 /** The only scopes a publishable (browser) key may hold. */

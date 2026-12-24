@@ -14,7 +14,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 
 const parsed = computed(() => parseInboxReportRoute(route.query, INBOX_TEMPLATE_ANALYTICS_MAX_DAYS))
 const channels = useInboxReportChannels(() => localIsoDay(), hydrated)
@@ -29,7 +29,7 @@ const analytics = useInboxTemplateAnalytics(() => channelId.value ? { channel_id
 // The billing currency of the amounts spent comes with the cost report of the same channel.
 const cost = useInboxCostReport(() => ({ ...range.value, ...(channelId.value ? { channel_id: channelId.value } : {}) }), () => hydrated.value && !!channelId.value)
 // Whether Meta's opt-in is on is a channel health fact, readable by whoever administers the channel.
-const channel = useInboxChannel(() => can('inbox.channels.manage') && hydrated.value ? channelId.value : null)
+const channel = useInboxChannel(() => canView('inbox.channels.manage') && hydrated.value ? channelId.value : null)
 const insightsOff = computed(() => channel.data.value?.health.template_insights_enabled === false)
 const detailQuery = computed(() => serializeInboxReportRoute({ ...filters.value, departmentId: null, agentId: null }))
 const tags = computed(() => [
@@ -54,7 +54,7 @@ const tags = computed(() => [
       <UAlert
         v-if="insightsOff" class="col-span-full" color="info" variant="subtle" icon="i-lucide-info" :title="t('inbox.reports.templates.insightsOff')"
         :description="t('inbox.reports.templates.insightsOffHint')" data-testid="inbox-template-insights-off"
-        :actions="[{ label: t('inbox.reports.templates.enableLink'), to: `/settings/apps/inbox/channels/${channelId}/health`, color: 'neutral', variant: 'outline' }]"
+        :actions="can('inbox.channels.manage') ? [{ label: t('inbox.reports.templates.enableLink'), to: `/settings/apps/inbox/channels/${channelId}/health`, color: 'neutral', variant: 'outline' }] : undefined"
       />
       <InboxTemplateAnalyticsTable
         class="col-span-full" :rows="analytics.data.value?.items ?? []" :currency="cost.data.value?.currency ?? null" :detail-query="detailQuery"

@@ -429,6 +429,16 @@ class FakeRunner:
             headers = ('Retry-After: 60\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\n'
                        if status == 503 and case.maintenance_headers else '')
             return 0, f'HTTP/1.1 {status} response\r\n{headers}\r\n'
+        if 'config' in argv and '--output' in argv and release.CONTROL_PROJECT in argv:  # what compose passes to control-api
+            # The fixture's control env file read plainly: how compose parses an env file is not this command's to test.
+            output = Path(argv[argv.index('--output') + 1])
+            env_file = Path(argv[len(argv) - 1 - argv[::-1].index('--env-file') + 1])
+            case.control_configs.append((argv, stat.S_IMODE(output.stat().st_mode), env_file.read_text()))
+            if case.fail_control_config:
+                return 1, 'compose could not resolve the control files\n'
+            environment = read_env_file(case.control_env)
+            output.write_text(json.dumps({'services': {'control-api': {'environment': environment}}}))
+            return 0, ''
         if 'config' in argv and '--output' in argv:  # `compose config --output <file>`: the stack as the release.env names it
             tag = re.search(r'LIWAN_IMAGE_TAG=(\w+)', (case.state / 'release.env').read_text()).group(1)
             Path(argv[argv.index('--output') + 1]).write_text(json.dumps({'services': {}, 'imageTag': tag}))
@@ -709,10 +719,13 @@ class ReleaseTest(unittest.TestCase):
         self.vendor_env.write_text(f'NUXT_SERVICE_KEY={SECRET}\n')
         self.migrate_env = root / 'control-migrate.env'
         self.migrate_env.write_text(f'CONTROL_MIGRATION_DATABASE_URL=postgresql://owner:{SECRET}@control-db/liwan_control\n')
+        self.control_env = root / 'control.env'
+        self.control_env.write_text(f'CONTROL_SERVICE_KEY={SECRET}\n')
         self.control_private = root / 'control-private'
         shared_text = (f'LIWAN_TENANT_REGISTRY_DIR={root}/registry\nLIWAN_SHARED_COMPOSE_FILE={root}/shared.compose.json\n'
                        f'LIWAN_SHARED_ODOO_CONFIG={self.odoo_config}\nLIWAN_VENDOR_ADMIN_ENV_FILE={self.vendor_env}\n'
                        f'LIWAN_CONTROL_MIGRATE_ENV_FILE={self.migrate_env}\nLIWAN_CONTROL_PRIVATE_DIR={self.control_private}\n'
+                       f'LIWAN_CONTROL_ENV_FILE={self.control_env}\n'
                        f'DB_PASSWORD={SECRET}\nLIWAN_ODOO_ADMIN_PASSWD=$pbkdf2-sha512$1$c2FsdA$aGFzaA\n'
                        f'LIWAN_CONTROL_STATE_DIR={root}/control-state\n'
                        'LIWAN_STACK_COMMERCIAL_EDGE=true\nLIWAN_STACK_DB_HOST_LINK=true\n'
@@ -735,6 +748,7 @@ class ReleaseTest(unittest.TestCase):
         self.fail_render, self.fail_restore_render = False, False
         self.missing_required, self.candidate_renders, self.odoo_config_invalid = None, [], False
         self.previous_renders, self.fail_previous_render = [], False
+        self.control_configs, self.fail_control_config = [], False
         self.sign_in, self.canary_probe, self.sign_in_calls = 'passes', 'passes', []  # or 'fails', or 'silent': exit 0 without the marker
         self.restore_config_invalid = False
         self.document = document(NEW)
@@ -2388,12 +2402,20 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(release.read_json(self.permit)['commit'], OLD)
         self.assertTrue(self.worker_running)
 
-    def test_the_worker_drain_waits_for_both_effect_gate_instances(self):
+    def test_the_worker_drain_waits_for_every_effect_gate_instance(self):
         self.assertEqual(self.main(), release.EXIT_OK)
         listings = [call for call in self.runner.calls if call[:2] == ['systemctl', 'list-units']]
         self.assertTrue(listings)
         for call in listings:
-            self.assertEqual(['liwan-effect@*.service', 'liwan-effect-network@*.service'], call[-2:])
+            self.assertEqual(['liwan-effect@*.service', 'liwan-effect-network@*.service', 'liwan-tenant-backup-now@*.service'], call[-3:])
+
+    def test_an_on_demand_backup_that_does_not_end_refuses_the_release_before_anything_stops(self):
+        self.fake_clock()
+        self.effect_units = ['liwan-tenant-backup-now@3-812.service']
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused worker_drain_timed_out')
+        self.assertFalse(self.commands('capture') or self.compose_stops() or self.renames())
+        self.assertTrue(self.worker_running)
 
     def test_uncertain_worker_drain_fails_before_backup_and_preserves_the_gate(self):
         gate = self.root / 'control-state/runtime-gate'
@@ -2676,6 +2698,76 @@ class ReleaseTest(unittest.TestCase):
         good = base64.urlsafe_b64encode(b'k' * 32).decode()
         self.append_shared_env(f'LIWAN_SECRET_KEYS=k1:{good},k2:{good}\nLIWAN_SECRET_KEY_ID=k2\n')
         self.assertEqual(self.main(), release.EXIT_OK)
+
+    PLATFORM_KEY = 'platform-key-never-logged-0123456789'
+    PLATFORM_PAIR = f'PLATFORM_SERVICE_ISSUER=issuer-never-logged\nPLATFORM_SERVICE_KEY={PLATFORM_KEY}\n'
+
+    def test_a_platform_allowlist_the_control_api_refuses_is_refused_before_anything_stops(self):
+        name = 'PLATFORM_API_ALLOWED_ADDRESSES'
+        missing, malformed, open_range = 'lists no address', 'holds an entry that is not', 'holds a /0 range or an IPv6 range'
+        for allowlist, problem in (('', missing), (f'{name}=\n', missing), (f'{name}= , ,\n', missing),
+                                   (f'{name}=198.51.100.0/24,0.0.0.0/0\n', open_range), (f'{name}=::/00\n', open_range),
+                                   (f'{name}=::ffff:0:0/96\n', open_range), (f'{name}=::/80\n', open_range),
+                                   (f'{name}=host.example.test\n', malformed), (f'{name}=198.51.100.0/255.255.255.0\n', malformed),
+                                   (f'{name}=198.51.100.7/33\n', malformed), (f'{name}=010.0.0.1\n', malformed),
+                                   (f'{name}=198.51.100.7%a:b\n', malformed), (f'{name}=fe80::1%\n', malformed),
+                                   (f'{name}=2001:db8::1/64/8\n', malformed), (f'{name}=198.51.100.7 203.0.113.9\n', malformed)):
+            with self.subTest(allowlist=allowlist):
+                self.setUp()
+                self.control_env.write_text(self.PLATFORM_PAIR + allowlist)
+                self.assert_refused_in_prepare('platform_allowlist_invalid')
+                logged = self.log_stream.getvalue()
+                self.assertIn(f'{self.control_env}: {name} {problem}', logged)
+                entries = [entry.strip() for entry in allowlist.partition('=')[2].split(',') if entry.strip()]
+                for value in ['issuer-never-logged', self.PLATFORM_KEY] + entries:
+                    self.assertNotIn(value, logged)
+
+    def test_a_platform_allowlist_the_control_api_starts_with_passes_the_gate(self):
+        name = 'PLATFORM_API_ALLOWED_ADDRESSES'
+        for text in (f'{name}=0.0.0.0/0\n',  # no issuer and key: the API is off
+                     'PLATFORM_SERVICE_ISSUER=\nPLATFORM_SERVICE_KEY=\n',
+                     self.PLATFORM_PAIR + f'{name}=198.51.100.0/24, fd00::/8, ::ffff:10.0.0.0/104, fe80::1%eth0\n',
+                     self.PLATFORM_PAIR + 'NODE_ENV=staging\n',
+                     self.PLATFORM_PAIR + 'NODE_ENV=\n'):  # present and empty replaces the image's `production`
+            with self.subTest(text=text):
+                self.setUp()
+                self.control_env.write_text(text)
+                self.assertEqual(self.main(), release.EXIT_OK)
+                self.assertEqual(len(self.control_configs), 1)
+
+    def test_an_environment_value_compose_leaves_unset_is_the_images_own(self):
+        pair = {'PLATFORM_SERVICE_ISSUER': 'issuer', 'PLATFORM_SERVICE_KEY': self.PLATFORM_KEY}
+        self.assertIsNotNone(release.platform_allowlist_problem({**pair, 'NODE_ENV': None, 'PLATFORM_API_ALLOWED_ADDRESSES': None}))
+        self.assertIsNone(release.platform_allowlist_problem({**pair, 'PLATFORM_SERVICE_ISSUER': '  '}))
+
+    def assert_control_config_left_nothing_behind(self):
+        (argv, mode, env_text), = self.control_configs
+        self.assertEqual(mode, 0o600)  # created before compose writes the secrets into it
+        self.assertIn(f'LIWAN_IMAGE_TAG={NEW}', env_text)
+        for option in ('--output', '--env-file'):
+            path = Path(argv[len(argv) - 1 - argv[::-1].index(option) + 1])
+            self.assertFalse(path.exists(), path)
+        pulled = [call[-1] for call in self.runner.calls[:self.runner.calls.index(argv)] if call[:2] == ['docker', 'pull']]
+        self.assertEqual([image for image in pulled if '/liwan-release:' not in image], [])  # only the release document came first
+        self.assertNotIn(self.PLATFORM_KEY, self.log_stream.getvalue())
+        self.assertNotIn('issuer-never-logged', self.log_stream.getvalue())
+
+    def test_the_resolved_control_config_is_read_before_any_pull_and_removed(self):
+        self.control_env.write_text(self.PLATFORM_PAIR)
+        self.assert_refused_in_prepare('platform_allowlist_invalid')
+        self.assert_control_config_left_nothing_behind()
+        self.setUp()
+        self.control_env.write_text(self.PLATFORM_PAIR + 'PLATFORM_API_ALLOWED_ADDRESSES=198.51.100.7\n')
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assert_control_config_left_nothing_behind()
+        self.assertTrue(self.product_pulls())  # and they came after it
+
+    def test_a_control_config_compose_cannot_resolve_is_refused_and_removed(self):
+        self.control_env.write_text(self.PLATFORM_PAIR)
+        self.fail_control_config = True
+        self.assert_refused_in_prepare('invalid_shared_env')
+        self.assertIn('could not be resolved', self.log_stream.getvalue())
+        self.assert_control_config_left_nothing_behind()
 
     def test_a_previous_release_that_cannot_render_its_compose_files_is_refused_before_anything_stops(self):
         self.fail_previous_render = True
@@ -3654,7 +3746,7 @@ class ReleaseTest(unittest.TestCase):
         target = self.root / 'shared.compose.json'
         self.assertEqual(target.stat().st_mode & 0o777, 0o640)  # the shared env file's mode: it holds the same secrets
         self.assertFalse(target.with_name(target.name + '.tmp').exists())
-        render = next(call for call in self.runner.calls if '--output' in call)
+        render = next(call for call in self.runner.calls if '--output' in call and release.CONTROL_PROJECT not in call)
         self.assertEqual(render[render.index('--profile') + 1], '*')
         files = [render[index + 1] for index, word in enumerate(render) if word == '-f']
         self.assertEqual(files, [str(self.state / 'stack' / NEW / 'compose.yml')])

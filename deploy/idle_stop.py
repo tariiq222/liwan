@@ -44,7 +44,8 @@ SSH_PORT = '22'
 # The timer does not fire to the second; a connection that spoke just before the previous run must not be missed.
 WINDOW_SLACK_SECONDS = 60
 COMMAND_TIMEOUT_SECONDS = 30
-EFFECT_UNIT_PATTERNS = ('liwan-effect@*.service', 'liwan-effect-network@*.service')
+# What the control-plane worker started for somebody, the on-demand backup included: a running one counts as activity.
+EFFECT_UNIT_PATTERNS = ('liwan-effect@*.service', 'liwan-effect-network@*.service', 'liwan-tenant-backup-now@*.service')
 # Only these long jobs postpone the stop (an interrupted backup is the damage the postponement exists to avoid). Every other liwan-*
 # unit is a short periodic oneshot (host checks, the health alert, the freshness checks) that would postpone every run.
 # A backup that postpones writes no activity, so the next run stops as soon as the unit has ended.

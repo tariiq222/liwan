@@ -4,7 +4,7 @@ import { resumeSubscription, SUSPENDABLE, suspendSubscription } from '../commerc
 import { assertSubscriptionNotRetiring, isTenantRetiring } from '../commercial/tenant-deletion-read.js'
 import { transaction } from '../db.js'
 import { setVendorSuspension } from './operator-status.js'
-import type { TenantSource } from './source.js'
+import { onSharedRuntime, type TenantSource } from './source.js'
 
 type Move = 'suspend' | 'resume'
 type SuspensionReason = 'non_payment' | 'vendor'
@@ -26,24 +26,27 @@ export class SuspensionRefused extends Error {
 }
 const NOT_MOVABLE = { suspend: 'workspace_not_suspendable', resume: 'workspace_not_suspended' } as const
 
-/** Only a tenant on the shared runtime is moved by the vendor's controls. */
-export const onSharedRuntime = (hostingModel: string): boolean => hostingModel === 'shared_managed'
-
 /** The tenant's hosting lane and the source that feeds it (a tenant without an entitlement state row is billing's). An unknown tenant is refused. */
-export async function fedTenant(pool: Pool, tenantId: string): Promise<{ hosting_model: string; source: TenantSource }> {
+export async function fedTenant(pool: Pick<Pool, 'query'>, tenantId: string): Promise<{ hosting_model: string; source: TenantSource }> {
   const tenant = (await pool.query("SELECT t.hosting_model,COALESCE(e.source,'billing') AS source FROM tenants t LEFT JOIN entitlement_state e ON e.control_tenant_id=t.id WHERE t.id=$1", [tenantId])).rows[0]
   if (!tenant) throw new SuspensionRefused('not_found', 'tenant not found')
+  return tenant
+}
+
+/** The tenant as `fedTenant` reads it, refused unless it is on the shared runtime: only there is a status the control plane delivers. */
+async function movableTenant(pool: Pick<Pool, 'query'>, tenantId: string) {
+  const tenant = await fedTenant(pool, tenantId)
+  if (!onSharedRuntime(tenant.hosting_model)) throw new SuspensionRefused('tenant_hosted_elsewhere')
   return tenant
 }
 
 /**
  * The vendor's suspension of a tenant and its end, for the host CLI and the platform API alike: the full lockout, which a payment or a
  * source's own status never lifts. A tenant billing feeds has its subscription moved; a tenant another source feeds has none, so its
- * entitlement status is moved. Only a tenant on the shared runtime has a status the control plane delivers, so any other is refused.
+ * entitlement status is moved.
  */
 export async function moveVendorSuspension(pool: Pool, request: SuspensionRequest): Promise<SuspensionOutcome> {
-  const tenant = await fedTenant(pool, request.tenant_id)
-  if (!onSharedRuntime(tenant.hosting_model)) throw new SuspensionRefused('tenant_hosted_elsewhere')
+  const tenant = await movableTenant(pool, request.tenant_id)
   return tenant.source === 'billing' ? moveSubscription(pool, request) : moveEntitlement(pool, request)
 }
 
@@ -88,10 +91,12 @@ async function moveSubscription(pool: Pool, { tenant_id, move, reason, actor, dr
 
 type EntitlementStatus = { source: TenantSource; status: 'active' | 'suspended' | 'ended'; suspension_reason: SuspensionReason | null }
 
-/** The status row of a tenant a source other than billing feeds, locked. Refuses a tenant without one and a workspace being deleted. */
+/** The status row of a tenant a source other than billing feeds, locked. Refuses a tenant without one, a tenant handed over to another host and a workspace being deleted. */
 async function lockedStatus(client: PoolClient, { tenant_id, move }: SuspensionRequest): Promise<EntitlementStatus> {
   const status = (await client.query('SELECT source,status,suspension_reason FROM entitlement_state WHERE control_tenant_id=$1 FOR UPDATE', [tenant_id])).rows[0] as EntitlementStatus | undefined
   if (!status) throw new SuspensionRefused(NOT_MOVABLE[move], 'no entitlement state')
+  // `tenant-hosting` holds this row to its commit, so a hand-over that landed after the first check is seen here.
+  await movableTenant(client, tenant_id)
   if (await isTenantRetiring(client, tenant_id)) throw new SuspensionRefused('tenant_retiring')
   return status
 }

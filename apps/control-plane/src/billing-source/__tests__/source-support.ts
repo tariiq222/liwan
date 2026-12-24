@@ -10,10 +10,11 @@ export async function seedSubscription(pool: Pool, input: { id: number; tenantId
     VALUES($1,$2,$3::jsonb,'event',$4,CASE WHEN $4::uuid IS NULL THEN NULL ELSE now() END)`, [input.id, snapshot.revision, JSON.stringify(snapshot), input.tenantId ?? null])
 }
 
-/** A source client whose three calls the test controls; they answer `applied: true` until told otherwise. */
+/** A source client whose calls the test controls; they answer empty pages and `applied: true` until told otherwise. */
 export function stubClient() {
   const client = {
     pullPage: vi.fn<SourceClient['pullPage']>(async () => ({ items: [], total: 0 })),
+    pullPaidInvoices: vi.fn<SourceClient['pullPaidInvoices']>(async () => ({ items: [], total: 0 })),
     putDelivery: vi.fn<SourceClient['putDelivery']>(async () => true),
     putUsage: vi.fn<SourceClient['putUsage']>(async () => true),
   }

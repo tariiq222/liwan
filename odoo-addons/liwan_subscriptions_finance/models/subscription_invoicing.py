@@ -78,8 +78,7 @@ class LiwanSubscriptionInvoicing(models.Model):
     def _liwan_adopt(self, move, due):
         """Report a posted invoice created, and paid when money already settled it."""
         self._liwan_report_invoice_created(due, move.id)
-        if move._liwan_paid_by_money():
-            self._liwan_report_invoice_paid(move.id)
+        move._liwan_report_paid()
 
     def _liwan_post(self, move):
         if self._liwan_attempt('posting the invoice', move.action_post):

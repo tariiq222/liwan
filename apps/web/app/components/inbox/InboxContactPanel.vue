@@ -15,6 +15,7 @@ import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 import { isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { inboxAgentOptionName } from '@/composables/inbox/inboxAgents'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
+import { useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CONVERSATION_STATES, PRIORITIES } from '@/composables/inbox/inboxPresentation'
 
 // The contact and the conversation controls. Assignment and department need the assign capability (`can_assign`), the
@@ -26,6 +27,7 @@ const toast = useToast()
 const { me } = useMe()
 const { can } = useAccess()
 const campaignsOn = useInboxCampaignsEnabled()
+const writable = useInboxWritable()
 const { save, patching } = useInboxConversationSave(() => props.conversation)
 const { mutate: patchContact, isPending: savingContact } = usePatchInboxContact(() => props.conversation.contact.id)
 const contactId = computed(() => props.conversation.contact.id)
@@ -115,7 +117,7 @@ function saveContact() {
   <div class="flex flex-col gap-4 p-4" data-testid="inbox-contact-panel">
     <SharedRecordSection variant="panel" :title="t('inbox.panel.conversation')">
       <div class="flex flex-col gap-3">
-        <UFormField :label="t('inbox.panel.assignee')" :description="props.conversation.can_assign ? undefined : t('inbox.panel.assignDenied')">
+        <UFormField :label="t('inbox.panel.assignee')" :description="props.conversation.can_assign || !writable ? undefined : t('inbox.panel.assignDenied')">
           <SharedPersonPicker
             :model-value="props.conversation.assignee?.id ?? null"
             value-key="user_id"

@@ -31,6 +31,7 @@ The details below (formats, windows, numbers, shapes) are the coordinator's choi
 | Lead intake | P5, then DG3 (`packages/contracts/src/crm/**`) | P5, DG3 |
 | Statement and buy link | the P7 chain (`packages/contracts/src/payments/**`) | P7c, P7f |
 | Platform API | C3 (`packages/commercial-contracts/src/platform/**`) | C3 |
+| Paid invoices pull | `integrations/paidInvoices.ts` | `liwan_finance`; read by the control plane's billing-source adapter |
 
 ## 3. Event envelope
 
@@ -212,6 +213,7 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
   `revision` (int, at least 1), other keys passed through. P3a tightens it to `SubscriptionSnapshotSchema`. The test
   `packages/contracts/src/integrations/__tests__/events.test.ts` checks that the subscription fixtures carry exactly
   the keys of section 7, so P3a's strict schema parses them.
+- The pull of section 17 serves the same `data` as `finance.invoice.paid`, so a lost event is repaired.
 
 ## 7. `SubscriptionSnapshot`
 
@@ -281,6 +283,7 @@ server answers 422 for a secret key) and `active`.
 | `subscriptions.delivery.write` | `PUT /api/v1/integration/subscriptions/{id}/delivery` | no |
 | `subscriptions.usage.write` | `PUT /api/v1/integration/subscriptions/{id}/usage` | no |
 | `crm.leads.reference.write` | `PUT /api/v1/integration/crm/leads/{id}/reference` | no |
+| `finance.paid_invoices.read` | `GET /api/v1/integration/finance/paid-invoices` | no |
 
 The owning applications register their scopes through the registry of
 `liwan_integrations_sa`; the zod enum is the v1 list.
@@ -304,7 +307,8 @@ Checked by the server on create (422 `invalid`):
   that intake created or matched.
 - A key that holds `helpdesk.tickets.create` is bound to one helpdesk intake record (model name P6a's).
 - A key cannot hold scopes that need two different bindings.
-- `subscriptions.*` keys are unbound (`bound_record: null`); their record checks are the company's records.
+- `subscriptions.*` and `finance.paid_invoices.read` keys are unbound (`bound_record: null`); their record checks are the
+  company's records.
 
 ### Who writes keys
 
@@ -490,7 +494,7 @@ Fixed here only at the level of plan section 4; P7c and P7f write the shapes.
 
 Control-plane routes `/v1/platform/*`, signed by the Liwan instance's service key, each call carrying
 `actor_user_id` (the Liwan user id). Capabilities: `workspaces.read`, `workspaces.suspend`,
-`workspaces.deletion.withdraw`, `operations.manage`, `releases.read`, `backups.read`, `health.read`,
+`workspaces.deletion.withdraw`, `workspaces.admin_contact.manage`, `operations.manage`, `releases.read`, `backups.read`, `health.read`,
 `ai_provider.manage`, `audit.read`. C3 fixes the signing scheme; it does not reuse an event endpoint secret.
 
 ## 15. Shape check across the boundary
@@ -518,3 +522,42 @@ recorded Odoo fixtures.
 | Machine auth | sections 1 and 9 |
 | Shape check across the boundary | section 15 |
 | Platform API | section 14 |
+
+## 17. Paid invoices: pull (zod: integrations/paidInvoices.ts)
+
+`GET /api/v1/integration/finance/paid-invoices?updated_since=<UTC timestamp>&after_id=<int, default 0>&limit=<1..200, default 100>`,
+scope `finance.paid_invoices.read` (secret key, unbound, not browser-safe), feature `finance.enabled`. Answer
+`{ items: [{ announced_at: UTC timestamp, data }], total }`. `data` is exactly the `data` of `finance.invoice.paid`.
+`announced_at` has whole seconds, so the cursor round-trips.
+
+- An announcement is written once, in the transaction that announces the invoice, and never changes. The event and the
+  pull are serialized from it, so later credit notes, renamed products or a changed customer reference do not alter it.
+  It is written also when no endpoint is active or no event is recorded.
+- Order `(announced_at, data.invoice_id)`; rows with `(announced_at, invoice_id) > (updated_since, after_id)`. `total`
+  counts the matches after the cursor. The client continues from the last row until a page has fewer than `limit` items.
+- `announced_at` precedes the commit, so each pass starts 24 hours before the previous pass's last `announced_at`, with
+  `after_id=0`. Repeated rows are harmless. The first pass starts at the cutoff below, and no pass starts earlier.
+- A client moves its cursor only after a pass in which every item was applied or changed nothing. An item that fails
+  leaves the cursor where it was; the other items of the pass are still applied and the failure raises an alert.
+- Announcements are kept as long as their invoice, or until the customer's data is erased: an erasure deletes them in the
+  same transaction as the customer reference, so a paid event that was lost before the erasure is not repaired by the
+  pull afterwards. Invoices announced before the Finance release that stores announcements have none and are never
+  returned (an invoice whose cheque had not yet cleared is announced, and stored, when it clears). The pull cannot repair
+  a lost event of an invoice without one, so the operator should set the cutoff no earlier than that release on the
+  Liwan instance.
+- A payment reversed later is not retracted, as with the event.
+- Refusals follow section 9; a bad query is 422 `invalid` with `field`.
+- Receivers are idempotent on the key `(invoice_id, position)`, where position is the 0-based index in `data.lines`.
+  The content of a row is `customer_external_ref`, `product_code` and `quantity`. A row with the same key and other
+  content changes nothing and raises an alert.
+
+**Automatic pack credits (owner decision, 2026-12-23).** Paid invoices credit packs automatically only from a cutoff the
+operator sets when this is switched on: `LIWAN_BILLING_SOURCE_INVOICES_FROM`, a full UTC timestamp ending in `Z`.
+
+- It is required with the key, and in every process that applies paid invoices: every process that sets
+  `LIWAN_BILLING_SOURCE_MAPPING` (control API and shared worker), with the same value. Such a process refuses to start
+  without it.
+- The event is judged by `occurred_at`, the pull by `announced_at`. An instant equal to the cutoff counts as at or after
+  it. An instant before it never credits automatically; those packs stay manual.
+- The two instants of one invoice can differ by a moment. A path whose own instant is at or after the cutoff credits,
+  and the line key keeps it to one credit.

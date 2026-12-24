@@ -409,7 +409,7 @@ another; a side is a ranked LiwanOS module or, for a bridge such as `liwan_api_a
 module its `auto_install` names, owner decision D19 of 2026-11-13). Both are matrices built by
 `tools/app_isolation.py` from the ranks in `tools/arch_layers.json`: the foundation, every rank-4
 application and every rank-5 bridge, so a newly registered application or bridge joins them without a
-workflow edit. `matrix` packs them into `GROUP_COUNT` jobs per stage (3 for applications, 2 for bridges,
+workflow edit. `matrix` packs them into `GROUP_COUNT` jobs per stage (3 for applications, 3 for bridges,
 split by test weight like the `odoo` shards); `deploy/ci/lib/isolation-group.sh` runs each module of its
 job in turn and fails at the end naming every module that did not pass. Each run installs only its part on
 a disposable PostgreSQL database:

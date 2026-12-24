@@ -17,7 +17,7 @@ suite('billing source: event handlers', () => {
   const pool = new Pool({ connectionString: url })
   const baseConfig = { installationId: 'vendor-scratch', key, inventoryPath: '', repositoryRoot: '/nonexistent', python: 'python3', stateDir: '/nonexistent-state' }
   const config = { ...baseConfig, liwanEvents: { secret: FIXTURE_SECRET, sourceUrl: 'https://liwan.example.com' },
-    billingSource: { sourceUrl: 'https://liwan.example.com', mapping: MAPPING, pullIntervalMs: 300_000, alertAfterMs: 1_800_000 } } as unknown as Config
+    billingSource: { sourceUrl: 'https://liwan.example.com', mapping: MAPPING, pullIntervalMs: 300_000, alertAfterMs: 1_800_000, invoicesFrom: new Date('2027-01-01T00:00:00Z') } } as unknown as Config
   const servers: Array<{ close: (done: () => void) => void }> = []
   let clock = 0
 
