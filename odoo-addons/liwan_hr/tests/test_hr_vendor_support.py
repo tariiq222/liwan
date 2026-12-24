@@ -936,6 +936,33 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         self.assertEqual(self.env['hr.employee'].browse(created.json()['id']).leave_manager_id, self.bystander)
         self.assertIn(responsible, self.bystander.group_ids)
 
+    def test_support_names_the_manager_of_an_empty_department_only_while_the_switch_is_on(self):
+        """Stock gives the manager the group although there is no employee to move."""
+        responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
+        department = self.env['hr.department'].create({'name': 'Empty', 'company_id': self.env.company.id})
+        members = responsible.user_ids
+        self.assertFalse(department.member_ids)
+        self.assertNotIn(self.bystander, members)
+        path, body = f'/api/v1/hr/departments/{department.id}', {'manager_id': self.bystander_employee.id}
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        self.assert_approval_refused(self.api('PATCH', path, json=body))
+        self.env.invalidate_all()
+        self.assertFalse(department.manager_id)
+        self.assertEqual(responsible.user_ids, members)
+        allow_support_approvals(self.env)
+        # A manager of no department is named nowhere.
+        for su in (False, True):
+            with self.subTest(sudo=su), self.assertRaises(LiwanAccessRule) as caught:
+                self.env(user=self.support.id, su=su)['hr.department'].write(body)
+            self.assertEqual((caught.exception.code, caught.exception.status), ('forbidden', 403))
+        self.env.invalidate_all()
+        self.assertEqual(responsible.user_ids, members)
+        response = self.api('PATCH', path, json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.env.invalidate_all()
+        self.assertEqual(department.manager_id, self.bystander_employee)
+        self.assertEqual(responsible.user_ids, members | self.bystander)
+
     def test_support_changes_no_member_of_the_responsible_group_itself(self):
         """Whatever the switch says: support may name an approver, never write the membership that follows."""
         responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')

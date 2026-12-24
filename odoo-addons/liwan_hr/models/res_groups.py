@@ -11,9 +11,9 @@ class LiwanHrResGroups(models.Model):
         """The time-off responsible group, which stock gives to whoever an employee's time-off approver becomes and takes
         from who no longer is one.
 
-        Only while stock does that: ``hr.employee`` marks the approver its create or write names, which the approval fence
-        allows support or not, and ``res.users`` marks the ones stock's own clean-up looks at. Any other change of a
-        member is refused, whatever the customer's switch says.
+        Only while stock does that: ``hr.employee`` and ``hr.department`` mark the approver or manager their write names,
+        which the approval fence allows support or not, and ``res.users`` marks the ones stock's own clean-up looks at. Any
+        other change of a member is refused, whatever the customer's switch says.
         """
         managed = super()._liwan_support_managed_groups(users)
         marked_ids = self.env.cr.precommit.data.get(LEAVE_MANAGER_MARKER, ())

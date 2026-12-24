@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import nullcontext
+
 from psycopg2.errors import ForeignKeyViolation
 
 from odoo import api, models
@@ -121,8 +123,16 @@ class LiwanHrDepartment(models.Model):
         self._liwan_require_admin()
         self._liwan_validate_scope()
         self._liwan_validate_relations(vals)
-        with self.env.cr.savepoint():
+        with self.env.cr.savepoint(), self._liwan_marking_manager(vals):
             return super().write(vals)
+
+    def _liwan_marking_manager(self, vals):
+        """Mark the account of the manager VALS names on these departments, for the stock write that hands the manager to
+        their employees: it adds the account to the time-off responsible group even when there is no employee to move.
+        """
+        if not self.ids or not vals.get('manager_id'):
+            return nullcontext()
+        return self.env['hr.employee']._liwan_marking_new_leave_managers([{'parent_id': vals['manager_id']}])
 
     def _liwan_usage(self):
         self.ensure_one()
@@ -282,7 +292,8 @@ class LiwanHrDepartment(models.Model):
             if vals.get('company_id', self.env.company.id) != self.env.company.id:
                 raise AccessError(DEPARTMENT_SCOPE_ERROR)
             self._liwan_validate_relations(vals)
-        return super().write(vals)
+        with self._liwan_marking_manager(vals):
+            return super().write(vals)
 
     def unlink(self):
         if not self.env.is_superuser() and not self.env.user.has_group(

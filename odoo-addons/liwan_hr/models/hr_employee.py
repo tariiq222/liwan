@@ -168,7 +168,8 @@ class LiwanHrEmployee(models.Model):
 
     def _liwan_marking_leave_managers(self, vals):
         """Mark the accounts VALS names on these employees. Without an employee nobody is named, and the marks stay as they
-        are: stock writes a new manager as the approver of no employee too, when all of them have another one.
+        are: stock writes a new manager on no employee too, when all of them have another approver or a department has none
+        to move, and the write that names the manager marked the account.
         """
         return self._liwan_marking_new_leave_managers([vals]) if self.ids else nullcontext()
 
