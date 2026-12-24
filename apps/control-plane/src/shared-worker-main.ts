@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { dispatchRestorePublication } from './shared/restore-publication.js'
 import type { Pool } from 'pg'
-import { getConfig } from './config.js'
+import { getConfig, requireInvoiceCutoff } from './config.js'
 import { createPool, requireServingDatabase } from './db.js'
 import { claimServiceNonce, startServiceNoncePruning } from './service-nonces.js'
 import { createOdooAdapter, reconcileOdooOnboardings } from './shared/odoo-adapter.js'
@@ -35,6 +35,7 @@ export async function runSharedWorkerMain(): Promise<void> {
   const admission = createReleaseAdmission(process.env)
   if (!admission.check()) return
   const config = getConfig()
+  if (config.billingSource?.key) requireInvoiceCutoff(config.billingSource)
   if (!await sharedOnboardingEnabled(config)) throw Error('shared_adapter_unavailable')
   if (!admission.check()) return
   const pool = createPool(config.databaseUrl, { max: 8 })
