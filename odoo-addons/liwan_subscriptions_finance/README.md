@@ -123,34 +123,55 @@ clock does not run and no payment notice is sent. Nothing is marked paid and a s
 
 ### What a cheque does to the billed period (decided rule, the code follows in the next change)
 
-- `P` is the one unpaid period, `N` the period after it, `T` the day `P` is settled. `N` is invoiced only once `P` is settled, on
-  its first day or at once when that day has passed, with a full grace from the invoice day.
-- A cheque counts while it covers the whole open amount and is not past its date. It pauses the clock that runs: the grace
-  while the subscription is live, the suspension while it is suspended. The **wait** is a pause of the grace only; it is over
-  on the day after the date of the cheque, on the day the cheque is gone, or on `T`, whichever comes first.
-- `P` is **touched** once a cheque paused its grace, even for a day, or when it fell due during the wait of an earlier period (the
-  arrears rule: every period whose first day lies before the end of that wait). A pause of the suspension touches nothing.
-- **FULL**: the payment pays for `P` with its own dates. **RESTART**: the paid period starts on `T` and `N` follows it.
-- Accepted: the ordinary grace days of a late payer are free, and suspended days inside a touched period are not deducted.
+- `P` is the one unpaid period, `E` its last day (the charge's `period_end`), `N` the period after it, `T` the day `P` is settled:
+  by its money, by the collection of its last cheque, or by hand (activate, cover: "paid by other means"). `N` is invoiced only
+  once `P` is settled, on its first day or on `T` when that day has passed, with a full grace from the invoice day.
+- A cheque **counts** while the uncollected cheques cover the whole open amount and none is past its date. It pauses the clock
+  that runs and its notices: the grace while the subscription is live (founding or active), the suspension while it is suspended.
+- **The cap.** A pause of the grace is over after the date of the cheque or after `E`, whichever comes first; a pause of the
+  suspension has no cap. The cap is held by one function, `_liwan_grace_waits_until` in `models/subscription_clock.py`, so it can
+  be lifted there.
+- `P` is **touched** once a cheque paused its grace, even for part of a day. The mark is on the charge and stays. A pause of the
+  suspension does not touch, nor does a cheque recorded after `E` or past its date: it pauses no grace.
+- **FULL**: the payment pays for `P` with its own dates, however late. **RESTART**: the paid period starts on `T` and `N` follows
+  it, as without a cheque.
+- Two dates on the charge: `liwan_clock_resumes_on` (grace; set means touched) and `liwan_suspension_resumes_on` (suspension; the
+  days it already paused, which Finance forgets when a cheque bounces). Neither replaces the other.
 
 | State | Cheque recorded | Its date passes | Collected (`T`) | Bounces or is withdrawn | Paid by other means (`T`) | `P` ends unpaid |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1. Live, grace runs, untouched | grace pauses, `P` is touched: 3 | no pause to end | as paid by other means | invoice open, grace runs on | `T` within `P`: FULL, `N` the day after `P`. `T` after `P`: RESTART; **OPEN 2** when `P` was invoiced late | still live, `N` waits for `T` |
-| 2. Live, grace runs, touched | grace pauses again: 3 | no pause to end | as paid by other means | invoice open, grace runs on | FULL, `N` the day after `P`; **OPEN 1** after a suspension | still live; `N` is touched only if it began during a wait |
-| 3. Live, grace paused | the earliest uncollected date counts | grace resumes with the days left: 2 | FULL, `N` the day after `P` | grace resumes with the days left: 2 | FULL, `N` the day after `P` | still live, `N` falls due during the wait: touched |
-| 4. Suspended, untouched | suspension pauses, still suspended: 5 | no pause to end | RESTART | invoice open, suspension runs on | RESTART, also within `P`; **OPEN 2** when `P` was invoiced late | nothing served, `N` never billed |
-| 5. Suspended, untouched, suspension paused | the earliest uncollected date counts | suspension resumes: 4 | RESTART | suspension resumes: 4 | RESTART | as 4 |
-| 6. Suspended, touched | suspension pauses, still suspended: 7 | no pause to end | as paid by other means | invoice open, suspension runs on | FULL. `T` within `P`, or `N` touched: `N` the day after `P`. Otherwise `N` starts on `T` and the days between are never billed | `N` keeps what it is: touched only if it began during the wait |
-| 7. Suspended, touched, suspension paused | the earliest uncollected date counts | suspension resumes: 6 | as 6 | suspension resumes: 6 | as 6 | as 6 |
+| 1. Live, grace runs, untouched | up to `E`: grace pauses, `P` is touched: 2. After `E`: nothing pauses | no pause to end | as paid by other means | grace runs on | `T` up to `E`: FULL, `N` the day after `E`. `T` after `E`: RESTART | still live for the days left, `N` waits for `T` |
+| 2. Live, grace paused by a cheque (touched) | the earliest uncollected date counts | grace resumes with the days left: 3 | FULL, `N` the day after `E` | grace resumes with the days left: 3 | FULL, `N` the day after `E` | the cap: grace resumes with the days left, whatever the date of the cheque: 3 |
+| 3. Live, touched, the pause is over | up to `E`: grace pauses again: 2. After `E`: nothing pauses | no pause to end, grace runs on | as paid by other means | grace runs on | FULL, `N` the day after `E`; when `T` is after `E`, `N` is invoiced on `T` | still live for the days left, `N` waits for `T` |
+| 4. Suspended, untouched | suspension pauses, `P` stays untouched: 5 | no pause to end | RESTART | suspension runs on | RESTART, also when `T` is within `P` | nothing served, `N` never billed |
+| 5. Suspended, untouched, suspension paused | the earliest uncollected date counts | suspension resumes with the days left: 4 | RESTART | suspension resumes with the days left: 4 | RESTART | as 4, the pause goes on |
+| 6. Suspended, touched | suspension pauses: 7 | no pause to end | as paid by other means | suspension runs on | FULL. `T` up to `E`: `N` the day after `E`. `T` after `E`: `N` starts on `T`, `renewal_date` is `T`, nothing is billed for the days between | nothing served; from now on `N` starts on `T` |
+| 7. Suspended, touched, suspension paused | the earliest uncollected date counts | suspension resumes with the days left: 6 | as 6 | suspension resumes with the days left: 6 | as 6 | as 6, the pause goes on |
 
-A live state whose grace runs out becomes 4 (from 1) or 6 (from 2); a suspension that runs out ends the subscription and bills
-nothing more. A settlement in 4 to 7 lifts the suspension.
+- **Grace runs out.** 1 becomes 4 and 3 becomes 6; when a cheque still counts that day (dated after `E`) the suspension starts
+  paused, 5 or 7. The customer is told that the service stopped in either case. A settlement in 4 to 7 lifts the suspension.
+- **ENDING.** The timer ends a suspended subscription only when its days are over and no uncollected cheque covers the invoice,
+  even one past its date: the suspension days and their notices run on, the end alone waits. A cheque collected meanwhile
+  settles as in its row; when it is gone after the last day, the next run ends the subscription. The seller's own end and a
+  refund end it at once. Ending keeps the open invoice of a touched `P` as a receivable and cancels that of an untouched one.
+- **VOID and REISSUE.** A void takes the invoice and its cheques off the charge, so a pause is over; the mark stays. While live no
+  grace runs until the reissue, which then gives a full one, paused at most up to `E`; while suspended the suspension runs on.
+  The reissued invoice bills the same `P`, FULL when touched. When the seller moves the first billing day or the cycle after
+  the void, the mark stays and the new dates count.
+- **OPEN 1 (void, then end).** An ended subscription is never invoiced. A touched `P` voided while suspended, whose reissue Finance
+  refuses until the last day of the suspension, ends with no invoice: its served days are never billed. It would close if the
+  timer also waited while a touched `P` has no invoice (the service is off). A seller who voids and then ends chose it.
+- **OPEN 2 (void after `E`).** Every void while live gives a new full grace. After `E` those days belong to `N`, so when the
+  subscription is then suspended they are free: up to one more grace for each void. The same happens today without a cheque.
 
-- **OPEN 1.** A period that is neither touched nor served may be billed. Cheque dated day 45 bounces, suspended day 50, period
-  0-30 paid on day 70 and 31-60 (touched) on day 72: 61-91 then follows and is billed whole, with days 61-69 suspended.
-- **OPEN 2.** An untouched `P` that began before a touched one was settled is invoiced late, so more than one grace of it is
-  served; when it is then paid late, RESTART gives those days away. Cheque dated day 30, period 0-30 paid on day 35, 31-60
-  invoiced that day, suspended on day 42 and paid on day 50: days 31-41 are free, eleven instead of seven.
+Accepted limits, not fixed:
+
+- The ordinary grace days of a late payer are free: those of an untouched `P`, and those a touched `P` has left after `E` when it is
+  settled after a suspension.
+- Suspended days inside a touched `P` are not deducted: a `P` suspended early and paid at its end, or after it, is paid whole.
+- A touched `P` paid in grace after `E` makes `N` invoiced late, by at most one grace; when `N` is then paid late and untouched,
+  RESTART gives those days away too. It does not add up from period to period.
+- Money that arrives after the end is stamped and told to the seller, who decides on a refund, as today, for a touched `P` too.
 
 A credit-and-reissue correction (the credit note reconciled only against the invoice, no money out) reports nothing about
 the credit note; it only voids an unpaid invoice.
