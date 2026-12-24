@@ -36,6 +36,10 @@ class CrmLead(models.Model):
     liwan_awaiting_distribution = fields.Boolean(copy=False)
     # The intake whose route made the lead, for its fixed agent; the intake may go away before the lead is assigned.
     liwan_intake_id = fields.Many2one('crm.lead.intake', index='btree_not_null', ondelete='set null', copy=False)
+    # The other intakes whose later submission matched this lead; the one that created it stays in ``liwan_intake_id``.
+    liwan_matched_intake_ids = fields.Many2many(
+        'crm.lead.intake', 'crm_lead_matched_intake_rel', 'lead_id', 'intake_id', copy=False,
+    )
     # The SHA-256 of the text of the last submission the lead took, so a repeat of the very same text adds no second note
     # (``crm.lead.intake._liwan_merge``). A digest, not the text: the visitor's text lives in the lead and its notes only.
     liwan_intake_digest = fields.Char(copy=False)

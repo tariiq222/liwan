@@ -101,7 +101,7 @@ suite('live PostgreSQL owner alerts', () => {
     await pool.query('TRUNCATE received_events')
     const rejected = randomUUID(), ignored = randomUUID(), handled = randomUUID()
     await pool.query(`INSERT INTO received_events(id,type,status,reason) VALUES($1,'subscription.updated','rejected','invalid_data'),
-      ($2,'crm.lead.created','ignored',NULL),($3,'subscription.created','handled',NULL)`, [rejected, ignored, handled])
+      ($2,'finance.invoice.paid','ignored',NULL),($3,'subscription.created','handled',NULL)`, [rejected, ignored, handled])
     const ch = channels()
     await run(ch)
     expect(await alerts('liwan_event_rejected')).toHaveLength(1)

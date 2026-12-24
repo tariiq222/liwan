@@ -17,9 +17,9 @@ suite('admin CLI suspend and resume (requires CONTROL_TEST_DATABASE_URL)', () =>
   beforeEach(async () => { await pool.query('TRUNCATE customers, entitlement_state CASCADE') })
   afterAll(async () => { await pool.end() })
 
-  async function tenantWith(state: string | null) {
+  async function tenantWith(state: string | null, hosting = 'shared_managed') {
     const tenantId = randomUUID(), customer = randomUUID(), id = randomUUID()
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Cli suspend','saas','dedicated_managed',$2,true)", [tenantId, `cli-suspend-${tenantId}`])
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Cli suspend','saas',$3,$2,true)", [tenantId, `cli-suspend-${tenantId}`, hosting])
     await pool.query('INSERT INTO customers(id,name,tenant_id) VALUES($1,$2,$3)', [customer, 'Cli suspend customer', tenantId])
     if (state) await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,$4)', [id, customer, tenantId, state])
     return { tenantId, customer, id }
@@ -109,6 +109,20 @@ suite('admin CLI suspend and resume (requires CONTROL_TEST_DATABASE_URL)', () =>
     expect(result.code).toBe(1); expect(result.stderr).toBe('tenant_retiring\n')
     expect(await row(t.id)).toMatchObject({ state: 'active' })
   }, 60_000)
+
+  it.each(['dedicated_managed', 'customer_hosted'])('refuses a %s tenant, whatever its state, on a real run and a dry run, and writes nothing', async hosting => {
+    const running = await tenantWith('active', hosting), stopped = await tenantWith('suspended', hosting)
+    const before = await totalAudits()
+    for (const [command, t] of [['suspend', running], ['resume', stopped], ['suspend', stopped], ['resume', running]] as const) {
+      for (const rest of [[], ['--dry-run']]) {
+        const result = await runCli([command, t.tenantId, '--reason', 'abuse report', '--operator', 'alice', ...rest])
+        expect(result.code).toBe(1); expect(result.stderr).toBe('tenant_hosted_elsewhere\n'); expect(result.stdout).toBe('')
+      }
+    }
+    expect(await row(running.id)).toMatchObject({ state: 'active', manual_suspension: false, revision: 0 })
+    expect(await row(stopped.id)).toMatchObject({ state: 'suspended', revision: 0 })
+    expect(await totalAudits()).toBe(before)
+  }, 120_000)
 
   it('--dry-run reads and validates but writes nothing', async () => {
     const t = await tenantWith('active')

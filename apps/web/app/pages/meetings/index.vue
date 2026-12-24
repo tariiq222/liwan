@@ -14,7 +14,7 @@ import { useMeetingListKpis } from '@/composables/useMeetingKpis'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { formatLocalDateTime } from '@/utils/meetingDateTime'
 import { meetingStateBadgeProps } from '@/utils/meetingStatus'
-import { clearMeetingListFilters, meetingDateRange, parseMeetingListFilters, patchMeetingListQuery, type MeetingFilterKey, type MeetingFilterPatch } from '@/utils/meetingListFilters'
+import { clearMeetingListFilters, meetingDateRange, meetingViewOptions, meetingViewQuery, parseMeetingListFilters, patchMeetingListQuery, type MeetingFilterKey, type MeetingFilterPatch } from '@/utils/meetingListFilters'
 import { parseOffset } from '@/utils/routeQuery'
 
 const route = useRoute()
@@ -211,6 +211,11 @@ const scopeItems = computed(() => [
 function onScopeChange(value: unknown) {
   toggleMine(value === 'mine')
 }
+const viewOptions = computed(() => meetingViewOptions(t))
+function onViewChange(value: string) {
+  if (value !== 'calendar' || !hydrated.value || !isCurrentList()) return
+  void router.push({ path: '/meetings/calendar', query: meetingViewQuery(parseMeetingListFilters(liveListQuery())) })
+}
 function toggleMine(value: boolean) {
   mine.value = value
   applyFilters()
@@ -364,6 +369,9 @@ function setPage(next: number) {
           </template>
           <template #scope>
             <SharedSegmentedControl data-testid="meeting-scope" :label="t('meetingsFilters.scope')" :items="scopeItems" :model-value="mine ? 'mine' : 'all'" :disabled="!hydrated" @update:model-value="onScopeChange" />
+          </template>
+          <template #view>
+            <SharedViewSwitch data-testid="meeting-view-switch" model-value="list" :options="viewOptions" @update:model-value="onViewChange" />
           </template>
           <!-- The dropdowns show their own choice; only the series inherited from a link has no control, so it is the one chip. -->
           <template v-if="seriesId" #active>

@@ -590,7 +590,7 @@
           "leads": {
             "create": "إنشاء عملاء محتملين من نموذج",
             "reference": {
-              "write": "كتابة مرجع العميل المحتمل (مؤقت)"
+              "write": "كتابة مرجع العميل المحتمل"
             }
           }
         },
@@ -697,7 +697,6 @@
       "neverSucceeded": "لم يُسلَّم شيء بعد",
       "owner": {
         "liwan_finance": "المالية",
-        "liwan_crm": "إدارة العملاء",
         "liwan_subscriptions": "الاشتراكات"
       },
       "eventType": {
@@ -709,11 +708,6 @@
         "finance": {
           "invoice": {
             "paid": "دفع فاتورة"
-          }
-        },
-        "crm": {
-          "lead": {
-            "created": "عميل محتمل جديد"
           }
         }
       },

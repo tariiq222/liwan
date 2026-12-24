@@ -1,13 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """``finance.invoice.paid`` for an invoice settled by a cheque: announced when the bank collects it, never before."""
-from odoo import Command
+from datetime import timedelta
+
+from odoo import Command, fields
 from odoo.tests import new_test_user, tagged
 
 from .cheque_common import DAY, DEPOSITS, ChequeCase
 from .oca_common import BANK, BANK_LINES
-from .paid_event_common import PaidEventMixin
+from .paid_event_common import BACKFILL, UNMARK, PaidEventMixin
 from .write_common import PASSWORD
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
+from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
+from odoo.addons.liwan_integrations_sa.models.constants import DELIVERY_RETENTION
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -278,17 +282,49 @@ class TestFinanceInvoicePaidCheques(PaidEventMixin, ChequeCase):
 
     # --- history ---------------------------------------------------------------------------------------
 
-    def test_the_backfill_leaves_an_invoice_that_waits_for_its_cheque_and_is_idempotent(self):
+    def test_the_upgrade_leaves_an_invoice_that_waits_for_its_cheque_and_is_idempotent(self):
         in_hand, deposited, collected, paid = (self.make_move() for _index in range(4))
         cheque = self.record(in_hand)
         self.validated_deposit(self.record(deposited, number='C-2'))
         self.bank_match(self.transit(self.record(collected, number='C-3')))
         self.settle(paid)
         (collected | paid).write({'liwan_paid_announced_at': False})
-        for _run in range(2):
-            self.run_backfill()
-            self.assertTrue(collected.liwan_paid_announced_at and paid.liwan_paid_announced_at)
-            self.assertFalse(in_hand.liwan_paid_announced_at or deposited.liwan_paid_announced_at)
+        moves = in_hand | deposited | collected | paid
+        self.run_migration(BACKFILL)
+        self.assertEqual(len(moves.filtered('liwan_paid_announced_at')), 4)
+        self.run_migration(UNMARK)
+        self.assertEqual(moves.filtered('liwan_paid_announced_at'), collected | paid)
+        stamps = moves.mapped('liwan_paid_announced_at')
+        self.run_migration(UNMARK)
+        self.assertEqual(moves.mapped('liwan_paid_announced_at'), stamps)
         before = len(self.events())
         self.bank_match(self.transit(cheque))
         self.assertEqual(self.announced()[before:], [in_hand.id])
+
+    def test_the_upgrade_keeps_the_mark_of_a_waiting_invoice_whose_event_is_in_the_outbox(self):
+        sent, unsent = self.make_move(), self.make_move()
+        cheque = self.record(sent)
+        self.record(unsent, number='C-2')
+        # ``19.0.1.26.0`` as released sent the event when the cheque was recorded.
+        events = self.env['liwan.integration.event'].with_company(sent.company_id)
+        events._liwan_emit(EVENT_TYPE, sent._liwan_paid_event_data())
+        self.assertEqual(self.announced(), [sent.id])
+        self.run_backfill()
+        self.assertTrue(sent.liwan_paid_announced_at)
+        self.assertFalse(unsent.liwan_paid_announced_at)
+        self.bank_match(self.transit(cheque))
+        self.assertEqual(self.announced(), [sent.id])
+
+    def test_the_upgrade_keeps_a_mark_older_than_the_outbox(self):
+        """Its event may have been sent and purged, so its absence proves nothing."""
+        waiting, recent = (self.make_move() for _index in range(2))
+        cheque = self.record(waiting)
+        self.record(recent, number='C-2')
+        self.run_migration(BACKFILL)
+        now = fields.Datetime.now()
+        waiting.write({'liwan_paid_announced_at': now - DELIVERY_RETENTION - timedelta(hours=1)})
+        recent.write({'liwan_paid_announced_at': now - DELIVERY_RETENTION + timedelta(hours=1)})
+        self.run_migration(UNMARK)
+        self.assertEqual((waiting | recent).filtered('liwan_paid_announced_at'), waiting)
+        self.bank_match(self.transit(cheque))
+        self.assertFalse(self.events())
