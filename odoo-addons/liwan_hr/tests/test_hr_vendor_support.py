@@ -20,7 +20,9 @@ from odoo.addons.liwan_api.tests.support_settings import (
     allow_support_approvals,
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_hr.models.expense_constants import KIND as EXPENSE_KIND
+from odoo.addons.liwan_hr.models.hr_employee import LEAVE_MANAGER_MARKER
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SUPPORT_PASSWORD = 'hr_support_pass_123'
@@ -882,13 +884,103 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         department.with_user(self.support).write({'manager_id': self.bystander_employee.id})
         self.assertEqual(department.manager_id, self.bystander_employee)
         self.assertLessEqual({'hr.employee', 'hr.department'}, {(entry.after or entry.before)['model'] for entry in self.support_entries()})
-        # Only that group: another one beside it in the same write is refused.
+        # Only that group: while stock moves it, another one beside it in the same write is refused.
         officers = self.env.ref('hr_holidays.group_hr_holidays_user')
-        with self.assertRaises(LiwanAccessRule) as caught:
+        with marked(self.env, {LEAVE_MANAGER_MARKER: self.bystander.ids}), self.assertRaises(LiwanAccessRule) as caught:
             self.bystander.with_user(self.support).sudo().write({
                 'group_ids': [Command.link(responsible.id), Command.link(officers.id)],
             })
         self.assertEqual(caught.exception.code, 'forbidden')
+
+    def test_support_names_a_time_off_approver_while_the_switch_is_on(self):
+        """The responsible group follows the approver, from one to the next."""
+        allow_support_approvals(self.env)
+        responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
+        employee = self.support_employee('Approved by a colleague')
+        other = self._user('hr_support_approver', 'Other approver', ['liwan_core.role_employee'])
+        for su in (False, True):
+            managed = employee.with_env(self.env(user=self.support.id, su=su))
+            for write in (managed.write, managed._liwan_write):
+                with self.subTest(sudo=su, method=write.__name__):
+                    for user, replaced in ((self.bystander, other), (other, self.bystander)):
+                        write({'leave_manager_id': user.id})
+                        self.assertEqual(employee.leave_manager_id, user)
+                        self.assertIn(responsible, user.group_ids)
+                        self.assertNotIn(responsible, replaced.group_ids)
+                    write({'leave_manager_id': False})
+                    self.assertNotIn(responsible, other.group_ids)
+        created = self.env['hr.employee'].with_user(self.support).create({
+            'name': 'New', 'company_id': self.env.company.id, 'leave_manager_id': other.id,
+        })
+        self.assertEqual(created.leave_manager_id, other)
+        self.assertIn(responsible, other.group_ids)
+        # An employee with an approver keeps it under a new manager, whom stock gives the group all the same.
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        created.write({'parent_id': self.bystander_employee.id})
+        self.assertEqual((created.parent_id, created.leave_manager_id), (self.bystander_employee, other))
+        self.assertIn(responsible, self.bystander.group_ids)
+
+    def test_support_adds_an_employee_under_the_manager_the_customer_chose(self):
+        """With the switch off: the department's own manager approves, and stock gives that account the group."""
+        responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
+        department = self.env['hr.department'].create({
+            'name': 'Managed', 'company_id': self.env.company.id, 'manager_id': self.bystander_employee.id,
+        })
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        created = self.api('POST', '/api/v1/hr/employees', json={
+            'name': 'New', 'department_id': department.id, 'parent_id': self.bystander_employee.id,
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['hr.employee'].browse(created.json()['id']).leave_manager_id, self.bystander)
+        self.assertIn(responsible, self.bystander.group_ids)
+
+    def test_support_changes_no_member_of_the_responsible_group_itself(self):
+        """Whatever the switch says: support may name an approver, never write the membership that follows."""
+        responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
+        approver, outsider = self.manager_user, self.bystander
+        former = self._user('hr_support_former', 'Approver of nobody', ['liwan_core.role_employee'])
+        former.group_ids = [Command.link(responsible.id)]
+        members = responsible.user_ids
+        self.assertLessEqual(approver | former, members)
+        self.assertFalse(members & (outsider | self.support))
+        rows = [
+            ('added on the user', outsider, {'group_ids': [Command.link(responsible.id)]}),
+            ('added on the group', responsible, {'user_ids': [Command.link(outsider.id)]}),
+            ('support itself', responsible, {'user_ids': [Command.link(self.support.id)]}),
+            ('named on no employee', self.env['hr.employee'], {'leave_manager_id': outsider.id}),
+        ]
+        for user in (approver, former):
+            rows += [
+                (f'{user.name} removed on the user', user, {'group_ids': [Command.unlink(responsible.id)]}),
+                (f'{user.name} removed on the group', responsible, {'user_ids': [Command.unlink(user.id)]}),
+            ]
+        for allowed in (False, True):
+            allow_support_approvals(self.env, allowed)
+            for su in (False, True):
+                env = self.env(user=self.support.id, su=su)
+                for label, record, vals in rows:
+                    with self.subTest(refused=label, switch=allowed, sudo=su):
+                        with self.assertRaises(LiwanAccessRule) as caught:
+                            record.with_env(env).write(vals)
+                        self.assertEqual((caught.exception.code, caught.exception.status), ('forbidden', 403))
+                        self.env.invalidate_all()
+                        self.assertEqual(responsible.user_ids, members)
+        self.assertFalse(self.support_entries())
+
+    def test_the_customers_hr_names_a_time_off_approver(self):
+        responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
+        employee = self.support_employee('Approved by a colleague').with_user(self.officer)
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        employee.write({'leave_manager_id': self.bystander.id})
+        self.assertIn(responsible, self.bystander.group_ids)
+        employee.write({'leave_manager_id': False})
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        self.env['hr.employee'].with_user(self.officer).create({
+            'name': 'New', 'company_id': self.env.company.id, 'parent_id': self.bystander_employee.id,
+        })
+        self.assertIn(responsible, self.bystander.group_ids)
 
     def test_without_support_access_the_login_is_refused_and_no_capability_is_left(self):
         self.set_support_access(False)
