@@ -78,6 +78,7 @@ CONTROL_BACKUP_ENV = str(bringup.CONTROL_BACKUP_ENV_FILE)
 PGPASS = '/etc/liwan/control-backup-pgpass'
 PGPASS_PASSWORD = 'PGPASS-PASSWORD-VALUE-0123456789'
 CONTROL_BACKUP_ENV_TEXT = ('LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-control-backup/work\n'
+                           'LIWAN_CONTROL_BACKUP_DB_NAME=control_db\n'
                            'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/lib/liwan-control-backup/work.state\n'
                            'LIWAN_CONTROL_BACKUP_PG_HOST=127.0.0.1\nLIWAN_CONTROL_BACKUP_PG_PORT=5432\n'
                            f'LIWAN_CONTROL_BACKUP_PG_USER=liwan_control_backup\nPGPASSFILE={PGPASS}\n')
@@ -2499,7 +2500,7 @@ class TenantBackupStorageTest(unittest.TestCase):
                    bringup.EXTERNAL_ATTACHMENT_SQL: external}
         tenants = json.dumps([{'tenantId': 'acme', 'database': 'tenant_acme'}])
         host.overrides = [(lambda argv: argv[0] == 'node', (0, tenants))] + [
-            (lambda argv, sql=sql: argv[-1] == sql and 'tenant_acme' in argv, (0, f'{answer}\n'))
+            (lambda argv, sql=sql: argv[-1].endswith(sql) and 'tenant_acme' in argv, (0, f'{answer}\n'))
             for sql, answer in answers.items()]
         return host
 
@@ -2546,6 +2547,18 @@ class TenantBackupStorageTest(unittest.TestCase):
         self.assertEqual('ok tenant-backup-storage: no tenant keeps files on object storage',
                          self.line(self.host(external='f')))
 
+    def test_a_tenant_database_is_read_as_the_runtime_role_with_qualified_statements(self):
+        host = self.host(record='f')
+        self.line(host)
+        calls = [argv for argv in host.calls if 'tenant_acme' in argv]
+        for argv in calls:
+            self.assertEqual('odoo', argv[argv.index('-U') + 1])
+            self.assertIn('-X', argv)
+        self.assertEqual(["SET search_path = pg_catalog; select to_regclass('public.fs_storage') is not null",
+                          "SET search_path = pg_catalog; select exists(select 1 from public.fs_storage where code='tenant_files')",
+                          "SET search_path = pg_catalog; select exists(select 1 from public.ir_attachment "
+                          "where store_fname like '%://%')"], [argv[-1] for argv in calls])
+
     def test_a_database_or_registry_that_cannot_be_read_is_not_ok(self):
         host = self.host()
         host.overrides = [(lambda argv: argv[0] == 'node', host.overrides[0][1]),
@@ -2559,42 +2572,67 @@ class TenantBackupStorageTest(unittest.TestCase):
 
 
 class ControlBackupPgpassTest(unittest.TestCase):
-    """The pgpass file of the control backup has a line for the maintenance database."""
+    """The private pgpass file of the control backup has a line for the maintenance and for the control database."""
+    MAINTENANCE = f'127.0.0.1:5432:postgres:liwan_control_backup:{PGPASS_PASSWORD}\n'
+    CONTROL = f'127.0.0.1:5432:control_db:liwan_control_backup:{PGPASS_PASSWORD}\n'
 
-    def line(self, pgpass, env=CONTROL_BACKUP_ENV_TEXT):
+    def line(self, pgpass, env=CONTROL_BACKUP_ENV_TEXT, mode=0o600, uid=0):
         host = seeded_host()
         host.files[CONTROL_BACKUP_ENV] = regular(0o600, text=env)
         if pgpass is None:
             del host.files[PGPASS]
         else:
-            host.files[PGPASS] = regular(0o600, text=pgpass)
+            host.files[PGPASS] = regular(mode, uid, text=pgpass)
         lines = run(host)[1]
         self.assertNotIn(PGPASS_PASSWORD, '\n'.join(lines))
         self.assertEqual([], host.mutations)
         return line_of(lines, 'control-backup-pgpass')
 
-    def test_a_line_for_the_maintenance_database_passes(self):
-        for name, line in (('exact', '127.0.0.1:5432:postgres:liwan_control_backup'), ('any database', '127.0.0.1:5432:*:liwan_control_backup'),
-                           ('all wildcards', '*:*:*:*')):
-            with self.subTest(name):
-                self.assertEqual('ok control-backup-pgpass', self.line(f'# comment\n{line}:{PGPASS_PASSWORD}\n'))
+    def assert_missing(self, line, reason):
+        self.assertTrue(line.startswith('MISSING control-backup-pgpass: '), line)
+        self.assertIn(reason, line)
 
-    def test_only_the_control_database_line_is_missing(self):
-        for name, text in (('control database only', f'127.0.0.1:5432:liwan_control:liwan_control_backup:{PGPASS_PASSWORD}\n'),
-                           ('another port', f'127.0.0.1:15433:postgres:liwan_control_backup:{PGPASS_PASSWORD}\n'),
-                           ('another user', f'127.0.0.1:5432:postgres:postgres:{PGPASS_PASSWORD}\n'),
-                           ('commented out', f'#127.0.0.1:5432:postgres:liwan_control_backup:{PGPASS_PASSWORD}\n'),
+    def test_a_line_for_each_database_passes(self):
+        for name, text in (('one each', self.MAINTENANCE + self.CONTROL),
+                           ('any database', f'127.0.0.1:5432:*:liwan_control_backup:{PGPASS_PASSWORD}\n'),
+                           ('all wildcards', f'# comment\n*:*:*:*:{PGPASS_PASSWORD}\n')):
+            with self.subTest(name):
+                self.assertEqual('ok control-backup-pgpass', self.line(text))
+
+    def test_the_database_without_a_line_is_named(self):
+        maintenance, control = 'the maintenance database postgres', 'the control database control_db'
+        line = self.line(self.MAINTENANCE)
+        self.assert_missing(line, f'no line for {control} with')
+        self.assertNotIn(maintenance, line)
+        line = self.line(self.CONTROL)
+        self.assert_missing(line, f'no line for {maintenance} with')
+        self.assertNotIn(control, line)
+        self.assert_missing(self.line(''), f'no line for {maintenance} and {control} with')
+
+    def test_a_line_that_does_not_match_the_connection_does_not_count(self):
+        for name, text in (('another port', self.MAINTENANCE.replace(':5432:', ':15433:')),
+                           ('another user', self.MAINTENANCE.replace('liwan_control_backup', 'postgres')),
+                           ('commented out', f'#{self.MAINTENANCE}'),
                            ('no password field', '127.0.0.1:5432:postgres:liwan_control_backup\n')):
             with self.subTest(name):
-                self.assertTrue(self.line(text).startswith('MISSING control-backup-pgpass: '))
+                self.assert_missing(self.line(text + self.CONTROL), 'the maintenance database postgres')
+
+    def test_a_file_libpq_or_the_unit_would_not_trust_is_missing(self):
+        text = self.MAINTENANCE + self.CONTROL
+        for mode in (0o640, 0o604):
+            with self.subTest(mode=oct(mode)):
+                self.assert_missing(self.line(text, mode=mode), 'permissions allow group or others')
+        self.assert_missing(self.line(text, uid=1000), 'is not owned by root')
 
     def test_unset_connection_values_are_the_libpq_defaults_of_the_unit(self):
-        env = f'PGPASSFILE={PGPASS}\n'
-        self.assertEqual('ok control-backup-pgpass', self.line(f'localhost:5432:postgres:root:{PGPASS_PASSWORD}\n', env))
+        env = f'PGPASSFILE={PGPASS}\nLIWAN_CONTROL_BACKUP_DB_NAME=control_db\n'
+        self.assertEqual('ok control-backup-pgpass', self.line(f'localhost:5432:*:root:{PGPASS_PASSWORD}\n', env))
 
     def test_an_absent_file_or_setting_is_missing(self):
-        self.assertIn(f'{PGPASS} does not exist', self.line(None))
-        self.assertIn('names no PGPASSFILE', self.line('', CONTROL_BACKUP_ENV_TEXT.replace('PGPASSFILE=', 'X=')))
+        self.assert_missing(self.line(None), f'{PGPASS} does not exist')
+        for key in ('PGPASSFILE', 'LIWAN_CONTROL_BACKUP_DB_NAME'):
+            with self.subTest(key):
+                self.assert_missing(self.line('', CONTROL_BACKUP_ENV_TEXT.replace(f'{key}=', 'X=')), f'names no {key}')
 
 
 class RealHostTest(unittest.TestCase):

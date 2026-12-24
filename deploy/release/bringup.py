@@ -50,7 +50,8 @@ from deploy.release.release import (  # noqa: E402
     CONFIG_KEYS, CONTROL_DB_PORT, PROOF_DIR_KEY, PROOF_KEY_FILE_KEY, PROOF_PUBLIC_KEY_KEY, PROOF_URL_KEY, RELEASE_FOLDER,
     SHARED_WORKER_UNIT, TENANT_DB_PORT, Paths)
 from deploy.release.tenant_postgres import (  # noqa: E402
-    IDENTIFIER, ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, RUNTIME_ROLE_RULES, runtime_role_assertion_sql)
+    IDENTIFIER, ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, RUNTIME_ROLE_RULES, runtime_role_assertion_sql,
+    session_role)
 from deploy.release.source import (  # noqa: E402
     COMMIT as COMMIT_ID, CREDENTIAL_HELPER, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, REGISTRY as IMAGE_REGISTRY, REGISTRY_HOST,
     RELEASE_IMAGE, REPOSITORY_URL, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, highest_release_tag, parse_listing)
@@ -199,14 +200,17 @@ CONTROL_BACKUP_STATE_KEY, CONTROL_BACKUP_WORK_KEY = 'LIWAN_CONTROL_BACKUP_STATE_
 CONTROL_BACKUP_STATE_SUFFIX = '.state'
 TENANT_BACKUP_ENV_FILE = ETC_LIWAN / 'tenant-backup.env'
 PGPASS_KEY = 'PGPASSFILE'
+CONTROL_BACKUP_DB_KEY = 'LIWAN_CONTROL_BACKUP_DB_NAME'
 # What `deploy/backup` connects with when the control-backup env file names no value: the libpq defaults of a unit that runs as root.
 CONTROL_BACKUP_CONNECTION = (('LIWAN_CONTROL_BACKUP_PG_HOST', 'localhost'), ('LIWAN_CONTROL_BACKUP_PG_PORT', '5432'),
                              ('LIWAN_CONTROL_BACKUP_PG_USER', 'root'))
 PGPASS_FIELD = re.compile(r'((?:\\.|[^:\\])*):')
 # What a tenant database holds when it keeps files on object storage (`deploy/backup/snapshot.py`, `tenant_storage.py`).
+TENANT_SEARCH_PATH_SQL = 'SET search_path = pg_catalog; '
 STORAGE_TABLE_SQL = "select to_regclass('public.fs_storage') is not null"
-STORAGE_RECORD_SQL = f"select exists(select 1 from fs_storage where code='{STORAGE_CODE}')"
-EXTERNAL_ATTACHMENT_SQL = f"select exists(select 1 from ir_attachment where store_fname like '%{BUCKET_REFERENCE_SEPARATOR}%')"
+STORAGE_RECORD_SQL = f"select exists(select 1 from public.fs_storage where code='{STORAGE_CODE}')"
+EXTERNAL_ATTACHMENT_SQL = (f"select exists(select 1 from public.ir_attachment "
+                           f"where store_fname like '%{BUCKET_REFERENCE_SEPARATOR}%')")
 # A6.1e: the record `deploy/recovery_bundle.py verify` writes (its `VERIFICATION_RECORD_PATH` and `RECORD_CONTRACT`; that module
 # imports this one, so the values are repeated here and a test holds them equal).
 RECOVERY_RECORD = Path('/var/lib/liwan-release/recovery-key-verification.json')
@@ -1596,9 +1600,10 @@ def registry_tenant_bindings(ctx: Context, registry: Path) -> list[tuple[str, st
 
 
 def tenant_database_answer(ctx: Context, database: str, sql: str) -> bool:
+    """One true-or-false question to a tenant database, asked as the role ``session_role`` gives it, never the admin."""
     project = ctx.config()['LIWAN_RELEASE_PROJECT']
-    code, output = ctx.host.run(['docker', 'exec', f'{project}-db-1', 'psql', '-U', POSTGRES_ADMIN_ROLE, '-d', database,
-                                 '-tAc', sql])
+    code, output = ctx.host.run(['docker', 'exec', f'{project}-db-1', 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1',
+                                 '-U', session_role(database), '-d', database, '-tAc', TENANT_SEARCH_PATH_SQL + sql])
     if code != 0 or output.strip() not in ('t', 'f'):
         raise ItemError(f'cannot read the tenant database {database}')
     return output.strip() == 't'
@@ -1674,20 +1679,30 @@ def pgpass_covers(text: str, wanted: list[str]) -> bool:
 
 
 def check_control_backup_pgpass(ctx: Context) -> Status:
-    """A6.5: the capture reads the database size in the maintenance database before it dumps, so the pgpass file needs a
-    line that matches it there."""
+    """A6.5: the capture reads the database size in the maintenance database and then dumps the control database, so the
+    pgpass file needs a line for each. libpq ignores a file that group or others may read."""
     if inspect(ctx.host, CONTROL_BACKUP_ENV_FILE, REGULAR_FILE) is None:
         return missing(f'{CONTROL_BACKUP_ENV_FILE} does not exist')
     values = ctx.host.read_env(CONTROL_BACKUP_ENV_FILE)
-    pgpass = values.get(PGPASS_KEY)
-    if not pgpass:
-        return missing(f'{CONTROL_BACKUP_ENV_FILE} names no {PGPASS_KEY}')
-    if inspect(ctx.host, Path(pgpass), REGULAR_FILE) is None:
+    absent = [key for key in (PGPASS_KEY, CONTROL_BACKUP_DB_KEY) if not values.get(key)]
+    if absent:
+        return missing(f'{CONTROL_BACKUP_ENV_FILE} names no {", ".join(absent)}')
+    pgpass = values[PGPASS_KEY]
+    info = inspect(ctx.host, Path(pgpass), REGULAR_FILE)
+    if info is None:
         return missing(f'{pgpass} does not exist')
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        return missing(f'{pgpass} permissions allow group or others')
+    if info.st_uid != ROOT_UID:
+        return missing(f'{pgpass} is not owned by root, the user of the unit')
     host, port, user = (values.get(key) or default for key, default in CONTROL_BACKUP_CONNECTION)
-    if pgpass_covers(ctx.host.read_text(Path(pgpass)), [host, port, MAINTENANCE_DATABASE, user]):
+    text = ctx.host.read_text(Path(pgpass))
+    databases = (('maintenance', MAINTENANCE_DATABASE), ('control', values[CONTROL_BACKUP_DB_KEY]))
+    uncovered = [f'the {role} database {name}' for role, name in databases
+                 if not pgpass_covers(text, [host, port, name, user])]
+    if not uncovered:
         return OK
-    return missing(f'{pgpass} has no line that matches database {MAINTENANCE_DATABASE} with the host, port and user of '
+    return missing(f'{pgpass} has no line for {" and ".join(uncovered)} with the host, port and user of '
                    f'{CONTROL_BACKUP_ENV_FILE}')
 
 
@@ -2168,9 +2183,11 @@ REGISTRY: list[Item] = [
          f'{CONTROL_BACKUP_ENV_FILE} inside {CONTROL_BACKUP_STATE_ROOT} (A6.5)'),
     Item('tenant-backup-storage', check_tenant_backup_storage,
          f'set {BACKUP_STORAGE_KEY} in the release config and {TENANT_BACKUP_ENV_FILE} to a private file with source and '
-         'original for each named tenant (deploy/OPERATIONS.md, "Registry-bound external attachments")'),
+         'original for each named tenant; the release job\'s process environment is not read (deploy/OPERATIONS.md, '
+         '"Registry-bound external attachments")'),
     Item('control-backup-pgpass', check_control_backup_pgpass,
-         f'add to the pgpass file of {CONTROL_BACKUP_ENV_FILE} a line for the database {MAINTENANCE_DATABASE} (A6.5)'),
+         f'give the pgpass file of {CONTROL_BACKUP_ENV_FILE}, owned by root with mode 0600, a line for the control database and '
+         f'one for {MAINTENANCE_DATABASE} (A6.5)'),
     Item('post-run-shared-files', check_shared_file_owners,
          f'shared.compose.json and shared.env must be 0640 root:{DOCKER_GROUP} (or 0600 root or {WORKER_USER}), '
          'writable by neither group nor other (A8.2a)', post_run=True),
