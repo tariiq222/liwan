@@ -58,7 +58,7 @@ const ME = {
   id: 2, name: 'Admin', login: 'admin', email: 'admin@example.com', lang: 'ar_001', tz: 'Asia/Riyadh',
   role: 'admin',
   roles: [{ id: 1, key: 'admin', name: { ar: 'مدير', en: 'Admin' }, type: 'built_in', protected: true, source: 'assignment' }],
-  capabilities: CAPABILITIES, home_capabilities: CAPABILITIES, access_policy_version: 1,
+  capabilities: CAPABILITIES, home_capabilities: CAPABILITIES, access_policy_version: 1, can_change_approval_settings: true,
   company: { id: 1, name: 'LiwanOS' }, companies: [{ id: 1, name: 'LiwanOS' }], home_company_id: 1, is_root_company: true, read_only: false,
   modules: ['liwan_chat', 'liwan_hr', 'liwan_documents', 'liwan_pmo'],
   entitlements: {
@@ -1015,6 +1015,8 @@ async function handle(req, res) {
   if (method === 'GET' && path === '/api/v1/hr/departments') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/admin/users') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/admin/roles') return json(res, 200, { items: [], total: 0 })
+  if (method === 'GET' && path === '/api/v1/admin/support-access') return json(res, 200, { approval_settings: false, version: 'p1-v1' })
+  if (method === 'PATCH' && path === '/api/v1/admin/support-access') return json(res, 200, { approval_settings: JSON.parse(await readBody(req)).approval_settings, version: 'p1-v2' })
   if (method === 'GET' && path === '/api/v1/chat/conversations') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/me/personal-stages') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/people') return json(res, 200, [{ id: 5, name: 'نورة الحربي', user_id: 5 }, { id: 6, name: 'سارة محمد', user_id: 6 }])

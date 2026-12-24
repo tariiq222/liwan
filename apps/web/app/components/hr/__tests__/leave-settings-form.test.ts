@@ -29,12 +29,14 @@ function load({
   save = vi.fn(async (body: { cancellation_policy: Policy; revision: number }) => settings({ cancellation_policy: body.cancellation_policy, revision: body.revision + 1 })),
   initial = settings(),
   reloadSettings = vi.fn(),
+  supportLocked = false,
 } = {}) {
   const bindings = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, watch: Vue.watch,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useSaveHrLeaveSettings: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     useSettingsForm,
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(undefined) }),
   }
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
   const props = Vue.reactive({ settings: initial, canEdit: true, reloadSettings })
@@ -44,6 +46,14 @@ function load({
 beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: (key: string) => key })) })
 
 describe('leave policy draft', () => {
+  it('is read only for a locked support account and saves nothing', async () => {
+    const { form, save } = load({ supportLocked: true })
+    expect(form.locked.value).toBe(true)
+    form.draft.value.cancellation_policy = 'manager_only'
+    await form.submit()
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('offers all three policies as option cards with hints and saves the draft with the revision it read', async () => {
     const { form, save } = load()
     expect(form.options.value).toEqual([
@@ -69,7 +79,7 @@ describe('leave policy draft', () => {
       { settings: settings(), canEdit: true, reloadSettings: async () => settings() },
       {},
       {
-        modules: { '@/composables/settings/useSettingsForm': { useSettingsForm } },
+        modules: { '@/composables/settings/useSettingsForm': { useSettingsForm }, '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) } },
         globals: {
           useHydrated: () => hydrated,
           useSaveHrLeaveSettings: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),

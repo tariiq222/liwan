@@ -352,6 +352,7 @@ export const AuditActionSchema = z.enum([
   'company.profile_changed', 'company.branding_changed', 'company.vat_registration_changed',
   'employee.archived_access_disabled', 'role.created',
   'role.updated', 'role.disabled', 'role.enabled', 'role.deleted',
+  'support.approval_settings_changed',
   'migration.legacy_admin_preserved',
 ])
 export type AuditAction = z.infer<typeof AuditActionSchema>

@@ -5,6 +5,14 @@ type PresetKey = keyof SalesSettingsPreset['values']
 /** One setting a preset would change: what it holds now and what the preset sets. */
 export interface SalesPresetChange { key: PresetKey; from: SalesSettings[PresetKey]; to: NonNullable<SalesSettingsPreset['values'][PresetKey]> }
 
+// The settings that decide who approves or widen other people's access; a locked account applies a preset without them.
+const APPROVAL_KEYS: readonly PresetKey[] = ['visibility', 'discount_limit_percent', 'invoice_actor']
+
+/** The preset without its approval values, for an account that may not change them. */
+export function salesPresetWithoutApprovalValues(preset: SalesSettingsPreset): SalesSettingsPreset {
+  return { ...preset, values: Object.fromEntries(Object.entries(preset.values).filter(([key]) => !APPROVAL_KEYS.includes(key as PresetKey))) }
+}
+
 /** The settings a preset would change, in the order of its values; a value the settings already hold is left out. */
 export function salesPresetChanges(preset: SalesSettingsPreset, settings: SalesSettings): SalesPresetChange[] {
   return (Object.keys(preset.values) as PresetKey[]).flatMap((key) => {

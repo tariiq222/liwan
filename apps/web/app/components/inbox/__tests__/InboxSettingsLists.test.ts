@@ -202,6 +202,7 @@ describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
       InboxDepartmentWriteSchema,
       saveErrorMessage,
       useInboxAutomationEnabled: () => Vue.ref(true),
+      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
       useSaveInboxDepartment: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     }, {})
 
@@ -235,6 +236,7 @@ describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
       InboxDepartmentWriteSchema,
       saveErrorMessage,
       useInboxAutomationEnabled: () => Vue.ref(false),
+      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
       useSaveInboxDepartment: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
     }, { department: existing })
 
