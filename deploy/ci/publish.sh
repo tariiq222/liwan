@@ -14,11 +14,13 @@
 #   packages       refuse unless every package this run pushes to (the images and liwan-release) already exists in
 #                  the registry and is private; the workflow never creates one (check, push and release run it first)
 #   login          sign in to the registry host with GITHUB_TOKEN (read from the environment, passed on stdin)
-#   verify-ci SHA  verify full main CI for the clean checkout of SHA before tagging; read-only
+#   verify-ci SHA  verify full main CI and the migration versions for the clean checkout of SHA before tagging, with every
+#                  release tag fetched; read-only
 #   check          decide what this run does and write it as `state=` to $GITHUB_OUTPUT: `published` (the document of
 #                  the commit is final, see below: nothing is rebuilt, so the digests a host may have pulled stay
 #                  valid and the caller only tells the environment again) or `build`. The ref must be a release tag
-#                  whose commit is in origin/main, and the full ci run of that commit on main must be green
+#                  whose commit is in origin/main, the full ci run of that commit on main must be green, and its
+#                  migration versions must run on a database left by the previous release
 #   build          build every image for the platform of this machine (uname -m: x86_64 is linux/amd64, aarch64 or
 #                  arm64 is linux/arm64, any other machine is refused) into the local daemon (nothing reaches the
 #                  registry), then smoke-check and scan them with deploy/ci/image.sh (the same images, tagged locally)
@@ -102,11 +104,28 @@ require_full_ci() {
     --jobs <(printf '%s' "$jobs"))" || fail "$answer"
   echo "publish: $answer"
 }
+# A main run compares migration versions with the previous head of main only, and a newer merge may cancel that run, so
+# they are compared again with the previous release: the highest release tag before the commit, never a tag on it. The
+# guard reads the working tree, so call this after require_full_ci, which refuses any checkout but a clean one of the commit.
+require_release_migrations() {
+  local tags previous
+  tags="$(git tag --merged "$GITHUB_SHA^1" --list 'release/19.0.*' --sort=-v:refname)" \
+    || fail "cannot list the release tags before $GITHUB_SHA"
+  previous="${tags%%$'\n'*}"
+  if [ -z "$previous" ]; then
+    echo "publish: no release tag before $GITHUB_SHA: no earlier release to compare the migration versions with"
+    return 0
+  fi
+  python3 -B tools/migration_guard.py --base "refs/tags/$previous" \
+    || fail "the migration versions of $GITHUB_SHA do not hold against the previous release $previous"
+  echo "publish: the migration versions hold against the previous release $previous"
+}
 verify_ci() {
   [ "$#" -eq 1 ] || fail "usage: publish.sh verify-ci SHA"
   local GITHUB_SHA="$1"
   require_in_main
   require_full_ci
+  require_release_migrations
 }
 manifest_digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])'; }
 # The os/architecture (for example linux/arm64) of the single-platform image $1 (image@digest), read from the registry.
@@ -230,6 +249,7 @@ check() {
   packages
   require_in_main
   require_full_ci
+  require_release_migrations
   if document_final; then
     echo "publish: $(registry)/liwan-release:$GITHUB_SHA is already published and final: not rebuilding, staging is told again"
     set_output state published

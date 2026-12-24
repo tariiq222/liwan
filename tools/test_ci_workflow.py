@@ -167,7 +167,7 @@ class ScopeBaseTest(unittest.TestCase):
 
     def test_a_full_dispatch_of_main_compares_with_the_first_parent(self):
         self.assertIn(
-            'if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then\n'
+            'if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL" = true ] && [ "$GITHUB_REF_NAME" = main ]; then\n'
             '  base="$(git rev-parse --verify \'HEAD^1\')"\n'
             'fi\n', self.script())
 
@@ -187,20 +187,23 @@ class ScopeBaseTest(unittest.TestCase):
             merge = git('commit-tree', tree, '-p', previous, '-p', branch, '-m', 'merge')
             git('update-ref', 'refs/heads/main', merge)
             git('update-ref', 'refs/remotes/origin/main', merge)
-            main, dispatch = 'refs/heads/main', 'workflow_dispatch'
+            dispatch = 'workflow_dispatch'
             cases = (
-                ('full dispatch of main', dispatch, 'true', main, {}, previous),
-                ('partial dispatch of main', dispatch, 'false', main, {}, 'origin/main'),
+                ('full dispatch of main', dispatch, 'true', 'refs/heads/main', {}, previous),
+                # The gate reads head_branch, which is `main` for this run too.
+                ('full dispatch of a tag named main', dispatch, 'true', 'refs/tags/main', {}, previous),
+                ('partial dispatch of main', dispatch, 'false', 'refs/heads/main', {}, 'origin/main'),
                 ('full dispatch of a branch', dispatch, 'true', 'refs/heads/feature', {}, 'origin/main'),
-                ('push to main', 'push', 'true', main, {'PUSH_BEFORE': root}, root),
+                ('push to main', 'push', 'true', 'refs/heads/main', {'PUSH_BEFORE': root}, root),
                 ('pull request', 'pull_request', 'false', 'refs/pull/1/merge', {'PULL_REQUEST_BASE': root}, root),
                 ('merge-queue entry', 'merge_group', 'false', 'refs/heads/gh-readonly-queue/main/pr-1',
                  {'MERGE_GROUP_BASE': root}, root),
             )
             for name, event, full, ref, bases, expected in cases:
                 with self.subTest(name):
-                    env = {**path, 'EVENT_NAME': event, 'FULL': full, 'GITHUB_REF': ref, 'PULL_REQUEST_BASE': '',
-                           'MERGE_GROUP_BASE': '', 'PUSH_BEFORE': '', **bases}
+                    env = {**path, 'EVENT_NAME': event, 'FULL': full, 'GITHUB_REF': ref,
+                           'GITHUB_REF_NAME': ref.split('/', 2)[2], 'PULL_REQUEST_BASE': '', 'MERGE_GROUP_BASE': '',
+                           'PUSH_BEFORE': '', **bases}
                     base = subprocess.check_output(['bash', '-c', self.script() + 'echo "$base"'], cwd=folder, text=True, env=env)
                     self.assertEqual(base.strip(), expected)
 

@@ -148,8 +148,8 @@ before merge, but does not prove a full run or owner authorization.
 preparation. A draft runs no stage; its aggregate is named `ci-draft`, ends green with a notice that no stage ran and never reports `ci-result`. Draft events use a separate
 concurrency group so a delayed draft event cannot cancel a ready run or replace its required `ci-result`. Marking it
 ready starts the run on the actual candidate and requests review. A newer push to the same PR cancels its older
-run, and a newer push to `main` cancels the older `main` run: only the newest commit, which contains every earlier
-merge, gets the full run. A manual `workflow_dispatch` run is never cancelled by a push; of several manual runs on
+run, and a newer push to `main` cancels the older `main` run: only the newest commit gets the full run. What that
+covers is in [GitHub protection policy](agents/integration-rules.md#github-protection-policy-and-live-settings). A manual `workflow_dispatch` run is never cancelled by a push; of several manual runs on
 `main` one runs and one waits, and a third replaces the waiting one. The required
 status-check policy is current-head `ci-result` only. It fails if a selected stage
 was skipped or missing, or any stage failed/cancelled. Only unselected stages may
@@ -294,7 +294,7 @@ for the exact SHA, including queued and running attempts. Check all expected job
 full matrix for that checkout. A rerun can include earlier jobs with new IDs and a new attempt
 number. Compare job start times with the attempt start as well.
 
-Before tagging, use a clean checkout of the exact target, fetch `origin/main` and
+Before tagging, use a clean checkout of the exact target, fetch `origin/main` with every release tag and
 supply a read-only Actions credential through the operator environment. Run
 `GITHUB_REPOSITORY=tariiq222/liwan deploy/ci/publish.sh verify-ci "$(git rev-parse HEAD)"`
 with `GITHUB_TOKEN` already set. This command only checks evidence. A nonzero
@@ -362,7 +362,8 @@ A failed cache lookup reuses nothing. Pushes to `main` and manual runs execute e
 On a push to `main`, the `main-alert` job (`deploy/ci/main-alert.sh ci`) reads `ci-result`. A red
 result opens one issue titled `CI is red on main` (label `ci-red`) or, when one is open, comments the run URL and the
 failed jobs; a green result comments the green run URL on the open issue and closes it. `ci-result` does not depend on
-it, and a failing issue call fails the job so a broken alert is seen.
+it, and a failing issue call fails the job so a broken alert is seen. A superseded run raises no alert, so while
+merges land faster than a full run the alert waits for the first complete run of a head commit.
 
 The daily `image-scan` workflow raises the same kind of alert on `main` through its `scan-alert` job
 (`deploy/ci/main-alert.sh image-scan`): one issue titled `Image scan is red on main` (label `image-scan-red`) with the

@@ -23,8 +23,9 @@ permissions:
 
 # Draft events have their own group: a late draft event must not cancel a ready run.
 # A newer push to a ready PR cancels its older ready run, and a newer push to main cancels the older main run. A
-# stretch of quick merges can therefore leave main with no completed push run; that is accepted to free runners,
-# because the newest commit contains every earlier merge. A superseded main run still runs ci-result (`if: always()`),
+# stretch of quick merges can therefore leave main with no completed push run; that is accepted to free runners:
+# the newest commit contains every earlier merge, so its run checks the whole tree, though not what a cancelled run
+# would have compared with its base (docs/agents/integration-rules.md, "GitHub protection policy"). A superseded main run still runs ci-result (`if: always()`),
 # which fails; main-alert ignores it, because its commit is no longer the head of main. A manual run has its own
 # group, so no push cancels it. Each merge-queue entry has its own gh-readonly-queue ref, so its run is never
 # cancelled by another entry.
@@ -78,7 +79,8 @@ jobs:
           fi
           # A manual full run of main is release evidence like a push run, so its policy checks compare with the
           # previous head of main (the first parent of the merge commit); origin/main would be the commit itself.
-          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+          # The ref name is what the release gate reads (head_branch), so a tag named main is covered too.
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL" = true ] && [ "$GITHUB_REF_NAME" = main ]; then
             base="$(git rev-parse --verify 'HEAD^1')"
           fi
           # A pull request or merge-queue entry skips the slow stages and tests only the Odoo modules the
