@@ -41,6 +41,7 @@ sys.path.insert(0, str(ROOT))
 from deploy import alerts, odoo_sizing  # noqa: E402 - path set just above
 from deploy.backup import cli  # noqa: E402 - path set above
 from deploy.backup.bucket import BUCKET_REFERENCE_SEPARATOR  # noqa: E402 - path set above
+from deploy.backup.cadence import cadence_problem  # noqa: E402 - path set above
 from deploy.backup.dump import MAINTENANCE_DATABASE  # noqa: E402 - path set above
 from deploy.backup.errors import BackupError  # noqa: E402 - path set above
 from deploy.backup.manifest import require_tenant  # noqa: E402 - path set above
@@ -195,6 +196,10 @@ EXEC_ARGV = re.compile(r'argv\[\]=([^;]*?)\s*;')
 # A6.4, A6.5: the lock directory the backups and the release share (`/run/liwan-backup-locks`), kept across runs.
 BACKUP_LOCK_RUNTIME = {'RuntimeDirectory': 'liwan-backup-locks', 'RuntimeDirectoryMode': '0700', 'RuntimeDirectoryPreserve': 'yes'}
 TENANT_BACKUP_UNIT = 'liwan-tenant-backup.service'
+TENANT_BACKUP_TIMER = 'liwan-tenant-backup.timer'
+CONTROL_BACKUP_TIMER = 'liwan-control-backup.timer'
+# One `OnCalendar=` of a timer as `systemctl show --property=TimersCalendar` prints it, one line per entry.
+TIMER_CALENDAR = re.compile(r'OnCalendar=(.*?) ; next_elapse=')
 # A6.4b: the gate instance that captures one workspace on demand, with the settings and the locks of the hourly backup.
 TENANT_BACKUP_NOW_SOCKET = 'liwan-tenant-backup-now.socket'
 TENANT_BACKUP_NOW_UNIT = 'liwan-tenant-backup-now@bringup.service'
@@ -1518,7 +1523,10 @@ def timer_item(unit: str) -> Item:
 def loaded_properties(ctx: Context, unit: str, *properties: str) -> dict[str, str] | None:
     """The manager's effective values (drop-ins included) of ``properties``, or None when it has not loaded the unit."""
     code, output = ctx.host.run(['systemctl', 'show', f'--property=LoadState,{",".join(properties)}', unit])
-    values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+    values: dict[str, str] = {}
+    for key, value in (line.split('=', 1) for line in output.splitlines() if '=' in line):
+        # A list property (TimersCalendar) repeats its key, one line per entry.
+        values[key] = f'{values[key]}\n{value}' if key in values else value
     return values if code == 0 and values.get('LoadState') == 'loaded' else None
 
 
@@ -1570,6 +1578,17 @@ def check_tenant_backup_unit(ctx: Context) -> Status:
     """A6.4: the loaded unit keeps the backup lock directory the release reads."""
     problem = runtime_directory_problem(ctx, TENANT_BACKUP_UNIT)
     return missing(problem) if problem else OK
+
+
+def timer_cadence(ctx: Context, timer: str) -> Status:
+    """The loaded calendar of a capture timer, drop-ins included, keeps the RPO (``deploy/backup/cadence.py``)."""
+    values = loaded_properties(ctx, timer, 'TimersCalendar')
+    if values is None:
+        return missing(f'systemd has not loaded {timer}')
+    entries = values.get('TimersCalendar', '').splitlines()
+    # An entry of another shape goes through whole, so the rule refuses it by name.
+    problem = cadence_problem([found[1] if (found := TIMER_CALENDAR.search(entry)) else entry for entry in entries])
+    return missing(f'loaded {timer}: {problem}') if problem else OK
 
 
 def check_tenant_backup_now(ctx: Context) -> Status:
@@ -2197,11 +2216,17 @@ REGISTRY: list[Item] = [
     *[timer_item(unit) for unit in READINESS_TIMERS],
     Item('tenant-backup-unit', check_tenant_backup_unit,
          f'install the current {TENANT_BACKUP_UNIT} (its three RuntimeDirectory lines) and run systemctl daemon-reload (A6.4)'),
+    Item('tenant-backup-cadence', lambda ctx: timer_cadence(ctx, TENANT_BACKUP_TIMER),
+         f'install the current {TENANT_BACKUP_TIMER}, remove any drop-in that lengthens its calendar, run systemctl daemon-reload '
+         'and restart the timer (A6.4)'),
     Item('tenant-backup-now', check_tenant_backup_now,
          f'install and enable {TENANT_BACKUP_NOW_SOCKET} with its service from deploy/control-plane/ (A6.4b)'),
     Item('control-backup-unit', check_control_backup_unit,
          f'install the current liwan-control-backup@.service, run systemctl daemon-reload and keep the marker directory of '
          f'{CONTROL_BACKUP_ENV_FILE} inside {CONTROL_BACKUP_STATE_ROOT} (A6.5)'),
+    Item('control-backup-cadence', lambda ctx: timer_cadence(ctx, CONTROL_BACKUP_TIMER),
+         f'install the current {CONTROL_BACKUP_TIMER}, remove any drop-in that lengthens its calendar, run systemctl daemon-reload '
+         'and restart the timer (A6.5)'),
     Item('tenant-backup-storage', check_tenant_backup_storage,
          f'set {BACKUP_STORAGE_KEY} in the release config and {TENANT_BACKUP_ENV_FILE} to a private file with source and '
          'original for each named tenant; the release job\'s process environment is not read (deploy/OPERATIONS.md, '
