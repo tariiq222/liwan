@@ -340,10 +340,15 @@ class LiwanSubscriptionBilling(models.Model):
                 subscription._liwan_notify('refund_old_period', today, step=charge.id)
             else:
                 subscription._liwan_transition('ended', 'system', 'refund', charge=charge)
-        if not subscription._liwan_has_refundable_payment():
+        subscription._liwan_clear_refund_mark()
+        return APPLIED
+
+    def _liwan_clear_refund_mark(self):
+        """After a refund, under the lock of the caller: drop the refund mark when nothing is left to refund."""
+        self.ensure_one()
+        if not self._liwan_has_refundable_payment():
             # Nothing is left to refund, so the mark goes; a live subscription that is still failed keeps its clock.
             values = {'refund_due_at': False}
-            if subscription.status == 'ended':
+            if self.status == 'ended':
                 values['delivery_failed_at'] = False
-            subscription._liwan_write(values)
-        return APPLIED
+            self._liwan_write(values)

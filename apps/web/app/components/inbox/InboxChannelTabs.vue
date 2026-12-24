@@ -11,15 +11,15 @@ import { useInboxAutomationEnabled, useInboxTemplatesEnabled } from '@/composabl
 const props = defineProps<{ channelId: number; kind: InboxChannelKind }>()
 const route = useRoute()
 const { t } = useI18n()
-const { can } = useAccess()
+const { canView } = useAccess()
 const templatesOn = useInboxTemplatesEnabled()
 const automationOn = useInboxAutomationEnabled()
 const tabs = computed(() => visibleChannelTabs(props.kind, {
   templates: templatesOn.value,
   automation: automationOn.value,
-  canTemplates: can('inbox.templates.manage'),
-  canChannels: can('inbox.channels.manage'),
-  canAutomation: can('inbox.automation.manage'),
+  canTemplates: canView('inbox.templates.manage'),
+  canChannels: canView('inbox.channels.manage'),
+  canAutomation: canView('inbox.automation.manage'),
 }))
 const current = computed(() => {
   const path = route.path.replace(/\/+$/, '')
