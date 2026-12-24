@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg'
 import { recordCliAudit } from '../admin-cli/audit.js'
-import { resendMissedTrialEnd } from '../commercial/trial-checkout.js'
+import { sendMissedTrialEnd, type TrialEndPush } from '../commercial/trial-checkout.js'
 import { forgetPushedStatus } from '../entitlements/lifecycle.js'
 import { hostOperatorActor, publishTenantMove, RegistryError, registryTargetSchema, type RegistryMove } from './registry-store.js'
 import { BINDING_USABLE, HOSTED_HERE, JOB_NEEDS_INTERVENTION, JOB_WAITING, lockedFacts, NO_OPEN_DELETION, NOT_RETIRING, requireAll, STATUS_PUSH_RUNNING, STORAGE_RUN_OPEN, TENANT_ACTIVE, type Check, type Facts } from './tenant-move.js'
@@ -13,6 +13,7 @@ export type MaintenanceEnd = 'restored' | 'reopened'
 type OpenMaintenance = { id: string; operator: string; reason: string; opened_at: Date }
 /** `unchanged` names the maintenance that already stood. */
 export type ClosingResult = { result: 'closed' } | { result: 'unchanged'; standing: OpenMaintenance }
+export type OpeningResult = { result: 'opened' | 'unchanged'; trialEnd: TrialEndPush | null }
 type Request = { tenantId: string; operator: string; reason: string; dryRun: boolean }
 
 /** What must hold for a workspace to be closed, in this order: nothing may be acting on it, and its route must be one `--off` may open again. */
@@ -71,9 +72,10 @@ export function openMaintenance(pool: Pool, registryPath: string, input: Request
 
 /**
  * Opens the workspace again and has its status asserted again, because its database may be another one now. A workspace with no open maintenance is left as
- * it is: a route someone else closed is not opened here. The trial deadline is looked at on a repeat too, so one that a stopped command left unsent goes out.
+ * it is: a route someone else closed is not opened here. `trialEnd` says what became of a trial deadline a maintenance kept back; a repeat sends it too, when
+ * the command that closed the maintenance died before it could, and otherwise changes nothing.
  */
-export async function closeMaintenance(pool: Pool, registryPath: string, input: Request & { outcome: MaintenanceEnd }): Promise<'opened' | 'unchanged'> {
+export async function closeMaintenance(pool: Pool, registryPath: string, input: Request & { outcome: MaintenanceEnd }): Promise<OpeningResult> {
   const { tenantId, outcome, dryRun } = input
   const result = await publish<'opened' | 'unchanged'>(pool, registryPath, input, async (client, facts) => {
     const standing = await openMaintenanceOf(client, tenantId)
@@ -84,6 +86,5 @@ export async function closeMaintenance(pool: Pool, registryPath: string, input: 
     await recordCliAudit(client, input, { action: 'workspace_maintenance.closed', subject: tenantId, metadata: { maintenance_id: standing.id, outcome } })
     return { result: 'opened', change: routeTo(tenantId, facts, true) }
   })
-  if (!dryRun) await resendMissedTrialEnd(pool, tenantId)
-  return result
+  return { result, trialEnd: dryRun ? null : await sendMissedTrialEnd(pool, tenantId) }
 }

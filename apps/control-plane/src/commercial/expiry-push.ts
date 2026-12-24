@@ -16,16 +16,19 @@ async function newestOrderOfApplied(client: PoolClient, subscription: { id: stri
     ORDER BY created_at DESC,id DESC LIMIT 1`, [subscription.id, subscription.applied_revision_id])).rows[0] as { fulfillment_state: string } | undefined
 }
 
-/** Update the tenant's trial deadline, or its older commercial expiry during rollout. No deadline holds while the first transfer of an invoice waits for finance. */
-export async function pushCommercialExpiry(client: PoolClient, subscriptionId: string, deadline: string | Date | null) {
+/**
+ * Update the tenant's trial deadline, or its older commercial expiry during rollout. No deadline holds while the first transfer of an invoice waits for finance.
+ * False when nothing is queued: the subscription runs no revision yet, or an order still being delivered carries the deadline.
+ */
+export async function pushCommercialExpiry(client: PoolClient, subscriptionId: string, deadline: string | Date | null): Promise<boolean> {
   const value = await trialHeld(client, subscriptionId) ? null : deadline
   const row = (await client.query(`SELECT s.*,r.snapshot FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id
     WHERE s.id=$1`, [subscriptionId])).rows[0] as Record<string, any> | undefined
-  if (!row) return
+  if (!row) return false
   const target = row.tenant_id ? await deliveryTarget(client, row.tenant_id) : null
   if (!target?.binding) throw new CommercialHttpError('tenant_binding_unavailable', 409)
   const order = await newestOrderOfApplied(client, row as { id: string; applied_revision_id: string })
-  if (order && order.fulfillment_state !== 'applied') return
+  if (order && order.fulfillment_state !== 'applied') return false
   if (!order) throw new CommercialHttpError('trial_order_unavailable', 409)
   const legacy = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   const policy = legacy ? {} : value ? await trialAuthority(client, row, row.snapshot, new Date(value)) : { trial_ends_at: null }
@@ -43,4 +46,5 @@ export async function pushCommercialExpiry(client: PoolClient, subscriptionId: s
   if (!live?.binding) throw new CommercialHttpError('tenant_binding_unavailable', 409)
   await enqueueDelivery(client, { ...target, binding: live.binding }, entitlement,
     { ...policy, commercial_valid_until: legacy ? value : null, commercial_valid_until_revision: revision }, true, false, legacy ? undefined : 'trial-end')
+  return true
 }

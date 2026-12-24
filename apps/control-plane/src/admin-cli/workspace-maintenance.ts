@@ -5,6 +5,12 @@ import { logText } from '../log-text.js'
 import { parseArgs, uuid, type CliCommand, type ParsedArgs } from './args.js'
 
 const REASON_SHOWN = 1000
+/** What `--off` did about a trial deadline that could not be sent while the workspace was closed. */
+const TRIAL_END = {
+  sent: 'its trial deadline, kept back while it was closed, was sent now',
+  with_order: 'its trial deadline, kept back while it was closed, goes out with the order being delivered',
+  failed: 'its trial deadline, kept back while it was closed, could still not be sent (see trial.expiry_push_failed in the audit log): run the same command again',
+} as const
 
 /** Which way the command goes, with the options of that way only. */
 function direction({ switches, options }: ParsedArgs): { on: true; artifactAt: string | null } | { on: false; outcome: MaintenanceEnd } {
@@ -44,7 +50,8 @@ export const workspaceMaintenance: CliCommand = async ({ pool, config, out }, ar
     } else out(parsed.dryRun ? `dry run: tenant ${tenantId} would be closed for maintenance` : `tenant ${tenantId} is now closed for maintenance`)
     return
   }
-  const outcome = await closeMaintenance(pool, config.tenantRegistryPath, { ...request, outcome: way.outcome }).catch(explainBusy)
-  if (outcome === 'unchanged') out(`no open maintenance: tenant ${tenantId}`)
+  const { result, trialEnd } = await closeMaintenance(pool, config.tenantRegistryPath, { ...request, outcome: way.outcome }).catch(explainBusy)
+  if (result === 'unchanged') out(`no open maintenance: tenant ${tenantId}`)
   else out(parsed.dryRun ? `dry run: tenant ${tenantId} would be open again (${way.outcome})` : `tenant ${tenantId} is open again (${way.outcome})`)
+  if (trialEnd) out(TRIAL_END[trialEnd])
 }

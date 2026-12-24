@@ -12,9 +12,11 @@ import { vendorActorIssuer } from '../admin-auth/grants.js'
 import { runEvaluatePass } from '../billing-source/evaluate-pass.js'
 import { seedSubscription } from '../billing-source/__tests__/source-support.js'
 import { MAPPING } from '../billing-source/__tests__/support.js'
+import { changeAdminLogin } from '../commercial/admin-login.js'
 import { pushAiEntitlement } from '../commercial/ai-ledger.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { acceptInvitation, INVITATION_KIND, issueInvitation, sendInvitationOutbox } from '../commercial/invitations.js'
+import { resendInvitation } from '../commercial/invitation-http.js'
 import type { MailMessage } from '../commercial/mail-adapter.js'
 import { acceptQuote } from '../commercial/orders.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
@@ -26,6 +28,8 @@ import { chargeSavedCards } from '../commercial/saved-card-charges.js'
 import { createCommercialScheduler } from '../commercial/scheduler.js'
 import { syncTenantStatus } from '../commercial/suspension.js'
 import { deletionPrechecks } from '../commercial/tenant-deletion-plan.js'
+import { requestDeletion } from '../commercial/tenant-deletion.js'
+import { extendTrial } from '../commercial/trial.js'
 import { pushTrialEndOn } from '../commercial/trial-checkout.js'
 import { collectUsage } from '../commercial/usage-collector.js'
 import { sendVendorAlerts, VENDOR_ALERT_KIND } from '../commercial/vendor-alerts.js'
@@ -33,6 +37,7 @@ import { queueWorkspaceLookup, runWorkspaceLookups, WORKSPACE_LOOKUP_NOTICE_KIND
 import type { Config } from '../config.js'
 import { createPool, migrate, transaction } from '../db.js'
 import { recordStatusPushed } from '../entitlements/lifecycle.js'
+import { grantPermanentEntitlement } from '../entitlements/manual.js'
 import { declareWriter, switchSource, type TenantSource } from '../entitlements/source.js'
 import { insertRelease, markApplied } from '../entitlements/store.js'
 import { moveVendorSuspension } from '../entitlements/vendor-suspension.js'
@@ -46,6 +51,7 @@ import { closeMaintenance, openMaintenance } from '../shared/workspace-maintenan
 import { maintenanceOpenSql } from '../shared/workspace-maintenance-read.js'
 import { client as vendorApi, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
 import { runAdminCli } from './helpers/admin-cli.js'
+import { redateAuditEvents } from './helpers/audit-events.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
 import { heldAt } from './helpers/lock-race.js'
 import { vendorAccount } from './helpers/vendor-session.js'
@@ -59,6 +65,7 @@ const LOOKUP_KEY = 'lookup-test-key-'.repeat(4)
 const HOUR_MS = 3_600_000
 /** A route someone disabled for a reason of their own. */
 const ROUTE_OFF = 'UPDATE shared_registry_bindings SET enabled=false,registry_revision=registry_revision+1 WHERE control_tenant_id=$1'
+const ROUTE_ON = ROUTE_OFF.replace('enabled=false', 'enabled=true')
 const hex = () => randomUUID().replaceAll('-', '')
 
 type Workspace = { id: string; slug: string; host: string; database: string; customer: string }
@@ -165,7 +172,8 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
   }
 
   const on = (tenantId: string, over: Partial<typeof who> & { artifactAt?: string | null } = {}, from: Pool = pool) => openMaintenance(from, registry, { ...who, artifactAt: null, ...over, tenantId })
-  const off = (tenantId: string, over: Partial<typeof who> & { outcome?: 'restored' | 'reopened' } = {}, from: Pool = pool) => closeMaintenance(from, registry, { ...who, outcome: 'reopened', ...over, tenantId })
+  const reopen = (tenantId: string, over: Partial<typeof who> & { outcome?: 'restored' | 'reopened' } = {}, from: Pool = pool) => closeMaintenance(from, registry, { ...who, outcome: 'reopened', ...over, tenantId })
+  const off = async (...args: Parameters<typeof reopen>) => (await reopen(...args)).result
   const cli = (args: string[], env: Record<string, string | undefined> = {}) => runAdminCli(['workspace-maintenance', ...args], { databaseUrl: runtimeUrl, installationId: 'cli-maintenance-test', env: { LIWAN_TENANCY_MODE: 'shared', LIWAN_TENANT_REGISTRY_PATH: registry, ...env } })
   const published = async () => JSON.parse(await readFile(registry, 'utf8')) as { snapshotRevision: number; targets: Record<string, unknown>[] }
   const publishedTarget = async (w: Workspace) => (await published()).targets.find(target => target.tenantId === w.slug)
@@ -203,6 +211,24 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
     /** Dispatches until nothing is left to pick. */
     const drain = async () => { for (let pass = 0; pass < 50; pass++) if ((await dispatchSharedOnce(pool, adapter)).state === 'idle') return; throw new Error('the queue never emptied') }
     return { ran, adapter, drain, of: (w: Workspace) => ran.filter(job => job.controlTenantId === w.id) }
+  }
+  /** The pool, except that the process dies right after its COMMIT: the rows stand and nothing after them runs. */
+  const diesAfterCommit = () => ({ connect: async () => {
+    const client = await pool.connect(), query = client.query
+    client.query = (async (...args: unknown[]) => {
+      const result = await Reflect.apply(query, client, args)
+      if (args[0] === 'COMMIT') { client.query = query; throw new Error('killed') }
+      return result
+    }) as PoolClient['query']
+    return client
+  } }) as unknown as Pool
+  /** The onboarding it came from, which is over: the database opens the route of an onboarded workspace only beside its verified provision job. */
+  async function onboarded(w: Workspace) {
+    const job = randomUUID(), digest = 'a'.repeat(64)
+    await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,receipt) VALUES($1,$2,'provision',$3,$4,'issuer',1,'Provision','verified',$5)`,
+      [job, w.id, { operation: 'provision', binding: { tenantId: w.slug, database: w.database, filestore: w.database, registryRevision: 0 } }, digest, { payloadDigest: digest }])
+    await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,job_digest,stage)
+      VALUES($1,$1,'issuer',1,$2,'Manager',$7,$3,$4,$5,$6,$2,'active')`, [w.id, digest, w.host, w.slug, w.database, job, `${w.customer}@example.test`])
   }
   const insertJob = (w: Workspace, state: string) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
     VALUES($1,$2,$3,$4,repeat('a',64),'test',1,'In flight',$5)`, [randomUUID(), w.id, randomUUID(), { operation: 'reconfigure', authority: {} }, state])
@@ -342,6 +368,18 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
       })
     })
 
+    it('counts the characters of a reason as the table does: an emoji is one, so an emoji and a letter are too few and a thousand emojis are not too many', async () => {
+      const w = await workspace(), say = (reason: string) => cli([w.id, '--on', '--reason', reason, '--operator', 'alice'])
+      await unchangedBy(async () => {
+        for (const reason of ['\u{1F600}a', ' \u{1F600}\u{1F600} ', '\u{1F600}'.repeat(1001)]) expect(await say(reason)).toEqual({ code: 1, stdout: '', stderr: 'reason of 3-1000 characters required\n' })
+      })
+      for (const reason of ['\u{1F600}ab', '\u{1F600}'.repeat(1000)]) {
+        expect(await say(reason)).toMatchObject({ code: 0, stderr: '' })
+        expect((await rows(w)).at(-1)).toMatchObject({ reason, open: true })
+        await off(w.id)
+      }
+    })
+
     it('--off does not open a route that someone else disabled', async () => {
       const w = await workspace()
       await pool.query(ROUTE_OFF, [w.id])
@@ -357,17 +395,6 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
       expect(await binding(w)).toMatchObject({ enabled: false, revision: 2 })
       await noBarrier()
     })
-
-    /** The pool, except that the process dies right after its COMMIT: the rows stand and nothing after them runs. */
-    const diesAfterCommit = () => ({ connect: async () => {
-      const client = await pool.connect(), query = client.query
-      client.query = (async (...args: unknown[]) => {
-        const result = await Reflect.apply(query, client, args)
-        if (args[0] === 'COMMIT') { client.query = query; throw new Error('killed') }
-        return result
-      }) as PoolClient['query']
-      return client
-    } }) as unknown as Pool
 
     it('a death after the commit and before the file: the file says open until registry-recover publishes what was committed, both ways', async () => {
       const w = await workspace()
@@ -549,12 +576,7 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
 
     it('object storage: a workspace without a row is discovered after --off, a request meanwhile is refused, and nothing is claimed', async () => {
       const w = await workspace()
-      // Its onboarding is over: the database opens the route of an onboarded workspace only beside its verified provision job.
-      const job = randomUUID(), digest = 'a'.repeat(64)
-      await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,receipt) VALUES($1,$2,'provision',$3,$4,'issuer',1,'Provision','verified',$5)`,
-        [job, w.id, { operation: 'provision', binding: { tenantId: w.slug, database: w.database, filestore: w.database, registryRevision: 0 } }, digest, { payloadDigest: digest }])
-      await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,job_digest,stage)
-        VALUES($1,$1,'issuer',1,$2,'Manager','manager@example.test',$3,$4,$5,$6,$2,'active')`, [w.id, digest, w.host, w.slug, w.database, job])
+      await onboarded(w)
       const storage = async () => (await pool.query('SELECT operation,state FROM tenant_storage WHERE control_tenant_id=$1', [w.id])).rows
       const ran: string[] = []
       const runner = async (input: { tenant_id: string; operation: string; request_id: string }) => { ran.push(input.tenant_id); return { operation: input.operation, tenantId: input.tenant_id, requestId: input.request_id, state: 'active', stage: 'verified' } }
@@ -707,17 +729,71 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
         expect(await failures(w)).toHaveLength(1)
       })
 
-      it('is sent by a second --off when the first one died after its commit', async () => {
+      const OPEN = 'no open maintenance: tenant'
+      it('is sent by a second --off when the first one died after its commit, and the command says so', async () => {
         vi.spyOn(console, 'error').mockImplementation(() => {})
         const w = await trialing()
         await on(w.id)
         await push(w)
-        // What a command killed between its commit and the push leaves: a closed maintenance, a published route and no push.
-        const client = await pool.connect()
-        try { await client.query("UPDATE workspace_maintenance SET closed_at=now(),outcome='reopened' WHERE control_tenant_id=$1 AND closed_at IS NULL", [w.id]) } finally { client.release() }
-        await pool.query('UPDATE shared_registry_bindings SET enabled=true,registry_revision=3 WHERE control_tenant_id=$1', [w.id])
-        expect(await off(w.id)).toBe('unchanged')
+        await expect(off(w.id, {}, diesAfterCommit())).rejects.toThrow('killed')
+        await publishFile()
+        // Its route is off for another reason when the command is repeated: the deadline is still owed, and is sent once the route is back.
+        await pool.query(ROUTE_OFF, [w.id])
+        expect((await cli([w.id, '--off', ...cliWho])).stdout).toBe(`${OPEN} ${w.id}\nits trial deadline, kept back while it was closed, could still not be sent (see trial.expiry_push_failed in the audit log): run the same command again\n`)
+        expect(await jobs(w)).toEqual([])
+        await pool.query(ROUTE_ON, [w.id])
+        expect((await cli([w.id, '--off', ...cliWho])).stdout).toBe(`${OPEN} ${w.id}\nits trial deadline, kept back while it was closed, was sent now\n`)
         expect(await deadlines(w)).toEqual([await endOf(w)])
+        await unchangedBy(async () => { expect((await cli([w.id, '--off', ...cliWho])).stdout).toBe(`${OPEN} ${w.id}\n`) })
+      })
+
+      it('that a dead --off left unsent is sent by the --off of a later maintenance, however long after', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const w = await trialing()
+        await on(w.id)
+        await push(w)
+        await expect(off(w.id, {}, diesAfterCommit())).rejects.toThrow('killed')
+        await publishFile()
+        await pool.query("UPDATE workspace_maintenance SET opened_at=opened_at-interval '2 days',closed_at=closed_at-interval '2 days' WHERE control_tenant_id=$1", [w.id])
+        await redateAuditEvents(pool, "created_at-interval '2 days'", "action='trial.expiry_push_failed' AND subject=$1", [w.subscription])
+        await on(w.id)
+        expect(await reopen(w.id)).toEqual({ result: 'opened', trialEnd: 'sent' })
+        expect(await deadlines(w)).toEqual([await endOf(w)])
+      })
+
+      it('that failed after the workspace was open again, for another reason, is not the command\'s: a repeat of --off changes nothing, then or once the route is back', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const w = await trialing()
+        await on(w.id)
+        expect(await reopen(w.id)).toEqual({ result: 'opened', trialEnd: null })
+        await pool.query(ROUTE_OFF, [w.id])
+        await push(w)
+        expect(await failures(w)).toHaveLength(1)
+        await unchangedBy(async () => { expect(await reopen(w.id)).toEqual({ result: 'unchanged', trialEnd: null }) })
+        await pool.query(ROUTE_ON, [w.id])
+        await unchangedBy(async () => { expect(await reopen(w.id)).toEqual({ result: 'unchanged', trialEnd: null }) })
+      })
+
+      it('that a later push already carried is not sent again', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const w = await trialing()
+        await on(w.id)
+        await push(w)
+        await expect(off(w.id, {}, diesAfterCommit())).rejects.toThrow('killed')
+        await publishFile()
+        await push(w)
+        await unchangedBy(async () => { expect(await reopen(w.id)).toEqual({ result: 'unchanged', trialEnd: null }) })
+        expect(await deadlines(w)).toHaveLength(1)
+      })
+
+      it('goes out with an order that is still being delivered, and is not owed after that', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const w = await trialing()
+        await on(w.id)
+        await push(w)
+        await pool.query("UPDATE orders SET fulfillment_state='queued' WHERE id=$1", [w.order])
+        expect(await reopen(w.id)).toEqual({ result: 'opened', trialEnd: 'with_order' })
+        await unchangedBy(async () => { expect(await reopen(w.id)).toEqual({ result: 'unchanged', trialEnd: null }) })
       })
 
       it('is not queued for a route that was closed while the push was being written', async () => {
@@ -797,6 +873,40 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
       await off(w.id)
       await publishRegistryMutation(pool, registry, vendor, { controlTenantId: w.id, expectedSnapshotRevision: (await published()).snapshotRevision, reason: 'Change its route', target: { ...target, enabled: false, registryRevision: 4 } })
       expect(await binding(w)).toMatchObject({ enabled: false, revision: 4 })
+    })
+
+    it('the team is refused by name, with nothing written, what would act on the workspace or its manager', async () => {
+      const w = await subscribed()
+      await onboarded(w)
+      // A subscription suspended while an invoice is overdue and a trial end was never settled: resuming it sends the workspace a new expiry.
+      const trialEnd = () => pool.query("UPDATE subscriptions SET trial_ends_at=now()-interval '1 day',trial_outcome=NULL,revision=revision+1 WHERE id=$1", [w.subscription])
+      await invite(w)
+      await pool.query('UPDATE admin_invitations SET consumed_at=now() WHERE tenant_id=$1', [w.id])
+      await on(w.id)
+      const audit = { actor: 'cli:alice', reason: 'Asked by the customer', metadata: {} }, refused = { code: 'tenant_binding_unavailable' }
+      await unchangedBy(async () => {
+        await expect(changeAdminLogin(pool, { customer_id: w.customer, admin_login: 'new@example.test', reason: 'Asked by the customer', actor: 'cli:alice', client_address: null })).rejects.toMatchObject(refused)
+        await expect(resendInvitation(pool, { customer_id: w.customer, ttl_seconds: 3600, audit })).rejects.toMatchObject(refused)
+        await expect(requestDeletion(pool, { actor: 'customer', client_address: null, customer_id: w.customer, secret: 'x'.repeat(32) })).rejects.toMatchObject(refused)
+        await expect(grantPermanentEntitlement(pool, { tenantId: w.id, apps: 'all', replaces: 'billing', actor: 'cli:alice', reason: 'By hand', dryRun: false })).rejects.toThrow('no enabled workspace binding')
+      })
+      // A suspension and an ordinary resume are only recorded, and go on.
+      const move = (way: 'suspend' | 'resume') => moveVendorSuspension(pool, { tenant_id: w.id, move: way, reason: 'Pause it', actor: 'cli:alice' })
+      expect(await move('suspend')).toMatchObject({ result: 'changed' }); expect(await move('resume')).toMatchObject({ result: 'changed' })
+      await trialEnd()
+      await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
+        VALUES($1,$2,$3,'renewal','issued','SAR',2,100,15,115,'2026-01-01','2026-02-01',now()-interval '2 days')`, [randomUUID(), w.customer, w.subscription])
+      expect(await move('suspend')).toMatchObject({ result: 'changed' })
+      await unchangedBy(() => expect(move('resume')).rejects.toMatchObject(refused))
+      const trial = await subscribed()
+      await pool.query("UPDATE subscriptions SET state='trialing',trial_ends_at=now()+interval '5 days',revision=revision+1 WHERE id=$1", [trial.subscription])
+      await on(trial.id)
+      const extend = () => unchangedBy(() => expect(extendTrial(pool, { subscription_id: trial.subscription, days: 3, reason: 'Goodwill', actor: 'cli:alice' })).rejects.toMatchObject(refused))
+      await extend()
+      // Past its end the same request reopens the trial, and is refused alike.
+      await pool.query("UPDATE subscriptions SET trial_ends_at=now()-interval '1 hour',revision=revision+1 WHERE id=$1", [trial.subscription])
+      await pool.query('UPDATE tenants SET post_trial_supported=true,excess_supported=true WHERE id=$1', [trial.id])
+      await extend()
     })
 
     it('a deletion that fell due waits for it', async () => {

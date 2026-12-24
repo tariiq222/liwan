@@ -121,12 +121,20 @@ function operationalPushFailure(error: unknown) {
   return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) && code !== '40P01' && code !== '40001'
 }
 
+/** What became of a trial deadline: queued, left to the order whose delivery carries it, or refused and recorded. */
+export type TrialEndPush = 'sent' | 'with_order' | 'failed'
+
+const TENANT_OF = '(SELECT tenant_id FROM subscriptions WHERE id=$1)'
+
 /** The host deadline follows settlement but an operational push failure never blocks it: the push is rolled back alone and recorded. */
-async function pushTrialExpiryOn(client: PoolClient, order: { id: string; subscription_id: string }, value: Date | null) {
+async function pushTrialExpiryOn(client: PoolClient, order: { id: string | null; subscription_id: string }, value: Date | null): Promise<TrialEndPush> {
+  const closed = (await client.query(`SELECT id FROM workspace_maintenance WHERE control_tenant_id=${TENANT_OF} AND closed_at IS NULL`, [order.subscription_id])).rows[0]?.id ?? null
   await client.query('SAVEPOINT trial_expiry_push')
   try {
-    await pushCommercialExpiry(client, order.subscription_id, value)
+    const queued = await pushCommercialExpiry(client, order.subscription_id, value)
     await client.query('RELEASE SAVEPOINT trial_expiry_push')
+    await client.query(`UPDATE workspace_maintenance SET trial_end_unsent=false WHERE control_tenant_id=${TENANT_OF} AND trial_end_unsent`, [order.subscription_id])
+    return queued ? 'sent' : 'with_order'
   } catch (error) {
     await client.query('ROLLBACK TO SAVEPOINT trial_expiry_push')
     await client.query('RELEASE SAVEPOINT trial_expiry_push')
@@ -136,30 +144,29 @@ async function pushTrialExpiryOn(client: PoolClient, order: { id: string; subscr
     await client.query(`INSERT INTO audit_events(id,actor,action,subject,reason,metadata)
       VALUES($1,'system:payment','trial.expiry_push_failed',$2,$3,$4)`,
     [randomUUID(), order.subscription_id, code, JSON.stringify({ order_id: order.id, trial_ends_at: value?.toISOString() ?? null })])
+    // Closed for maintenance when the push began, or since: `workspace-maintenance --off` sends the deadline, also when it has closed the row by now.
+    await client.query(`UPDATE workspace_maintenance SET trial_end_unsent=true WHERE control_tenant_id=${TENANT_OF} AND (id=$2 OR closed_at IS NULL OR closed_at>=now())`, [order.subscription_id, closed])
+    return 'failed'
   }
 }
 
-/** An audit row carries the start of its transaction, which can lie a little before the maintenance that transaction ran into. */
-const AUDIT_LAG = "interval '5 minutes'"
-
 /**
- * After a maintenance of the workspace: a trial deadline that could not be pushed while it was closed (`trial.expiry_push_failed`, which nothing retries) is
- * sent as it stands now. Nothing is sent when no push failed since the last maintenance opened, when a later push already carries the deadline, or when
- * another source feeds the workspace by now: its trial, though still written on the subscription, is not enforced there any more.
+ * Sends the trial deadline that a maintenance of the workspace kept back, as it stands now, whichever of its maintenances that was; null when none did. The
+ * subscription's lock comes first: a push that is failing holds it until its mark is written. A workspace another source feeds by now is left alone: its trial,
+ * though still written on the subscription, is not enforced there any more.
  */
-export async function resendMissedTrialEnd(pool: Pool, tenantId: string): Promise<void> {
-  await transaction(pool, async client => {
+export async function sendMissedTrialEnd(pool: Pool, tenantId: string): Promise<TrialEndPush | null> {
+  return transaction(pool, async client => {
     const subscription = (await client.query(`SELECT s.id,s.trial_ends_at,s.trial_outcome,COALESCE(s.suspended_from,s.state) AS state FROM subscriptions s
       WHERE s.tenant_id=$1 AND ${billingFedSql('s')} ORDER BY s.created_at DESC,s.id DESC LIMIT 1 FOR UPDATE OF s`, [tenantId])).rows[0]
-    if (!subscription) return
-    const missed = (await client.query(`SELECT a.metadata->>'order_id' AS order_id FROM audit_events a
-      WHERE a.action='trial.expiry_push_failed' AND a.subject=$1::text
-        AND a.created_at >= (SELECT max(m.opened_at) FROM workspace_maintenance m WHERE m.control_tenant_id=$2) - ${AUDIT_LAG}
-        AND NOT EXISTS (SELECT 1 FROM shared_jobs j WHERE j.control_tenant_id=$2 AND j.payload->>'origin'='trial-end' AND j.created_at > a.created_at)
-      ORDER BY a.created_at DESC,a.id LIMIT 1`, [subscription.id, tenantId])).rows[0]
-    if (!missed) return
-    const order = { id: missed.order_id, subscription_id: subscription.id }
-    if (subscription.state === 'trialing' && subscription.trial_ends_at) await pushTrialExpiryOn(client, order, subscription.trial_ends_at)
-    else if (subscription.trial_outcome === 'converted') await pushTrialExpiryOn(client, order, null)
+    if (!subscription || !(await client.query('SELECT 1 FROM workspace_maintenance WHERE control_tenant_id=$1 AND trial_end_unsent', [tenantId])).rowCount) return null
+    const failed = (await client.query(`SELECT metadata->>'order_id' AS order_id FROM audit_events WHERE action='trial.expiry_push_failed' AND subject=$1
+      ORDER BY created_at DESC,id LIMIT 1`, [subscription.id])).rows[0]
+    const order = { id: (failed?.order_id ?? null) as string | null, subscription_id: subscription.id as string }
+    if (subscription.state === 'trialing' && subscription.trial_ends_at) return pushTrialExpiryOn(client, order, subscription.trial_ends_at)
+    if (subscription.trial_outcome === 'converted') return pushTrialExpiryOn(client, order, null)
+    // The trial ended some other way since, and the order that ended it carries its own policy.
+    await client.query('UPDATE workspace_maintenance SET trial_end_unsent=false WHERE control_tenant_id=$1 AND trial_end_unsent', [tenantId])
+    return null
   })
 }

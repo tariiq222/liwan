@@ -1050,7 +1050,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       for (let pass = 0; pass < 6; pass++) { await settle(); await run() }
       expect((await steps(f)).reinstate).toMatchObject({ state: 'failed', error_code: 'workspace_maintenance_open' })
       expect(await binding(f)).toEqual(closed)
-      expect(await closeMaintenance(pool, registryPath, { ...maintenance, outcome: 'restored' })).toBe('opened')
+      expect(await closeMaintenance(pool, registryPath, { ...maintenance, outcome: 'restored' })).toEqual({ result: 'opened', trialEnd: null })
       await settle(); await run()
       expect((await steps(f)).reinstate).toMatchObject({ state: 'done' })
       expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
