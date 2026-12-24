@@ -129,7 +129,7 @@ The wait assumes that:
 - every capture of a tenant runs through `python3 -m deploy.backup capture`, which is what puts it under the 24-hour limit;
 - the host that captures reads the registry the control plane publishes. A host that holds a stale copy still sees the tenant as live and can start a capture later; the wait does not cover it.
 
-The manual copy (`capture --kind candidate --db-name ... --filestore ...`) is also skipped (`retired`) for a retired tenant, when `LIWAN_TENANT_REGISTRY_PATH` is set where it runs. Without it, or when that registry cannot be read, the command cannot know the tenant is retired and still uploads.
+The manual copy (`capture --kind candidate --db-name ... --filestore ...`) is also skipped (`retired`) for a retired tenant. A copy into the bucket is refused when `LIWAN_TENANT_REGISTRY_PATH` does not name a readable registry. Only a copy into a directory (`--store-root`) is still made without a registry, and no deletion purges that directory.
 
 `python3 -m deploy.backup purge`, run by hand, does not have this wait. Run it only when access was stopped more than 25 hours ago.
 

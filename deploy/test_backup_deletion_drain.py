@@ -49,10 +49,11 @@ class TestDeletionDrain(PipelineCase):
             {'host': 'acme.example', 'tenantId': TENANT, 'database': 'liwan_scratch', 'filestore': 'liwan_scratch',
              'enabled': not retired, 'retired': retired, 'registryRevision': revision}]}), encoding='utf-8')
 
-    def capture_command(self, *, before_upload=None, candidate_of: str | None = None) -> tuple[int, dict]:
+    def capture_command(self, *, before_upload=None, candidate_of: str | None = None, to_bucket: bool = False) -> tuple[int, dict]:
         """`capture` as the schedule runs it, or the manual copy stored under the name ``candidate_of``.
 
-        ``before_upload`` runs after the dump, when the database lock is free again.
+        ``before_upload`` runs after the dump, when the database lock is free again. ``to_bucket`` leaves ``--store-root``
+        out; the bucket is ``self.store`` then, and never a real one.
         """
         source = ['--tenant', TENANT, '--kind', 'hourly', '--data-dir', str(self.root / 'data')] if candidate_of is None else [
             '--tenant', candidate_of, '--kind', 'candidate', '--db-name', 'liwan_scratch', '--filestore', str(self.filestore())]
@@ -62,10 +63,29 @@ class TestDeletionDrain(PipelineCase):
                 before_upload()
             return self.runner(argv, **options)
 
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(['capture', *source, '--work-root', str(self.work_root), '--pg-dump', str(self.pg_dump()), '--store-root', str(self.root / 'bucket')], runner=run)
-        return code, json.loads(stdout.getvalue())
+        def bucket(store_root, _environ, *, deleting):
+            self.assertEqual((store_root, deleting), (None, False))
+            return self.store
+
+        stdout, self.stderr = io.StringIO(), io.StringIO()
+        store = [] if to_bucket else ['--store-root', str(self.root / 'bucket')]
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(self.stderr), \
+                mock.patch.object(cli, 'build_store', bucket) if to_bucket else contextlib.nullcontext():
+            code = cli.main(['capture', *source, '--work-root', str(self.work_root), '--pg-dump', str(self.pg_dump()), *store], runner=run)
+        return code, json.loads(stdout.getvalue() or '{}')
+
+    @contextlib.contextmanager
+    def unusable_registry(self, reason: str):
+        """The three ways no registry can be read: the variable is unset, its file is missing, or the file is not a registry."""
+        with mock.patch.dict(os.environ):
+            if reason == 'unset':
+                del os.environ[cli.REGISTRY_ENVIRONMENT_VARIABLE]
+            elif reason == 'missing':
+                self.registry.unlink()
+            else:
+                self.registry.write_text('{"schemaVersion": 1', encoding='utf-8')
+            yield
+        self.publish(retired=False)
 
     def purge(self, sleep=lambda _seconds: None) -> dict:
         return purge_effect.execute(
@@ -115,13 +135,44 @@ class TestDeletionDrain(PipelineCase):
                 self.assertEqual((code, answer['status']), (cli.EXIT_OK, 'captured'))
                 self.assertEqual(len(self.store.list(f'{name}/candidate/')), 3)
 
+    def test_a_manual_copy_into_the_bucket_is_refused_when_no_registry_can_be_read(self):
+        for reason in ('unset', 'missing', 'unreadable'):
+            name = f'copy_{reason}'
+            with self.subTest(reason=reason), self.unusable_registry(reason):
+                code, answer = self.capture_command(candidate_of=name, to_bucket=True)
+                self.assertEqual(code, cli.EXIT_REFUSED)
+                self.assertNotEqual(answer.get('status'), 'skipped')
+                self.assertIn('LIWAN_TENANT_REGISTRY_PATH', self.stderr.getvalue())
+                self.assertEqual((self.runner.calls, self.store.list(f'{name}/')), ([], []))
+
+    def test_a_manual_copy_into_the_bucket_of_a_retired_tenant_is_skipped(self):
+        self.publish(retired=True)
+        self.assertEqual(self.capture_command(candidate_of=TENANT, to_bucket=True),
+                         (cli.EXIT_OK, {'status': 'skipped', 'reason': 'retired', 'source': TENANT}))
+        self.assertEqual((self.runner.calls, self.objects()), ([], []))
+
+    def test_a_manual_copy_into_the_bucket_of_a_live_tenant_or_an_unbound_name_is_made(self):
+        for name in (TENANT, 'unbound'):
+            with self.subTest(name=name):
+                code, answer = self.capture_command(candidate_of=name, to_bucket=True)
+                self.assertEqual((code, answer['status']), (cli.EXIT_OK, 'captured'))
+                self.assertEqual(len(self.store.list(f'{name}/candidate/')), 3)
+
+    def test_a_manual_copy_into_a_directory_needs_no_registry(self):
+        for reason in ('unset', 'missing', 'unreadable'):
+            name = f'copy_{reason}'
+            with self.subTest(reason=reason), self.unusable_registry(reason):
+                code, answer = self.capture_command(candidate_of=name)
+                self.assertEqual((code, answer['status']), (cli.EXIT_OK, 'captured'))
+                self.assertEqual(len(self.store.list(f'{name}/candidate/')), 3)
+
     def test_a_capture_stuck_in_its_upload_ends_at_the_maximum_and_leaves_no_object(self):
         uploads = []
 
         def stuck(*_arguments):
             uploads.append(1)
             # Now the job is half a second short of the real maximum, and asks for the time of a workspace of any size.
-            watch._job_started -= watch.MAXIMUM_JOB_SECONDS - 0.5
+            watch._job_started = time.monotonic() - (watch.MAXIMUM_JOB_SECONDS - 0.5)
             signal.setitimer(signal.ITIMER_REAL, 0)
             watch.cover(10 ** 18)
             time.sleep(30)

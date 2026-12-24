@@ -260,6 +260,8 @@ def _capture_source(args: argparse.Namespace) -> CaptureSource:
         require(args.db_name is not None, '--filestore needs --db-name: the two name one copy')
         require(args.data_dir is None, '--data-dir and --filestore name two different sources')
         # The copy would land under the prefix the tenant's deletion purges; a name the registry does not bind is allowed.
+        if args.store_root is None:
+            _require_readable_registry()
         if _tenant_is_retired(args):
             raise TenantRetiredError(args.tenant)
         filestore = validate_filestore(args.filestore, args.db_name)
@@ -268,6 +270,16 @@ def _capture_source(args: argparse.Namespace) -> CaptureSource:
     require(args.db_name is None, 'a tenant capture takes its database from the registry, not --db-name')
     require(args.data_dir is not None, 'a tenant capture needs --data-dir')
     return _registry_source(args)
+
+
+def _require_readable_registry() -> None:
+    """Refuse a copy into the bucket when nothing can say whether its tenant was deleted: the deletion purges only there."""
+    try:
+        require(registry_path().is_file(), 'the tenant registry does not exist')
+        registry_tenants()
+    except (OSError, BackupError) as error:
+        raise BackupError(
+            f'a copy into the backup bucket needs {REGISTRY_ENVIRONMENT_VARIABLE} to name a readable tenant registry') from error
 
 
 def _registry_source(args: argparse.Namespace) -> CaptureSource:

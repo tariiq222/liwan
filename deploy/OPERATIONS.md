@@ -427,7 +427,9 @@ under `--work-root`, encrypts the archive with the current backup key, uploads i
 store, and writes the manifest last; `fetch` brings it back as `database.dump`,
 `objects.index`, `objects/` and `manifest.json`. The snapshot manifest carries
 `consistency: "SNAPSHOT"` and `recovery_ready: false`, or the capture fails
-without a success manifest.
+without a success manifest. A copy into the bucket (no `--store-root`) needs
+`LIWAN_TENANT_REGISTRY_PATH` to name a readable tenant registry, and the command
+refuses without it. `status: skipped` means that no copy was made: the tenant was deleted.
 
 ### How a capture copies a running tenant
 
