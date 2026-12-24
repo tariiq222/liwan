@@ -41,7 +41,7 @@ fail() {
 }
 
 is_host() {
-  printf '%s' "$1" | grep -Eqx '[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?'
+  printf '%s' "$1" | LC_ALL=C grep -Eqx '[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?'
 }
 
 # A listed item may also be `.domain`; tenant files may not (their hosts are exact names).

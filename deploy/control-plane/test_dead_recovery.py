@@ -13,8 +13,14 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from recover_generation import recover, pid_is_absent
+from deploy.utf8_locale import UTF8, needs_widening_bash
 
 SCRIPT = Path(__file__).with_name('local-process.sh')
+STATUS_SCRIPT = Path(__file__).with_name('status-local.sh')
+# A generation and a pid that only a UTF-8 collation lets past [a-f0-9] and [0-9].
+WIDE_GENERATION = '\u00e9' + '0' * 31
+# Arabic-Indic digits of 88000101 (nine is avoided: its other-script forms sort past the end of [0-9]).
+WIDE_PID = '\u0668\u0668\u0660\u0660\u0660\u0661\u0660\u0661'
 GENERATION = '97d4e3cab7f5de8e0121352e66b351ce'
 
 
@@ -206,6 +212,81 @@ class DeadGenerationRecovery(unittest.TestCase):
             with self.assertRaises(ValueError): recover(state, root, pid_probe=lambda pid: True, listener_check=lambda: False, mkdir=fail_second_mkdir)
             self.assertTrue((state / 'generation').exists())
             self.assertEqual(list(root.glob('processes-archive-*')), [])
+
+
+@needs_widening_bash
+class LocaleIndependentChecks(unittest.TestCase):
+    """The record checks of local-process.sh and status-local.sh under a UTF-8 caller locale."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='liwan-locale-canary-'); self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name); self.state = self.root / 'processes'
+        self.repository = SCRIPT.parents[2]
+        (self.root / 'runtime.env').write_text('')
+
+    def run_script(self, script, *args, **extra):
+        env = {**os.environ, 'LC_ALL': UTF8, 'LIWAN_CONTROL_HOME': str(self.root), 'LIWAN_REPOSITORY_ROOT': str(self.repository),
+               'LIWAN_NODE_BIN': '/fake/node/bin', **extra}
+        return subprocess.run(['/bin/bash', str(script), *args], env=env, capture_output=True, text=True, encoding='utf-8', timeout=20)
+
+    def records(self, pid='4242', generation=GENERATION):
+        """Records that a stand-in ps confirms as live, whatever the pid: only the script's own checks can refuse them."""
+        make_generation(self.state, {'runtime': pid, 'api': pid, 'worker': pid}, generation=generation)
+        tools = self.root / 'bin'; tools.mkdir()
+        entry = f'/fake/node/bin/node {self.repository}/node_modules/tsx/dist/cli.mjs {self.repository}/apps/control-plane/src/'
+        supervisor = f'bash {self.repository}/deploy/control-plane/run-local.sh'
+        (tools / 'ps').write_text(f"""#!/bin/sh
+case "$*" in
+  *lstart=*) echo 'Wed 23 Sep 03:38:51 2026';;
+  *command=*) case "$(cat '{self.root}/asked' 2>/dev/null)" in
+      '') echo 1 > '{self.root}/asked'; echo '{supervisor}';;
+      1) echo 2 > '{self.root}/asked'; echo '{entry}main.ts';;
+      *) echo '{entry}worker-main.ts';;
+    esac;;
+esac
+""")
+        (tools / 'ps').chmod(0o700)
+        return {'PATH': f'{tools}:{os.environ["PATH"]}'}
+
+    def test_stop_seconds_are_ascii_digits(self):
+        result = self.run_script(SCRIPT, 'status', 'api', LIWAN_STOP_SECONDS='\u0665')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('LIWAN_STOP_SECONDS must be a positive integer', result.stderr)
+
+    def test_status_refuses_a_non_ascii_pid(self):
+        env = self.records(pid=WIDE_PID)
+        result = self.run_script(SCRIPT, 'status', 'runtime', **env)
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_status_refuses_a_non_ascii_generation(self):
+        env = self.records(generation=WIDE_GENERATION)
+        (self.root / 'asked').write_text('1\n')  # the next command asked for is the api's
+        result = self.run_script(SCRIPT, 'status', 'api', **env)
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_stop_refuses_a_non_ascii_generation(self):
+        make_generation(self.state, {'runtime': 99000601, 'api': 99000602, 'worker': 99000603}, generation=WIDE_GENERATION)
+        result = self.run_script(SCRIPT, 'stop', 'runtime')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Generation records are incoherent', result.stderr)
+
+    def test_stop_refuses_a_non_ascii_pid(self):
+        make_generation(self.state, {'runtime': WIDE_PID, 'api': 99000702, 'worker': 99000703})
+        result = self.run_script(SCRIPT, 'stop', 'runtime')
+        self.assertEqual(result.returncode, 10, result.stdout)
+        self.assertIn('neither exactly owned nor provably gone', result.stderr)
+
+    def test_status_script_refuses_a_non_ascii_pid(self):
+        env = self.records(pid=WIDE_PID)
+        result = self.run_script(STATUS_SCRIPT, **env)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('not confirmed', result.stderr)
+
+    def test_status_script_refuses_a_non_ascii_generation(self):
+        env = self.records(generation=WIDE_GENERATION)
+        result = self.run_script(STATUS_SCRIPT, **env)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('api exact process identity not confirmed', result.stderr)
 
 
 if __name__ == '__main__':

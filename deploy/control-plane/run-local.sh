@@ -23,7 +23,8 @@ python3 "$DEPLOY/process_lock.py" --check || { printf 'Lifecycle lock capability
 python3 "$DEPLOY/begin_generation.py" "$HOME_DIR" || { printf 'Existing runtime records could not be safely recovered.\n' >&2; exit 4; }
 [[ -f "$HOME_DIR/processes/generation" && ! -L "$HOME_DIR/processes/generation" ]] || { printf 'Runtime generation reservation missing; refusing start.\n' >&2; exit 4; }
 generation="$(<"$HOME_DIR/processes/generation")"
-[[ "$generation" =~ ^[a-f0-9]{32}$ ]] || { printf 'Invalid reserved generation; refusing start.\n' >&2; exit 4; }
+# ASCII-only ranges: LC_ALL=C is scoped to this check's subshell.
+( LC_ALL=C; [[ "$generation" =~ ^[a-f0-9]{32}$ ]] ) || { printf 'Invalid reserved generation; refusing start.\n' >&2; exit 4; }
 if lsof -nP -iTCP:14179 -sTCP:LISTEN >/dev/null 2>&1; then printf 'API port 14179 occupied.\n' >&2; exit 5; fi
 export PATH="$NODE_BIN:$PATH" LIWAN_CONTROL_HOME="$HOME_DIR" LIWAN_REPOSITORY_ROOT="$ROOT" LIWAN_NODE_BIN="$NODE_BIN"
 resource_present=0
