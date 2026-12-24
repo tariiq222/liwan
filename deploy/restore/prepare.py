@@ -7,8 +7,8 @@ a template from its first moment, so neither the web hosts nor the cron of the s
 anything was created; a finished copy, whose state file says ``ready``; or a failure that removed all it had made. A run
 that is killed is cleaned up by the next one for the same tenant.
 
-The live database is only looked up by name. Its bucket is read, and written in one case: an object the artifact names and
-the bucket no longer has is put back, never over another one, after everything else has passed.
+The live database is only read: its name, and once the row counts of the report. Its bucket is read, and written in one case: an
+object the artifact names and the bucket no longer has is put back, never over another one, after everything else has passed.
 """
 from __future__ import annotations
 
@@ -54,15 +54,17 @@ from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE
 from deploy.restore.module_versions import artifact_modules
 from deploy.restore.record import (
     audit_facts,
+    capture_facts,
+    complete_record,
     failure_of,
-    json_bytes,
     private_work_directory,
     remove_work_directories,
-    replace_record,
     require_new_record,
+    require_operator,
     require_reason,
-    write_new_file,
+    reserve_record,
 )
+from deploy.restore.report import row_report
 from deploy.restore.stack import (
     DB_SERVICE,
     RestoreStageError,
@@ -81,6 +83,7 @@ from deploy.restore.workspace_copy import (
     CopyState,
     CopyUnprovenError,
     WorkspaceCopy,
+    require_unbound,
 )
 
 if TYPE_CHECKING:
@@ -94,7 +97,6 @@ if TYPE_CHECKING:
     from deploy.backup.tenant_storage import TenantStorage
     from deploy.restore.stack import RuntimeConfig
 
-MAX_OPERATOR_CHARACTERS = 100
 LIWAN_MODULE_PREFIX = 'liwan_'
 STARTED, PREPARED, FAILED, DRY_RUN = 'started', 'prepared', 'failed', 'dry_run'
 # The stages of a run that are more than one container, as a failure names them.
@@ -134,8 +136,7 @@ class PrepareRequest:
         require_tenant(self.tenant)
         # The restore point was agreed with the customer, so it is always named: the newest artifact is never assumed.
         require((self.captured_at is None) != (self.artifact_ref is None), 'exactly one of --captured-at and --artifact-ref is required')
-        require(0 < len(self.operator) <= MAX_OPERATOR_CHARACTERS and self.operator.isprintable(),
-                f'--operator must be one printable line of at most {MAX_OPERATOR_CHARACTERS} characters')
+        require_operator(self.operator)
         require_reason(self.reason)
         require_new_record(self.record_path)
 
@@ -181,7 +182,7 @@ def prepare_copy(
     names = CopyNames(live)
     require(request.attachment_storage is None or request.attachment_storage.database == live,
             'original attachment storage disagrees with the registry')
-    _require_unbound(names, bound_databases())
+    require_unbound(names, bound_databases())
     pin = restore_pin(store, keyring, tenant=request.tenant, database=live, artifact_ref=request.artifact_ref,
                       captured_at=request.captured_at)
     manifest = require_pinned(store, keyring, pin)
@@ -190,10 +191,6 @@ def prepare_copy(
         run = _Prepare(request, pin, manifest, WorkspaceCopy(names, stack), store, keyring, read_binding, bound_databases,
                        as_utc(now), clock, hostname or socket.gethostname())
         return run.dry_run() if request.dry_run else run.run()
-
-
-def _require_unbound(names: CopyNames, bound: Iterable[str]) -> None:
-    require(names.database not in bound, f'the registry binds {names.database}, the name of this copy, to a tenant')
 
 
 class _Prepare:
@@ -208,6 +205,7 @@ class _Prepare:
         self.state = CopyState(uuid.uuid4().hex, PREPARING, pin, started_at.isoformat())
         self.spared: set[str] = set()  # what carries the copy's name and this run knows it did not make
         self.checks: dict[str, object] = {}
+        self.report: dict[str, object] | None = None
         self.counts = {'attachment_objects': 0, 'external_objects': 0, 'external_objects_put_back': 0}
         self.bucket_writes_attempted = False
         self.problems: list[str] = []
@@ -221,7 +219,7 @@ class _Prepare:
             require_disk_room(self.stack, self.manifest, fetched=True)
             self.copy.require_own(None)
             self.require_still_bound()
-            self.reserve_record()
+            reserve_record(self.request.record_path, self._record(STARTED, None))
             failure = self.build(opened, work)
         return self.finish(failure)
 
@@ -249,7 +247,7 @@ class _Prepare:
         """The registry still binds the tenant to the live database, and the copy's name to nobody."""
         require(bound_database(self.request.tenant, self.read_binding()) == self.live,
                 f'the registry no longer binds tenant {self.request.tenant} to database {self.live}')
-        _require_unbound(self.copy.names, self.bound_databases())
+        require_unbound(self.copy.names, self.bound_databases())
 
     def open_artifact(self, work: Path) -> _Opened:
         """Fetch the artifact and rule out what it, the running code or the bucket can refuse."""
@@ -287,13 +285,6 @@ class _Prepare:
             raise BucketObjectsAlteredError(found.altered, found.unconfirmed)
         return target, found.missing
 
-    def reserve_record(self) -> None:
-        try:
-            write_new_file(self.request.record_path, json_bytes(self._record(STARTED, None)), 0o644)
-        except OSError as error:
-            message = 'cannot write the record'
-            raise BackupError(message) from error
-
     # -- the copy ----------------------------------------------------------------------------------------------------------
 
     def build(self, opened: _Opened, work: Path) -> dict[str, str] | None:
@@ -302,6 +293,7 @@ class _Prepare:
             self.create()
             self.restore(opened, work)
             self.verify(opened)
+            self.report = row_report(self.stack, self.copy.names, self.manifest.captured_at)
             self.require_binding_at_end()
             if opened.missing_objects:
                 self.put_back(opened)
@@ -404,22 +396,17 @@ class _Prepare:
 
     def finish(self, failure: dict[str, str] | None) -> dict[str, object]:
         """The final record in place of the reserved one. A finished copy stays even when the record cannot be written."""
-        record = self._record(PREPARED if failure is None else FAILED, failure)
-        try:
-            replace_record(self.request.record_path, record)
-        except OSError:
-            record['record_written'] = False
-        return record
+        return complete_record(self.request.record_path, self._record(PREPARED if failure is None else FAILED, failure))
 
     def _finished_at(self) -> datetime:
         return self.started_at + timedelta(seconds=self.clock() - self.began)
 
     def _record(self, status: str, failure: dict[str, str] | None) -> dict[str, object]:
         """The audit record. It holds no secret, key or command output."""
-        captured_at = self.manifest.captured_at
         return {
             **audit_facts(operator=self.request.operator, reason=self.request.reason, hostname=self.hostname,
-                          started_at=self.started_at, elapsed=self.clock() - self.began, captured_at=captured_at),
+                          started_at=self.started_at, elapsed=self.clock() - self.began),
+            **capture_facts(self.started_at, self.manifest.captured_at),
             'status': status,
             'tenant': self.request.tenant,
             'database': self.live,
@@ -427,9 +414,9 @@ class _Prepare:
             'restore_id': self.state.restore_id,
             'artifact': self.pin.payload(),
             'source_manifest_sha256': self.pin.manifest_sha256,
-            'artifact_captured_at': captured_at.isoformat(),
             'checks': self.checks,
             'counts': dict(self.counts),
+            'report': self.report,
             'upgrade_required': self.state.upgrade_required,
             'accepted_codes': [],
             'failure': failure,

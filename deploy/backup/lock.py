@@ -8,7 +8,7 @@ Three ``flock`` files per database live in one lock directory that every party o
   before its snapshot until it commits or rolls back, and ``restore-original`` for its whole run. A capture that meets the
   hold exits as held and writes nothing; a release that meets a running capture waits a bounded time and then refuses
   before it stops anything. The captures a release starts itself inherit its hold and skip the shared step
-  (``holds_exclusively``). A restore that builds a copy beside the live database takes the hold shared too
+  (``holds_exclusively``). A run that builds or removes a copy beside the live database takes the hold shared too
   (:func:`shared_hold`), so captures go on meanwhile and a release does not start.
 * ``<db>.restore``: an exclusive, non-blocking lock of whoever makes or removes the restored copy of the database
   (:func:`restore_lock`), so two runs on one tenant never overlap: the shared hold lets them both through.

@@ -1123,6 +1123,58 @@ Two hard rules hold for the old copy, and the command checks neither:
 Once the new host is live, its own cleanup may delete objects the old copy still references. From then on the old copy is
 not a complete way back; the final artifact, captured after the old copy was locked, is what holds every byte.
 
+## Restore one workspace on a shared host (`deploy.restore`)
+
+`python3 -B -m deploy.restore` works on one tenant while every other one, and the tenant itself, goes on: no command stops,
+restarts or recreates a service. Today it builds, shows and removes a restored copy beside the live database. Putting the
+copy in the place of the live workspace is not built yet. It is **not yet drilled on a host**. Never use `restore-original` for a
+workspace that still exists.
+
+```sh
+python3 -B -m deploy.restore prepare --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
+  (--captured-at <YYYY-MM-DDTHHMMSSZ> | --artifact-ref '<JSON from pin>') \
+  --record /absolute/new/path/prepare-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
+python3 -B -m deploy.restore status --runtime-config <config dir>/shared-runtime.json [--tenant <tenant-id>]
+python3 -B -m deploy.restore discard --copy --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
+  --record /absolute/new/path/discard-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
+```
+
+Run it as root with the variables `restore-original` needs; `status` and `discard` need only `LIWAN_TENANT_REGISTRY_PATH`.
+
+- **`prepare`** restores the named backup into the database and filestore `liwan_copy_<digest>`; the digest is the first 16 digits of
+  the SHA-256 of the live database's name. The database is a template from its first moment, so neither the web hosts nor the cron of
+  the shared Odoo see it. Captures go on meanwhile, and a release does not start. A bucket object the backup names and the bucket
+  lacks is put back; none is overwritten. The record holds the capture time, the data-loss window and `report`: the rows of every
+  table that has any, live and in the copy, and how many of the live ones were created since the capture (null for a relation
+  table, which carries no time). A live database that cannot be read leaves its numbers null, named in `report.unavailable`, and
+  the copy stays. `upgrade_required` names the modules an older backup is behind on.
+- **`status`** changes nothing. It shows the state of each copy (`preparing`, `ready`, `removing`, `unproven`, `none`), its source backup and
+  capture time, and `age_seconds` since it was ready. `preparing` is a run that is still working or one that was killed.
+- **`discard --copy`** removes the copy, its files, its helper containers and any decrypted work directory of that tenant, and
+  nothing else. With no copy it says so and exits 0.
+
+A killed `prepare` or `discard` is finished by running `discard --copy` again; the next `prepare` cleans up as well. Each run needs a
+new `--record` path: the record of a killed run still says `started`.
+
+**Orphan copy.** Deleting a workspace does not remove a copy that a finished `prepare` left: the customer's data stays in it until
+`discard --copy` is run by hand. `status` shows it with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or
+`bound_to_another_database`, and `discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion.
+
+**Unproven copy.** Something with a copy's name that no readable state file and no matching database comment prove is
+refused (`copy_unproven`) and left alone, by both commands. Find out who made it before removing it by hand. One case is a
+`prepare` killed while it fetched, whose tenant was unbound before the next run: its decrypted files stay in
+`<state dir>/.restore-copy-<digest>-*`, which `status` without `--tenant` shows as `unproven`; delete that directory.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done, or nothing to do |
+| 2 | Refused: nothing was made, and at most the remains of a killed run were removed; also a dry run that finds the run would be refused |
+| 3 | Failed; the live workspace is as it was. `rollback_incomplete` (`prepare`) and `not_removed` (`discard`) name what is still there |
+| 4 | Done, but the record could not be written: the JSON on stdout is the record |
+| 75 | Try again later: a release or `restore-original` holds the database, or another `prepare` or `discard` of this tenant runs (`restore_in_progress`) |
+
+Exit 6 (halted between two steps) is kept for the switch and is not used yet.
+
 ## Alerts (owner decisions 2026-11-06)
 
 Alerts reach the owner by **email and Telegram** (never WhatsApp). `deploy/alerts.py`

@@ -17,6 +17,7 @@ import json
 import re
 import time
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,7 @@ from deploy.restore.stack import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
     from deploy.restore.stack import Stack
@@ -47,6 +49,9 @@ STATE_SCHEMA_VERSION = 1
 PREPARING, READY, REMOVING = 'preparing', 'ready', 'removing'
 STATUSES = (PREPARING, READY, REMOVING)
 RESTORE_ID_RE = re.compile(r'[0-9a-f]{32}')
+# What the names of a copy begin with, each followed by the digest of the live database's name.
+DATABASE_PREFIX, STATE_FILE_PREFIX, WORK_DIRECTORY_PREFIX = 'liwan_copy_', 'restore-copy-', '.restore-copy-'
+DIGEST_CHARACTERS = 16
 # The parts of a copy a run may find or leave behind, as records and reports name them.
 DATABASE, FILESTORE, CONTAINERS, WORK_DIRECTORY = 'database', 'filestore', 'containers', 'work_directory'
 # Stages, as a failure names them.
@@ -76,12 +81,12 @@ class CopyNames:
 
     @property
     def digest(self) -> str:
-        return sha256(self.live.encode()).hexdigest()[:16]
+        return sha256(self.live.encode()).hexdigest()[:DIGEST_CHARACTERS]
 
     @property
     def database(self) -> str:
         """The copy's database, and the directory of its filestore."""
-        return f'liwan_copy_{self.digest}'
+        return f'{DATABASE_PREFIX}{self.digest}'
 
     @property
     def container_mark(self) -> str:
@@ -90,10 +95,23 @@ class CopyNames:
 
     @property
     def work_prefix(self) -> str:
-        return f'.restore-copy-{self.digest}-'
+        return f'{WORK_DIRECTORY_PREFIX}{self.digest}-'
 
     def state_path(self, state_dir: Path) -> Path:
-        return state_dir / f'restore-copy-{self.digest}.json'
+        return state_dir / f'{STATE_FILE_PREFIX}{self.digest}.json'
+
+
+def require_unbound(names: CopyNames, bound: Iterable[str]) -> None:
+    """Refuse when the registry binds the copy's name to a tenant: it would be that tenant's live database."""
+    require(names.database not in bound, f'the registry binds {names.database}, the name of this copy, to a tenant')
+
+
+def _is_moment(value: object) -> bool:
+    """Whether ``value`` is a time with its zone, in ISO 8601."""
+    try:
+        return datetime.fromisoformat(value).tzinfo is not None
+    except (TypeError, ValueError):
+        return False
 
 
 @dataclass(frozen=True)
@@ -110,7 +128,7 @@ class CopyState:
     def __post_init__(self) -> None:
         require(isinstance(self.restore_id, str) and bool(RESTORE_ID_RE.fullmatch(self.restore_id)), 'the restore id is malformed')
         require(self.status in STATUSES and (self.ready_at is not None or self.status != READY), 'the copy status is malformed')
-        require(isinstance(self.started_at, str) and isinstance(self.ready_at, str | None), 'the copy times are malformed')
+        require(_is_moment(self.started_at) and (self.ready_at is None or _is_moment(self.ready_at)), 'the copy times are malformed')
         require(isinstance(self.upgrade_required, list) and all(isinstance(name, str) for name in self.upgrade_required),
                 'the modules to upgrade are malformed')
 
@@ -132,6 +150,39 @@ class CopyState:
             raise BackupError(message) from error
 
 
+def read_copy_state(path: Path) -> CopyState | None:
+    """The state at ``path``, None without one. A file that is not the state of the copy it is named after proves nothing."""
+    try:
+        text = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        message = f'{path} cannot be read: {error.strerror}'
+        raise CopyUnprovenError(message) from error
+    try:
+        state = CopyState.from_payload(strict_json(text))
+    except BackupError as error:
+        message = f'{path} is not the state of a copy: {error}'
+        raise CopyUnprovenError(message) from error
+    if CopyNames(state.artifact.scope).state_path(path.parent) != path:
+        raise CopyUnprovenError(f'{path} is the state of another database')
+    return state
+
+
+def state_files(state_dir: Path) -> list[Path]:
+    """The state files of every tenant's copy."""
+    return sorted(state_dir.glob(f'{STATE_FILE_PREFIX}*.json'))
+
+
+def copy_digests(stack: Stack) -> set[str]:
+    """The digest of every copy this host has a trace of: a state file, a work directory or a database."""
+    names = stack.psql(LOOKUP, POSTGRES_ADMIN_ROLE, 'postgres', f"SELECT datname FROM pg_database WHERE starts_with(datname, '{DATABASE_PREFIX}')")
+    state_dir = stack.runtime.state_dir
+    names = [*names.splitlines(), *(path.name for path in (*state_files(state_dir), *work_directories(state_dir, WORK_DIRECTORY_PREFIX)))]
+    named = re.compile(f'(?:{DATABASE_PREFIX}|{re.escape(WORK_DIRECTORY_PREFIX)}|{STATE_FILE_PREFIX})([0-9a-f]{{{DIGEST_CHARACTERS}}})(?![0-9a-z_])')
+    return {match[1] for match in map(named.match, names) if match}
+
+
 class WorkspaceCopy:
     """The copy of one live database on this host. ``stack`` names its containers with ``names.container_mark``."""
 
@@ -144,22 +195,7 @@ class WorkspaceCopy:
     # -- the state file --------------------------------------------------------------------------------------------------
 
     def read_state(self) -> CopyState | None:
-        """The state of the copy, None without one. A file that is not this copy's state proves nothing and is refused."""
-        try:
-            text = self.state_path.read_bytes()
-        except FileNotFoundError:
-            return None
-        except OSError as error:
-            message = f'{self.state_path} cannot be read: {error.strerror}'
-            raise CopyUnprovenError(message) from error
-        try:
-            state = CopyState.from_payload(strict_json(text))
-        except BackupError as error:
-            message = f'{self.state_path} is not the state of a copy: {error}'
-            raise CopyUnprovenError(message) from error
-        if state.artifact.scope != self.names.live:
-            raise CopyUnprovenError(f'{self.state_path} is the state of another database')
-        return state
+        return read_copy_state(self.state_path)
 
     def write_state(self, state: CopyState) -> None:
         replace_record(self.state_path, state.payload())

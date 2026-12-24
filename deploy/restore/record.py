@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
 RECORD_SCHEMA_VERSION = 1
+MAX_OPERATOR_CHARACTERS = 100
 MAX_REASON_CHARACTERS = 500
 WORK_DIRECTORY_MODE = 0o700
 
@@ -74,15 +75,36 @@ def require_new_record(path: Path) -> None:
             '--record must be a new absolute path in an existing directory')
 
 
+def reserve_record(path: Path, payload: Mapping[str, object]) -> None:
+    """Create the record before anything is changed, so a run that is killed leaves a trace of itself."""
+    try:
+        write_new_file(path, json_bytes(payload), 0o644)
+    except OSError as error:
+        message = 'cannot write the record'
+        raise BackupError(message) from error
+
+
+def complete_record(path: Path, record: dict[str, object]) -> dict[str, object]:
+    """Put the final ``record`` in place of the reserved one, and answer it with whether that worked in ``record_written``."""
+    try:
+        replace_record(path, record)
+    except OSError:
+        return {**record, 'record_written': False}
+    return record
+
+
+def require_operator(operator: str) -> None:
+    require(0 < len(operator) <= MAX_OPERATOR_CHARACTERS and operator.isprintable(),
+            f'--operator must be one printable line of at most {MAX_OPERATOR_CHARACTERS} characters')
+
+
 def require_reason(reason: str) -> None:
     require(0 < len(reason) <= MAX_REASON_CHARACTERS and reason.isprintable(),
             f'--reason must be one printable line of at most {MAX_REASON_CHARACTERS} characters')
 
 
-def audit_facts(
-    *, operator: str, reason: str, hostname: str, started_at: datetime, elapsed: float, captured_at: datetime,
-) -> dict[str, object]:
-    """Who, why, where and when, and how much of the tenant's work the artifact does not hold: a part of every record."""
+def audit_facts(*, operator: str, reason: str, hostname: str, started_at: datetime, elapsed: float) -> dict[str, object]:
+    """Who, why, where and when: a part of every record."""
     return {
         'schema_version': RECORD_SCHEMA_VERSION,
         'operator': operator,
@@ -91,6 +113,13 @@ def audit_facts(
         'started_at': started_at.isoformat(),
         'finished_at': (started_at + timedelta(seconds=elapsed)).isoformat(),
         'elapsed_seconds': elapsed,
+    }
+
+
+def capture_facts(started_at: datetime, captured_at: datetime) -> dict[str, object]:
+    """When the artifact was captured, and how much of the tenant's work it does not hold."""
+    return {
+        'artifact_captured_at': captured_at.isoformat(),
         'data_loss_window_seconds': (started_at - captured_at).total_seconds(),
     }
 

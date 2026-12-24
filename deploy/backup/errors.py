@@ -97,6 +97,10 @@ class TenantRetiredError(Exception):
     """
 
 
+class TenantUnboundError(BackupError):
+    """The registry was read, and it does not bind the tenant: it was never here, or its deletion is over."""
+
+
 class PurgeIncompleteError(BackupError):
     """The prefix still held objects after the second pass; the tenant's backups are not gone."""
 

@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""What the restore of one workspace beside its live database stands on: its locks, its containers and its copy database.
+"""The restore of one workspace beside its live database: its locks, its containers, its copy, and the commands that drive it.
 
 The scripts that create and drop the copy run through ``/bin/sh`` against a throwaway PostgreSQL server, and after each of
 their statements the listing the shared Odoo uses (``odoo-addons/liwan_shared_dbselect``) is asked, as the role it uses,
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -21,7 +22,7 @@ import tempfile
 import time
 import unittest
 import uuid
-from contextlib import suppress
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +33,7 @@ from deploy import s3_client, test_backup
 from deploy.backup import artifact, tenant_restore, tenant_storage
 from deploy.backup.bucket import DirectoryBucket
 from deploy.backup.capture import capture
+from deploy.backup.cli import REGISTRY_ENVIRONMENT_VARIABLE
 from deploy.backup.errors import (
     BackupError,
     BackupHeldError,
@@ -40,7 +42,11 @@ from deploy.backup.errors import (
     RestoreBusyError,
     StorageInsufficientError,
 )
-from deploy.backup.keyring import Keyring
+from deploy.backup.keyring import (
+    KEY_ID_ENVIRONMENT_VARIABLE,
+    KEYRING_ENVIRONMENT_VARIABLE,
+    Keyring,
+)
 from deploy.backup.lock import (
     LOCK_DIR_ENV,
     ReleaseHold,
@@ -58,7 +64,7 @@ from deploy.release.tenant_postgres import (
     tenant_create_database_sql,
     tenant_isolation_statements,
 )
-from deploy.restore import module_versions, prepare, workspace_copy
+from deploy.restore import cli, discard, module_versions, prepare, workspace_copy
 from deploy.restore import record as record_files
 from deploy.restore.module_versions import ArtifactNewerError
 from deploy.restore.stack import (
@@ -71,6 +77,7 @@ from deploy.restore.stack import (
 from deploy.restore.workspace_copy import (
     CopyExistsError,
     CopyNames,
+    CopyState,
     CopyUnprovenError,
     WorkspaceCopy,
 )
@@ -350,6 +357,7 @@ class TestCopyDatabase(unittest.TestCase):
 
 LIVE = 'liwan_acme'
 OTHER = 'liwan_other'
+OTHER_TENANT = 'other'
 TENANT = test_backup.TENANT
 CAPTURED_AT = datetime(2026, 12, 20, tzinfo=timezone.utc)
 STAMP = '2026-12-20T000000Z'
@@ -362,6 +370,8 @@ BUCKET_NAME = 'liwan-tenant-acme'
 LIVE_BUCKET_FILE = {'90/written-after-the-capture': b'an object the artifact does not name'}
 # Every stage that changes something, in order.
 BUILD_STAGES = ('create', 'stamp', 'restore-db', 'restore-ai', 'unpack', 'verify-query', 'check-files')
+LOOKING_STAGES = ('exists-copy', 'exists-files')
+REMOVAL_STAGES = ('drop', 'remove-files')
 ODOO_STUB = """
 import json,pathlib
 def adapt_version(version):
@@ -466,7 +476,7 @@ class Host:
 
     def compose_run(self, argv: list[str], kwargs) -> subprocess.CompletedProcess:
         name = argv[argv.index('--name') + 1]
-        stage = re.fullmatch(rf'{PROJECT}-restore-[0-9a-f]{{16}}-[0-9a-f]{{8}}-(.+)', name).group(1)
+        stage = re.fullmatch(rf'{PROJECT}-restore-(?:[0-9a-f]{{16}}|status)-[0-9a-f]{{8}}-(.+)', name).group(1)
         self.save_containers([*self.containers(), [name, '', 'running']])
         when, code, stderr = self.fail.get(stage, (None, 0, ''))
         self.hook(self.before, stage)
@@ -550,7 +560,10 @@ class PrepareCase(unittest.TestCase):
             f"INSERT INTO ir_module_module (name, state, latest_version) VALUES {modules}, ('website', 'uninstalled', NULL);"
             'CREATE TABLE ir_attachment (id serial PRIMARY KEY, store_fname varchar, checksum varchar, file_size integer);'
             f"INSERT INTO ir_attachment (store_fname, checksum, file_size) VALUES (NULL, NULL, 0), {', '.join(rows)};"
-            'CREATE TABLE sale_order (id serial PRIMARY KEY, name varchar); INSERT INTO sale_order (name) VALUES (\'S0001\');'
+            'CREATE TABLE sale_order (id serial PRIMARY KEY, name varchar, create_date timestamp);'
+            f"INSERT INTO sale_order (name, create_date) VALUES ('S0001', '{CAPTURED_AT:%Y-%m-%d}');"
+            'CREATE TABLE sale_order_tag_rel (order_id integer, tag_id integer); INSERT INTO sale_order_tag_rel VALUES (1, 1), (1, 2);'
+            'CREATE TABLE nobody_used_this (id serial PRIMARY KEY, create_date timestamp);'
         ), role=ODOO_RUNTIME_ROLE)
         if cls.external:
             options = json.dumps({**tenant_storage.PROVISIONED_OPTIONS, 'endpoint_url': ENDPOINT, 'key': 'a-key-rotated-since', 'secret': 's'})
@@ -600,6 +613,7 @@ class PrepareCase(unittest.TestCase):
         self.bound = [LIVE, OTHER]
         self.bucket = FakeS3Transport(BUCKET_NAME, {**self.external, **LIVE_BUCKET_FILE})
         self.requests = []
+        self.also_shown: tuple[str, ...] = ()  # live databases whose copies the test asks `status` about
         for patcher in (mock.patch.dict(os.environ, {LOCK_DIR_ENV: str(self.root / 'locks')}), self.patched_transport(self.transport),
                         mock.patch.object(prepare, 'expected_modules', lambda: list(RELEASE_MODULES))):
             patcher.start()
@@ -618,7 +632,7 @@ class PrepareCase(unittest.TestCase):
 
     def assert_the_host_was_left_alone(self) -> None:
         """What holds for every run of every test: no service was touched, and Odoo saw the live database and nothing else."""
-        own = f'{PROJECT}-restore-{self.names.digest}-'
+        own = (f'{PROJECT}-restore-{self.names.digest}-', f'{PROJECT}-restore-status-')
         compose = ['docker', 'compose', '--project-name', PROJECT, '--env-file', str(self.root / 'env'), '--file', str(self.root / 'compose.yml')]
         for entry in self.host.commands():
             argv = entry['argv']
@@ -627,7 +641,8 @@ class PrepareCase(unittest.TestCase):
                 self.assertTrue(argv[3].startswith(own) and len(argv) == 4, argv)
             elif argv[:2] != ['docker', 'ps']:
                 self.assertEqual(argv[:len(compose) + 5], [*compose, 'run', '--rm', '--no-deps', '-T', '--name'])
-                self.assertTrue(argv[len(compose) + 5].startswith(own), argv)
+                shown = tuple(f'{PROJECT}{CopyNames(live).container_mark}' for live in self.also_shown)
+                self.assertTrue(argv[len(compose) + 5].startswith((*own, *shown) if entry['stage'] in LOOKING_STAGES else own), argv)
             self.assertNotIn('-effect-', ' '.join(argv))
             self.assertEqual([name for name in entry['listed'] if name != OTHER], [LIVE], entry['stage'])
         services = [row for row in self.host.containers() if row[1]]
@@ -688,6 +703,38 @@ class PrepareCase(unittest.TestCase):
         self.assertEqual((record['status'], record['failure']['stage']), ('failed', stage), record['failure'])
         self.assertEqual(json.loads(self.record_path.read_text(encoding='utf-8')), record)
         self.assert_no_copy()
+
+    def run_killed(self, stage: str, when: str, run=None) -> int:
+        """Run in a process of its own that is killed at ``stage``, its container still running: no clean-up code runs."""
+        child = os.fork()
+        if child == 0:
+            try:
+                hooks = self.host.before if when == 'before' else self.host.after
+                hooks[stage] = lambda: os.kill(os.getpid(), signal.SIGKILL)
+                (run or self.prepare)()
+            finally:
+                os._exit(1)
+        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+
+    def another_tenants_copy(self) -> None:
+        """A second tenant whose own run is alive: its database, files, state, work directory and container."""
+        names = CopyNames(OTHER)
+        state = CopyState('0a' * 16, 'ready', PinnedArtifact(OTHER_TENANT, OTHER, 'hourly', STAMP, 'cd' * 32), NOW.isoformat(), NOW.isoformat())
+        self.cluster.sql('postgres', f"CREATE DATABASE {names.database} IS_TEMPLATE true")
+        self.cluster.sql('postgres', f"COMMENT ON DATABASE {names.database} IS '{state.comment}'")
+        self.addCleanup(self.drop_copy, names.database)
+        (self.host.filestore / names.database).mkdir()
+        (self.state / f'{names.work_prefix}abc').mkdir(mode=0o700)
+        names.state_path(self.state).write_text(json.dumps(state.payload()), encoding='utf-8')
+        self.host.save_containers([*self.host.containers(), [f'{PROJECT}{names.container_mark}0a1b2c3d-unpack', '', 'running']])
+
+    def assert_the_other_tenant_was_left_alone(self) -> None:
+        names = CopyNames(OTHER)
+        self.assertTrue(self.cluster.exists(names.database))
+        self.assertTrue((self.host.filestore / names.database).is_dir())
+        self.assertEqual(sorted(path.name for path in self.state.iterdir() if names.digest in path.name),
+                         [f'{names.work_prefix}abc', names.state_path(self.state).name])
+        self.assertEqual(len([row for row in self.host.containers() if names.digest in row[0]]), 1)
 
 
 class TestPrepare(PrepareCase):
@@ -1030,43 +1077,13 @@ class TestPrepare(PrepareCase):
         self.assert_ready(self.prepare())
 
     def test_a_record_that_cannot_be_written_does_not_undo_a_finished_copy(self):
-        with mock.patch.object(prepare, 'replace_record', side_effect=OSError(28, 'No space left on device')):
+        with mock.patch.object(record_files, 'replace_record', side_effect=OSError(28, 'No space left on device')):
             record = self.prepare()
         self.assertFalse(record['record_written'])
         self.assert_ready(record)
         self.assertEqual(json.loads(self.record_path.read_text(encoding='utf-8'))['status'], 'started')
 
     # -- a killed run --------------------------------------------------------------------------------------------------------
-
-    def run_killed(self, stage: str, when: str, run=None) -> int:
-        """Run in a process of its own that is killed at ``stage``, its container still running: no clean-up code runs."""
-        child = os.fork()
-        if child == 0:
-            try:
-                hooks = self.host.before if when == 'before' else self.host.after
-                hooks[stage] = lambda: os.kill(os.getpid(), signal.SIGKILL)
-                (run or self.prepare)()
-            finally:
-                os._exit(1)
-        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
-
-    def another_tenants_copy(self) -> None:
-        """A second tenant whose own run is alive: its database, files, state, work directory and container."""
-        names = CopyNames(OTHER)
-        self.cluster.sql('postgres', f"CREATE DATABASE {names.database} IS_TEMPLATE true")
-        self.addCleanup(self.drop_copy, names.database)
-        (self.host.filestore / names.database).mkdir()
-        (self.state / f'{names.work_prefix}abc').mkdir(mode=0o700)
-        names.state_path(self.state).write_text('{}', encoding='utf-8')
-        self.host.save_containers([*self.host.containers(), [f'{PROJECT}{names.container_mark}0a1b2c3d-unpack', '', 'running']])
-
-    def assert_the_other_tenant_was_left_alone(self) -> None:
-        names = CopyNames(OTHER)
-        self.assertTrue(self.cluster.exists(names.database))
-        self.assertTrue((self.host.filestore / names.database).is_dir())
-        self.assertEqual(sorted(path.name for path in self.state.iterdir() if names.digest in path.name),
-                         [f'{names.work_prefix}abc', names.state_path(self.state).name])
-        self.assertEqual(len([row for row in self.host.containers() if names.digest in row[0]]), 1)
 
     def test_a_run_killed_at_any_stage_is_cleaned_by_the_next_one_which_succeeds(self):
         self.another_tenants_copy()
@@ -1166,7 +1183,7 @@ class TestPrepareWithABucket(PrepareCase):
         self.assertEqual(record['counts']['external_objects_put_back'], 2)
         self.assertEqual(self.bucket.objects, {**EXTERNAL_KEYS, **LIVE_BUCKET_FILE})
         self.assertEqual(set(self.writes()), set(EXTERNAL_KEYS))
-        self.assertEqual(self.host.stages()[-1], 'check-files')
+        self.assertEqual(self.host.stages()[-1], 'report-copy')
 
     def test_a_failed_copy_writes_nothing_to_the_bucket(self):
         del self.bucket.objects[self.MISSING]
@@ -1227,6 +1244,450 @@ class TestPrepareWithABucket(PrepareCase):
     def test_a_storage_binding_of_another_database_is_refused_before_any_command(self):
         self.assert_refused('disagrees with the registry', attachment_storage=replace(self.storage(), database=OTHER))
         self.assertEqual(self.host.commands(), [])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The command line, with the registry, the keyring and the runtime configuration read from their files.
+# ---------------------------------------------------------------------------------------------------------------------
+
+HOSTILE_TENANTS = ('acme; rm -rf /', '$(id)', '`id`', 'acme*', "acme' OR '1'='1", 'acme"', '../acme', 'a/b', 'acme\n', '')
+
+
+@unittest.skipUnless(shutil.which('node'), 'node reads the tenant registry')
+class CommandCase(PrepareCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.registry_path = self.root / 'registry.json'
+        self.publish()
+        self.runtime_path = self.root / 'shared-runtime.json'
+        self.runtime_path.write_text(json.dumps({
+            'schemaVersion': 1, 'projectName': PROJECT, 'composeFile': str(self.root / 'compose.yml'), 'envFile': str(self.root / 'env'),
+            'stateDir': str(self.state), 'domainSuffix': 'example.test'}), encoding='utf-8')
+        patcher = mock.patch.dict(os.environ, self.environment())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def environment(self) -> dict[str, str]:
+        return {REGISTRY_ENVIRONMENT_VARIABLE: str(self.registry_path), KEYRING_ENVIRONMENT_VARIABLE: str(self.fixture / 'keyring'),
+                KEY_ID_ENVIRONMENT_VARIABLE: 'k1'}
+
+    def publish(self, *, retired: tuple[str, ...] = (), unbound: tuple[str, ...] = (), databases=None) -> None:
+        """The registry as the control plane publishes it, with both tenants bound unless said otherwise."""
+        databases = {TENANT: LIVE, OTHER_TENANT: OTHER, **(databases or {})}
+        targets = [{'host': f'{tenant}.example', 'tenantId': tenant, 'database': database, 'filestore': database,
+                    'enabled': tenant not in retired, 'registryRevision': 1, **({'retired': True} if tenant in retired else {})}
+                   for tenant, database in databases.items() if tenant not in unbound]
+        self.registry_path.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': targets}), encoding='utf-8')
+
+    def command(self, *argv: str) -> tuple[int, dict | None, str]:
+        """Exit code, the JSON on stdout and the text on stderr; every line of it is one this command line writes."""
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = cli.main([argv[0], '--runtime-config', str(self.runtime_path), *argv[1:]], runner=self.host)
+        for line in stderr.getvalue().splitlines():
+            self.assertTrue(line.startswith('workspace_restore: '), line)
+        return code, json.loads(stdout.getvalue()) if stdout.getvalue() else None, stderr.getvalue()
+
+    def audit(self, *extra: str) -> tuple[str, ...]:
+        return ('--record', str(self.record_path), '--operator', 'operator-one', '--reason', 'the customer lost records', *extra)
+
+    def run_prepare(self, *extra: str, tenant: str = TENANT):
+        return self.command('prepare', '--tenant', tenant, '--captured-at', STAMP, '--store-root', str(self.root / 'store'), *self.audit(*extra))
+
+    def run_discard(self, *extra: str, tenant: str = TENANT):
+        return self.command('discard', '--copy', '--tenant', tenant, *self.audit(*extra))
+
+    def run_status(self, tenant: str | None = TENANT) -> dict[str, object]:
+        """The one entry ``status`` prints, which changes nothing."""
+        before = self.snapshot()
+        code, answer, _stderr = self.command('status', *(('--tenant', tenant) if tenant is not None else ()))
+        self.assertEqual((code, self.snapshot()), (0, before))
+        return answer['copies'][0] if tenant is not None else answer['copies']
+
+    def snapshot(self) -> list:
+        """Everything a command could change: the files with their bytes, the containers and the databases."""
+        files = [(str(path), path.read_bytes() if path.is_file() else None) for path in sorted(self.root.rglob('*'))
+                 if path != self.host.log and self.root / 'locks' not in (path, *path.parents)]
+        databases = self.cluster.sql('postgres', "SELECT datname, datistemplate, datallowconn, datacl, shobj_description(oid, 'pg_database') FROM pg_database ORDER BY 1")
+        return [files, databases]
+
+    def make_copy(self) -> dict[str, object]:
+        code, record, stderr = self.run_prepare()
+        self.assertEqual((code, stderr), (0, ''))
+        self.assert_ready(record)
+        self.record_path.unlink()
+        return record
+
+    def assert_changes_nothing(self, run, code: int, reason: str | None = None, message: str = '') -> dict | None:
+        before = self.snapshot()
+        got, answer, stderr = run()
+        self.assertEqual((got, self.snapshot()), (code, before), stderr)
+        self.assertIn(message, stderr)
+        if reason is not None:
+            self.assertEqual(answer, {'status': 'refused', 'reason': reason})
+        return answer
+
+
+class TestCommands(CommandCase):
+    def test_a_copy_is_prepared_shown_and_discarded_and_no_service_is_touched(self):
+        code, record, stderr = self.run_prepare()
+        self.assertEqual((code, stderr), (0, ''))
+        self.assert_ready(record)
+        self.assertEqual(json.loads(self.record_path.read_text(encoding='utf-8')), record)
+        copy = self.run_status()
+        state = self.copy().read_state()
+        self.assertLess(0, copy.pop('age_seconds'))
+        self.assertEqual(copy, {
+            'tenant': TENANT, 'tenant_state': 'bound', 'orphan': False, 'database': LIVE, 'copy': self.names.database, 'state': 'ready',
+            'source_backup': record['artifact'], 'captured_at': CAPTURED_AT.isoformat(), 'started_at': state.started_at, 'ready_at': state.ready_at,
+            'upgrade_required': [], 'parts': {'database': True, 'filestore': True, 'containers': 0, 'work_directory': 0}})
+        self.assertEqual(record['artifact']['captured_at'], STAMP)
+        self.record_path.unlink()
+        code, discarded, stderr = self.run_discard()
+        self.assertEqual((code, stderr), (0, ''))
+        self.assertEqual(json.loads(self.record_path.read_text(encoding='utf-8')), discarded)
+        self.assertEqual({key: discarded[key] for key in ('status', 'tenant', 'tenant_state', 'database', 'copy', 'copy_status', 'artifact', 'operator', 'reason', 'not_removed', 'failure')}, {
+            'status': 'discarded', 'tenant': TENANT, 'tenant_state': 'bound', 'database': LIVE, 'copy': self.names.database, 'copy_status': 'ready',
+            'artifact': record['artifact'], 'operator': 'operator-one', 'reason': 'the customer lost records', 'not_removed': [], 'failure': None})
+        self.assert_no_copy()
+        self.assertEqual(self.run_status()['state'], 'none')
+        docker = [entry['argv'] for entry in self.host.commands()]
+        self.assertEqual({argv[argv.index('run')] if 'run' in argv else argv[1] for argv in docker}, {'run', 'ps'})
+        self.assertFalse({'stop', 'restart', 'up', 'down', 'start', 'kill', 'create', '--force-recreate'} & {word for argv in docker for word in argv})
+
+    def test_the_age_of_a_copy_counts_from_when_it_was_ready(self):
+        self.prepare()
+        status = cli.workspace_status(self.runtime, tenant=TENANT, read_binding=lambda _tenant: self.binding, bound_databases=lambda: self.bound,
+                                      runner=self.host, now=datetime(2026, 12, 20, 8, tzinfo=timezone.utc))
+        self.assertEqual(status['copies'][0]['age_seconds'], 7200.0)
+
+    # -- the report --------------------------------------------------------------------------------------------------------
+
+    def test_the_report_counts_the_rows_of_both_sides_and_what_came_since_the_capture(self):
+        self.addCleanup(self.cluster.sql, LIVE, "DELETE FROM sale_order WHERE name <> 'S0001'; DELETE FROM sale_order_tag_rel WHERE tag_id > 2; DROP TABLE made_since", ODOO_RUNTIME_ROLE)
+        self.cluster.sql(LIVE, (
+            "INSERT INTO sale_order (name, create_date) VALUES ('a private name', '2026-12-20 03:00'), ('S0003', '2026-12-20 04:00');"
+            'INSERT INTO sale_order_tag_rel VALUES (2, 3); CREATE TABLE made_since (id integer); INSERT INTO made_since VALUES (1);'), role=ODOO_RUNTIME_ROLE)
+        code, record, _stderr = self.run_prepare()
+        self.assertEqual((code, record['report']['unavailable']), (0, {}))
+        self.assertEqual(record['report']['tables'], {
+            'ir_attachment': {'live': 3, 'copy': 3, 'created_since_capture': None},
+            'ir_module_module': {'live': 4, 'copy': 4, 'created_since_capture': None},
+            'made_since': {'live': 1, 'copy': None, 'created_since_capture': None},
+            'sale_order': {'live': 3, 'copy': 1, 'created_since_capture': 2},
+            'sale_order_tag_rel': {'live': 3, 'copy': 2, 'created_since_capture': None}})
+        self.assertEqual((record['artifact_captured_at'], record['data_loss_window_seconds'] > 0), (CAPTURED_AT.isoformat(), True))
+        self.assertNotIn('a private name', self.record_path.read_text(encoding='utf-8'))
+        for stage in ('report-live', 'report-copy'):
+            argv = next(entry['argv'] for entry in self.host.commands() if entry['stage'] == stage)
+            self.assertTrue(argv[-1].startswith('SET TRANSACTION READ ONLY;'))
+        with self.assertRaisesRegex(RestoreStageError, 'exit_1'):
+            self.copy().stack.psql('write', ODOO_RUNTIME_ROLE, LIVE, 'SET TRANSACTION READ ONLY; CREATE TABLE never (id integer)')
+
+    def test_a_live_database_that_cannot_be_read_does_not_cost_the_copy(self):
+        self.host.fail = {'report-live': ('before', 2, 'password=hunter2')}
+        code, record, stderr = self.run_prepare()
+        self.assertEqual((code, record['report']['unavailable']), (0, {'live': 'exit_2'}))
+        self.assertEqual(record['report']['tables']['sale_order'], {'live': None, 'copy': 1, 'created_since_capture': None})
+        self.assertIn('could not be counted: live', stderr)
+        self.assertNotIn('hunter2', stderr + json.dumps(record))
+        self.assert_ready(record)
+
+    # -- what each outcome exits with ------------------------------------------------------------------------------------
+
+    def test_a_refusal_exits_2_and_leaves_nothing(self):
+        self.assert_changes_nothing(lambda: self.run_prepare('--operator', 'two\nlines'), 2, message='--operator')
+        self.assert_changes_nothing(lambda: self.run_discard('--reason', ''), 2, message='--reason')
+        self.host.docker_free = [0]
+        self.assert_changes_nothing(self.run_prepare, 2, 'storage_insufficient')
+        self.host.docker_free = [1 << 50]
+        self.publish(retired=(TENANT,))
+        self.assert_changes_nothing(self.run_prepare, 2, message='is retired')
+        self.publish(unbound=(TENANT,))
+        self.assert_changes_nothing(self.run_prepare, 2, message='does not bind the tenant')
+        self.registry_path.write_text('{', encoding='utf-8')
+        for run in (self.run_prepare, self.run_discard, lambda: self.command('status', '--tenant', TENANT)):
+            self.assert_changes_nothing(run, 2, message='could not read a valid tenant registry binding')
+        self.publish()
+        self.make_copy()
+        self.assert_changes_nothing(self.run_prepare, 2, 'copy_exists')
+        self.record_path.touch()
+        self.assert_changes_nothing(self.run_discard, 2, message='--record')
+
+    def test_a_store_that_does_not_answer_is_a_refusal(self):
+        with mock.patch.object(FilesystemStore, 'list', side_effect=s3_client.TransientStorageError('storage transfer timed out')):
+            self.assert_changes_nothing(self.run_prepare, 2, message='storage transfer timed out')
+
+    def test_a_failure_exits_3_and_leaves_no_copy(self):
+        self.host.fail = {'restore-db': ('after', 1, 'password=hunter2')}
+        code, record, stderr = self.run_prepare()
+        self.assertEqual((code, stderr), (3, 'workspace_restore: failed at stage restore-db: exit_1\n'))
+        self.assert_failed(record, 'restore-db')
+        self.record_path.unlink()
+        self.host.fail = {'restore-db': ('before', 1, ''), 'drop': ('before', 1, '')}
+        code, record, stderr = self.run_prepare()
+        self.assertEqual((code, record['rollback_incomplete']), (3, ['database']))
+        self.assertIn('could be removed or confirmed: database', stderr)
+
+    def test_a_signal_before_anything_was_made_exits_3(self):
+        self.host.after['inspect-modules'] = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        self.assert_changes_nothing(self.run_prepare, 3, message='terminated by SIGTERM')
+
+    def test_a_defect_exits_3_and_shows_neither_its_text_nor_a_traceback(self):
+        secret = RuntimeError('LIWAN_BACKUP_S3_SECRET_KEY=hunter2')
+        for run, target in ((self.run_prepare, (prepare, 'read_back')), (self.run_discard, (WorkspaceCopy, 'survey')),
+                            (lambda: self.command('status'), (cli, 'workspace_status'))):
+            with self.subTest(target=target), mock.patch.object(*target, side_effect=secret):
+                code, answer, stderr = run()
+                self.assertEqual((code, answer), (3, None))
+                self.assertRegex(stderr, r'^workspace_restore: \w+ failed on a defect: RuntimeError at \w+\.py:\d+\n$')
+                self.assertNotIn('hunter2', stderr)
+            self.record_path.unlink(missing_ok=True)
+        self.assert_no_copy()
+
+    def test_work_that_is_done_without_its_record_exits_4(self):
+        def full(path, payload):
+            if path == self.record_path:
+                raise OSError(28, 'No space left on device')
+            replace_file(path, payload)
+
+        replace_file = record_files.replace_record
+        with mock.patch.object(record_files, 'replace_record', full):
+            code, record, stderr = self.run_prepare()
+            self.assertEqual((code, record['status'], record['record_written']), (4, 'prepared', False))
+            self.assertIn('the JSON on stdout is the record', stderr)
+            self.assert_ready(record)
+            self.record_path.unlink()
+            code, record, _stderr = self.run_discard()
+            self.assertEqual((code, record['status'], record['record_written']), (4, 'discarded', False))
+        self.assert_no_copy()
+
+    def test_a_held_database_and_another_run_on_the_copy_exit_75(self):
+        self.make_copy()
+        hold = ReleaseHold(lock_directory())
+        self.assertEqual(hold.acquire([LIVE], wait_seconds=0), [])
+        for run in (self.run_prepare, self.run_discard):
+            self.assert_changes_nothing(run, 75, message='held by a release')
+        hold.release()
+        with restore_lock(LIVE):
+            for run in (self.run_prepare, self.run_discard):
+                self.assert_changes_nothing(run, 75, 'restore_in_progress')
+            self.assertEqual(self.run_status()['state'], 'ready')
+
+    def test_a_name_that_is_no_tenant_id_is_refused_by_every_command_before_anything_runs(self):
+        for tenant in HOSTILE_TENANTS:
+            for run in (self.run_prepare, self.run_discard, lambda tenant: self.command('status', '--tenant', tenant)):
+                with self.subTest(tenant=tenant), mock.patch.object(subprocess, 'run', side_effect=AssertionError('nothing may run')):
+                    code, answer, stderr = run(tenant=tenant)
+                    self.assertEqual((code, answer), (2, None))
+                    self.assertIn('tenant must match', stderr)
+                    self.assertEqual(stderr.count('\n'), 1)
+        self.assertEqual((self.host.commands(), list(self.state.iterdir()), self.record_path.exists()), ([], [], False))
+        self.assertFalse((self.root / 'locks').exists())
+
+    def test_the_copy_is_named_in_full_and_a_command_that_is_not_there_is_refused(self):
+        for argv in (['discard', '--tenant', TENANT, *self.audit()], ['discard', '--cop', '--tenant', TENANT, *self.audit()],
+                     ['prepare', '--tenant', TENANT, *self.audit()], ['switch'], []):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                cli.main([*argv[:1], '--runtime-config', str(self.runtime_path), *argv[1:]], runner=self.host)
+            self.assertEqual(stopped.exception.code, 2)
+        self.assertEqual(self.host.commands(), [])
+
+    # -- dry runs ------------------------------------------------------------------------------------------------------------
+
+    def test_a_dry_run_of_either_command_changes_nothing_and_exits_as_the_run_would(self):
+        record = self.assert_changes_nothing(lambda: self.run_prepare('--dry-run'), 0)
+        self.assertEqual((record['status'], record['report'], record['record_written']), ('dry_run', None, False))
+        self.assertEqual(self.assert_changes_nothing(lambda: self.run_discard('--dry-run'), 0)['status'], 'no_copy')
+        self.make_copy()
+        record = self.assert_changes_nothing(lambda: self.run_prepare('--dry-run'), 2, message='copy_exists')
+        self.assertEqual(record['earlier_copy']['refusal'], 'copy_exists')
+        record = self.assert_changes_nothing(lambda: self.run_discard('--dry-run'), 0)
+        self.assertEqual((record['status'], record['copy_status'], record['found']),
+                         ('dry_run', 'ready', {'database': True, 'filestore': True, 'containers': 0, 'work_directory': 0}))
+
+    # -- status --------------------------------------------------------------------------------------------------------------
+
+    def test_status_tells_a_copy_that_is_being_built_from_one_that_is_being_removed(self):
+        self.assertEqual(self.run_status()['state'], 'none')
+        self.assertEqual(self.run_status(None), [])
+        for stage, run, state, source in (('inspect-modules', self.run_prepare, 'preparing', False), ('restore-db', self.run_prepare, 'preparing', True),
+                                          ('drop', self.run_discard, 'removing', True)):
+            with self.subTest(stage=stage):
+                if state == 'removing':
+                    self.record_path.unlink()
+                    self.host.before, self.host.after = {}, {}
+                    self.make_copy()
+                self.record_path.unlink(missing_ok=True)
+                self.assertEqual(self.run_killed(stage, 'after', run), -signal.SIGKILL)
+                self.host.after = {}
+                copy = self.run_status()
+                self.assertEqual((copy['state'], copy['source_backup'] is not None), (state, source))
+                self.assertEqual([(entry['copy'], entry['state']) for entry in self.run_status(None)], [(self.names.database, state)])
+
+    def test_status_of_the_host_shows_every_copy_and_names_what_nobody_can_prove(self):
+        self.also_shown = (OTHER,)
+        self.make_copy()
+        self.another_tenants_copy()
+        stranger = f'liwan_copy_{"0" * 16}'
+        self.cluster.sql('postgres', f'CREATE DATABASE {stranger} IS_TEMPLATE true')
+        self.addCleanup(self.drop_copy, stranger)
+        (self.state / f'restore-copy-{"1" * 16}.json').write_text('{}', encoding='utf-8')
+        copies = {copy['copy']: (copy['tenant'], copy['tenant_state'], copy['state'], copy['orphan']) for copy in self.run_status(None)}
+        self.assertEqual(copies, {
+            self.names.database: (TENANT, 'bound', 'ready', False), CopyNames(OTHER).database: (OTHER_TENANT, 'bound', 'ready', False),
+            stranger: (None, None, 'unproven', False), f'liwan_copy_{"1" * 16}': (None, None, 'unproven', False)})
+
+    def test_status_shows_the_copy_of_a_tenant_that_is_gone_and_discard_removes_it(self):
+        self.also_shown = ('liwan_new',)
+        cases = {'retired': {'retired': (TENANT,)}, 'unbound': {'unbound': (TENANT,)}, 'bound_to_another_database': {'databases': {TENANT: 'liwan_new'}}}
+        for state, registry in cases.items():
+            with self.subTest(state=state):
+                self.publish()
+                self.make_copy()
+                self.publish(**registry)
+                for tenant in (TENANT, None):
+                    code, answer, stderr = self.command('status', *(('--tenant', tenant) if tenant else ()))
+                    copy = answer['copies'][0]
+                    self.assertEqual((code, copy['tenant'], copy['tenant_state'], copy['orphan'], copy['state'], copy['source_backup']['captured_at']),
+                                     (0, TENANT, state, True, 'ready', STAMP))
+                    self.assertIn(f'orphan copy: tenant {TENANT} is gone ({state})', stderr)
+                code, record, _stderr = self.run_discard()
+                self.assertEqual((code, record['status'], record['tenant_state'], record['database']), (0, 'discarded', state, LIVE))
+                self.assert_no_copy()
+                self.assertTrue(self.cluster.exists(LIVE))
+                self.record_path.unlink()
+                self.assertFalse(self.run_status()['orphan'])
+
+    # -- discard ---------------------------------------------------------------------------------------------------------------
+
+    def test_discard_removes_that_copy_and_nothing_of_another_tenant_or_of_the_live_database(self):
+        self.cluster.sql('postgres', tenant_create_database_sql(OTHER))
+        self.addCleanup(self.drop_copy, OTHER)
+        kept = f'liwan_kept_{self.names.digest}'
+        self.cluster.sql('postgres', f'CREATE DATABASE {kept} IS_TEMPLATE true')
+        self.addCleanup(self.drop_copy, kept)
+        for database in (LIVE, OTHER, kept):
+            (self.host.filestore / database).mkdir()
+            (self.host.filestore / database / 'file').write_bytes(database.encode())
+        self.another_tenants_copy()
+        before = self.snapshot()
+        self.make_copy()
+        code, _record, _stderr = self.run_discard()
+        self.assertEqual(code, 0)
+        self.record_path.unlink()
+        self.assertEqual(self.snapshot(), before)
+        self.assert_the_other_tenant_was_left_alone()
+
+    def test_a_discard_without_a_copy_says_so_and_changes_nothing(self):
+        for registry in ({}, {'retired': (TENANT,)}, {'unbound': (TENANT,)}):
+            with self.subTest(registry=registry):
+                self.publish(**registry)
+                self.assertEqual(self.assert_changes_nothing(self.run_discard, 0, message='has no copy')['status'], 'no_copy')
+
+    def test_a_copy_nobody_can_prove_is_refused_and_left_as_it_is(self):
+        copy = self.names.database
+        self.cluster.sql('postgres', f'CREATE DATABASE {copy} IS_TEMPLATE true')
+        self.assertEqual(self.run_status()['state'], 'unproven')
+        for run in (self.run_discard, lambda: self.run_discard('--dry-run')):
+            self.assert_changes_nothing(run, 2, 'copy_unproven')
+        self.drop_copy(copy)
+        (self.host.filestore / copy).mkdir()
+        self.assert_changes_nothing(self.run_discard, 2, 'copy_unproven')
+        (self.host.filestore / copy).rmdir()
+        self.make_copy()
+        self.cluster.sql('postgres', f"COMMENT ON DATABASE {copy} IS 'somebody else made this'")
+        self.assertEqual(self.run_status()['state'], 'unproven')
+        self.assert_changes_nothing(self.run_discard, 2, 'copy_unproven')
+        self.names.state_path(self.state).write_text('{"schema_version": 1}', encoding='utf-8')
+        self.assertEqual(self.run_status()['state'], 'unproven')
+        for registry in ({}, {'unbound': (TENANT,)}):
+            self.publish(**registry)
+            self.assert_changes_nothing(self.run_discard, 2, 'copy_unproven')
+        self.assertFalse(set(REMOVAL_STAGES) & set(self.host.stages()))
+
+    def test_a_copy_name_that_a_tenant_is_bound_to_is_never_removed(self):
+        self.make_copy()
+        self.publish(databases={OTHER_TENANT: self.names.database})
+        self.assert_changes_nothing(self.run_discard, 2, message='the name of this copy')
+
+    def test_a_release_waits_for_a_discard_and_a_capture_does_not(self):
+        self.make_copy()
+        seen = {}
+
+        def others():
+            seen['release'] = ReleaseHold(lock_directory()).acquire([LIVE], wait_seconds=0)
+            with database_lock(LIVE):
+                seen['capture'] = True
+
+        self.host.before['drop'] = others
+        self.assertEqual(self.run_discard()[0], 0)
+        self.assertEqual(seen, {'release': [LIVE], 'capture': True})
+
+    def test_a_discard_killed_at_any_stage_is_finished_by_running_it_again(self):
+        self.another_tenants_copy()
+        for stage in REMOVAL_STAGES:
+            for when in ('before', 'after'):
+                for registry in ({}, {'unbound': (TENANT,)}):
+                    with self.subTest(stage=stage, when=when, registry=registry):
+                        self.publish()
+                        self.make_copy()
+                        self.publish(**registry)
+                        self.assertEqual(self.run_killed(stage, when, self.run_discard), -signal.SIGKILL)
+                        self.assertEqual(json.loads(self.record_path.read_text(encoding='utf-8'))['status'], 'started')
+                        self.record_path.unlink()
+                        code, record, _stderr = self.run_discard()
+                        self.assertEqual((code, record['copy_status']), (0, 'removing'))
+                        self.assert_no_copy()
+                        self.assert_the_other_tenant_was_left_alone()
+                        self.record_path.unlink()
+
+    def test_a_discard_removes_what_a_killed_prepare_left(self):
+        for stage in ('inspect-modules', 'create', 'unpack'):
+            with self.subTest(stage=stage):
+                self.assertEqual(self.run_killed(stage, 'after', self.run_prepare), -signal.SIGKILL)
+                self.record_path.unlink(missing_ok=True)
+                self.assertEqual(self.run_discard()[0], 0)
+                self.assert_no_copy()
+                self.record_path.unlink()
+
+    def test_a_signal_does_not_cut_a_removal_short(self):
+        self.make_copy()
+        self.host.after['drop'] = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        self.assertEqual(self.run_discard()[0], 0)
+        self.assert_no_copy()
+
+    def test_what_could_not_be_removed_is_named_and_the_next_discard_removes_it(self):
+        self.make_copy()
+        self.host.fail = {'drop': ('before', 1, 'password=hunter2')}
+        code, record, stderr = self.run_discard()
+        self.assertEqual((code, record['status'], record['not_removed'], record['failure']),
+                         (3, 'failed', ['database'], {'stage': discard.REMOVE, 'reason': 'incomplete'}))
+        self.assertIn('still there: database; run discard --copy again', stderr)
+        self.assertNotIn('hunter2', stderr + self.record_path.read_text(encoding='utf-8'))
+        self.record_path.unlink()
+        self.host.fail = {}
+        self.assertEqual(self.run_discard()[0], 0)
+        self.assert_no_copy()
+
+
+class TestCommandsWithABucket(CommandCase):
+    external = EXTERNAL_KEYS
+
+    def environment(self) -> dict[str, str]:
+        config = self.root / 'tenant-storage.json'
+        config.write_text(json.dumps({'schema_version': 1, 'tenants': {
+            TENANT: {'database': LIVE, 'source': location(BUCKET_NAME), 'original': location(BUCKET_NAME)}}}), encoding='utf-8')
+        config.chmod(0o600)
+        return {**super().environment(), tenant_storage.CONFIG_ENV: str(config)}
+
+    def test_prepare_reads_the_bucket_of_the_trusted_binding_and_a_discard_never_touches_it(self):
+        record = self.make_copy()
+        self.assertEqual(record['counts']['external_objects'], 2)
+        reads = len(self.requests)
+        self.assertEqual(self.run_discard()[0], 0)
+        self.assert_no_copy()
+        self.assertEqual((len(self.requests), {method for method, _path in self.requests} <= {'GET', 'HEAD'}), (reads, True))
 
 
 if __name__ == '__main__':

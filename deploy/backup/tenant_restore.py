@@ -62,13 +62,14 @@ from deploy.release.tenant_postgres import (
 from deploy.release.tenant_template import classification
 from deploy.restore.record import (
     audit_facts,
+    capture_facts,
     failure_of,
-    json_bytes,
     private_work_directory,
     remove_work_directories,
     replace_record,
     require_new_record,
     require_reason,
+    reserve_record,
     write_new_file,
 )
 from deploy.restore.stack import (
@@ -733,10 +734,7 @@ class _OriginalRestore:
                                                  runner=self.runner)
             index = bucket.parse_index((fetched.artifact_dir / CONTENTS_MEMBER).read_bytes())
             target = self.prepare_bucket(fetched.artifact_dir, work_path, index)
-            try:
-                write_new_file(self.request.record_path, json_bytes(self._record('started', None, False, fetched, None)), 0o644)
-            except OSError as error:
-                raise BackupError('cannot write the record') from error
+            reserve_record(self.request.record_path, self._record('started', None, False, fetched, None))
             return self.mutate(fetched, integrity, work_path, index, target)
 
     def prepare_bucket(self, artifact_dir: Path, work: Path, index: dict[str, str]) -> bucket.TenantBucket | None:
@@ -879,16 +877,15 @@ class _OriginalRestore:
 
     def _record(self, status: str, failure, verified: bool, fetched, checks) -> dict[str, object]:
         """The audit record: who, why, what, when and what was proven. It holds no key, password or command output."""
-        captured_at = fetched.manifest.captured_at
         return {
             **audit_facts(operator=self.environ.get('SUDO_USER') or self.environ.get('LOGNAME') or 'unknown',
                           reason=self.request.reason, hostname=self.hostname, started_at=self.started_at,
-                          elapsed=self.clock() - self.began, captured_at=captured_at),
+                          elapsed=self.clock() - self.began),
+            **capture_facts(self.started_at, fetched.manifest.captured_at),
             'status': status,
             'tenant': self.request.tenant,
             'database': self.database,
             'artifact_key': fetched.ref.artifact_key,
-            'artifact_captured_at': captured_at.isoformat(),
             'artifact_kind': fetched.ref.kind,
             'source_manifest_sha256': fetched.manifest_sha256,
             'checks': (checks or {}).get('checks', {}),
