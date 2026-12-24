@@ -78,6 +78,19 @@ suite('admin CLI billing-source commands (requires CONTROL_TEST_DATABASE_URL)', 
       expect(refused.code).toBe(1); expect(refused.stderr).toBe('billing_source_handover_subscription_ended\n')
     }, 90_000)
 
+    it('refuses a workspace handed over to its own host, on a dry run too, and writes nothing', async () => {
+      const tenant = await seedTenant(pool, 'manual'), id = nextId()
+      await seedSubscription(pool, { id })
+      await pool.query("UPDATE tenants SET hosting_model='dedicated_managed' WHERE id=$1", [tenant])
+      const before = await totalAudits()
+      for (const rest of [[], ['--dry-run']]) expect(await runCli(['billing-source-adopt', tenant, String(id), '--reason', 'move to the Liwan instance', '--operator', 'alice', ...rest]))
+        .toEqual({ code: 1, stdout: '', stderr: 'tenant_hosted_elsewhere\n' })
+      expect(await sourceOfTenant(tenant)).toBe('manual')
+      expect((await pool.query('SELECT control_tenant_id FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].control_tenant_id).toBeNull()
+      expect((await pool.query('SELECT 1 FROM entitlement_source_switches WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(0)
+      expect(await totalAudits()).toBe(before)
+    }, 90_000)
+
     it('fails on a wrong id, an unconfigured source or a refused handover and writes nothing', async () => {
       const tenant = await seedTenant(pool, 'manual'), id = nextId(), ended = nextId()
       await seedSubscription(pool, { id }); await seedSubscription(pool, { id: ended, status: 'ended' })

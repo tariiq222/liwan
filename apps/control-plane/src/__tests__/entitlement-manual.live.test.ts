@@ -221,6 +221,48 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     expect((await source(tenant)).applied_release_id).toBe(rows[1].id)
   })
 
+  describe('a grant repeated on another catalog release', () => {
+    const newestSolution = async () => (await pool.query('SELECT e.solution FROM catalog_releases r JOIN catalog_entries e ON e.version=r.catalog_version ORDER BY r.created_at DESC,r.id LIMIT 1')).rows[0].solution
+    /** Publishes the solution as a release of its own, with a version and an id of its own: the newest one from now on. */
+    async function publishRelease(solution: unknown) {
+      const version = `manual-${randomUUID()}`
+      await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)", [randomUUID(), version, solution, randomUUID().replaceAll('-', '').repeat(2)])
+      expect((await client(pool)('POST', '/catalog/releases', { catalog_version: version, reason: 'Another release' })).status).toBe(201)
+    }
+
+    it('is already queued, then already granted, when only the id of the release and so the digest differ', async () => {
+      const tenant = await seedTenant(pool, 'manual')
+      const first = await grant(tenant, { apps: ['crm'] })
+      await publishRelease(await newestSolution())
+      expect((await grant(await seedTenant(pool, 'manual'), { apps: ['crm'], dryRun: true })).digest).not.toBe(first.digest)
+      expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'already_queued', digest: first.digest })
+      expect(await deliver(tenant)).toMatchObject({ state: 'verified' })
+      expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'already_granted', digest: first.digest })
+      expect(await releases(tenant)).toHaveLength(1)
+      expect(await jobs(tenant)).toHaveLength(1)
+      expect(await audits(tenant)).toHaveLength(1)
+      expect(await grant(tenant, { apps: ['crm', 'people'] })).toMatchObject({ outcome: 'granted' })
+    })
+
+    it.each<[string, (solution: any) => void]>([
+      ['feature', solution => { solution.tiers.find((tier: any) => tier.id === 'crm').features.push('boolean:crm.fixture_extra') }],
+      ['limit', solution => { solution.tiers.find((tier: any) => tier.id === 'crm').features.push('limit:crm.fixture_limit:7') }],
+      ['module', solution => { solution.base_modules.push('liwan_fixture_extra') }],
+    ])('is another grant, queued or applied, when the release has one more %s', async (_name, edit) => {
+      const tenant = await seedTenant(pool, 'manual')
+      await grant(tenant, { apps: ['crm'] })
+      const solution = await newestSolution(), edited = structuredClone(solution)
+      edit(edited)
+      await publishRelease(edited)
+      try {
+        await expect(grant(tenant, { apps: ['crm'] })).rejects.toThrow('a delivery to this tenant is queued')
+        expect(await deliver(tenant)).toMatchObject({ state: 'verified' })
+        expect(await grant(tenant, { apps: ['crm'] })).toMatchObject({ outcome: 'granted' })
+        expect(await releases(tenant)).toHaveLength(2)
+      } finally { await publishRelease(solution) }
+    })
+  })
+
   it('refuses a changed grant while the previous delivery is in flight', async () => {
     const tenant = await seedTenant(pool, 'manual')
     await grant(tenant, { apps: ['crm'] })
