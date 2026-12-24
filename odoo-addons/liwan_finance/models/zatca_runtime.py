@@ -151,26 +151,23 @@ class AccountEdiFormat(models.Model):
         """Why ZATCA would get the wrong buyer for ``invoice``, with what the user can do about it, or None.
 
         A note goes to the booked customer of the document it corrects. That is checked first: undoing the change of the
-        contact does not book a note again. The text is stored once and read by every user, while a manual send runs in
-        English and the cron in no language, so it is in Arabic, the language of the UI unless a user picks another one,
-        wherever Arabic is installed. A draft cannot always be had (a payment, a locked period, a chain index as in
-        ``zatca_content_final``), so undoing the change comes first; the draft form keeps the contact selected, so the
-        text names the customer to choose.
+        contact does not book a note again. A note with a chain index is not compared: ZATCA may already have it, so it is
+        sent again as it was, even if its original was booked again since.
+
+        The text is stored once and read by every user, while a manual send runs in English and the cron in no language,
+        so it is in Arabic, the language of the UI unless a user picks another one, wherever Arabic is installed. A draft
+        cannot always be had (a payment, a locked period, a chain index as in ``zatca_content_final``), so undoing the
+        change comes first; the draft form keeps the contact selected, so the text names the customer to choose.
         """
         env = self.with_context(lang=self.env['res.lang']._get_code(DEFAULT_LANG) or 'en_US').env
         booked = invoice.commercial_partner_id
         present = invoice.partner_id.commercial_partner_id
         original = ((invoice.reversed_entry_id | invoice.debit_origin_id).commercial_partner_id - booked)[:1]
-        if original:
-            names = {'booked': _buyer_name(booked), 'original': _buyer_name(original)}
-            if invoice.l10n_sa_chain_index:
-                return env._(
-                    'Booked for %(booked)s, but the invoice it corrects is for %(original)s. '
-                    'It cannot return to draft: contact LiwanOS support.', **names,
-                )
+        if original and not invoice.l10n_sa_chain_index:
             return env._(
                 'Booked for %(booked)s, not the customer of the invoice it corrects. '
-                'Reset it to draft (cancel any payment first), choose %(original)s, save and post.', **names,
+                'Reset it to draft (cancel any payment first), choose %(original)s, save and post.',
+                booked=_buyer_name(booked), original=_buyer_name(original),
             )
         if booked == present:
             return None

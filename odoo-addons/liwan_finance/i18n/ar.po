@@ -1388,16 +1388,6 @@ msgstr ""
 #. odoo-python
 #: code:addons/liwan_finance/models/zatca_runtime.py:0
 msgid ""
-"Booked for %(booked)s, but the invoice it corrects is for %(original)s. It "
-"cannot return to draft: contact LiwanOS support."
-msgstr ""
-"مسجّل على %(booked)s والفاتورة التي يصحّحها على %(original)s. لا يمكن إعادته إلى "
-"مسودة: تواصل مع دعم ليوان."
-
-#. module: liwan_finance
-#. odoo-python
-#: code:addons/liwan_finance/models/zatca_runtime.py:0
-msgid ""
 "Booked for %(booked)s, not the customer of the invoice it corrects. Reset it "
 "to draft (cancel any payment first), choose %(original)s, save and post."
 msgstr ""

@@ -621,7 +621,6 @@ class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
         f'مسجّل على {NEW} لا على عميل الفاتورة التي يصحّحها. أعده إلى مسودة (ألغِ مدفوعاته أولًا إن وُجدت) واختر {OLD} '
         'ثم احفظ ورحّل.'
     )
-    NOTE_UNANSWERED = f'مسجّل على {NEW} والفاتورة التي يصحّحها على {OLD}. لا يمكن إعادته إلى مسودة: تواصل مع دعم ليوان.'
 
     @classmethod
     def setUpClass(cls):
@@ -769,6 +768,17 @@ class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
             with self.subTest(route):
                 self._accepted(self._posted_note(route, body))
 
+    def test_an_unanswered_note_is_sent_again_after_its_original_was_booked_on_another_customer(self):
+        note = self._posted_note('credit-note', {})
+        self.zatca.answers[self.CLEARANCE] = unreachable
+        self.assertRefused(self.submit({'id': note.id}), 502, 'zatca_unavailable')
+        note.invalidate_recordset()
+        self.assertTrue(note.l10n_sa_chain_index)
+        self.zatca.answers.clear()
+        self._book_again(self.move, self.new_customer)
+        self.assertEqual((self.move.commercial_partner_id, note.commercial_partner_id), (self.new_customer, self.b2b_buyer))
+        self._accepted(note, 'retry')
+
     def test_every_refusal_fits_the_api_text_with_long_names_and_is_in_english_without_arabic(self):
         note = self._posted_note('credit-note', {})
         self.b2b_buyer.name, self.new_customer.name = 'A' * 120, 'B' * 120
@@ -782,8 +792,6 @@ class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
                        'It cannot return to draft: undo the change of the contact, then send again.',
             (wrong_note, 0): f'Booked for {new}, not the customer of the invoice it corrects. '
                              f'Reset it to draft (cancel any payment first), choose {old}, save and post.',
-            (wrong_note, 7): f'Booked for {new}, but the invoice it corrects is for {old}. '
-                             'It cannot return to draft: contact LiwanOS support.',
         }
         for (move, chain_index), text in english.items():
             with self.subTest(text):
@@ -794,10 +802,6 @@ class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
                 self.assertTrue(arabic.endswith('.') and len(arabic) <= MAX_LOCAL_TEXT, arabic)
                 with patch('odoo.addons.liwan_finance.models.zatca_runtime.DEFAULT_LANG', 'fr_FR'):
                     self.assertEqual(self._refused_message(move, 'retry'), text)
-        wrong_note.l10n_sa_chain_index = 7
-        self.assertEqual(
-            self._refused_message(wrong_note, 'retry').replace(old, self.OLD).replace(new, self.NEW), self.NOTE_UNANSWERED,
-        )
 
     def test_stock_still_names_the_present_customer_of_the_contact_to_zatca(self):
         self._move_contact(self.new_customer)

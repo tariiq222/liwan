@@ -1096,7 +1096,7 @@ environment than the company's offers no `credit_note` or `debit_note` action, a
 
 **Changed buyer.** `guarded_post` also refuses, as `blocked` and before a chain index is taken, a document whose booked customer
 (`commercial_partner_id`) is no longer the customer of its contact (stock would name the present one to ZATCA), and a credit or debit note
-booked on another customer than the document it corrects. For a moved contact, undo its change and send again; a document that can return to
+booked on another customer than the document it corrects, unless it was already sent without an answer. For a moved contact, undo its change and send again; a document that can return to
 draft (unpaid, open period, no chain index) can be saved on the booked customer instead, which the error names. A note is saved on the customer
 of its original document. An unanswered document (it keeps its chain index) that is blocked holds every later invoice of its journal until it is
 sent. The text is stored in Arabic, or in English where Arabic is not installed. It is a
