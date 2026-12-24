@@ -321,11 +321,34 @@ COMMIT;
 | الرمز والكلمة | ما هي | من يزيلها |
 | --- | --- | --- |
 | `database_still_present` والحكم `ok` أو `refused` | قاعدة المساحة نفسها موجودة بعد أن أُسقطت: أعادها أحد يدويًا (استعادة أو إعادة تسمية) | المشغّل يعرف أولًا من أعادها ولماذا، ثم يزيلها بإذن صريح |
-| `database_still_present` والكلمة `release_snapshot` | لقطة الإصدار `liwan_pre_*` لهذه القاعدة. الحذف يزيلها في `drop_database`، فظهورها هنا يعني أنها أُنشئت بعد ذلك | المشغّل، بعد التأكد من أن لا إصدار ولا تراجع يعمل على المضيف (`release.py status`) |
-| `files_still_present` والكلمة `filestore` أو `filestore_pre` أو `filestore_failed` | مجلد ملفات المساحة، أو نسخته `.pre` أو `.failed` بجانبه، ظهر بعد `remove_filestore` | المشغّل، بالشرط نفسه |
+| `database_still_present` والكلمة `release_snapshot` | لقطة الإصدار `liwan_pre_*` لهذه القاعدة. بقيت لأن `drop_database` أكملتها أداة إصدار سابق لا تعرف اللقطات، أو لأنها أُنشئت بعد الخطوة. `finish` تراقب فقط ولا تعيد خطوة مكتملة، فتبقى اللقطة إلى أن يزيلها المشغّل | المشغّل، بالأوامر أدناه |
+| `files_still_present` والكلمة `filestore_pre` أو `filestore_failed` | نسخة ملفات المساحة `.pre` أو `.failed` بجانب مجلدها. بقيت لأن `remove_filestore` أكملتها أداة إصدار سابق لا تعرف هذه النسخ، أو لأنها ظهرت بعد الخطوة. ولا تُعاد الخطوة المكتملة | المشغّل، بالأوامر أدناه |
+| `files_still_present` والكلمة `filestore` | مجلد ملفات المساحة نفسه، ظهر بعد أن أزالته `remove_filestore` | المشغّل يعرف أولًا من أعاده ولماذا، ثم يزيله بإذن صريح |
 | `files_still_present` والكلمة `restore_work` | مجلد `.restore-original-<القاعدة>-*` في مجلد حالة لوحة التحكم: نسخة مفكوكة التشفير تركها أمر `restore-original` قُتل قبل أن ينتهي | المشغّل بحساب root، بعد التأكد من أن الأمر لا يعمل. الأداة لا تزيله أبدًا |
 | `files_still_present` والكلمة `release_work` | إصدار قد يحتفظ بنسخة غير مشفّرة في `<pool state>/runs/<commit>/backup`. اسم الملف في `<LIWAN_CONTROL_STATE_DIR>/release-copies/` هو `<pool>.<commit>.json`. وتظهر الكلمة أيضًا إن كان المجلد أو ملف فيه لا يملكه root، أو تستطيع مجموعته أو غيرها الكتابة فيه، أو كان رابطًا أو تالفًا | المشغّل ينهي الإصدار بالأمر الذي طبعه السجل (`capture_work_not_removed` في `deploy/release/README.md`)، فيزول المجلد ثم الملف. إن انتهى الإصدار ولم يبق مجلده وبقي الملف وحده، يزيل root الملف. ملف أو مجلد ليس لـ root يُعرف مصدره قبل إزالته. الأداة لا تزيل شيئًا من هذا أبدًا |
 | `operation_unavailable` | أداة الحذف على المضيف من إصدار أقدم ولا تبحث عن النسخ | يكتمل الحذف بعد نشر الإصدار الحالي على المضيف |
+
+**فحص نسخ الإصدار وإزالتها.** الأوامر بحساب root من `/opt/liwan/current`. ضع في `DB` اسم القاعدة من الدليل (`evidence.database`)، وفي `P` قيمة `LIWAN_RELEASE_PROJECT`، وفي `FS` المسار `<LIWAN_RELEASE_ODOO_DATA_DIR>/filestore`. الفحص يقرأ فقط:
+
+```
+DB=<database>; P=<project>; FS=<LIWAN_RELEASE_ODOO_DATA_DIR>/filestore
+SNAP=$(python3 -B -c 'import sys; from deploy.release.databases import snapshot_name; print(snapshot_name(sys.argv[1]))' "$DB"); echo "$SNAP"
+python3 -B deploy/release/release.py status --environment <env>
+docker exec "$P-db-1" psql -U postgres -d postgres -Atc "SELECT datname FROM pg_database WHERE datname IN ('$DB', '$SNAP')"
+ls -ld "$FS/$DB" "$FS/$DB.pre" "$FS/$DB.failed"
+```
+
+تابع فقط إن لم يعرض `status` إصدارًا غير مكتمل (`run` يساوي `null`)، ولم تظهر القاعدة `$DB` نفسها، وكان ما ظهر مجلدات حقيقية لا روابط. الإزالة إجراء منفصل يحتاج إذنًا صريحًا، ولا رجعة فيه. نفّذ منها ما يخص الكلمة الظاهرة فقط:
+
+```
+docker exec "$P-db-1" psql -U postgres -d postgres -c "DROP DATABASE \"$SNAP\" WITH (FORCE)"
+rm -rf -- "$FS/$DB.pre"
+rm -rf -- "$FS/$DB.failed"
+```
+
+لا تعدّل `grace.json`. بعد الإزالة تكتمل `finish` في المحاولة التالية.
+
+**`path_invalid` من `finish` أو `remove_filestore`:** مجلد `filestore` غير موجود في مجلد بيانات خدمة `odoo`، أو لا يمكن قراءة مجلد الحالة. الأغلب أن وحدة التخزين غير موصولة أو أن المسار خاطئ، فلا يثبت ذلك أن الملفات زالت. تحقق منها: `docker exec <project>-odoo-1 ls -ld /var/lib/odoo/filestore`، وأصلح الوصل. لا تنشئ المجلد يدويًا، فالمجلد الفارغ يُقرأ على أنه لا ملفات. تُعاد الخطوة وحدها بعد الإصلاح.
 
 إن فشلت الخطوة برمز آخر (مثل `path_symlink` أو `files_command_failed` أو `database_command_failed`) فالفحص نفسه لم يعمل: لم تُرسل الرسالة، وتُعاد المحاولة بالتأخير المعتاد. الأسماء بالضبط وأوامر القراءة في `docs/operations/tenant-deletion-effects.md`.
 
