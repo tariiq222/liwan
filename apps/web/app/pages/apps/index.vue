@@ -11,7 +11,7 @@ import { useRailPins } from '@/composables/useRailPins'
 // Pinning puts an application in the sidebar; finding one by name is the command palette's job, not this page's.
 const { t, te } = useI18n()
 const { cards } = useAppCards({ assistant: true })
-const { addons: availableAddons, planOverrides, canManage, loading: addonsLoading, failed: addonsFailed, refetch: refetchAddons } = useAvailableAddons()
+const { addons: availableAddons, planOverrides, canManage, vendorSupport, loading: addonsLoading, failed: addonsFailed, refetch: refetchAddons } = useAvailableAddons()
 const { pins, toggle } = useRailPins(() => cards.value.filter(card => card.pinnable).map(card => card.id))
 const hydrated = useHydrated()
 
@@ -58,6 +58,7 @@ const groups = computed(() => (['included', 'addon'] as const)
           :key="addon.bundleId"
           :addon="addon"
           :can-manage="canManage"
+          :vendor-support="vendorSupport"
           :action-pending="!hydrated"
         />
       </div>

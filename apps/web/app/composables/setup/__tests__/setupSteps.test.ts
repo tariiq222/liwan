@@ -47,7 +47,8 @@ describe('setupTargetAccess', () => {
     // SaaS in a branch company: subscription.manage is stripped on branches.
     expect(setupTargetAccess({ ...admin, is_root_company: false }, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'permission' })
     // Vendor support holds the same capabilities and buys nothing for the customer.
-    expect(setupTargetAccess({ ...admin, role: 'vendor' }, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'permission' })
+    expect(setupTargetAccess({ ...admin, role: 'vendor' }, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'support' })
+    expect(setupTargetAccess({ ...admin, role: 'vendor' }, 'capacity', { commercialEnabled: false })).toEqual({ kind: 'feature' })
   })
 
   it('opens the apps step for an identity with no capabilities, as the page itself is open to every session', () => {

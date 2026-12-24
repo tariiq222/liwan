@@ -281,6 +281,7 @@ async function mountComposable(options: {
     addons: state.addons.value,
     planOverrides: state.planOverrides.value,
     canManage: state.canManage.value,
+    vendorSupport: state.vendorSupport.value,
     loading: state.loading.value,
   }))
   return { ...snapshot, catalogFn, subscriptionFn }
@@ -293,6 +294,15 @@ describe('useAvailableAddons', () => {
     expect(res.subscriptionFn).not.toHaveBeenCalled()
     expect(res.addons).toEqual([])
     expect(res.canManage).toBe(false)
+  })
+
+  it('lists the add-ons for vendor support, which buys none and is told why', async () => {
+    const support = await mountComposable({ me: { role: 'vendor' } })
+    expect(support.addons.length).toBeGreaterThan(0)
+    expect([support.canManage, support.vendorSupport]).toEqual([false, true])
+    const manager = await mountComposable()
+    expect(manager.addons).toEqual(support.addons)
+    expect([manager.canManage, manager.vendorSupport]).toEqual([true, false])
   })
 
   it('makes zero requests in non_saas or when the commercial flag is off', async () => {

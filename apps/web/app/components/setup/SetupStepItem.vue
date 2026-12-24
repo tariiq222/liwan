@@ -24,6 +24,7 @@ const TONES = { todo: 'neutral', done: 'success', skipped: 'neutral' } as const
 // A step the viewer lacks the capability for names who holds it (the system administrator is never given an application's capabilities), and stays skippable.
 const note = computed(() => {
   if (props.access.kind === 'open') return null
+  if (props.access.kind === 'support') return t('subscription.support.title')
   const holder = `setup.steps.${props.stepKey}.holder`
   return props.access.kind === 'permission' && te(holder) ? t('setup.notes.permissionHolder', { holder: t(holder) }) : t(`setup.notes.${props.access.kind}`)
 })

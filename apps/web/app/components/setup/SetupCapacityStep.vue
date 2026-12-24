@@ -17,6 +17,7 @@ const {
   isSaas,
   canRead,
   canManage,
+  vendorSupport,
   catalog,
   subscription,
   plan,
@@ -200,13 +201,14 @@ const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(pl
       </SharedSubCard>
 
       <template v-else>
+        <SubscriptionSupportNotice v-if="vendorSupport" />
         <UAlert
           v-if="hasAppliedSubscription"
           color="info"
           variant="subtle"
           icon="i-lucide-badge-check"
           :title="t('setup.capacity.existingSubTitle')"
-          :description="t('setup.capacity.existingSubDescription')"
+          :description="vendorSupport ? undefined : t('setup.capacity.existingSubDescription')"
           data-testid="setup-capacity-existing-sub"
         >
           <template v-if="canManage" #actions>

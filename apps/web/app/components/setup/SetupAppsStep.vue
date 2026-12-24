@@ -17,7 +17,7 @@ const hydrated = useHydrated()
 const { cards } = useAppCards({ assistant: false })
 const { pins, toggle } = useRailPins(() => cards.value.filter(card => card.pinnable).map(card => card.id))
 const { addons: availableAddons, loading: addonsLoading, failed: addonsFailed, refetch: refetchAddons } = useAvailableAddons()
-const { isSaas, canRead, canManage, catalog, loading: catalogLoading, failed: catalogFailed, refetch: refetchCatalog } = useSetupCatalog()
+const { isSaas, canRead, canManage, vendorSupport, catalog, loading: catalogLoading, failed: catalogFailed, refetch: refetchCatalog } = useSetupCatalog()
 
 const showCommercialAddons = computed(() => isSaas.value && canRead.value)
 const commercialLoading = computed(() => addonsLoading.value || catalogLoading.value)
@@ -154,7 +154,7 @@ function addonPrices(addon: AvailableAddonModel) {
                 />
               </span>
             </div>
-            <p v-if="!canManage" class="pt-1 text-xs text-muted">{{ t('subscription.addons.readOnlyHint') }}</p>
+            <p v-if="!canManage" class="pt-1 text-xs text-muted">{{ t(vendorSupport ? 'subscription.support.title' : 'subscription.addons.readOnlyHint') }}</p>
           </div>
           <UButton
             v-if="canManage"
