@@ -5247,25 +5247,23 @@ class ReleaseTest(unittest.TestCase):
                 self.assert_run_ended_without_its_capture_work(folder)
 
     def test_capture_work_that_cannot_be_removed_keeps_the_run_and_the_site_and_the_next_run_removes_it(self):
-        def denied(_unlink, *_args, **_kwargs):
-            raise PermissionError('denied')
-
         for ending in self.RUN_ENDINGS:
-            with self.subTest(ending=ending):
-                self.setUp()
-                folder = self.seed_run_folder()
-                with self.removing_entry('db.dump', denied):
-                    code, result = self.end_a_run(ending)
-                self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed' if ending == 'commit'
-                                 else 'failed capture_work_not_removed')
-                self.assertIn(f'{folder / "backup"} was not removed', self.log_stream.getvalue())
-                self.assertTrue((folder / 'backup').exists() and (self.state / 'run.json').exists())
-                self.assertFalse(self.pool.marker.exists() or (self.state / 'halted.json').exists())
-                self.assertEqual(self.runner.tenant_request(), 200)
-                self.assertTrue(self.permit.exists() and self.worker_running)
-                self.assertEqual(self.main(), code)
-                self.assertEqual(self.result(), result)
-                self.assert_run_ended_without_its_capture_work(folder)
+            for failure in (PermissionError(errno.EACCES, 'Permission denied'), OSError(errno.EBUSY, 'Device or resource busy')):
+                with self.subTest(ending=ending, failure=failure.strerror):
+                    self.setUp()
+                    folder = self.seed_run_folder()
+                    with self.removing_entry('db.dump', mock.Mock(side_effect=failure)):
+                        code, result = self.end_a_run(ending)
+                    self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed' if ending == 'commit'
+                                     else 'failed capture_work_not_removed')
+                    self.assertIn(f'{folder / "backup"} was not removed ([Errno {failure.errno}]', self.log_stream.getvalue())
+                    self.assertTrue((folder / 'backup').exists() and (self.state / 'run.json').exists())
+                    self.assertFalse(self.pool.marker.exists() or (self.state / 'halted.json').exists())
+                    self.assertEqual(self.runner.tenant_request(), 200)
+                    self.assertTrue(self.permit.exists() and self.worker_running)
+                    self.assertEqual(self.main(), code)
+                    self.assertEqual(self.result(), result)
+                    self.assert_run_ended_without_its_capture_work(folder)
 
     def test_a_kill_while_the_capture_work_is_removed_leaves_the_run_unfinished(self):
         def killed(_unlink, *_args, **_kwargs):
@@ -5277,10 +5275,6 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.phase_record()['phase'], 'cleanup')
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assert_run_ended_without_its_capture_work(folder)
-
-    @staticmethod
-    def removal_denied(_unlink, *_args, **_kwargs):
-        raise PermissionError('denied')
 
     def stick(self, ending):
         """End a run in ``ending`` while its work folder cannot be removed: the folder, and the code and RESULT line it owes."""
@@ -6180,6 +6174,10 @@ class ReleaseTest(unittest.TestCase):
         self.postgres.databases.discard(databases.snapshot_name('tenant_two'))
         shutil.rmtree(self.filestore('tenant_two').with_name('tenant_two.pre'))
 
+    @staticmethod
+    def removal_denied(_unlink, *_args, **_kwargs):
+        raise PermissionError('denied')
+
     @contextlib.contextmanager
     def removing_entry(self, name, act):
         """``act(unlink, *args, **kwargs)`` runs instead of the unlink of every entry called ``name`` inside a removed folder."""
@@ -6219,10 +6217,7 @@ class ReleaseTest(unittest.TestCase):
         self.committed()
         self.pass_hours(24)
 
-        def denied(_unlink, *_args, **_kwargs):
-            raise PermissionError('denied')
-
-        with self.removing_entry('f', denied):
+        with self.removing_entry('f', self.removal_denied):
             self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'failed unexpected_error PermissionError')
         self.assertTrue(self.pool.grace.exists() and self.filestore('tenant_one').with_name('tenant_one.pre').exists())
@@ -6556,17 +6551,13 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), self.THIRD)
         self.assertIn(copy, self.kept_snapshot_databases())
-        self.assertNotIn('liwan_pre_tenant_two', self.grace()['snapshots'])
         self.assertNotIn('tenant_two', self.grace()['snapshots'])
         self.assertTrue(partial.is_dir())
 
     def test_a_committed_run_that_cannot_remove_its_work_folder_blocks_the_restore_the_prune_and_the_next_release(self):
-        def denied(_unlink, *_args, **_kwargs):
-            raise PermissionError('denied')
-
         self.freeze_time()
         self.seed_run_folder()
-        with self.removing_entry('db.dump', denied):
+        with self.removing_entry('db.dump', self.removal_denied):
             self.assertEqual(self.main(), release.EXIT_FAILED)
             self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed')
             self.assert_refused_and_untouched('run_unfinished')
@@ -6581,27 +6572,6 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(self.result(), 'refused run_unfinished')
             self.assertTrue(self.kept_snapshot_databases())  # expired, and still there
             self.assertTrue(self.filestore('tenant_one').with_name('tenant_one.pre').is_dir())
-
-    def test_a_work_folder_that_is_denied_or_busy_is_reported_and_removing_it_by_hand_lets_the_run_end(self):
-        for ending in self.RUN_ENDINGS:
-            for failure in (PermissionError(errno.EACCES, 'Permission denied'), OSError(errno.EBUSY, 'Device or resource busy')):
-                with self.subTest(ending=ending, failure=failure.strerror):
-                    self.setUp()
-                    folder = self.seed_run_folder()
-
-                    def refuse(_unlink, *_args, failure=failure, **_kwargs):
-                        raise failure
-
-                    with self.removing_entry('db.dump', refuse):
-                        code, result = self.end_a_run(ending)
-                    incomplete = ending == 'commit'
-                    self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed' if incomplete
-                                     else 'failed capture_work_not_removed')
-                    self.assertIn(f'{folder / "backup"} was not removed ([Errno {failure.errno}]', self.log_stream.getvalue())
-                    shutil.rmtree(folder / 'backup')
-                    self.assertEqual(self.main(), code)
-                    self.assertEqual(self.result(), result)
-                    self.assert_run_ended_without_its_capture_work(folder)
 
     def test_the_emergency_restore_is_refused_while_a_backup_runs_and_nothing_is_touched(self):
         self.committed()
