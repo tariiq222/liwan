@@ -494,7 +494,7 @@ Fixed here only at the level of plan section 4; P7c and P7f write the shapes.
 
 Control-plane routes `/v1/platform/*`, signed by the Liwan instance's service key, each call carrying
 `actor_user_id` (the Liwan user id). Capabilities: `workspaces.read`, `workspaces.suspend`,
-`workspaces.deletion.withdraw`, `operations.manage`, `releases.read`, `backups.read`, `health.read`,
+`workspaces.deletion.withdraw`, `workspaces.admin_contact.manage`, `operations.manage`, `releases.read`, `backups.read`, `health.read`,
 `ai_provider.manage`, `audit.read`. C3 fixes the signing scheme; it does not reuse an event endpoint secret.
 
 ## 15. Shape check across the boundary
