@@ -11,7 +11,8 @@
     # here. Installed by Odoo as soon as both are. It owns the privacy hook of the online orders (sale.order and its
     # lines), the payment transactions and the saved payment tokens, and the ACL rows that let the privacy
     # capabilities of liwan_customers read and clear them in the caller's own environment. It also keeps the orders of a
-    # contact that leaves its customer with that customer, and remembers whose signature such an order carries.
+    # contact that leaves its customer with that customer, remembers whose signature such an order carries, and books a
+    # refund where the payment it gives back was booked.
     'depends': ['liwan_payments', 'liwan_customers'],
     'auto_install': ['liwan_payments', 'liwan_customers'],
     'data': [
