@@ -1216,9 +1216,10 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
 
 Raised by `control-migrate` at version 104, which changes nothing when it refuses. In a release this is the rehearsal, so the run ends with
 `control_migration_rehearsal_failed` and the served control database is untouched. The tenants the message names are recorded as
-`customer_hosted` but have a row in `shared_registry_bindings`. That row is permanent, and from this version a tenant that has one is
-`shared_managed`. A deleted workspace in that state is settled by the upgrade itself and is not named. A live one, or one being deleted,
-needs a person:
+`customer_hosted` but have a row in `shared_registry_bindings`. That row is permanent, and this upgrade records every tenant that has one at
+that moment as `shared_managed`. This is what the upgrade does once, not a lasting rule: a workspace handed over later with
+`tenant-hosting --to dedicated` keeps its row and is correctly `dedicated_managed`; never change that by hand. A deleted workspace in that
+state is settled by the upgrade itself and is not named. A live one, or one being deleted, needs a person:
 
 1. Run the SQL of the message on the control database (`liwan_control`). It has the ids filled in:
 
