@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import fcntl
 import fnmatch
 import hashlib
@@ -6177,6 +6178,218 @@ class ReleaseTest(unittest.TestCase):
         self.remove_copies_of_tenant_two()
         self.assert_refused_and_untouched('tenant_deleted_since')
         self.assert_only_the_deleted_tenant_is_named()
+
+    def once_at(self, matches, act):
+        """Run ``act`` once, at the first command ``matches(argv, stdin)`` picks."""
+        fired = []
+
+        def hook(argv, stdin):
+            if not fired and matches(argv, stdin or ''):
+                fired.append(argv)
+                act()
+
+        self.on_command = hook
+        return fired
+
+    def test_the_emergency_restore_is_refused_when_a_tenant_is_deleted_between_the_first_comparison_and_the_backup_hold(self):
+        self.two_tenants()
+        self.committed()
+        fired = self.once_at(lambda _argv, stdin: stdin.startswith('SELECT oid FROM pg_database'), self.delete_tenant_two)
+        self.assert_refused_after_the_drain('tenant_deleted_since')
+        self.assertTrue(fired)
+        self.assert_only_the_deleted_tenant_is_named()
+
+    def test_the_emergency_restore_is_refused_when_a_tenant_is_deleted_while_an_effect_container_finishes(self):
+        self.two_tenants()
+        self.committed()
+        self.effect_containers = ['liwan-odoo-effect-1']
+
+        def the_deletion_effect_ends():
+            self.delete_tenant_two()
+            self.effect_containers = []
+
+        self.on_sleep = the_deletion_effect_ends
+        self.assert_refused_after_the_drain('tenant_deleted_since')
+        self.assert_only_the_deleted_tenant_is_named()
+
+    def test_the_emergency_restore_names_only_the_tenant_that_was_deleted_when_it_is_the_first_one(self):
+        self.two_tenants()
+        self.committed()
+
+        def delete_tenant_one():
+            self.postgres.databases.discard('tenant_one')
+            self.tenant_entry = {'tenantId': 't2', 'database': 'tenant_two', 'filestore': 'tenant_two', 'enabled': True}
+
+        self.once_at(lambda argv, _stdin: argv[:2] == ['systemctl', 'stop'], delete_tenant_one)
+        self.assert_refused_after_the_drain('tenant_deleted_since')
+        refusal = next(line for line in self.log_stream.getvalue().splitlines() if 'the kept snapshots hold' in line)
+        self.assertIn('the kept snapshots hold t1, deleted since the commit', refusal)
+
+    def test_the_emergency_restore_is_refused_when_the_second_comparison_reads_a_broken_registry(self):
+        def not_json(_argv, _stdin):
+            return 0, 'not json'
+
+        def bad_entry(_argv, _stdin):
+            return 0, json.dumps([{'tenantId': 't1', 'database': 'a', 'filestore': 'b'}])
+
+        def cannot_start(_argv, _stdin):
+            raise OSError('node is missing')
+
+        def timed_out(argv, _stdin):
+            raise CommandFailed(argv, release.TIMED_OUT)
+
+        for answer, reason in ((not_json, 'tenant_registry_unavailable'), (bad_entry, 'invalid_tenant_registry'),
+                               (cannot_start, 'tenant_registry_unavailable'), (timed_out, 'tenant_registry_unavailable')):
+            with self.subTest(answer=answer.__name__):
+                self.setUp()
+                self.two_tenants()
+                self.committed()
+                real = self.runner.answer
+
+                def answering(argv, stdin, real=real, answer=answer):
+                    if argv[0] == 'node' and '--list' in argv and not self.worker_running:
+                        return answer(argv, stdin)
+                    return real(argv, stdin)
+
+                self.runner.answer = answering
+                self.assert_refused_after_the_drain(reason)
+
+    def test_the_emergency_restore_is_refused_when_the_registry_file_is_gone_at_the_second_comparison(self):
+        self.two_tenants()
+        self.committed()
+        self.once_at(lambda argv, _stdin: argv[:2] == ['systemctl', 'stop'], self.registry_file.unlink)
+        self.assert_refused_after_the_drain('tenant_deleted_since')
+
+    def test_no_worker_can_run_between_the_second_comparison_and_the_last_database_swap(self):
+        """The second comparison is the last one, so it holds only while nothing can retire a tenant after it."""
+        self.two_tenants()
+        self.committed()
+        seen, listings = [], []
+
+        def watch(argv, stdin):
+            if argv[0] == 'node' and '--list' in argv:
+                listings.append(self.worker_running)
+            if len(listings) == 2:
+                seen.append((self.worker_running, self.permit.exists(), argv[:2] == ['systemctl', 'start'], 'RENAME TO' in (stdin or '')))
+
+        self.on_command = watch
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        self.assertEqual(listings, [True, False])
+        last_swap = max(index for index, entry in enumerate(seen) if entry[3])
+        self.assertEqual({entry[:3] for entry in seen[:last_swap + 1]}, {(False, False, False)})
+
+    def test_a_registry_change_after_the_second_comparison_is_not_looked_at_again(self):
+        for point, matches in (('before_the_role_check', lambda _argv, stdin: 'privileged_or_missing_role' in stdin),
+                               ('during_the_swap', lambda _argv, stdin: 'RENAME TO' in stdin)):
+            with self.subTest(point=point):
+                self.setUp()
+                self.two_tenants()
+                self.committed()
+                stopped = []
+
+                def retire(stopped=stopped):
+                    stopped.append(not self.worker_running and not self.permit.exists())
+                    self.tenant_names = ['tenant_one']
+
+                def after_the_drain(argv, stdin, matches=matches):
+                    return not self.worker_running and matches(argv, stdin)
+
+                self.once_at(after_the_drain, retire)
+                self.assertEqual(self.emergency(), release.EXIT_FAILED)
+                self.assertEqual(self.result(), 'rolled back emergency_restore')
+                self.assertEqual(stopped, [True])
+
+    def test_a_rolled_back_or_cancelled_run_gives_the_worker_its_permit_before_the_work_folder_is_removed(self):
+        for ending in ('rollback', 'cancel'):
+            with self.subTest(ending=ending):
+                self.setUp()
+                self.seed_run_folder()
+                removal, seen = release.Releaser.remove_capture_work, []
+
+                def watched(releaser, run, removal=removal, seen=seen):
+                    seen.append((self.worker_running, self.permit.exists(), (self.state / 'run.json').exists()))
+                    removal(releaser, run)
+
+                with mock.patch.object(release.Releaser, 'remove_capture_work', watched):
+                    self.end_a_run(ending)
+                self.assertEqual(seen, [(True, True, True)])
+
+    def test_a_snapshot_that_failed_half_way_outlives_the_rollback_and_a_later_deletion_and_release(self):
+        """Nothing of the release command drops it once its tenant is gone: it was never recorded."""
+        self.two_tenants()
+        partial = self.filestore('tenant_two').with_name('tenant_two.pre')
+
+        def the_copy_stops_half_way(argv, _stdin):
+            if argv[0] == 'cp' and argv[-1] == str(partial.resolve()):
+                partial.mkdir()
+                (partial / 'f').write_text('old')
+                raise CommandFailed(argv, 1)
+
+        self.freeze_time()
+        self.on_command = the_copy_stops_half_way
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.on_command = None
+        self.assertEqual(self.result(), 'rolled back snapshotted_failed')
+        copy = databases.snapshot_name('tenant_two')
+        self.assertEqual(self.kept_snapshot_databases(), [copy])
+        self.assertTrue(partial.is_dir() and self.permit.exists() and self.worker_running)
+        self.assertFalse(self.pool.grace.exists() or (self.state / 'run.json').exists())
+        self.assertEqual(self.emergency(OLD), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused no_grace_record')
+        self.delete_tenant_two()
+        self.tags['release/19.0.1.0.8'] = self.THIRD
+        self.document = document(self.THIRD)
+        self.expected_worker_commit = self.THIRD
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), self.THIRD)
+        self.assertIn(copy, self.kept_snapshot_databases())
+        self.assertNotIn('liwan_pre_tenant_two', self.grace()['snapshots'])
+        self.assertNotIn('tenant_two', self.grace()['snapshots'])
+        self.assertTrue(partial.is_dir())
+
+    def test_a_committed_run_that_cannot_remove_its_work_folder_blocks_the_restore_the_prune_and_the_next_release(self):
+        def denied(_unlink, *_args, **_kwargs):
+            raise PermissionError('denied')
+
+        self.freeze_time()
+        self.seed_run_folder()
+        with self.removing_entry('db.dump', denied):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+            self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed')
+            self.assert_refused_and_untouched('run_unfinished')
+            self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_REFUSED)
+            self.assertEqual(self.result(), 'refused cleanup_cannot_roll_back')
+            self.pass_hours(25)
+            self.tags['release/19.0.1.0.8'] = self.THIRD
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+            self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed')
+            self.assertEqual(self.served(), NEW)
+            self.assertEqual(self.prune_snapshots(), release.EXIT_REFUSED)
+            self.assertEqual(self.result(), 'refused run_unfinished')
+            self.assertTrue(self.kept_snapshot_databases())  # expired, and still there
+            self.assertTrue(self.filestore('tenant_one').with_name('tenant_one.pre').is_dir())
+
+    def test_a_work_folder_that_is_denied_or_busy_is_reported_and_removing_it_by_hand_lets_the_run_end(self):
+        for ending in self.RUN_ENDINGS:
+            for failure in (PermissionError(errno.EACCES, 'Permission denied'), OSError(errno.EBUSY, 'Device or resource busy')):
+                with self.subTest(ending=ending, failure=failure.strerror):
+                    self.setUp()
+                    folder = self.seed_run_folder()
+
+                    def refuse(_unlink, *_args, failure=failure, **_kwargs):
+                        raise failure
+
+                    with self.removing_entry('db.dump', refuse):
+                        code, result = self.end_a_run(ending)
+                    incomplete = ending == 'commit'
+                    self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed' if incomplete
+                                     else 'failed capture_work_not_removed')
+                    self.assertIn(f'{folder / "backup"} was not removed ([Errno {failure.errno}]', self.log_stream.getvalue())
+                    shutil.rmtree(folder / 'backup')
+                    self.assertEqual(self.main(), code)
+                    self.assertEqual(self.result(), result)
+                    self.assert_run_ended_without_its_capture_work(folder)
 
     def test_the_emergency_restore_is_refused_while_a_backup_runs_and_nothing_is_touched(self):
         self.committed()
