@@ -1094,9 +1094,13 @@ draft and post it again. Stock deletes the waiting document of an invoice that i
 environment than the company's offers no `credit_note` or `debit_note` action, and `POST /invoices/<id>/credit-note` and
 `.../debit-note` answer 422 `zatca_test_document`: the note would be reported to ZATCA against an invoice it never received.
 
-**Changed buyer.** `guarded_post` also refuses, as `blocked` and before a chain index is taken, a document whose booked customer (`commercial_partner_id`)
-is no longer the customer of its contact: stock would name the present one to ZATCA. The error names both. Without a chain index the
-invoice returns to draft and its customer is saved again; with one, the contact's change is undone and the document is sent again.
+**Changed buyer.** `guarded_post` also refuses, as `blocked` and before a chain index is taken, a document whose booked customer
+(`commercial_partner_id`) is no longer the customer of its contact (stock would name the present one to ZATCA), and a credit or debit note
+booked on another customer than the document it corrects. For a moved contact, undo its change and send again; a document that can return to
+draft (unpaid, open period, no chain index) can be saved on the booked customer instead, which the error names. A note is saved on the customer
+of its original document. An unanswered document (it keeps its chain index) that is blocked holds every later invoice of its journal until it is
+sent. The text is stored in Arabic, or in English where Arabic is not installed. It is a
+[local workaround over Odoo](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo).
 
 A switch to production also needs `acknowledge_responsibility: true`
 (422 `zatca_responsibility_not_acknowledged`): the

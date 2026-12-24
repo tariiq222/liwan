@@ -156,6 +156,20 @@ Odoo or pypdf. An entry is deleted with its code, its tests and its README parag
 | 1 | PDF trailer `/ID` (added 2026-12-23): wraps `OdooPdfFileWriter._set_id` in `odoo/tools/pdf/__init__.py`. Odoo stores the identifier in `self._ID`; pypdf 7.2.0 renamed it to `_file_identifiers`, so `convert_to_pdfa()` (ZATCA, Factur-X) wrote no `/ID`. | Read `_set_id` on the target commit and the pypdf pins in Odoo's `requirements.txt`. Run `test_odoo_secure.py` with the new versions: `test_stock_odoo_still_writes_no_trailer_id` fails once stock Odoo writes `/ID`. Checked 2026-12-23: the 19.0 branch still assigns `self._ID` and its requirements never go above PyPDF 5.4.0. | Odoo or pypdf changes this: stock `convert_to_pdfa()` writes `/ID` on the pinned pypdf. Remove the code and follow Odoo. |
 | 2 | Bounded decompressor: after importing Odoo, restores `pypdf.filters.decompress`, which `odoo/tools/pdf/__init__.py` replaces with an unbounded one. | Read that assignment on the target commit and check that pypdf still has `filters.decompress` and limits its output. Run `test_restores_pypdf_bounded_decompressor_after_real_odoo_import`. | Stock Odoo no longer replaces the function, or replaces it with a bounded one. |
 
+### ZATCA buyer gate (added 2026-12-24)
+
+- **Workaround:** `_liwan_buyer_error` in [zatca_runtime.py](../odoo-addons/liwan_finance/models/zatca_runtime.py) refuses to send a
+  document whose contact now belongs to another customer than the booked one, and a credit or debit note booked on another customer than
+  the document it corrects. Stock names `invoice.partner_id` and its present commercial partner as the buyer
+  (`_add_invoice_config_vals` in `account_edi_ubl_cii/models/account_edi_xml_ubl_20.py`, `_get_party_node` in
+  `l10n_sa_edi/models/account_edi_xml_ubl_21_zatca.py`), and its note wizards book the note on the contact's present customer.
+- **Check before or after updating Odoo:** read both methods on the target commit and run `TestFinanceZatcaChangedBuyer`.
+  `test_stock_still_names_the_present_customer_of_the_contact_to_zatca` fails once stock names the booked customer; the first assertion of
+  `test_a_note_booked_on_the_new_customer_of_the_contact_is_blocked_until_it_is_booked_on_the_original_one` fails once stock books a note
+  on the customer of its original document.
+- **Delete when:** stock names the booked customer (remove the check of the present customer), and stock books a note on the original's
+  customer (remove the check of the original). Remove each check with its texts, tests and README sentence, and follow Odoo.
+
 ## 10. حدود هذا المرجع
 
 - لا تحديث تجريبي مُنفَّذ: الاستنتاج مبني على فرق الشجرة والتواقيع، لا على تشغيل ترقية.

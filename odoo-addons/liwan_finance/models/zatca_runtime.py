@@ -8,6 +8,7 @@ from markupsafe import escape
 from odoo import models
 from odoo.exceptions import UserError
 
+from odoo.addons.liwan_api.serializers.user import DEFAULT_LANG
 from odoo.addons.liwan_finance.serializers.zatca import (
     ZATCA_FORMAT_CODE,
     is_sendable_document,
@@ -16,7 +17,7 @@ from odoo.addons.liwan_finance.serializers.zatca import (
 
 STOCK_JOURNAL_LOGGER = 'odoo.addons.l10n_sa_edi.models.account_journal'
 # Both customer names of a refusal and its advice fit the text the API returns (``serializers/zatca.py``, ``MAX_LOCAL_TEXT``).
-MAX_BUYER_NAME = 40
+MAX_BUYER_NAME = 36
 _REDACT_GATEWAY_PAYLOAD = ContextVar('liwan_finance.zatca.redact_gateway_payload', default=False)
 _COMPLIANCE_LOG_FORMATS = {
     'ZATCA_ERROR: Compliance API returned an error for journal=%s (id=%s, company_id=%s, file=%s, error=%s)':
@@ -133,33 +134,55 @@ class AccountEdiFormat(models.Model):
                 else:
                     error = self.env._('The document belongs to another ZATCA environment and is never sent to this one.')
                 return {invoice: {'error': error, 'blocking_level': 'error'}}
-            if invoice.commercial_partner_id != invoice.partner_id.commercial_partner_id:
-                return {invoice: {'error': self._liwan_buyer_changed_error(invoice), 'blocking_level': 'error'}}
+            if buyer_error := self._liwan_buyer_error(invoice):
+                return {invoice: {'error': buyer_error, 'blocking_level': 'error'}}
             with _omit_gateway_log_payloads():
                 return post(invoice)
 
         return {**callbacks, 'post': guarded_post}
 
-    def _liwan_buyer_changed_error(self, invoice):
-        """Why ``invoice`` is not sent once its contact belongs to another customer than the one it was booked on.
+    # Local workaround over Odoo: the ZATCA buyer gate (listed in docs/odoo-update-assessment.md).
+    # Works around: ``_add_invoice_config_vals`` in account_edi_ubl_cii/models/account_edi_xml_ubl_20.py, which names the
+    # contact's present customer (``partner_id``) as the buyer of a document booked on ``commercial_partner_id``, and the
+    # stock credit and debit note wizards, which book a note on the contact's present customer.
+    # Removal rule: when stock names the booked customer in the XML, remove the check of the present customer; when stock
+    # books a note on the customer of the document it corrects, remove the check of the original. Then follow Odoo.
+    def _liwan_buyer_error(self, invoice):
+        """Why ZATCA would get the wrong buyer for ``invoice``, with what the user can do about it, or None.
 
-        Stock books the stored ``commercial_partner_id`` but names the contact's present customer to ZATCA
-        (``account_edi_ubl_cii/models/account_edi_xml_ubl_20.py:153``). Saving the customer on the draft books it again,
-        so an invoice that can return to draft is corrected there; one with a chain index cannot
-        (``zatca_content_final``) and is sent once its contact belongs to the booked customer again.
+        A note goes to the booked customer of the document it corrects. That is checked first: undoing the change of the
+        contact does not book a note again. The text is stored once and read by every user, while a manual send runs in
+        English and the cron in no language, so it is in Arabic, the language of the UI unless a user picks another one,
+        wherever Arabic is installed. A draft cannot always be had (a payment, a locked period, a chain index as in
+        ``zatca_content_final``), so undoing the change comes first; the draft form keeps the contact selected, so the
+        text names the customer to choose.
         """
-        names = {
-            'booked': _buyer_name(invoice.commercial_partner_id),
-            'present': _buyer_name(invoice.partner_id.commercial_partner_id),
-        }
+        env = self.with_context(lang=self.env['res.lang']._get_code(DEFAULT_LANG) or 'en_US').env
+        booked = invoice.commercial_partner_id
+        present = invoice.partner_id.commercial_partner_id
+        original = ((invoice.reversed_entry_id | invoice.debit_origin_id).commercial_partner_id - booked)[:1]
+        if original:
+            names = {'booked': _buyer_name(booked), 'original': _buyer_name(original)}
+            if invoice.l10n_sa_chain_index:
+                return env._(
+                    'Booked for %(booked)s, but the invoice it corrects is for %(original)s. '
+                    'It cannot return to draft: contact LiwanOS support.', **names,
+                )
+            return env._(
+                'Booked for %(booked)s, not the customer of the invoice it corrects. '
+                'Reset it to draft (cancel any payment first), choose %(original)s, save and post.', **names,
+            )
+        if booked == present:
+            return None
+        names = {'booked': _buyer_name(booked), 'present': _buyer_name(present)}
         if invoice.l10n_sa_chain_index:
-            return self.env._(
+            return env._(
                 'Booked for %(booked)s but its contact is now under %(present)s. '
                 'It cannot return to draft: undo the change of the contact, then send again.', **names,
             )
-        return self.env._(
-            'Booked for %(booked)s but its contact is now under %(present)s. '
-            'Reset it to draft, choose the right customer, save and post again.', **names,
+        return env._(
+            'Its contact is now under %(present)s. Undo that change and send again, or, '
+            'if it can return to draft, choose %(booked)s as booked, save and post.', **names,
         )
 
     def _liwan_refuse_demo_post(self, invoice):
