@@ -74,6 +74,7 @@ EFFECT_EXEC = ('{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -E -s -B -m to
 RECORD = str(bringup.RECOVERY_RECORD)
 SOCKET_GATES = {bringup.EFFECT_NETWORK_SOCKET: 'effect-network-socket', bringup.TENANT_BACKUP_NOW_SOCKET: 'tenant-backup-now'}
 READINESS_UNITS = {*bringup.READINESS_TIMERS, *SOCKET_GATES}
+PRUNE_TIMER = 'liwan-snapshot-prune@staging.timer'
 CONTROL_PLANE = HERE.parent / 'control-plane'
 CONTROL_BACKUP_ENV = str(bringup.CONTROL_BACKUP_ENV_FILE)
 PGPASS = '/etc/liwan/control-backup-pgpass'
@@ -837,7 +838,7 @@ class SafetyTest(unittest.TestCase):
         self.assertTrue(line_of(lines, 'firewall-unit').startswith('MISSING'))
         self.assertNotIn('systemctl enable liwan-firewall.service', host.mutations)
         self.assertNotIn(f'write_new {SYSTEMD}/liwan-firewall.service', host.mutations)
-        self.assertEqual(1, host.mutations.count('systemctl daemon-reload'))  # the worker unit's own
+        self.assertEqual(2, host.mutations.count('systemctl daemon-reload'))  # the worker unit's and the snapshot prune's own
         self.assertEqual('old', host.files[f'{SYSTEMD}/liwan-firewall.service'].text)
 
     def worker_check(self, host, *args):
@@ -899,13 +900,13 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual([], host.mutations)
         self.assertEqual(old, host.files[WORKER_UNIT_PATH].text)
 
-    def test_only_the_firewall_unit_is_started_on_apply(self):
+    def test_only_the_firewall_unit_and_the_snapshot_prune_timer_are_started_on_apply(self):
         host = seeded_host()
         run(host, '--apply')
         self.assertIn('systemctl enable --now liwan-firewall.service', host.mutations)
         self.assertIn('systemctl enable --no-reload liwan-shared-worker.service', host.mutations)
         self.assertNotIn('systemctl enable --now liwan-shared-worker.service', host.mutations)
-        self.assertEqual({'liwan-firewall.service'}, host.active - READINESS_UNITS)  # the seeded host already runs the readiness units
+        self.assertEqual({'liwan-firewall.service', PRUNE_TIMER}, host.active - READINESS_UNITS)  # the seeded host already runs the readiness units
 
     def test_an_enabled_but_inactive_firewall_unit_is_missing_then_started_by_apply(self):
         host = seeded_host()
@@ -2269,6 +2270,79 @@ class ReadinessGatesTest(unittest.TestCase):
                 host.enabled.discard(unit)
                 self.assertIn(f'{unit} is not enabled', self.line(host, name))
         self.assertNotIn('liwan-control-backup-check.timer', bringup.READINESS_TIMERS)
+
+    def prune_item(self, host, *args, environment='staging'):
+        """The one line of the snapshot prune item, run alone."""
+        out = io.StringIO()
+        item = next(item for item in bringup.REGISTRY if item.name == 'snapshot-prune-timer')
+        bringup.main(['--environment', environment, *args], out=out, host=host, registry=[item])
+        return out.getvalue().splitlines()[0]
+
+    def installed_prune_host(self):
+        host = seeded_host()
+        self.assertEqual('created snapshot-prune-timer', self.prune_item(host, '--apply'))
+        return host
+
+    def test_the_snapshot_prune_timer_is_required(self):
+        self.assertFalse(next(item for item in bringup.REGISTRY if item.name == 'snapshot-prune-timer').post_run)
+        host = seeded_host()
+        line = self.prune_item(host)
+        self.assertTrue(line.startswith('MISSING snapshot-prune-timer:'), line)
+        self.assertIn(f'{SYSTEMD}/liwan-snapshot-prune@.service is not installed', line)
+        self.assertEqual([], host.mutations)
+        host = self.installed_prune_host()
+        self.assertEqual([*(f'write_new {SYSTEMD}/{name}' for name in bringup.SNAPSHOT_PRUNE_UNITS),
+                          'systemctl daemon-reload', f'systemctl enable --now {PRUNE_TIMER}'], host.mutations)
+        for name in bringup.SNAPSHOT_PRUNE_UNITS:
+            installed = host.files[f'{SYSTEMD}/{name}']
+            self.assertEqual((CONTROL_PLANE / name).read_text(encoding='utf-8'), installed.text)
+            self.assertEqual(0o644, stat.S_IMODE(installed.st_mode))
+        self.assertEqual('ok snapshot-prune-timer', self.prune_item(host))
+        for units, problem in ((host.enabled, 'is not enabled'), (host.active, 'is not active')):
+            units.discard(PRUNE_TIMER)
+            self.assertIn(f'{PRUNE_TIMER} {problem}', self.prune_item(host))
+            self.assertEqual('created snapshot-prune-timer', self.prune_item(host, '--apply'))
+
+    def test_a_missing_prune_unit_file_is_written_beside_the_installed_one(self):
+        for name in bringup.SNAPSHOT_PRUNE_UNITS:
+            with self.subTest(name):
+                host = self.installed_prune_host()
+                del host.files[f'{SYSTEMD}/{name}']
+                host.mutations.clear()
+                self.assertIn(f'{SYSTEMD}/{name} is not installed', self.prune_item(host))
+                self.assertEqual('created snapshot-prune-timer', self.prune_item(host, '--apply'))
+                self.assertEqual([f'write_new {SYSTEMD}/{name}', 'systemctl daemon-reload', f'systemctl enable --now {PRUNE_TIMER}'],
+                                 host.mutations)
+
+    def test_a_differing_prune_unit_file_is_left_for_the_operator(self):
+        for name in bringup.SNAPSHOT_PRUNE_UNITS:
+            with self.subTest(name):
+                host = seeded_host()
+                host.files[f'{SYSTEMD}/{name}'] = regular(0o644, text='old')
+                line = self.prune_item(host, '--apply')
+                self.assertTrue(line.startswith('MISSING snapshot-prune-timer:'), line)
+                self.assertEqual('old', host.files[f'{SYSTEMD}/{name}'].text)
+                self.assertEqual([], host.mutations)  # nor is the other file written, or the timer enabled
+        host = self.installed_prune_host()
+        host.files[f'{SYSTEMD}/{name}'].text += '# edited\n'
+        self.assertIn(f'{SYSTEMD}/{name} differs from {CONTROL_PLANE / name}', self.prune_item(host))
+
+    def test_the_prune_timer_of_another_environment_does_not_count(self):
+        host = self.installed_prune_host()
+        host.files['/etc/liwan-release/production.env'] = regular(0o600, text=CONFIG_TEXT)
+        self.assertIn('liwan-snapshot-prune@production.timer is not enabled', self.prune_item(host, environment='production'))
+
+    def test_the_prune_timer_waits_for_the_release_config(self):
+        host = seeded_host()
+        del host.files[CONFIG]
+        self.assertIn(bringup.NEEDS_CONFIG.detail, self.prune_item(host, '--apply'))
+        self.assertEqual([], host.mutations)
+
+    def test_the_directories_of_the_state_are_made_before_the_prune_timer_starts(self):
+        """The command makes missing state directories itself, 0700, which the ``directories`` item would then refuse."""
+        host = seeded_host()
+        run(host, '--apply')
+        self.assertLess(host.mutations.index(f'make_dir {POOL_STATE}'), host.mutations.index(f'systemctl enable --now {PRUNE_TIMER}'))
 
     def test_the_gate_with_docker_must_run_with_the_local_scope(self):
         for name, exec_start in (('network scope', EFFECT_EXEC.replace('--scope local', '--scope network')),

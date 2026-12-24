@@ -1,0 +1,16 @@
+# Starts liwan-snapshot-prune@<environment>.service at minute 40 of every hour. Persistent=true runs a start missed while the host was
+# off. See the service file for the install steps.
+# Minute 40 is away from the backup timers (:00, :15, :30) and ends before the idle stop of the staging host looks at :43
+# (liwan-idle-stop.timer): deploy/idle_stop.py counts a running release.py, `status` aside, as a deployment, which restarts the idle
+# period, so a prune that was still running at each check would keep that host up for good.
+[Unit]
+Description=Liwan expired release snapshots of %i, every hour
+
+[Timer]
+OnCalendar=*-*-* *:40:00 UTC
+AccuracySec=1min
+Persistent=true
+Unit=liwan-snapshot-prune@%i.service
+
+[Install]
+WantedBy=timers.target

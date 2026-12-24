@@ -1,0 +1,30 @@
+# systemd unit that drops the database snapshots a committed release kept, once their grace period has ended (deploy/release/README.md,
+# "The snapshot grace period"). They hold every workspace and the control database as they were before the upgrade, a workspace deleted
+# since included, and without this unit they stay until somebody runs the release command again.
+# liwan-snapshot-prune@<environment>.timer starts it every hour.
+# The instance is the release environment name: `liwan-snapshot-prune@staging` reads /etc/liwan-release/staging.env and needs no other file.
+#
+# `bringup.py --environment <environment> --apply` installs both files and enables the timer (docs/operations/environment-bringup.md A6.8);
+# a release does not. By hand, adjusting the /opt/liwan/current prefix to the host:
+#   install -m 0644 deploy/control-plane/liwan-snapshot-prune@.service deploy/control-plane/liwan-snapshot-prune@.timer /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now liwan-snapshot-prune@<environment>.timer
+#
+# The unit fails while a run is unfinished (exit 2, `refused run_unfinished`; the journal line says why and how to end the run) and when a
+# copy could not be dropped (exit 4); the next hour tries again. While a release holds the lock it does nothing and exits 0.
+[Unit]
+Description=Liwan expired release snapshots of %i (prune)
+Documentation=file:///opt/liwan/current/deploy/release/README.md
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/liwan/current
+ExecStart=/usr/bin/python3 -B /opt/liwan/current/deploy/release/release.py prune-snapshots --environment %i
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+# No ProtectSystem: the command runs docker and removes the filestore copies from the volume the release config names.
+# A healthy run takes seconds. It holds the release lock while it runs, and a release that starts then answers "nothing to do", so a
+# hung one is ended here.
+TimeoutStartSec=900

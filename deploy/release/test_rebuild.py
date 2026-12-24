@@ -698,6 +698,61 @@ class RebuildTest(unittest.TestCase):
         self.assertEqual(self.rebuild(), release.EXIT_FAILED)
         self.assert_halted('interrupted')
 
+    # --- the hourly prune beside a rebuild --------------------------------------------------------------------------
+    def printed_by_the_prune(self, said):
+        """``prune-snapshots`` is refused, changes nothing and names the state of the rebuild; the commands it prints."""
+        case = self.case
+        journal, mark = (case.state / 'run.json').read_bytes(), len(case.runner.calls)
+        commands = case.assert_prune_is_refused_for_the_run(said)
+        self.assertEqual(((case.state / 'run.json').read_bytes(), case.runner.calls[mark:]), (journal, []))
+        return commands
+
+    REBUILD = ['rebuild', '--environment', 'staging', '--tag', TAG]
+    ROLLBACK = ['rollback', '--environment', 'staging', '--pool', 'default']
+
+    def test_the_prune_beside_a_waiting_rebuild_is_refused_and_prints_what_continues_and_what_abandons_it(self):
+        self.waiting()
+        said = "it is a rebuild that waits for the operator's restores"
+        self.assertEqual(self.printed_by_the_prune(said), [self.REBUILD, self.ROLLBACK])
+        self.assertEqual(self.case.main(*self.REBUILD), release.EXIT_OK)
+        self.assertEqual(self.case.result(), f'committed {NEW}')
+        self.setUp()
+        self.waiting()
+        self.assertEqual(self.case.main(*self.printed_by_the_prune(said)[1]), release.EXIT_OK)
+        self.assertEqual(self.case.result(), f'cancelled {NEW} before anything was stopped or snapshotted')
+
+    def test_the_commands_the_prune_prints_for_an_interrupted_rebuild_end_it(self):
+        for phase, expected in (('quiescing', [self.REBUILD, self.ROLLBACK]), ('snapshotted', [self.REBUILD, self.ROLLBACK]),
+                                ('upgrading', [self.REBUILD, self.ROLLBACK]), ('committed', [self.REBUILD])):
+            for chosen in range(len(expected)):
+                with self.subTest(phase=phase, command=expected[chosen][0]):
+                    self.setUp()
+                    self.waiting()
+                    self.killed_after(phase)
+                    self.assertEqual(self.printed_by_the_prune('it was interrupted: rebuild resumes it'), expected)
+                    self.case.main(*expected[chosen])
+                    self.assertFalse((self.case.state / 'run.json').exists(), self.case.result())
+
+    def test_a_prune_before_the_first_call_changes_nothing_of_the_rebuild(self):
+        journals = []
+        for prunes in (0, 1):
+            self.setUp()
+            for _hour in range(prunes):
+                self.assertEqual(self.case.prune_snapshots(), release.EXIT_OK)
+                self.assertEqual(self.case.result(), 'nothing to do: no snapshots are kept')
+            self.waiting()
+            journals.append({key: value for key, value in self.case.phase_record().items() if not key.endswith('At')})
+            self.committed()
+        self.assertEqual(*journals)
+
+    def test_a_rebuild_that_starts_while_the_prune_runs_is_refused_and_can_be_repeated(self):
+        lock = self.case.paths.state_root / 'lock'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        self.waiting()
+        with open(lock, 'a+') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.refused('lock_held')
+        self.committed()
 
 if __name__ == '__main__':
     unittest.main()

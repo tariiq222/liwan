@@ -153,6 +153,8 @@ CONTROL_REGISTRY_DIRS = {'LIWAN_RESTORE_REGISTRY_DIR': 'restore-registry', 'LIWA
 SYSTEMD_DIR = Path('/etc/systemd/system')
 FIREWALL_UNIT = 'liwan-firewall.service'
 FIREWALL_SCRIPT = 'liwan-firewall.sh'
+# A6.8: the template units that expire the kept release snapshots; the instance is the environment name, so they need no env file.
+SNAPSHOT_PRUNE_UNITS = ('liwan-snapshot-prune@.service', 'liwan-snapshot-prune@.timer')
 UNIT_FILE_MODE = 0o644
 # A3.6, A8.4: the shared worker's listener on the control bridge gateway.
 WORKER_EFFECT_ADDRESS, WORKER_EFFECT_PORT = '172.29.40.1', '4188'
@@ -1060,24 +1062,34 @@ def running_unit(ctx: Context, unit: str) -> Status:
     return OK if code == 0 and output.strip() == 'active' else missing(f'{unit} is not active')
 
 
+def check_installed_unit(ctx: Context, sources: list[Path], unit: str) -> Status:
+    """Every unit file of ``sources`` is installed as it is in the checkout, and ``unit`` is enabled and active."""
+    for source in sources:
+        path = SYSTEMD_DIR / source.name
+        if inspect(ctx.host, path, REGULAR_FILE) is None:
+            return missing(f'{path} is not installed')
+        if unit_differs(ctx, path, source):
+            return missing(f'{path} differs from {source}; review it and replace it by hand')
+    return running_unit(ctx, unit)
+
+
+def apply_installed_unit(ctx: Context, sources: list[Path], unit: str) -> None:
+    """Write the missing unit files and start ``unit``; when an installed one differs, change nothing and leave it for the check to report."""
+    absent = [source for source in sources if inspect(ctx.host, SYSTEMD_DIR / source.name, REGULAR_FILE) is None]
+    if any(source not in absent and unit_differs(ctx, SYSTEMD_DIR / source.name, source) for source in sources):
+        return
+    for source in absent:
+        ctx.host.write_new(SYSTEMD_DIR / source.name, source.read_text(encoding='utf-8'), UNIT_FILE_MODE)
+    ctx.must(['systemctl', 'daemon-reload'])
+    ctx.must(['systemctl', 'enable', '--now', unit])
+
+
 def check_firewall_unit(ctx: Context) -> Status:
-    path, source = SYSTEMD_DIR / FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT
-    if inspect(ctx.host, path, REGULAR_FILE) is None:
-        return missing(f'{path} is not installed')
-    if unit_differs(ctx, path, source):
-        return missing(f'{path} differs from {source}; review it and replace it by hand')
-    return running_unit(ctx, FIREWALL_UNIT)
+    return check_installed_unit(ctx, [ctx.repo_dir / FIREWALL_UNIT], FIREWALL_UNIT)
 
 
 def apply_firewall_unit(ctx: Context) -> None:
-    """Write a missing unit; leave a differing installed unit alone for the check to report."""
-    path, source = SYSTEMD_DIR / FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT
-    if inspect(ctx.host, path, REGULAR_FILE) is None:
-        ctx.host.write_new(path, source.read_text(encoding='utf-8'), UNIT_FILE_MODE)
-    elif unit_differs(ctx, path, source):
-        return
-    ctx.must(['systemctl', 'daemon-reload'])
-    ctx.must(['systemctl', 'enable', '--now', FIREWALL_UNIT])
+    apply_installed_unit(ctx, [ctx.repo_dir / FIREWALL_UNIT], FIREWALL_UNIT)
 
 
 # --- A4.7a the release proof -----------------------------------------------------------------------------------------
@@ -1520,6 +1532,22 @@ def loaded_properties(ctx: Context, unit: str, *properties: str) -> dict[str, st
     code, output = ctx.host.run(['systemctl', 'show', f'--property=LoadState,{",".join(properties)}', unit])
     values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
     return values if code == 0 and values.get('LoadState') == 'loaded' else None
+
+
+def snapshot_prune_units(ctx: Context) -> tuple[list[Path], str]:
+    """The two template files in the checkout, and the timer instance of this environment."""
+    return ([ctx.repo_dir.parent / 'control-plane' / name for name in SNAPSHOT_PRUNE_UNITS],
+            f'liwan-snapshot-prune@{ctx.environment}.timer')
+
+
+def check_snapshot_prune(ctx: Context) -> Status:
+    return NEEDS_CONFIG if ctx.config() is None else check_installed_unit(ctx, *snapshot_prune_units(ctx))
+
+
+def apply_snapshot_prune(ctx: Context) -> None:
+    """Not before the release config exists: the unit reads it, and the ``directories`` item must make the state directories first."""
+    if ctx.config() is not None:
+        apply_installed_unit(ctx, *snapshot_prune_units(ctx))
 
 
 def gate_scope_problem(ctx: Context, unit: str, scope_args: list[str]) -> str:
@@ -2195,6 +2223,9 @@ REGISTRY: list[Item] = [
          f'{SHARED_WORKER_ENV_FILE} may name a prune key, LIWAN_TELEPHONY_ADMIN_TOKEN or LIWAN_TELEPHONY_AGENT_URL (A6.1, A6.1d)'),
     Item('effect-network-socket', check_effect_network_socket, f'install and enable {EFFECT_NETWORK_SOCKET} (A6.1d)'),
     *[timer_item(unit) for unit in READINESS_TIMERS],
+    Item('snapshot-prune-timer', check_snapshot_prune,
+         'install the two liwan-snapshot-prune@ units and enable the timer of this environment: without it the kept release '
+         'snapshots outlive their period (A6.8)', apply_snapshot_prune),
     Item('tenant-backup-unit', check_tenant_backup_unit,
          f'install the current {TENANT_BACKUP_UNIT} (its three RuntimeDirectory lines) and run systemctl daemon-reload (A6.4)'),
     Item('tenant-backup-now', check_tenant_backup_now,

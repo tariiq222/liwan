@@ -5474,12 +5474,13 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'refused worker_unit_unfenced')
         self.assertTrue((self.state / 'run.json').exists())
 
-    def printed_commands(self):
-        """The commands of the last ``capture_work_not_removed`` in the log, each as the arguments ``release.py`` gets."""
-        line = [line for line in self.log_stream.getvalue().splitlines() if 'Then end the run with ' in line][-1]
+    def printed_commands(self, introduction='Then end the run with '):
+        """The commands of the last ``capture_work_not_removed`` in the log, or of the last line with another ``introduction``,
+        each as the arguments ``release.py`` gets."""
+        line = [line for line in self.log_stream.getvalue().splitlines() if introduction in line][-1]
         tool = f'python3 -B {REPOSITORY}/deploy/release/release.py '
         credential = f'set -a; . {self.paths.config_root}/github-read; set +a; '
-        commands = re.findall('"([^"]+)"', line.split('Then end the run with ')[1])
+        commands = re.findall('"([^"]+)"', line.split(introduction)[1])
         arguments = [command.removeprefix(credential).removeprefix(tool).split() for command in commands]
         for command, (name, *_rest) in zip(commands, arguments):
             self.assertTrue(command.startswith(tool if name == 'rollback' else credential + tool), command)
@@ -5956,6 +5957,242 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'refused run_unfinished')
         self.assertTrue(self.pool.grace.exists() and self.kept_snapshot_databases())
 
+    PHASES = ('verified', 'quiescing', 'captured', 'stopping', 'snapshotted', 'upgrading', 'starting', 'rolling_back', 'opening',
+              'opened', 'committed', 'cleanup')
+
+    def assert_every_copy_is_kept(self, *tenants):
+        self.assertEqual(self.kept_snapshot_databases(), sorted(databases.snapshot_name(name) for name in ('liwan_control', *tenants)))
+        for name in tenants:
+            self.assertTrue(self.filestore(name).with_name(f'{name}.pre').is_dir(), name)
+        self.assertTrue(self.pool.grace.exists())
+
+    def test_one_prune_drops_the_expired_copies_of_the_control_database_and_of_every_tenant(self):
+        self.two_tenants()
+        self.committed()
+        self.pass_hours(23)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assert_every_copy_is_kept('tenant_one', 'tenant_two')
+        self.pass_hours(1)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'pruned the snapshots of {OLD}')
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertFalse(list((self.root / 'data/filestore').glob('*.pre')) or self.pool.grace.exists())
+        self.assertLessEqual({'liwan_control', 'tenant_one', 'tenant_two'}, self.postgres.databases)
+
+    def test_the_prune_needs_no_credential_and_nothing_but_a_path_from_its_environment(self):
+        self.committed()
+        self.pass_hours(24)
+        self.assertEqual(self.main('prune-snapshots', '--environment', 'staging', environ={'PATH': '/usr/bin:/bin'}), release.EXIT_OK)
+        self.assertEqual(self.result(), f'pruned the snapshots of {OLD}')
+
+    def assert_prune_is_refused_for_the_run(self, *said):
+        """``prune-snapshots`` runs no command, drops nothing and says why; the commands it prints."""
+        before, copies = len(self.runner.calls), self.kept_snapshot_databases()
+        self.assertEqual(self.prune_snapshots(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused run_unfinished')
+        self.assertEqual((self.runner.calls[before:], self.kept_snapshot_databases()), ([], copies))
+        for text in said:
+            self.assertIn(text, self.log_stream.getvalue().splitlines()[-2])
+        return self.printed_commands('. Continue or end it with ')
+
+    def test_the_prune_beside_an_unfinished_run_keeps_every_copy_and_every_command_it_prints_ends_the_run(self):
+        rollback = ['rollback', '--environment', 'staging', '--pool', self.pool.id]
+        for policy, tag, phases in (('highest', [], self.PHASES), ('explicit', ['--tag', self.tag], ('upgrading', 'committed'))):
+            run = ['run', '--environment', 'staging', *tag]
+            for phase in phases:
+                expected = [run] if phase in release.POST_OPEN_PHASES else [run, rollback]
+                for chosen, command in enumerate(expected):
+                    with self.subTest(policy=policy, phase=phase, command=command[0]):
+                        self.setUp()
+                        self.freeze_time()
+                        self.interrupted(phase)
+                        shared = self.root / 'shared.env'
+                        shared.write_text(shared.read_text().replace(POLICY, f'LIWAN_RELEASE_TAG_POLICY={policy}\n'))
+                        printed = self.assert_prune_is_refused_for_the_run(
+                            f'the run of {NEW} is unfinished in phase {phase}', 'no snapshots are recorded as kept', 'it was interrupted: run ')
+                        self.assertEqual(printed, expected)
+                        self.main(*printed[chosen])
+                        self.assertFalse((self.state / 'run.json').exists(), self.result())
+
+    def test_the_prune_beside_an_unfinished_run_says_whether_the_kept_snapshots_are_past_their_period(self):
+        for phase in self.PHASES:
+            for hours, said in ((23, 'are inside their period, which ends at'), (24, 'are past their period, which ended at')):
+                with self.subTest(phase=phase, hours=hours):
+                    self.setUp()
+                    self.committed()
+                    self.interrupted(phase)
+                    self.pass_hours(hours)
+                    self.assert_prune_is_refused_for_the_run(f'the kept snapshots of {OLD} {said} 2026-12-13T10:00:00+00:00')
+                    self.assert_every_copy_is_kept('tenant_one')
+
+    def test_the_prune_beside_a_run_that_only_has_its_work_folder_left_names_the_folder_and_what_ends_it(self):
+        for ending in (*self.RUN_ENDINGS, 'emergency'):
+            with self.subTest(ending=ending):
+                self.setUp()
+                folder, code, result = self.stick(ending)
+                commands = self.assert_prune_is_refused_for_the_run(
+                    f'the removal of {folder / "backup"}, which may hold an unencrypted copy of a database')
+                self.assertEqual([command[0] for command in commands], ['run'] if ending == 'commit' else ['run', 'rollback'])
+                self.assert_only_ends_the_run(commands[-1], code, result)
+
+    def test_the_prune_beside_a_halted_run_prints_rollback_alone(self):
+        self.committed()
+        self.fail_restore_render = True
+        self.assertEqual(self.emergency(), release.EXIT_ROLLBACK_FAILED)
+        self.pass_hours(24)
+        commands = self.assert_prune_is_refused_for_the_run('it halted (shared_compose_render_failed)', 'are past their period')
+        self.assertEqual(commands, [['rollback', '--environment', 'staging', '--pool', self.pool.id]])
+        self.fail_restore_render = False
+        self.assertEqual(self.main(*commands[0]), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        self.assertFalse((self.state / 'run.json').exists())
+
+    def test_the_prune_beside_a_first_deploy_that_halted_with_its_work_folder_left_prints_rollback_alone(self):
+        self.first_deploy()
+        self.seed_run_folder()
+        self.fail_health = True
+        with self.removing_entry('db.dump', self.removal_denied):
+            self.main()
+        commands = self.assert_prune_is_refused_for_the_run('which may hold an unencrypted copy of a database')
+        self.assertEqual([command[0] for command in commands], ['rollback'])
+        self.assert_only_ends_the_run(commands[0], release.EXIT_FAILED, 'halted health_check_failed')
+
+    def test_a_prune_has_nothing_to_do_while_another_run_holds_a_lock(self):
+        self.committed()
+        self.pass_hours(24)
+        for lock in (self.paths.state_root / 'lock', self.state / 'lock'):
+            with self.subTest(where=lock.parent.name), open(lock, 'a+') as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+                self.assertEqual(self.result(), 'nothing to do: another run holds the lock')
+                self.assert_every_copy_is_kept('tenant_one')
+
+    def test_what_the_other_commands_answer_while_a_prune_holds_the_lock(self):
+        idle, held = (release.EXIT_OK, 'nothing to do: another run holds the lock'), (release.EXIT_REFUSED, 'refused lock_held')
+        staging = ('--environment', 'staging')
+        for argv, answer in ((('prune-snapshots', *staging), idle), (('run', *staging), idle), (('rollback', *staging), idle),
+                             (('rebuild', *staging, '--tag', 'release/19.0.1.0.7'), held),
+                             (('emergency-restore', *staging, '--release', NEW), held)):
+            with self.subTest(command=argv[0]):
+                self.setUp()
+                self.committed()
+                self.pass_hours(24)
+                answers = []
+                self.once_at(lambda _argv, stdin: stdin.startswith('DROP DATABASE IF EXISTS "liwan_pre_'),
+                             lambda argv=argv, answers=answers: answers.append((self.main(*argv), self.result())))
+                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+                self.assertEqual(self.result(), f'pruned the snapshots of {OLD}')
+                self.assertEqual(answers, [answer])
+                self.assertEqual((self.served(), self.kept_snapshot_databases()), (NEW, []))
+
+    def replace_a_copy_by_a_link(self):
+        """The copy of ``tenant_one`` is a link to a folder that is not the release's."""
+        copy, target = self.filestore('tenant_one').resolve().with_name('tenant_one.pre'), self.root / 'elsewhere'
+        target.mkdir()
+        (target / 'f').write_text('not a copy')
+        shutil.rmtree(copy)
+        copy.symlink_to(target)
+        return copy, target
+
+    def test_a_copy_that_became_a_link_is_named_and_neither_it_nor_its_target_is_removed(self):
+        self.committed()
+        self.pass_hours(24)
+        copy, target = self.replace_a_copy_by_a_link()
+        for command, code, result in ((self.prune_snapshots, release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'),
+                                      (self.main, release.EXIT_FAILED, 'failed snapshot_grace_drop_failed')):
+            self.assertEqual((command(), self.result()), (code, result))
+            self.assertIn(f'the snapshot copy {copy} was not removed (Cannot call rmtree on a symbolic link', self.log_stream.getvalue().splitlines()[-2])
+            self.assertTrue(copy.is_symlink() and self.pool.grace.exists())
+            self.assertEqual((target / 'f').read_text(), 'not a copy')
+        self.assertEqual(self.served(), NEW)
+        copy.unlink()
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
+
+    def test_a_copy_that_cannot_be_removed_ends_the_next_release_before_anything_stops(self):
+        self.committed()
+        copy, _target = self.replace_a_copy_by_a_link()
+        self.tags['release/19.0.1.0.8'] = self.THIRD
+        self.document = document(self.THIRD)
+        stops = len(self.compose_stops())
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back snapshot_grace_drop_failed')
+        self.assertIn(f'the snapshot copy {copy} was not removed', self.log_stream.getvalue())
+        self.assertEqual((self.served(), len(self.compose_stops()), self.worker_running), (NEW, stops, True))
+        self.assertTrue(self.pool.grace.exists())
+
+    def test_a_commit_that_keeps_nothing_and_cannot_remove_a_copy_is_incomplete_and_names_it(self):
+        self.append_config(f'{release.GRACE_HOURS_KEY}=0')
+        with self.removing_entry('f', self.removal_denied):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} snapshot_grace_drop_failed')
+        self.assertIn(f'the snapshot copy {self.filestore("tenant_one").resolve()}.pre was not removed (denied)', self.log_stream.getvalue())
+        self.assertTrue(self.worker_running)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+
+    def test_a_snapshot_database_that_cannot_be_dropped_is_named_and_keeps_the_record(self):
+        copy = databases.snapshot_name('tenant_one')
+        real = self.runner.answer
+
+        def docker_is_missing(argv, stdin):
+            if stdin.startswith(f'DROP DATABASE IF EXISTS "{copy}"'):
+                raise FileNotFoundError(errno.ENOENT, 'No such file or directory', 'docker')
+            return real(argv, stdin)
+
+        self.committed()
+        self.pass_hours(24)
+        for name, undroppable, answer in (('refused by the server', {copy}, real), ('no docker', set(), docker_is_missing)):
+            with self.subTest(name):
+                self.undroppable, self.runner.answer = undroppable, answer
+                self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+                self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
+                self.assertIn(f'the snapshot copy {copy} was not removed (', self.log_stream.getvalue().splitlines()[-2])
+                self.assertTrue(self.pool.grace.exists() and copy in self.postgres.databases)
+        self.runner.answer = real
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+
+    def never_released(self, *, current):
+        """A host that was brought up but where the release command never ran: a config, no state directory."""
+        self.first_deploy()
+        shutil.rmtree(self.paths.state_root)
+        if not current:
+            self.paths.current.unlink()
+
+    def first_run(self):
+        """The first ``run`` of a host: how it ends, the commands it runs and the state it leaves, without this test's own folder."""
+        before = len(self.runner.calls)
+        code = self.main()
+        commands = [re.sub(r'(tmp|proof-|rehearsal_|drop_)[A-Za-z0-9_]{8,}', r'\1', ' '.join(call).replace(str(self.root), ''))
+                    for call in self.runner.calls[before:]]
+        entries = {str(path.relative_to(self.root)): stat.S_IMODE(path.lstat().st_mode)
+                   for path in self.paths.state_root.rglob('*') if 'repo.git' not in path.parts}
+        return code, self.result(), commands, entries, os.readlink(self.pool.current).replace(str(self.root), '')
+
+    def test_a_prune_on_a_host_that_never_released_has_nothing_to_do_and_changes_nothing_of_the_first_run(self):
+        for current in (True, False):
+            with self.subTest(current=current):
+                self.never_released(current=current)
+                expected = self.first_run()
+                self.assertEqual(expected[:2], (release.EXIT_OK, f'committed {NEW}'))
+                self.setUp()
+                self.never_released(current=current)
+                for _hour in range(2):
+                    self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+                    self.assertEqual(self.result(), 'nothing to do: no snapshots are kept')
+                self.assertEqual(self.runner.calls, [])
+                self.assertFalse((self.state / 'served.json').exists() or (self.state / 'run.json').exists())
+                self.assertEqual(self.first_run(), expected)
+            self.setUp()
+
+    def test_a_prune_without_the_release_config_is_refused_and_makes_no_state(self):
+        self.never_released(current=True)
+        (self.paths.config_root / 'staging.env').unlink()
+        self.assertEqual(self.prune_snapshots(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused missing_config')
+        self.assertFalse(self.paths.state_root.exists())
+
     def test_an_unexpired_record_is_superseded_by_the_next_release_before_its_snapshot_and_the_disk_check(self):
         self.committed()
         first = self.grace()
@@ -6311,7 +6548,7 @@ class ReleaseTest(unittest.TestCase):
 
         with self.removing_entry('f', self.removal_denied):
             self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'failed unexpected_error PermissionError')
+        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
         self.assertTrue(self.pool.grace.exists() and self.filestore('tenant_one').with_name('tenant_one.pre').exists())
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
         self.assertFalse(self.pool.grace.exists() or self.filestore('tenant_one').with_name('tenant_one.pre').exists())

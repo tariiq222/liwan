@@ -98,6 +98,9 @@ Then, as the recovery-keys.md page says:
 python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply
 ```
 
+This also enables `liwan-snapshot-prune@<env>.timer` (row A6.8). It changes nothing on a host that is being rebuilt, but its unit shows
+failed every hour while the rebuild waits: see "Rebuild from pinned approvals" in the README for what it answers and how to silence it.
+
 Then make the verification record that `post-run-recovery-record` reads (row A6.1e). The host lost its record with the
 rest of `/var/lib/liwan-release`, and `--apply` does not write it. Do not export a new bundle: use the one from step 2.
 Download one tenant artifact and one `control-plane` artifact from the bucket as recovery-keys.md, "Bring-up step", item 3
@@ -216,6 +219,7 @@ Install and enable A6.3 (the service health alert), the timers of A6.4, A6.5 and
 first release done, because the role login it describes is given after the first release. Steps 12 and 14 need the timers:
 `bringup.py` counts `liwan-control-backup`, `liwan-control-backup-daily`, `liwan-tenant-backup`, `liwan-host-checks` and
 `liwan-host-watch` as readiness items, and `tenant-backup-now` for the socket. The worker is started only by the release (A6.2); nothing here starts it by hand. The certificate check of `liwan-host-checks.timer` connects to the public name, so it alerts on every run until DNS moves in step 13. That is expected.
+`snapshot-prune-timer` is a readiness item too; `bringup.py --apply` installs and enables it (A6.8), so run that again if you disabled it.
 
 ### 12. Verify on the host
 

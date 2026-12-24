@@ -1,7 +1,7 @@
 # Release command
 
-`release.py` applies one commit to one LiwanOS server. An Openship job runs it; nothing else starts it (no timer, no
-polling). The same file runs on staging and production.
+`release.py` applies one commit to one LiwanOS server. An Openship job runs it, and nothing else starts a release (no timer, no
+polling); the one timer of the command runs `prune-snapshots` ("The hourly prune"). The same file runs on staging and production.
 
 ```sh
 python3 -B /opt/liwan/current/deploy/release/release.py run      --environment staging
@@ -397,6 +397,44 @@ copy that is already gone, or that goes while the drop runs, counts as dropped; 
 record. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
 `emergency-restore` refuses it (`grace_snapshots_missing`) and the next drop clears it. `status` lists the record of every pool under
 `grace` (`commit`, `previous`, `snapshots`, `committedAt`, `expiresAt`), or `null`.
+
+### The hourly prune
+
+`liwan-snapshot-prune@<environment>.timer` starts `liwan-snapshot-prune@<environment>.service` at minute 40 of every hour, which runs
+`release.py prune-snapshots --environment <environment>` as root. Without it an ended period removes nothing until somebody runs the
+release command again, and until then the copies hold every workspace as it was before the upgrade, one deleted since included. With it
+a copy goes within an hour of the end of its period while the host is up; a start missed while it was off runs at the next boot.
+
+**Installation.** `bringup.py --environment <environment> --apply` installs the two template units from `deploy/control-plane/` and enables
+the timer (row A6.8 of the bring-up guide, item `snapshot-prune-timer`). A release does not. A host that already runs needs it once, after
+a release that contains these files is served. The units read the release config of their instance and need no env file and no credential.
+
+| Outcome of the unit | Exit | `RESULT:` line |
+| --- | --- | --- |
+| the period ended and every copy is dropped | 0 | `pruned the snapshots of <commit>` |
+| nothing is kept (also on a host where no release ever ran), or the period still runs | 0 | `nothing to do: no snapshots are kept`, `nothing to do: the snapshots of <commit> are kept until <time>` |
+| a release, a rebuild or another prune holds the lock | 0 | `nothing to do: another run holds the lock` |
+| a run is unfinished; the unit shows failed every hour until it ends | 2 | `refused run_unfinished` |
+| the unfinished `run.json` was written by the previous driver ("Refusals of the fence") | 3 | `halted run_journal_unsupported` |
+| no release config, or one the command refuses | 2 | `refused missing_config`, for example |
+| a copy could not be dropped; the record and the copies left stay, and the next hour tries again | 4 | `failed snapshot_grace_drop_failed` |
+
+**An unfinished run fails the unit on purpose.** The copies stay past their period and the work folder of the run may hold an
+unencrypted dump, so somebody has to end the run. The line before the result (`journalctl -u 'liwan-snapshot-prune@*'`) names the commit
+and the phase of the run, whether the kept snapshots are past their period and when it ended or ends, and the state of the run: interrupted,
+halted (fix the cause first), done except for the removal of its work folder, or a rebuild that waits for the operator's restores. It ends
+with the complete commands that work in that state: `run`, or `rebuild` for a rebuild, unless the run halted, and `rollback` unless the release
+had opened.
+
+**The lock.** The prune takes the lock of the release command, normally for seconds; `TimeoutStartSec=900` ends one that hangs. A `run`
+that starts in that window answers `nothing to do: another run holds the lock` and exits 0, so the job is green and **nothing was
+released**: read the result line and trigger the job again. `rollback` and a second `prune-snapshots` answer the same. `rebuild` and
+`emergency-restore` are refused `lock_held` (exit 2) and change nothing: start them again. In the other direction, a prune that meets a
+running release does nothing.
+
+**The clock.** `expiresAt` is compared with the host's wall clock, and nothing corrects for a clock that jumps. A clock that
+jumps forward past `expiresAt` ends the period early: the next prune drops the copies for good, and `emergency-restore` is no longer
+possible. One that jumps back keeps them longer by the size of the jump.
 
 ## Emergency restore of a committed release
 
@@ -794,7 +832,7 @@ is started again.
 | `canary_disabled` | `refused`, 2 | The same place, the same record. | The tenant the key names is suspended in the registry (a trial that ended, say). Name an enabled tenant, then `rollback` and start again. |
 | `canary_unknown` | `refused`, 2 | The same place, the same record. | The key names an id the tenant registry does not hold (the database name is not an id). Correct it, then `rollback` and start again. |
 | `invalid_snapshot_grace` | `refused`, 2 | `prepare`, first of all, in phase `verified`: nothing is recorded in `failed.json`. | `LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS` is not a whole number from 0 to 720. Fix the release config and start the job again. |
-| `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`. | A `psql` statement failed (the database container is down or restarting). The record stays; the next run retries. |
+| `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`; `incomplete`, 4, in `cleanup`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`; or dropping the run's own in `cleanup` when nothing is kept. | The log names the copy and the error. A database: a `psql` statement failed (the database container is down or restarting). A `<filestore>.pre` folder: it could not be removed, for example because it was replaced by a link, which is never followed; look at what the path is now and remove it by hand. The record and the copies left stay; the next run or the next hourly prune retries. |
 | `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `tenant_registry_unavailable`, `invalid_tenant_registry`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, with every service of the site running; some come after the shared worker was stopped, which is then started again. | Each cause and its remedy are in "Emergency restore of a committed release". |
 | `canary_probe_failed` | `rolled back`, 4 | `upgrading`, after the canary was upgraded and the candidate started privately; no other tenant has been upgraded. | The sign-in page, the API read or the cron heartbeat of the canary failed ("The canary tenant"). The job log holds the `CANARY_SIGN_IN_*` or `CANARY_PROBE_*` line that names the part; read the candidate's `web` and `odoo` logs, fix it and release again. |
 
@@ -1227,6 +1265,11 @@ python3 -B /opt/liwan/current/deploy/release/release.py rebuild --environment <e
 For an empty replacement host, use the same `rebuild` command with an approved recovery plan. Prepare and verify keys,
 passwords, provider configuration and the matching release as in [the host runbook](../../docs/operations/host-rebuild.md)
 before starting. Do not activate timers or the worker while a rebuild waits. The plan never grants access to a live host.
+
+The timer of the hourly prune is the one the bring-up enables by itself. When it runs while a rebuild waits it is harmless: it is refused
+`run_unfinished`, drops nothing, reads no tenant and leaves the journal as it is, and the unit shows failed every hour until the rebuild
+ends. A `rebuild` call that starts in the seconds it holds the lock is refused `lock_held`; run it again.
+`systemctl disable --now liwan-snapshot-prune@<env>.timer` silences it meanwhile, and `bringup.py --apply` enables it again.
 
 Prepare the exact references using the matching installation's trusted backup read environment and keyring.
 Use `python3 -B -m deploy.backup pin --control-plane --kind hourly` and, per tenant,

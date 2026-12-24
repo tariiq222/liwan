@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Release command: apply the candidate commit of one environment to this server. An Openship job runs it.
+"""Release command: apply the candidate commit of one environment to this server. An Openship job runs it, and
+``liwan-snapshot-prune@<environment>.timer`` runs ``prune-snapshots`` every hour; nothing else starts it.
 
   release.py run      --environment <name> [--tag <tag>]   resolve, verify, pull, back up, stop, snapshot, upgrade, start, open, commit
   release.py status   --environment <name> [--pool <id>]   print every pool's served release, unfinished run and halt record
@@ -48,7 +49,8 @@ platform API allowlist and the env a rollback would restore are checked before a
 
 After a commit the pre-upgrade snapshots are kept for ``LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS`` (default 24; 0 drops them at the
 commit) when the disk allows. ``emergency-restore --release <commit|tag>`` swaps them back inside that period and loses everything
-written since the commit; the next run, an ended period or ``prune-snapshots`` drops them.
+written since the commit; the next run or the hourly ``prune-snapshots`` drops them once the period has ended, and preparing the next
+release drops them whenever it happens.
 """
 from __future__ import annotations
 
@@ -2447,23 +2449,26 @@ class Releaser:
         if record is None:
             return
         self.log(f'dropping the snapshots kept for {record["commit"]}: {why}')
-        try:
-            self.drop_snapshots(record, self.pool.current.resolve())
-        except CommandFailed:
-            raise ReleaseError('snapshot_grace_drop_failed') from None
+        self.drop_snapshots(record, self.pool.current.resolve())
         unlink_synced(self.pool.grace)
 
     def drop_snapshots(self, run: dict, checkout: Path) -> None:
         """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
         after a commit, and a tenant deleted since may have no live database at all. A copy that is already gone counts as
-        dropped."""
+        dropped; one that cannot be dropped is named and stops the rest."""
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
-            self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} '
-                      'WITH (FORCE);\n', control=item['control'])
-            if item['filestore']:
-                databases.remove_tree(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX))
+            copy = databases.snapshot_name(item['database'])
+            try:
+                self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(copy)} WITH (FORCE);\n', control=item['control'])
+                if item['filestore']:
+                    copy = item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX
+                    databases.remove_tree(Path(copy))
+            except (CommandFailed, OSError) as error:
+                # rmtree refuses a link with an OSError that has a message and no errno, which prints as "[Errno None] None".
+                cause = error.args[0] if isinstance(error, OSError) and error.errno is None and error.args else error
+                raise ReleaseError('snapshot_grace_drop_failed', detail=f'the snapshot copy {copy} was not removed ({cause})') from error
 
     def prune(self, run: dict) -> None:
         """Keep every commit a pool serves or is upgrading, and the previous one; remove the images, records, run folders
@@ -2531,7 +2536,7 @@ class Releaser:
                 'expired snapshots stay and no newer release is applied')) from error
 
     def ending_commands(self, run: dict) -> str:
-        """The commands that end a run whose ending is recorded, complete as printed: ``run`` refuses a rebuild, a halt record
+        """The commands that end an unfinished run, complete as printed: ``run`` refuses a rebuild, a halt record
         stops everything but ``rollback``, and ``rollback`` refuses a run that opened. They name this checkout's own command,
         because after an emergency restore ``current`` is an older one that may not know a recorded ending."""
         tool, commands = f'python3 -B {ROOT}/deploy/release/release.py', []
@@ -2944,11 +2949,14 @@ class Releaser:
         return self.roll_back(run, run.get('failure', 'operator_rollback'))
 
     def prune_snapshots(self) -> int:
-        """Operator command: drop the kept snapshots of a committed release once their grace period has ended."""
+        """The command of the hourly timer, and of an operator: drop the kept snapshots of a committed release once their grace
+        period has ended. An unfinished run is a refusal even when nothing has expired, so the unit shows failed until it ends."""
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()
-        self.require_no_unfinished_run()
+        unfinished = self.read_run()
         record = read_json(self.pool.grace)
+        if unfinished is not None:
+            raise ReleaseError('run_unfinished', EXIT_REFUSED, self.unfinished_run_detail(unfinished, record))
         if record is None:
             return self.finish(EXIT_OK, 'nothing to do: no snapshots are kept')
         if not self.grace_expired(record):
@@ -2956,6 +2964,27 @@ class Releaser:
                                f'{record["expiresAt"]}')
         self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
         return self.finish(EXIT_OK, f'pruned the snapshots of {record["previous"]["commit"]}')
+
+    def unfinished_run_detail(self, run: dict, record: dict | None) -> str:
+        """Why ``prune-snapshots`` drops nothing beside ``run``, what that keeps, and the commands that end the run from its state."""
+        if record is None:
+            kept = 'no snapshots are recorded as kept'
+        else:
+            when = 'are past their period, which ended at' if self.grace_expired(record) else 'are inside their period, which ends at'
+            kept = f'the kept snapshots of {record["previous"]["commit"]} {when} {record["expiresAt"]}'
+        halted = read_json(self.file('halted.json'))
+        if 'ended' in run:
+            work = self.file(f'runs/{run["commit"]}/backup')
+            state = f'its ending is done except for the removal of {work}, which may hold an unencrypted copy of a database'
+        elif halted is not None:
+            state = f'it halted ({halted.get("reason", "unknown")}): fix the cause first, then rollback finishes it'
+        elif run['phase'] == RESTORING_PHASE:
+            state = "it is a rebuild that waits for the operator's restores: rebuild continues it once they are done, rollback abandons it"
+        else:
+            back = '' if run['phase'] in POST_OPEN_PHASES else ', rollback takes it back'
+            state = f'it was interrupted: {"rebuild" if rebuilding(run) else "run"} resumes it{back}'
+        return (f'the run of {run["commit"]} is unfinished in phase {run["phase"]}, and prune-snapshots drops nothing until it ends; '
+                f'{kept}; {state}. Continue or end it with {self.ending_commands(run)}')
 
     def emergency_restore(self, release: str) -> int:
         """Operator command: swap the snapshots kept after a commit back in, through the rollback path, and serve the previous
