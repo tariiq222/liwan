@@ -35,15 +35,15 @@ const block = (line: Bi): MailBlock => ({ type: 'p', ...line })
 const noteBlock = (line: Bi): MailBlock => ({ type: 'note', ...line })
 
 const WHAT_IS_DELETED: Bi = {
-  ar: 'عند بدء الحذف نحذف بيانات المساحة وملفاتها ونسخها الاحتياطية، ولا يمكن استرجاعها. نحتفظ بالفواتير وسجلات الدفع للمحاسبة.',
-  en: 'When the deletion starts we delete the workspace data, files and backups, and they cannot be recovered. We keep invoices and payment records for accounting.',
+  ar: 'عند بدء الحذف نحذف بيانات المساحة وملفاتها، ثم نسخها الاحتياطية، وقد يستغرق ذلك وقتًا أطول وتصلك رسالة الاكتمال بعده. لا يمكن استرجاعها. نحتفظ بالفواتير وسجلات الدفع للمحاسبة.',
+  en: 'When the deletion starts we delete the workspace data and files, and then its backups, which can take longer; the completion mail follows. They cannot be recovered. We keep invoices and payment records for accounting.',
 }
 /** Said together wherever backups are claimed deleted: an update's temporary snapshot and the control plane's own database backups outlive the deletion. */
 const WHAT_REMAINS: Bi[] = [
   { ar: 'عند تحديث النظام قد تُؤخذ نسخة كاملة مؤقتة من مساحة العمل وتبقى فترة بعد التحديث. إن حُذفت المساحة والنسخة قائمة، تُزال النسخة مع التحديث التالي أو عند التنظيف، لا لحظة الحذف.',
     en: 'When we update the system, a temporary full copy of the workspace may be made and kept for a while after the update. If the workspace is deleted while that copy exists, the copy is removed at the next update or clean-up, not at the moment of deletion.' },
-  { ar: 'أما سجلات حسابك في نظامنا فقد تبقى في نسخه الاحتياطية الداخلية بعد إزالتها منه، إلى أن تنتهي صلاحية تلك النسخ وفق جدول الاحتفاظ لدينا. وليس فيها شيء من محتوى مساحة العمل.',
-    en: 'Our system\'s internal backups may still hold your account records after we remove them from it, until those backups expire under our retention schedule. They hold none of your workspace content.' },
+  { ar: 'أما سجلات حسابك في نظامنا فقد تبقى في نسخه الاحتياطية الداخلية بعد إزالتها منه، إلى أن تنتهي صلاحية تلك النسخ وفق جدول الاحتفاظ لدينا، وقد تبقى كذلك في نسخة التحديث المؤقتة حتى التحديث التالي أو التنظيف. ونسخ سجلات الحساب هذه ليس فيها شيء من محتوى مساحة العمل.',
+    en: 'Our system\'s internal backups may still hold your account records after we remove them from it, until those backups expire under our retention schedule; a temporary update copy may also hold them until the next update or clean-up. The copies of these account records hold none of your workspace content.' },
 ]
 /** Until when the request can still be withdrawn: the end of the final hold (Riyadh time). */
 const howToWithdraw = (until: string): Bi => ({
@@ -129,7 +129,7 @@ export function tenantDeletionNotice(payload: DeletionNoticePayload, context: De
       { type: 'p', ar: `بدأ حذف مساحة عمل ${name} وأوقفنا الوصول إليها. لم يعد بإمكانك سحب الطلب بنفسك.`, en: `The deletion of the workspace ${en} has started and access is stopped. You can no longer withdraw the request yourself.` },
       { type: 'p', ar: 'إن كان الحذف خطأً فراسلنا فورًا، فلا يمكننا التراجع بعد نقطة اللاعودة. سنرسل لك تأكيدًا عند الاكتمال.', en: 'If this is a mistake, write to us at once; we cannot undo it after the point of no return. We will send a confirmation when it is complete.' }] },
     deleted: { title: { ar: 'اكتمل حذف مساحة العمل', en: 'Workspace deletion is complete' }, blocks: [
-      { type: 'p', ar: `حذفنا مساحة عمل ${name}: قاعدة البيانات والملفات والنسخ الاحتياطية الخاصة بها. ما يبقى بعد ذلك موضّح أدناه.`, en: `We have deleted the workspace ${en}: its database, files and own backups. What remains after that is explained below.` },
+      { type: 'p', ar: `حذفنا مساحة عمل ${name}: قاعدة البيانات والملفات والنسخ الاحتياطية الخاصة بها. ما يبقى بعد ذلك موضّح أدناه.`, en: `We have deleted the workspace ${en}: its database, its files and its backups. What remains after that is explained below.` },
       ...WHAT_REMAINS.map(block),
       block(cardsSentence(context.cards_unremoved ?? 0)), ...relaySentence(context.relay_skipped ?? false).map(block),
       { type: 'p', ar: 'نحتفظ بالفواتير وسجلات الدفع، وبسجل يثبت أن الحذف تم، وبسجل التجربة المجانية.', en: 'We keep invoices and payment records, the record that the deletion happened, and the free-trial record.' },
