@@ -1828,6 +1828,29 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       }
     })
 
+    it('gives the seat back again when a request held at `finish` was armed once more, and once per arm', async () => {
+      const f = await fixture()
+      effects.finalAnswers = [{ verdict: 'absent', remaining: ['restore_work'] }]
+      await run(); await settle(); await run()
+      expect(effects.ledger.size).toBe(0)
+      // The switch goes off for a pass, which records its dry run over the preflight; the first worker after it dies while it runs the preflight again.
+      await settle(); await run({ enabled: false })
+      expect((await steps(f)).preflight).toMatchObject({ state: 'skipped', error_code: 'kill_switch_off' })
+      await pool.query("UPDATE tenant_deletion_steps SET state='running' WHERE request_id=$1 AND step='preflight'", [f.request])
+      effects.clock += 600
+      await settle(); await run()
+      expect(effects.ledger.has(f.slug)).toBe(true) // the pass that found the preflight unfinished armed it
+      await settle(); await run()
+      expect(effects.ledger.size).toBe(0)
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toHaveLength(2)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toHaveLength(2)
+      effects.finalAnswers = []
+      for (let i = 0; i < 3; i++) { await settle(); await run() }
+      expect((await req(f)).state).toBe('deleted')
+      expect(effects.ledger.size).toBe(0)
+      expect(effects.armLog.filter(c => c.startsWith('disarm:'))).toHaveLength(2)
+    })
+
     it('keeps the entry of a request that waits at any step before `finish`, and arms it again when the entry dies', async () => {
       const waits: [string, string][] = [['drop_database', 'drop_database'], ['remove_filestore', 'remove_filestore'], ['purge_offsite', 'purge_offsite'], ['remove_side_files', 'remove_side_files']]
       for (const [call, step] of waits) {

@@ -842,7 +842,7 @@ async function disarmSettled(deps: TenantDeletionDeps): Promise<void> {
   const rows = (await deps.pool.query(`SELECT DISTINCT ON (r.id) r.id,r.customer_id,a.metadata->>'tenant_id' AS tenant_id
     FROM audit_events a JOIN tenant_deletion_requests r ON r.id::text=a.metadata->>'request_id'
     WHERE a.action='tenant_deletion.armed' AND (r.state IN ('withdrawn','deleted') OR ${onlyFinishLeft('r', '$1')})
-      AND NOT EXISTS (SELECT 1 FROM audit_events d WHERE d.action='tenant_deletion.disarmed' AND d.metadata->>'request_id'=r.id::text)
+      AND NOT EXISTS (SELECT 1 FROM audit_events d WHERE d.action='tenant_deletion.disarmed' AND d.metadata->>'request_id'=r.id::text AND d.created_at >= a.created_at)
     ORDER BY r.id,a.created_at DESC LIMIT 5`, [STEPS_BEFORE_FINISH])).rows as { id: string; customer_id: string; tenant_id: string }[]
   for (const row of rows) {
     if (deps.signal?.aborted) break
