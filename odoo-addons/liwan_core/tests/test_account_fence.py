@@ -11,6 +11,13 @@ FAMILIES = ('liwan.access.', 'liwan.login.', 'liwan.account.')
 IDENTITY_RELATIONS = {
     'res_groups_users_rel', 'res_company_users_rel', 'res_groups_implied_rel', 'liwan_access_role_permission_rel',
 }
+# The models known to hold account identity: the census above sees only the families and relation tables it names.
+DECLARING_MODELS = (
+    'hr.employee', 'liwan.access.assignment', 'liwan.access.branch.rule', 'liwan.access.branch.strict',
+    'liwan.access.permission', 'liwan.access.role', 'liwan.account.token', 'liwan.login.code', 'liwan.login.device',
+    'liwan.tenant.branch', 'res.company', 'res.groups', 'res.partner', 'res.users', 'res.users.apikeys',
+    'resource.resource',
+)
 
 
 def undeclared(env):
@@ -47,6 +54,12 @@ class TestAccountFence(TransactionCase):
             undeclared(self.env),
             'Set _liwan_account_fields on the model, or _liwan_account_exempt with the reason (liwan_core/README.md).',
         )
+
+    def test_every_known_store_of_identity_declares(self):
+        for name in DECLARING_MODELS:
+            if name in self.env.registry:  # an addon above this one may not be installed
+                with self.subTest(model=name):
+                    self.assertIsNotNone(self.env[name]._liwan_account_fields)
 
     def test_the_census_reports_a_model_that_stops_declaring(self):
         for name, reported in (

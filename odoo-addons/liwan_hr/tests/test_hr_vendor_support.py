@@ -282,6 +282,9 @@ class TestHrVendorSupport(LeaveApprovalCase):
             {'name': 'Plain', 'company_id': self.env.company.id},
         ])
         job = self.env['hr.job'].create({'name': 'Interviewed', 'company_id': self.env.company.id})
+        taken = self.env['resource.resource'].create(
+            {'name': 'Taken', 'user_id': free.id, 'company_id': self.env.company.id},
+        )
         interviewers = self.env.ref('hr_recruitment.group_hr_recruitment_interviewer')
 
         def state():
@@ -302,6 +305,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
             ('link', plain, {'user_id': free.id}),
             ('unlink', linked, {'user_id': False}),
             ('resource', linked.resource_id, {'user_id': False}),
+            ('resource of an account', plain, {'resource_id': taken.id}),
         ]
         before = state()
         support = self.env(user=self.support.id)

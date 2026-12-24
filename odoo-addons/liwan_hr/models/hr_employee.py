@@ -54,7 +54,8 @@ EMPLOYEE_HISTORY_MODELS = (
 class LiwanHrEmployee(models.Model):
     _inherit = 'hr.employee'
     # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
-    _liwan_account_fields = frozenset({'user_id', 'work_contact_id', 'work_email'})
+    # ``user_id`` is a stored copy of the resource's, so another resource is another account too.
+    _liwan_account_fields = frozenset({'user_id', 'resource_id', 'work_contact_id', 'work_email'})
 
     # Version fields behind a group are redeclared on the employee, like stock hr does.
     contract_date_start = fields.Date(
@@ -99,7 +100,8 @@ class LiwanHrEmployee(models.Model):
         """
         user = self.env.user
         contacts = (self.work_contact_id | changes.get('work_contact_id', self.work_contact_id)) - user.partner_id
-        return bool((self.user_id | changes.get('user_id', self.user_id)) - user) or contacts._liwan_has_account()
+        users = self.user_id | changes.get('user_id', self.user_id) | changes.get('resource_id', self.resource_id).user_id
+        return bool(users - user) or contacts._liwan_has_account()
 
     @api.model
     def _search(

@@ -62,6 +62,9 @@ class LiwanResUsers(models.Model):
         self.env['liwan.access.service']._liwan_clear_branch_cache()
         if not self.ids:
             return self
+        # Raw SQL, out of the account fence's reach: managing an account takes away its legacy group capabilities.
+        if not self.env.user._is_superuser():
+            self.env['liwan.access.service']._liwan_require_account_administrator()
         self.env.cr.execute(
             'UPDATE res_users SET liwan_access_managed = TRUE '
             'WHERE id = ANY(%s) AND NOT liwan_access_managed',

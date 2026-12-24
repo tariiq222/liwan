@@ -270,6 +270,21 @@ class TestSupportAccountAdministration(TransactionCase):
             with self.subTest(sudo=su):
                 self.assert_refused(lambda: self.admin_group.with_env(env).write({'user_ids': [Command.link(own.id)]}))
 
+    def test_support_takes_no_legacy_capability_from_an_unmanaged_account(self):
+        """Empty roles for an account without any write nothing through the ORM: only the raw managed mark."""
+        legacy = self._user('accounts_legacy')
+
+        def replace(env):
+            env['liwan.access.service']._liwan_replace_assignments(legacy.with_env(env), [])
+        before = self.state()
+        with mock.patch.object(type(self.service), '_liwan_has_capability', lambda *args, **kwargs: True):
+            for su in (False, True):
+                with self.subTest(sudo=su):
+                    self.assert_refused(lambda: replace(self.env_of(self.support, su)))
+                    self.assertEqual(self.state(), before)
+        replace(self.env_of(self.admin))
+        self.assertTrue(legacy.liwan_access_managed)
+
     # --- what support keeps ----------------------------------------------------------------------------------
 
     def test_the_support_role_reads_and_holds_no_account_administration(self):
