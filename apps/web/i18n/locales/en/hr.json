@@ -284,7 +284,7 @@
       },
       "state": {
         "confirm": "Awaiting approval",
-        "validate1": "Awaiting second approval",
+        "validate1": "Awaiting HR approval",
         "validate": "Approved",
         "refuse": "Refused",
         "cancel": "Cancelled"
@@ -427,15 +427,15 @@
     "leaveApproval": {
       "title": "Leave approval stages",
       "hint": "New leave requests go through these stages in order. Requests already submitted keep the stages they started with.",
-      "directHint": "HR currently approves leave requests directly.",
-      "empty": "This company has no leave approval process yet. Until one exists, HR approves leave directly.",
+      "directHint": "Leave requests currently follow the choice under \"Who approves a leave request\".",
+      "empty": "This company has no leave approval process yet. Until one exists, the choice under \"Who approves a leave request\" applies.",
       "default": "Create default approval stages",
       "defaultConfirm": "Create the default process: direct manager, then HR?",
       "defaultHint": "The default has two stages: the employee's direct manager, then HR leave officers.",
       "confirm": "Create",
       "cancel": "Cancel",
       "disable": "Disable the approval process",
-      "disableHint": "Open requests continue on their current stages. New requests are decided in HR directly.",
+      "disableHint": "Open requests continue on their current stages. New requests follow the choice under \"Who approves a leave request\".",
       "edit": "Edit stages",
       "saveError": "Unable to create the process",
       "stage": "Stage {number}"
@@ -450,11 +450,20 @@
       "managerOnly": "Only a manager can cancel",
       "managerApprovalHint": "A request leaves the approved leave and balance unchanged until an authorized manager approves cancellation.",
       "directEmployeeHint": "Employees can cancel their own eligible approved leave immediately. A pending request still needs a manager decision.",
-      "managerOnlyHint": "Employees cannot initiate cancellation. An authorized manager can cancel another employee’s eligible approved leave."
+      "managerOnlyHint": "Employees cannot initiate cancellation. An authorized manager can cancel another employee’s eligible approved leave.",
+      "approvalTitle": "Who approves a leave request",
+      "approvalHint": "This choice applies when the company has no published leave approval process.",
+      "approvalReference": "Approval path",
+      "managerThenHr": "Direct manager, then HR",
+      "managerThenHrHint": "The default. If the employee has no manager, HR gives the first approval.",
+      "hrOnly": "HR only",
+      "hrOnlyHint": "A single approval from HR is enough."
     },
     "bell": {
       "leaveApproved": "Your leave request ({dates}) was approved",
       "leaveRefused": "Your leave request ({dates}) was refused",
+      "leaveAwaitsFirstApproval": "A leave request ({dates}) is waiting for your first approval",
+      "leaveAwaitsFinalApproval": "A leave request ({dates}) is waiting for your final approval",
       "onboardingStep": "An onboarding step was assigned to you: {step}",
       "warningIssued": "An administrative warning was issued to you: {type}",
       "insurancePlanExpiring": "The insurance plan \"{plan}\" is about to expire"

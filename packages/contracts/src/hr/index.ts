@@ -165,8 +165,10 @@ export type HrEmployee = z.infer<typeof HrEmployeeSchema>
 export const HrLeaveStateSchema = z.enum(['confirm', 'validate1', 'validate', 'refuse', 'cancel'])
 
 export const HrLeaveCancellationPolicySchema = z.enum(['manager_approval', 'direct_employee', 'manager_only'])
+export const HrLeaveApprovalModeSchema = z.enum(['manager_then_hr', 'hr_only'])
 export const HrLeaveSettingsSchema = z.object({
   cancellation_policy: HrLeaveCancellationPolicySchema,
+  approval_mode: HrLeaveApprovalModeSchema,
   revision: z.number().int().nonnegative(),
 }).strict()
 export const HrLeaveSettingsPatchSchema = HrLeaveSettingsSchema

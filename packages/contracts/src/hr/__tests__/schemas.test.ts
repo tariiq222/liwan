@@ -306,9 +306,15 @@ describe('leave', () => {
 describe('leave cancellation contracts', () => {
   it('accepts three company policies and rejects injected fields', () => {
     for (const cancellation_policy of ['manager_approval', 'direct_employee', 'manager_only']) {
-      expect(HrLeaveSettingsSchema.parse({ cancellation_policy, revision: 0 }).cancellation_policy).toBe(cancellation_policy)
+      expect(HrLeaveSettingsSchema.parse({ cancellation_policy, approval_mode: 'manager_then_hr', revision: 0 }).cancellation_policy).toBe(cancellation_policy)
     }
-    expect(() => HrLeaveSettingsSchema.parse({ cancellation_policy: 'manager_approval', revision: 0, company_id: 1 })).toThrow()
+    expect(() => HrLeaveSettingsSchema.parse({ cancellation_policy: 'manager_approval', approval_mode: 'manager_then_hr', revision: 0, company_id: 1 })).toThrow()
+  })
+  it('accepts both leave approval modes and rejects another', () => {
+    for (const approval_mode of ['manager_then_hr', 'hr_only']) {
+      expect(HrLeaveSettingsSchema.parse({ cancellation_policy: 'manager_approval', approval_mode, revision: 0 }).approval_mode).toBe(approval_mode)
+    }
+    expect(() => HrLeaveSettingsSchema.parse({ cancellation_policy: 'manager_approval', approval_mode: 'manager_only', revision: 0 })).toThrow()
   })
   it('requires positive decision revision and a nonempty refusal reason', () => {
     expect(HrLeaveCancellationDecisionSchema.parse({ revision: 1 })).toEqual({ revision: 1 })

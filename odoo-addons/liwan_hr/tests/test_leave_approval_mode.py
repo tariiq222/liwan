@@ -1,0 +1,494 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import date, timedelta
+
+from odoo.tests import new_test_user, tagged
+
+from .common import LiwanHrCase
+from .leave_approval_case import LeaveApprovalCase
+
+LEAVES = '/api/v1/hr/leave/requests'
+FIRST = 'hr.leave_awaits_first_approval'
+FINAL = 'hr.leave_awaits_final_approval'
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestLeaveApprovalMode(LiwanHrCase):
+    """Who decides a leave no approval process governs, in each approval mode."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        company = cls.env.company
+        company.country_id = cls.env.ref('base.sa')
+        cls.boss = cls._user('lam_boss', ['liwan_core.role_employee'])
+        cls.stranger = cls._user('lam_other', ['liwan_core.role_employee'])
+        cls.hr = cls._user('lam_hr', ['liwan_core.role_employee', 'liwan_hr.role_hr_manager'])
+        cls.hr_two = cls._user('lam_hr2', ['liwan_core.role_employee', 'liwan_hr.role_hr_manager'])
+        cls.env['liwan.access.service']._liwan_replace_assignments(cls.employee, [
+            {'role_id': cls.env.ref('liwan_core.role_employee').id, 'company_id': company.id},
+        ])
+        Employee = cls.env['hr.employee']
+        for user in (cls.hr, cls.hr_two, cls.stranger):
+            Employee.create({'name': user.name, 'user_id': user.id, 'company_id': company.id})
+        # The manager has no employee record in the company: their right and their reading follow the user.
+        cls.staff = Employee.search([('user_id', '=', cls.employee.id)], limit=1) or Employee.create({
+            'name': 'Sara', 'user_id': cls.employee.id, 'company_id': company.id,
+        })
+        cls.staff.leave_manager_id = cls.boss
+        cls.annual = cls.env.ref('hr_holidays.leave_type_paid_time_off')
+        cls.annual.leave_validation_type = 'both'
+        cls.env['hr.leave.allocation'].create({
+            'employee_id': cls.staff.id, 'holiday_status_id': cls.annual.id, 'number_of_days': 30,
+            'date_from': date.today().replace(month=1, day=1),
+        }).action_approve()
+
+    @classmethod
+    def _user(cls, login, roles):
+        user = new_test_user(cls.env, login=login, password=f'{login}_pass_123', name=login, groups='liwan_core.group_employee')
+        cls.env['liwan.access.service']._liwan_replace_assignments(user, [
+            {'role_id': cls.env.ref(role).id, 'company_id': cls.env.company.id} for role in roles
+        ])
+        return user
+
+    def _as(self, user):
+        self.authenticate(user.login, f'{user.login}_pass_123')
+
+    def _set_mode(self, mode):
+        settings = self.env['liwan.hr.leave.settings']
+        row = settings.search([('company_id', '=', self.env.company.id)])
+        if row:
+            row.approval_mode = mode
+        else:
+            settings.create({'company_id': self.env.company.id, 'approval_mode': mode})
+
+    def _file(self, weeks=0):
+        self._as(self.employee)
+        start = date.today() + timedelta(days=14 + 7 * weeks)
+        start += timedelta(days=(0 - start.weekday()) % 7)
+        response = self.api('POST', LEAVES, json={
+            'leave_type_id': self.annual.id, 'date_from': start.isoformat(), 'date_to': start.isoformat(), 'notes': '',
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()['id']
+
+    def _decide(self, user, leave_id, action, status=200):
+        self._as(user)
+        response = self.api('POST', f'{LEAVES}/{leave_id}/{action}', json={})
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json()
+
+    def _flags(self, user, leave_id):
+        self._as(user)
+        response = self.api('GET', f'{LEAVES}/{leave_id}')
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['can_approve'], response.json()['can_refuse']
+
+    def _bells(self, user, kind):
+        self._as(user)
+        return [row['leave_id'] for row in self.api('GET', '/api/v1/notifications').json()['items'] if row['kind'] == kind]
+
+    def test_manager_then_hr(self):
+        leave_id = self._file()
+        self.assertEqual(self._bells(self.boss, FIRST), [leave_id])
+        self.assertEqual(self._bells(self.hr, FIRST), [])
+        self.assertEqual(self._flags(self.hr, leave_id), (False, True))
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve', 403)['code'], 'forbidden')
+        self.assertEqual(self._flags(self.boss, leave_id), (True, True))
+        first = self._decide(self.boss, leave_id, 'approve')
+        self.assertEqual((first['state'], first['can_approve'], first['can_refuse']), ('validate1', False, False))
+        self.assertFalse(self.env['hr.leave.allocation'].with_user(self.boss).search([('employee_id', '=', self.staff.id)]))
+        self._decide(self.boss, leave_id, 'approve', 403)
+        self._decide(self.boss, leave_id, 'refuse', 403)
+        self.assertEqual(self._bells(self.hr, FINAL), [leave_id])
+        self.assertEqual(self._bells(self.employee, 'hr.leave_approved'), [])
+        self.assertEqual(self._flags(self.hr, leave_id), (True, True))
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate')
+        self.assertEqual(self._bells(self.employee, 'hr.leave_approved'), [leave_id])
+        self.assertEqual(self._flags(self.boss, leave_id), (False, False))
+
+    def test_manager_refuses_at_confirm_only(self):
+        leave_id = self._file()
+        self.assertEqual(self._decide(self.boss, leave_id, 'refuse')['state'], 'refuse')
+        self.assertEqual(self._flags(self.boss, leave_id), (False, False))
+        self.assertEqual(self._bells(self.employee, 'hr.leave_refused'), [leave_id])
+
+    def test_manager_reads_nothing_wider(self):
+        leave_id = self._file()
+        stranger = self.env['hr.employee'].search([('user_id', '=', self.stranger.id)])
+        other = self.env['hr.leave'].create({
+            'employee_id': stranger.id, 'holiday_status_id': self.env.ref('hr_holidays.l10n_sa_leave_type_sick_leave_0').id,
+            'request_date_from': date.today() + timedelta(days=20), 'request_date_to': date.today() + timedelta(days=20),
+        })
+        self._as(self.boss)
+        listed = self.api('GET', LEAVES).json()
+        self.assertEqual(([item['id'] for item in listed['items']], listed['total']), ([leave_id], 1))
+        self.assertEqual(self.api('GET', f'{LEAVES}/{other.id}').status_code, 404)
+        self._decide(self.boss, other.id, 'approve', 403)
+        self.assertFalse(self.env['hr.leave.allocation'].with_user(self.boss).search([('employee_id', '=', self.staff.id)]))
+        self._decide(self.stranger, leave_id, 'approve', 403)
+        self.env['hr.leave'].browse(leave_id).action_approve()
+        self._as(self.boss)
+        self.assertEqual(self.api('GET', LEAVES).json()['total'], 0, 'a request decided by others is not the manager\'s')
+
+    def test_without_a_manager_hr_stands_in(self):
+        for manager in (self.env['res.users'], self.employee):
+            self.staff.leave_manager_id = manager
+            leave_id = self._file(weeks=1 if manager else 0)
+            self.assertIn(leave_id, self._bells(self.hr, FIRST))
+            self.assertEqual(self._flags(self.hr, leave_id), (True, True))
+            self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate1')
+            self.assertIn('no direct manager', ' '.join(self.env['hr.leave'].browse(leave_id).message_ids.mapped('body')))
+            self.assertNotIn(leave_id, self._bells(self.hr, FINAL))
+            self.assertIn(leave_id, self._bells(self.hr_two, FINAL))
+            self.assertEqual(self._decide(self.hr_two, leave_id, 'approve')['state'], 'validate')
+
+    def test_one_person_gives_both_approvals_as_two_calls(self):
+        self.staff.leave_manager_id = self.hr
+        leave_id = self._file()
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate1')
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate')
+
+    def test_hr_only_and_the_mode_switch(self):
+        waiting, started = self._file(), self._file(weeks=1)
+        self._decide(self.boss, started, 'approve')
+        self._set_mode('hr_only')
+        self._as(self.boss)
+        self.assertEqual(self.api('GET', f'{LEAVES}/{waiting}').status_code, 404)
+        self._decide(self.boss, waiting, 'approve', 403)
+        self._decide(self.boss, waiting, 'refuse', 403)
+        self.assertEqual(self._decide(self.hr, started, 'approve')['state'], 'validate')
+        self.assertEqual(self._decide(self.hr, waiting, 'approve')['state'], 'validate')
+        later = self._file(weeks=2)
+        self.assertNotIn(later, self._bells(self.boss, FIRST))
+        self._set_mode('manager_then_hr')
+        self._decide(self.hr, later, 'approve', 403)
+        self.assertEqual(self._decide(self.boss, later, 'approve')['state'], 'validate1')
+
+    # --- independent tests of the approved design ---
+
+    SETTINGS = '/api/v1/hr/leave/settings'
+
+    def _state(self, leave_id):
+        leave = self.env['hr.leave'].browse(leave_id)
+        leave.invalidate_recordset()
+        return leave.state
+
+    def _read(self, user, leave_id):
+        self._as(user)
+        return self.api('GET', f'{LEAVES}/{leave_id}').status_code
+
+    def _listed(self, user, query=''):
+        self._as(user)
+        response = self.api('GET', f'{LEAVES}{query}')
+        self.assertEqual(response.status_code, 200, response.text)
+        return [item['id'] for item in response.json()['items']]
+
+    def _approver_bells(self, user):
+        return (self._bells(user, FIRST), self._bells(user, FINAL))
+
+    def _patch_mode(self, mode):
+        self._as(self.hr)
+        current = self.api('GET', self.SETTINGS).json()
+        response = self.api('PATCH', self.SETTINGS, json={
+            'cancellation_policy': current['cancellation_policy'], 'approval_mode': mode, 'revision': current['revision'],
+        })
+        self.assertEqual((response.status_code, response.json().get('approval_mode')), (200, mode), response.text)
+
+    def _other_company_employee(self, manager):
+        company = self.env['res.company'].create({'name': 'LAM Other', 'country_id': self.env.ref('base.sa').id})
+        employee = self.env['hr.employee'].with_company(company).create({'name': 'Elsewhere', 'company_id': company.id})
+        employee.leave_manager_id = manager
+        leave = self.env['hr.leave'].with_company(company).create({
+            'employee_id': employee.id, 'holiday_status_id': self.env.ref('hr_holidays.l10n_sa_leave_type_sick_leave_0').id,
+            'request_date_from': date.today() + timedelta(days=30), 'request_date_to': date.today() + timedelta(days=30),
+        })
+        return company, leave
+
+    def test_the_default_mode_without_a_settings_row(self):
+        self.assertFalse(self.env['liwan.hr.leave.settings'].search([('company_id', '=', self.env.company.id)]))
+        self._as(self.hr)
+        self.assertEqual(self.api('GET', self.SETTINGS).json()['approval_mode'], 'manager_then_hr')
+        leave_id = self._file()
+        self._decide(self.hr, leave_id, 'approve', 403)
+        self.assertEqual(self._state(leave_id), 'confirm')
+        self.assertEqual(self._decide(self.boss, leave_id, 'approve')['state'], 'validate1')
+
+    def test_hr_only_end_to_end(self):
+        self._patch_mode('hr_only')
+        first, second = self._file(), self._file(weeks=1)
+        self.assertEqual(self._approver_bells(self.boss), ([], []))
+        self.assertEqual(self._listed(self.boss), [])
+        for action in ('approve', 'refuse'):
+            self._decide(self.boss, first, action, 403)
+        self.assertEqual(self._flags(self.hr, first), (True, True))
+        self.assertEqual(self._decide(self.hr, first, 'approve')['state'], 'validate')
+        self.assertEqual(self._decide(self.hr, second, 'refuse')['state'], 'refuse')
+        self.assertEqual(self._bells(self.employee, 'hr.leave_approved'), [first])
+        self.assertEqual(self._bells(self.employee, 'hr.leave_refused'), [second])
+        self.assertEqual(self._decide(self.hr, first, 'refuse')['state'], 'refuse')
+
+    def test_the_mode_switch_through_the_settings_route(self):
+        started = self._file()
+        self._decide(self.boss, started, 'approve')
+        self._patch_mode('hr_only')
+        self.assertEqual(self._state(started), 'validate1', 'the switch rewrites no data')
+        self.assertEqual(self._decide(self.hr, started, 'approve')['state'], 'validate')
+        waiting = self._file(weeks=1)
+        self._patch_mode('manager_then_hr')
+        self.assertEqual(self._state(waiting), 'confirm')
+        self._decide(self.hr, waiting, 'approve', 403)
+        self.assertEqual(self._decide(self.boss, waiting, 'approve')['state'], 'validate1')
+        self.assertEqual(self._decide(self.hr, waiting, 'approve')['state'], 'validate')
+
+    def test_hr_refuses_at_every_state_and_the_manager_only_at_confirm(self):
+        at_confirm, at_validate1, at_validate = self._file(), self._file(weeks=1), self._file(weeks=2)
+        self._decide(self.boss, at_validate1, 'approve')
+        self._decide(self.boss, at_validate, 'approve')
+        self._decide(self.hr, at_validate, 'approve')
+        for leave_id, state in ((at_validate1, 'validate1'), (at_validate, 'validate')):
+            self._decide(self.boss, leave_id, 'approve', 422 if state == 'validate' else 403)
+            self._decide(self.boss, leave_id, 'refuse', 403)
+            self.assertEqual(self._state(leave_id), state)
+        for leave_id in (at_confirm, at_validate1, at_validate):
+            self.assertEqual(self._decide(self.hr, leave_id, 'refuse')['state'], 'refuse')
+
+    def test_the_manager_can_neither_cancel_nor_withdraw(self):
+        waiting, decided = self._file(), self._file(weeks=1)
+        self._decide(self.boss, decided, 'approve')
+        for leave_id, state in ((waiting, 'confirm'), (decided, 'validate1')):
+            self._decide(self.boss, leave_id, 'cancel', 403)
+            self.assertEqual(self._state(leave_id), state)
+        self._decide(self.boss, decided, 'cancellation/approve', 403)
+
+    def test_the_manager_reads_only_what_waits_for_them_or_what_they_decided(self):
+        refused_by_hr, approved_by_hr, mine = self._file(), self._file(weeks=1), self._file(weeks=2)
+        self._decide(self.hr, refused_by_hr, 'refuse')
+        self._set_mode('hr_only')
+        self._decide(self.hr, approved_by_hr, 'approve')
+        self._set_mode('manager_then_hr')
+        self._decide(self.boss, mine, 'refuse')
+        self.assertEqual(self._listed(self.boss), [mine])
+        self.assertEqual(self._listed(self.boss, '?state=validate'), [])
+        self.assertEqual(self._listed(self.boss, f'?employee_id={self.staff.id}'), [mine])
+        for leave_id, status in ((refused_by_hr, 404), (approved_by_hr, 404), (mine, 200)):
+            self.assertEqual(self._read(self.boss, leave_id), status)
+
+    def test_the_read_follows_the_manager_relationship(self):
+        decided, waiting = self._file(), self._file(weeks=1)
+        self._decide(self.boss, decided, 'approve')
+        self.assertEqual(self._read(self.boss, decided), 200)
+        self.staff.leave_manager_id = self.stranger
+        self.assertEqual(self._listed(self.boss), [])
+        for leave_id in (decided, waiting):
+            self.assertEqual(self._read(self.boss, leave_id), 404)
+        for action in ('approve', 'refuse'):
+            self._decide(self.boss, waiting, action, 403)
+        self.assertEqual(self._read(self.stranger, decided), 404, 'the new manager decided nothing there')
+        self.assertEqual(self._decide(self.stranger, waiting, 'approve')['state'], 'validate1')
+
+    def test_the_manager_reads_no_allocation_through_any_route_after_approving(self):
+        leave_id = self._file()
+        allocation = self.env['hr.leave.allocation'].search([('employee_id', '=', self.staff.id)], limit=1)
+        self._decide(self.boss, leave_id, 'approve')
+        self._as(self.boss)
+        for path in ('/api/v1/hr/leave/allocations', f'/api/v1/hr/leave/allocations?employee_id={self.staff.id}',
+                     f'/api/v1/hr/leave/allocations/{allocation.id}', f'/api/v1/hr/leave/balances?employee_id={self.staff.id}'):
+            response = self.api('GET', path)
+            self.assertEqual(response.status_code, 403, f'{path}: {response.text}')
+        self.assertFalse(self.env['hr.leave.allocation'].with_user(self.boss).search([('employee_id', '=', self.staff.id)]))
+
+    def test_a_manager_without_leave_read_gets_nothing(self):
+        leave_id = self._file()
+        self.env['liwan.access.service']._liwan_replace_assignments(self.boss, [])
+        self._as(self.boss)
+        self.assertEqual(self.api('GET', LEAVES).status_code, 403)
+        self.assertEqual(self.api('GET', f'{LEAVES}/{leave_id}').status_code, 403)
+        for action in ('approve', 'refuse'):
+            self._decide(self.boss, leave_id, action, 403)
+        self.assertEqual(self._state(leave_id), 'confirm')
+        self.assertFalse(self.env['hr.leave'].with_user(self.boss).search([('id', '=', leave_id)]))
+
+    def test_hr_stands_in_for_a_manager_who_cannot_read_leave(self):
+        # The same resolver as the process path, which skips such a manager; otherwise nobody can approve.
+        self.env['liwan.access.service']._liwan_replace_assignments(self.boss, [])
+        leave_id = self._file()
+        self.assertEqual(self._flags(self.hr, leave_id), (True, True))
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate1')
+
+    def test_the_manager_keeps_the_right_after_a_role_change(self):
+        leave_id = self._file()
+        self.env['liwan.access.service']._liwan_replace_assignments(self.boss, [
+            {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id},
+        ])
+        self.assertEqual(self._flags(self.boss, leave_id), (True, True))
+        self.assertEqual(self._decide(self.boss, leave_id, 'approve')['state'], 'validate1')
+
+    def test_an_inactive_manager_counts_as_no_manager(self):
+        self.boss.active = False
+        leave_id = self._file()
+        self.assertEqual(self._bells(self.hr, FIRST), [leave_id])
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate1')
+        self.assertIn('no direct manager', ' '.join(self.env['hr.leave'].browse(leave_id).message_ids.mapped('body')))
+
+    def test_a_manager_outside_the_company_counts_as_no_manager(self):
+        company = self.env['res.company'].create({'name': 'LAM Away'})
+        outsider = new_test_user(
+            self.env, login='lam_away', password='lam_away_pass_123', name='lam_away', groups='liwan_core.group_employee',
+            company_id=company.id, company_ids=[(6, 0, [company.id])],
+        )
+        self.env['liwan.access.service'].with_company(company)._liwan_replace_assignments(outsider, [
+            {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': company.id},
+        ])
+        self.staff.leave_manager_id = outsider
+        leave_id = self._file()
+        self.assertEqual(self._bells(self.hr, FIRST), [leave_id])
+        self._as(outsider)
+        for action in ('approve', 'refuse'):
+            response = self.api('POST', f'{LEAVES}/{leave_id}/{action}', json={})
+            self.assertIn(response.status_code, (403, 404), response.text)
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate1')
+
+    def test_the_manager_of_another_companys_employee_gets_nothing(self):
+        _company, leave = self._other_company_employee(self.boss)
+        self.assertEqual(self._listed(self.boss), [])
+        self.assertEqual(self._read(self.boss, leave.id), 404)
+        for action in ('approve', 'refuse'):
+            self._decide(self.boss, leave.id, action, 403)
+        self.assertFalse(self.env['hr.leave'].with_user(self.boss).search([('id', '=', leave.id)]))
+        self.assertEqual(self._state(leave.id), 'confirm')
+
+    def test_nobody_decides_their_own_request(self):
+        self.env['hr.employee'].create({'name': 'Boss', 'user_id': self.boss.id, 'company_id': self.env.company.id})
+        sick = self.env.ref('hr_holidays.l10n_sa_leave_type_sick_leave_0')
+        start = date.today() + timedelta(days=40)
+        start += timedelta(days=(0 - start.weekday()) % 7)
+        for user in (self.boss, self.hr):
+            employee = self.env['hr.employee'].search([('user_id', '=', user.id), ('company_id', '=', self.env.company.id)])
+            employee.leave_manager_id = user
+            self._as(user)
+            response = self.api('POST', LEAVES, json={
+                'leave_type_id': sick.id, 'date_from': start.isoformat(), 'date_to': start.isoformat(), 'notes': '',
+            })
+            self.assertEqual(response.status_code, 201, response.text)
+            leave_id = response.json()['id']
+            self.assertEqual((response.json()['can_approve'], response.json()['can_refuse']), (False, False))
+            for bells in self._approver_bells(user):
+                self.assertNotIn(leave_id, bells)
+            for mode in ('manager_then_hr', 'hr_only'):
+                self._set_mode(mode)
+                for action in ('approve', 'refuse'):
+                    self._decide(user, leave_id, action, 403)
+            self._set_mode('manager_then_hr')
+            self.assertEqual(self._state(leave_id), 'confirm')
+        # The HR officer's own request at its second approval (the last one filed above).
+        self.assertEqual(self._decide(self.hr_two, leave_id, 'approve')['state'], 'validate1')
+        for action in ('approve', 'refuse'):
+            self._decide(self.hr, leave_id, action, 403)
+        self.assertEqual(self._state(leave_id), 'validate1')
+
+    def test_both_approvals_of_one_person_are_logged(self):
+        self.staff.leave_manager_id = self.hr
+        leave_id = self._file()
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate1')
+        self.assertEqual(self._state(leave_id), 'validate1', 'one call gives one approval')
+        self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate')
+        leave = self.env['hr.leave'].browse(leave_id)
+        leave.invalidate_recordset()
+        logged = leave.message_ids.filtered(
+            lambda message: message.author_id == self.hr.partner_id and 'state' in message.tracking_value_ids.field_id.mapped('name'),
+        )
+        self.assertEqual(len(logged), 2)
+
+    def test_the_manager_approves_a_type_without_allocation(self):
+        sick = self.env.ref('hr_holidays.l10n_sa_leave_type_sick_leave_0')
+        sick.leave_validation_type = 'both'
+        leave = self.env['hr.leave'].create({
+            'employee_id': self.staff.id, 'holiday_status_id': sick.id,
+            'request_date_from': date.today() + timedelta(days=50), 'request_date_to': date.today() + timedelta(days=50),
+        })
+        self.assertEqual(self._decide(self.boss, leave.id, 'approve')['state'], 'validate1')
+
+    def test_the_first_approval_respects_the_balance(self):
+        leave_id = self._file()
+        allocation = self.env['hr.leave.allocation'].search([('employee_id', '=', self.staff.id)])
+        self.env.flush_all()
+        self.env.cr.execute("UPDATE hr_leave_allocation SET state = 'refuse' WHERE id IN %s", [tuple(allocation.ids)])
+        self.env.invalidate_all()
+        self._as(self.boss)
+        response = self.api('POST', f'{LEAVES}/{leave_id}/approve', json={})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self._state(leave_id), 'confirm')
+        self.assertEqual(self._bells(self.hr, FINAL), [])
+
+    def test_no_bell_reaches_the_actor_or_the_employee(self):
+        self._as(self.hr)
+        self.staff.leave_manager_id = False
+        start = date.today() + timedelta(days=42)
+        start += timedelta(days=(0 - start.weekday()) % 7)
+        response = self.api('POST', LEAVES, json={
+            'employee_id': self.staff.id, 'leave_type_id': self.annual.id,
+            'date_from': start.isoformat(), 'date_to': start.isoformat(), 'notes': '',
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        leave_id = response.json()['id']
+        self.assertEqual(self._approver_bells(self.hr), ([], []))
+        self.assertEqual(self._approver_bells(self.hr_two), ([leave_id], []))
+        self.assertEqual(self._approver_bells(self.employee), ([], []))
+        self.assertEqual(self._approver_bells(self.stranger), ([], []))
+        self._decide(self.hr_two, leave_id, 'approve')
+        self.assertEqual(self._approver_bells(self.hr_two), ([leave_id], []))
+        self.assertEqual(self._approver_bells(self.hr), ([], [leave_id]))
+        self.assertEqual(self._approver_bells(self.employee), ([], []))
+        self.assertEqual(self._bells(self.employee, 'hr.leave_approved'), [])
+
+    def test_the_settings_route_refuses_a_member_without_the_capability(self):
+        nobody = self._user('lam_nobody', [])
+        for user in (self.boss, self.employee, nobody):
+            self._as(user)
+            self.assertEqual(self.api('GET', self.SETTINGS).status_code, 403, user.login)
+            response = self.api('PATCH', self.SETTINGS, json={
+                'cancellation_policy': 'manager_approval', 'approval_mode': 'hr_only', 'revision': 0,
+            })
+            self.assertEqual(response.status_code, 403, response.text)
+        self.assertFalse(self.env['liwan.hr.leave.settings'].search([('company_id', '=', self.env.company.id)]))
+
+    def test_the_settings_route_validates_and_keeps_the_mode(self):
+        self._patch_mode('hr_only')
+        response = self.api('PATCH', self.SETTINGS, json={'cancellation_policy': 'manager_only', 'revision': 1})
+        self.assertEqual((response.status_code, response.json()['approval_mode']), (200, 'hr_only'), response.text)
+        response = self.api('PATCH', self.SETTINGS, json={
+            'cancellation_policy': 'manager_only', 'approval_mode': 'manager_only', 'revision': 2,
+        })
+        self.assertEqual((response.status_code, response.json()['field']), (422, 'approval_mode'), response.text)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestLeaveApprovalModeGoverned(LeaveApprovalCase):
+
+    def test_a_governed_request_sends_no_mode_bell_and_stays_governed_in_hr_only(self):
+        self.env['liwan.hr.leave.settings'].create({'company_id': self.env.company.id, 'approval_mode': 'hr_only'})
+        leave = self.file_leave()
+        self.assertTrue(leave.liwan_approval_request_ids)
+        self.assertFalse(self.env['mail.message'].search_count([
+            ('model', '=', 'hr.leave'), ('res_id', '=', leave.id), ('liwan_notification_kind', 'in', (FIRST, FINAL)),
+        ]))
+        for user, status in ((self.manager_user, 403), (self.officer, 409)):
+            self.login_as(user)
+            for action in ('approve', 'refuse'):
+                response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={})
+                self.assertEqual(response.status_code, status, response.text)
+        leave.invalidate_recordset()
+        self.assertEqual(leave.state, 'confirm')
+
+    def test_a_manager_who_cannot_see_the_workflow_request_does_not_bypass_it(self):
+        leave = self.file_leave()
+        self.staff.leave_manager_id = self.bystander
+        as_manager = leave.with_user(self.bystander)
+        self.assertFalse(self.env['liwan.operation.request'].with_user(self.bystander).search([('hr_leave_id', '=', leave.id)]))
+        self.assertFalse(as_manager.search([('id', '=', leave.id)]))
+        self.login_as(self.bystander)
+        for action in ('approve', 'refuse'):
+            response = self.api('POST', f'{LEAVES}/{leave.id}/{action}', json={})
+            self.assertEqual(response.status_code, 403, response.text)
+        leave.invalidate_recordset()
+        self.assertEqual(leave.state, 'confirm')

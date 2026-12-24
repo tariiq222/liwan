@@ -69,11 +69,21 @@ class TestLeaveBell(LiwanHrCase):
         ])
 
     def test_approval_reaches_only_the_employee(self):
+        self.env['liwan.hr.leave.settings'].create({'company_id': self.env.company.id, 'approval_mode': 'hr_only'})
         leave_id = self._request_leave()
         self.assertEqual(self._decide(leave_id, 'approve').status_code, 200)
         rows = self._rows('api_emp')
         self.assertEqual([(r['kind'], r['leave_id'], r['is_read']) for r in rows], [('hr.leave_approved', leave_id, False)])
         self.assertIn(self.monday.isoformat(), rows[0]['title'])
+        self.assertEqual(self._rows('hr_bell_mgr'), [])
+        self.assertEqual(self._rows('hr_bell_other'), [])
+
+    def test_only_the_final_of_two_approvals_reaches_the_employee(self):
+        leave_id = self._request_leave()
+        self.assertEqual(self._decide(leave_id, 'approve').json()['state'], 'validate1')
+        self.assertEqual(self._rows('api_emp'), [])
+        self.assertEqual(self._decide(leave_id, 'approve').json()['state'], 'validate')
+        self.assertEqual([(r['kind'], r['leave_id']) for r in self._rows('api_emp')], [('hr.leave_approved', leave_id)])
         self.assertEqual(self._rows('hr_bell_mgr'), [])
         self.assertEqual(self._rows('hr_bell_other'), [])
 

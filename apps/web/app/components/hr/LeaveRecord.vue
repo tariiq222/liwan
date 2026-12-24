@@ -59,8 +59,8 @@ function beginConfirm(kind: LeaveConfirmKind) {
 }
 watch(id, () => { confirming.value = null; confirmationRevision.value = null; decisionError.value = '' })
 const writing = computed(() => decision.isPending.value || approvalDecision.isPending.value || withdrawal.isPending.value || cancellationDecision.isPending.value)
-const canApprove = computed(() => !props.personal && !!leave.value?.can_approve && can('hr.leave.approve'))
-const canRefuse = computed(() => !props.personal && !!leave.value?.can_refuse && can('hr.leave.approve'))
+const canApprove = computed(() => !props.personal && !!leave.value?.can_approve)
+const canRefuse = computed(() => !props.personal && !!leave.value?.can_refuse)
 const canCancel = computed(() => !!leave.value?.can_cancel)
 const canRequestCancellation = computed(() => !!leave.value?.can_request_cancellation)
 const canApproveCancellation = computed(() => !props.personal && !!leave.value?.can_approve_cancellation && can('hr.leave.approve'))

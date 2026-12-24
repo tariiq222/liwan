@@ -171,6 +171,7 @@ LEAVE_SETTINGS_FIELDS = (
     'id',
     'company_id',
     'cancellation_policy',
+    'approval_mode',
     'revision',
     'create_date',
     'write_date',

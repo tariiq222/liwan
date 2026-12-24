@@ -132,13 +132,18 @@ test('approved leave cancellation requires a manager decision, refusal permits r
   await page.goto('/account/leave?scope=all&employee_id=999')
   await expect(page.getByTestId('hr-leave-scope-pending')).toHaveCount(0)
   await expect(page.getByTestId(`hr-leave-row-${leave.id}`)).toHaveCount(0)
-  // The manager approves from the pending queue.
+  // The employee has no direct manager, so under the default approval mode HR gives both approvals from the pending queue.
   await signIn(page, 'hr_manager')
   await page.goto('/hr/leave?scope=pending')
   await expect(page.getByTestId('hr-leave-scope-pending')).toBeVisible()
   await expect(page.getByTestId('hr-leave-allocate')).toBeVisible()
   const pendingRow = leaveRow(page, leave.id)
   await expect(pendingRow).toBeVisible()
+  await pendingRow.getByTestId('row-actions-menu').click()
+  const first = page.waitForResponse(response => response.url().endsWith(`/api/v1/hr/leave/requests/${leave.id}/approve`))
+  await page.getByRole('menuitem', { name: 'اعتماد' }).click()
+  expect((await (await first).json()).state).toBe('validate1')
+  await expect(pendingRow.getByTestId('hr-leave-state')).toHaveText('بانتظار اعتماد الموارد البشرية')
   await pendingRow.getByTestId('row-actions-menu').click()
   const approved = page.waitForResponse(response => response.url().endsWith(`/api/v1/hr/leave/requests/${leave.id}/approve`))
   await page.getByRole('menuitem', { name: 'اعتماد' }).click()
@@ -284,7 +289,11 @@ test('company policies support direct employee and manager-only cancellation wit
       expect(created.status()).toBe(201)
       const leave = await created.json()
       await signIn(page, 'hr_manager')
-      expect((await page.request.post(`/api/v1/hr/leave/requests/${leave.id}/approve`, { data: {} })).status()).toBe(200)
+      for (const state of ['validate1', 'validate']) {
+        const decided = await page.request.post(`/api/v1/hr/leave/requests/${leave.id}/approve`, { data: {} })
+        expect(decided.status()).toBe(200)
+        expect((await decided.json()).state).toBe(state)
+      }
       await signIn(page, 'leave_staff')
       await page.goto(`/account/leave/${leave.id}`)
       await expect(page.getByTestId('hr-leave-record-request-cancellation')).toHaveCount(0)

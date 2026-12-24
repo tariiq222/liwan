@@ -139,6 +139,7 @@ class TestLeaveApproval(LeaveApprovalCase):
         self.assertEqual(leave.state, 'validate')
 
     def test_without_a_published_process_the_hr_path_applies(self):
+        self.env['liwan.hr.leave.settings'].create({'company_id': self.env.company.id, 'approval_mode': 'hr_only'})
         self.archive_process()
         leave = self.file_leave()
         self.assertFalse(leave.liwan_approval_request_ids)
@@ -146,6 +147,19 @@ class TestLeaveApproval(LeaveApprovalCase):
         self.assertEqual(self.api('POST', f'{LEAVES}/{leave.id}/approve', json={}).status_code, 200)
         leave.invalidate_recordset()
         self.assertEqual(leave.state, 'validate')
+
+    def test_without_a_published_process_the_manager_then_hr_decide_by_default(self):
+        self.archive_process()
+        leave = self.file_leave()
+        self.assertFalse(leave.liwan_approval_request_ids)
+        for user, status, state in (
+            (self.officer, 403, 'confirm'), (self.manager_user, 200, 'validate1'), (self.officer, 200, 'validate'),
+        ):
+            self.login_as(user)
+            response = self.api('POST', f'{LEAVES}/{leave.id}/approve', json={})
+            self.assertEqual(response.status_code, status, response.text)
+            leave.invalidate_recordset()
+            self.assertEqual(leave.state, state)
 
     def test_hr_decides_open_and_new_requests_after_archiving_the_policy(self):
         pending = self.file_leave()

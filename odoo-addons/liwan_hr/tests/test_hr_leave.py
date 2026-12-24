@@ -190,7 +190,11 @@ class TestHrLeave(LiwanHrCase):
         })
         self.assertEqual(res.status_code, 403)
 
+    def _use_hr_only(self):
+        self.env['liwan.hr.leave.settings'].create({'company_id': self.env.company.id, 'approval_mode': 'hr_only'})
+
     def test_manager_approves_and_refuses(self):
+        self._use_hr_only()
         self._as_staff()
         first = self._request(days=1).json()['id']
         self._as_manager()
@@ -201,6 +205,16 @@ class TestHrLeave(LiwanHrCase):
         res = self.api('POST', f'/api/v1/hr/leave/requests/{first}/approve', json={})
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json()['state'], 'validate')
+        refused = self.api('POST', f'/api/v1/hr/leave/requests/{first}/refuse', json={})
+        self.assertEqual(refused.json()['state'], 'refuse')
+
+    def test_hr_approves_twice_without_a_direct_manager_in_the_default_mode(self):
+        self._as_staff()
+        first = self._request(days=1).json()['id']
+        self._as_manager()
+        for state in ('validate1', 'validate'):
+            res = self.api('POST', f'/api/v1/hr/leave/requests/{first}/approve', json={})
+            self.assertEqual((res.status_code, res.json().get('state')), (200, state), res.text)
         refused = self.api('POST', f'/api/v1/hr/leave/requests/{first}/refuse', json={})
         self.assertEqual(refused.json()['state'], 'refuse')
 

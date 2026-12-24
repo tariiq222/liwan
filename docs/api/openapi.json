@@ -76770,6 +76770,14 @@
         ],
         "type": "object"
       },
+      "HrLeaveApprovalModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "manager_then_hr",
+          "hr_only"
+        ],
+        "type": "string"
+      },
       "HrLeaveApprovalProcessSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -77089,7 +77097,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
           "hr.leave_approved",
-          "hr.leave_refused"
+          "hr.leave_refused",
+          "hr.leave_awaits_first_approval",
+          "hr.leave_awaits_final_approval"
         ],
         "type": "string"
       },
@@ -77111,7 +77121,9 @@
           "kind": {
             "enum": [
               "hr.leave_approved",
-              "hr.leave_refused"
+              "hr.leave_refused",
+              "hr.leave_awaits_first_approval",
+              "hr.leave_awaits_final_approval"
             ],
             "type": "string"
           },
@@ -77781,6 +77793,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "approval_mode": {
+            "enum": [
+              "manager_then_hr",
+              "hr_only"
+            ],
+            "type": "string"
+          },
           "cancellation_policy": {
             "enum": [
               "manager_approval",
@@ -77797,6 +77816,7 @@
         },
         "required": [
           "cancellation_policy",
+          "approval_mode",
           "revision"
         ],
         "type": "object"
@@ -77805,6 +77825,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "approval_mode": {
+            "enum": [
+              "manager_then_hr",
+              "hr_only"
+            ],
+            "type": "string"
+          },
           "cancellation_policy": {
             "enum": [
               "manager_approval",
@@ -77821,6 +77848,7 @@
         },
         "required": [
           "cancellation_policy",
+          "approval_mode",
           "revision"
         ],
         "type": "object"
