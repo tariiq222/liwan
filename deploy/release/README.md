@@ -286,10 +286,12 @@ removed ends in `capture_work_not_removed` like the folder, and the log then nam
 its folder exists. A run captured by a tool older than the marker writes none.
 
 A run that was killed, or whose `cp -al` failed, while it copied the files of a workspace leaves a partial `<filestore>.pre` that no
-record names. Its directories still belong to root, because `cp` gives a directory its owner last, so neither the Odoo user nor a
-workspace deletion can remove it. A run that resumes replaces it. A run that is rolled back removes it before the worker starts, and
-again before the run ends: if it still cannot be removed, the site serves and the run stays unfinished with
-`capture_work_not_removed`, and the log names the copy. A recorded copy, which a rollback or `emergency-restore` needs, is not touched.
+record names. After a kill its directories still belong to root, because `cp` gives a directory its owner last, so neither the Odoo
+user nor a workspace deletion can remove it; a `cp -al` that exits with an error has already given them their owner. A run that
+resumes replaces either kind. A run that is rolled back removes either kind before the worker starts, and again before the run ends,
+then also under the name a workspace deletion gave it meanwhile (`<filestore>.pre.deleting-<request id>`): if it still cannot be
+removed, the site serves and the run stays unfinished with `capture_work_not_removed`, and the log names the copy. A recorded copy,
+which a rollback or `emergency-restore` needs, is not touched.
 
 The first deploy has no previous release, so it skips the backup, the
 stop and the snapshots, and a failure leaves the environment stopped in maintenance and halted. Every failure sends an alert

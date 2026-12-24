@@ -2491,19 +2491,23 @@ class Releaser:
                                          f"rm -f -- '{marker}'") from error
 
     def remove_unfinished_copies(self, run: dict) -> None:
-        """Remove the filestore copies this run began and never recorded: ``cp -al`` was killed or failed. No rollback uses one, and
-        its directories still belong to root (``cp`` gives a directory its owner last), so the deletion of a workspace, which runs as
-        the Odoo user, cannot remove it. A recorded copy is never touched."""
+        """Remove the filestore copies this run began and never recorded: ``cp -al`` was killed or failed. No rollback uses one. The
+        directories of a killed one still belong to root (``cp`` gives a directory its owner last), so the deletion of a workspace,
+        which runs as the Odoo user, renames it and cannot remove it: the renamed one goes too. A recorded copy is never touched."""
         unfinished = {database for database in run.get('access', {}) if not run.get('snapshots', {}).get(database)}
         for copy in [Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX) for item in (self.databases(run) if unfinished else [])
                      if item['filestore'] and item['database'] in unfinished]:
+            left = copy
             try:
                 databases.remove_tree(copy)
+                # Looked up only now: a deletion may rename the copy while it is being removed. No database name holds a dot.
+                for left in sorted(copy.parent.glob(copy.name + databases.FILESTORE_DELETING_PATTERN)):
+                    databases.remove_tree(left)
                 if copy.parent.exists():
                     sync_path(copy.parent)
             except OSError as error:
-                raise self.capture_work_left(run, f'{copy} was not removed ({error}) and is an unfinished copy of the files of a workspace',
-                                             f"rm -rf -- '{copy}'") from error
+                raise self.capture_work_left(run, f'{left} was not removed ({error}) and is an unfinished copy of the files of a workspace',
+                                             f"rm -rf -- '{left}'") from error
 
     def capture_work_left(self, run: dict, problem: str, removal: str) -> ReleaseError:
         return ReleaseError('capture_work_not_removed', detail=(

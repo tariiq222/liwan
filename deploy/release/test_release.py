@@ -6829,6 +6829,50 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'rolled back operator_rollback')
         self.assert_only_the_partial_copy_is_gone(partial)
 
+    def renamed_by_a_deletion(self, copy):
+        """The name a workspace deletion gives ``copy`` before it removes it (``remove_tree`` of tenant_drop_files.py)."""
+        return copy.with_name(copy.name + '.deleting-11111111-2222-4333-8444-555555555555')
+
+    def test_a_partial_copy_of_files_that_a_deletion_renamed_does_not_outlive_the_run(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        rollback = ('rollback', '--environment', 'staging')
+        renamed, live = self.renamed_by_a_deletion(partial), self.filestore('tenant_two')
+        neighbour = partial.with_name('tenant_two_x.pre')
+        others = [neighbour, self.renamed_by_a_deletion(neighbour), self.renamed_by_a_deletion(live),
+                  self.renamed_by_a_deletion(partial.with_name('tenant_one.pre'))]  # tenant_one's copy was recorded
+        for other in others:
+            other.mkdir()
+            (other / 'f').write_text('kept')
+        with self.removing_entry('partial-file', self.removal_denied):
+            self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+            self.assertTrue(self.worker_running)
+            partial.rename(renamed)  # the served worker deletes the workspace, and cannot remove what root owns
+            self.assert_only_ends_the_run(rollback, release.EXIT_FAILED, 'failed capture_work_not_removed')
+            self.assertIn(f"remove it as root: rm -rf -- '{renamed.resolve()}'. ", self.log_stream.getvalue())
+            self.assertTrue((renamed / 'ab/partial-file').exists() and (self.state / 'run.json').exists())
+        self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
+        self.assertFalse(renamed.exists())
+        self.assert_only_the_partial_copy_is_gone(partial)
+        self.assertEqual([(other / 'f').read_text() for other in others], ['kept'] * len(others))
+
+    def test_a_partial_copy_of_files_that_a_deletion_renames_during_its_removal_does_not_outlive_the_run(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        rollback, renamed = ('rollback', '--environment', 'staging'), self.renamed_by_a_deletion(partial)
+        with self.removing_entry('partial-file', self.removal_denied):
+            self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+        renames = []
+
+        def renamed_meanwhile(unlink, *args, **kwargs):
+            renames.append(partial.rename(renamed))
+            unlink(*args, **kwargs)
+
+        with self.removing_entry('partial-file', renamed_meanwhile):
+            self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+        self.assertEqual((renames, self.result()), ([renamed], 'rolled back operator_rollback'))
+        self.assertFalse(renamed.exists())
+        self.assert_only_the_partial_copy_is_gone(partial)
+
     def test_a_database_snapshot_that_failed_half_way_outlives_the_rollback_and_a_later_deletion_and_release(self):
         """Nothing of the release command drops the database once its tenant is gone: it was never recorded, and the deletion drops it
         by name. The files that were copied beside it go with the run."""

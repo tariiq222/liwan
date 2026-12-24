@@ -836,7 +836,8 @@ async function markArmLimit(deps: TenantDeletionDeps, row: Row): Promise<void> {
  * Removes the gate's entry of every request that asks nothing destructive of it any more: withdrawn (before or after access was stopped), `deleted`, or held at `finish`, which can wait
  * long for an operator to remove a copy. Without it a withdrawn request's entry would
  * stay live until its TTL and the finished ones would fill the gate's arm limit. The tenant's registry id comes from the `tenant_deletion.armed` event, so it needs no binding that
- * may be gone. The gate removes the entry only when it belongs to this request, and one `tenant_deletion.disarmed` event ends the request's turn.
+ * may be gone. The gate removes the entry only when it belongs to this request, and one `tenant_deletion.disarmed` event answers
+ * one arm: a request armed again after it gets another turn here.
  */
 async function disarmSettled(deps: TenantDeletionDeps): Promise<void> {
   const rows = (await deps.pool.query(`SELECT DISTINCT ON (r.id) r.id,r.customer_id,a.metadata->>'tenant_id' AS tenant_id

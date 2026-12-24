@@ -12,6 +12,7 @@ from deploy.release.tenant_postgres import identifier
 
 FILESTORE_SNAPSHOT_SUFFIX = '.pre'  # <filestore>.pre: the hard-linked copy taken with the snapshot database
 FILESTORE_FAILED_SUFFIX = '.failed'  # <filestore>.failed: the live files a rollback set aside, until the copy is live
+FILESTORE_DELETING_PATTERN = '.deleting-*'  # <any of these>.deleting-<request id>: renamed by a workspace deletion (tenant_drop_files.py)
 # What tells an account that cannot read the release's root-only state which databases a run may hold a plain copy of. A run
 # writes `<control state dir>/release-copies/<pool>.<commit>.json` before its first capture and removes it after its work folder.
 COPIES_DIRECTORY = 'release-copies'
