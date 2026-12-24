@@ -157,9 +157,9 @@ quotations.
   cancel or reset the prepayment itself. The paid invoice is then unpaid, and posting it again does not take the money back,
   because it is not reported created a second time. A posted prepayment stays marked for the subscription: the accountant
   allocates it again in Finance, else the next invoice takes it. A cancelled one settles nothing.
-- The money is settled only on the receivable account it was recorded on; an invoice on another one is refused at posting. A
-  refund in Sales after the customer's receivable account changed is recorded but not allocated to the prepayment, so the money
-  still counts as due until an accountant settles the two.
+- The money is settled only on the receivable account it was recorded on; an invoice on another one is refused at posting.
+  Recording a refund in Sales after the customer's receivable account changed is refused too, whole: set the account back, then
+  record it. Money given back is so never left beside the prepayment as if it were still held.
 - After an activation or a cover by hand, money the customer adds on the order does not go to the invoice left open: it waits
   for the next invoice or for an accountant who allocates it.
 

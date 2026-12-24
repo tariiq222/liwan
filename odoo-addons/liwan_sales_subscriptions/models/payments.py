@@ -48,9 +48,8 @@ class PaymentTransaction(models.Model):
                 subscription._liwan_clear_refund_mark()
 
     def _liwan_settle_own_refunds(self):
-        """Reconcile what was given back of this payment with it, so only the money kept prepays; not across two accounts."""
+        """Reconcile what was given back of this payment with it, so only the money kept prepays."""
         self.ensure_one()
         refunds = self.child_transaction_ids.filtered(lambda tx: tx.operation == 'refund' and tx.state == 'done')
-        lines = (self | refunds).payment_id._liwan_open_receivables()
-        if refunds.payment_id and len(lines.account_id) == 1:
-            lines.reconcile()
+        if refunds.payment_id:
+            (self | refunds).payment_id._liwan_open_receivables().reconcile()

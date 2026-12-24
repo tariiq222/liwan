@@ -4,6 +4,7 @@ invoices that take the money, and what giving the money back does to the mark an
 from datetime import datetime, timedelta, timezone
 
 from odoo import Command, fields
+from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from .common import DealCase
@@ -403,22 +404,22 @@ class TestPrepaidRefundClock(FailedDeliveryMoves, DealCase):
         self.hourly_run(HOURS + 1)
         self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, False), (1, 0)))
 
-    def test_a_refund_after_the_receivable_account_changed_is_recorded_and_the_money_stays_due(self):
+    def test_a_refund_is_refused_whole_while_the_receivable_account_is_another_one(self):
         order, subscription = self.prepaid_deal()
-        own = subscription.liwan_prepayment_line_ids.account_id
+        customer = order.partner_id.with_company(self.company)
+        own = customer.property_account_receivable_id
+        self.assertEqual(subscription.liwan_prepayment_line_ids.account_id, own)
         self.delivery_fails(subscription)
         self.ended_and_cancelled(order, subscription)
-        self.hourly_run(HOURS)
-        order.partner_id.with_company(self.company).property_account_receivable_id = own.copy({'code': '199997'})
+        customer.property_account_receivable_id = own.copy({'code': '199997'})
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            self.refund_in_sales(order, 300.0, 'GW-MOVED')
+        self.env.invalidate_all()
+        self.assertFalse(order.transaction_ids.child_transaction_ids)
+        self.assertEqual(self.money_left(subscription), 300.0)
+        customer.property_account_receivable_id = own
         self.refund_in_sales(order, 300.0, 'GW-MOVED')
-        refund = order.transaction_ids.child_transaction_ids
-        self.assertEqual((refund.operation, refund.state, refund.provider_reference), ('refund', 'done', 'GW-MOVED'))
-        self.assertEqual((refund.payment_id.payment_type, refund.payment_id.amount), ('outbound', 300.0))
-        given_back = refund.payment_id._liwan_open_receivables()
-        self.assertEqual((given_back.amount_residual, given_back.account_id == own), (300.0, False))
-        self.assertEqual((self.money_left(subscription), self.clock_of(subscription)), (300.0, (self.MARKED, self.MOMENT)))
-        self.hourly_run(HOURS + 1)
-        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+        self.assertEqual(self.money_left(subscription), 0.0)
 
     def test_processing_a_refund_again_changes_nothing(self):
         self.seats.liwan_refund_amounts = 'any'
