@@ -38,10 +38,10 @@ const WHAT_IS_DELETED: Bi = {
   ar: 'عند بدء الحذف نحذف بيانات المساحة وملفاتها، ثم نسخها الاحتياطية، وقد يستغرق ذلك وقتًا أطول وتصلك رسالة الاكتمال بعده. لا يمكن استرجاعها. نحتفظ بالفواتير وسجلات الدفع للمحاسبة.',
   en: 'When the deletion starts we delete the workspace data and files, and then its backups, which can take longer; the completion mail follows. They cannot be recovered. We keep invoices and payment records for accounting.',
 }
-/** Said together wherever backups are claimed deleted: an update's temporary snapshot and the control plane's own database backups outlive the deletion. */
+/** Said together wherever backups are claimed deleted: what happens to an update's temporary snapshot, and that the control plane's own database backups outlive the deletion. */
 const WHAT_REMAINS: Bi[] = [
-  { ar: 'عند تحديث النظام قد تُؤخذ نسخة كاملة مؤقتة من مساحة العمل وتبقى فترة بعد التحديث. إن حُذفت المساحة والنسخة قائمة، تُزال النسخة مع التحديث التالي أو عند التنظيف، لا لحظة الحذف.',
-    en: 'When we update the system, a temporary full copy of the workspace may be made and kept for a while after the update. If the workspace is deleted while that copy exists, the copy is removed at the next update or clean-up, not at the moment of deletion.' },
+  { ar: 'عند تحديث النظام قد تُؤخذ نسخة كاملة مؤقتة من مساحة العمل وتبقى فترة بعد التحديث. إن حُذفت المساحة والنسخة قائمة، نحذف النسخة معها، ونرسل رسالة الاكتمال بعد أن نتحقق من زوالها.',
+    en: 'When we update the system, a temporary full copy of the workspace may be made and kept for a while after the update. If the workspace is deleted while that copy exists, we delete the copy as well, and we send the completion mail after we have checked that the copy is gone.' },
   { ar: 'أما سجلات حسابك في نظامنا فقد تبقى في نسخه الاحتياطية الداخلية بعد إزالتها منه، إلى أن تنتهي صلاحية تلك النسخ وفق جدول الاحتفاظ لدينا، وقد تبقى كذلك في نسخة التحديث المؤقتة حتى التحديث التالي أو التنظيف. ونسخ سجلات الحساب هذه ليس فيها شيء من محتوى مساحة العمل.',
     en: 'Our system\'s internal backups may still hold your account records after we remove them from it, until those backups expire under our retention schedule; a temporary update copy may also hold them until the next update or clean-up. The copies of these account records hold none of your workspace content.' },
 ]
