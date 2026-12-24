@@ -912,9 +912,11 @@ tracing. Fail closed when the network boundary cannot be enforced. A new one-run
 streamed attachment checks and the shell result are required before `odoo_bucket_verified` can be true.
 The restored scratch database closes to connections after verification. Never boot that scratch copy against a live storage configuration.
 An original-name restore must verify the runtime binding and credentials before activation. When a bucket already
-contains data, stop and reconcile. A failed restore can leave unconfirmed objects for manual inspection. Do not delete
-or overwrite them on retry. A local manual console job has no network credentials and must refuse unsupported external
-attachments. Its local candidate does not cover a lost host.
+contains data, stop and reconcile. The one exception is the move of a workspace to another host, which keeps its live
+bucket with [`--keep-bucket`](#moving-a-workspace-with-its-bucket---keep-bucket). A failed restore that was filling an empty
+bucket can leave unconfirmed objects for manual inspection. Do not delete or overwrite them on retry. A local manual
+console job has no network credentials and must refuse unsupported external attachments. Its local candidate does not
+cover a lost host.
 
 ## Restore drill
 
@@ -956,7 +958,8 @@ takes before relying on it for an incident.
 ```sh
 python3 -B -m deploy.backup restore-original --tenant <tenant-id> \
   --runtime-config <config dir>/shared-runtime.json --record /absolute/new/path/restore-<tenant-id>.json \
-  --reason "<why, one line>" [--captured-at <YYYY-MM-DDTHHMMSSZ>] [--store-root <dir>]
+  --reason "<why, one line>" [--captured-at <YYYY-MM-DDTHHMMSSZ> | --artifact-ref '<JSON from pin>'] \
+  [--keep-bucket] [--store-root <dir>]   # --keep-bucket needs --artifact-ref
 ```
 
 Run it as root, with `LIWAN_TENANT_REGISTRY_PATH`, `LIWAN_BACKUP_KEYRING_DIR`, `LIWAN_BACKUP_KEY_ID` and the
@@ -982,6 +985,10 @@ It refuses, with exit 2 and nothing created, written or removed, unless every on
    `db_name` equals the binding's database and its digests match. A work directory
    `.restore-original-<database>-*` left by a killed run is removed first when it is a real directory owned by the user
    running the command with mode 0700, and refused by name otherwise; the work directory of another database is never touched.
+8. The storage record in the dump equals the `original` bucket, endpoint and runtime keys of the
+   [trusted binding](#registry-bound-external-attachments), or neither exists. The bucket is empty. With `--keep-bucket` it
+   need not be empty: it must already hold every external object of the artifact. That flag also needs a configured
+   `original` bucket and `--artifact-ref`, both checked at the start of the run, and a storage record in the dump.
 
 Pass the exact JSON from `python3 -B -m deploy.backup pin --tenant <id> --kind hourly` to `--artifact-ref` to
 prevent a newer capture from superseding a selected restore point. Use it instead of `--captured-at`. A timestamp
@@ -1021,13 +1028,73 @@ its own database's stale work directory, but never the database or the files.
 
 The record (`--record`, a new file, no secret in it) and the same JSON on stdout hold the tenant, database, artifact key and
 capture time, the operator (`SUDO_USER`, else `LOGNAME`), the reason, the host, start and end times, the elapsed seconds,
-the data-loss window (run start minus capture time), the checks and `restore_verified`. The HTTP readiness probe stays a
+the data-loss window (run start minus capture time), the checks and `restore_verified`. `bucket_mode` names the rule the
+run applied to the attachment bucket, in the reserved record and in the final one: `empty` (the default) or `keep`
+(`--keep-bucket`). `bucket_objects_verified` counts the external objects read back from the bucket and found equal to the
+artifact, and a verified restore has as many as `bucket_references`. The HTTP readiness probe stays a
 runbook step after the stack is started.
 
 Known gap: the read-back requires every module of the release the host runs now (`tools/catalog_check.py
 --release-modules`). An artifact captured before a release that added a `liwan_` module is therefore restored, found
 short of that module, removed again and reported with exit 3, so the host must run the release that took the artifact.
 Restoring onto a newer release needs a step that upgrades the restored database first; this command has none yet.
+
+### Moving a workspace with its bucket (`--keep-bucket`)
+
+Use `--keep-bucket` only to move one workspace to another host while it keeps its bucket and its bucket-scoped key, with the
+old copy locked. Never use it for disaster recovery, and never to get past a bucket that is not empty: that refusal means
+stop and reconcile.
+
+The order is fixed:
+
+1. Lock the old copy: revoke `CONNECT` on its database from the Odoo runtime role (`odoo`) and, where the AI role
+   `liwan_ai` exists, from it too, and end the sessions both still hold. The capture connects as another role, which must
+   keep its access.
+2. Capture the tenant on the old host, as in [Scheduled tenant backups](#scheduled-tenant-backups). Take a
+   `daily` or an `hourly` artifact, because `pin` refuses a `candidate`; a daily one is kept 30 days, an hourly one 7.
+3. Pin that capture. `<stamp>` is the `captured_at` inside the `artifact_ref` that the capture printed, so a later scheduled
+   capture cannot take its place. The JSON that `pin` prints is the same reference.
+4. Restore on the new host with that JSON.
+
+```sh
+python3 -B -m deploy.backup capture --tenant <tenant-id> --kind daily \
+  --work-root /path/to/private/capture-volume --data-dir /path/to/odoo-data \
+  --pg-dump /path/to/pg_dump --pg-host <host> --pg-user <role>
+python3 -B -m deploy.backup pin --tenant <tenant-id> --kind daily --captured-at <stamp>
+python3 -B -m deploy.backup restore-original --tenant <tenant-id> \
+  --runtime-config <config dir>/shared-runtime.json --record /absolute/new/path/restore-<tenant-id>.json \
+  --reason "<why, one line>" --keep-bucket --artifact-ref '<JSON from pin>'
+```
+
+`--keep-bucket` without `--artifact-ref` is refused, with `--captured-at` too: the newest artifact may predate the lock, and
+every row written between that capture and the lock would be lost while the restore still verifies. The command cannot check
+that the pinned capture came after the lock. The operator does: compare the time the lock was complete with the
+`captured_at` in the pin.
+
+Before the record is reserved and the database is created, the command reads every external object of the artifact in full
+from the bucket and compares its size and SHA-256 with the artifact, so allow time for downloading all of them. Other
+objects in the bucket do not matter. One object that is missing, altered or unreadable refuses the run with exit 2, nothing
+created, written or removed, and the reason `kept_bucket_unproven`; the message gives counts, never an object key. HTTP
+429, 502, 503 or 504 from the provider, or a timeout, stops the run at once, also with exit 2 but without that reason: run
+the command again. Every other failed read (HTTP 403, 408 or 500, a refused or reset connection, a truncated body) is
+counted as `of another size or unreadable` under `kept_bucket_unproven`. That count may therefore be a passing provider
+fault: run the command again before treating the bucket as damaged.
+
+In this mode the command never writes to the bucket and never deletes from it, also when the restore fails and is rolled
+back. The objects are not read again after the database is created.
+
+Two hard rules hold for the old copy, and the command checks neither:
+
+- `CONNECT` on its database stays revoked from `odoo` and `liwan_ai`. An old copy that runs again writes to, and deletes
+  from, the bucket the new host serves.
+- Retiring it never touches the bucket: the bucket belongs to the new host. Never retire the old copy with a tenant
+  deletion. Its `remove_storage` step empties and deletes the bucket, then deletes the keys and the IAM user named after the
+  tenant id, and the move keeps that id
+  ([Tenant object storage](../docs/operations/tenant-deletion-effects.md#tenant-object-storage)). Drop the old database and
+  filestore by hand.
+
+Once the new host is live, its own cleanup may delete objects the old copy still references. From then on the old copy is
+not a complete way back; the final artifact, captured after the old copy was locked, is what holds every byte.
 
 ## Alerts (owner decisions 2026-11-06)
 
@@ -1063,9 +1130,13 @@ applies, `database_owner_rejected` and `unbound_database_granted` in `deploy/rel
 every database the registry binds, retired tenants included (`node deploy/shared/backup-binding.mjs --databases "$registry"`).
 It names a database only once it was first seen longer ago than its worst case, because provisioning clones and grants a tenant database before
 the registry is published: `PROVISIONING_WORST_CASE_SECONDS` (`deploy/host_checks.py`, 1005 seconds, about 17 minutes: the clone, two Odoo shells, the password check and the AI setup, each at its timeout) for any database, and for a template build (`liwan_template_*_build`) the build's worst case (`BUILD_WORST_CASE_SECONDS`,
-about 45 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
+about 45 minutes). The build of a golden demo template (`liwan_demo_template_*_build`) has `DEMO_BUILD_WORST_CASE_SECONDS` (`deploy/release/demo_template.py`, about 85 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
 so an older one is a stray like any other. It clears when the databases are gone. A registry or a query that cannot be read is `check_failed` (`bound_databases` or `unbound_databases`) and
-fails the run, never a clean result. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
+fails the run, never a clean result. A live 24-hour demo (`liwan_demo_<12 hex>`) is bound by the demo registry, which the checks read when
+`LIWAN_DEMO_REGISTRY_PATH` is set in `host-checks.env`: it raises no alert, an orphan demo database does, and no other check looks at a demo.
+An orphan is found by its name too, so one whose drop stopped halfway (closed, its grants revoked) is still reported.
+The example file sets the variable; add it to an older `host-checks.env` before demos are turned on, or every live demo is reported. A demo registry that is there and cannot be trusted
+is `check_failed` (`demo_registry`); it binds nothing and stops no other check. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
 
 The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
 service. `python3 -B -m deploy.host_checks watch`, started by `liwan-host-watch.timer` on the OTHER host,
@@ -1107,6 +1178,8 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
    shows `postgres` and the databases of every tenant; those are expected.
 2. Confirm it is not a tenant: no tenant in the registry names it, and it is not the database of a tenant that is being
    provisioned right now. A database that appears in the registry later is no longer reported.
+   A `liwan_demo_<12 hex>` or `liwan_demo_template_*_build` database is what a killed demo effect or template build left behind. It
+   holds sample data only, and the next release drops it with its files ("24-hour demos" in the release README).
 3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
    (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
    release or the alert pass: it would then be served and run cron like a tenant.

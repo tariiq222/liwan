@@ -12,7 +12,8 @@ The edge keys all zones on `{client_ip}` (the socket peer unless a trusted outer
 behind an outer edge") and uses a one-minute sliding window. It does not trust browser `Forwarded` or
 `X-Forwarded-For`, nor trust every private network as an upstream proxy. IPv6
 clients are grouped by `/64` so one prefix cannot evade the limit by rotating
-addresses. A request matches exactly one zone.
+addresses. A request matches exactly one zone, except the calls of `liwan_public_site` and `liwan_demo`, which also
+count in `liwan_web`.
 
 | Zone | Paths | Events / minute | Why |
 | --- | --- | --- | --- |
@@ -23,6 +24,8 @@ addresses. A request matches exactly one zone.
 | `liwan_api` | other `/api/v1/*` except `/api/v1/public/account/*`, `/api/v1/public/appointments/*`, `/api/v1/inbox/hooks/*` and `/api/v1/integration/*` | 300 | authenticated product API |
 | `liwan_public_appointments_ip` | `/api/v1/public/appointments/*` | 60 | an invited requester's token routes (no session) |
 | `liwan_odoo` | other Odoo paths except `/web/health`, including `/web/session/get_session_info` | 600 | Odoo web client, assets, reports |
+| `liwan_public_site` | `/api/commercial/public/*` (the site's contact form, the widget settings) | 30 | anonymous forms on the common host |
+| `liwan_demo` | `/api/commercial/demo/*` | 30 | the site's demo form and its waiting page, and the entry and quote request inside a demo; see below |
 | `liwan_websocket` | `/websocket` | 120 | bus upgrades and reconnects; the guard admits only a signed-in session's `GET` upgrade |
 | `liwan_web` | Nuxt responses | 600 | customer UI |
 
@@ -39,6 +42,11 @@ CORS header on this path. The guard passes only a single well-formed bearer (a m
 header is dropped) and never a cookie, and Odoo's `Access-Control-*`, `Vary` and `Retry-After` reply headers pass through
 it. The edge also answers 403 to a `Connection` header that nominates an `X-Liwan-*` name, because the proxy would drop the
 address the edge sets, and the guard refuses a namespace request that reaches it from a browser without that address.
+
+The 30 of `liwan_demo` assumes the site polls `status` at most once every 5 seconds (12 a minute per visitor), so two
+visitors behind one address stay under it. The budgets that decide a demo (the form, the code, the mail, the number of live
+demos) are the control plane's. The edge writes `X-Liwan-Client-Ip` on every one of these paths and the guard decides which host
+serves which: the public calls on the common host, `enter` and `quote` on a demo host.
 
 `/web/health` is exempt so a probe cannot consume
 a customer's interactive budget. These are abuse boundaries, not billing quotas.

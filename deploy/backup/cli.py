@@ -172,9 +172,13 @@ def build_parser() -> argparse.ArgumentParser:
                           help='the shared-runtime.json of the stack the tenant runs in')
     original.add_argument('--record', required=True, type=Path, help='a new absolute path for the audit record')
     original.add_argument('--reason', required=True, help='why the tenant is restored, one line, kept in the record')
+    original.add_argument('--keep-bucket', action='store_true',
+                          help='only for a move to another host with the old copy locked: prove that the original bucket '
+                               'already holds every external object, and never write to it; needs --artifact-ref, the pin of the '
+                               'capture taken after the lock; default: the bucket must be empty')
     selection = original.add_mutually_exclusive_group()
     selection.add_argument('--captured-at', help='restore the retention artifact captured at this stamp (YYYY-MM-DDTHHMMSSZ)')
-    selection.add_argument('--artifact-ref', help='restore only the authenticated reference JSON from pin')
+    selection.add_argument('--artifact-ref', help='restore only the authenticated reference JSON from pin; required with --keep-bucket')
 
     key_report = commands.add_parser(
         'keys', help='count the stored artifacts per key id, to see which key files can be retired',
@@ -551,6 +555,7 @@ def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
             captured_at=args.captured_at,
             attachment_storage=tenant_storage(tenant, str(binding['database']), os.environ),
             artifact_ref=PinnedArtifact.from_json(args.artifact_ref) if args.artifact_ref is not None else None,
+            keep_bucket=args.keep_bucket,
         ),
         store=_store(args),
         keyring=keyring_from_environment(os.environ),
