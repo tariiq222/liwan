@@ -61,6 +61,10 @@ class LiwanStaleWrite(Exception):
 
 class ProjectProject(models.Model):
     _inherit = 'project.project'
+    # The manager reaches and runs the whole project; the others decide its charter or the completion of its tasks.
+    _liwan_approval_fields = frozenset({
+        'user_id', 'liwan_sponsor_id', 'liwan_completion_approval', 'liwan_completion_approver_id',
+    })
 
     liwan_completion_approval = fields.Selection(
         [
@@ -136,6 +140,12 @@ class ProjectProject(models.Model):
         'CHECK(liwan_budget_amount >= 0 AND liwan_budget_amount = liwan_budget_amount)',
         'Budget amount must be finite and non-negative.',
     )
+
+    def _liwan_approval_baseline(self, name):
+        # A new project takes the company's completion policy, which the customer chose.
+        if name == 'liwan_completion_approval':
+            return self.env['liwan.pmo.settings'].with_company(self.company_id)._core_values()['default_completion_approval']
+        return super()._liwan_approval_baseline(name)
 
     @api.model
     def _search(

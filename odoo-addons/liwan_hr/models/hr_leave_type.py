@@ -8,6 +8,11 @@ SINGLE_STEP_VALIDATIONS = ('hr', 'manager')
 
 class HrLeaveType(models.Model):
     _inherit = 'hr.leave.type'
+    _liwan_approval_fields = frozenset({'responsible_ids', 'leave_validation_type', 'allocation_validation_type'})
+
+    def _liwan_approval_baseline(self, name):
+        # The create below turns stock's default into this.
+        return 'both' if name == 'leave_validation_type' else super()._liwan_approval_baseline(name)
 
     @api.model_create_multi
     def create(self, vals_list):

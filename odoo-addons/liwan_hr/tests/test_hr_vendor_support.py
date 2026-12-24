@@ -9,6 +9,10 @@ from odoo.tests import new_test_user, tagged
 
 from .common import make_archivable
 from .leave_approval_case import LeaveApprovalCase, next_monday
+from odoo.addons.liwan_api.tests.support_settings import (
+    SupportApprovalAsserts,
+    allow_support_approvals,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_hr.models.expense_constants import KIND as EXPENSE_KIND
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
@@ -22,7 +26,7 @@ CONTENT_ROUTES = (
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestHrVendorSupport(LeaveApprovalCase):
+class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
     """Vendor support administers HR while the switch is on, and is never one of the customer's own deciders."""
 
     @classmethod
@@ -154,6 +158,10 @@ class TestHrVendorSupport(LeaveApprovalCase):
         self.assertEqual((linked.work_email, user.email), (email, email))
         unchanged = self.api('PATCH', path, json={'work_email': email, 'job_title': 'Accountant'})
         self.assertEqual(unchanged.status_code, 200, unchanged.text)
+        # The switch opens approval settings, never an account.
+        allow_support_approvals(self.env)
+        still = self.api('PATCH', path, json={'work_email': 'redirected@example.com'})
+        self.assertEqual((still.status_code, still.json()['code']), (403, 'forbidden'), still.text)
         edited = self.api('PATCH', f'/api/v1/hr/employees/{plain.id}', json={'work_email': 'plain@example.com'})
         self.assertEqual(edited.status_code, 200, edited.text)
         self.login_as(self.officer)
@@ -332,8 +340,121 @@ class TestHrVendorSupport(LeaveApprovalCase):
         linked.with_env(officer).unlink()
         self.assertFalse(linked.exists())
 
-    def test_support_still_names_a_manager(self):
-        """Stock gives the time-off responsible group to a manager and takes it back: open question to the owner."""
+    # --- who approves an employee's requests belongs to the customer ----------------------------------------
+
+    def test_support_names_no_manager_while_the_switch_is_off(self):
+        responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
+        employee = self.support_employee('Managed by nobody yet')
+        department = self.env['hr.department'].create({
+            'name': 'Managed', 'company_id': self.env.company.id, 'manager_id': self.manager_employee.id,
+        })
+        bystander, manager = self.bystander_employee, self.manager_employee
+        employees, departments = '/api/v1/hr/employees', '/api/v1/hr/departments'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for label, method, path, body in (
+            ('manager of an employee', 'PATCH', f'{employees}/{employee.id}', {'parent_id': bystander.id}),
+            ('new employee with another manager', 'POST', employees, {
+                'name': 'New', 'department_id': department.id, 'parent_id': bystander.id,
+            }),
+            ('manager of a department', 'PATCH', f'{departments}/{department.id}', {'manager_id': bystander.id}),
+            ('department without its manager', 'PATCH', f'{departments}/{department.id}', {'manager_id': None}),
+            ('new department with a manager', 'POST', departments, {'name': 'New', 'manager_id': manager.id}),
+            ('department that has a manager', 'DELETE', f'{departments}/{department.id}', None),
+        ):
+            with self.subTest(refused=label):
+                self.assert_approval_refused(self.api(method, path, json=body), label)
+        for su in (False, True):
+            env = self.env(user=self.support.id, su=su)
+            for label, record, vals in (
+                ('manager', employee, {'parent_id': bystander.id}),
+                ('time-off approver', employee, {'leave_manager_id': self.bystander.id}),
+                ('officers of a leave type', self.annual, {'responsible_ids': [Command.link(self.bystander.id)]}),
+                ('validation of a leave type', self.annual, {'leave_validation_type': 'no_validation'}),
+            ):
+                with self.subTest(refused=label, sudo=su):
+                    self.assert_approval_refused_in_orm(lambda: record.with_env(env).write(vals), label)
+        self.env.invalidate_all()
+        self.assertFalse(employee.parent_id | department.member_ids)
+        self.assertEqual(department.manager_id, manager)
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        self.assertFalse(self.support_entries())
+
+    def test_support_adds_employees_and_departments_that_name_nobody_new(self):
+        """The customer already chose the manager of the department, so a new employee under them names nobody."""
+        department = self.env['hr.department'].create({
+            'name': 'Managed', 'company_id': self.env.company.id, 'manager_id': self.manager_employee.id,
+        })
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for name, extra in (
+            ('Without a manager', {'department_id': department.id}),
+            ('Under the manager of the department', {'department_id': department.id, 'parent_id': self.manager_employee.id}),
+            ('With a work email', {'work_email': 'new.employee@example.com'}),
+        ):
+            with self.subTest(employee=name):
+                created = self.api('POST', '/api/v1/hr/employees', json={'name': name, **extra})
+                self.assertEqual(created.status_code, 201, created.text)
+        path = f'/api/v1/hr/departments/{department.id}'
+        renamed = self.api('PATCH', path, json={'name': 'Renamed', 'manager_id': self.manager_employee.id})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        new = self.api('POST', '/api/v1/hr/departments', json={'name': 'No manager'})
+        self.assertEqual(new.status_code, 201, new.text)
+        self.assertEqual(self.api('DELETE', f"/api/v1/hr/departments/{new.json()['id']}").status_code, 204)
+        moved = self.support_employee('Moves department')
+        patched = self.api('PATCH', f'/api/v1/hr/employees/{moved.id}', json={'department_id': department.id, 'job_title': 'Clerk'})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        leave_type = self.env['hr.leave.type'].with_user(self.support).sudo().create({'name': 'Study leave'})
+        self.assertEqual(leave_type.leave_validation_type, 'both')
+        self.assertFalse(self.support_entries())
+
+    def test_support_hires_into_a_department_with_a_manager(self):
+        """Stock names the department's manager on the new employee and writes the work email a second time."""
+        department = self.env['hr.department'].create({
+            'name': 'Hires', 'company_id': self.env.company.id, 'manager_id': self.manager_employee.id,
+        })
+        job = self.env['hr.job'].create({
+            'name': 'Hired by support', 'department_id': department.id, 'company_id': self.env.company.id,
+        })
+        applicants = '/api/v1/hr/recruitment/applicants'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for company_email in ('office@example.com', False):
+            with self.subTest(company_email=company_email):
+                self.env.company.email = company_email
+                self.env.flush_all()
+                address = f'newcomer.{bool(company_email)}@example.com'
+                applied = self.api('POST', applicants, json={'partner_name': 'Newcomer', 'job_id': job.id, 'email_from': address})
+                self.assertEqual(applied.status_code, 201, applied.text)
+                hired = self.api('POST', f"{applicants}/{applied.json()['id']}/hire", json={})
+                self.assertEqual(hired.status_code, 200, hired.text)
+                employee = self.env['hr.applicant'].browse(applied.json()['id']).employee_id
+                self.env.invalidate_all()
+                self.assertEqual((employee.parent_id, employee.leave_manager_id), (self.manager_employee, self.manager_user))
+                self.assertEqual(employee.work_email, company_email or address)
+        self.assertFalse(self.support_entries())
+
+    def test_support_changes_no_work_email_of_an_existing_employee(self):
+        employee = self.support_employee('Has an address')
+        employee.work_email = 'has.address@example.com'
+        path = f'/api/v1/hr/employees/{employee.id}'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for value in ('moved@example.com', None):
+            with self.subTest(value=value):
+                self.assert_approval_refused(self.api('PATCH', path, json={'work_email': value}))
+        kept = self.api('PATCH', path, json={'work_email': 'has.address@example.com', 'work_phone': '+966110000001'})
+        self.assertEqual(kept.status_code, 200, kept.text)
+        allow_support_approvals(self.env)
+        moved = self.api('PATCH', path, json={'work_email': 'moved@example.com'})
+        self.assertEqual((moved.status_code, moved.json()['work_email']), (200, 'moved@example.com'), moved.text)
+
+    def test_support_changes_no_phone_of_an_employee_with_an_account(self):
+        """Stock writes the work phone onto the contact of the account."""
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        self.assert_approval_refused(self.api(
+            'PATCH', f'/api/v1/hr/employees/{self.bystander_employee.id}', json={'work_phone': '+966110000005'},
+        ))
+
+    def test_support_names_a_manager_while_the_switch_is_on(self):
+        """Stock gives the time-off responsible group to the manager and takes it back."""
+        allow_support_approvals(self.env)
         responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
         employee = self.support_employee('Managed by a colleague')
         department = self.env['hr.department'].create({
@@ -348,6 +469,7 @@ class TestHrVendorSupport(LeaveApprovalCase):
         self.assertNotIn(responsible, self.bystander.group_ids)
         department.with_user(self.support).write({'manager_id': self.bystander_employee.id})
         self.assertEqual(department.manager_id, self.bystander_employee)
+        self.assertLessEqual({'hr.employee', 'hr.department'}, {(entry.after or entry.before)['model'] for entry in self.support_entries()})
         # Only that group: another one beside it in the same write is refused.
         officers = self.env.ref('hr_holidays.group_hr_holidays_user')
         with self.assertRaises(LiwanAccessRule) as caught:

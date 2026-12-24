@@ -17,6 +17,8 @@ ACCESS_USER_WRITE_MARKER = 'liwan_core.access_user_write'
 
 class LiwanHrDepartment(models.Model):
     _inherit = 'hr.department'
+    # Stock hands the department's manager to its employees, who then approve their requests.
+    _liwan_approval_fields = frozenset({'manager_id'})
 
     @api.model
     def _search(

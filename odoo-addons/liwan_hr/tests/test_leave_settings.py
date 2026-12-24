@@ -4,6 +4,7 @@ from odoo.tests import new_test_user, tagged
 
 from .leave_cancellation_case import LeaveCancellationCase
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.tests.support_settings import allow_support_approvals
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -37,7 +38,8 @@ class TestLeaveSettings(LeaveCancellationCase):
         with self.assertRaises(AccessError):
             model.action_save('manager_only', 1)
 
-    def test_vendor_support_configures_leave(self):
+    def test_vendor_support_configures_leave_while_the_customer_allows_it(self):
+        allow_support_approvals(self.env)
         support = new_test_user(self.env, login='leave_support_config', password='support_leave_123', groups='liwan_core.group_vendor_support')
         self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(support, 'hr.leave.config'))
         self.authenticate(support.login, 'support_leave_123')

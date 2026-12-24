@@ -192,6 +192,26 @@ class TestApprovalFence(TransactionCase):
                 entry = self.entries() - before
                 self.assertEqual((entry.company_id, entry.target_id), (self.company, branch.id))
 
+    def test_support_changes_no_name_or_phone_of_an_account_contact(self):
+        """Stock writes both onto a contact with sudo(), from an applicant and from an employee."""
+        plain = self.env['res.partner'].create({'name': 'Contact', 'phone': '+966110000000'})
+        person = self.person.partner_id
+        person.phone = '+966110000001'
+        for su in (False, True):
+            for vals in ({'name': 'Somebody else'}, {'phone': '+966110000009'}, {'phone': False}):
+                with self.subTest(vals=vals, sudo=su):
+                    self.assert_refused(lambda: self.as_support(person, su).write(vals))
+        self.assertEqual((person.name, person.phone), (self.person.name, '+966110000001'))
+        self.as_support(person).write({'name': person.name, 'phone': '+966110000001'})
+        self.as_support(plain).write({'name': 'Renamed', 'phone': '+966110000002'})
+        self.as_support(self.env['res.partner']).create({'name': 'New contact', 'phone': '+966110000003'})
+        self.as_support(self.support.partner_id).write({'name': 'Support', 'phone': '+966110000004'})
+        self.assertEqual((plain.name, self.support.partner_id.name), ('Renamed', 'Support'))
+        self.assertFalse(self.entries())
+        self.allow()
+        self.as_support(person).write({'phone': '+966110000009'})
+        self.assertEqual(self.entries().after['values'], {'phone': '+966110000009'})
+
     def test_a_declaration_names_real_fields_and_is_no_exemption(self):
         for name in self.env.registry:
             model = self.env[name]

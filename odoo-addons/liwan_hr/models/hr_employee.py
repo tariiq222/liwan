@@ -56,6 +56,8 @@ class LiwanHrEmployee(models.Model):
     # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
     # ``user_id`` is a stored copy of the resource's, so another resource is another account too.
     _liwan_account_fields = frozenset({'user_id', 'resource_id', 'work_contact_id', 'work_email'})
+    # Who approves the employee's requests, and the address an account made for the employee later would sign in with.
+    _liwan_approval_fields = frozenset({'parent_id', 'leave_manager_id', 'work_email'})
 
     # Version fields behind a group are redeclared on the employee, like stock hr does.
     contract_date_start = fields.Date(
@@ -102,6 +104,19 @@ class LiwanHrEmployee(models.Model):
         contacts = (self.work_contact_id | changes.get('work_contact_id', self.work_contact_id)) - user.partner_id
         users = self.user_id | changes.get('user_id', self.user_id) | changes.get('resource_id', self.resource_id).user_id
         return bool(users - user) or contacts._liwan_has_account()
+
+    def _liwan_approval_baseline(self, name):
+        """A new employee may have no manager or the department's own, whom the customer chose, and that manager's account.
+
+        The work email of a new employee is free: the administrator confirms the address when making the account.
+        """
+        if name == 'parent_id':
+            return self.parent_id and self.department_id.manager_id
+        if name == 'leave_manager_id':
+            return self.leave_manager_id and self.parent_id.user_id
+        if name == 'work_email':
+            return self.work_email
+        return super()._liwan_approval_baseline(name)
 
     @api.model
     def _search(

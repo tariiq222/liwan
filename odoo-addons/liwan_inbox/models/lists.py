@@ -11,6 +11,8 @@ class LiwanInboxDepartment(models.Model):
     _description = 'Customer Messages department'
     _order = 'name, id'
     _liwan_scope = 'company'
+    # Under the department visibility a member reads its conversations.
+    _liwan_approval_fields = frozenset({'member_ids'})
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                  default=lambda self: self.env.company)

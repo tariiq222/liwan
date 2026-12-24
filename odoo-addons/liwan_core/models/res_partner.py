@@ -30,6 +30,8 @@ class LiwanResPartner(models.Model):
     # Stock changes a contact's email through sudo() (from a job applicant, from an employee), and an account's sign-in
     # code goes to that address.
     _liwan_account_fields = frozenset({'email', 'user_ids'})
+    # The same stock paths write these, and they are how the people of the customer know whom they choose.
+    _liwan_approval_fields = frozenset({'name', 'phone'})
 
     def check_access(self, operation):
         if operation == 'create' and self.env.uid in self.env.cr.precommit.data.get(PARTNER_CREATE_MARKER, set()):
@@ -74,6 +76,9 @@ class LiwanResPartner(models.Model):
     def _liwan_concerns_other_account(self, changes):
         user = self.env.user
         return bool(changes.get('user_ids', user) - user) or (self - user.partner_id)._liwan_has_account()
+
+    def _liwan_approval_matters(self, changes):
+        return (self - self.env.user.partner_id)._liwan_has_account()
 
     def write(self, vals):
         if self.env.is_superuser() or self.env.user.has_group('base.group_system'):

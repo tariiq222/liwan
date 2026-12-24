@@ -2,14 +2,19 @@
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanPmoCase
+from odoo.addons.liwan_api.tests.support_settings import (
+    SupportApprovalAsserts,
+    allow_support_approvals,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SUPPORT_CODE = 'support_cannot_decide'
+SETTINGS = '/api/v1/settings/projects'
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestPmoSupportDecisions(LiwanPmoCase):
+class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
     """Vendor support administers projects, holds every PMO capability and decides none of the approvals."""
 
     @classmethod
@@ -119,7 +124,16 @@ class TestPmoSupportDecisions(LiwanPmoCase):
         self.assertEqual(sorted(copied.mapped('name')), ['Done task', 'Overdue task', 'Someone else'])
         return response.json()['manager']
 
+    def test_a_copy_by_support_names_nobody(self):
+        self.set_completion_default('project_manager')
+        self.as_support()
+        self.assertIsNone(self.copied_manager('Nobody named'))
+        self.set_completion_default('none')
+        self.assertEqual(self.copied_manager('Its own copy')['id'], self.support.id)
+        self.assertFalse(self.support_entries())
+
     def test_a_copy_by_support_keeps_a_manager_who_may_decide(self):
+        allow_support_approvals(self.env)
         self.set_completion_default('project_manager')
         self.as_support()
         self.assertEqual(self.copied_manager('Kept manager')['id'], self.manager.id)
@@ -136,6 +150,7 @@ class TestPmoSupportDecisions(LiwanPmoCase):
         self.assertEqual(self.copied_manager('No decision')['id'], self.support.id)
 
     def test_a_copy_by_support_drops_a_manager_who_can_no_longer_see_the_project(self):
+        allow_support_approvals(self.env)
         self.set_completion_default('project_manager')
         outsider = new_test_user(self.env, login='pmo_outsider_dec', groups='liwan_core.group_employee')
         self.project.write({'privacy_visibility': 'followers', 'user_id': outsider.id})
@@ -164,11 +179,98 @@ class TestPmoSupportDecisions(LiwanPmoCase):
         named = self.api('POST', '/api/v1/projects', {'name': 'Named support', 'user_id': self.support.id})
         self.assertEqual((named.status_code, named.json()['code']), (422, 'invalid'), named.text)
         self.assertIn('Vendor support cannot be the project manager', named.json()['message'])
+        allow_support_approvals(self.env)
         given = self.api('POST', '/api/v1/projects', {'name': 'Given', 'user_id': self.manager.id})
         self.assertEqual((given.status_code, given.json()['manager']['id']), (201, self.manager.id), given.text)
+        allow_support_approvals(self.env, False)
         self.set_completion_default('none')
         self.assertEqual(
             self.api('GET', '/api/v1/settings/projects/create-defaults').json()['default_manager_id'], self.support.id,
         )
         own = self.api('POST', '/api/v1/projects', {'name': 'Support manages'})
         self.assertEqual((own.status_code, own.json()['manager']['id']), (201, self.support.id), own.text)
+
+    # --- who approves in a project belongs to the customer -------------------------------------------------
+
+    def test_support_changes_no_approval_policy_of_projects(self):
+        self.as_support()
+        protected = {
+            'project_creators': 'employees', 'default_completion_approval': 'project_manager',
+            'change_control_mode': 'required', 'finance_readers': 'members',
+        }
+        before = self.env['liwan.pmo.settings']._core_values()
+        for name, value in protected.items():
+            self.assertNotEqual(before[name], value)
+            with self.subTest(setting=name):
+                self.assert_approval_refused(self.api('PATCH', SETTINGS, {
+                    name: value, 'governance_tool_policy': 'enabled', 'deadline_reminders_days_before': 3,
+                }))
+        with self.subTest(setting='require_charter_approval'):
+            self.assert_approval_refused(self.api('PATCH', SETTINGS, {
+                'require_charter_approval': True, 'governance_tool_policy': 'enabled',
+            }))
+        params = self.env['ir.config_parameter'].with_user(self.support).sudo()
+        key = f'liwan_pmo.finance_readers.{self.env.company.id}'
+        self.assert_approval_refused_in_orm(lambda: params.set_param(key, 'members'))
+        self.env['ir.config_parameter'].set_param(key, 'members')
+        self.assert_approval_refused_in_orm(lambda: params.set_param(key, False))
+        stored = params.search([('key', '=', key)])
+        self.assert_approval_refused_in_orm(lambda: stored.write({'key': 'liwan_pmo.unread'}))
+        self.env['ir.config_parameter'].set_param(key, False)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['liwan.pmo.settings']._core_values(), before)
+        self.assertFalse(self.support_entries())
+        params.set_param('liwan_pmo.support_probe', 'free')
+        allow_support_approvals(self.env)
+        saved = self.api('PATCH', SETTINGS, {'finance_readers': 'members', 'project_creators': 'employees'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual({entry.after['model'] for entry in self.support_entries()}, {'ir.config_parameter', 'res.company'})
+
+    def test_support_resends_unchanged_project_settings(self):
+        """The form sends every setting back: a policy nobody ever chose is not chosen by that."""
+        parameters = self.env['ir.config_parameter'].search([('key', '=like', f'liwan_pmo.%.{self.env.company.id}')])
+        self.as_support()
+        current = self.env['liwan.pmo.settings']._core_values()
+        saved = self.api('PATCH', SETTINGS, {**current, 'deadline_reminders_days_before': 5})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['liwan.pmo.settings']._core_values(), {**current, 'deadline_reminders_days_before': 5})
+        added = self.env['ir.config_parameter'].search([
+            ('key', '=like', f'liwan_pmo.%.{self.env.company.id}'), ('id', 'not in', parameters.ids),
+        ])
+        self.assertLessEqual(set(added.mapped('key')), {f'liwan_pmo.deadline_reminders_days_before.{self.env.company.id}'})
+        self.assertFalse(self.support_entries())
+
+    def test_support_names_no_manager_sponsor_or_approver(self):
+        path = f'/api/v1/projects/{self.project.id}'
+        self.as_support()
+        token = self.api('GET', path).json()['updated_at']
+        for label, body in (
+            ('manager', {'user_id': self.employee.id}),
+            ('no manager', {'user_id': None}),
+            ('completion mode', {'liwan_completion_approval': 'project_manager'}),
+            ('approver', {'liwan_completion_approval': 'specific_user', 'liwan_completion_approver_id': self.manager.id}),
+            ('sponsor', {'charter': {'sponsor_id': self.manager.id}, 'expected_updated_at': token}),
+        ):
+            with self.subTest(refused=label):
+                self.assert_approval_refused(self.api('PATCH', path, body), label)
+        self.assert_approval_refused(self.api('POST', '/api/v1/projects', {'name': 'Given', 'user_id': self.manager.id}))
+        self.assert_approval_refused(self.api('POST', '/api/v1/projects', {
+            'name': 'Another mode', 'liwan_completion_approval': 'project_manager', 'user_id': self.manager.id,
+        }))
+        self.env.invalidate_all()
+        self.assertEqual((self.project.user_id, self.project.liwan_sponsor_id), (self.manager, self.sponsor))
+        self.assertFalse(self.support_entries())
+        edited = self.api('PATCH', path, {'name': 'Renamed by support', 'user_id': self.manager.id})
+        self.assertEqual((edited.status_code, edited.json()['name']), (200, 'Renamed by support'), edited.text)
+
+    def test_support_creates_a_project_under_a_company_approval_default(self):
+        """The create fills the company's own mode, which the customer chose: that is no choice of support."""
+        self.set_completion_default('project_manager')
+        self.as_support()
+        created = self.api('POST', '/api/v1/projects', {'name': 'Under the policy'})
+        self.assertEqual((created.status_code, created.json()['completion_approval']), (201, 'project_manager'), created.text)
+        self.assert_approval_refused(self.api('POST', '/api/v1/projects', {
+            'name': 'Around the policy', 'liwan_completion_approval': 'none',
+        }))
+        self.assertFalse(self.support_entries())
