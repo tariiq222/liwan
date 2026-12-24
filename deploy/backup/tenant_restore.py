@@ -16,18 +16,14 @@ import http.client
 import inspect
 import json
 import os
-import re
-import secrets
 import shlex
 import shutil
-import signal
 import socket
 import stat
 import subprocess
 import tarfile
 import tempfile
 import time
-from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import islice
@@ -40,7 +36,6 @@ from deploy.backup.artifact import (
     CONTENTS_MEMBER, DATABASE_MEMBER, MANIFEST_NAME, OBJECTS_DIRECTORY, footprints, tar_members,
 )
 from deploy.backup.bucket import BUCKET_REFERENCE_SEPARATOR
-from deploy.backup.capture import RTO_SECONDS
 from deploy.backup.disk_space import STORAGE_RESERVE_BYTES, Disk, require_restore_storage, space_for
 from deploy.backup.dump import build_pg_restore_table_argv
 from deploy.backup.errors import BackupError, BackupHeldError, NamedRefusalError, StorageInsufficientError, require
@@ -68,6 +63,18 @@ from deploy.release.tenant_postgres import (
     tenant_isolation_sql,
 )
 from deploy.release.tenant_template import classification
+from deploy.restore.record import replace_record, write_new_file
+from deploy.restore.stack import (
+    DB_SERVICE,
+    DB_SERVICES,
+    SERVING_SERVICES,
+    RestoreStageError,
+    RestoreTerminated,
+    Stack,
+    ignore_termination,
+    remove_filestore_script,
+    terminating_on_signal,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -75,14 +82,11 @@ if TYPE_CHECKING:
 
     from deploy.backup.keyring import Keyring
     from deploy.backup.store import ObjectStore
+    from deploy.restore.stack import RuntimeConfig
 
 AI_ROLE = 'liwan_ai'
 # The AI role's grants and schema in a tenant database: the file the operator also runs.
 AI_TENANT_SCHEMA = Path(__file__).resolve().parents[1] / 'ai' / 'tenant_schema.sql'
-# The two PostgreSQL services of the stack a restore may target: the live one, and the isolated restore profile.
-DB_SERVICE = 'db'
-RESTORE_DB_SERVICE = 'restore-db'
-DB_SERVICES = (DB_SERVICE, RESTORE_DB_SERVICE)
 
 
 class ArchiveRefusedError(BackupError):
@@ -95,13 +99,17 @@ def _host(service: str) -> str:
     return '-h ' + service
 
 
-def create_database_script(database: str, service: str) -> str:
+def create_database_script(database: str, service: str, *, template: bool = False) -> str:
     """Stage ``restore-create``: the admin creates the empty target, in database postgres only.
 
     A separate stage so that a restore drops the name only after THIS operation created it: a failed CREATE
     (the name already exists, made by someone else) must never lead to a drop of that other database.
+
+    ``template`` is for the copy of a live tenant on a host that serves it. Odoo lists every database its role may connect
+    to for its web hosts and its cron, except templates (``odoo-addons/liwan_shared_dbselect``), so the copy is one from its
+    first moment: a mark set by a later statement would leave it in both lists until then.
     """
-    create = shlex.quote(tenant_create_database_sql(database))
+    create = shlex.quote(tenant_create_database_sql(database) + (' IS_TEMPLATE true' if template else ''))
     return ('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\n'
             'exec psql ' + _host(service) + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -d postgres -c ' + create)
 
@@ -157,6 +165,37 @@ def drop_target_script(database: str, service: str) -> str:
     drop = shlex.quote('DROP DATABASE IF EXISTS ' + identifier(database) + ' WITH (FORCE)')
     return ('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\n'
             'exec psql ' + _host(service) + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -d postgres -c ' + drop)
+
+
+def drop_template_script(database: str, service: str) -> str:
+    """Stage ``restore-drop`` of a copy created with ``template``; the admin runs it in database postgres only.
+
+    PostgreSQL refuses to drop a template, and a copy that is no template but still open to ``odoo`` is in Odoo's lists. So
+    the copy is closed first, then it stops being a template, then it is dropped. psql reads the statements from a file, so
+    each is its own transaction (DROP DATABASE runs in no other), and each does nothing when its work is already done or the
+    database is gone: a run killed anywhere is finished by the next one. An interrupted drop leaves a database that
+    PostgreSQL marks invalid (``datconnlimit`` -2) and lets nobody alter any more, only drop.
+
+    A database that is open and no template is in no state a copy is ever in, but in the state of every live tenant: it is
+    refused as ``database_not_a_copy`` before anything changes.
+    """
+    name, literal = identifier(database), f"'{database}'"
+    present = f'FROM pg_database WHERE datname = {literal}'
+    statements = (
+        (f'DO $$ BEGIN IF EXISTS (SELECT 1 {present} AND datallowconn AND NOT datistemplate) '
+         "THEN RAISE EXCEPTION 'database_not_a_copy'; END IF; END $$;"),
+        f"SELECT 'REVOKE CONNECT ON DATABASE {name} FROM PUBLIC' {present} \\gexec",
+        f"SELECT 'REVOKE CONNECT ON DATABASE {name} FROM {identifier(ODOO_RUNTIME_ROLE)}' {present} \\gexec",
+        (f"SELECT 'REVOKE CONNECT ON DATABASE {name} FROM {identifier(AI_ROLE)}' {present} "
+         f"AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{AI_ROLE}') \\gexec"),
+        f"SELECT 'ALTER DATABASE {name} ALLOW_CONNECTIONS false' {present} AND datconnlimit <> -2 \\gexec",
+        f"SELECT 'ALTER DATABASE {name} IS_TEMPLATE false' {present} AND datconnlimit <> -2 \\gexec",
+        f'DROP DATABASE IF EXISTS {name} WITH (FORCE);',
+    )
+    delimiter = 'LIWAN_DROP_COPY'
+    return ('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\n'
+            'exec psql ' + _host(service) + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -d postgres -f - <<\'' + delimiter + "'\n"
+            + '\n'.join(statements) + '\n' + delimiter + '\n')
 
 
 def safe_members(archive, count, size):
@@ -283,52 +322,13 @@ for _,name,checksum,size in attachments:
 # ---------------------------------------------------------------------------------------------------------------------
 
 RECORD_SCHEMA_VERSION = 1
-FILESTORE_ROOT = '/var/lib/odoo/filestore'
-RUNTIME_CONFIG_KEYS = frozenset({'schemaVersion', 'projectName', 'composeFile', 'envFile', 'stateDir', 'domainSuffix'})
-PROJECT_NAME_RE = re.compile(r'^liwan-(?:saas|shared)-[a-z0-9-]{3,48}$')
 MAX_REASON_CHARACTERS = 500
-# Services whose container, in any state that can run, means somebody may be served from, or writing into, the tenant:
-# the shared Odoo picks its databases from `CONNECT` grants, not from the registry, so a disabled tenant is no protection.
-SERVING_SERVICES = ('odoo', 'proxy')
 EFFECT_CONTAINER_MARK = '-effect-'
-COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
-COMPOSE_SERVICE_LABEL = 'com.docker.compose.service'
-# Every other container state (running, restarting, paused, created, removing) is one that can run or come back.
-STOPPED_STATES = ('exited', 'dead')
-TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 WORK_DIRECTORY_PREFIX = '.restore-original-'
 WORK_DIRECTORY_MODE = 0o700
 # What a record says was done with the attachment bucket: it had to be empty, or it was kept and only read.
 BUCKET_MODE_EMPTY = 'empty'
 BUCKET_MODE_KEEP = 'keep'
-# One stage may take the whole recovery budget: at 50 MB/s that is a database or a filestore of 700 GB.
-STAGE_TIMEOUT_SECONDS = RTO_SECONDS
-# The PostgreSQL clients run inside a `db` container, so the password reaches libpq through the service environment only.
-ADMIN_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
-RUNTIME_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$ODOO_DB_PASSWORD"; exec "$@"'
-# The only stderr words that reach a record: what a stage says on purpose, never the text around them.
-REFUSAL_WORDS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable', 'attachment_path',
-                 'attachment_missing', 'attachment_bytes', 'target_exists', 'archive_limit', 'path_invalid',
-                 StorageInsufficientError.CODE)
-
-
-class RestoreTerminated(BaseException):
-    """A termination signal arrived; the run removes what it created, records it and ends.
-
-    Not an ``Exception``: it is a request to stop, which no handler of errors may swallow.
-    """
-
-    def __init__(self, signum: int) -> None:
-        super().__init__(signum)
-        self.signal_name = signal.Signals(signum).name
-
-
-class RestoreStageError(BackupError):
-    """One stage of the restore ended badly; ``stage`` and ``reason`` are stable words, never command output."""
-
-    def __init__(self, stage: str, reason: str) -> None:
-        super().__init__(f'restore stage {stage} failed: {reason}')
-        self.stage, self.reason = stage, reason
 
 
 class KeptBucketUnprovenError(NamedRefusalError):
@@ -347,42 +347,17 @@ class KeptBucketUnprovenError(NamedRefusalError):
                          f'{altered} altered, {unconfirmed} of another size or unreadable')
 
 
-@dataclass(frozen=True)
-class RuntimeConfig:
-    """``shared-runtime.json``: the compose project the shared stack runs as, and where its state lives."""
-
-    project_name: str
-    compose_file: Path
-    env_file: Path
-    state_dir: Path
-
-    def compose(self) -> list[str]:
-        return ['docker', 'compose', '--project-name', self.project_name, '--env-file', str(self.env_file),
-                '--file', str(self.compose_file)]
-
-
-def _require_plain_path(path: Path, what: str) -> Path:
-    require(path.is_absolute() and path.resolve() == path, f'{what} must be an absolute path without links')
-    return path
-
-
-def load_runtime_config(path: Path) -> RuntimeConfig:
-    """Read ``shared-runtime.json`` as the control plane does: exact keys, absolute link-free paths that exist."""
-    _require_plain_path(path, '--runtime-config')
+def bound_database(tenant: str, binding: Mapping[str, object]) -> str:
+    """The one database a restore of ``tenant`` may create: the one the registry binds, valid as a PostgreSQL identifier."""
+    require(not binding['retired'], f'tenant {tenant} is retired: its workspace is deleted, nothing is restored')
+    database = binding['database']
+    require(isinstance(database, str) and database == binding['filestore'], 'the registry binding is malformed')
     try:
-        payload = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError) as error:
-        raise BackupError('--runtime-config is not a readable JSON file') from error
-    require(isinstance(payload, dict) and set(payload) == RUNTIME_CONFIG_KEYS and payload['schemaVersion'] == 1,
-            '--runtime-config is not a schema version 1 shared runtime file')
-    name = payload['projectName']
-    require(isinstance(name, str) and bool(PROJECT_NAME_RE.fullmatch(name)), '--runtime-config names an invalid compose project')
-    paths = {key: payload[key] for key in ('composeFile', 'envFile', 'stateDir')}
-    require(all(isinstance(value, str) for value in paths.values()), '--runtime-config paths must be text')
-    compose_file, env_file, state_dir = (_require_plain_path(Path(paths[key]), key) for key in ('composeFile', 'envFile', 'stateDir'))
-    require(compose_file.is_file() and env_file.is_file() and state_dir.is_dir(),
-            '--runtime-config names a compose file, an env file or a state directory that does not exist')
-    return RuntimeConfig(name, compose_file, env_file, state_dir)
+        identifier(database)
+    except ValueError:
+        message = 'the registered database is not a name this restore can create'
+        raise BackupError(message) from None
+    return database
 
 
 @dataclass(frozen=True)
@@ -415,51 +390,7 @@ class RestoreRequest:
 
     @property
     def database(self) -> str:
-        """The one database this command can restore: the one the registry binds, valid as a PostgreSQL identifier."""
-        require(not self.binding['retired'], f'tenant {self.tenant} is retired: its workspace is deleted, nothing is restored')
-        database = self.binding['database']
-        require(isinstance(database, str) and database == self.binding['filestore'], 'the registry binding is malformed')
-        try:
-            identifier(database)
-        except ValueError:
-            raise BackupError('the registered database is not a name this restore can create') from None
-        return database
-
-
-def filestore_exists_script(database: str) -> str:
-    """The ``odoo`` container script that prints whether the target filestore, or a link in its place, exists."""
-    return ('import json;from pathlib import Path;p=Path(' + repr(FILESTORE_ROOT + '/' + database)
-            + ');print(json.dumps(p.exists() or p.is_symlink()))')
-
-
-def remove_filestore_script(database: str) -> str:
-    """The ``odoo`` container script that removes the filestore THIS run created, and nothing else."""
-    return 'database=' + repr(database) + '''
-import shutil
-from pathlib import Path
-root=Path(''' + repr(FILESTORE_ROOT) + ''') / database
-if root.is_symlink() or root.parent.is_symlink() or root.parent.resolve()!=root.parent: raise Exception('path_invalid')
-if root.exists(): shutil.rmtree(root)
-'''
-
-
-def write_new_file(path: Path, data: bytes, mode: int) -> None:
-    """Create ``path`` exclusively with ``data`` and ``mode``, durably; a failure after the create removes it again."""
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    try:
-        with os.fdopen(descriptor, 'wb') as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        path.chmod(mode)
-        parent = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(parent)
-        finally:
-            os.close(parent)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
+        return bound_database(self.tenant, self.binding)
 
 
 def classification_bytes(database: str) -> bytes:
@@ -476,89 +407,6 @@ class _Created:
     files: bool = False
     classification: bool = False
     problems: list[str] = field(default_factory=list)
-
-
-class _Stack:
-    """The shared compose project, driven through one process seam; every call names the stage it belongs to."""
-
-    def __init__(self, runtime: RuntimeConfig, runner: Callable[..., object]) -> None:
-        self.runtime, self.runner = runtime, runner
-        self.attempt = secrets.token_hex(4)
-
-    def run(self, argv: list[str], stage: str, *, input: str | None = None, stdin=None, name: str | None = None) -> str:
-        try:
-            done = self.runner(argv, input=input, stdin=stdin, capture_output=True, text=True, check=False,
-                               shell=False, timeout=STAGE_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            self.remove_container(name)
-            raise RestoreStageError(stage, 'timeout') from None
-        except OSError:
-            raise RestoreStageError(stage, 'command_unavailable') from None
-        except BaseException:
-            # A termination signal: the compose client dies with the run, but its named container would keep writing.
-            self.remove_container(name)
-            raise
-        if done.returncode != 0:
-            words = [word for word in REFUSAL_WORDS if word in (getattr(done, 'stderr', '') or '')]
-            raise RestoreStageError(stage, words[0] if words else f'exit_{done.returncode}')
-        return done.stdout or ''
-
-    def remove_container(self, name: str | None) -> None:
-        """Force-remove the named stage container; best effort, the container is usually gone already."""
-        if name is not None:
-            with suppress(OSError, subprocess.TimeoutExpired):
-                self.runner(['docker', 'rm', '--force', name], capture_output=True, text=True, check=False, shell=False)
-
-    def helper(self, service: str, stage: str, entrypoint: str, command: list[str], *,
-               input: str | None = None, stdin=None) -> str:
-        """One ``compose run`` container, named so the project's own effect checks see it as an effect."""
-        name = f'{self.runtime.project_name}-effect-{self.attempt}-{stage}'
-        argv = [*self.runtime.compose(), 'run', '--rm', '--no-deps', '-T', '--name', name,
-                '--entrypoint', entrypoint, service, *command]
-        return self.run(argv, stage, input=input, stdin=stdin, name=name)
-
-    def db_script(self, stage: str, script: str, database: str, *, stdin=None) -> str:
-        return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', script, 'liwan-restore', database], stdin=stdin)
-
-    def odoo_script(self, stage: str, script: str, *, input: str | None = None, stdin=None) -> str:
-        return self.helper('odoo', stage, '/opt/venv/bin/python', ['-c', script], input=input, stdin=stdin)
-
-    def psql(self, stage: str, role: str, database: str, sql: str) -> str:
-        client = ADMIN_CLIENT_SCRIPT if role == POSTGRES_ADMIN_ROLE else RUNTIME_CLIENT_SCRIPT
-        argv = ['psql', '-h', DB_SERVICE, '-U', role, '-d', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql]
-        return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', client, 'sh', *argv])
-
-    def containers_that_can_run(self) -> list[tuple[str, str]]:
-        """``(name, compose service)`` of every container of the project that is not exited or dead."""
-        argv = ['docker', 'ps', '-a', '--filter', f'label={COMPOSE_PROJECT_LABEL}={self.runtime.project_name}', '--format',
-                '{{.Names}}|{{.Label "' + COMPOSE_SERVICE_LABEL + '"}}|{{.State}}']
-        found = []
-        for line in self.run(argv, 'container-check').splitlines():
-            if not line.strip():
-                continue
-            parts = line.split('|')
-            require(len(parts) == 3, 'the container list could not be read')
-            name, service, state = parts
-            if state not in STOPPED_STATES:
-                found.append((name, service))
-        return found
-
-    def serving_containers(self) -> list[str]:
-        return [name for name, service in self.containers_that_can_run() if service in SERVING_SERVICES]
-
-    def database_exists(self, database: str) -> bool:
-        answer = self.psql('exists-db', POSTGRES_ADMIN_ROLE, 'postgres',
-                           f"SELECT count(*) FROM pg_database WHERE datname = '{database}'").strip()
-        require(answer in ('0', '1'), 'the database list could not be read')
-        return answer == '1'
-
-    def filestore_exists(self, database: str) -> bool:
-        try:
-            answer = json.loads(self.odoo_script('exists-files', filestore_exists_script(database)) or 'null')
-        except ValueError:
-            answer = None
-        require(isinstance(answer, bool), 'the filestore could not be inspected')
-        return answer
 
 
 def _restore_pin(store: ObjectStore, keyring: Keyring, request: RestoreRequest, database: str) -> PinnedArtifact:
@@ -583,43 +431,12 @@ def _failure_of(error: BaseException) -> dict[str, str]:
     return {'stage': getattr(error, 'stage', 'restore'), 'reason': getattr(error, 'reason', str(error))}
 
 
-def _atomic_replace(path: Path, payload: Mapping[str, object]) -> None:
-    temporary = path.with_name(f'.{path.name}.tmp')
-    temporary.unlink(missing_ok=True)
-    write_new_file(temporary, (json.dumps(payload, indent=2, sort_keys=True) + '\n').encode(), 0o644)
-    os.replace(temporary, path)
-
-
-def _ignore_termination() -> None:
-    """Further termination signals are ignored, so the clean-up that follows the first one is never cut short."""
-    for number in TERMINATION_SIGNALS:
-        signal.signal(number, signal.SIG_IGN)
-
-
-@contextmanager
-def _terminating_on_signal():
-    """SIGTERM, SIGHUP (a dropped ssh session) and SIGINT raise :class:`RestoreTerminated` instead of ending the process.
-
-    The first one ends the run through its own clean-up (a ``finally`` that removes the decrypted work directory, the
-    rollback, the record); every later one is ignored. The previous handlers come back when the block ends.
-    """
-    def terminate(signum, _frame):
-        _ignore_termination()
-        raise RestoreTerminated(signum)
-
-    previous = {number: signal.signal(number, terminate) for number in TERMINATION_SIGNALS}
-    try:
-        yield
-    finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler if handler is not None else signal.SIG_DFL)
-
-
 def restore_original(
     request: RestoreRequest,
     *,
     store: ObjectStore,
     keyring: Keyring,
+    read_binding: Callable[[], Mapping[str, object]],
     runner: Callable[..., object] = subprocess.run,
     now: datetime | None = None,
     clock: Callable[[], float] = time.monotonic,
@@ -628,6 +445,7 @@ def restore_original(
 ) -> dict[str, object]:
     """Restore the tenant's newest retention artifact under its registered database name, or refuse.
 
+    ``read_binding`` reads the tenant's published binding again, just before the database is created.
     Raises :class:`BackupError` for a refusal (nothing was created, written or removed) and
     :class:`BackupHeldError` when a release or a capture holds the database. Otherwise returns the audit record, whose
     ``restore_verified`` is false when a stage or the read-back failed and the run removed what it had created.
@@ -641,8 +459,9 @@ def restore_original(
     if hold.acquire([database], wait_seconds=0):
         raise BackupHeldError(database)
     try:
-        with _terminating_on_signal():
-            return _OriginalRestore(request, database, _Stack(request.runtime, runner), store, keyring, runner, as_utc(now),
+        with terminating_on_signal():
+            return _OriginalRestore(request, database, Stack(request.runtime, runner, container_mark=EFFECT_CONTAINER_MARK), store, keyring,
+                                    read_binding, runner, as_utc(now),
                                     clock, os.environ if environ is None else environ,
                                     hostname or socket.gethostname()).run(pin, manifest)
     finally:
@@ -652,9 +471,9 @@ def restore_original(
 class _OriginalRestore:
     """One run, after the tenant, its binding and the artifact were accepted and the database is held."""
 
-    def __init__(self, request, database, stack, store, keyring, runner, started_at, clock, environ, hostname) -> None:
+    def __init__(self, request, database, stack, store, keyring, read_binding, runner, started_at, clock, environ, hostname) -> None:
         self.request, self.database, self.stack = request, database, stack
-        self.store, self.keyring, self.runner = store, keyring, runner
+        self.store, self.keyring, self.read_binding, self.runner = store, keyring, read_binding, runner
         self.started_at, self.clock, self.environ, self.hostname = started_at, clock, environ, hostname
         self.created = _Created()
         self.began = clock()
@@ -683,17 +502,24 @@ class _OriginalRestore:
     def recheck_before_create(self, manifest: BackupManifest) -> None:
         """Every check of the start again, now that the artifact is fetched: the hours since may have changed the host.
 
-        The hold excludes releases and captures only; a provisioning effect for the same name, or a started Odoo, is not
-        kept out by it. A refusal here creates nothing, and the run ends through the rollback with exit 3.
+        The hold excludes releases and captures only; a provisioning effect for the same name, a started Odoo or a deletion
+        of the tenant is not kept out by it. The registry is asked last, right before the create. A refusal here creates
+        nothing, and the run ends through the rollback with exit 3.
         """
         try:
             self.require_not_served()
             self.require_empty()
+            self.require_room(manifest, fetched=True)
+            self.require_still_bound()
         except RestoreStageError:
             raise
         except BackupError as error:
             raise RestoreStageError('pre-create-check', str(error)) from error
-        self.require_room(manifest, fetched=True)
+
+    def require_still_bound(self) -> None:
+        """The registry still binds the tenant to this database: it may have been retired, unbound or rebound since the start."""
+        require(bound_database(self.request.tenant, self.read_binding()) == self.database,
+                f'the registry no longer binds tenant {self.request.tenant} to database {self.database}')
 
     def require_room(self, manifest: BackupManifest, *, fetched: bool) -> None:
         """Both disks hold the restore at its largest; asked before the fetch, and again before anything is created."""
@@ -844,11 +670,11 @@ class _OriginalRestore:
         except RestoreTerminated as stop:
             verified, failure = False, {'stage': 'terminated', 'reason': stop.signal_name}
         except BaseException:
-            _ignore_termination()
+            ignore_termination()
             self.rollback()
             raise
         # The outcome is decided: nothing may cut the rollback and the record short from here on.
-        _ignore_termination()
+        ignore_termination()
         if not verified:
             self.rollback()
         return self.finish(fetched, verified, failure, checks)
@@ -974,7 +800,7 @@ class _OriginalRestore:
         """The final record, replacing the reserved one. A verified restore stays even when the record cannot be written."""
         record = json.loads(self._record_bytes('restored' if verified else 'not_verified', failure, verified, fetched, checks))
         try:
-            _atomic_replace(self.request.record_path, record)
+            replace_record(self.request.record_path, record)
         except OSError:
             record['record_written'] = False
         return record

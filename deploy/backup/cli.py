@@ -55,9 +55,10 @@ from deploy.backup.runs import read_runs
 from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
 from deploy.backup.tenant_storage import CONFIG_ENV as TENANT_STORAGE_CONFIG_ENV, tenant_storage
-from deploy.backup.tenant_restore import RestoreRequest, RestoreTerminated, load_runtime_config, restore_original
+from deploy.backup.tenant_restore import RestoreRequest, restore_original
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
 from deploy.release import tenant_postgres
+from deploy.restore.stack import RestoreTerminated, load_runtime_config
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -562,6 +563,7 @@ def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
         ),
         store=_store(args),
         keyring=keyring_from_environment(os.environ),
+        read_binding=lambda: registry_binding(tenant),
         runner=runner,
     )
     _write_json(record)

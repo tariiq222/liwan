@@ -1028,7 +1028,8 @@ schema, unpacks the files into the filestore with the same member checks as the 
 every module of the current release installed and none stuck, every referenced attachment present with its size and SHA-1,
 no digest mismatch. Once the artifact is fetched, which can take a long time, it repeats checks 4 and 5 (no `odoo`, `proxy`
 or `-effect-` container that can run, and no database or filestore of that name) immediately before the database is
-created, and that both disks still have room, because the hold keeps out releases and captures only, not a provisioning effect for the same name. It checks
+created, and that both disks still have room, because the hold keeps out releases and captures only, not a provisioning effect for the same name.
+Last before the create it reads the registry again: a tenant that was retired, unbound or bound to another database meanwhile is refused. It checks
 the `odoo` and `proxy` containers once more before the classification file is written. A refusal at either point removes
 what the run created and ends with exit 3. Only then is the
 classification file written, last. For external attachments, configure the [trusted binding](#registry-bound-external-attachments) first.
