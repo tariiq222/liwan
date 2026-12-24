@@ -129,6 +129,16 @@ class ApprovedRebuildTest(unittest.TestCase):
         self.harness.committed()
         self.assertEqual(self.commands, ['control', 'registry', 'tenant'])
 
+    def test_a_tenant_listing_that_hangs_is_refused_and_the_same_call_goes_on(self):
+        self.restore_control()
+        with self.case.hanging(lambda argv: argv[0] == 'node' and '--list' in argv):
+            self.assertEqual(self.command('--confirm-financial-reconciliation'), release.EXIT_REFUSED)
+        self.assertEqual(self.case.result(), 'refused tenant_registry_unavailable')
+        self.assertIn('did not answer within', self.case.last_detail())
+        self.assertEqual(self.command('--confirm-financial-reconciliation'), release.EXIT_HALTED)
+        self.assertEqual(self.case.result(), f'waiting {NEW} start-restored-services')
+        self.assertEqual(self.commands, ['control', 'registry', 'tenant'])
+
     def test_partial_write_is_never_resumed_or_removed_with_the_same_approval(self):
         self.restore_control()
         self.fail_tenant = True

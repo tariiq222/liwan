@@ -225,7 +225,7 @@ STACK_RENDERER = 'deploy/stack/render.py'
 # is served builds the template of the release it applies, with that release's naming and install.
 TEMPLATE_SCRIPT = 'deploy/release/tenant_template.py'
 RELEASE_MODULES_SCRIPT = 'tools/catalog_check.py'
-CHECK_SCRIPT_TIMEOUT_SECONDS = 60  # a checkout's script that only reads a few files: it takes a second, so a longer one hangs
+CHECK_SCRIPT_TIMEOUT_SECONDS = 60  # ``check_script``: such a script takes a second or two, so a longer one hangs
 TEMPLATE_BUILD_TIMEOUT_SECONDS = 3000  # above the script's own worst case (tenant_template.BUILD_WORST_CASE_SECONDS), so its own timeouts end a build first
 # The golden template of the 24-hour demos (deploy/release/demo_template.py), built and pruned the same way.
 DEMO_TEMPLATE_SCRIPT = 'deploy/release/demo_template.py'
@@ -277,6 +277,72 @@ def runtime_role_failure_output(output: str) -> bool:
     """Whether a failed role check names a problem with the host's volume — a rule of RUNTIME_ROLE_RULES, or a missing,
     unloggable or wrongly authenticated admin role — rather than a transient connection error the next run can retry."""
     return any(reason in output for reason, _ in RUNTIME_ROLE_RULES) or bool(ROLE_PROBLEM_OUTPUT.search(output))
+
+
+def snapshots_identified(snapshots: object) -> bool:
+    """Whether every recorded snapshot carries the identities the swap back needs: an oid, and a tenant's filestore inode."""
+    return isinstance(snapshots, dict) and all(
+        isinstance(copy, dict) and type(copy.get('oid')) is int and copy['oid'] > 0
+        and (database == CONTROL_DB or (type(copy.get('filestoreInode')) is int and copy['filestoreInode'] > 0))
+        for database, copy in snapshots.items())
+
+
+def zoned_time(value: object) -> bool:
+    try:
+        return isinstance(value, str) and datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def kept_tenant(tenant: object) -> bool:
+    """A tenant as ``checked_tenant`` records it: its copies are named from these values, so nothing else may stand in them."""
+    return (isinstance(tenant, dict) and bool(tenant.get('tenantId')) and isinstance(tenant.get('filestore'), str)
+            and bool(TENANT_DATABASE.fullmatch(str(tenant.get('database'))))
+            and Path(tenant['filestore']).is_absolute() and Path(tenant['filestore']).name == tenant['database'])
+
+
+def grace_problems(record: object) -> list[str]:
+    """The fields of a kept-snapshot record that are not as ``write_grace`` writes them, of all that a drop or an emergency restore
+    reads. A record that names fewer copies than the release made would leave the others behind for good."""
+    if not isinstance(record, dict):
+        return ['the whole record']
+    previous, tenants, access = (record.get(key) for key in ('previous', 'tenants', 'access'))
+    previous = previous if isinstance(previous, dict) else {}
+    tenants_known = isinstance(tenants, list) and all(map(kept_tenant, tenants))
+    names = {CONTROL_DB, *(tenant['database'] for tenant in tenants)} if tenants_known else set()
+    usable = {
+        'commit': COMMIT.fullmatch(str(record.get('commit'))),
+        'ref': isinstance(record.get('ref'), str),
+        'previous': (COMMIT.fullmatch(str(previous.get('commit'))) and 'version' in previous
+                     and ('odooCommit' in previous or bool(record.get('previousReleaseEnv')))),
+        'previousReleaseEnv': 'previousReleaseEnv' in record and isinstance(record['previousReleaseEnv'], (str, type(None))),
+        'committedAt': zoned_time(record.get('committedAt')),
+        'expiresAt': zoned_time(record.get('expiresAt')),
+        'tenants': tenants_known,
+        'snapshots': snapshots_identified(record.get('snapshots')) and (not tenants_known or set(record['snapshots']) == names),
+        'access': isinstance(access, dict) and all(isinstance(access.get(name), dict) and {'owner', 'grants'} <= access[name].keys()
+                                                   for name in names),
+        'bound': isinstance(record.get('bound', []), list),
+    }
+    return [field for field, holds in usable.items() if not holds]
+
+
+def read_grace(path: Path) -> dict | None:
+    """The record of the kept snapshots, or None. A damaged one is refused by the name of its file: nothing may be dropped, or
+    restored, on a guess."""
+    try:
+        record = read_json(path)
+    except ValueError:
+        problems = ['it is not JSON']
+    else:
+        if record is None:
+            return None
+        problems = grace_problems(record)
+    if problems:
+        raise ReleaseError('grace_record_invalid', EXIT_REFUSED,
+                           f'{path} is not a usable record of kept snapshots, so nothing was dropped; damaged or missing: '
+                           f'{", ".join(problems)} (deploy/release/README.md, "A damaged grace record")')
+    return record
 
 
 def cause_of(error: Exception) -> str:
@@ -412,6 +478,21 @@ class Releaser:
         """Every subprocess gets an explicit environment: a call that names none gets ``child_env``, which holds no token."""
         return self.runner(argv, env=self.child_env if env is None else env, **options)
 
+    def check_script(self, argv: list[str], **options) -> tuple[int, str]:
+        """Run one of a checkout's own scripts that only reads a few files, or renders them into its own folder: it can be killed
+        at any moment and run again, so one that hangs is ended, by one name whichever it is. The services and the worker may be
+        stopped meanwhile. The README says which commands have no ceiling and why ("Commands without a ceiling")."""
+        try:
+            code, output = self.run_command(argv, timeout=CHECK_SCRIPT_TIMEOUT_SECONDS, **options)
+        except CommandFailed as error:
+            if error.returncode != TIMED_OUT:
+                raise
+            code, output = TIMED_OUT, ''
+        if code == TIMED_OUT:
+            raise ReleaseError('check_script_timed_out', EXIT_REFUSED,
+                               f'{" ".join(argv)} did not end within {CHECK_SCRIPT_TIMEOUT_SECONDS} seconds')
+        return code, output
+
     # --- results and state files -----------------------------------------------------------------------
     def finish(self, code: int, result: str) -> int:
         self.log(f'RESULT: {result}')
@@ -437,12 +518,7 @@ class Releaser:
                 raise FencePersistenceError(path) from error
         run = read_json(path)
         if run is not None:
-            snapshots = run.get('snapshots', {})
-            if not isinstance(snapshots, dict) or not all(
-                isinstance(copy, dict) and type(copy.get('oid')) is int and copy['oid'] > 0
-                and (database == CONTROL_DB or (type(copy.get('filestoreInode')) is int and copy['filestoreInode'] > 0))
-                for database, copy in snapshots.items()
-            ):
+            if not snapshots_identified(run.get('snapshots', {})):
                 reason = 'run_journal_unsupported'
                 halted = read_json(self.file('halted.json')) or {}
                 if (halted.get('reason'), halted.get('commit')) != (reason, run['commit']):
@@ -967,7 +1043,7 @@ class Releaser:
 
     def external_images(self, checkout: Path) -> list[str]:
         """Every third-party image the stacks run as ``reference@digest``, from the pins of the candidate's checkout."""
-        _, output = self.run_command(['python3', '-B', str(checkout / 'deploy/image_pins.py'), '--print-external'])
+        _, output = self.check_script(['python3', '-B', str(checkout / 'deploy/image_pins.py'), '--print-external'])
         return output.split()
 
     def extract(self, commit: str, target: Path) -> None:
@@ -1003,7 +1079,7 @@ class Releaser:
         root the proof chain before the first vendor build exists; with any vendor build the set is exactly the two mapped
         ones, never a partial set. A set never includes an image of the other one."""
         images = document['images']
-        _, output = self.run_command(['python3', '-B', str(checkout / 'deploy/image_pins.py'), '--print-builds'])
+        _, output = self.check_script(['python3', '-B', str(checkout / 'deploy/image_pins.py'), '--print-builds'])
         published = {}
         for line in output.splitlines():
             registry_image, reference = line.split('\t')[:2]
@@ -1357,8 +1433,10 @@ class Releaser:
         command = ['python3', '-B', '-m', 'deploy.stack.render', 'bundle', '--env-file', self.config['LIWAN_SHARED_ENV_FILE']]
         if release_env.exists():
             command += ['--env-file', str(release_env)]
-        code, output = self.run_command(command + ['--out', str(directory)], env={**self.child_env, 'PYTHONPATH': str(checkout)},
-                                        cwd=checkout, check=False)
+        # A render that is killed leaves a half bundle that nothing reads: it is not remembered here, and the folder is cleared
+        # before the next render of this commit, in this process or another.
+        code, output = self.check_script(command + ['--out', str(directory)], env={**self.child_env, 'PYTHONPATH': str(checkout)},
+                                         cwd=checkout, check=False)
         if code != 0:
             for line in output.splitlines()[-FAILURE_TAIL_LINES:]:
                 self.log('  ' + line)
@@ -1546,13 +1624,11 @@ class Releaser:
             checks.append((RESTORE_ODOO_CONFIG_KEY, restore_path, {**self.child_env, 'LIWAN_RESTORE_ROLE': '1'}))
         for key, path, env in checks:
             try:
-                self.run_command(['python3', '-B', validator, path], env=env, timeout=CHECK_SCRIPT_TIMEOUT_SECONDS)
-            except CommandFailed as error:
-                if error.returncode == TIMED_OUT:
-                    problem = f'was not checked: deploy/shared/validate_odoo_config.py of {checkout.name} did not end within {CHECK_SCRIPT_TIMEOUT_SECONDS} seconds'
-                else:
-                    problem = f'is rejected by deploy/shared/validate_odoo_config.py of {checkout.name}; fix the file before this release'
-                raise ReleaseError('odoo_config_invalid', EXIT_REFUSED, f'{path} ({key}) {problem}') from None
+                self.check_script(['python3', '-B', validator, path], env=env)
+            except CommandFailed:
+                raise ReleaseError('odoo_config_invalid', EXIT_REFUSED,
+                                   f'{path} ({key}) is rejected by deploy/shared/validate_odoo_config.py of '
+                                   f'{checkout.name}; fix the file before this release') from None
 
     def adopt_odoo_config(self) -> None:
         """The rendered config replaces the live one (owner, group and mode were set when it was rendered); a second call, after
@@ -2068,8 +2144,8 @@ class Releaser:
         except CommandFailed:
             raise ReleaseError('upgrade_failed') from None
         write_atomic(log, output)
-        code, _ = self.run_command(['python3', '-B', str(checkout / 'tools/upgrade_log_guard.py'), str(log)],
-                                   check=False)
+        code, _ = self.check_script(['python3', '-B', str(checkout / 'tools/upgrade_log_guard.py'), str(log)],
+                                    check=False)
         if code != 0:
             raise ReleaseError('upgrade_log_rejected')
         smoke = (checkout / 'deploy/odoo/upgrade_smoke.py').read_text(encoding='utf-8')
@@ -2372,13 +2448,13 @@ class Releaser:
             self.log(f'{label}: not built, {CONTROL_STATE_KEY} is unset; {fallback}')
             return
         try:
-            _, modules = self.run_command(['python3', '-B', str(checkout / RELEASE_MODULES_SCRIPT), '--release-modules',
-                                           '--root', str(checkout)], timeout=CHECK_SCRIPT_TIMEOUT_SECONDS)
+            _, modules = self.check_script(['python3', '-B', str(checkout / RELEASE_MODULES_SCRIPT), '--release-modules',
+                                            '--root', str(checkout)])
             _, output = self.run_command(
                 self.template_command(checkout, script, 'build') + ['--classification-dir', str(Path(state) / 'classifications'),
                                                                     '--modules', modules.strip()],
                 timeout=timeout)
-        except CommandFailed:
+        except (CommandFailed, ReleaseError):
             self.log(f'{label}: not built; {fallback}')
             return
         for line in output.splitlines():
@@ -2456,19 +2532,7 @@ class Releaser:
         return datetime.fromisoformat(now()) >= datetime.fromisoformat(record['expiresAt'])
 
     def kept_snapshots(self) -> dict | None:
-        """The record of the kept snapshots, or None. One that does not say what is kept until when is refused by the name of its
-        file: nothing may be dropped, or restored, on a guess."""
-        try:
-            record = read_json(self.pool.grace)
-            if record is not None:
-                record['previous']['commit']  # every answer names it
-                if datetime.fromisoformat(record['expiresAt']).tzinfo is None:
-                    raise ValueError('expiresAt has no time zone')
-        except (ValueError, KeyError, TypeError) as error:
-            raise ReleaseError('grace_record_invalid', EXIT_REFUSED,
-                               f'{self.pool.grace} is not a usable record of kept snapshots ({type(error).__name__}: {error}), so nothing was '
-                               'dropped; it needs previous.commit and an expiresAt with a zone, such as 2026-12-13T10:00:00+00:00') from None
-        return record
+        return read_grace(self.pool.grace)
 
     def drop_expired_grace(self) -> None:
         record = self.kept_snapshots()
@@ -2477,35 +2541,39 @@ class Releaser:
 
     def drop_grace(self, why: str) -> None:
         """Drop the kept snapshots and then their record: a crash in between leaves a record whose snapshots are gone, which
-        ``emergency-restore`` refuses (``grace_snapshots_missing``) and the next drop clears."""
-        record = read_json(self.pool.grace)
+        ``emergency-restore`` refuses (``grace_snapshots_missing``) and the next drop clears. Inside the period the first copy that
+        cannot be dropped stops the drop: while the rest is there, ``emergency-restore`` may still be possible."""
+        record = self.kept_snapshots()
         if record is None:
             return
         self.log(f'dropping the snapshots kept for {record["commit"]}: {why}')
-        self.drop_snapshots(record, self.pool.current.resolve())
+        self.drop_snapshots(record, self.pool.current.resolve(), stop_at_failure=not self.grace_expired(record))
         unlink_synced(self.pool.grace)
 
-    def drop_snapshots(self, run: dict, checkout: Path) -> None:
+    def drop_snapshots(self, run: dict, checkout: Path, *, stop_at_failure: bool = False) -> None:
         """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
         after a commit, and a tenant deleted since may have no live database at all. A copy that is already gone counts as
-        dropped. One that cannot be dropped keeps no other: every copy is tried, and the error at the end names each that stayed."""
-        stayed = []
-
-        def attempt(copy: str, drop: Callable[[], object]) -> None:
-            try:
-                drop()
-            except (ReleaseError, CommandFailed, OSError) as error:
-                stayed.append(f'{copy} ({cause_of(error)})')
-
+        dropped. One that cannot be dropped keeps no other, unless ``stop_at_failure``: every copy is tried, and the error at the end
+        names each that stayed."""
+        drops = []
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
             copy = databases.snapshot_name(item['database'])
-            attempt(copy, partial(self.psql, checkout, f'DROP DATABASE IF EXISTS {identifier(copy)} WITH (FORCE);\n',
-                                  control=item['control']))
+            drops.append((copy, partial(self.psql, checkout, f'DROP DATABASE IF EXISTS {identifier(copy)} WITH (FORCE);\n',
+                                        control=item['control'])))
             if item['filestore']:
-                attempt(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX,
-                        partial(databases.remove_filestore_copy, Path(item['filestore'])))
+                drops.append((item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX,
+                              partial(databases.remove_filestore_copy, Path(item['filestore']))))
+        stayed = []
+        for copy, drop in drops:
+            try:
+                drop()
+            except (ReleaseError, CommandFailed, OSError) as error:
+                stayed.append(f'{copy} ({cause_of(error)})')
+                if stop_at_failure:
+                    stayed.append('none after it was tried, because the period has not ended')
+                    break
         if stayed:
             raise ReleaseError('snapshot_grace_drop_failed', detail=f'snapshot copies not removed: {"; ".join(stayed)}')
 
@@ -3147,9 +3215,13 @@ def status_report(plan: pools.Plan, only: str | None = None) -> dict:
         entry = {name: read_json(pool.state / f'{name}.json') for name in ('served', 'run', 'halted')}
         if entry['run']:
             entry['run'] = {key: entry['run'][key] for key in ('commit', 'ref', 'phase', 'updatedAt')}
-        grace = read_json(pool.grace)
-        entry['grace'] = grace and {'commit': grace['commit'], 'previous': grace['previous']['commit'], 'snapshots': sorted(grace['snapshots']),
-                                    'committedAt': grace['committedAt'], 'expiresAt': grace['expiresAt']}
+        try:
+            grace = read_grace(pool.grace)
+        except ReleaseError as error:  # the rest of the pool's state is what an operator needs to see then
+            entry['grace'] = {'invalid': error.detail}
+        else:
+            entry['grace'] = grace and {'commit': grace['commit'], 'previous': grace['previous']['commit'], 'snapshots': sorted(grace['snapshots']),
+                                        'committedAt': grace['committedAt'], 'expiresAt': grace['expiresAt']}
         report['pools'][pool.id] = entry
     return report
 

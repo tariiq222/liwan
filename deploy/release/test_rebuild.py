@@ -778,12 +778,27 @@ class RebuildTest(unittest.TestCase):
     def start_over(self, *names):
         """README, "Starting over with the restored databases in place", up to the second call."""
         case = self.case
-        case.alerts.clear()  # the failure's own alert was sent when it ended
-        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+        cleared = 'nothing to do: the halt record is cleared and no run is unfinished'
+        self.assertIn(f'`{cleared}`', case.README)
+        for _repeat in range(3):
+            case.main('rollback', '--environment', 'staging')
+            if case.result() == cleared:
+                break
+        self.assertEqual(case.result(), cleared)
+        case.alerts.clear()  # the failure's own alerts were sent when it ended
         self.allow_connections('false', *names)
         self.assertEqual(self.rebuild(), release.EXIT_HALTED, case.result())
         self.assertEqual(case.result(), f'waiting {NEW} restore')
         self.allow_connections('true', *names)
+
+    def test_a_rebuild_killed_past_the_stop_starts_over_once_rollback_has_cleared_the_halt_it_makes(self):
+        for phase in ('stopping', 'snapshotted', 'upgrading', 'starting'):
+            with self.subTest(phase=phase):
+                self.setUp()
+                self.waiting()
+                self.killed_after(phase)
+                self.start_over('tenant_one')
+                self.committed(tenants=len(self.upgrades()) + 1)
 
     def test_a_first_call_beside_open_restored_databases_is_refused_by_name_and_the_start_over_still_works(self):
         case = self.case

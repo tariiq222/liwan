@@ -77,6 +77,9 @@ def halted_entry(record: dict | None) -> dict | None:
 
 
 def grace_entry(record: dict | None) -> dict | None:
+    """The contract has no word for a damaged record, and ``null`` would say that nothing is kept: the report is refused by name."""
+    if record and 'invalid' in record:
+        raise ReleaseError('grace_record_invalid', EXIT_FAILED)
     return record and {'commit': matching(COMMIT, record['commit']), 'previous': matching(COMMIT, record['previous']),
                        'committedAt': instant(record['committedAt']), 'expiresAt': instant(record['expiresAt'])}
 

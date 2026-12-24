@@ -6126,12 +6126,48 @@ class ReleaseTest(unittest.TestCase):
         folder.symlink_to(moved)
         self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-        self.assertIn(f'its folder is reached through a symbolic link: {str(folder)!r}', self.last_detail())
+        self.assertIn(f'its folder is a symbolic link: {str(folder)!r}', self.last_detail())
         self.assertTrue((moved / 'tenant_one.pre/f').exists() and self.pool.grace.exists())
         folder.unlink()
         moved.rename(folder)
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
         self.assertFalse((folder / 'tenant_one.pre').exists() or self.pool.grace.exists())
+
+    def test_a_volume_that_was_moved_and_linked_still_loses_its_expired_copies(self):
+        self.committed()
+        self.pass_hours(24)
+        data = (self.root / 'data').resolve()
+        data.rename(data.with_name('bigdisk'))
+        data.symlink_to(data.with_name('bigdisk'))
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse((data.with_name('bigdisk') / 'filestore/tenant_one.pre').exists() or self.pool.grace.exists())
+        self.assertTrue((data.with_name('bigdisk') / 'filestore/tenant_one/f').exists())
+
+    def test_a_copy_that_was_removed_by_hand_counts_as_dropped_behind_any_link(self):
+        self.committed()
+        self.pass_hours(24)
+        folder, moved = (self.root / 'data/filestore').resolve(), self.root.resolve() / 'moved'
+        folder.rename(moved)
+        folder.symlink_to(moved)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        shutil.rmtree(moved / 'tenant_one.pre')
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse(self.pool.grace.exists())
+
+    def test_a_drop_inside_the_period_stops_at_the_first_failure_and_the_emergency_restore_still_works(self):
+        self.two_tenants()
+        self.committed()
+        self.tags['release/19.0.1.0.8'] = self.THIRD
+        self.document = document(self.THIRD)
+        self.undroppable = {databases.snapshot_name(name) for name in ('tenant_one', 'tenant_two', 'liwan_control')}
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back snapshot_grace_drop_failed')
+        self.assertIn('none after it was tried', self.log_stream.getvalue())
+        self.assert_every_copy_is_kept('tenant_one', 'tenant_two')
+        self.undroppable = set()
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        self.assertEqual(self.served(), OLD)
 
     def test_every_other_copy_is_dropped_when_some_cannot_be_and_each_that_stayed_is_named(self):
         self.two_tenants()
@@ -6164,6 +6200,30 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.kept_snapshot_databases(), [databases.snapshot_name('tenant_one')])
         self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
 
+    README = (REPOSITORY / 'deploy/release/README.md').read_text(encoding='utf-8')
+
+    def test_the_readme_names_the_copies_of_a_lost_record_as_the_release_does(self):
+        section = self.README.split('### A damaged grace record')[1].split('\n## ')[0]
+        pattern = re.search(r"datname ~ '([^']+)'", section).group(1)
+        for name in ('tenant_one', 'liwan_control'):
+            self.assertRegex(databases.snapshot_name(name), pattern)
+            self.assertNotRegex(name, pattern)
+        self.assertIn('/filestore/*' + databases.FILESTORE_SNAPSHOT_SUFFIX, section)
+        self.assertIn(f'docker exec {release.CONTROL_PROJECT}-control-db-1 psql -U {release.CONTROL_DB_USER} -d postgres', section)
+        self.assertIn(f'-db-1 psql -U {release.POSTGRES_ADMIN_ROLE} -d postgres', section)
+        self.committed()
+        self.pool.grace.write_text('x')
+        for name in [name for name in self.postgres.databases if re.search(pattern, name)]:
+            sql = re.search(r'DROP DATABASE .*? WITH \(FORCE\)', section).group(0).replace('\\"', '"').replace('<name>', name)
+            self.assertEqual(self.postgres.run(sql + ';\n', self), (0, ''))
+        for copy in (self.root / 'data').glob('filestore/*.pre'):
+            shutil.rmtree(copy)
+        self.pool.grace.unlink()
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertLessEqual({'tenant_one', 'liwan_control'}, self.postgres.databases)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertEqual(self.result(), 'nothing to do: no snapshots are kept')
+
     def damage_the_grace_record(self, damage):
         record = self.grace()
         if callable(damage):
@@ -6172,36 +6232,91 @@ class ReleaseTest(unittest.TestCase):
         else:
             self.pool.grace.write_text(damage)
 
-    DAMAGED_GRACE = {'no expiry': lambda record: record.pop('expiresAt'), 'not a time': lambda record: record.update(expiresAt='soon'),
-                     'a number': lambda record: record.update(expiresAt=5),
-                     'no zone': lambda record: record.update(expiresAt='2026-12-13T10:00:00'),
-                     'no previous release': lambda record: record.pop('previous'), 'not JSON': 'x', 'not an object': '[]'}
+    DAMAGED_GRACE = {
+        'not JSON': 'x', 'not an object': '[]', 'an empty object': '{}',
+        **{f'no {field}': lambda record, field=field: record.pop(field) for field in (
+            'commit', 'ref', 'previous', 'previousReleaseEnv', 'committedAt', 'expiresAt', 'tenants', 'snapshots', 'access')},
+        'an expiry that is no time': lambda record: record.update(expiresAt='soon'),
+        'an expiry that is a number': lambda record: record.update(expiresAt=5),
+        'an expiry without a zone': lambda record: record.update(expiresAt='2026-12-13T10:00:00'),
+        'a previous release without its commit': lambda record: record['previous'].pop('commit'),
+        'no snapshot of one database': lambda record: record['snapshots'].pop('liwan_control'),
+        'a snapshot without its oid': lambda record: record['snapshots']['tenant_one'].pop('oid'),
+        'a snapshot of no tenant': lambda record: record['tenants'].clear(),
+        'a tenant without its database': lambda record: record['tenants'][0].pop('database'),
+        'a filestore that is not the tenant\'s': lambda record: record['tenants'][0].update(filestore='/srv/other'),
+        'no access of one database': lambda record: record['access'].pop('tenant_one'),
+        'a bound list that is none': lambda record: record.update(bound='tenant_one')}
 
     def test_a_grace_record_that_cannot_be_read_never_hides_an_unfinished_run(self):
-        for name, damage in self.DAMAGED_GRACE.items():
+        for name in ('not JSON', 'an empty object', 'no expiresAt', 'an expiry without a zone', 'no snapshots'):
             with self.subTest(name):
                 self.setUp()
                 self.committed()
                 self.interrupted('upgrading')
-                self.damage_the_grace_record(damage)
+                self.damage_the_grace_record(self.DAMAGED_GRACE[name])
                 commands = self.assert_prune_is_refused_for_the_run('is unfinished in phase upgrading', f'{self.pool.grace} is not a usable record')
                 self.assertEqual([command[0] for command in commands], ['run', 'rollback'])
 
     def test_a_grace_record_that_cannot_be_read_is_refused_by_its_file_and_drops_nothing(self):
         emergency = ('emergency-restore', '--environment', 'staging', '--release', NEW)
         for name, damage in self.DAMAGED_GRACE.items():
+            self.setUp()
+            self.committed()
+            self.pass_hours(100)
+            self.damage_the_grace_record(damage)
+            stops, damaged = len(self.worker_mutations()), self.pool.grace.read_bytes()
             for argv in (('prune-snapshots', '--environment', 'staging'), ('run', '--environment', 'staging'), emergency):
                 with self.subTest(name, command=argv[0]):
-                    self.setUp()
-                    self.committed()
-                    self.pass_hours(100)
-                    self.damage_the_grace_record(damage)
-                    stops = len(self.worker_mutations())
                     self.assertEqual(self.main(*argv), release.EXIT_REFUSED)
                     self.assertEqual(self.result(), 'refused grace_record_invalid')
                     self.assertIn(f'{self.pool.grace} is not a usable record', self.last_detail())
                     self.assert_every_copy_is_kept('tenant_one')
-                    self.assertEqual((self.served(), len(self.worker_mutations())), (NEW, stops))
+                    self.assertEqual((self.served(), len(self.worker_mutations()), self.pool.grace.read_bytes()), (NEW, stops, damaged))
+
+    def test_a_resumed_prepare_refuses_a_damaged_grace_record_and_ends_the_run(self):
+        for name in ('not JSON', 'no commit', 'no snapshots'):
+            with self.subTest(name):
+                self.setUp()
+                self.committed()
+                self.tags['release/19.0.1.0.8'] = self.THIRD
+                self.document = document(self.THIRD)
+                with mock.patch.object(release.Releaser, 'prepare', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    self.main()
+                self.damage_the_grace_record(self.DAMAGED_GRACE[name])
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused grace_record_invalid')
+                self.assert_every_copy_is_kept('tenant_one')
+                self.assertEqual((self.served(), self.worker_running, (self.state / 'run.json').exists()), (NEW, True, False))
+
+    def test_every_record_the_release_writes_is_usable(self):
+        for tenants in (1, 2):
+            for hours, bound in (('1', True), ('720', False)):
+                with self.subTest(tenants=tenants, hours=hours, bound=bound):
+                    self.setUp()
+                    if tenants == 2:
+                        self.two_tenants()
+                    self.append_config(f'{release.GRACE_HOURS_KEY}={hours}')
+                    self.committed()
+                    if not bound:
+                        self.without_bound(self.pool.grace)
+                    self.assertEqual(release.grace_problems(self.grace()), [])
+
+    def test_status_reports_a_damaged_grace_record_and_everything_else(self):
+        for name, damage in self.DAMAGED_GRACE.items():
+            with self.subTest(name):
+                self.setUp()
+                self.committed()
+                release.write_json(self.state / 'run.json', {'commit': self.THIRD, 'ref': 'refs/tags/x', 'phase': 'captured', 'updatedAt': self.clock,
+                                                             'previous': None})
+                release.write_json(self.state / 'halted.json', {'reason': 'some_reason', 'commit': NEW})
+                self.damage_the_grace_record(damage)
+                with mock.patch('sys.stdout', new=io.StringIO()) as out:
+                    self.assertEqual(self.main('status', '--environment', 'staging'), release.EXIT_HALTED)
+                entry = json.loads(out.getvalue())['pools']['default']
+                self.assertEqual((entry['served']['commit'], entry['run']['phase'], entry['halted']['reason']), (NEW, 'captured', 'some_reason'))
+                self.assertEqual(list(entry['grace']), ['invalid'])
+                self.assertIn(f'{self.pool.grace} is not a usable record', entry['grace']['invalid'])
 
     def replace_a_copy_by_a_link(self):
         """The copy of ``tenant_one`` is a link to a folder that is not the release's."""
@@ -7061,22 +7176,76 @@ class ReleaseTest(unittest.TestCase):
         self.assert_all_lockable()
 
     # --- a checkout's own check script does not end ---------------------------------------------------------------------
-    def test_a_config_check_that_hangs_is_refused_before_the_stop_and_halts_a_rollback(self):
-        def matches(commit):
-            return lambda argv: argv[2:3] == [str(self.paths.releases / commit / 'deploy/shared/validate_odoo_config.py')]
+    def test_a_check_script_that_hangs_in_prepare_is_refused_before_anything_stops(self):
+        for script in ('deploy/shared/validate_odoo_config.py', '--print-builds', '--print-external', 'deploy.stack.render'):
+            with self.subTest(script):
+                self.setUp()
+                with self.hanging(lambda argv, script=script: script in ' '.join(argv)) as expired:
+                    self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual((self.result(), expired), ('refused check_script_timed_out', [release.CHECK_SCRIPT_TIMEOUT_SECONDS]))
+                self.assertIn(f'did not end within {release.CHECK_SCRIPT_TIMEOUT_SECONDS} seconds', self.log_stream.getvalue())
+                self.assert_the_served_release_has_its_worker('committed')
+                self.assertEqual(self.main(), release.EXIT_OK)
 
-        with self.hanging(matches(NEW)) as expired:
-            self.assertEqual(self.main(), release.EXIT_REFUSED)
-        self.assertEqual(self.result(), 'refused odoo_config_invalid')
-        self.assertIn(f'did not end within {release.CHECK_SCRIPT_TIMEOUT_SECONDS} seconds', self.log_stream.getvalue())
-        self.assert_the_served_release_has_its_worker('committed')
-        self.fail_health = True
-        with self.hanging(matches(OLD)) as in_rollback:
-            self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
-        self.assertEqual(self.result(), 'halted odoo_config_invalid')
-        self.assertEqual(expired + in_rollback, [release.CHECK_SCRIPT_TIMEOUT_SECONDS] * 2)
-        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+    def test_an_upgrade_log_check_that_hangs_rolls_the_release_back(self):
+        with self.hanging(lambda argv: 'tools/upgrade_log_guard.py' in ' '.join(argv)) as expired:
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual((self.result(), expired), ('rolled back check_script_timed_out', [release.CHECK_SCRIPT_TIMEOUT_SECONDS]))
         self.assertEqual((self.served(), self.worker_running), (OLD, True))
+
+    def test_a_check_script_that_hangs_in_a_rollback_halts_it_and_rollback_finishes(self):
+        for script in ('deploy/shared/validate_odoo_config.py', 'deploy.stack.render'):
+            with self.subTest(script):
+                self.setUp()
+                if script == 'deploy.stack.render':  # a run reuses its bundles, so only a rollback in a new process renders again
+                    self.interrupted('upgrading')
+                else:
+                    self.fail_health = True
+                with self.hanging(lambda argv, script=script: script in ' '.join(argv)
+                                  and self.phase_record().get('phase') == 'rolling_back') as expired:
+                    self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+                self.assertEqual((self.result(), set(expired)), ('halted check_script_timed_out', {release.CHECK_SCRIPT_TIMEOUT_SECONDS}))
+                self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+                self.assertEqual((self.served(), self.worker_running), (OLD, True))
+
+    def test_a_render_that_was_killed_half_way_is_never_used(self):
+        """Its folder is cleared before the next render, by the same process and by the next one."""
+        checkout = self.paths.releases / OLD
+        real, killed = self.runner.answer, []
+
+        def half_way(argv, stdin):
+            if 'deploy.stack.render' not in argv or killed:
+                return real(argv, stdin)
+            out = Path(argv[argv.index('--out') + 1])
+            code, output = real(argv, stdin)  # everything is written, the manifest too; then one file is cut short
+            (out / 'compose.yml').write_text('services: {}\n')
+            (out / 'left-over').write_text('x')
+            killed.append(out)
+            return (release.TIMED_OUT, output) if code == 0 else (code, output)
+
+        def releaser():
+            return release.Releaser('staging', release.load_config(self.paths, 'staging'), self.paths, self.runner,
+                                    make_log([], self.log_stream), self.environ, self.machine, plan=self.plan, pool=self.pool)
+
+        for another_process in (False, True):
+            with self.subTest(another_process=another_process), mock.patch.object(self.runner, 'answer', half_way):
+                killed.clear()
+                first = releaser()
+                with self.assertRaises(release.ReleaseError) as caught:
+                    first.stack(checkout, self.pool.release_env)
+                self.assertEqual(caught.exception.reason, 'check_script_timed_out')
+                bundle = (releaser() if another_process else first).stack(checkout, self.pool.release_env)
+                self.assertNotEqual(bundle.compose.read_text(), 'services: {}\n')
+                self.assertFalse((killed[0] / 'left-over').exists())
+
+    def test_a_listing_that_hangs_in_the_cleanup_leaves_the_run_for_the_next_one(self):
+        with self.hanging(lambda argv: argv[0] == 'node' and '--list' in argv and self.phase_record().get('phase') == 'cleanup'):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} tenant_registry_unavailable')
+        self.assertEqual((self.served(), self.worker_running, self.pool.marker.exists()), (NEW, True, False))
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assert_every_copy_is_kept('tenant_one')
 
     def test_a_module_list_that_hangs_costs_the_templates_and_never_the_release(self):
         with self.hanging(lambda argv: release.RELEASE_MODULES_SCRIPT in ' '.join(argv)) as expired:
