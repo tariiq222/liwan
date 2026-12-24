@@ -7,7 +7,7 @@ import { deletionErrorKey, formatSubscriptionMoney, hasTrialPreview, orderOutcom
 import { entitledFeaturePrefixes } from '@liwan/commercial-ui/app/utils/entitlementApps'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t, te, locale } = useI18n(); const api = useSubscriptionApi(); const { can, readOnly, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t, te, locale } = useI18n(); const api = useSubscriptionApi(); const { can, readOnly, rootCompany, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 const { can: canAccess } = useAccess()
 const isMissing = (cause: any) => (cause?.statusCode ?? cause?.status ?? cause?.response?.status) === 404
@@ -124,6 +124,7 @@ definePageMeta({ middleware: 'customer-commercial' })
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" />
     <SharedPageState v-else :loading="pending && !data" :error="error" @retry="refresh">
+      <SubscriptionSupportNotice v-if="vendorSupport" class="mb-(--liwan-gap-card)" />
       <div v-if="data && !data.sub" class="grid gap-(--liwan-gap-card)">
         <SharedRecordSection variant="panel" :title="t('subscription.summary.plan')">
           <p class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>
@@ -131,7 +132,7 @@ definePageMeta({ middleware: 'customer-commercial' })
         </SharedRecordSection>
       </div>
       <div v-else-if="data && data.sub" class="grid gap-(--liwan-gap-card)">
-        <UAlert v-if="readOnly" color="info" variant="subtle" :title="t('subscription.trialEnd.accountReadOnly')" />
+        <UAlert v-if="readOnly && !vendorSupport" color="info" variant="subtle" :title="t('subscription.trialEnd.accountReadOnly')" />
         <SubscriptionTrialEndPanel
           v-if="data.trial"
           :preview="data.trial"
@@ -191,13 +192,13 @@ definePageMeta({ middleware: 'customer-commercial' })
         </SharedRecordSection>
         <UAlert v-if="data.sub.cancellation" data-testid="cancelled-banner" color="warning" variant="subtle" icon="i-lucide-calendar-x" :title="t('subscription.cancel.endsTitle', { lastDay: formatDate(dayBefore(data.sub.cancellation.effective_on), 'Asia/Riyadh') })" :description="t('subscription.cancel.endsBody')" />
         <SharedRecordSection v-if="data.sub.cancellation || data.sub.cancellable" variant="panel" :title="t('subscription.cancel.title')">
-          <SubscriptionCancelPanel :cancellation="data.sub.cancellation ?? null" :cancellable="data.sub.cancellable ?? false" :renewal-on="data.sub.renewal_at" :can-manage="can('subscription.manage')"
+          <SubscriptionCancelPanel :cancellation="data.sub.cancellation ?? null" :cancellable="data.sub.cancellable ?? false" :renewal-on="data.sub.renewal_at" :can-manage="can('subscription.manage')" :vendor-support="vendorSupport"
             :pending="cancelBusy" :hydrated="hydrated" :error="cancelError" @cancel="changeCancellation('cancel', $event)" @resume="changeCancellation('resume')" />
         </SharedRecordSection>
         <ShellTeamRequestEntry :kinds="requestKinds" />
         <SharedRecordSection variant="panel" :title="t('subscription.paymentMethod.title')" data-testid="payment-method">
           <SubscriptionPaymentMethodPanel :card="data.sub.auto_renew.payment_method" :auto-renew="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :pending="removeBusy" :hydrated="hydrated" :remove-failure="removeFailure" @remove="removeCard">
-            <SubscriptionAutoRenewControl :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
+            <SubscriptionAutoRenewControl :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :vendor-support="vendorSupport" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
             <UAlert v-if="arError" color="error" variant="subtle" :title="t('errors.generic')" />
           </SubscriptionPaymentMethodPanel>
         </SharedRecordSection>

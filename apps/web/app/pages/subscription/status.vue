@@ -3,7 +3,7 @@ import { subscriptionDisplayState } from '@liwan/commercial-contracts'
 import { clearPaymentStarted, payPath, paymentWasStarted } from '@/utils/cardPayment'
 import { invoiceUnderReview, orderOutcome, refusalCode, refusalKey, subscriptionStateBadge } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 const orderId = computed(() => String(route.query.order ?? ''))
 // Read-only: this page only calls GET subscription. A refresh can never create an order or payment attempt.
@@ -110,6 +110,7 @@ definePageMeta({ middleware: 'customer-commercial' })
             <UFormField :label="t('subscription.status.cancel.reason')" :error="cancelReasonError" required class="mt-3"><UTextarea v-model="cancelReason" :maxlength="1000" :disabled="!hydrated || cancelBusy" class="w-full" /></UFormField>
           </SharedInlineConfirm>
           <UAlert v-if="cancelError" color="error" variant="subtle" role="alert" :title="cancelError" />
+          <SubscriptionSupportNotice v-if="vendorSupport && outcome === 'awaiting_payment' && !underReview" />
           <div class="flex flex-wrap gap-2">
             <UButton v-if="canCancel && !cancelOpen" color="error" variant="outline" :disabled="!hydrated" @click="cancelOpen = true">{{ t('subscription.status.cancel.action') }}</UButton>
             <UButton v-if="canRetry && order" :to="payPath(order.id)" data-testid="pay-order">{{ t('subscription.status.retryPayment') }}</UButton>

@@ -3,7 +3,7 @@ import { canonicalPayRedirect, CARD_CONSENT_KEY, type CardFormSession, clearPaym
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { formatSubscriptionMoney, invoiceUnderReview, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t, locale } = useI18n(); const toast = useToast(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t, locale } = useI18n(); const toast = useToast(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 const canPay = computed(() => can('subscription.manage'))
 // A branch session reads the order but buys nothing: the purchase is the root company's alone (owner decision 2026-11-29).
@@ -127,7 +127,9 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
           </SharedPropertiesPanel>
         </SharedRecordSection>
 
-        <div v-if="staleCheckout" class="space-y-3" data-testid="pay-checkout-expired">
+        <SubscriptionSupportNotice v-if="vendorSupport" />
+
+        <div v-else-if="staleCheckout" class="space-y-3" data-testid="pay-checkout-expired">
           <UAlert color="warning" variant="subtle" role="alert" :title="t('subscription.pay.checkoutExpired.title')" :description="t('subscription.pay.checkoutExpired.description')" />
           <UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>
         </div>

@@ -12,6 +12,8 @@ const props = withDefaults(defineProps<{
   audience: LockedAudience
   /** A page of the application the user can still read; null when the application is not readable. */
   dataPath: string | null
+  /** The vendor support account: it reads why here instead of being sent to an administrator. */
+  vendorSupport?: boolean
   /** The shell shows the heading; the standalone card already carries the title. */
   heading?: boolean
 }>(), { heading: true })
@@ -32,7 +34,8 @@ onMounted(() => headingEl.value?.focus())
     <h1 v-if="heading" id="locked-application-title" ref="headingEl" tabindex="-1" class="text-xl font-semibold text-highlighted outline-none">{{ t(`subscription.locked.title.${titleKey}`, { app }) }}</h1>
     <p class="text-sm text-default" data-testid="locked-cause">{{ t(`subscription.locked.cause.${causeKey}`, { app }) }}</p>
     <p v-if="dataPath && !demo" class="text-sm text-muted" data-testid="locked-readable">{{ t('subscription.locked.readable') }}</p>
-    <p v-if="!demo && audience === 'member'" class="text-sm text-muted" data-testid="locked-ask-admin">{{ t(pays ? 'subscription.locked.askSubscriptionManager' : 'subscription.locked.askAdmin') }}</p>
+    <SubscriptionSupportNotice v-if="!demo && vendorSupport && audience !== 'non_saas'" class="text-start" />
+    <p v-else-if="!demo && audience === 'member'" class="text-sm text-muted" data-testid="locked-ask-admin">{{ t(pays ? 'subscription.locked.askSubscriptionManager' : 'subscription.locked.askAdmin') }}</p>
     <p v-else-if="!demo && audience === 'non_saas'" class="text-sm text-muted" data-testid="locked-ask-admin">{{ t('subscription.locked.askAdmin') }}</p>
     <div v-if="demo || manages || dataPath" class="mt-2 flex flex-wrap justify-center gap-2">
       <UButton v-if="demo" to="/demo/quote" icon="i-lucide-send" :label="t('subscription.locked.actions.quote')" />

@@ -20,7 +20,8 @@ const ShellTeamRequestEntry = Vue.defineComponent({
   props: { kinds: { type: Array, required: true }, application: { type: String, default: '' } },
   setup: props => () => Vue.h('i', { 'data-request': props.kinds.join(','), 'data-application': props.application }),
 })
-const render = (props: Record<string, unknown>) => renderShared(component, { ...base, ...props }, {}, { messages, stubs: { ShellTeamRequestEntry }, globals: { useTemplateRef: Vue.useTemplateRef, onMounted: Vue.onMounted } })
+const SubscriptionSupportNotice = Vue.defineComponent({ setup: () => () => Vue.h('i', { 'data-support-notice': '' }) })
+const render = (props: Record<string, unknown>) => renderShared(component, { ...base, ...props }, {}, { messages, stubs: { ShellTeamRequestEntry, SubscriptionSupportNotice }, globals: { useTemplateRef: Vue.useTemplateRef, onMounted: Vue.onMounted } })
 
 describe('LockedApplication', () => {
   it('gives a manager one plans action when the application is not in the plan', async () => {
@@ -46,6 +47,16 @@ describe('LockedApplication', () => {
     const suspended = await render({ audience: 'member', cause: 'payment_suspended' })
     expect(suspended).toContain('A-subscription')
     expect(suspended).not.toContain('href="/subscription')
+  })
+
+  it('tells vendor support why, in place of the ask-your-administrator line, and only where a subscription exists', async () => {
+    for (const cause of ['not_in_plan', 'payment_suspended', 'read_only']) {
+      const html = await render({ audience: 'member', vendorSupport: true, cause })
+      expect(html).toContain('data-support-notice')
+      for (const absent of ['A-admin', 'A-subscription', 'href="/subscription']) expect(html).not.toContain(absent)
+    }
+    expect(await render({ cause: 'not_enabled', audience: 'non_saas', vendorSupport: true })).toContain('A-admin')
+    expect(await render({ audience: 'member' })).not.toContain('data-support-notice')
   })
 
   it('offers existing data, read-only, only when a data path exists', async () => {

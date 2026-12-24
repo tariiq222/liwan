@@ -2,7 +2,7 @@
 import type { SubscriptionCancellation } from '@liwan/commercial-contracts'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { dayBefore } from '@/utils/subscription'
-const props = defineProps<{ cancellation: SubscriptionCancellation | null; cancellable: boolean; renewalOn: string | null; canManage: boolean; pending?: boolean; hydrated?: boolean; error?: string }>()
+const props = defineProps<{ cancellation: SubscriptionCancellation | null; cancellable: boolean; renewalOn: string | null; canManage: boolean; vendorSupport?: boolean; pending?: boolean; hydrated?: boolean; error?: string }>()
 const emit = defineEmits<{ cancel: [reason: string | undefined]; resume: [] }>()
 const { t } = useI18n()
 const confirming = ref(false)
@@ -23,12 +23,12 @@ watch(() => props.cancellation, (value) => {
   <div class="space-y-3" data-slot="cancel-panel">
     <template v-if="cancellation">
       <p class="text-sm text-muted">{{ t(`subscription.cancel.requestedBy.${cancellation.requested_by}`, { date: formatDate(cancellation.requested_at, 'Asia/Riyadh') }) }}</p>
-      <p v-if="!canManage" class="text-sm text-muted">{{ t('subscription.cancel.readOnly') }}</p>
+      <p v-if="!canManage" class="text-sm text-muted">{{ t(vendorSupport ? 'subscription.support.title' : 'subscription.cancel.readOnly') }}</p>
       <UButton v-else :disabled="blocked" :loading="pending" @click="emit('resume')">{{ t('subscription.cancel.resume') }}</UButton>
     </template>
     <template v-else-if="cancellable">
       <p class="text-sm text-muted">{{ t('subscription.cancel.intro', { date: endDate }) }}</p>
-      <p v-if="!canManage" class="text-sm text-muted">{{ t('subscription.cancel.readOnly') }}</p>
+      <p v-if="!canManage" class="text-sm text-muted">{{ t(vendorSupport ? 'subscription.support.title' : 'subscription.cancel.readOnly') }}</p>
       <UButton v-else-if="!confirming" color="neutral" variant="outline" :disabled="blocked" @click="confirming = true">{{ t('subscription.cancel.open') }}</UButton>
       <SharedInlineConfirm
         v-else

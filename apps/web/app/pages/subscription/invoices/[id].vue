@@ -2,7 +2,7 @@
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 import { invoiceLinesView } from '@liwan/commercial-ui/app/utils/invoiceDocument'
 import { bankTransferOutcome, formatSubscriptionMoney, invoiceDueOn, invoiceWantsTransfer, refusalCode, refusalKey, riyadhToday, transferClaimState, transferNotice } from '@/utils/subscription'
-const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('billing.read'))
 const id = computed(() => String(route.params.id ?? ''))
 // Another tenant's invoice id answers 404 from the BFF/control plane; SharedPageState shows "not found", never the data.
@@ -109,6 +109,7 @@ definePageMeta({ middleware: 'customer-commercial' })
         </form>
         <UAlert v-if="claimError" class="mt-3" color="error" variant="subtle" role="alert" :title="claimError" data-testid="bank-transfer-claim-error" />
       </SharedRecordSection>
+      <SubscriptionSupportNotice v-else-if="transfer && vendorSupport && !underReview" />
     </template>
   </SharedRecordPage>
 </template>

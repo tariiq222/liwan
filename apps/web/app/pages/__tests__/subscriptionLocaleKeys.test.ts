@@ -33,6 +33,7 @@ const FILES = [
   'app/components/subscription/UsagePanel.vue',
   'app/components/subscription/TrialEndPanel.vue',
   'app/components/subscription/BranchSummary.vue',
+  'app/components/subscription/SupportNotice.vue',
 ]
 const literalKeys = (path: string) => [...read(path).matchAll(/\bt\('([a-zA-Z][\w.]*)'/g)].map(match => match[1]!)
 
@@ -67,7 +68,7 @@ describe('subscription translations resolve', () => {
   it('has the keys the dynamic lookups build (state, pay kind, cadence, settled details, refusals)', () => {
     const keys = ['subscription.state.freeBase', 'subscription.summary.subscribeNow', 'subscription.pay.kinds.first_payment', 'subscription.pay.period', 'subscription.pay.periodRange',
       'subscription.pay.trialPaidStarts', 'subscription.trialEnd.details.settledConverted', 'subscription.trialEnd.cadence.month', 'subscription.trialEnd.cadence.year', 'subscription.cadence.month', 'subscription.cadence.year',
-      'subscription.change.usageUnavailable', 'subscription.change.downgradeBelowUsage']
+      'subscription.change.usageUnavailable', 'subscription.change.downgradeBelowUsage', 'subscription.support.title', 'subscription.cancel.readOnly', 'subscription.autoRenew.readOnly']
     for (const key of keys) { expect(locales.ar.has(key), `ar ${key}`).toBe(true); expect(locales.en.has(key), `en ${key}`).toBe(true) }
     expect(locales.ar.has('subscription.trialEnd.noInvoiceShown')).toBe(false)
   })
