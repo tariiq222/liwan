@@ -1,106 +1,29 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """``finance.invoice.paid``: announced once per customer invoice that becomes paid, whatever created it."""
-import base64
-import importlib.util
-import ipaddress
-import json
-import os
 from datetime import date
-from pathlib import Path
 from unittest.mock import patch
 
 from odoo import Command
 from odoo.tests import tagged
 
+from .paid_event_common import CUSTOMER_REF, PaidEventMixin
 from .write_common import INVOICES, PASSWORD, PAYMENTS, LiwanFinanceWriteCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
-from odoo.addons.liwan_core.models import secret_box
-from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
 from odoo.addons.liwan_finance.models.payment_reminder import MAIL_KIND
 from odoo.addons.liwan_payments.tests.common import PAYMOB_CREDENTIALS
 
-SENDER = 'no-reply@liwanos.example'
-PUBLIC_ADDRESS = '93.184.216.34'
-ENDPOINT_URL = 'https://hooks.example.com/in'
-CUSTOMER_REF = 'CUST-0318'
 UNDO = 'undo the transaction'
 DATA_KEYS = {'invoice_id', 'customer_external_ref', 'lines'}
 LINE_KEYS = {'product_code', 'quantity'}
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestFinanceInvoicePaidEvent(LiwanFinanceWriteCase):
+class TestFinanceInvoicePaidEvent(PaidEventMixin, LiwanFinanceWriteCase):
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        key = base64.urlsafe_b64encode(os.urandom(32)).decode()
-        key_patch = patch.dict(os.environ, {secret_box.KEYS_ENV: f'k1:{key}', secret_box.KEY_ID_ENV: 'k1'})
-        key_patch.start()
-        cls.addClassCleanup(key_patch.stop)
-        cls.env['ir.config_parameter'].set_param('mail.default.from', SENDER)
-        cls.customer = cls.env['res.partner'].create({'name': 'Event Customer', 'ref': CUSTOMER_REF, 'email': 'customer@example.com', 'liwan_party': True})
         cls.vendor.country_id = cls.env.ref('base.sa')
-        cls.crm = cls.env['product.product'].create({'name': 'CRM', 'default_code': 'APP-CRM', 'type': 'service'})
-        cls.credit = cls.env['product.product'].create({'name': 'AI credit', 'default_code': 'AI-CREDIT-100', 'type': 'service'})
-        cls.codeless = cls.env['product.product'].create({'name': 'No code', 'type': 'service'})
-
-    def setUp(self):
-        super().setUp()
-        # The endpoint URL is checked against DNS: it resolves to a public address, nothing leaves the test.
-        self.patch(
-            type(self.env['liwan.integration.webhook']), '_liwan_resolve',
-            lambda model, host, port: [ipaddress.ip_address(PUBLIC_ADDRESS)],
-        )
-        self.endpoints = {company: self.subscribe(company) for company in (self.company, self.other_company)}
-
-    # --- helpers ---------------------------------------------------------------------------------------
-
-    def subscribe(self, company):
-        """An active endpoint of ``company`` that receives the event, so events are really stored."""
-        endpoint, _secret = self.env['liwan.integration.endpoint'].with_company(company)._liwan_create_endpoint({
-            'name': 'Receiver', 'url': ENDPOINT_URL, 'event_types': [EVENT_TYPE],
-        })
-        return endpoint
-
-    def line(self, product=None, quantity=1, **values):
-        return Command.create({
-            'name': product.name if product else 'Free text', 'product_id': product.id if product else False,
-            'quantity': quantity, 'price_unit': 100, 'tax_ids': [], **values,
-        })
-
-    def make_move(self, move_type='out_invoice', lines=None, company=None, partner=None, post=True, **values):
-        company = company or self.company
-        move = self.env['account.move'].with_company(company).create({
-            'move_type': move_type, 'partner_id': (partner or self.customer).id, 'invoice_date': '2026-10-18',
-            'invoice_date_due': '2026-10-18', 'invoice_line_ids': lines or [self.line(self.crm, 2)], **values,
-        })
-        if post:
-            move.action_post()
-        return move
-
-    def settle(self, move, amount=None):
-        """Register a payment of ``amount`` (the whole residual by default) on ``move``."""
-        company = move.company_id
-        self.env['account.payment.register'].with_company(company).with_context(
-            active_model='account.move', active_ids=move.ids,
-        ).create({
-            'amount': move.amount_residual if amount is None else amount, 'payment_date': '2026-11-01',
-            'journal_id': self._journal(company, 'bank').id,
-        }).action_create_payments()
-
-    def events(self, company=None):
-        return self.env['liwan.integration.event'].sudo().search([
-            ('event_type', '=', EVENT_TYPE), ('company_id', '=', (company or self.company).id),
-        ], order='id')
-
-    def data_of(self, event):
-        return json.loads(event.body)['data']
-
-    def only_event(self, company=None):
-        event = self.events(company)
-        self.assertEqual(len(event), 1, event.mapped('body'))
-        return event
 
     # --- the event -------------------------------------------------------------------------------------
 
@@ -223,6 +146,102 @@ class TestFinanceInvoicePaidEvent(LiwanFinanceWriteCase):
         self.assertTrue(debit.debit_origin_id)
         self.settle(debit)
         self.assertEqual(self.data_of(self.only_event())['invoice_id'], debit.id)
+
+    # --- net of credit notes ---------------------------------------------------------------------------
+
+    def test_a_partial_credit_note_lowers_the_quantity(self):
+        move = self.make_move(lines=[self.line(self.crm, 5), self.line(self.credit, 2)])
+        self.credit_note(move, [self.line(self.crm, 2)])
+        self.assertFalse(self.events())
+        self.settle(move)
+        self.assertEqual(self.quantities(), [('APP-CRM', 3), ('AI-CREDIT-100', 2)])
+
+    def test_a_fully_credited_line_is_left_out(self):
+        move = self.make_move(lines=[self.line(self.crm, 5), self.line(self.credit, 2)])
+        self.credit_note(move, [self.line(self.credit, 2)])
+        self.settle(move)
+        self.assertEqual(self.quantities(), [('APP-CRM', 5)])
+
+    def test_several_credit_notes_add_up(self):
+        move = self.make_move(lines=[self.line(self.crm, 5)])
+        self.credit_note(move, [self.line(self.crm, 1)])
+        self.credit_note(move, [self.line(self.crm, 1.5)])
+        self.settle(move)
+        self.assertEqual(self.quantities(), [('APP-CRM', 2.5)])
+
+    def test_a_credit_above_the_invoiced_quantity_stops_at_zero(self):
+        move = self.make_move(lines=[self.line(self.crm, 2), self.line(self.credit, 3)])
+        self.credit_note(move, [self.line(self.crm, 7, price_unit=1)])
+        self.settle(move)
+        self.assertEqual(self.quantities(), [('AI-CREDIT-100', 3)])
+
+    def test_the_same_product_twice_is_consumed_in_line_order(self):
+        move = self.make_move(lines=[
+            self.line(self.crm, 4, sequence=20), self.line(self.crm, 3, sequence=10), self.line(self.credit, 1, sequence=30),
+        ])
+        self.credit_note(move, [self.line(self.crm, 5)])
+        self.settle(move)
+        self.assertEqual(self.quantities(), [('APP-CRM', 2), ('AI-CREDIT-100', 1)])
+
+    def test_a_line_without_a_product_is_matched_by_its_label(self):
+        move = self.make_move(lines=[self.line(None, 4, name='Setup'), self.line(None, 4, name='Training'), self.line(self.codeless, 4)])
+        self.credit_note(move, [self.line(None, 1, name='Training'), self.line(None, 2, name='Something else'), self.line(self.codeless, 3)])
+        self.settle(move)
+        self.assertEqual(self.quantities(), [(None, 4), (None, 3), (None, 1)])
+
+    def test_a_credit_in_another_unit_is_converted_to_the_invoice_unit(self):
+        dozen, kilogram = self.env.ref('uom.product_uom_dozen'), self.env.ref('uom.product_uom_kgm')
+        move = self.make_move(lines=[self.line(self.crm, 2, product_uom_id=dozen.id), self.line(self.credit, 30)])
+        self.credit_note(move, [
+            self.line(self.crm, 1, price_unit=1), self.line(self.credit, 1, product_uom_id=dozen.id),
+            self.line(self.credit, 5, product_uom_id=kilogram.id, price_unit=1),
+        ])
+        self.settle(move)
+        self.assertEqual(self.quantities(), [('APP-CRM', 1.92), ('AI-CREDIT-100', 18)])
+
+    def test_a_price_only_note_counts_its_quantity_and_a_zero_or_negative_line_does_not(self):
+        move = self.make_move(lines=[self.line(self.crm, 5), self.line(self.credit, 2)])
+        self.credit_note(move, [
+            self.line(self.crm, 1, price_unit=10), self.line(self.credit, 0), self.line(self.credit, -1, price_unit=1),
+        ])
+        self.settle(move)
+        self.assertEqual(self.quantities(), [('APP-CRM', 4), ('AI-CREDIT-100', 2)])
+
+    def test_a_draft_and_a_cancelled_note_do_not_count(self):
+        move = self.make_move(lines=[self.line(self.crm, 5)])
+        self.credit_note(move, [self.line(self.crm, 1)], post=False)
+        self.credit_note(move, [self.line(self.crm, 2)], post=False).button_cancel()
+        self.settle(move)
+        self.assertEqual(self.quantities(), [('APP-CRM', 5)])
+
+    def test_a_note_that_completes_the_settlement_announces_the_net(self):
+        move = self.make_move(lines=[self.line(self.crm, 5)])
+        self.settle(move, 300)
+        self.assertFalse(self.events())
+        self.credit_note(move, [self.line(self.crm, 2)])
+        self.assertIn(move.payment_state, ('paid', 'in_payment'))
+        self.assertEqual(self.quantities(), [('APP-CRM', 3)])
+
+    def test_an_invoice_settled_by_credit_notes_alone_is_not_announced(self):
+        move = self.make_move()
+        self.credit_note(move)
+        self.assertEqual(move.payment_state, 'reversed')
+        self.assertFalse(self.events())
+        self.assertFalse(move.liwan_paid_announced_at)
+
+    def test_a_paid_invoice_with_every_line_credited_is_announced_without_lines(self):
+        move = self.make_move(lines=[self.line(self.crm, 5)])
+        self.credit_note(move, [self.line(self.crm, 5, price_unit=10)])
+        self.settle(move)
+        self.assertEqual(self.data_of(self.only_event()), {
+            'invoice_id': move.id, 'customer_external_ref': CUSTOMER_REF, 'lines': [],
+        })
+
+    def test_a_note_after_the_event_emits_nothing_more(self):
+        move = self.make_move(lines=[self.line(self.crm, 5)])
+        self.settle(move)
+        self.credit_note(move, [self.line(self.crm, 2)])
+        self.assertEqual(self.quantities(), [('APP-CRM', 5)])
 
     # --- exactly once ----------------------------------------------------------------------------------
 
@@ -371,20 +390,13 @@ class TestFinanceInvoicePaidEvent(LiwanFinanceWriteCase):
         for move in paid:
             self.env.cr.execute('UPDATE account_move SET liwan_paid_announced_at = NULL WHERE id = %s', (move.id,))
         self.env.invalidate_all()
-        script, = (Path(__file__).parents[1] / 'migrations').glob('19.0.1.26.0/post-invoice-paid-announced.py')
-        spec = importlib.util.spec_from_file_location('post_invoice_paid_announced', script)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.migrate(self.env.cr, None)
-        self.env.invalidate_all()
+        self.run_backfill(version=None)
         self.assertFalse(paid.liwan_paid_announced_at)
-        module.migrate(self.env.cr, '19.0.1.25.0')
-        self.env.invalidate_all()
+        self.run_backfill()
         stamp = paid.liwan_paid_announced_at
         self.assertTrue(stamp)
         self.assertFalse(unpaid.liwan_paid_announced_at)
-        module.migrate(self.env.cr, '19.0.1.25.0')
-        self.env.invalidate_all()
+        self.run_backfill()
         self.assertEqual(paid.liwan_paid_announced_at, stamp)
 
     # --- reminders -------------------------------------------------------------------------------------

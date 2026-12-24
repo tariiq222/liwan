@@ -328,11 +328,14 @@ with the explicit field list of `models/tenant_export.py` and `helpdesk_settings
 `liwan.helpdesk.settings`. Neither filters rows; the chatter is not exported.
 
 `liwan.customers.privacy.hooks` gains `helpdesk_tickets`: it declares the coverage (`helpdesk.ticket`,
-`partner_id in partners`), and both the subject export and the erase read the tickets only through a helper that
-answers an empty recordset unless the caller holds `helpdesk.tickets.read` (archived tickets included). The erase
-preview counts them with `ACTION_ERASE`, and the erase clears only the contact copies the engine keeps on the
-ticket (`partner_name`, `partner_email`) with tracking disabled, so it leaves the service record — number, team,
-stages, SLA answers and dates — intact.
+`partner_id in partners`), and both the subject export and the erase read the tickets through a helper that
+searches as the caller (archived tickets included): the ACL and the record rules decide what is reached, in every
+company of the session, and a caller with no read ACL reaches none. The erase preview counts them with
+`ACTION_ERASE`. The erase is refused (409 `erase_incomplete`, before any hook writes) when the caller reaches a
+ticket they may not change: without write access to it, or without `helpdesk.tickets.write` in its company. It
+clears only the copies of the person the ticket keeps (`partner_name`, `partner_email` and the
+`liwan_requester_name`, `liwan_requester_email`, `liwan_requester_login` and `liwan_request_page` an integration key
+sent) with tracking disabled, so it leaves the service record — number, team, stages, SLA answers and dates — intact.
 
 ## Installation
 

@@ -61,7 +61,7 @@ export const AiPolicySchema = z.object({
   /** The tenant signed the current AI acknowledgement: no provider runs a request without it (spec 2026-11-04 §6.8). */
   consent_signed: z.boolean(),
   /**
-   * The refusal a paid or setup run meets now, or null: the tenant may not act outward (`tenant_read_only`), the caller's seat
+   * The refusal a paid or setup run meets now, or null: the tenant is not active (`tenant_read_only`), the caller's seat
    * is read-only (`user_read_only`) or their current company is a read-only branch (`branch_read_only`). Such a caller
    * starts or resumes only the free help run; Odoo refuses the audit row of any other the same way.
    */

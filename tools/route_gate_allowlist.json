@@ -26,6 +26,12 @@
       ]
     },
     {
+      "reason": "The integration_key auth method checks the scope crm.leads.reference.write, its owner feature crm.enabled and the key's company before the handler runs, the handler requires the key's bound intake, and every refusal is the single 404 (AGENTS.md, Product contracts).",
+      "routes": [
+        "liwan_crm/controllers/lead_references.py:write_reference"
+      ]
+    },
+    {
       "reason": "The integration_key auth method checks the key's scope, its owner feature crm.enabled and the bound intake before the handler runs and answers the single 404 otherwise (AGENTS.md, Product contracts).",
       "routes": [
         "liwan_crm/controllers/lead_intake.py:create_lead"
@@ -260,6 +266,30 @@
       "reason": "The telephony machine route is called by the company's pbx-agent, not by a user: it proves the caller with the per-database derived key of design 12.6 (an HMAC over the raw body and a five-minute clock window) and the event_id idempotency, so no user capability applies.",
       "routes": [
         "liwan_telephony/controllers/telephony_events.py:receive_event"
+      ]
+    },
+    {
+      "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.delivery.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the delivery state of one subscription.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:write_delivery"
+      ]
+    },
+    {
+      "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.usage.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the usage numbers of one subscription.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:write_usage"
+      ]
+    },
+    {
+      "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:pull_subscriptions"
+      ]
+    },
+    {
+      "reason": "The tenant's lead reference route under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential, the handler writes only on a lead the key's bound intake created or matched, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. Every refusal is the same 404.",
+      "routes": [
+        "liwan_crm/controllers/lead_references.py:write_reference"
       ]
     },
     {

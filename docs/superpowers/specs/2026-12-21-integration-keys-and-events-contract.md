@@ -17,7 +17,6 @@ re-exported from `packages/contracts/src/integrations/index.ts`. Fixtures: `pack
 | G | The website form posts from the browser directly to the CRM intake with a publishable key, an origin allowlist, and a human check that is a general per-intake setting | Owner decision, 2026-12-21 |
 
 The details below (formats, windows, numbers, shapes) are the coordinator's choices for part 0.1 and are the contract.
-Items marked provisional wait for the demo design pass DG0 (section 13).
 
 ## 2. Owners
 
@@ -26,7 +25,7 @@ Items marked provisional wait for the demo design pass DG0 (section 13).
 | Event envelope, signature, delivery, endpoints, delivery log | 0.1 (`integrations/events.ts`) | P1b in `liwan_integrations_sa`; receivers C0 |
 | Integration keys and scopes | 0.1 (`integrations/keys.ts`) | P1a in `liwan_integrations_sa` |
 | Machine auth `integration_key` | this document | P1a; AGENTS.md text by 0.2 |
-| Event catalogue v1 | 0.1 (`EventV1Schema`, fixtures) | emitters P3b, P4c, DG3; receivers C2, DG4 |
+| Event catalogue v1 | 0.1 (`EventV1Schema`, fixtures) | emitters P3b, P4c; receivers C2 |
 | `SubscriptionSnapshot`, write-back, pull | P3a (`packages/contracts/src/subscriptions/**`) | P3a, P3b |
 | Request to the team | P6a (`packages/contracts/src/helpdesk/**`) | P6a, P6c |
 | Lead intake | P5, then DG3 (`packages/contracts/src/crm/**`) | P5, DG3 |
@@ -96,7 +95,6 @@ different attempt, or a second event about the same fact, changes nothing twice:
 | --- | --- |
 | `subscription.*` | `data.id` and `data.revision`: an older or equal revision is ignored |
 | `finance.invoice.paid` | `data.invoice_id` |
-| `crm.lead.created` | `data.lead_id` |
 
 ## 5. Delivery, endpoints and the delivery log
 
@@ -206,14 +204,10 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 | `subscription.created` | `liwan_subscriptions` (P3b) | the full `SubscriptionSnapshot` (section 7) |
 | `subscription.updated` | `liwan_subscriptions` (P3b) | the full `SubscriptionSnapshot` |
 | `subscription.ended` | `liwan_subscriptions` (P3b) | the full `SubscriptionSnapshot` |
-| `finance.invoice.paid` | `liwan_finance` (P4c), for every customer invoice that becomes paid, once | `{ invoice_id: int, customer_external_ref: string or null, lines: [{ product_code: string or null, quantity: number > 0 }] }` |
-| `crm.lead.created` (provisional until DG0) | `liwan_crm` (DG3 per the current plan) | `{ lead_id: int, source_code: string or null, contact: { name: string, email: string or null, phone: string or null, company: string or null } }` |
+| `finance.invoice.paid` | `liwan_finance` (P4c), for every customer invoice that becomes paid, once. One settled by a customer cheque is announced only when the cheque is collected; a bounce announces nothing. Quantities are net of the invoice's posted credit notes at the moment of the event, and a fully credited line is absent, so `lines` may be empty. A credit note posted after the event sends no second event and no correction | `{ invoice_id: int, customer_external_ref: string or null, lines: [{ product_code: string or null, quantity: number > 0 }] }` |
 
 - `customer_external_ref` is the customer's `res.partner.ref`; `product_code` is `product.product.default_code`
   (part P2). A line without a product code carries `null`.
-- `crm.lead.created` is emitted only when the intake creates a new lead, never on a dedup match (section 12).
-- `source_code` is a stable code on the lead's stock `utm.source` (`source_id`). Stock `utm.source` has only a name;
-  the CRM part that emits the event adds the code field to it.
 - In the integrations zod, `data` of the three subscription events is checked only as an object with `id` (int) and
   `revision` (int, at least 1), other keys passed through. P3a tightens it to `SubscriptionSnapshotSchema`. The test
   `packages/contracts/src/integrations/__tests__/events.test.ts` checks that the subscription fixtures carry exactly
@@ -240,7 +234,7 @@ Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD
 | `renewal_date` | date or null |
 | `covered_until` | date or null |
 | `delivery_state` | `pending`, `delivered`, `failed` |
-| `customer_portal_url` | string, an `https` URL that carries the customer's portal token (risk in plan section 11) |
+| `customer_portal_url` | string or null; when present, an `https` URL that carries the customer's portal token (risk in plan section 11). Null means there is no portal yet |
 | `updated_at` | UTC timestamp |
 
 ## 8. Integration keys
@@ -286,10 +280,9 @@ server answers 422 for a secret key) and `active`.
 | `subscriptions.read` | `GET /api/v1/integration/subscriptions` | no |
 | `subscriptions.delivery.write` | `PUT /api/v1/integration/subscriptions/{id}/delivery` | no |
 | `subscriptions.usage.write` | `PUT /api/v1/integration/subscriptions/{id}/usage` | no |
-| `crm.leads.reference.write` (provisional until DG0) | `PUT /api/v1/integration/crm/leads/{id}/reference` | no |
+| `crm.leads.reference.write` | `PUT /api/v1/integration/crm/leads/{id}/reference` | no |
 
-`crm.leads.reference.write` is provisional until the demo design pass DG0 is merged: DG0 may rename or drop it, and
-the zod entry carries the same note. The owning applications register their scopes through the registry of
+The owning applications register their scopes through the registry of
 `liwan_integrations_sa`; the zod enum is the v1 list.
 
 ### Rules on kind and binding
@@ -307,6 +300,8 @@ Checked by the server on create (422 `invalid`):
 
 - A key that holds `crm.leads.create` is bound to one CRM intake record. The model name is P5's choice
   (for example `crm.lead.intake`); the zod accepts any non-empty model string.
+- A key that holds `crm.leads.reference.write` is a secret key bound to one CRM intake record; it writes only on a lead
+  that intake created or matched.
 - A key that holds `helpdesk.tickets.create` is bound to one helpdesk intake record (model name P6a's).
 - A key cannot hold scopes that need two different bindings.
 - `subscriptions.*` keys are unbound (`bound_record: null`); their record checks are the company's records.
@@ -400,6 +395,8 @@ every log line, error message and delivery-log `error`.
 - Both writes are idempotent; the last write wins by `reported_at`. A `reported_at` older than or equal to the stored
   one is ignored and answered `{ applied: false }`. A `reported_at` more than 300 seconds ahead of the server's clock
   is refused with 422 `invalid`, `field: "reported_at"`.
+- A delivery write on an ended subscription is answered `{ applied: true, revision }` with its current revision and is
+  not stored, whatever its `reported_at` (within the 300 seconds); nothing is reopened.
 - A delivery write that changes `delivery_state` bumps the snapshot `revision` and emits `subscription.updated`. A
   usage write bumps nothing and emits no event.
 - The pull pages by keyset, with no offset: it returns the rows with `(updated_at, id) > (updated_since, after_id)`,
@@ -446,8 +443,8 @@ another one.
     top of the key's and the intake's limits. The client IP is the edge's forwarded address as the platform already
     trusts it.
   - Dedup matches an open lead (not won, not lost, active) by the lowercased email, the normalized phone, or either.
-    A match never overwrites a field that is set: it fills empty fields and appends the submission as a message on the
-    lead. A match emits no `crm.lead.created`; only a new lead does.
+    A match never overwrites a field that is set: it fills empty fields, appends the submission as a message on the
+    lead and adds the intake's tags. The lead keeps every intake that created or matched it.
   - `business_email_only: true` refuses a free-mail address with 422 `invalid`, `field: "email"`. The free-mail list
     moves from `apps/control-plane/src/public-site/free-mail.ts` into `liwan_crm` (P5).
   - `human_check: turnstile` verifies `human_check_token` with Cloudflare Turnstile on the server before the lead is
@@ -458,10 +455,25 @@ another one.
   - The intake's `rate_limit_per_minute` applies on top of the key's limit; any limit exceeded answers 429. A
     publishable-key request counts against the key and intake limits only after its human check passes; before that
     only `per_client_limit_per_minute` applies, so failed checks cannot use up the form's limit.
-- Provisional until DG0: the lead reference `{ kind, id, url, state, expires_at, reported_at }`, written with
-  `PUT /api/v1/integration/crm/leads/{id}/reference`, scope `crm.leads.reference.write`, last write wins by
-  `reported_at` like the subscription write-back, including the 422 for a `reported_at` more than 300 seconds ahead.
-  Owners in sequence: P5, then DG3.
+
+### Lead reference
+
+One external record attached to a lead, one per lead and `kind`. CRM shows it on the lead and never interprets or
+translates `title` and `detail`, which are the caller's display text.
+
+- `PUT /api/v1/integration/crm/leads/{id}/reference`, scope `crm.leads.reference.write`, key bound to one intake record.
+  Zod: `CrmLeadReferenceWriteSchema`.
+- Body `{ kind: string (1 to 64), id: string (1 to 128, the caller's id of the record), title: string (1 to 200),
+  state: pending or active or ended or failed or refused, detail?: string (at most 500, one line), url?: http or https
+  URL (at most 2048), expires_at?: UTC timestamp, reported_at: UTC timestamp }`. Unknown keys are refused with 422.
+- Answer 200 `{ applied: boolean }`. A write replaces the reference of its `kind`: an optional value left out is
+  cleared. A `reported_at` older than or equal to the stored one changes nothing and answers `{ applied: false }`. A
+  `reported_at` more than 300 seconds ahead of the server's clock is 422 `invalid`, `field: "reported_at"`.
+- The single 404 (section 9) also answers an unknown lead, a lead of another company, and a lead the key's bound intake
+  neither created nor matched. A won or lost lead still takes a write.
+- The opportunity carries `references`, ordered by `kind`: `{ kind, id, title, state, detail: string or null,
+  url: string or null, expires_at: string or null, reported_at }`, times as `YYYY-MM-DDTHH:MM:SSZ`. A user reads a
+  reference where they read the lead, and no user writes one. Deleting the lead deletes its references.
 
 ## 13. Statement and buy link (zod: the P7 chain)
 
@@ -469,7 +481,8 @@ Fixed here only at the level of plan section 4; P7c and P7f write the shapes.
 
 - Statement portal (P7c): read shapes for the invoices and payments of one customer, reached by a per-customer token.
   The token check is constant-time and rate limited, and a token never reads another customer's rows. The tenant
-  subscription page reads it through the portal's public API with the `customer_portal_url` token.
+  subscription page reads it through the portal's public API with the `customer_portal_url` token, when the snapshot
+  carries one (null means there is no portal yet).
 - Buy link (P7f): `/pay/buy/<link token>` opens an online order for a priced product, with an optional customer
   binding and quantity bounds `{ min, max }`; a link bound to a customer cannot be used for another.
 
@@ -490,18 +503,7 @@ tests. Each file holds the event, the exact raw body, `t`, the header and a test
 `tools/contract_fixtures.py` and `packages/contracts/src/fixtures.test.ts` skip `events/`, which is not part of the
 recorded Odoo fixtures.
 
-## 16. Provisional items
-
-Provisional until the demo design pass DG0 is merged, and only these:
-
-- the event type `crm.lead.created` and its data shape;
-- the scope `crm.leads.reference.write`;
-- the lead reference shape and its route.
-
-Nothing else in this document waits for DG0. The event receiver core (C0) is not provisional; only the demo handler
-that DG4 registers on it is.
-
-## 17. Coverage of plan section 4
+## 16. Coverage of plan section 4
 
 | Section 4 row | Here |
 | --- | --- |

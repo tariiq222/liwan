@@ -40,13 +40,19 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from deploy import alerts, odoo_sizing  # noqa: E402 - path set just above
 from deploy.backup import cli  # noqa: E402 - path set above
+from deploy.backup.bucket import BUCKET_REFERENCE_SEPARATOR  # noqa: E402 - path set above
+from deploy.backup.dump import MAINTENANCE_DATABASE  # noqa: E402 - path set above
 from deploy.backup.errors import BackupError  # noqa: E402 - path set above
-from deploy.release import common, pools, proof  # noqa: E402
+from deploy.backup.manifest import require_tenant  # noqa: E402 - path set above
+from deploy.backup.tenant_storage import CONFIG_ENV as BACKUP_STORAGE_KEY  # noqa: E402 - path set above
+from deploy.backup.tenant_storage import STORAGE_CODE, tenant_storage  # noqa: E402 - path set above
+from deploy.release import common, demo_state, pools, proof  # noqa: E402
 from deploy.release.release import (  # noqa: E402
     CONFIG_KEYS, CONTROL_DB_PORT, PROOF_DIR_KEY, PROOF_KEY_FILE_KEY, PROOF_PUBLIC_KEY_KEY, PROOF_URL_KEY, RELEASE_FOLDER,
     SHARED_WORKER_UNIT, TENANT_DB_PORT, Paths)
 from deploy.release.tenant_postgres import (  # noqa: E402
-    ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, RUNTIME_ROLE_RULES, runtime_role_assertion_sql)
+    IDENTIFIER, ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, RUNTIME_ROLE_RULES, runtime_role_assertion_sql,
+    session_role)
 from deploy.release.source import (  # noqa: E402
     COMMIT as COMMIT_ID, CREDENTIAL_HELPER, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, REGISTRY as IMAGE_REGISTRY, REGISTRY_HOST,
     RELEASE_IMAGE, REPOSITORY_URL, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, highest_release_tag, parse_listing)
@@ -127,7 +133,7 @@ SWAP_MARGIN_MIB = 96
 BYTES_PER_MIB = 1024 * 1024
 # A4.16 to A4.23: the operator values a served stack uses, which an env template carries as a REPLACE_WITH placeholder.
 # Empty is not a neutral default: secret storage raises at the first stored secret, the mail relay refuses every message,
-# sign-in offers email only, web refuses every AI conversation request (503), and the restore registry mounts a
+# sign-in offers email only, web refuses every AI conversation request (503), and the restore and demo registries mount a
 # directory inside the per-commit checkout. A value that still carries the placeholder counts as empty.
 PLACEHOLDER_PREFIX = 'REPLACE_WITH'
 ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID = 'LIWAN_SECRET_KEYS', 'LIWAN_SECRET_KEY_ID'
@@ -136,14 +142,13 @@ ODOO_SECRET_MIN_BYTES = 32
 REQUIRED_SHARED_KEYS = (
     ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID, 'ODOO_MAIL_SENDER', 'ODOO_MAIL_RESERVED_DOMAINS', 'ODOO_MAIL_UPSTREAM_HOST',
     'ODOO_MAIL_UPSTREAM_USER', 'ODOO_MAIL_UPSTREAM_PASSWORD', 'LIWAN_AUTHENTICA_API_KEY', 'LIWAN_AUTHENTICA_TEMPLATE_ID',
-    'LIWAN_RESTORE_REGISTRY_DIR', 'AI_TOKEN_KEY',
+    'LIWAN_RESTORE_REGISTRY_DIR', 'LIWAN_DEMO_REGISTRY_DIR', 'AI_TOKEN_KEY',
 )
-# The two values a shape decides: the sign-in gateway uses the SMS account only for an all-digit template id, and the
-# restore registry is the control plane's own directory under LIWAN_CONTROL_STATE_DIR.
+# The values a shape decides: the sign-in gateway uses the SMS account only for an all-digit template id, and the
+# restore and demo registries are the control plane's own directories under LIWAN_CONTROL_STATE_DIR.
 AUTHENTICA_TEMPLATE_KEY = 'LIWAN_AUTHENTICA_TEMPLATE_ID'
 CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
-RESTORE_REGISTRY_KEY = 'LIWAN_RESTORE_REGISTRY_DIR'
-RESTORE_REGISTRY_NAME = 'restore-registry'
+CONTROL_REGISTRY_DIRS = {'LIWAN_RESTORE_REGISTRY_DIR': 'restore-registry', 'LIWAN_DEMO_REGISTRY_DIR': 'demo-registry'}
 # A3.6, A6.1: the units and where systemd reads them.
 SYSTEMD_DIR = Path('/etc/systemd/system')
 FIREWALL_UNIT = 'liwan-firewall.service'
@@ -194,6 +199,21 @@ CONTROL_BACKUP_ENV_FILE = ETC_LIWAN / 'control-backup.env'
 CONTROL_BACKUP_STATE_ROOT = Path('/var/lib/liwan-control-backup')  # the unit's StateDirectory
 CONTROL_BACKUP_STATE_KEY, CONTROL_BACKUP_WORK_KEY = 'LIWAN_CONTROL_BACKUP_STATE_DIR', 'LIWAN_CONTROL_BACKUP_WORK_ROOT'
 CONTROL_BACKUP_STATE_SUFFIX = '.state'
+TENANT_BACKUP_ENV_FILE = ETC_LIWAN / 'tenant-backup.env'
+PGPASS_KEY = 'PGPASSFILE'
+CONTROL_BACKUP_DB_KEY = 'LIWAN_CONTROL_BACKUP_DB_NAME'
+# The host, port and user the control backup connects with, each from the first that the env file sets: the variable
+# `deploy/backup/schedule.py` passes as a flag, the libpq variable the clients inherit, the default of a unit that runs as root.
+CONTROL_BACKUP_CONNECTION = (('LIWAN_CONTROL_BACKUP_PG_HOST', 'PGHOST', 'localhost'),
+                             ('LIWAN_CONTROL_BACKUP_PG_PORT', 'PGPORT', '5432'),
+                             ('LIWAN_CONTROL_BACKUP_PG_USER', 'PGUSER', 'root'))
+PGPASS_FIELD = re.compile(r'((?:\\.|[^:\\])*):')
+# What a tenant database holds when it keeps files on object storage (`deploy/backup/snapshot.py`, `tenant_storage.py`).
+TENANT_SEARCH_PATH_SQL = 'SET search_path = pg_catalog; '
+STORAGE_TABLE_SQL = "select to_regclass('public.fs_storage') is not null"
+STORAGE_RECORD_SQL = f"select exists(select 1 from public.fs_storage where code='{STORAGE_CODE}')"
+EXTERNAL_ATTACHMENT_SQL = (f"select exists(select 1 from public.ir_attachment "
+                           f"where store_fname like '%{BUCKET_REFERENCE_SEPARATOR}%')")
 # A6.1e: the record `deploy/recovery_bundle.py verify` writes (its `VERIFICATION_RECORD_PATH` and `RECORD_CONTRACT`; that module
 # imports this one, so the values are repeated here and a test holds them equal).
 RECOVERY_RECORD = Path('/var/lib/liwan-release/recovery-key-verification.json')
@@ -1567,6 +1587,129 @@ def check_control_backup_unit(ctx: Context) -> Status:
     return missing('; '.join(problems)) if problems else OK
 
 
+def registry_tenant_bindings(ctx: Context, registry: Path) -> list[tuple[str, str]]:
+    """The id and database of every tenant the registry still binds, the list the scheduled backup walks."""
+    code, output = ctx.host.run(['node', str(cli.REGISTRY_RESOLVER), '--list', str(registry)])
+    unreadable = ItemError(f'cannot read the tenants of {registry}: the registry is unreadable or names an invalid tenant')
+    if code != 0:
+        raise unreadable
+    try:
+        bindings = [(require_tenant(row['tenantId']), row['database']) for row in json.loads(output)]
+        # A tenant bound to the maintenance database would be opened with the admin role (`session_role`).
+        if not all(IDENTIFIER.fullmatch(database) and database != MAINTENANCE_DATABASE for _, database in bindings):
+            raise unreadable
+    except (ValueError, KeyError, TypeError, BackupError):
+        raise unreadable from None
+    return bindings
+
+
+def tenant_database_answer(ctx: Context, database: str, sql: str) -> bool:
+    """One true-or-false question to a tenant database, asked as the role ``session_role`` gives it, never the admin."""
+    project = ctx.config()['LIWAN_RELEASE_PROJECT']
+    code, output = ctx.host.run(['docker', 'exec', f'{project}-db-1', 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1',
+                                 '-U', session_role(database), '-d', database, '-tAc', TENANT_SEARCH_PATH_SQL + sql])
+    if code != 0 or output.strip() not in ('t', 'f'):
+        raise ItemError(f'cannot read the tenant database {database}')
+    return output.strip() == 't'
+
+
+def keeps_object_storage(ctx: Context, database: str) -> bool:
+    """A provisioned storage record, or an attachment whose bytes are outside the filestore."""
+    if tenant_database_answer(ctx, database, STORAGE_TABLE_SQL) and tenant_database_answer(ctx, database, STORAGE_RECORD_SQL):
+        return True
+    return tenant_database_answer(ctx, database, EXTERNAL_ATTACHMENT_SQL)
+
+
+def storage_binding_problem(tenant: str, database: str, environ: dict[str, str]) -> str:
+    """Why a capture or a restore would refuse this tenant with the environment of one env file: empty when neither would.
+    The file is read by the backup's own loader, whose refusals can echo a name from it, so none is repeated."""
+    if not environ.get(BACKUP_STORAGE_KEY):
+        return f'{BACKUP_STORAGE_KEY} is not set'
+    try:
+        binding = tenant_storage(tenant, database, environ)
+    except BackupError:
+        return 'the storage config is unreadable or malformed'
+    if binding is None:
+        return 'no binding for the tenant'
+    return '' if binding.original is not None else 'the binding has source but no original'
+
+
+def storage_binding_problems(ctx: Context, tenants: list[tuple[str, str]]) -> list[str]:
+    """Both places a capture reads the variable from: the release config and the env file of the scheduled tenant backup."""
+    problems = []
+    for path in (release_config_path(ctx), TENANT_BACKUP_ENV_FILE):
+        if inspect(ctx.host, path, REGULAR_FILE) is None:
+            problems.append(f'{path} does not exist')
+            continue
+        environ = ctx.host.read_env(path)
+        for tenant, database in tenants:
+            if problem := storage_binding_problem(tenant, database, environ):
+                problems.append(f'tenant {tenant}, {path}: {problem}')
+    return problems
+
+
+def check_tenant_backup_storage(ctx: Context) -> Status:
+    """A6.4: every tenant that keeps files on object storage has a binding its backup and its restore can use."""
+    values, status = shared_values(ctx, 'LIWAN_TENANT_REGISTRY_DIR')
+    if values is None:
+        return status
+    registry = Path(values[0]) / 'registry.json'
+    bindings = [] if inspect(ctx.host, registry, REGULAR_FILE) is None else registry_tenant_bindings(ctx, registry)
+    tenants = [(tenant, database) for tenant, database in bindings if keeps_object_storage(ctx, database)]
+    if not tenants:
+        return Status(True, 'no tenant keeps files on object storage')
+    problems = storage_binding_problems(ctx, tenants)
+    return missing('; '.join(problems)) if problems else OK
+
+
+def pgpass_fields(line: str) -> list[str | None] | None:
+    """Host, port, database and user of a pgpass line as libpq reads them (``\\`` escapes), never the password; a field is
+    None when it is the unescaped ``*``. None for a comment or a line that has no password field."""
+    if line.startswith('#'):
+        return None
+    fields, position = [], 0
+    while len(fields) < 4:
+        found = PGPASS_FIELD.match(line, position)
+        if found is None:
+            return None
+        fields.append(None if found[1] == '*' else re.sub(r'\\(.)', r'\1', found[1]))
+        position = found.end()
+    return fields
+
+
+def pgpass_covers(text: str, wanted: list[str]) -> bool:
+    return any(fields is not None and all(field in (None, value) for field, value in zip(fields, wanted))
+               for fields in map(pgpass_fields, text.splitlines()))
+
+
+def check_control_backup_pgpass(ctx: Context) -> Status:
+    """A6.5: the capture reads the database size in the maintenance database and then dumps the control database, so the
+    pgpass file needs a line for each. libpq ignores a file that group or others may read."""
+    if inspect(ctx.host, CONTROL_BACKUP_ENV_FILE, REGULAR_FILE) is None:
+        return missing(f'{CONTROL_BACKUP_ENV_FILE} does not exist')
+    values = ctx.host.read_env(CONTROL_BACKUP_ENV_FILE)
+    absent = [key for key in (PGPASS_KEY, CONTROL_BACKUP_DB_KEY) if not values.get(key)]
+    if absent:
+        return missing(f'{CONTROL_BACKUP_ENV_FILE} names no {", ".join(absent)}')
+    pgpass = values[PGPASS_KEY]
+    info = inspect(ctx.host, Path(pgpass), REGULAR_FILE)
+    if info is None:
+        return missing(f'{pgpass} does not exist')
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        return missing(f'{pgpass} permissions allow group or others')
+    if info.st_uid != ROOT_UID:
+        return missing(f'{pgpass} is not owned by root, the user of the unit')
+    host, port, user = (values.get(key) or values.get(libpq) or default for key, libpq, default in CONTROL_BACKUP_CONNECTION)
+    text = ctx.host.read_text(Path(pgpass))
+    databases = (('maintenance', MAINTENANCE_DATABASE), ('control', values[CONTROL_BACKUP_DB_KEY]))
+    uncovered = [f'the {role} database {name}' for role, name in databases
+                 if not pgpass_covers(text, [host, port, name, user])]
+    if not uncovered:
+        return OK
+    return missing(f'{pgpass} has no line for {" and ".join(uncovered)} with the host, port and user of '
+                   f'{CONTROL_BACKUP_ENV_FILE}')
+
+
 # --- A8.2a to A8.7, after the first release --------------------------------------------------------------------------
 def shared_values(ctx: Context, *keys: str) -> tuple[list[str] | None, Status]:
     """The values of ``keys`` in the shared env file, or the status that says why they are not there."""
@@ -1621,9 +1764,19 @@ RUNTIME_ROLE_REASONS = tuple(reason for reason, _ in RUNTIME_ROLE_RULES)
 PSQL_REFUSAL = re.compile(r'^(?:psql:.*)?ERROR:\s+(\S.*)$', re.MULTILINE)
 
 
+def published_demos(shared: dict) -> list[str]:
+    """The databases of the live 24-hour demos. A demo registry that cannot be trusted names none, so the row then reports them."""
+    directory = shared.get('LIWAN_DEMO_REGISTRY_DIR')
+    try:
+        return demo_state.published_databases(Path(directory) / demo_state.REGISTRY_FILE) if directory else []
+    except demo_state.DemoRegistryError:
+        return []
+
+
 def check_runtime_role(ctx: Context) -> Status:
     """A4.4a: ``odoo`` is a plain login role owning no database, with CONNECT on no database the tenant registry does not
-    bind (the registry's list, retired tenants included, is read first); runs as the admin in database ``postgres``."""
+    bind (the registry's list, retired tenants included, is read first) and no live 24-hour demo owns; runs as the admin in
+    database ``postgres``."""
     config = ctx.config()
     if config is None:
         return NEEDS_CONFIG
@@ -1635,7 +1788,7 @@ def check_runtime_role(ctx: Context) -> Status:
         names = cli.registry_databases(registry, run=ctx.host.run)
     except BackupError:
         return missing(f'cannot read the bound databases of {registry}: the registry is unreadable or names an invalid database')
-    sql = runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, names) + ';'
+    sql = runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, names + published_demos(shared)) + ';'
     code, output = ctx.host.run(['docker', 'exec', f'{config["LIWAN_RELEASE_PROJECT"]}-db-1', 'psql', '-U', POSTGRES_ADMIN_ROLE,
                                  '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql])
     if code == 0:
@@ -1719,9 +1872,11 @@ def required_value_problem(shared: dict[str, str]) -> str:
     template = shared.get(AUTHENTICA_TEMPLATE_KEY, '').strip()
     if template and not (template.isascii() and template.isdigit()):
         problems.append(f'{AUTHENTICA_TEMPLATE_KEY} is not the all-digit id of an approved SMS template')
-    state, registry = shared.get(CONTROL_STATE_KEY, '').strip().rstrip('/'), shared.get(RESTORE_REGISTRY_KEY, '').strip().rstrip('/')
-    if state and registry and registry != f'{state}/{RESTORE_REGISTRY_NAME}':
-        problems.append(f'{RESTORE_REGISTRY_KEY} is not {CONTROL_STATE_KEY}/{RESTORE_REGISTRY_NAME}')
+    state = shared.get(CONTROL_STATE_KEY, '').strip().rstrip('/')
+    for key, name in CONTROL_REGISTRY_DIRS.items():
+        registry = shared.get(key, '').strip().rstrip('/')
+        if state and registry and registry != f'{state}/{name}':
+            problems.append(f'{key} is not {CONTROL_STATE_KEY}/{name}')
     return '; '.join(problems)
 
 
@@ -2015,7 +2170,7 @@ REGISTRY: list[Item] = [
          'replace every REPLACE_WITH placeholder in the shared env file with a real value: LIWAN_SECRET_KEYS and '
          'LIWAN_SECRET_KEY_ID (use the original master key as k1 on upgrade), the '
          '`odoo-mail` relay (sender, reserved domains, upstream host and credentials), the Authentica pair (the template '
-         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and AI_TOKEN_KEY (A4.16 to A4.23)'),
+         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and demo-registry, and AI_TOKEN_KEY (A4.16 to A4.23)'),
     Item('shared-worker-unit', check_worker_unit, f'install and enable {SHARED_WORKER_UNIT} without starting it (A6.1)',
          apply_worker_unit),
     Item('alert-channel', check_alert_channel,
@@ -2030,6 +2185,13 @@ REGISTRY: list[Item] = [
     Item('control-backup-unit', check_control_backup_unit,
          f'install the current liwan-control-backup@.service, run systemctl daemon-reload and keep the marker directory of '
          f'{CONTROL_BACKUP_ENV_FILE} inside {CONTROL_BACKUP_STATE_ROOT} (A6.5)'),
+    Item('tenant-backup-storage', check_tenant_backup_storage,
+         f'set {BACKUP_STORAGE_KEY} in the release config and {TENANT_BACKUP_ENV_FILE} to a private file with source and '
+         'original for each named tenant; the release job\'s process environment is not read (deploy/OPERATIONS.md, '
+         '"Registry-bound external attachments")'),
+    Item('control-backup-pgpass', check_control_backup_pgpass,
+         f'give the pgpass file of {CONTROL_BACKUP_ENV_FILE}, owned by root with mode 0600, a line for the control database and '
+         f'one for {MAINTENANCE_DATABASE} (A6.5)'),
     Item('post-run-shared-files', check_shared_file_owners,
          f'shared.compose.json and shared.env must be 0640 root:{DOCKER_GROUP} (or 0600 root or {WORKER_USER}), '
          'writable by neither group nor other (A8.2a)', post_run=True),

@@ -434,11 +434,12 @@ class LiwanAiAudit(models.Model):
     def _liwan_ai_read_only(self):
         """The read-only state the caller is in, as the code that refuses a run they would start or resume, or None.
 
-        ``tenant_read_only`` while the tenant may not act outward, else the platform fence's own answer for a row of this
+        ``tenant_read_only`` while the tenant is not active, else the platform fence's own answer for a row of this
         trail in the current company: a read-only seat (``user_read_only``) or a read-only branch (``branch_read_only``).
+        A demo is active until it expires: it runs the assistant within its caps although it sends nothing outward.
         The run policy names it (``liwan.ai.tool.registry._liwan_ai_policy``), so apps/web refuses a resume the same way.
         """
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if self.env['liwan.entitlement.service']._liwan_effective_state() != 'active':
             return 'tenant_read_only'
         return write_refusal(self.browse(), 'create', vals_list=[{'company_id': self.env.company.id, 'user_id': self.env.uid}])
 
