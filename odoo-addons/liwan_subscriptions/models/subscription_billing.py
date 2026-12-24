@@ -16,6 +16,7 @@ from odoo import api, models
 from . import gate
 from .errors import conflict, invalid
 from .periods import CYCLE_MONTHS, next_period, period_end
+from .subscription_timers import FEATURE
 
 # What ``_liwan_report_invoice_paid`` answers.
 APPLIED, ALREADY, UNKNOWN, ENDED_PAYMENT, MISMATCH, SETTLED = 'applied', 'already', 'unknown', 'ended_payment', 'mismatch', 'settled'
@@ -125,14 +126,16 @@ class LiwanSubscriptionBilling(models.Model):
 
     def _liwan_refund_allowed(self):
         """``{allowed, reason}``: a payment may be refunded before the first billing day (``within_founding``), when it
-        arrived on an ended subscription (``payment_on_ended``) and when a failed delivery marked it due while a paid
-        charge is not refunded (``delivery_failed``); otherwise, after the first billing day, it may not."""
+        arrived on an ended subscription (``payment_on_ended``: a charge paid then, or money no paid charge counts) and when a
+        failed delivery marked it due while something paid is not refunded (``delivery_failed``); otherwise, after the first
+        billing day, it may not."""
         self.ensure_one()
-        if self.status == 'ended' and self.charge_ids.filtered(lambda charge: charge.paid_on_ended and not charge.refunded_on):
+        paid_on_ended = self.charge_ids.filtered(lambda charge: charge.paid_on_ended and not charge.refunded_on)
+        if self.status == 'ended' and (paid_on_ended or (self.payment_on_ended_due and self._liwan_holds_unclaimed_payment())):
             return {'allowed': True, 'reason': 'payment_on_ended'}
         if self._liwan_today(self.company_id) < self.founding_ends_on:
             return {'allowed': True, 'reason': 'within_founding'}
-        if self.refund_due_at and self._liwan_has_refundable_payment():
+        if self.refund_due_at and self._liwan_refund_left():
             return {'allowed': True, 'reason': 'delivery_failed'}
         return {'allowed': False, 'reason': 'after_founding'}
 
@@ -337,12 +340,53 @@ class LiwanSubscriptionBilling(models.Model):
         subscription._liwan_clear_refund_mark()
         return APPLIED
 
+    def _liwan_refund_left(self):
+        """Whether what the refund mark stands for is still to be given back. The mark of money that arrived after the end
+        looks at that money alone: a charge paid and delivered before the end is not owed back."""
+        self.ensure_one()
+        return self._liwan_holds_unclaimed_payment() if self.payment_on_ended_due else self._liwan_has_refundable_payment()
+
     def _liwan_clear_refund_mark(self):
         """After a refund, under the lock of the caller: drop the refund mark when nothing is left to refund."""
         self.ensure_one()
-        if not self._liwan_has_refundable_payment():
+        if not self._liwan_refund_left():
             # Nothing is left to refund, so the mark goes; a live subscription that is still failed keeps its clock.
             values = {'refund_due_at': False}
             if self.status == 'ended':
                 values['delivery_failed_at'] = False
             self._liwan_write(values)
+
+    def _liwan_payment_given_back(self):
+        """Money no charge counts was refunded, under the lock of the caller: a refund mark with nothing left goes. Without a
+        mark nothing changes: clearing would also stop the clock of an ended subscription, and its 72 hours would never end
+        with the notice that nothing is left to refund."""
+        self.ensure_one()
+        if self.refund_due_at:
+            self._liwan_clear_refund_mark()
+
+    # ---- money that arrives after the end ----
+
+    def _liwan_mark_payment_on_ended(self):
+        """Money was just handed to this subscription, under the lock of the caller: when it has ended, what no paid charge
+        counts is due for refund at once, with no 72 hours to wait, and the team is told. A failed delivery whose paid charge
+        is not refunded keeps its clock and its mark, which count this money too. Nothing is announced while the feature is
+        closed: the hourly run does it when it opens."""
+        self.ensure_one()
+        if self.status != 'ended' or not self._liwan_holds_unclaimed_payment():
+            return
+        if self.delivery_failed_at and self._liwan_has_paid_charge():
+            return
+        if not self.payment_on_ended_due:
+            self._liwan_write({'refund_due_at': self.refund_due_at or self._liwan_now(), 'delivery_failed_at': False})
+            self._liwan_log('refund_due', 'system', detail='payment on an ended subscription')
+        if self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
+            self._liwan_settle_payment_on_ended()
+
+    def _liwan_settle_payment_on_ended(self):
+        """Tell the team, once per mark, of the money that arrived after the end, or drop the mark when that money is gone (an
+        accountant paid it out or cancelled it, which reports nothing here)."""
+        self.ensure_one()
+        if self.payment_on_ended_due:
+            self._liwan_clear_refund_mark()
+        if self.payment_on_ended_due:
+            self.with_company(self.company_id)._liwan_notify_team('payment_on_ended', *self._liwan_episode_key(self.refund_due_at))

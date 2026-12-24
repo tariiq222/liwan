@@ -54,11 +54,14 @@ class SaleOrder(models.Model):
         self.filtered(lambda order: any(order[name] for name in ADMIN_FIELDS)).write(dict.fromkeys(ADMIN_FIELDS, False))
         return result
 
-    @api.depends('liwan_subscription_id')
+    @api.depends('liwan_subscription_id.payment_on_ended_due', 'transaction_ids.payment_id.move_id.line_ids.amount_residual')
     def _compute_liwan_refund_due_amount(self):
-        """The money of a confirmed order belongs to the subscription it opened: nothing of it goes back."""
+        """The money of a confirmed order belongs to the subscription it opened: nothing of it goes back, except what is still
+        open of it once money arrived after that subscription ended."""
         super()._compute_liwan_refund_due_amount()
-        self.filtered(lambda order: order.state == 'sale' and order.liwan_subscription_id).liwan_refund_due_amount = 0.0
+        for order in self.filtered(lambda order: order.state == 'sale' and order.liwan_subscription_id):
+            left = -sum(order._liwan_own_payments(('done',)).payment_id._liwan_open_receivables().mapped('amount_residual'))
+            order.liwan_refund_due_amount = min(order._liwan_net_received(), left) if order.liwan_subscription_id.payment_on_ended_due else 0.0
 
     def _liwan_attention(self, summary):
         """Also a paid quotation whose subscription could not be opened: only staff can confirm it now."""

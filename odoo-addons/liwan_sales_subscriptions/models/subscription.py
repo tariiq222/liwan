@@ -27,9 +27,9 @@ class LiwanSubscription(models.Model):
         self.invalidate_recordset(['liwan_prepayment_line_ids', 'liwan_prepayment_refundable'])
         return self
 
-    def _liwan_has_refundable_payment(self):
-        """Prepaid money counts as well while no paid charge counts it."""
-        return super()._liwan_has_refundable_payment() or self._liwan_with_fresh_prepayment().liwan_prepayment_refundable
+    def _liwan_holds_unclaimed_payment(self):
+        """Prepaid money that is left and that no paid charge counts."""
+        return self._liwan_with_fresh_prepayment().liwan_prepayment_refundable
 
     def _liwan_report_invoice_created(self, due, invoice_id):
         """The invoice of the charge takes the prepayment as it is posted. An error is not caught: a prepaid invoice

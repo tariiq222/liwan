@@ -53,7 +53,7 @@ SUBJECTS = {
     'suspension_ending': 'قرب انتهاء الاشتراك / Subscription about to end',
     'ended': 'انتهاء الاشتراك / Subscription ended',
 }
-# What the team is told about a delivery that failed, as ``{kind: (Arabic, English)}``; the text names the reference and one date.
+# What the team is told about a delivery that failed and money to give back, as ``{kind: (Arabic, English)}``; the text names the reference and one date.
 TEAM_TEXTS = {
     'delivery_failed': (
         'تعذر تسليم مساحة العمل للاشتراك %(reference)s. تبقى الصفقة 72 ساعة قبل أن يستحق الاسترداد.',
@@ -67,15 +67,20 @@ TEAM_TEXTS = {
         'مضت 72 ساعة على فشل تسليم الاشتراك %(reference)s ولا دفعة لاستردادها.',
         'Delivery of subscription %(reference)s has failed for 72 hours and nothing was paid, so there is nothing to refund.',
     ),
+    'payment_on_ended': (
+        'وصلت دفعة على الاشتراك %(reference)s بعد انتهائه، ويستحق استردادها.',
+        'A payment arrived on subscription %(reference)s after it ended: it is due for refund.',
+    ),
 }
 TEAM_SUBJECTS = {
     'delivery_failed': 'فشل تسليم مساحة العمل / Workspace delivery failed',
     'refund_due': 'استرداد مستحق / Refund due',
     'delivery_unpaid': 'فشل التسليم بلا دفعة / Delivery failed, nothing paid',
+    'payment_on_ended': 'دفعة على اشتراك منتهٍ / Payment on an ended subscription',
 }
 # What the seller's bell can say: the customer's kinds plus the events only the seller needs.
 SELLER_EVENTS = (
-    *CUSTOMER_TEXTS, *TEAM_TEXTS, 'activated', 'payment_on_ended', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
+    *CUSTOMER_TEXTS, *TEAM_TEXTS, 'activated', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
     'refund_ignored', 'refund_old_period',
 )
 
@@ -124,14 +129,14 @@ class LiwanSubscriptionNotices(models.Model):
             self._liwan_log('alert', 'system', detail=detail or kind)
 
     def _liwan_team(self):
-        """Who is told when a delivery fails: the seller and every active internal member of the company who holds
+        """Who is told when a delivery fails or money is to be given back: the seller and every active internal member of the company who holds
         ``subscriptions.manage`` (the holders of the write capability)."""
         self.ensure_one()
         holders = self.env['liwan.access.service']._liwan_users_with_capability(self.company_id, MANAGE)
         return (self.user_id | holders).filtered('active')
 
     def _liwan_notify_team(self, kind, reference_date, step=0):
-        """Tell the team (a bell each, and one mail to their addresses) about a delivery ``kind``, once for the
+        """Tell the team (a bell each, and one mail to their addresses) about a ``kind`` of ``TEAM_TEXTS``, once for the
         ``reference_date`` and ``step`` (the sent log decides); True when the notice was new."""
         self.ensure_one()
         with self.env.cr.savepoint():

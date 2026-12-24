@@ -120,9 +120,12 @@ class LiwanSubscription(models.Model):
     revised_at = fields.Datetime(required=True, default=fields.Datetime.now, readonly=True, copy=False)
     # The moment ``delivery_state`` became ``failed`` from another state, null otherwise: the 72-hour refund clock starts here.
     delivery_failed_at = fields.Datetime(readonly=True, copy=False)
-    # The moment the system marked the subscription as owing a refund (a paid deal whose delivery stayed failed 72 hours).
+    # The moment the system marked the subscription as owing a refund: a paid deal whose delivery stayed failed 72 hours, or
+    # money that arrived after the end (``payment_on_ended_due``).
     refund_due_at = fields.Datetime(readonly=True, copy=False)
     refund_due = fields.Boolean(compute='_compute_refund_due')
+    # Whether the mark is that of money that arrived after the end: no clock of a failed delivery stands behind it.
+    payment_on_ended_due = fields.Boolean(compute='_compute_payment_on_ended_due')
     line_ids = fields.One2many('liwan.subscription.line', 'subscription_id')
     charge_ids = fields.One2many('liwan.subscription.charge', 'subscription_id')
     log_ids = fields.One2many('liwan.subscription.log', 'subscription_id')
@@ -165,6 +168,13 @@ class LiwanSubscription(models.Model):
     def _compute_refund_due(self):
         for subscription in self:
             subscription.refund_due = bool(subscription.refund_due_at)
+
+    @api.depends('status', 'refund_due_at', 'delivery_failed_at')
+    def _compute_payment_on_ended_due(self):
+        for subscription in self:
+            subscription.payment_on_ended_due = bool(
+                subscription.status == 'ended' and subscription.refund_due_at and not subscription.delivery_failed_at,
+            )
 
     @api.depends('company_id')
     def _compute_reference(self):

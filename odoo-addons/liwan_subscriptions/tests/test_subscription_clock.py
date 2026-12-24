@@ -223,6 +223,62 @@ class TestRefundClock(SubscriptionEventsCase):
         self.cron(HOURS + 1)
         self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
 
+    # ---- money that arrives after the end ----
+
+    def holds_unclaimed(self):
+        """The answer of the hook a bridge that hands payments over gives; the test moves it."""
+        held = [True]
+        self.patch(type(self.env['liwan.subscription']), '_liwan_holds_unclaimed_payment', lambda record: held[0])
+        return held
+
+    def test_money_on_an_ended_subscription_is_due_and_told_at_once(self):
+        self.manage_only.partner_id.email = 'manage.only@example.sa'
+        subscription = self.make()
+        subscription._liwan_end('gone')
+        self.holds_unclaimed()
+        self.mails.clear()
+        before = (subscription.revision, len(self.events(subscription)))
+        subscription._liwan_mark_payment_on_ended()
+        subscription._liwan_mark_payment_on_ended()
+        self.assertEqual((subscription.refund_due_at, subscription.payment_on_ended_due), (self.MOMENT, True))
+        self.assertEqual(self.log_kinds(subscription).count('refund_due'), 1)
+        self.assertEqual(self.notices(subscription, 'payment_on_ended').mapped('audience'), ['team'])
+        self.assertIn(self.manage_only.partner_id, self.bell_partners(subscription, 'payment_on_ended'))
+        sent = [mail for mail in self.mails if mail['res_id'] == subscription.id]
+        self.assertEqual([subscription.reference in mail['body'] for mail in sent], [True])
+        # The mark is not part of the snapshot.
+        self.assertEqual((subscription.revision, len(self.events(subscription))), before)
+
+    def test_money_on_a_live_subscription_or_none_at_all_marks_nothing(self):
+        live, ended = self.make(), self.make()
+        ended._liwan_end('gone')
+        held = self.holds_unclaimed()
+        live._liwan_mark_payment_on_ended()
+        held[0] = False
+        ended._liwan_mark_payment_on_ended()
+        self.assertEqual(((live | ended).mapped('refund_due_at'), self.notices(live, 'payment_on_ended').ids), ([False, False], []))
+
+    def test_the_hourly_run_drops_the_mark_of_money_that_is_gone_whatever_was_paid_before(self):
+        subscription = self.active()
+        subscription._liwan_end('over')
+        held = self.holds_unclaimed()
+        subscription._liwan_mark_payment_on_ended()
+        self.cron(1)
+        self.assertTrue(subscription.payment_on_ended_due)
+        held[0] = False
+        self.assertFalse(subscription._liwan_refund_allowed()['allowed'])
+        self.cron(2)
+        self.assertEqual((subscription.refund_due_at, subscription.charge_ids.settlement), (False, 'paid'))
+        self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), 1)
+
+    def test_a_failed_delivery_with_a_paid_charge_keeps_its_clock_when_money_arrives_after_the_end(self):
+        subscription = self.failed()
+        subscription._liwan_end('over')
+        self.holds_unclaimed()
+        subscription._liwan_mark_payment_on_ended()
+        self.assertEqual((subscription.delivery_failed_at, subscription.refund_due_at), (self.MOMENT, False))
+        self.assertFalse(self.notices(subscription, 'payment_on_ended'))
+
     # ---- the closed feature ----
 
     def test_time_while_the_feature_is_closed_never_marks_as_it_opens(self):

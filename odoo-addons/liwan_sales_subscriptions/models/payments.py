@@ -42,10 +42,7 @@ class PaymentTransaction(models.Model):
             # Locked first, so an hourly run never marks a refund as due while it is recorded.
             subscription = prepayment.payment_id.liwan_subscription_id._liwan_lock()
             prepayment._liwan_settle_own_refunds()
-            # Only a mark is cleared here: clearing would also stop the clock of an ended subscription that has none yet, and
-            # its 72 hours would never end with the notice that nothing is left to refund.
-            if subscription.refund_due_at:
-                subscription._liwan_clear_refund_mark()
+            subscription._liwan_payment_given_back()
 
     def _liwan_settle_own_refunds(self):
         """Reconcile what was given back of this payment with it, so only the money kept prepays."""

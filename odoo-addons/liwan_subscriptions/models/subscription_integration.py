@@ -11,12 +11,15 @@ revision (a False would make the caller restamp and send it again for ever); a u
 is not part of the snapshot and describes real consumption up to the teardown.
 
 The refund clock (owner rule: a paid deal whose setup breaks is kept 72 hours with the team alerted, then refunded):
-``delivery_failed_at`` is set by a ``failed`` report when no clock runs, and only ``delivered`` stops it (it clears
+``delivery_failed_at`` is set by a ``failed`` report when no clock runs, and ``delivered`` stops it (it clears
 ``delivery_failed_at`` and ``refund_due_at``): a ``pending`` retry keeps the original start, and so does ending the
-subscription (an ended one with nothing to refund stops after the team heard so). Once 72 hours have passed the hourly timer marks ``refund_due_at`` (once) when a charge settled ``paid`` is not
-refunded; a refund report that leaves none clears the mark, and the clock of an ended subscription. While the feature is closed the routes refuse the reports, so the
-timer moves every running clock forward to leave at least ``CLOSED_GATE_MARGIN_HOURS``. This addon owns the clock and the
-mark, not the refund: the billing bridge reads ``refund_due``.
+subscription (an ended one with nothing to refund stops after the team heard so). Once 72 hours have passed the hourly timer
+marks ``refund_due_at`` (once) when a charge settled ``paid`` is not refunded or money is held that no paid charge counts; a
+refund that leaves nothing clears the mark, and the clock of an ended subscription. Money that arrives after the end is due at
+once and stops the clock, unless a paid charge is still to be refunded by it (``_liwan_mark_payment_on_ended`` in
+``subscription_billing.py``). While the feature is closed the routes refuse the reports, so the timer moves every running clock
+forward to leave at least ``CLOSED_GATE_MARGIN_HOURS``. This addon owns the clock and the mark, not the refund: the billing
+bridge reads ``refund_due``.
 """
 import logging
 from datetime import timedelta, timezone
@@ -137,9 +140,19 @@ class LiwanSubscriptionIntegration(models.Model):
     # ---- the refund clock ----
 
     def _liwan_has_refundable_payment(self):
+        """Whether a charge settled ``paid`` is not refunded, or money is held that no such charge counts."""
+        self.ensure_one()
+        return self._liwan_has_paid_charge() or self._liwan_holds_unclaimed_payment()
+
+    def _liwan_has_paid_charge(self):
         """Whether a charge settled ``paid`` is not refunded."""
         self.ensure_one()
         return any(charge.settlement == 'paid' and not charge.refunded_on for charge in self.charge_ids)
+
+    def _liwan_holds_unclaimed_payment(self):
+        """Hook: whether money was received that no paid charge counts and that was not given back. False here; the bridge
+        that hands payments over answers."""
+        return False
 
     @staticmethod
     def _liwan_episode_key(started):
@@ -155,7 +168,7 @@ class LiwanSubscriptionIntegration(models.Model):
 
     def _liwan_settle_delivery_clock(self, now=None):
         """The clock of a failed delivery, ended subscriptions included. It tells the team of the failure (once per
-        episode), and when the 72 hours are over marks ``refund_due_at`` once if a paid charge is not refunded and tells the
+        episode), and when the 72 hours are over marks ``refund_due_at`` once if a payment may be refunded and tells the
         team, or, when nothing was paid, tells the team once that there is nothing to refund (and stops the clock of an
         ended subscription, which has nothing left to wait for). Nothing without a running clock. True when the mark was
         made."""
