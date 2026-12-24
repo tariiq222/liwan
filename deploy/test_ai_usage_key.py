@@ -3,11 +3,13 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from deploy.utf8_locale import UTF8_ENV, needs_widening_case
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deploy.utf8_locale import UTF8_ENV, needs_widening_case  # noqa: E402 (the path is set just above)
 
 DEPLOY = Path(__file__).resolve().parent
 STACK = DEPLOY / 'stack' / 'compose.yml'

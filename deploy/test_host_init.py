@@ -12,13 +12,15 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from deploy.release import demo_template
-from deploy.stack import render as stack_render
-from deploy.utf8_locale import UTF8_ENV, needs_widening_bash
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deploy.release import demo_template  # noqa: E402 (the path is set just above)
+from deploy.stack import render as stack_render  # noqa: E402 (the path is set just above)
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash  # noqa: E402 (the path is set just above)
 
 DEPLOY = Path(__file__).resolve().parent
 INIT_HOST = DEPLOY / 'control-plane' / 'init-host.sh'

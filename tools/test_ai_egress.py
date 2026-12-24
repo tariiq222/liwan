@@ -11,12 +11,14 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from deploy.stack import render as stack_render
-from deploy.utf8_locale import UTF8_ENV, needs_widening_case_digits, needs_widening_grep
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deploy.stack import render as stack_render  # noqa: E402 (the path is set just above)
+from deploy.utf8_locale import UTF8_ENV, needs_widening_case_digits, needs_widening_grep  # noqa: E402 (the path is set just above)
 
 ROOT = Path(__file__).resolve().parents[1]
 RENDER = ROOT / 'deploy' / 'ai-egress' / 'render.sh'
