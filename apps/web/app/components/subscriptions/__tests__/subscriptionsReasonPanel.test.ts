@@ -87,8 +87,7 @@ function mount(props: Record<string, unknown>, run: (args: unknown) => Promise<u
 }
 
 const named = { requested_period_start: '2026-12-01', requested_period_end: '2026-12-31' }
-const refused = (reason: string, start: string | null = '2027-01-01', end: string | null = '2027-01-31') =>
-  new ApiError(409, 'conflict', 'x', undefined, { reason, ...named, period_start: start, period_end: end })
+const refused = (reason: string) => new ApiError(409, 'conflict', 'x', undefined, { reason, ...named, period_start: '2027-01-01', period_end: '2027-01-31' })
 const periodChanged = () => refused('period_changed')
 const requested = (locale: 'ar' | 'en') => messages[locale].subscriptions.errors.requestedPeriod.replace('{start}', '01/12/2026').replace('{end}', '31/12/2026')
 
@@ -121,7 +120,7 @@ describe('SubscriptionsReasonPanel settling a period', () => {
 
   it.each(repeats)('%s: an immediate repeat (%s) names the period the request was about, then the reason', async (kind, reason) => {
     for (const locale of ['ar', 'en'] as const) {
-      const panel = mount({ subscription: overdueSubscription, kind }, vi.fn().mockRejectedValue(refused(reason, null, null)), locale)
+      const panel = mount({ subscription: overdueSubscription, kind }, vi.fn().mockRejectedValue(refused(reason)), locale)
       await panel.type('cash')
       await panel.confirm()
       expect(panel.text()).toContain(`${requested(locale)} ${messages[locale].subscriptions.errors.conflict[reason]}`)
@@ -141,7 +140,7 @@ describe('SubscriptionsReasonPanel settling a period', () => {
 
   it.each<ReloadRefusal>([
     ['activate', periodChanged(), ar.subscriptions.errors.conflict.period_changed.replace('{start}', '01/01/2027').replace('{end}', '31/01/2027')],
-    ...repeats.map(([kind, reason]): ReloadRefusal => [kind, refused(reason, null, null), ar.subscriptions.errors.conflict[reason]]),
+    ...repeats.map(([kind, reason]): ReloadRefusal => [kind, refused(reason), ar.subscriptions.errors.conflict[reason]]),
   ])('%s: a refusal whose reload closed the panel is said in a toast, without sending again', async (kind, refusal, said) => {
     let closePanel = () => {}
     const run = vi.fn(async () => {

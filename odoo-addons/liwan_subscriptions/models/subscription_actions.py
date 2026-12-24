@@ -15,7 +15,7 @@ from .errors import conflict, invalid
 from .integration_registry import EVENT_CREATED
 from .periods import CYCLES
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
-from .subscription_timers import SUSPEND
+from .subscription_timers import END_SUSPENSION, END_UNRENEWED, SUSPEND
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
@@ -206,18 +206,23 @@ class LiwanSubscriptionActions(models.Model):
 
     def _liwan_settle_period(self, today, suspended):
         """``(start, end)`` of the period a manual settlement on ``today`` covers: the period of the invoice that waits
-        for its payment, else the one after the coverage, re-anchored as the settlement does it. None when the paid-until
-        day ends no period. A pure read."""
+        for its payment, else the one after the coverage, re-anchored as the settlement does it. None when the
+        subscription has ended, the paid-until day ends no period or the period passes the calendar's end. A pure read."""
+        if self.status == 'ended':
+            return None
         charge = self._liwan_unsettled_charge()
         due = (charge.period_start, charge.period_end) if charge.invoice_id else self._liwan_expected_period(strict=False)
         return due and self._liwan_covered_period(*due, today, suspended)[:2]
 
     def _liwan_offered_period(self):
         """The period a manual settlement asked for now would cover, for the reader to name in the request. The action
-        first performs the due timer step, so a suspension that is due already counts."""
+        first performs the due timer step, so an end or a suspension that is due already counts."""
         self.ensure_one()
         today = self._liwan_today(self.company_id)
-        return self._liwan_settle_period(today, self.status == 'suspended' or self._liwan_timer_decision(today) == SUSPEND)
+        decision = self._liwan_timer_decision(today)
+        if decision in (END_SUSPENSION, END_UNRENEWED):
+            return None
+        return self._liwan_settle_period(today, self.status == 'suspended' or decision == SUSPEND)
 
     def _liwan_refuse_settle(self, reason, message, today, requested):
         """409 ``conflict`` of a manual settlement: ``details`` name the period the request means and the one a settlement

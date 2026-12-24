@@ -49,10 +49,10 @@ class LiwanSubscriptionBilling(models.Model):
 
     def _liwan_expected_period(self, strict=True):
         """``(start, end)`` of the period after the coverage; None (or 409 when ``strict``) when the paid-until day does
-        not end a period of the series."""
+        not end a period of the series, and None while nothing is paid and the first period passes the calendar's end."""
         self.ensure_one()
         period = next_period(self.anchor_date or self.founding_ends_on, CYCLE_MONTHS[self.cycle], self.paid_until or None)
-        if period is None and strict:
+        if period is None and strict and self.paid_until:
             conflict('period_mismatch', 'the paid-until day does not end a billing period')
         return period
 
@@ -67,9 +67,9 @@ class LiwanSubscriptionBilling(models.Model):
         """The charge due now as a plain description, or None: ``{subscription, charge, sequence, period_start,
         period_end, due_on, lines: [{line, product, quantity, unit_price}], amount, currency}``. ``charge`` is the
         unsettled row whose invoice was voided, when there is one. Nothing is due while the renewal is stopped, the
-        subscription ended or its invoice exists, nor before the period begins unless ``ahead`` asks for the next charge
-        in advance (an invoice sent early so the customer can pay before the first billing day). 409 ``period_mismatch``
-        when the paid-until day does not end a period. A pure read."""
+        subscription ended, its invoice exists or no period is to come, nor before the period begins unless ``ahead`` asks
+        for the next charge in advance (an invoice sent early so the customer can pay before the first billing day). 409
+        ``period_mismatch`` when the paid-until day does not end a period. A pure read."""
         self.ensure_one()
         today = today or self._liwan_today(self.company_id)
         if self.status == 'ended' or self.renewal_stopped:
@@ -77,9 +77,10 @@ class LiwanSubscriptionBilling(models.Model):
         open_charge = self._liwan_unsettled_charge()
         if open_charge.invoice_id:
             return None
-        start, end = self._liwan_expected_period()
-        if today < start and not ahead:
+        period = self._liwan_expected_period()
+        if not period or (today < period[0] and not ahead):
             return None
+        start, end = period
         lines = [
             {'line': line, 'product': line.product_id, 'quantity': line.quantity, 'unit_price': line.unit_price}
             for line in self._liwan_billed_lines(end)
@@ -108,7 +109,7 @@ class LiwanSubscriptionBilling(models.Model):
         due = []
         for subscription in self:
             day = today or subscription._liwan_today(subscription.company_id)
-            if subscription._liwan_expected_period(strict=False) is None:
+            if subscription.paid_until and subscription._liwan_expected_period(strict=False) is None:
                 subscription._liwan_alert('period_mismatch', day, detail='the paid-until day ends no billing period')
                 continue
             item = subscription._liwan_due_charge(day, ahead)
@@ -121,7 +122,8 @@ class LiwanSubscriptionBilling(models.Model):
         self.ensure_one()
         if self.status == 'ended' or self.renewal_stopped or self._liwan_unsettled_charge().invoice_id:
             return None
-        return self._liwan_expected_period()[0]
+        period = self._liwan_expected_period()
+        return period and period[0]
 
     def _liwan_refund_allowed(self):
         """``{allowed, reason}``: a payment may be refunded before the first billing day (``within_founding``), when it

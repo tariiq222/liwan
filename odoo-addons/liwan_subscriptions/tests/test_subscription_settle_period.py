@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A manual settlement names the period it means: only that period is settled, and any other request writes nothing."""
-from datetime import timedelta
+from datetime import date, timedelta
 
 from odoo.tests import tagged
 
@@ -256,7 +256,7 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
         self.assert_refused(active, 'cover', wrong, 'nothing_due', second)
         self.assert_refused(active, 'activate', wrong, 'not_activatable', second)
 
-    def test_a_suspended_and_an_ended_subscription_name_the_period_the_detail_shows(self):
+    def test_a_suspended_subscription_names_its_period_and_an_ended_one_none(self):
         suspended, _action, covered = self.activate_suspended()
         self.assert_refused(suspended, 'cover', covered, 'not_active', covered)
         self.today = self.START
@@ -264,21 +264,41 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
         self.assert_refused(due, 'cover', covered, 'not_active', covered)
         self.today = self.START
         ended = self.make(founding_in=0)
-        ended._liwan_end('left')
-        first = billing_period(self.today)
-        self.assertEqual(self.shown(ended), period_json(first))
-        self.assert_refused(ended, 'activate', first, 'not_activatable', first)
-        self.assert_refused(ended, 'cover', first, 'not_active', first)
+        invoiced = self.make(founding_in=0)
+        self.bill(invoiced)
+        for subscription in (ended, invoiced):
+            subscription._liwan_end('left')
+            self.assert_nothing_to_cover(subscription, billing_period(self.today))
 
-    def test_a_stopped_renewal_that_is_due_ends_first_and_is_refused(self):
-        for action, reason in (('activate', 'not_activatable'), ('cover', 'not_active')):
-            with self.subTest(action=action):
-                self.today = self.START
-                stopped = self.make()
-                stopped._liwan_stop_renewal('leaving')
-                first = billing_period(stopped.founding_ends_on)
-                self.today = first[0]
-                self.assert_refused(stopped, action, first, reason, first)
+    def assert_nothing_to_cover(self, subscription, period):
+        """The detail shows no period and both actions, naming ``period``, are refused with none."""
+        self.assertIsNone(self.shown(subscription))
+        self.assert_refused(subscription, 'activate', period, 'not_activatable', None)
+        self.assert_refused(subscription, 'cover', period, 'not_active', None)
+
+    def test_an_end_that_is_due_and_not_performed_leaves_nothing_to_cover(self):
+        founding = self.make()
+        founding._liwan_stop_renewal('leaving')
+        first = billing_period(founding.founding_ends_on)
+        self.today = self.day(-1, first[0])
+        self.assertEqual(self.shown(founding), period_json(first))
+        self.today = first[0]
+        self.assert_nothing_to_cover(founding, first)
+        self.assertEqual(founding.status, 'founding')
+        self.today = self.START
+        active = self.active()
+        active._liwan_stop_renewal('leaving')
+        second = billing_period(active.founding_ends_on, 1)
+        self.today = second[0]
+        self.assert_nothing_to_cover(active, second)
+        self.assertEqual(active.status, 'active')
+        self.today = self.START
+        suspended, _action, _covered = self.activate_suspended()
+        self.today = suspended.suspension_ends_on
+        self.assertEqual(self.shown(suspended), period_json(billing_period(self.today)))
+        self.today = self.day(1)
+        self.assert_nothing_to_cover(suspended, billing_period(self.today))
+        self.assertEqual(suspended.status, 'suspended')
 
     def test_a_charge_that_does_not_follow_the_coverage_stays_a_mismatch_and_writes_nothing(self):
         subscription, action, second = self.cover(invoiced=True)
@@ -298,6 +318,48 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
         self.today = self.day(1, subscription.paid_until)
         self.assertIsNone(self.shown(subscription))
         self.assert_refused(subscription, 'cover', billing_period(self.today), 'period_mismatch', None)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestAFirstBillingDayAtTheEndOfTheCalendar(SettlePeriodCase):
+    LAST = date.max
+
+    def assert_no_period(self, subscription):
+        self.assertIsNone(self.shown(subscription))
+        named = billing_period(self.today)
+        self.assert_refused(subscription, 'activate', named, 'founding_not_ended', None)
+        self.assert_refused(subscription, 'cover', named, 'not_active', None)
+
+    def test_it_is_created_and_there_is_no_period_to_settle(self):
+        for cycle in ('monthly', 'yearly'):
+            with self.subTest(cycle=cycle):
+                body = self.call(self.manager, 'POST', SUBSCRIPTIONS, {
+                    'customer_id': self.new_party().id, 'lines': self.default_lines(), 'admin_name': 'Sara',
+                    'admin_login': 'sara@rowad.example.sa', 'cycle': cycle, 'founding_ends_on': self.LAST.isoformat(),
+                })
+                self.assertEqual((body['founding_ends_on'], body['settle_period']), (self.LAST.isoformat(), None))
+                self.assert_no_period(self.env['liwan.subscription'].browse(body['id']))
+
+    def test_the_first_billing_day_moves_there(self):
+        for cycle in ('monthly', 'yearly'):
+            with self.subTest(cycle=cycle):
+                subscription = self.make(cycle=cycle)
+                body = self.call(self.manager, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/founding-end', {
+                    'reason': 'free for good', 'founding_ends_on': self.LAST.isoformat(),
+                })
+                self.env.invalidate_all()
+                self.assertEqual((body['founding_ends_on'], body['settle_period']), (self.LAST.isoformat(), None))
+                self.assert_no_period(subscription)
+
+    def test_nothing_is_billed_and_the_seller_is_not_alerted(self):
+        subscription = self.make(founding_in=(self.LAST - self.today).days)
+        before = self.rows(subscription)
+        for ahead in (False, True):
+            self.assertIsNone(subscription._liwan_due_charge(self.today, ahead))
+            self.assertEqual(subscription._liwan_due_charges(self.today, ahead), [])
+        self.assertIsNone(subscription._liwan_next_invoice_on())
+        self.assertEqual(subscription._liwan_settle_timers(), [])
+        self.assert_rows(subscription, before)
 
 
 @tagged('post_install', '-at_install', 'liwan')

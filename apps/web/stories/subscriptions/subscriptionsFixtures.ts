@@ -66,7 +66,7 @@ export const suspendedSubscription: Subscription = {
 
 export const endedSubscription: Subscription = {
   ...activeSubscription, id: 5, reference: 'SUB/2026/00005', status: 'ended', renewal_date: null, ended_on: '2026-12-10', renewal_stopped: true,
-  refund: { allowed: true, reason: 'payment_on_ended' },
+  refund: { allowed: true, reason: 'payment_on_ended' }, settle_period: null,
 }
 
 const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, usage_reported_at: _usage, delivery_failed_at: _failed, refund_due_at: _refundDue, lines: _lines, charges: _charges, refund: _refund, created_at: _created, today: _today, settle_period: _settle, ...rest }: Subscription): SubscriptionSummary => rest
