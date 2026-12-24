@@ -1175,10 +1175,9 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
    shows `postgres` and the databases of every tenant; those are expected.
 2. Confirm it is not a tenant: no tenant in the registry names it, and it is not the database of a tenant that is being
    provisioned right now. A database that appears in the registry later is no longer reported.
-   The old database of a workspace moved by `tenant-hosting --to dedicated` is its rollback copy: keep it until the keeping period chosen for the move ends, 30 days by default ([keeping and retiring the old copy](../docs/operations/environment-bringup.md#e6-keeping-and-retiring-the-old-copy)); revoke its `CONNECT` instead.
-
    A `liwan_demo_<12 hex>` or `liwan_demo_template_*_build` database is what a killed demo effect or template build left behind. It
    holds sample data only, and the next release drops it with its files ("24-hour demos" in the release README).
+   The old database of a workspace moved by `tenant-hosting --to dedicated` is its rollback copy: keep it until the keeping period chosen for the move ends, 30 days by default ([keeping and retiring the old copy](../docs/operations/environment-bringup.md#e6-keeping-and-retiring-the-old-copy)); revoke its `CONNECT` instead.
 3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
    (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
    release or the alert pass: it would then be served and run cron like a tenant.

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { normalizeEmail } from './admin-auth/accounts.js'
 import { parseKeyring, type Keyring } from './shared/keyring.js'
+import { utcTimestampSchema } from './events/envelope.js'
 import { loadMapping, type BillingSourceMapping } from './billing-source/mapping.js'
 import { platformConfig, type PlatformConfig } from './platform/config.js'
 import type { DemoSettings } from './demo/settings.js'
@@ -28,8 +29,8 @@ export type Config = {
   contactNotifyEmail?: string
   /** The Liwan instance whose signed events POST /v1/liwan/events accepts (src/events); unset turns the route off (404). */
   liwanEvents?: { secret: string; sourceUrl: string }
-  /** The Liwan instance as a billing source (src/billing-source): its mapping file and, for the shared worker only, the integration key it pulls and writes back with. Unset: nothing of it runs. */
-  billingSource?: { sourceUrl: string; mapping: BillingSourceMapping; key?: string; pullIntervalMs: number; alertAfterMs: number }
+  /** The Liwan instance as a billing source (src/billing-source): its mapping file and, for the shared worker only, the integration key it pulls and writes back with. Unset: nothing of it runs. `invoicesFrom` is read through `requireInvoiceCutoff`. */
+  billingSource?: { sourceUrl: string; mapping: BillingSourceMapping; key?: string; pullIntervalMs: number; alertAfterMs: number; invoicesFrom?: Date }
   installationId: string
   key: string
   inventoryPath: string
@@ -137,9 +138,25 @@ export function billingSourceConfig(env: Record<string, string | undefined>): Co
   if (key) billingSourceKey(env, key)
   const pullIntervalMs = integerSetting(env, 'LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC', 60, 3600, 300) * 1000
   const alertAfterMs = integerSetting(env, 'LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN', 5, 1440, 30) * 60_000
+  const invoicesFrom = invoiceCutoff(env)
   let mapping: BillingSourceMapping
   try { mapping = loadMapping(mappingPath) } catch (error) { throw new Error(`LIWAN_BILLING_SOURCE_MAPPING: ${(error as Error).message}`) }
-  return { sourceUrl: liwanSourceUrl(env.LIWAN_SOURCE_URL, 'LIWAN_SOURCE_URL'), mapping, ...(key ? { key } : {}), pullIntervalMs, alertAfterMs }
+  return { sourceUrl: liwanSourceUrl(env.LIWAN_SOURCE_URL, 'LIWAN_SOURCE_URL'), mapping, ...(key ? { key } : {}), pullIntervalMs, alertAfterMs, ...(invoicesFrom ? { invoicesFrom } : {}) }
+}
+
+/** `LIWAN_BILLING_SOURCE_INVOICES_FROM`: a paid invoice announced before this instant never credits a pack by itself. */
+function invoiceCutoff(env: Record<string, string | undefined>): Date | undefined {
+  const value = env.LIWAN_BILLING_SOURCE_INVOICES_FROM
+  if (!value) return undefined
+  if (!utcTimestampSchema.safeParse(value).success) throw new Error('LIWAN_BILLING_SOURCE_INVOICES_FROM must be a real UTC timestamp ending in Z (YYYY-MM-DDTHH:MM:SSZ)')
+  return new Date(value)
+}
+
+/** The cutoff, for every process that applies paid invoices: the control API and the shared worker, which refuse to start without it. It has no default.
+ * The CLI reads the same environment and applies none, so `billingSourceConfig` leaves its absence to this check. */
+export function requireInvoiceCutoff(billingSource: NonNullable<Config['billingSource']>): Date {
+  if (!billingSource.invoicesFrom) throw new Error('LIWAN_BILLING_SOURCE_INVOICES_FROM is required when LIWAN_BILLING_SOURCE_MAPPING is set')
+  return billingSource.invoicesFrom
 }
 
 /** Every other secret a process of the control plane may hold, as bytes. */
