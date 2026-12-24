@@ -2320,6 +2320,7 @@ class Releaser:
         else:
             self.drop_snapshots(run, checkout)
         self.prune(run)
+        self.record_end(run, EXIT_OK, f'committed {run["commit"]}')
         self.clear_run(run)
 
     # --- the snapshot grace period ------------------------------------------------------------------------
@@ -2448,12 +2449,66 @@ class Releaser:
             if work.parent.exists():
                 sync_path(work.parent)
         except OSError as error:
-            raise ReleaseError('capture_work_not_removed',
-                               detail=f'{work} was not removed ({error}); the run stays unfinished and the next one retries') from error
+            raise ReleaseError('capture_work_not_removed', detail=(
+                f'{work} was not removed ({error}) and may hold an unencrypted copy of a database. Fix what the error names and '
+                f"remove it as root: rm -rf -- '{work}'. Then end the run with {self.ending_commands(run)}: that only ends this run, "
+                'nothing of it is undone or repeated. Until then emergency-restore and prune-snapshots answer run_unfinished, expired '
+                'snapshots stay and no newer release is applied')) from error
+
+    def ending_commands(self, run: dict) -> str:
+        """The commands that end a run whose ending is recorded: ``run`` refuses a rebuild, a halt record stops everything but
+        ``rollback``, and ``rollback`` refuses a run that opened."""
+        commands = []
+        if not self.file('halted.json').exists():
+            commands.append('the same "rebuild" command' if rebuilding(run)
+                            else f'the release job (release.py run --environment {self.environment})')
+        if run['phase'] not in POST_OPEN_PHASES:
+            commands.append(f'release.py rollback --environment {self.environment} --pool {self.pool.id}')
+        return ' or '.join(commands)
+
+    def record_end(self, run: dict, code: int, result: str) -> None:
+        """Journal that the ending of the run is done, with the answer it gives: only its capture work and its journal are left."""
+        run['ended'] = {'code': code, 'result': result}
+        self.save_run(run)
+
+    def end_run(self, run: dict, code: int, result: str) -> int:
+        self.record_end(run, code, result)
+        self.clear_run(run)
+        return self.finish(code, result)
+
+    def finish_ended(self, run: dict) -> int | None:
+        """The one place that takes up a run whose ending is recorded: it removes what ``clear_run`` could not and gives the
+        run's own answer. None for every other run."""
+        ended = run.get('ended')
+        if ended is None:
+            return None
+        try:
+            self.clear_run(run)
+        except FencePersistenceError:
+            raise
+        except ReleaseError as error:
+            if run['phase'] not in POST_OPEN_PHASES:
+                raise
+            self.log(error.detail)
+            return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} {error.reason}')
+        return self.finish(ended['code'], ended['result'])
+
+    def run_or_end(self) -> int:
+        """The ``run`` command. A recorded ending is finished without a login, a service or a statement, behind the refusals of
+        ``run``; an unfinished rebuild and a halt record are answered by ``run`` itself."""
+        run = self.read_run()
+        if run is None or 'ended' not in run or rebuilding(run) or self.file('halted.json').exists():
+            return self.run()
+        explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag)
+        Credential.from_environment(self.environ)
+        self.set_platform()
+        self.require_worker_fence()
+        self.require_current_symlink()
+        return self.finish_ended(run)
 
     def clear_run(self, run: dict) -> None:
-        """End the run. The journal goes last, so a run that could not remove its capture work, or was killed there, is still
-        unfinished and the next one repeats its ending."""
+        """Remove what a run leaves once its ending is recorded. The journal goes last, so a run that could not remove its capture
+        work, or was killed there, is still unfinished and ``finish_ended`` takes it up."""
         self.remove_capture_work(run)
         path = self.file('run.json')
         try:
@@ -2481,15 +2536,16 @@ class Releaser:
                 if rebuilding(run):  # after the stop: the candidate's cron selects databases by `datallowconn`
                     self.reopen_tenants(run)
                 self.halt(run, run['failedPhase'], reason, 'deploy_failed')
-                self.clear_run(run)
-                return self.finish(EXIT_FAILED, f'halted {reason}')
-            self.restore(run)
-            if run.get('emergency'):
-                self.conclude_emergency(run)
+            else:
+                self.restore(run)
+                if run.get('emergency'):
+                    self.conclude_emergency(run)
         except FencePersistenceError:
             raise
         except (ReleaseError, CommandFailed, OSError, ValueError) as error:
             return self.rollback_halt(run, error)
+        if run['previous'] is None:
+            return self.end_run(run, EXIT_FAILED, f'halted {reason}')
         self.set_phase(run, 'rolled_back')  # swaps and render are durable; the old edge may now admit writes
         return self.finish_rollback(run, resumed=False)
 
@@ -2529,8 +2585,7 @@ class Releaser:
         reason = run['failure']
         self.alert('deploy_failed', run['commit'], run['failedPhase'], reason)
         self.record_failure(run['commit'], reason)
-        self.clear_run(run)
-        return self.finish(EXIT_FAILED, f'rolled back {reason}')
+        return self.end_run(run, EXIT_FAILED, f'rolled back {reason}')
 
     def conclude_emergency(self, run: dict) -> None:
         """The snapshots are the databases again: the pool serves the previous release and keeps nothing for the one it left."""
@@ -2558,12 +2613,11 @@ class Releaser:
             if phase != 'verified' or reason == 'runtime_role_rejected':
                 # A host role refusal repeats until the volume changes; alert once per candidate.
                 self.record_failure(run['commit'], reason)
-        self.clear_run(run)
         if code == EXIT_REFUSED:
-            return self.finish(code, f'refused {reason}')
+            return self.end_run(run, code, f'refused {reason}')
         if reason:
-            return self.finish(EXIT_FAILED, f'rolled back {reason}')
-        return self.finish(EXIT_OK, f'cancelled {run["commit"]} before anything was stopped or snapshotted')
+            return self.end_run(run, EXIT_FAILED, f'rolled back {reason}')
+        return self.end_run(run, EXIT_OK, f'cancelled {run["commit"]} before anything was stopped or snapshotted')
 
     def reopen_tenants(self, run: dict) -> None:
         """A rebuild has no snapshot to swap back, and its canary closes every other tenant's database: a halt opens them
@@ -2671,6 +2725,8 @@ class Releaser:
             raise ReleaseError('rebuild_plan_changed', EXIT_REFUSED, 'use the original approved references for this rebuild')
         if automatic is None and (confirm_keys or confirm_financial or confirm_services):
             raise ReleaseError('rebuild_plan_required', EXIT_REFUSED)
+        if (code := self.finish_ended(unfinished)) is not None:
+            return code
         if unfinished['phase'] != RESTORING_PHASE:
             self.open_source(tag, credential)
             return self.resume(unfinished)
@@ -2811,6 +2867,8 @@ class Releaser:
             if run['phase'] in POST_OPEN_PHASES:
                 return self.finish(EXIT_REFUSED, f'refused {run["phase"]}_cannot_roll_back')
             self.require_worker_fence()
+            if (code := self.finish_ended(run)) is not None:
+                return code
         self.file('halted.json').unlink(missing_ok=True)
         self.file('failed.json').unlink(missing_ok=True)
         if run is None:
@@ -2961,7 +3019,7 @@ def run_pools(releasers: list[Releaser]) -> int:
             if not held:
                 return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
             try:
-                code = releaser.run()
+                code = releaser.run_or_end()
             finally:
                 releaser.release_hold()
         if code != EXIT_OK:

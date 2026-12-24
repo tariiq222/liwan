@@ -586,9 +586,9 @@ class FakeRunner:
 
 
 class FakePoolRelease:
-    """One pool's release as ``run_pools`` drives it: a lock in its own state directory, ``run`` and ``finish``.
+    """One pool's release as ``run_pools`` drives it: a lock in its own state directory, ``run_or_end`` and ``finish``.
 
-    ``run`` records what the pool is left serving: the new release when it returns EXIT_OK, the one it served before
+    ``run_or_end`` records what the pool is left serving: the new release when it returns EXIT_OK, the one it served before
     when it fails, which is what ``Releaser.run`` does by rolling back only that pool.
     """
     def __init__(self, pool, outcome):
@@ -600,7 +600,7 @@ class FakePoolRelease:
     def file(self, name):
         return self.pool.state / name
 
-    def run(self):
+    def run_or_end(self):
         self.starts.append(self.pool.id)
         if self.outcome == release.EXIT_OK:
             self.served = 'new'
@@ -2274,7 +2274,7 @@ class ReleaseTest(unittest.TestCase):
 
     def reboot_after_rollback_permit(self):
         self.fail_health = True
-        with mock.patch.object(release.Releaser, 'clear_run', side_effect=KeyboardInterrupt):
+        with mock.patch.object(release.Releaser, 'record_end', side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.main()
         self.assertEqual(self.phase_record()['phase'], 'rolled_back')
@@ -5267,6 +5267,126 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.phase_record()['phase'], 'cleanup')
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assert_run_ended_without_its_capture_work(folder)
+
+    @staticmethod
+    def removal_denied(_unlink, *_args, **_kwargs):
+        raise PermissionError('denied')
+
+    def stick(self, ending):
+        """End a run in ``ending`` while its work folder cannot be removed: the folder, and the code and RESULT line it owes."""
+        if ending == 'emergency':
+            self.committed()
+        folder = self.seed_run_folder()
+        with self.removing_entry('db.dump', self.removal_denied):
+            if ending == 'emergency':
+                self.emergency()
+                return folder, release.EXIT_FAILED, 'rolled back emergency_restore'
+            return folder, *self.end_a_run(ending)
+
+    def host_state(self):
+        """Every file an ending writes, with the time of its last write, and what the databases, copies and alerts are."""
+        paths = [self.permit, self.pool.marker, self.pool.grace, *(self.state / name for name in
+                 ('served.json', 'failed.json', 'halted.json', 'release.env')), *(self.root / 'data/filestore').glob('*')]
+        return ({str(path): path.stat().st_mtime_ns if path.exists() else None for path in paths},
+                sorted(self.postgres.databases), len(self.alerts), len(self.sql), self.worker_running)
+
+    def assert_only_ends_the_run(self, argv, code, result):
+        """``argv`` answers ``result`` and, but for the read of the worker unit every command makes, runs no command."""
+        before, state = len(self.runner.calls), self.host_state()
+        self.assertEqual(self.main(*argv), code)
+        self.assertEqual(self.result(), result)
+        self.assertEqual([call for call in self.runner.calls[before:]
+                          if call[:2] != ['systemctl', 'show'] and call[0] != 'busctl'], [])
+        self.assertEqual(self.host_state(), state)
+
+    def test_a_run_whose_ending_is_done_is_only_ended_by_the_next_command(self):
+        run, rollback = ('run', '--environment', 'staging'), ('rollback', '--environment', 'staging')
+        for ending in (*self.RUN_ENDINGS, 'emergency'):
+            for argv in (run, rollback):
+                if (ending, argv) == ('commit', rollback):
+                    continue  # refused: the run opened
+                with self.subTest(ending=ending, command=argv[0]):
+                    self.setUp()
+                    folder, code, result = self.stick(ending)
+                    self.stop_times_out = self.fail_previous_ingress = self.fail_health = True  # a repeated ending would meet these
+                    stuck = f'incomplete {NEW} capture_work_not_removed' if ending == 'commit' else 'failed capture_work_not_removed'
+                    self.assertEqual(self.result(), stuck)
+                    for _attempt in range(2):
+                        with self.removing_entry('db.dump', self.removal_denied):
+                            self.assert_only_ends_the_run(argv, release.EXIT_FAILED, stuck)
+                        self.assertTrue((self.state / 'run.json').exists())
+                    shutil.rmtree(folder / 'backup')  # what the operator is told to do
+                    self.assert_only_ends_the_run(argv, code, result)
+                    self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_cancel_that_is_stuck_before_the_worker_was_fenced_never_continues_the_candidate(self):
+        self.seed_run_folder()
+        self.interrupted('verified')
+        with self.removing_entry('db.dump', self.removal_denied):
+            self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.phase_record()['phase'], 'verified')
+        self.assert_only_ends_the_run((), release.EXIT_OK, f'cancelled {NEW} before anything was stopped or snapshotted')
+        self.assertEqual(self.served(), OLD)
+        self.assertFalse((self.state / 'run.json').exists())
+
+    def test_a_kill_after_the_ending_was_recorded_repeats_nothing_of_it(self):
+        for ending in self.RUN_ENDINGS:
+            with self.subTest(ending=ending):
+                self.setUp()
+                folder = self.seed_run_folder()
+                with mock.patch.object(release.Releaser, 'clear_run', side_effect=KeyboardInterrupt), \
+                        self.assertRaises(KeyboardInterrupt):
+                    self.end_a_run(ending)
+                ended = self.phase_record()['ended']
+                self.assert_only_ends_the_run((), ended['code'], ended['result'])
+                self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_failed_first_deploy_that_is_stuck_keeps_its_own_halt_record_and_rollback_ends_it(self):
+        self.first_deploy()
+        folder = self.seed_run_folder()
+        self.fail_health = True
+        with self.removing_entry('db.dump', self.removal_denied):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed capture_work_not_removed')
+        self.assertEqual(release.read_json(self.state / 'halted.json')['reason'], 'health_check_failed')
+        self.assertEqual(self.alert_events(), ['deploy_failed'])
+        self.assertIn(f'Then end the run with release.py rollback --environment staging --pool {self.pool.id}: ', self.log_stream.getvalue())
+        self.assert_only_ends_the_run((), release.EXIT_HALTED, 'halted health_check_failed')  # the halt record still stops `run`
+        self.assertTrue((self.state / 'run.json').exists())
+        self.assert_only_ends_the_run(('rollback', '--environment', 'staging'), release.EXIT_FAILED, 'halted health_check_failed')
+        self.assert_run_ended_without_its_capture_work(folder)
+        self.assertTrue((self.state / 'halted.json').exists())
+
+    def test_a_stuck_rebuild_is_ended_by_the_same_command_and_still_refused_to_run(self):
+        folder, _code, result = self.stick('commit')
+        release.write_json(self.state / 'run.json', {**self.phase_record(), 'mode': release.REBUILD_MODE})
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused rebuild_in_progress')
+        rebuild = ('rebuild', '--environment', 'staging', '--tag', 'release/19.0.1.0.7')
+        with self.removing_entry('db.dump', self.removal_denied):
+            self.assert_only_ends_the_run(rebuild, release.EXIT_FAILED, f'incomplete {NEW} capture_work_not_removed')
+        self.assertIn('Then end the run with the same "rebuild" command: ', self.log_stream.getvalue())
+        self.assert_only_ends_the_run(rebuild, release.EXIT_OK, result)
+        self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_stuck_run_keeps_the_refusals_of_run(self):
+        self.stick('commit')
+        self.assertEqual(self.main('run', '--environment', 'staging', '--tag', 'release/19.0.1.0.7'), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused tag_not_allowed')
+        self.loaded_worker_fence = False
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused worker_unit_unfenced')
+        self.assertTrue((self.state / 'run.json').exists())
+
+    def test_the_operator_is_told_what_is_left_and_how_to_end_the_run(self):
+        job, rollback = 'the release job (release.py run --environment staging)', f'release.py rollback --environment staging --pool {self.pool.id}'
+        for ending in self.RUN_ENDINGS:
+            with self.subTest(ending=ending):
+                self.setUp()
+                folder, _code, _result = self.stick(ending)
+                commands = job if ending == 'commit' else f'{job} or {rollback}'
+                self.assertIn(f"may hold an unencrypted copy of a database. Fix what the error names and remove it as root: rm -rf -- '{folder / 'backup'}'. "
+                              f'Then end the run with {commands}: ', self.log_stream.getvalue())
 
     def test_status_answers_while_a_run_holds_the_lock(self):
         with open(self.state / 'lock', 'a+') as handle:
