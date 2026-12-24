@@ -261,9 +261,8 @@ class TestContactOrders(ContactOrdersCase):
         self.assertEqual(caught.exception.code, 'credit_limit_hold')
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestContactDeliveries(ContactOrdersCase):
-    """The transfers of a confirmed order get the new delivery address and keep their state and reservations."""
+class ContactDeliveriesCase(ContactOrdersCase):
+    """The orders fixture plus goods that a confirmed order delivers from a warehouse."""
 
     @classmethod
     def setUpClass(cls):
@@ -283,6 +282,11 @@ class TestContactDeliveries(ContactOrdersCase):
         if 'liwan.inventory.settings' in self.env:
             settings = type(self.env['liwan.inventory.settings'])
             self.patch(settings, '_liwan_delivery_pickings_enabled', lambda model, company: True)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestContactDeliveries(ContactDeliveriesCase):
+    """The transfers of a confirmed order get the new delivery address and keep their state and reservations."""
 
     def test_open_and_done_transfers_are_readdressed_and_nothing_else_moves(self):
         self.env['stock.quant']._update_available_quantity(self.goods, self.warehouse.lot_stock_id, 4)

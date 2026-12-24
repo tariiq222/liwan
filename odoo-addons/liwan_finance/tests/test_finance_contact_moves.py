@@ -262,26 +262,45 @@ class TestFinanceContactMoves(LiwanZatcaCase):
         self.assertMoved(self.new_customer)
         self.assertEqual((invoice.partner_id, invoice.partner_shipping_id), (self.customer, site))
 
-    def test_a_former_customer_that_became_a_contact_itself_keeps_its_documents(self):
-        invoice, draft = self.document(), self.document(post=False)
+    def join_group(self, moves):
+        """The customer becomes a contact of a new company: stock re-books the items of ``moves``, documents of its contact,
+        on that company, and not their header."""
         group = self.env['res.partner'].create({
             'name': 'ZetaCo', 'company_type': 'company', 'liwan_party': True, 'country_id': self.customer.country_id.id,
         })
-        self.customer.vat = False  # stock joins only parties of one VAT number
+        (self.customer | self.new_customer).vat = False  # stock joins only parties of one VAT number
         self.customer.write({'is_company': False, 'parent_id': group.id})
         self.assertEqual(self.contact.commercial_partner_id, group)
-        # Stock re-booked the items on the new owner of the customer, and not the header.
-        self.assertEqual(((invoice | draft).commercial_partner_id, (invoice | draft).line_ids.partner_id), (self.customer, group))
-        self.new_customer.vat = False
+        self.assertEqual((moves.commercial_partner_id, moves.line_ids.partner_id), (self.customer, group))
+        return group
+
+    def assertBookedOn(self, moves, customer):  # noqa: N802
+        for move in moves:
+            self.assertEqual((move.partner_id, move.partner_shipping_id), (customer, customer))
+            self.assertEqual((move.commercial_partner_id, move.line_ids.partner_id), (customer, customer))
+            self.assertEqual(move.commercial_partner_id, move.partner_id.commercial_partner_id)
+
+    def test_a_former_customer_that_became_a_contact_itself_leaves_the_documents_to_its_company(self):
+        invoice, draft = self.document(), self.document(post=False)
+        group = self.join_group(invoice | draft)
         before = self.rows()
         self.assertMoved(self.new_customer)
         changed = self.changed_columns(before)
         self.assertEqual(set(changed), {('account_move', invoice.id), ('account_move', draft.id)})
         self.assertLessEqual(set().union(*changed.values()), ADDRESS_COLUMNS | DRAFT_STAMP | {'commercial_partner_id'})
-        for move in (invoice, draft):
-            self.assertEqual((move.partner_id, move.partner_shipping_id), (self.customer, self.customer))
-            self.assertEqual((move.commercial_partner_id, move.line_ids.partner_id), (group, group))
+        self.assertBookedOn(invoice | draft, group)
         self.assertEqual(self.buyer(invoice)[0], {'ZetaCo'})
+
+    def test_a_customer_that_joined_a_company_and_left_it_leaves_the_documents_there(self):
+        invoice, draft = self.document(), self.document(post=False)
+        group = self.join_group(invoice | draft)
+        self.customer.write({'is_company': True, 'parent_id': False})
+        self.assertEqual(self.contact.commercial_partner_id, self.customer)
+        self.assertBookedOn(invoice | draft, group)
+        before = self.rows()
+        self.assertMoved(self.new_customer)
+        self.assertLessEqual(set().union(*self.changed_columns(before).values()), {'write_uid', 'write_date'})
+        self.assertBookedOn(invoice | draft, group)
 
     def test_a_delivery_address_that_left_becomes_the_customer(self):
         own = self.document(partner=self.customer, partner_shipping_id=self.contact.id)
