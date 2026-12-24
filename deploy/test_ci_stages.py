@@ -1293,6 +1293,8 @@ esac
             return subprocess.check_output(['git', '-C', str(checkout), *args], text=True, env=env).strip()
 
         git('init', '--quiet', '-b', 'main')
+        # A commit would start a repack in the background, which removes objects while migration_history clones them.
+        git('config', 'maintenance.auto', 'false')
         commit = ('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet')
         git(*commit, '--allow-empty', '-m', 'previous')
         cls.previous_sha = git('rev-parse', 'HEAD')
@@ -1553,7 +1555,8 @@ esac
     def migration_history(self, **tags):
         """Two merged branches bump one addon to the same version, each with its own migration file, then an unrelated merge.
 
-        `tags` names the release tags of a point: `start`, `first` (the first bump is merged) or `last` (the release commit).
+        `tags` names the release tags of a point: `start`, `first` and `second` (that bump is merged) or `last` (the
+        release commit).
         The test then runs against this clone, checked out at the release commit.
         """
         clone = Path(tempfile.mkdtemp(dir=self.root))
@@ -1574,7 +1577,7 @@ esac
             git('merge', '--quiet', '--no-ff', '-m', f'merge {branch}', branch)
             return git('rev-parse', 'HEAD')
 
-        subprocess.run(['git', 'clone', '--quiet', str(self.checkout), str(clone)], check=True, env=env)
+        subprocess.run(['git', 'clone', '--quiet', '-c', 'maintenance.auto=false', str(self.checkout), str(clone)], check=True, env=env)
         start = git('rev-parse', 'HEAD')
         addon = 'odoo-addons/liwan_core'
         manifest = (clone / addon / '__manifest__.py').read_text()
@@ -1583,7 +1586,7 @@ esac
         bumped = manifest.replace(f"'version': '{old}'", f"'version': '{new}'")
         self.assertNotEqual(bumped, manifest)
         points = {'start': start}
-        points['first'], _, points['last'] = (
+        points['first'], points['second'], points['last'] = (
             land('first', {f'{addon}/__manifest__.py': bumped, f'{addon}/migrations/{new}/post-first.py': ''}),
             land('second', {f'{addon}/__manifest__.py': bumped, f'{addon}/migrations/{new}/post-second.py': ''}),
             land('unrelated', {'unrelated.txt': ''}))
@@ -1603,7 +1606,7 @@ esac
                 process = self.run_publish(command, ref)
                 self.assertEqual(process.returncode, 1)
                 self.assertIn('is new but the base is already at', process.stderr)
-                self.assertIn('do not hold against the previous release release/19.0.1.0.10', process.stderr)
+                self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
                 self.assertEqual(self.outputs(), {})
 
     def test_the_same_migrations_pass_when_neither_was_released(self):
@@ -1612,13 +1615,23 @@ esac
             with self.subTest(command=command):
                 process = self.run_publish(command, ref)
                 self.assertEqual(process.returncode, 0, process.stderr)
-                self.assertIn('hold against the previous release release/19.0.1.0.9', process.stdout)
+                self.assertIn('hold against every earlier release tag (1 checked)', process.stdout)
 
-    def test_a_tag_on_the_release_commit_is_not_the_previous_release(self):
+    def test_a_refused_tag_does_not_hide_its_violation_from_the_next_release(self):
+        # The refused tag already carries the second migration, so a comparison with it alone shows nothing.
+        self.migration_history(first=['19.0.1.0.10'], second=['19.0.1.0.11'], last=['19.0.1.0.12'])
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
+                self.assertEqual(self.outputs(), {})
+
+    def test_a_tag_on_the_release_commit_is_not_an_earlier_release(self):
         self.migration_history(first=['19.0.1.0.10'], last=['19.0.1.0.11'])
         process = self.run_publish('check', self.tag)
         self.assertEqual(process.returncode, 1)
-        self.assertIn('do not hold against the previous release release/19.0.1.0.10', process.stderr)
+        self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
 
     def test_a_commit_without_an_earlier_release_passes_and_says_so(self):
         for command, ref in (('check', self.tag), ('verify-ci', '')):

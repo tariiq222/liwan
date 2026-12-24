@@ -20,7 +20,7 @@
 #                  the commit is final, see below: nothing is rebuilt, so the digests a host may have pulled stay
 #                  valid and the caller only tells the environment again) or `build`. The ref must be a release tag
 #                  whose commit is in origin/main, the full ci run of that commit on main must be green, and its
-#                  migration versions must run on a database left by the previous release
+#                  migration versions must run on a database left by any earlier release tag
 #   build          build every image for the platform of this machine (uname -m: x86_64 is linux/amd64, aarch64 or
 #                  arm64 is linux/arm64, any other machine is refused) into the local daemon (nothing reaches the
 #                  registry), then smoke-check and scan them with deploy/ci/image.sh (the same images, tagged locally)
@@ -105,20 +105,23 @@ require_full_ci() {
   echo "publish: $answer"
 }
 # A main run compares migration versions with the previous head of main only, and a newer merge may cancel that run, so
-# they are compared again with the previous release: the highest release tag before the commit, never a tag on it. The
+# they are compared again with every release tag before the commit, never a tag on it. The newest tag alone is not
+# enough: a tag that was refused or never served stays in git and already carries the violation it was refused for. The
 # guard reads the working tree, so call this after require_full_ci, which refuses any checkout but a clean one of the commit.
 require_release_migrations() {
-  local tags previous
+  local tags tag count=0
   tags="$(git tag --merged "$GITHUB_SHA^1" --list 'release/19.0.*' --sort=-v:refname)" \
     || fail "cannot list the release tags before $GITHUB_SHA"
-  previous="${tags%%$'\n'*}"
-  if [ -z "$previous" ]; then
+  if [ -z "$tags" ]; then
     echo "publish: no release tag before $GITHUB_SHA: no earlier release to compare the migration versions with"
     return 0
   fi
-  python3 -B tools/migration_guard.py --base "refs/tags/$previous" \
-    || fail "the migration versions of $GITHUB_SHA do not hold against the previous release $previous"
-  echo "publish: the migration versions hold against the previous release $previous"
+  for tag in $tags; do
+    python3 -B tools/migration_guard.py --base "refs/tags/$tag" \
+      || fail "the migration versions of $GITHUB_SHA do not hold against the earlier release tag $tag"
+    count=$((count + 1))
+  done
+  echo "publish: the migration versions hold against every earlier release tag ($count checked)"
 }
 verify_ci() {
   [ "$#" -eq 1 ] || fail "usage: publish.sh verify-ci SHA"

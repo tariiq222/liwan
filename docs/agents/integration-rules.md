@@ -308,8 +308,9 @@ every concurrent merge); the `ci` run of the newest `main` commit catches a sema
 conflict between two green PRs. A newer merge cancels the run before it. The checks of the whole tree lose nothing,
 because the newest commit contains every earlier merge. The checks that compare with a base (migration guard, git
 policy, architecture and `sudo()` ratchets, Semgrep, dependency audit) compare only with the previous head of `main`,
-so what only a cancelled run would have compared is covered by the PR's own run; migration versions are checked again
-against the previous release before a tag ([Release numbers](#release-numbers)). Do not merge `main` into a running or green PR
+so what only a cancelled run would have compared was covered by the PR's own run alone, against an older base. Of these,
+only migration versions are checked again, against every earlier release tag before a new one
+([Release numbers](#release-numbers)). Do not merge `main` into a running or green PR
 only because `main` moved (step 5). Merge PRs that turn green together where
 possible. No protection
 bypass, force updates or branch deletion is permitted. A mandatory second-account
@@ -332,8 +333,8 @@ to be absent from the job list. It still requires GitHub to report overall succe
 so a workflow failure caused solely by `main-alert` also blocks release.
 
 Check the evidence before creating the tag. The publisher repeats the check before
-building. Both also run `tools/migration_guard.py` against the previous release (the highest `release/19.0.*` tag before
-the commit), so the checkout that runs `verify-ci` needs every release tag (`git fetch origin --tags`). Wait for an active run and refuse missing, duplicate, skipped, cancelled,
+building. Both also run `tools/migration_guard.py` against every earlier release tag (each `release/19.0.*` tag before
+the commit, served or not), so the checkout that runs `verify-ci` needs every release tag (`git fetch origin --tags`). Wait for an active run and refuse missing, duplicate, skipped, cancelled,
 failed or mixed-attempt evidence. A PR run, a merge-queue run, a partial dispatch (`full: false`) or an older
 green run cannot supply missing evidence. If a selective retry reused earlier jobs, obtain a complete
 rerun of the same run before release. Fix actual failures at their source.
