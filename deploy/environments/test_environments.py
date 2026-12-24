@@ -46,8 +46,8 @@ VALUE_ALLOWLIST = frozenset({
     'DOMAIN', 'LIWAN_PROSPECT_HOST', 'NUXT_CUSTOMER_COMMERCIAL_PUBLIC_ORIGIN', 'LIWAN_RESTORE_DOMAIN',
     'DB_NAME', 'DB_PASSWORD', 'DB_ADMIN_PASSWORD', 'LIWAN_SHARED_PROXY_TOKEN',
     'LIWAN_SESSION_KEYS', 'CUSTOMER_COMMERCIAL_SERVICE_KEY', 'LIWAN_SHARED_ODOO_CONFIG',
-    'LIWAN_TENANT_REGISTRY_DIR', 'LIWAN_RESTORE_REGISTRY_DIR', 'LIWAN_FEEDBACK_KEYS_DIR', 'LIWAN_COMMERCIAL_CONTROL_NETWORK', 'LIWAN_ADMIN_EDGE_NETWORK',
-    'LIWAN_CONTROL_EDGE_NETWORK',
+    'LIWAN_TENANT_REGISTRY_DIR', 'LIWAN_RESTORE_REGISTRY_DIR', 'LIWAN_DEMO_REGISTRY_DIR', 'LIWAN_FEEDBACK_KEYS_DIR', 'LIWAN_COMMERCIAL_CONTROL_NETWORK', 'LIWAN_ADMIN_EDGE_NETWORK',
+    'LIWAN_CONTROL_EDGE_NETWORK', 'LIWAN_DEMO_SITE_URL', 'LIWAN_DEMO_EXPIRED_URL',
     'LIWAN_CONTROL_CONFIG_DIR', 'LIWAN_CONTROL_STATE_DIR', 'LIWAN_CONTROL_PRIVATE_DIR', 'LIWAN_CONTROL_ENV_FILE',
     'LIWAN_CONTROL_MIGRATE_ENV_FILE', 'LIWAN_VENDOR_ADMIN_ENV_FILE', 'LIWAN_SHARED_COMPOSE_FILE', 'LIWAN_SHARED_ENV_FILE', 'LIWAN_AI_PLATFORM_DIR',
     'LIWAN_RELEASE_TAG_POLICY', 'LIWAN_TENANT_STORAGE_FILES_DIR', 'LIWAN_RELEASE_PROOF_DIR',
@@ -145,6 +145,17 @@ class EnvironmentTemplates(unittest.TestCase):
         for name, values in self.values.items():
             with self.subTest(template=name):
                 self.assertEqual(f"{values['LIWAN_CONTROL_STATE_DIR']}/ai-platform", values['LIWAN_AI_PLATFORM_DIR'])
+
+    def test_the_registries_the_control_plane_publishes_are_under_its_state_directory(self):
+        for name, values in self.values.items():
+            for variable, directory in (('LIWAN_RESTORE_REGISTRY_DIR', 'restore-registry'), ('LIWAN_DEMO_REGISTRY_DIR', 'demo-registry')):
+                with self.subTest(template=name, variable=variable):
+                    self.assertEqual(f"{values['LIWAN_CONTROL_STATE_DIR']}/{directory}", values[variable])
+
+    def test_no_template_turns_the_demo_on(self):
+        for path in ENVIRONMENTS.glob('*.env.example'):
+            with self.subTest(template=path.name):
+                self.assertNotIn('LIWAN_DEMO_ENABLED', path.read_text())
 
     def test_the_control_template_example_provider_path_is_inside_its_state_directory(self):
         text = (DEPLOY / 'control-plane' / 'env.production.example').read_text()

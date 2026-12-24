@@ -149,7 +149,8 @@ class CrmLeadIntake(models.Model):
     def _liwan_touched_lead(self, lead_id):
         """The lead ``lead_id`` of the company that this intake created or matched, open or closed, or none.
 
-        A lost lead is archived, so the archive filter is off.
+        A lost lead is archived, so the archive filter is off. The record rules keep a lead of an erased customer from
+        the key's identity (``security/crm_rules.xml``).
         """
         self.ensure_one()
         return self.env['crm.lead'].with_context(active_test=False).search([

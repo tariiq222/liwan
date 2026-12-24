@@ -107,6 +107,7 @@ class MailDomainController(http.Controller):
     @requires_capability(MAIL_DOMAIN_MANAGE)
     def start(self, domain=None, from_local_part=None, **_):
         _require_saas()
+        request.env['liwan.entitlement.service']._liwan_require_external_comms()
         model = request.env['liwan.mail.domain']
         if not model._liwan_provider_configured():
             raise ApiError(503, 'provider_unavailable', 'the mail provider is not configured')
@@ -129,6 +130,7 @@ class MailDomainController(http.Controller):
     @requires_capability(MAIL_DOMAIN_MANAGE)
     def verify(self, **_):
         _require_saas()
+        request.env['liwan.entitlement.service']._liwan_require_external_comms()
         row = _current_or_404()
         try:
             row._liwan_check()
@@ -146,6 +148,7 @@ class MailDomainController(http.Controller):
     @requires_capability(MAIL_DOMAIN_MANAGE)
     def test_send(self, **_):
         _require_saas()
+        request.env['liwan.entitlement.service']._liwan_require_external_comms()
         user = request.env.user
         if not user.email:
             raise ApiError(422, 'invalid', 'your account has no email address', field='email')
@@ -170,6 +173,7 @@ class MailDomainController(http.Controller):
     @requires_capability(MAIL_DOMAIN_MANAGE)
     def remove(self, **_):
         _require_saas()
+        request.env['liwan.entitlement.service']._liwan_require_external_comms()
         row = _current_or_404()
         if row.state == 'not_started':
             raise ApiError(404, 'not_found', 'no mail domain is set')
