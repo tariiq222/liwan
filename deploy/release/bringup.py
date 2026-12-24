@@ -1063,14 +1063,18 @@ def running_unit(ctx: Context, unit: str) -> Status:
 
 
 def check_installed_unit(ctx: Context, sources: list[Path], unit: str) -> Status:
-    """Every unit file of ``sources`` is installed as it is in the checkout, and ``unit`` is enabled and active."""
+    """Every unit file of ``sources`` is installed as it is in the checkout, and ``unit`` is enabled and active. Every problem is named:
+    one that ``--apply`` could mend is left when another one stops it."""
+    problems = []
     for source in sources:
         path = SYSTEMD_DIR / source.name
         if inspect(ctx.host, path, REGULAR_FILE) is None:
-            return missing(f'{path} is not installed')
-        if unit_differs(ctx, path, source):
-            return missing(f'{path} differs from {source}; review it and replace it by hand')
-    return running_unit(ctx, unit)
+            problems.append(f'{path} is not installed')
+        elif unit_differs(ctx, path, source):
+            problems.append(f'{path} differs from {source}; review it and replace it by hand')
+    running = running_unit(ctx, unit)
+    problems += [] if running.ok else [running.detail]
+    return missing('; '.join(problems)) if problems else OK
 
 
 def apply_installed_unit(ctx: Context, sources: list[Path], unit: str) -> None:

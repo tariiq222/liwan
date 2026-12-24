@@ -2327,6 +2327,19 @@ class ReadinessGatesTest(unittest.TestCase):
         host.files[f'{SYSTEMD}/{name}'].text += '# edited\n'
         self.assertIn(f'{SYSTEMD}/{name} differs from {CONTROL_PLANE / name}', self.prune_item(host))
 
+    def test_every_problem_of_the_prune_units_is_named_at_once(self):
+        service, timer = (f'{SYSTEMD}/{name}' for name in bringup.SNAPSHOT_PRUNE_UNITS)
+        host = self.installed_prune_host()
+        del host.files[service]
+        host.files[timer].text += '# edited\n'
+        host.active.discard(PRUNE_TIMER)
+        host.mutations.clear()
+        for args in ((), ('--apply',)):
+            line = self.prune_item(host, *args)
+            for problem in (f'{service} is not installed', f'{timer} differs from ', f'{PRUNE_TIMER} is not active'):
+                self.assertIn(problem, line)
+            self.assertEqual([], host.mutations)
+
     def test_the_prune_timer_of_another_environment_does_not_count(self):
         host = self.installed_prune_host()
         host.files['/etc/liwan-release/production.env'] = regular(0o600, text=CONFIG_TEXT)
