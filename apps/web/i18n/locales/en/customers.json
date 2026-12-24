@@ -290,6 +290,7 @@
         "tags": "Tags",
         "crm_leads": "CRM leads",
         "crm_calls": "Calls",
+        "crm_lead_references": "External records",
         "finance_documents": "Finance documents",
         "finance_entry_lines": "Accounting entry lines",
         "finance_payments": "Payments",

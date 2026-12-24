@@ -512,6 +512,18 @@
         },
         "count": "Showing {shown} of {total} conversations"
       },
+      "references": {
+        "title": "External records",
+        "expires": "Expires: {date}",
+        "open": "Open link",
+        "state": {
+          "pending": "Pending",
+          "active": "Active",
+          "ended": "Ended",
+          "failed": "Failed",
+          "refused": "Refused"
+        }
+      },
       "orders": {
         "title": "Quotations and orders",
         "add": "New quotation",

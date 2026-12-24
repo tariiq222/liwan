@@ -2,6 +2,10 @@
 from odoo import fields, models
 
 from .gated import GatedMixin
+from .subscription import refuse_machine_write
+
+# The only line fields the usage report of the machine identity writes.
+MACHINE_LINE_FIELDS = frozenset({'usage_used', 'usage_limit'})
 
 
 class LiwanSubscriptionLine(GatedMixin, models.Model):
@@ -26,3 +30,7 @@ class LiwanSubscriptionLine(GatedMixin, models.Model):
     _usage_not_negative = models.Constraint('CHECK(usage_used >= 0 AND usage_limit >= 0)', 'a usage is not negative')
     _quantity_positive = models.Constraint('CHECK(quantity >= 1)', 'the quantity is at least 1')
     _unit_price_not_negative = models.Constraint('CHECK(unit_price >= 0)', 'the price is not negative')
+
+    def write(self, vals):
+        refuse_machine_write(self, vals, MACHINE_LINE_FIELDS)
+        return super().write(vals)

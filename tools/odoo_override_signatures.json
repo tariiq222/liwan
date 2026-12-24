@@ -986,7 +986,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/invoice_paid_event.py",
-      "line": 27,
+      "line": 31,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -1008,6 +1008,25 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "2208e68002f1b5d5"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/invoice_paid_event.py",
+      "line": 172,
+      "class": "AccountMoveLine",
+      "model": "account.move.line",
+      "method": "_reconcile_post_hook",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move_line.py",
+          "line": 2786,
+          "class": "AccountMoveLine",
+          "decorators": [],
+          "params": "self, data",
+          "body_sha256": "a2dbe3121eed0bd0"
         }
       ]
     },
