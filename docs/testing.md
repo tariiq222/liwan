@@ -436,8 +436,9 @@ refusing with 403 `module_disabled`. An answering module's routes must return 2x
 the probe does not invent) and it must serve at least one such route; the routes of a switched-off side must
 refuse with 403 `feature_not_included`, and a module asked to answer needs at least one 2xx; a bridge's routes with one side off, and a shared service's routes
 (gated by the keys applications register, so closed with the application side) may refuse but never fail
-with a 5xx. It checks the route surface, not bridge-specific fields inside a side's responses: those stay with
-the bridge's own tests. Run one locally with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`, for example
+with a 5xx. A route with `auth='integration_key'` is for a key and never for a session: it must answer the probe user
+404 in every case and does not count as an answer. It checks the route surface, not bridge-specific fields inside a side's
+responses: those stay with the bridge's own tests. Run one locally with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`, for example
 `deploy/ci/odoo-app-standalone.sh liwan_hr` or `deploy/ci/odoo-bridge.sh liwan_tasks_pmo`. The
 control-plane PostgreSQL suites run serially because they share their isolated scratch databases. The stage also runs
 a Mailpit service (`LIWAN_MAILPIT_SMTP_PORT`, `LIWAN_MAILPIT_API_PORT`; locally

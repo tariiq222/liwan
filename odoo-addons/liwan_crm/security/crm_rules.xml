@@ -12,11 +12,14 @@
          The one exception is the machine identity of the integration keys (it holds no capability): the lead route
          of the lead intake may read and write the OPEN opportunities of the request's company, to match a repeat
          submission and merge it. It also reads, never writes, the closed ones an intake created or matched, so the
-         lead reference route can report on them. It has no unlink row. -->
+         lead reference route can report on them. It reaches no opportunity whose customer was erased, or a key could
+         store the person again: the name is the marker the erase writes (`ERASED_NAME` of liwan_customers), and rules
+         traverse the customer elevated, so the identity needs no row on it. It has no unlink row. -->
     <record id="rule_crm_lead_visibility_read" model="ir.rule">
         <field name="name">liwan CRM opportunities: visibility policy (read)</field>
         <field name="model_id" ref="crm.model_crm_lead"/>
         <field name="domain_force">([('company_id', '=', company_id),
+            ('partner_id', 'not any', [('liwan_party', '=', True), ('name', '=like', 'Erased customer %')]),
             '|', '|', ('won_status', '=', 'pending'), ('liwan_intake_id', '!=', False), ('liwan_matched_intake_ids', '!=', False)]
             if user.has_group('liwan_integrations_sa.group_integration_key') else [
             ('company_id', 'in', user.liwan_crm_read_company_ids.ids),
@@ -33,7 +36,8 @@
     <record id="rule_crm_lead_visibility_write" model="ir.rule">
         <field name="name">liwan CRM opportunities: own where the user reads CRM, or any where they may assign (write)</field>
         <field name="model_id" ref="crm.model_crm_lead"/>
-        <field name="domain_force">([('company_id', '=', company_id), ('won_status', '=', 'pending')]
+        <field name="domain_force">([('company_id', '=', company_id), ('won_status', '=', 'pending'),
+            ('partner_id', 'not any', [('liwan_party', '=', True), ('name', '=like', 'Erased customer %')])]
             if user.has_group('liwan_integrations_sa.group_integration_key') else [
             ('company_id', 'in', user.liwan_crm_read_company_ids.ids),
             '|', ('user_id', '=', user.id), ('company_id', 'in', user.liwan_crm_assign_company_ids.ids),
@@ -94,7 +98,8 @@
 
     <!-- A lead reference is visible where its lead is: rules are evaluated in an elevated environment, so the `any`
          below repeats the opportunity read rule verbatim, as the call rule does. Keep them in step. The machine identity
-         of the integration keys writes the references of its request's company (`company_id` is the lead's). -->
+         of the integration keys writes the references of its request's company (`company_id` is the lead's). The same rule
+         limits the delete of the customer privacy erase. -->
     <record id="rule_liwan_crm_lead_reference_visibility" model="ir.rule">
         <field name="name">liwan CRM lead references: visible with their opportunity</field>
         <field name="model_id" ref="model_liwan_crm_lead_reference"/>

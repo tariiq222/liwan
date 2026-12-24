@@ -25711,8 +25711,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -26032,8 +26039,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -26353,8 +26367,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -155488,8 +155509,15 @@
             "type": "object"
           },
           "customer_portal_url": {
-            "format": "uri",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cycle": {
             "enum": [
@@ -155677,6 +155705,14 @@
           },
           "unit_price": {
             "type": "number"
+          },
+          "usage_limit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "usage_used": {
+            "minimum": 0,
+            "type": "number"
           }
         },
         "required": [
@@ -155686,7 +155722,9 @@
           "product_name",
           "quantity",
           "unit_price",
-          "free_until"
+          "free_until",
+          "usage_used",
+          "usage_limit"
         ],
         "type": "object"
       },
@@ -155934,7 +155972,8 @@
           "void",
           "refund",
           "invoice",
-          "alert"
+          "alert",
+          "refund_due"
         ],
         "type": "string"
       },
@@ -155995,7 +156034,8 @@
                     "void",
                     "refund",
                     "invoice",
-                    "alert"
+                    "alert",
+                    "refund_due"
                   ],
                   "type": "string"
                 },
@@ -156166,7 +156206,8 @@
               "void",
               "refund",
               "invoice",
-              "alert"
+              "alert",
+              "refund_due"
             ],
             "type": "string"
           },
@@ -156286,7 +156327,10 @@
           "unknown_payment",
           "double_payment",
           "refund_ignored",
-          "refund_old_period"
+          "refund_old_period",
+          "delivery_failed",
+          "refund_due",
+          "delivery_unpaid"
         ],
         "type": "string"
       },
@@ -156481,8 +156525,15 @@
                   "type": "object"
                 },
                 "customer_portal_url": {
-                  "format": "uri",
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "cycle": {
                   "enum": [
@@ -156647,6 +156698,7 @@
             "enum": [
               "payment_on_ended",
               "within_founding",
+              "delivery_failed",
               "after_founding"
             ],
             "type": "string"
@@ -156884,6 +156936,18 @@
             ],
             "type": "string"
           },
+          "delivery_failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "delivery_reason": {
             "type": [
               "string",
@@ -156987,6 +157051,14 @@
                 },
                 "unit_price": {
                   "type": "number"
+                },
+                "usage_limit": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "usage_used": {
+                  "minimum": 0,
+                  "type": "number"
                 }
               },
               "required": [
@@ -156996,7 +157068,9 @@
                 "product_name",
                 "quantity",
                 "unit_price",
-                "free_until"
+                "free_until",
+                "usage_used",
+                "usage_limit"
               ],
               "type": "object"
             },
@@ -157030,6 +157104,7 @@
                 "enum": [
                   "payment_on_ended",
                   "within_founding",
+                  "delivery_failed",
                   "after_founding"
                 ],
                 "type": "string"
@@ -157040,6 +157115,18 @@
               "reason"
             ],
             "type": "object"
+          },
+          "refund_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "renewal_date": {
             "anyOf": [
@@ -157117,6 +157204,18 @@
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
           },
+          "usage_reported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workspace_url": {
             "type": [
               "string",
@@ -157151,6 +157250,9 @@
           "delivery_state",
           "delivery_reason",
           "workspace_url",
+          "usage_reported_at",
+          "delivery_failed_at",
+          "refund_due_at",
           "lines",
           "charges",
           "refund",
@@ -157377,8 +157479,15 @@
             "type": "object"
           },
           "customer_portal_url": {
-            "format": "uri",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cycle": {
             "enum": [
@@ -213408,6 +213517,155 @@
           ],
           "feature_operation": null,
           "handler": "create_ticket",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions": {
+      "get": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.pull_subscriptions.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "pull_subscriptions",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "pull_subscriptions",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/delivery": {
+      "put": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.write_delivery.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "write_delivery",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "write_delivery",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/usage": {
+      "put": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.write_usage.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "write_usage",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "write_usage",
           "readonly": false,
           "route_type": "json2"
         }
