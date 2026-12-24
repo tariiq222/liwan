@@ -655,22 +655,16 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
       const correction = /UPDATE tenants [^;]*;/.exec(refusal)?.[0] ?? ''
       for (const w of [routed, disabled, leaving]) expect(correction).toContain(w.id)
       for (const id of [deleted.id, dedicated.id, hosted]) expect(refusal).not.toContain(id)
+      // No hand-over exists for one the customer really hosts, so the message names no route for it, only where that is explained.
+      expect(refusal).toContain('deploy/OPERATIONS.md, customer_hosted_with_shared_binding')
+      expect(refusal).not.toContain('/v1/registry/mutations')
+      expect(refusal).not.toMatch(/back to customer_hosted/)
       // The rows of schema_migrations are among them: the database is still at version 103.
       expect(await dump(on)).toEqual(rows)
 
       expect((await on.pool.query(correction)).rowCount).toBe(3)
       expect(await migrate(on.pool)).toMatchObject({ before: MOVE_VERSION - 1 })
       expect(await models(on)).toEqual({ ...Object.fromEntries([routed, disabled, leaving, deleted, dedicated].map(w => [w.id, 'shared_managed'])), [hosted]: 'customer_hosted' })
-
-      // The rest of the message: one that the customer really hosts is recorded so afterwards, and the next publication leaves it out.
-      await vendorAccount(on.pool, ['sales_manager', 'operations'], vendor.actorUid)
-      await publish(on)
-      await disableRoute(on, routed)
-      await on.pool.query("UPDATE tenants SET hosting_model='customer_hosted' WHERE id=$1", [routed.id])
-      await disableRoute(on, dedicated)
-      expect(await publishedTarget(routed)).toBeUndefined()
-      expect(await publishedTarget(dedicated)).toMatchObject({ enabled: false })
-      await expect(disableRoute(on, routed)).rejects.toMatchObject({ code: 'tenant_hosted_elsewhere' })
     })
 
     it('leaves a route that a registry mutation can disable', async () => {

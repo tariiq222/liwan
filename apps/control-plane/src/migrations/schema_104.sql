@@ -10,7 +10,7 @@ BEGIN
   SELECT string_agg(quote_literal(t.id), ', ' ORDER BY t.id) INTO contradictory FROM tenants t
     WHERE t.hosting_model = 'customer_hosted' AND t.status <> 'deleted' AND EXISTS (SELECT 1 FROM shared_registry_bindings b WHERE b.control_tenant_id = t.id);
   IF contradictory IS NOT NULL THEN
-    RAISE EXCEPTION 'customer_hosted_with_shared_binding: these tenants are customer_hosted but have a shared registry binding, which is permanent, so they can enter this version only as shared_managed. Run this SQL on the control database, then migrate again: UPDATE tenants SET hosting_model = ''shared_managed'' WHERE id IN (%); If the customer really hosts one of them, record it after the migration: disable its route (POST /v1/registry/mutations), then set its hosting_model back to customer_hosted with SQL. tenant-hosting is not for it: that command hands over only a workspace that runs here.', contradictory;
+    RAISE EXCEPTION 'customer_hosted_with_shared_binding: these tenants are customer_hosted but have a shared registry binding, which is permanent, so they can enter this version only as shared_managed. Run this SQL on the control database, then migrate again: UPDATE tenants SET hosting_model = ''shared_managed'' WHERE id IN (%); A workspace the customer really hosts: see deploy/OPERATIONS.md, customer_hosted_with_shared_binding.', contradictory;
   END IF;
 END $$;
 UPDATE tenants t SET hosting_model = 'shared_managed'
