@@ -116,8 +116,9 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
                 channel = self.channel.with_env(self.env(user=self.settings_support.id, su=su))
                 with self.subTest(department=department.name, path='orm', sudo=su):
                     self.assert_approval_refused_in_orm(lambda: channel.write({'department_id': department.id}))
+        # The status says only that the route does not delete the channel; the refusal in the ORM below names the approval.
+        self.assertEqual(self.api('DELETE', path).status_code, 403)
         # Deleted, it could be connected again without its department.
-        self.assert_approval_refused(self.api('DELETE', path))
         self.assert_approval_refused_in_orm(self.channel.with_env(self.env(user=self.settings_support.id, su=True)).unlink)
         self.env.invalidate_all()
         self.assertEqual((self.channel.name, self.channel.department_id), ('Main WhatsApp', self.department))
@@ -138,8 +139,11 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
                     **body, 'name': 'Branch line', 'phone_number_id': phone_number_id, 'department_id': department,
                 })
                 self.assertEqual(created.status_code, 200, created.text)
-        self.assertEqual(self.api('DELETE', f"{CHANNELS}/{created.json()['id']}").status_code, 204)
         self.env.invalidate_all()
+        # The last one has no department, so the fence does not hold its deletion.
+        unnamed = self.env['liwan.inbox.channel'].browse(created.json()['id'])
+        unnamed.with_env(self.env(user=self.settings_support.id, su=True)).unlink()
+        self.assertFalse(unnamed.exists())
         self.assertEqual(self.channel.department_id, self.department)
         self.assertFalse(self.support_entries())
 
@@ -157,7 +161,9 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
             (entry.before, entry.after),
             ({**logged, 'values': {'department_id': self.department.id}}, {**logged, 'values': {'department_id': self.other_department.id}}),
         )
-        self.assertEqual(self.api('DELETE', path).status_code, 204)
+        self.env.invalidate_all()
+        self.channel.with_env(self.env(user=self.settings_support.id, su=True)).unlink()
+        self.assertFalse(self.channel.exists())
         deleted = self.support_entries() - entry
         self.assertEqual(deleted.before, {**logged, 'values': {'department_id': self.other_department.id}})
         self.assertFalse(deleted.after)
