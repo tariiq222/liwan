@@ -1,6 +1,6 @@
 # Starts liwan-tenant-backup.service at minutes 15 and 45 of every hour. A copy is judged when the next one lands, and a run still
 # active at a tick loses that tick, so twice the interval must fit in the one hour RPO (deploy/backup/cadence.py). The daily
-# artifact is still captured by the 02:15 UTC run. A drop-in may shorten the cadence; one that lengthens it fails bring-up.
+# artifact is still captured by the 02:15 UTC run. A drop-in may shorten the cadence, written as a minute list; one that lengthens it fails bring-up.
 # Persistent=true runs a start missed while the host was off. See the service file for the install steps.
 [Unit]
 Description=Liwan tenant backups, every 30 minutes

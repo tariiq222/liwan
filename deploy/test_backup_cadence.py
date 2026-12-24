@@ -112,6 +112,12 @@ class TestCadenceRule(unittest.TestCase):
                 self.assertIsNone(cadence.largest_interval(['*-*-* *:15,45:00 UTC', calendar]))
                 self.assertIn('cannot read the calendar', cadence.cadence_problem([calendar]))
 
+    def test_zoned_and_unzoned_entries_together_are_refused(self):
+        problem = cadence.cadence_problem(['*-*-* *:15:00 UTC', '*-*-* *:45:00'])
+        self.assertIn('some name UTC and some no zone', problem)
+        for calendar in ('*-*-* *:15,45:00 UTC', '*-*-* *:00,30:00'):
+            self.assertEqual(cadence.cadence_problem([calendar]), '', calendar)
+
     def test_a_timer_without_a_calendar_is_a_problem(self):
         self.assertIn('no OnCalendar= entry', cadence.cadence_problem([]))
 

@@ -38,6 +38,10 @@ def cadence_problem(calendars: list[str]) -> str:
     interval = largest_interval(calendars)
     if interval is None:
         return f'cannot read the calendar {"; ".join(calendars)}: use the form *-*-* *:15,45:00 UTC'
+    if len({calendar.endswith(' UTC') for calendar in calendars}) > 1:
+        # In a half-hour zone *:15 UTC and a zoneless *:45 fire together, so the minutes of the two cannot be merged.
+        return (f'cannot read the calendars {"; ".join(calendars)} together: some name UTC and some no zone, and in a half-hour '
+                'zone two of them can start at the same instant; write every entry with UTC, or none')
     if 2 * interval > RPO_SECONDS:
         return f'{interval} s pass between two starts, and twice that exceeds the RPO of {RPO_SECONDS} s'
     return ''
