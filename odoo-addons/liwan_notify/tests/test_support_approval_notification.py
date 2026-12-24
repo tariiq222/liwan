@@ -8,6 +8,7 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.addons.liwan_core.models.protected_write import marked
 
 KIND = 'support.approval_settings_changed'
+ACCOUNT_KIND = 'employee.archived_access_kept'
 PROBE = 'ir.filters'
 
 
@@ -59,9 +60,9 @@ class TestSupportApprovalNotification(TransactionCase):
         """The next change belongs to another request: the cursor's clock stands still for a whole transaction."""
         self.patch(self.env.cr, '_now', self.env.cr.now() + timedelta(seconds=1))
 
-    def _bell(self, user):
+    def _bell(self, user, kind=KIND):
         items = self.env['liwan.notify.service'].with_user(user)._liwan_list(50)['items']
-        return [item for item in items if item['kind'] == KIND]
+        return [item for item in items if item['kind'] == kind]
 
     def test_each_administrator_gets_one_bell_per_request(self):
         self._change({'name': 'Raised', 'is_default': True})
@@ -91,6 +92,22 @@ class TestSupportApprovalNotification(TransactionCase):
                 self._change({'name': f'From the branch {su}'}, su=su, company=self.branch)
         self.assertEqual([len(self._bell(user)) for user in self.administrators], [2, 2, 2])
         self.assertEqual(self._bell(self.branch_admin), [])
+
+    def test_an_account_support_leaves_open_rings_the_same_administrators(self):
+        for su in (False, True):
+            with self.subTest(sudo=su):
+                self._new_request()
+                env = self.env(user=self.support.id, su=su, context={'allowed_company_ids': self.branch.ids})
+                # Two employees archived in one request ring once.
+                for user in (self.employee, self.branch_admin):
+                    env['liwan.access.service']._liwan_support_kept_account(user.with_env(env))
+        for user in self.administrators:
+            items = self._bell(user, ACCOUNT_KIND)
+            self.assertEqual(len(items), 2)
+            self.assertIn('سجل الوصول', items[0]['title'])
+        for user in (self.support, self.employee, self.branch_admin):
+            self.assertEqual(self._bell(user, ACCOUNT_KIND), [])
+        self.assertEqual(self._bell(self.admin), [])
 
     def test_the_customers_own_change_rings_nobody(self):
         self._change({'name': 'By the administrator'}, user=self.admin)

@@ -371,9 +371,17 @@ class LiwanHrEmployee(models.Model):
         return {'code': code, 'message': message, 'details': {'employee_ids': employees.ids, **details}}
 
     def _liwan_before_archive(self):
-        """Run inside the archive savepoint, before the rows are deactivated: disable the linked accounts."""
+        """Run inside the archive savepoint, before the rows are deactivated: disable the linked accounts.
+
+        Vendor support changes no account, so its archive leaves them open and tells the customer's administrators.
+        """
         service = self.env['liwan.access.service']
-        for employee in self.filtered('user_id'):
+        linked = self.filtered('user_id')
+        if service._liwan_is_vendor_support(self.env.user):
+            for employee in linked:
+                service._liwan_keep_employee_account(employee.id, employee.user_id)
+            return
+        for employee in linked:
             service._liwan_disable_employee_account(
                 employee.id,
                 employee.user_id.id,

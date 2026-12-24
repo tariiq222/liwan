@@ -28,3 +28,6 @@ administrator changes it (`_liwan_set_support_approval_settings`); it is account
 is on or off. Off: support gets `403 forbidden`. On: the change goes through and is recorded as
 `support.approval_settings_changed` in the root company's access log, and `_liwan_support_changed_approvals` lets a shared
 service tell the administrators.
+
+The switch opens settings, never an account. When support archives an employee whose account is open, the account stays as
+it is and `_liwan_support_kept_account` lets the same service tell the administrators.

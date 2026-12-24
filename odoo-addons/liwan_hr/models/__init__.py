@@ -28,6 +28,7 @@ from . import (
     hr_applicant,
     hr_compensation,
     hr_department,
+    hr_departure_wizard,
     hr_employee,
     hr_leave,
     hr_leave_allocation,

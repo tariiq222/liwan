@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import importlib.util
 from contextlib import closing
+from datetime import timedelta
 from pathlib import Path
 
 from odoo import Command
@@ -101,24 +102,77 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         employee.invalidate_recordset(['user_id'])
         self.assertFalse(employee.user_id)
 
-    def test_support_archives_an_employee_only_when_no_live_account_closes_with_it(self):
-        user = new_test_user(
-            self.env, login='hr_support_leaver', groups='liwan_core.group_employee', company_id=self.env.company.id,
-        )
+    def test_support_archives_an_employee_and_leaves_the_account_open(self):
+        administrator = self._user('hr_support_admin', 'Administrator', ['liwan_core.role_system_admin'])
+        user = self._user('hr_support_leaver', 'Leaver', ['liwan_core.role_employee'])
+        closed = self._user('hr_support_closed', 'Closed before', ['liwan_core.role_employee'])
+        closed.active = False
         leaver = self.support_employee('Leaver with an account', user)
-        plain = self.support_employee('Leaver without an account')
+        others = self.support_employee('Leaver without an account') | self.support_employee('Leaver, closed account', closed)
+
+        def account():
+            self.env.invalidate_all()
+            return (
+                user.active, user.login, user.email, user.group_ids, user.company_ids, user.liwan_access_version,
+                user.liwan_session_version, user.liwan_access_assignment_ids,
+            )
+        before = account()
+        entries = self.env['liwan.access.audit'].search([])
         self.authenticate(self.support.login, SUPPORT_PASSWORD)
-        refused = self.api('POST', f'/api/v1/hr/employees/{leaver.id}/archive', json={})
-        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
-        self.env.invalidate_all()
-        self.assertTrue(leaver.active)
-        self.assertTrue(user.active)
-        user.active = False
-        for employee in (leaver, plain):
+        for employee in leaver | others:
             archived = self.api('POST', f'/api/v1/hr/employees/{employee.id}/archive', json={})
             self.assertEqual(archived.status_code, 200, archived.text)
             self.env.invalidate_all()
             self.assertFalse(employee.active)
+        self.assertEqual(account(), before)
+        self.assertEqual((leaver.user_id, closed.active), (user, False))
+        entry = self.env['liwan.access.audit'].search([]) - entries
+        kept = {'active': True, 'employee_id': leaver.id}
+        self.assertEqual((entry.action, entry.actor_id), ('employee.archived_access_kept', self.support))
+        self.assertEqual((entry.target_type, entry.target_id, entry.before, entry.after), ('user', user.id, kept, kept))
+        bells = self.env['mail.message'].search([('liwan_notification_kind', '=', 'employee.archived_access_kept')])
+        self.assertIn(administrator.partner_id, bells.notified_partner_ids)
+        self.assertNotIn(self.support.partner_id, bells.notified_partner_ids)
+        # The holder still signs in, which is what the administrators are told.
+        self.login_as(user)
+        self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+
+    def register_departure(self, employee, departure_date):
+        return self.api('POST', '/api/v1/hr/offboarding/departures', json={
+            'employee_id': employee.id, 'departure_date': departure_date.isoformat(),
+            'departure_reason_id': self.env.ref('hr.departure_resigned').id, 'description': 'Resigned',
+        })
+
+    def test_support_records_no_departure_that_ends_a_leave(self):
+        """Stock cancels, shortens or deletes a leave that outlasts the departure; the switch opens settings, no decision."""
+        leave = self.file_leave(days=3)
+        first_day = leave.request_date_from
+        allow_support_approvals(self.env)
+        for label, departure_date in (
+            ('before the leave', first_day - timedelta(days=3)), ('inside the leave', first_day + timedelta(days=1)),
+        ):
+            with self.subTest(departure=label):
+                self.authenticate(self.support.login, SUPPORT_PASSWORD)
+                refused = self.register_departure(self.staff, departure_date)
+                self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_decide'), refused.text)
+        self.env.invalidate_all()
+        self.assertFalse(self.staff.departure_date)
+        self.assertEqual((leave.state, leave.request_date_to), ('confirm', first_day + timedelta(days=2)))
+        self.login_as(self.officer)
+        recorded = self.register_departure(self.staff, first_day - timedelta(days=3))
+        self.assertEqual(recorded.status_code, 201, recorded.text)
+        self.env.invalidate_all()
+        self.assertFalse(leave.exists())
+
+    def test_support_records_a_departure_without_coming_leaves(self):
+        leave = self.file_leave()
+        departure_date = leave.request_date_to + timedelta(days=7)
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        recorded = self.register_departure(self.staff, departure_date)
+        self.assertEqual(recorded.status_code, 201, recorded.text)
+        self.env.invalidate_all()
+        self.assertEqual((self.staff.departure_date, leave.state), (departure_date, 'confirm'))
+        self.assertTrue(self.employee.active)
 
     def test_support_reads_the_branch_switches_and_changes_neither(self):
         Strict = self.env['liwan.access.branch.strict']

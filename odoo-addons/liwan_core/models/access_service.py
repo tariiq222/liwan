@@ -10,7 +10,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, LockError, ValidationError
 from odoo.fields import Command
 from odoo.modules import module
-from odoo.tools import SQL, email_normalize
+from odoo.tools import SQL, email_normalize, escape_psql
 
 from .access_permission import IDENTIFIER
 from .account_token import RESET_LINKS_PER_HOUR
@@ -441,6 +441,11 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_support_changed_approvals(self, record):
         """Vendor support changed an approval setting on RECORD. A shared service extends this through super() to tell
         the customer's administrators."""
+
+    @api.model
+    def _liwan_support_kept_account(self, user):
+        """Vendor support archived the person behind USER, whose account stays open: support changes no account. A shared
+        service extends this through super() to tell the customer's administrators."""
 
     @api.model
     def _liwan_users_with_capability(self, company, key, query=None):
@@ -880,6 +885,16 @@ class LiwanAccessService(models.AbstractModel):
         return self.env['res.users'].sudo().with_context(active_test=False)
 
     @api.model
+    def _liwan_account_of_login(self, users, login, other_than=()):
+        """The account among USERS that LOGIN belongs to in any letter case, or nobody; the exact login comes first.
+
+        OTHER_THAN are the ids of accounts to leave out. Accounts made outside the product may carry capitals. The
+        sign-in itself stays exact, like Odoo's own.
+        """
+        found = users.search([('login', '=ilike', escape_psql(login)), ('id', 'not in', list(other_than))], order='id')
+        return found.filtered(lambda user: user.login == login)[:1] or found[:1]
+
+    @api.model
     def _liwan_normalize_mobile(self, value):
         cleaned = value.translate(MOBILE_SEPARATORS) if isinstance(value, str) else ''
         if not MOBILE_PATTERN.fullmatch(cleaned):
@@ -1031,7 +1046,7 @@ class LiwanAccessService(models.AbstractModel):
         """
         self._liwan_require_capability('access.users.grant')
         self._liwan_assert_login_not_homed_elsewhere(login)
-        existing = self.env['res.users'].with_context(active_test=False).search([('login', '=', login)], limit=1)
+        existing = self._liwan_account_of_login(self.env['res.users'].with_context(active_test=False), login)
         if existing:
             user = self._liwan_reinvite(existing, name, partner_id)
         else:
@@ -1113,9 +1128,7 @@ class LiwanAccessService(models.AbstractModel):
         before = user.login
         if login == before:
             return self._liwan_resend_invitation(user, self._liwan_user_version(user))
-        if self.env['res.users'].with_context(active_test=False).search_count(
-            [('login', '=', login), ('id', '!=', user.id)], limit=1,
-        ):
+        if self._liwan_account_of_login(self.env['res.users'].with_context(active_test=False), login, other_than=user.ids):
             msg = 'account_exists'
             raise LiwanAccessRule(msg, field='login', status=409)
         vals = {'login': login}
@@ -1217,7 +1230,7 @@ class LiwanAccessService(models.AbstractModel):
         """Email a reset link to the active account of EMAIL. Silent for anything else: unknown, archived,
         protected, not yet accepted, or already over the hourly limit."""
         login = email_normalize(email) if isinstance(email, str) else False
-        user = login and self._liwan_account_users().search([('login', '=', login)], limit=1)
+        user = login and self._liwan_account_of_login(self._liwan_account_users(), login)
         if user:
             # Serializes overlapping requests for one account, so the hourly count below is exact. A request
             # that finds the row already locked is a duplicate in flight and is dropped like any other.
