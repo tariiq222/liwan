@@ -1218,8 +1218,8 @@ Raised by `control-migrate` at version 104, which changes nothing when it refuse
 `control_migration_rehearsal_failed` and the served control database is untouched. The tenants the message names are recorded as
 `customer_hosted` but have a row in `shared_registry_bindings`. That row is permanent, and this upgrade records every tenant that has one at
 that moment as `shared_managed`. This is what the upgrade does once, not a lasting rule: a workspace handed over later with
-`tenant-hosting --to dedicated` keeps its row and is correctly `dedicated_managed`; never change that by hand. A deleted workspace in that
-state is settled by the upgrade itself and is not named. A live one, or one being deleted, needs a person:
+`tenant-hosting --to dedicated` keeps its row and is correctly `dedicated_managed`; never change that by hand. A deleted `customer_hosted`
+workspace with such a row is settled by the upgrade itself and is not named. A live one, or one being deleted, needs a person:
 
 1. Run the SQL of the message on the control database (`liwan_control`). It has the ids filled in:
 
