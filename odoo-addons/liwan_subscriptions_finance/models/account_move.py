@@ -15,6 +15,7 @@ from odoo.exceptions import UserError
 SUBSCRIPTION_MOVE = 'out_invoice'
 PAID_STATES = ('in_process', 'paid')
 SETTLED_STATES = ('paid', 'in_payment')
+TIMERS_CRON = 'liwan_subscriptions.ir_cron_liwan_subscriptions_timers'
 # A line of the invoice is compared to a billed line at this many digits.
 DIGITS = 6
 
@@ -190,12 +191,25 @@ class AccountMove(models.Model):
         """
         self.filtered(lambda move: move.move_type == SUBSCRIPTION_MOVE).liwan_subscription_id._liwan_lock()
         for move in self._liwan_subscription_invoices('posted').sorted('id'):
-            if move.payment_state not in SETTLED_STATES or not move._liwan_settlement_readable():
+            if move.payment_state not in SETTLED_STATES:
                 continue
-            if move._liwan_paid_by_money():
+            if not move._liwan_settlement_readable():
+                self.env.ref(TIMERS_CRON)._trigger()
+            elif move._liwan_paid_by_money():
                 move._liwan_report_settled()
             else:
-                move.liwan_subscription_id._filtered_access('write')._liwan_refresh_clock()
+                move._liwan_pause_clock()
+
+    def _liwan_pause_clock(self):
+        """Refresh the clock that runs for this invoice, which waits for its cheque and whose settlement the user may read. The
+        clock of another period's invoice is left alone. A user who may not write the subscription is not refused: the
+        timers are asked to run now instead."""
+        self.ensure_one()
+        subscription = self.liwan_subscription_id._filtered_access('write')
+        if not subscription:
+            self.env.ref(TIMERS_CRON)._trigger()
+        elif subscription._liwan_unsettled_charge().invoice_id == self.id:
+            subscription._liwan_refresh_clock()
 
     def _liwan_settlement_readable(self):
         """Whether the user may read every entry that settled this invoice or one of its credit notes. A payer scoped to a

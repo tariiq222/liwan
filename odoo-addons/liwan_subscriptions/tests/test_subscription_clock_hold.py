@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The two hooks through which a billing bridge pauses the grace and suspension clocks."""
+"""The hooks through which a billing bridge pauses the grace and suspension clocks and bills a period served meanwhile."""
 from odoo.tests import tagged
 
 from .common import LiwanSubscriptionsCase
@@ -34,6 +34,27 @@ class TestClockHold(LiwanSubscriptionsCase):
         self.today = self.day(1)
         subscription._liwan_send_reminders()
         self.assertEqual(self.told(subscription), [('payment_overdue', ends_on)])
+
+    def test_a_clock_that_starts_held_after_its_days_ran_out_ends_with_the_wait(self):
+        subscription = self.make(founding_in=0)
+        self.today = self.day(9)
+        self.resumes_on = self.day(12)
+        subscription._liwan_settle_timers()
+        self.assertEqual(subscription.grace_ends_on, self.day(11))
+
+    def test_a_late_payment_pays_for_its_own_period_only_when_the_bridge_says_so(self):
+        for as_itself in (False, True):
+            with self.subTest(as_itself=as_itself):
+                self.today = self.START
+                subscription = self.make(founding_in=0)
+                charge = self.bill(subscription)
+                period = (charge.period_start, charge.period_end)
+                self.today = self.day(40)
+                self.patch(type(self.env['liwan.subscription']), '_liwan_bills_past_period', lambda record, row, answer=as_itself: answer)
+                subscription._liwan_report_invoice_paid(charge.invoice_id)
+                self.assertEqual((charge.period_start, charge.period_end) == period, as_itself)
+                self.assertEqual((subscription.status, subscription.anchor_date), ('active', False if as_itself else self.today))
+                self.assertEqual(subscription.paid_until, charge.period_end)
 
     def test_a_held_clock_neither_suspends_nor_ends(self):
         subscription = self.make(founding_in=0)

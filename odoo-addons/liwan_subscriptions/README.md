@@ -31,6 +31,10 @@ the series restarts there, and `paid_until` is `period_end(today, m, 0)`. The ch
 that was really covered. A subscription is therefore never active and overdue on the same day. A payment inside its period
 keeps the calendar.
 
+The one exception is the bridge's: when `_liwan_bills_past_period(charge)` answers True, because the period was served while
+its payment was waited for, the payment pays for that very period, the calendar stays, and the subscription is active and
+overdue until the period after it is invoiced, with its own full grace.
+
 ## States and transitions
 
 Status is `founding`, `active`, `suspended` or `ended`. Grace is not a status: it is the stored date `grace_ends_on` on a
@@ -118,6 +122,7 @@ who the caller is, and none uses `sudo()`.
 | `_liwan_invoicing_linked()` | hook, False here; the bridge answers True. Then the grace clock waits for an invoice |
 | `_liwan_on_ended()` | hook, nothing here; the bridge voids the open invoices |
 | `_liwan_clock_resumes_on()`, `_liwan_refresh_clock()` | hooks, None and nothing here; the bridge pauses the clocks (see Timers) |
+| `_liwan_bills_past_period(charge)` | hook, False here; the bridge answers True for a period served on a cheque (see Re-anchor) |
 | `_liwan_billing_subscriptions()` | the subscriptions that can be invoiced: founding, active or suspended, renewal not stopped |
 | `_liwan_due_charge(today=None, ahead=False)` | the description of the charge due, or None; `ahead` gives the next one before its day |
 | `_liwan_due_charges(today=None, ahead=False)` | on these subscriptions, the due charges with an amount above 0; none on an empty recordset; a subscription whose paid-until day ends no period is skipped and its seller told |
@@ -162,7 +167,7 @@ A billing bridge may pause the grace and suspension clocks through two hooks. `_
 clock runs again (None here: no clock pauses), and `_liwan_refresh_clock()` brings that day and the stored deadline up to date
 (nothing here); the hourly run calls it under the row lock before it settles. Until that day `suspend` and `end_suspension` are
 not due and `payment_overdue`, `suspended` and `suspension_ending` are not sent; a grace that starts meanwhile stores its date
-with the wait added. The notices then go with the deadline as it stands, so a moved date is told once.
+with the wait added (one whose days already ran out ends with the wait). The notices then go with the deadline as it stands, so a moved date is told once.
 
 `_liwan_settle_timers()` performs one step per subscription (so a state's own clock starts on the real day it is reached). The
 hourly cron (`ir.cron`, run as `base.user_root`) locks each live subscription (skipping one another transaction holds), settles

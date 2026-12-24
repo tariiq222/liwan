@@ -18,7 +18,7 @@ Depends on `liwan_subscriptions` and `liwan_finance`.
 - `account.group_account_invoice` implies `liwan_subscriptions.group_subscriptions_billing`, so anyone who may post or
   reconcile an invoice may report its facts. A seller with no Finance role holds only the Subscriptions groups.
 - `liwan.subscription.charge.liwan_clock_resumes_on`: the day the clock of an unpaid period runs again after a cheque paused it
-  (see "The pause of the clocks").
+  (see "The pause of the clocks"). `liwan_served_until` beside it: the last day of grace before a suspension for that period.
 - An hourly `ir.cron` (`model._liwan_run_billing()`, as `base.user_root`, no `sudo()`).
 - Hooks: `liwan.subscription._liwan_invoicing_linked()` is true while `finance.enabled` can be read (included or retained),
   so the grace clock waits for an invoice; `_liwan_on_ended()` calls `super()` and then triggers the hourly run.
@@ -96,6 +96,7 @@ clock does not run and no payment notice is sent. Nothing is marked paid and a s
 
 - **The rule.** The last day of the clock is the date of the cheque plus the days that were left when the pause began (grace of
   seven days due on 7 March, a cheque on 5 March dated 26 March: 29 March), and it is never earlier than without a cheque.
+  When no day was left (no job ran in time) it is the date of the cheque.
 - The date is the maturity date, or the payment date of a cheque without one, in the company's timezone; the earliest
   uncollected cheque decides (`awaited_until` in `models/account_move.py`, the one place that would grant the bank days to clear
   it: none now). Such a cheque pauses its own day only.
@@ -106,13 +107,33 @@ clock does not run and no payment notice is sent. Nothing is marked paid and a s
   sends nothing.
 - The stored deadline already counts the whole pause, so the date passes correctly even when no job runs that day.
   `_liwan_refresh_clock` corrects it by the difference: in the payment that settles the invoice, under the subscription's
-  lock, and in the hourly run of `liwan_subscriptions`, which is also what notices a cheque that is gone. A payer who may not
-  read the settlement or write the subscription is not refused; the run does it.
+  lock, and in the hourly run of `liwan_subscriptions`, which is also what notices a cheque that is gone. Only the invoice
+  of the period that is due moves the clock. A payer who may not read the settlement or write the subscription is not refused:
+  that run is triggered at once instead. Until it has run a seller's action still judges by the old date, a run after
+  midnight counts the pause from the later day, and when no run happens until after the date of the cheque that pause is
+  never counted.
+- **No notice when no job runs in the days left.** The notice with the new date goes in the first hourly run after the
+  pause. If none runs before the last day is over, the next one suspends (and tells the customer so) without it. Holding the
+  suspension back for the notice would move the last day past the rule above, so it is not done.
 - **What the cheques cannot tell.** Finance deletes the settlement of a cheque that bounced, was cancelled or was unallocated,
   and the bounce date is typed by a person. The days such a cheque already paused exist only in the stored deadline and in
   the subscription's log, and cannot be computed again from the cheques. The day the clock goes on is the day the run finds
   the cheque gone: while the run is stopped (a read-only tenant, a feature off) the clock stays paused, at most until the date
   of the cheque.
+
+### The periods served meanwhile
+
+A cheque delays a payment and gives no period away. **The rule:** a period is billed as itself, however late it is paid, when
+it fell due while the cheque of an earlier period was waited for, or when it was served to its end because of such a wait (its
+own cheque, or the late settlement of the period before it). Every other late payment restarts the periods from its own day,
+as without a cheque.
+
+- The next period is invoiced by the first run after the payment, with its own full grace, one period at a time. A monthly
+  invoice paid by a cheque of 90 days is followed by the invoices of the two periods that fell due meanwhile.
+- "Served to its end" is read from the grace date that runs, and from the last day of grace before a suspension. A cheque that
+  bounced well inside its period, followed by a suspension before the period's end, therefore restarts from the payment.
+- A period cut off by a suspension even one day before its end restarts too, so the days served in it are not billed, as for
+  any late payer. A period that fell due during the wait is billed whole even when a suspension cut it off.
 
 A credit-and-reissue correction (the credit note reconciled only against the invoice, no money out) reports nothing about
 the credit note; it only voids an unpaid invoice.
@@ -123,7 +144,7 @@ the credit note; it only voids an unpaid invoice.
 | --- | --- | --- |
 | 1 | First invoice at the end of the founding period | on or after the first billing day: lock, due charge (sequence 0), create, amount check, post, `_post` reports created; the charge has the invoice and `invoiced_on` is the day. A second run changes nothing |
 | 2 | Invoice of the next cycle | the same, for the period after the coverage |
-| 3 | Late payment after a suspension | payment, `_invoice_paid_hook`, report paid: re-anchored, paid from today, active; a repeat answers `already` |
+| 3 | Late payment after a suspension | payment, `_invoice_paid_hook`, report paid: re-anchored, paid from today, active (a period served on a cheque keeps its own dates); a repeat answers `already` |
 | 4 | Payment after the subscription ended | ending triggers the run (nothing is voided in the seller's session); the run cancels the open unpaid invoice (voided). An invoice paid before that is kept and Subscriptions answers `ended_payment`, the charge is `paid_on_ended` and a refund is allowed |
 | 5 | A line added in the middle of a cycle | no call; a waiting draft goes stale and is rebuilt, a posted invoice keeps its frozen lines, the new line bills from the next charge |
 | 6 | The free days end | a free charge (amount 0) is never invoiced and the timers settle it as free; the first period after `free_until` bills the line in full |

@@ -189,6 +189,20 @@ class TestGracePause(PauseCase):
         self.assertEqual(self.told(subscription, 'payment_overdue'), [])
         self.assert_suspended_after(subscription, 25)
 
+    def test_a_cheque_after_the_whole_grace_passed_without_a_job_leaves_no_day_after_its_date(self):
+        """The grace never started, or started and ran out: day 9 has no day left, and a bounce gives none back."""
+        for started in (False, True):
+            with self.subTest(started=started):
+                self.today = self.START
+                subscription, invoice = self.overdue(0) if started else self.billed()
+                self.today = self.on_day(9)
+                cheque = self.cheque_of(invoice, dated=20)
+                self.assert_grace_ends(subscription, 20)
+                self.today = self.on_day(12)
+                self.cancel(cheque)
+                self.go_to(12)
+                self.assertEqual(subscription.status, 'suspended')
+
     def test_a_cheque_without_a_maturity_date_is_waited_for_on_its_own_day_only(self):
         subscription, invoice = self.overdue(2)
         self.record_cheque(invoice, day=self.today)
@@ -357,11 +371,11 @@ class TestWhoPauses(PauseCase):
             self.env['liwan.subscription.notice'].search_count([('subscription_id', '=', subscription.id)]),
         )
 
-    def record_through_finance(self, user, invoice, journal):
-        """``user`` records the postdated cheque of ``invoice`` through the Finance route."""
+    def record_through_finance(self, user, invoice, journal, dated=25):
+        """``user`` records the cheque of ``invoice``, postdated to day ``dated``, through the Finance route."""
         response = self.api_as(user, 'POST', CHEQUES, {
             'invoice_ids': invoice.ids, 'amount': invoice.amount_residual, 'payment_date': str(self.today), 'journal_id': journal.id,
-            'cheque_number': 'CH-77', 'cheque_bank_name': 'Drawer Bank', 'maturity_date': str(self.on_day(25)),
+            'cheque_number': 'CH-77', 'cheque_bank_name': 'Drawer Bank', 'maturity_date': str(self.on_day(dated)),
         })
         self.assertEqual(response.status_code, 201, response.text)
         self.env.invalidate_all()
@@ -373,15 +387,56 @@ class TestWhoPauses(PauseCase):
         self.record_through_finance(clerk, invoice, self.receiving)
         self.assert_grace_ends(subscription, 28)
 
+    def branch_clerk(self, branch):
+        """A Finance user of ``branch`` only, and the journal of the branch that receives cheques."""
+        self.env['liwan.finance.settings']._liwan_ensure(branch).write({'module_cheques': True, 'cheques_postdated': 'on'})
+        journal = self.env['account.journal'].with_company(branch)._liwan_setup_cheque_journal()
+        return self.branch_user(branch, 'subs_pause_branch', FINANCE_ACCOUNTANT), journal
+
+    def timers_asked(self):
+        """How many times the timers were asked to run at once."""
+        cron = self.env.ref('liwan_subscriptions.ir_cron_liwan_subscriptions_timers')
+        return self.env['ir.cron.trigger'].search_count([('cron_id', '=', cron.id)])
+
     def test_a_clerk_of_the_branch_records_the_cheque_of_the_branch(self):
         branch, subscription, invoice = self.branch_billed()
         self.go_to(4, billing=False)
-        self.env['liwan.finance.settings']._liwan_ensure(branch).write({'module_cheques': True, 'cheques_postdated': 'on'})
-        journal = self.env['account.journal'].with_company(branch)._liwan_setup_cheque_journal()
-        clerk = self.branch_user(branch, 'subs_pause_branch', FINANCE_ACCOUNTANT)
+        clerk, journal = self.branch_clerk(branch)
+        asked = self.timers_asked()
         self.record_through_finance(clerk, invoice, journal)
-        self.go_to(4)
         self.assert_grace_ends(subscription, 28)
+        self.assertEqual(self.timers_asked(), asked)
+
+    def test_a_clerk_of_the_branch_beside_a_cheque_of_the_parent_asks_the_timers_to_pause(self):
+        """The clerk may not read the parent's cheque: the clock is left to the timers, which are asked to run at once."""
+        branch, subscription, invoice = self.branch_billed()
+        self.go_to(4, billing=False)
+        self.cheque_of(invoice, dated=20, amount=300.0)
+        clerk, journal = self.branch_clerk(branch)
+        asked = self.timers_asked()
+        self.record_through_finance(clerk, invoice, journal)
+        self.assert_grace_ends(subscription, GRACE_END)
+        self.assertEqual(self.timers_asked(), asked + 1)
+        self.go_to(4)
+        self.assert_grace_ends(subscription, 23)
+
+    def test_a_cheque_for_an_older_invoice_leaves_the_clock_of_the_period_that_is_due(self):
+        """Period one was covered by hand and its invoice is still open; period two waits for a cheque of the parent company,
+        which the clerk of the branch may not read."""
+        branch, subscription, older = self.branch_billed()
+        self.go_to(0, billing=False)
+        subscription._liwan_manual_settle('agreed', 'activate')
+        self.go_to(31)
+        invoice = self.invoices_of(subscription) - older
+        self.cheque_of(invoice, dated=50)
+        ends_on = subscription.grace_ends_on
+        self.assertEqual(ends_on, self.on_day(57))
+        clerk, journal = self.branch_clerk(branch)
+        self.record_through_finance(clerk, older, journal, dated=45)
+        self.assertIn(older.payment_state, ('paid', 'in_payment'))
+        self.assertEqual(subscription.grace_ends_on, ends_on)
+        self.go_to(31)
+        self.assertEqual(subscription.grace_ends_on, ends_on)
 
     def test_a_clerk_of_the_bank_only_allocates_the_cheque_and_the_clock_waits(self):
         clerk = self.custom_user('subs_pause_bank', ['finance.bank.read', 'finance.bank.manage'])
@@ -401,9 +456,9 @@ class TestWhoPauses(PauseCase):
         clerk = self.custom_user('subs_pause_no_rights', PAYMENTS_CLERK)
         subscription, invoice = self.overdue(4)
         self.assertFalse(subscription.with_user(clerk).has_access('write'))
-        before = self.stored(subscription)
+        before, asked = self.stored(subscription), self.timers_asked()
         self.record_through_finance(clerk, invoice, self.receiving)
-        self.assertEqual(self.stored(subscription), before)
+        self.assertEqual((self.stored(subscription), self.timers_asked()), (before, asked + 1))
         self.go_to(4)
         self.assert_grace_ends(subscription, 28)
 

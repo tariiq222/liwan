@@ -93,7 +93,7 @@ class LiwanSubscriptionTimers(models.Model):
             held = self._liwan_clock_held(today)
             ends_on = self._liwan_grace_start() + timedelta(days=settings.grace_days - 1)
             if held:
-                ends_on += self._liwan_clock_resumes_on() - today
+                ends_on = max(ends_on, today - timedelta(days=1)) + (self._liwan_clock_resumes_on() - today)
             self._liwan_write({'grace_ends_on': ends_on})
             self._liwan_log('grace', 'timer', new_date=ends_on)
             if not held:
