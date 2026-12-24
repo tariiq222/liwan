@@ -10,6 +10,7 @@ import { bindJob, businessKey, payloadDigest, assertSameBinding } from './provis
 import type { TenantStorage } from './fenced-adapter.js'
 import { assertRestoreTargetInspectable, assertRestoreTargetUnreserved } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
+import { actorHasCapability, isPlatformJobActor } from '../platform/actors.js'
 
 /** Restore enqueues may carry the caller's tenant-database connector so the
  * approved target can be inspected before anything is queued. */
@@ -44,11 +45,14 @@ export async function requireJobAuthority(client: PoolClient, controlTenantId: s
 }
 /**
  * The authority to ask for, and for the worker to carry out, a stuck shared job's recovery or abandonment. The host operator
- * (the break-glass CLI, `isHostOperatorIdentity`) holds no vendor grant, so only the tenant is checked for it; every other
- * actor goes through `requireJobAuthority`. Nothing else accepts the host operator: not enqueueing, onboarding or a restore.
+ * (the break-glass CLI, `isHostOperatorIdentity`) holds no vendor grant, so only the tenant is checked for it; a Liwan user
+ * (the platform API, `isPlatformJobActor`) must hold `operations.manage` now, read again and pinned in this transaction; every
+ * other actor goes through `requireJobAuthority`. Nothing else accepts these two: not enqueueing, onboarding or a restore.
  */
 export async function requireJobRequestAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
-  if (!isHostOperatorIdentity(actor)) return requireJobAuthority(client, controlTenantId, actor)
+  if (isPlatformJobActor(actor)) {
+    if (!Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !await actorHasCapability(client, actor.actorUid, 'operations.manage', true)) throw new Error('shared_job_forbidden')
+  } else if (!isHostOperatorIdentity(actor)) return requireJobAuthority(client, controlTenantId, actor)
   await requireOperableTenant(client, controlTenantId)
 }
 async function requireOperableTenant(client: PoolClient, controlTenantId: string) {

@@ -76,7 +76,8 @@ class TestPrivacyAndExport(LiwanSubscriptionsCase):
         subscription.invalidate_recordset()
         self.assertEqual(counts['subscriptions'], 1)
         self.assertEqual((subscription.admin_name, subscription.admin_login), (f'Erased {subscription.id}', f'erased-{subscription.id}'))
-        self.assertEqual((subscription.status, subscription.revision), ('ended', revision + 1))
+        # Two revisions (the customer's own data, then the administrator), told in one event.
+        self.assertEqual((subscription.status, subscription.revision), ('ended', revision + 2))
 
     def test_a_privacy_caller_without_subscriptions_read_is_answered_and_told_what_is_missing(self):
         """A system administrator holds the privacy capabilities and no Subscriptions one."""

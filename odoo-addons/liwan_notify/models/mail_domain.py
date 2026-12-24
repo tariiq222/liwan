@@ -347,7 +347,10 @@ class LiwanMailDomain(models.Model):
         """Delete the tenant's provider resources before its database is dropped; a failure raises and is never ignored.
 
         The tenant lifecycle (deletion) calls this first, as the superuser, and stops the deletion when it raises.
+        A demo holds nothing at the provider and calls it for nothing.
         """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return
         for row in self.search([]):
             row._liwan_delete()
 
@@ -371,7 +374,11 @@ class LiwanMailDomain(models.Model):
         It also rewrites the ``From`` filter: the platform sender is read from the server options, so a sender set
         after the install hook ran reaches the stored filter here. The write is skipped when the value is unchanged. A
         failure of that refresh is logged as an error and never stops the domain loop below.
+
+        A demo does none of this.
         """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return
         try:
             with self.env.cr.savepoint():
                 self._liwan_write_from_filter()

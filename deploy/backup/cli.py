@@ -73,6 +73,7 @@ EXIT_HELD = 75  # EX_TEMPFAIL: try again later
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
 REGISTRY_TIMEOUT_SECONDS = 10
+REGISTRY_UNBOUND = 40  # the resolver read the registry, and it does not bind the tenant
 
 _JSON_OUTPUT: ContextVar[TextIO | None] = ContextVar('backup_cli_json_output', default=None)
 
@@ -171,9 +172,13 @@ def build_parser() -> argparse.ArgumentParser:
                           help='the shared-runtime.json of the stack the tenant runs in')
     original.add_argument('--record', required=True, type=Path, help='a new absolute path for the audit record')
     original.add_argument('--reason', required=True, help='why the tenant is restored, one line, kept in the record')
+    original.add_argument('--keep-bucket', action='store_true',
+                          help='only for a move to another host with the old copy locked: prove that the original bucket '
+                               'already holds every external object, and never write to it; needs --artifact-ref, the pin of the '
+                               'capture taken after the lock; default: the bucket must be empty')
     selection = original.add_mutually_exclusive_group()
     selection.add_argument('--captured-at', help='restore the retention artifact captured at this stamp (YYYY-MM-DDTHHMMSSZ)')
-    selection.add_argument('--artifact-ref', help='restore only the authenticated reference JSON from pin')
+    selection.add_argument('--artifact-ref', help='restore only the authenticated reference JSON from pin; required with --keep-bucket')
 
     key_report = commands.add_parser(
         'keys', help='count the stored artifacts per key id, to see which key files can be retired',
@@ -259,12 +264,34 @@ def _capture_source(args: argparse.Namespace) -> CaptureSource:
                 '--filestore and --db-name are allowed only with --kind candidate')
         require(args.db_name is not None, '--filestore needs --db-name: the two name one copy')
         require(args.data_dir is None, '--data-dir and --filestore name two different sources')
+        # The copy would land under the prefix the tenant's deletion purges; a name the registry does not bind is allowed.
+        retired = _bucket_copy_is_retired(args.tenant) if args.store_root is None else _tenant_is_retired(args)
+        if retired:
+            raise TenantRetiredError(args.tenant)
         filestore = validate_filestore(args.filestore, args.db_name)
         return CaptureSource(args.db_name, DirectoryBucket(filestore), args.pg_dump,
                              args.pg_host, args.pg_port, args.pg_user)
     require(args.db_name is None, 'a tenant capture takes its database from the registry, not --db-name')
     require(args.data_dir is not None, 'a tenant capture needs --data-dir')
     return _registry_source(args)
+
+
+def _bucket_copy_is_retired(tenant: str) -> bool:
+    """Whether the registry marks the tenant of a copy into the bucket retired; a name it does not bind is not.
+
+    One read decides, and any doubt refuses the copy (``_tenant_is_retired`` answers no): the deletion purged that prefix.
+    """
+    try:
+        code, output = resolve_registry(['node', str(REGISTRY_RESOLVER), str(registry_path()), tenant])
+        if code == REGISTRY_UNBOUND:
+            return False
+        require(code == 0, 'tenant registry is unavailable')
+        retired = json.loads(output)['retired']
+        require(isinstance(retired, bool), 'the tenant registry binding is malformed')
+        return retired
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, BackupError) as error:
+        raise BackupError(
+            f'a copy into the backup bucket needs {REGISTRY_ENVIRONMENT_VARIABLE} to name a readable tenant registry') from error
 
 
 def _registry_source(args: argparse.Namespace) -> CaptureSource:
@@ -528,6 +555,7 @@ def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
             captured_at=args.captured_at,
             attachment_storage=tenant_storage(tenant, str(binding['database']), os.environ),
             artifact_ref=PinnedArtifact.from_json(args.artifact_ref) if args.artifact_ref is not None else None,
+            keep_bucket=args.keep_bucket,
         ),
         store=_store(args),
         keyring=keyring_from_environment(os.environ),

@@ -6245,6 +6245,18 @@
       "handler": "get_working_hours",
       "no_capability_reason": null
     },
+    "GET /api/v1/integration/subscriptions": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "pull_subscriptions",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with."
+    },
     "GET /api/v1/integrations/communication-settings": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -18820,6 +18832,40 @@
       ],
       "handler": "put_working_hours",
       "no_capability_reason": null
+    },
+    "PUT /api/v1/integration/crm/leads/{lead_id}/reference": {
+      "addon": "liwan_crm",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "write_reference",
+      "no_capability_reason": "The tenant's lead reference route under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential, the handler writes only on a lead the key's bound intake created or matched, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. Every refusal is the same 404."
+    },
+    "PUT /api/v1/integration/subscriptions/{subscription_id}/delivery": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "write_delivery",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.delivery.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the delivery state of one subscription."
+    },
+    "PUT /api/v1/integration/subscriptions/{subscription_id}/usage": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "write_usage",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.usage.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the usage numbers of one subscription."
     },
     "PUT /api/v1/projects/{project_id}/stages/order": {
       "addon": "liwan_pmo",

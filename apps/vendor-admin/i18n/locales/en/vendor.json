@@ -1838,6 +1838,7 @@
             "deletion_worker_stopping": "The deletion runner is stopping",
             "deletion_authority_lost": "The authority to run the deletion was lost",
             "authority_lost": "The authority to run the deletion was lost",
+            "captures_draining": "Waiting for running backups to end before the off-site copies are purged",
             "offsite_not_empty": "Off-site backups remain after the purge",
             "effect_timeout": "The step timed out",
             "script_failed": "The execution script failed",
