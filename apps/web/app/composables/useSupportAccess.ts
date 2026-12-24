@@ -19,6 +19,10 @@ export function useUpdateSupportAccess() {
   return useMutation({
     gcTime: 0,
     mutationFn: (body: SupportAccessPatch) => $api('/api/v1/admin/support-access', { method: 'PATCH', body: SupportAccessPatchSchema.parse(body), schema: SupportAccessSchema }),
-    onSuccess: access => queryClient.setQueryData(['access', 'support', me.value?.id, me.value?.company.id], access),
+    onSuccess: (access) => {
+      queryClient.setQueryData(['access', 'support', me.value?.id, me.value?.company.id], access)
+      // The self-grant policy shares this version: read it again, or its next save answers 409.
+      return queryClient.invalidateQueries({ queryKey: ['access', 'policy'] })
+    },
   })
 }

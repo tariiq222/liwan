@@ -130,6 +130,11 @@ class IrConfigParameter(models.Model):
     _inherit = 'ir.config_parameter'
     _liwan_approval_fields = frozenset({'key', 'value'})
 
+    def _liwan_approval_changes(self, vals):
+        """The key goes with every change: a write of the value alone would not say in the access log which policy it is."""
+        changes = super()._liwan_approval_changes(vals)
+        return changes and {'key': (self.key, self.key), **changes}
+
     def _liwan_approval_matters(self, changes):
         keys = {self.key, *changes.get('key', ())}
         return any(key and key.rpartition('.')[0] in APPROVAL_PARAMS for key in keys)

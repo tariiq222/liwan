@@ -65,8 +65,11 @@ async function submit() {
   attempted.value = true
   if (locked.value || !valid.value) return
   failure.value = null
+  // A locked edit leaves the members out: a disabled member is not listed here, so sending the list would remove them.
+  const { member_ids, ...unprotected } = draft.value
+  const body = props.department && supportLocked.value ? unprotected : { ...unprotected, member_ids }
   try {
-    await save({ id: props.department?.id, body: draft.value })
+    await save({ id: props.department?.id, body })
     initialName.value = name.value
     initialMemberIds.value = [...memberIds.value]
     initialAssignmentPolicy.value = assignmentPolicy.value

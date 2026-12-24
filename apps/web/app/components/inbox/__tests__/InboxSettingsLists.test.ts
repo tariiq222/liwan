@@ -230,6 +230,28 @@ describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
     }
   })
 
+  it('InboxDepartmentForm leaves the members out of an edit while support may not change them', async () => {
+    const existing: InboxDepartment = { id: 8, name: 'المواعيد', members: [{ id: 10, name: 'سارة' }], assignment_policy: null }
+    const saved = async (locked: boolean, props: { department?: InboxDepartment }) => {
+      const save = vi.fn().mockResolvedValue(existing)
+      const { state, stop } = mountScript(departmentFormFile, {
+        InboxDepartmentWriteSchema,
+        saveErrorMessage,
+        useInboxAutomationEnabled: () => Vue.ref(true),
+        useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(undefined) }),
+        useSaveInboxDepartment: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
+      }, props)
+      state.name = 'الاستقبال'
+      await state.submit()
+      stop()
+      return save.mock.calls
+    }
+
+    expect(await saved(true, { department: existing })).toEqual([[{ id: 8, body: { name: 'الاستقبال', assignment_policy: null } }]])
+    expect(await saved(false, { department: existing })).toEqual([[{ id: 8, body: { name: 'الاستقبال', member_ids: [10], assignment_policy: null } }]])
+    expect(await saved(true, {})).toEqual([[{ id: undefined, body: { name: 'الاستقبال', member_ids: [], assignment_policy: null } }]])
+  })
+
   it('InboxDepartmentForm gates automatic assignment policies when inbox automation is disabled', () => {
     const existing: InboxDepartment = { id: 8, name: 'المواعيد', members: [], assignment_policy: 'round_robin' }
     const { state, stop } = mountScript(departmentFormFile, {

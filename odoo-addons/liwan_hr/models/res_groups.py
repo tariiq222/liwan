@@ -8,9 +8,9 @@ class LiwanHrResGroups(models.Model):
     def _liwan_support_managed_groups(self):
         """The time-off responsible group, which stock gives to whoever an employee's manager becomes and takes back.
 
-        Naming the manager is what the approval fence decides (``hr.employee``): support does it only while the customer
-        allows it, or for a new employee whose department already has one. The group follows that choice, and stock
-        writes it first, so it passes here.
+        Stock writes it as a side effect of naming the manager, which the approval fence decides (``hr.employee``), so the
+        account fence always lets it pass. The exemption looks at nothing else: support can also add or remove a member
+        of this group directly through the ORM, without naming a manager and whatever the customer's switch says.
         """
         responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible', raise_if_not_found=False)
         return super()._liwan_support_managed_groups() | (self & (responsible or self.browse()))

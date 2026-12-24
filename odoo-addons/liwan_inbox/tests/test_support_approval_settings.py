@@ -71,3 +71,17 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
         allow_support_approvals(self.env)
         named = self.api('PATCH', path, {'member_ids': (self.agent | self.agent2).ids})
         self.assertEqual(named.status_code, 200, named.text)
+
+    def test_support_edits_a_department_with_a_disabled_member(self):
+        """The list the form reads hides the disabled member: sending it back removes them, leaving it out does not."""
+        self.department.member_ids = self.agent | self.agent2
+        self.agent2.active = False
+        self.authenticate(self.settings_support.login, PASSWORD)
+        path = f'{DEPARTMENTS}/{self.department.id}'
+        self.assert_approval_refused(self.api('PATCH', path, {'name': 'Support desk', 'member_ids': self.agent.ids}))
+        renamed = self.api('PATCH', path, {'name': 'Support desk', 'assignment_policy': None})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.assertEqual([member['id'] for member in renamed.json()['members']], self.agent.ids)
+        self.env.invalidate_all()
+        self.assertEqual(self.department.name, 'Support desk')
+        self.assertEqual(self.department.with_context(active_test=False).member_ids, self.agent | self.agent2)

@@ -226,6 +226,20 @@ class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual({entry.after['model'] for entry in self.support_entries()}, {'ir.config_parameter', 'res.company'})
 
+    def test_the_access_log_names_the_project_policy_support_changed(self):
+        """Changing a stored parameter writes its value alone; the entry still says which policy it is."""
+        key = f'liwan_pmo.finance_readers.{self.env.company.id}'
+        self.env['ir.config_parameter'].set_param(key, 'managers')
+        allow_support_approvals(self.env)
+        self.as_support()
+        saved = self.api('PATCH', SETTINGS, {'finance_readers': 'members'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        entry = self.support_entries()
+        self.assertEqual(
+            (entry.before['values'], entry.after['values']),
+            ({'key': key, 'value': 'managers'}, {'key': key, 'value': 'members'}),
+        )
+
     def test_support_resends_unchanged_project_settings(self):
         """The form sends every setting back: a policy nobody ever chose is not chosen by that."""
         parameters = self.env['ir.config_parameter'].search([('key', '=like', f'liwan_pmo.%.{self.env.company.id}')])
