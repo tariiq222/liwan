@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -17,13 +18,22 @@ class TestSupportSeats(TransactionCase):
         cls.branch = cls.env['liwan.tenant.branch'].create({
             'branch_uid': 'seats-branch', 'company_id': cls.company.id, 'operation_id': 'seats-test',
         })
+        # Support reaches the branch, so the fence and not a record rule is what refuses it, sudo or not.
+        cls.support.company_ids = [Command.link(cls.company.id)]
 
     def assert_refused(self, call):
         with self.assertRaises(LiwanAccessRule) as caught:
             call()
         self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_manage_accounts', 403))
 
+    def seats(self):
+        return (
+            self.branch.read_only, self.branch.seat_choice, self.branch.restore_priority,
+            self.person.liwan_read_only, self.person.liwan_seat_priority,
+        )
+
     def test_support_writes_no_seat(self):
+        before = self.seats()
         for su in (False, True):
             env = self.env(user=self.support.id, su=su)
             branch, person = self.branch.with_env(env), self.person.with_env(env)
@@ -37,6 +47,7 @@ class TestSupportSeats(TransactionCase):
             ):
                 with self.subTest(sudo=su):
                     self.assert_refused(call)
+                    self.assertEqual(self.seats(), before)
         customer = self.env(user=self.person.id, su=True)
         self.branch.with_env(customer).write({'read_only': True, 'restore_priority': 3})
         self.assertEqual((self.branch.read_only, self.branch.restore_priority), (True, 3))

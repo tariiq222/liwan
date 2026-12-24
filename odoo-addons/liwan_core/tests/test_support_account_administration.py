@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest import mock
 
 from odoo import fields
+from odoo.exceptions import AccessError
 from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import SQL
@@ -18,6 +19,8 @@ from odoo.addons.liwan_core.models.protected_write import marked
 
 REFUSAL = ('support_cannot_manage_accounts', 403)
 SCOPE = 'fence_probe'
+# Without sudo, record rules or the protected ORM guard refuse these rows before the fence is reached.
+REFUSED_BEFORE_THE_FENCE = ('user unlink', 'company branch mode', 'company self-grant policy')
 # Every table that says who has an account, what it may do and how it signs in.
 IDENTITY_TABLES = (
     'res_users', 'res_groups', 'res_groups_users_rel', 'res_groups_implied_rel', 'res_company_users_rel',
@@ -99,6 +102,11 @@ class TestSupportAccountAdministration(TransactionCase):
             call()
         self.assertEqual((caught.exception.code, caught.exception.status), REFUSAL, label)
         self.assertNotEqual(caught.exception.message, caught.exception.code)
+
+    def assert_access_refused(self, call, label=None):
+        with self.assertRaises(AccessError, msg=label) as caught:
+            call()
+        self.assertIs(type(caught.exception), AccessError, label)
 
     def state(self):
         """A digest of every identity table."""
@@ -231,6 +239,8 @@ class TestSupportAccountAdministration(TransactionCase):
     def test_support_is_refused_every_change_the_customers_administrator_makes(self):
         """Each row is refused to support, with sudo and without, and changes something for the customer's administrator.
 
+        With sudo the fence refuses every row; without it, ordinary access control answers some rows first.
+
         The access service answers the administrator as such. The generic ORM is closed to people, so those rows run in
         the administrator's elevated environment, the one stock side effects and services run in.
         """
@@ -246,7 +256,9 @@ class TestSupportAccountAdministration(TransactionCase):
                 env = self.env_of(self.support, su)
                 for label, call, _allowed in rows:
                     with self.subTest(refused=label, sudo=su):
-                        self.assert_refused(lambda: call(env), label)
+                        refused_earlier = not su and label in REFUSED_BEFORE_THE_FENCE
+                        check = self.assert_access_refused if refused_earlier else self.assert_refused
+                        check(lambda: call(env), label)
                         self.assertEqual(self.state(), before)
         for label, call, allowed in rows:
             with self.subTest(allowed=label):
