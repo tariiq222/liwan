@@ -191,5 +191,4 @@ class SaleOrder(models.Model):
         for transaction in received:
             transaction._liwan_settle_own_refunds()
         received.payment_id.write({'liwan_subscription_id': subscription.id})
-        subscription._liwan_apply_prepayment()
-        subscription._liwan_mark_payment_on_ended()
+        subscription._liwan_receive_payment()

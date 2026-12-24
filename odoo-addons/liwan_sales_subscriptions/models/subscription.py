@@ -9,15 +9,16 @@ class LiwanSubscription(models.Model):
     # What is left of the payments that prepay this subscription. Computed elevated: whoever posts an invoice learns that
     # there is money for it, and one who cannot reach that money is refused instead of posting the invoice as unpaid.
     liwan_prepayment_line_ids = fields.Many2many('account.move.line', compute='_compute_liwan_prepayment', compute_sudo=True)
-    unclaimed_payment = fields.Boolean(compute='_compute_liwan_prepayment')
+    open_payment = fields.Boolean(compute='_compute_liwan_prepayment')
+    prepaid_charge_ids = fields.Many2many(compute='_compute_liwan_prepayment')
 
     def _compute_liwan_prepayment(self):
         for subscription in self:
             payments = self.env['account.payment'].search([('liwan_subscription_id', '=', subscription.id)])
-            left = payments._liwan_open_receivables().filtered(lambda line: line.amount_residual < 0)
-            kept = payments._liwan_kept_by_invoices(subscription._liwan_owing_charges().mapped('invoice_id'))
-            subscription.liwan_prepayment_line_ids = left
-            subscription.unclaimed_payment = bool(left) or subscription.currency_id.compare_amounts(kept, 0.0) > 0
+            keeping = payments._liwan_invoices_keeping_money().ids
+            subscription.liwan_prepayment_line_ids = payments._liwan_open_receivables().filtered(lambda line: line.amount_residual < 0)
+            subscription.open_payment = bool(subscription.liwan_prepayment_line_ids)
+            subscription.prepaid_charge_ids = subscription.charge_ids.filtered(lambda charge: charge.invoice_id in keeping)
 
     def _liwan_with_fresh_prepayment(self):
         """This subscription with its prepayment read again: neither a payment nor a reconciliation invalidates it."""

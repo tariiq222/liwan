@@ -14,18 +14,17 @@ class AccountPayment(models.Model):
             lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted' and not line.reconciled,
         )
 
-    def _liwan_kept_by_invoices(self, invoice_ids):
-        """What the invoices numbered ``invoice_ids`` took of these payments, each less what was paid out on its own credit
-        notes, by a payment or a bank statement line. The numbers are only compared with the documents these payments
-        settled, so one that names no such invoice keeps nothing."""
-        kept = 0.0
+    def _liwan_invoices_keeping_money(self):
+        """What took money of these payments and gave back less than that on its own credit notes, by a payment or a bank
+        statement line: the invoices they settled."""
+        keeping = self.env['account.move']
         settled = self.move_id.line_ids.matched_debit_ids.grouped(lambda partial: partial.debit_move_id.move_id)
         for invoice, taken in settled.items():
-            if invoice.id in invoice_ids:
-                credited = invoice.reversal_move_ids.line_ids.matched_debit_ids
-                returned = credited.filtered(lambda part: part.debit_move_id.statement_line_id or part.debit_move_id.payment_id.payment_type == 'outbound')
-                kept += max(sum(taken.mapped('amount')) - sum(returned.mapped('amount')), 0.0)
-        return kept
+            credited = invoice.reversal_move_ids.line_ids.matched_debit_ids
+            returned = credited.filtered(lambda part: part.debit_move_id.statement_line_id or part.debit_move_id.payment_id.payment_type == 'outbound')
+            if invoice.company_currency_id.compare_amounts(sum(taken.mapped('amount')), sum(returned.mapped('amount'))) > 0:
+                keeping |= invoice
+        return keeping
 
 
 class PaymentTransaction(models.Model):

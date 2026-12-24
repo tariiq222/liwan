@@ -14,10 +14,10 @@ The refund clock (owner rule: a paid deal whose setup breaks is kept 72 hours wi
 ``delivery_failed_at`` is set by a ``failed`` report when no clock runs, and ``delivered`` stops it (it clears
 ``delivery_failed_at`` and ``refund_due_at``): a ``pending`` retry keeps the original start, and so does ending the
 subscription (an ended one with nothing to refund stops after the team heard so). Once 72 hours have passed the hourly timer
-marks ``refund_due_at`` (once) when a charge settled ``paid`` is not refunded or money is held that no paid charge counts; a
-refund that leaves nothing clears the mark, and the clock of an ended subscription. Money that arrives after the end is due at
-once; it stops the clock, unless a settled period was invoiced, which the failed delivery may owe too
-(``_liwan_mark_payment_on_ended`` in ``subscription_billing.py``). While the feature is closed the routes refuse the reports, so the timer moves every running clock
+marks ``refund_due_at`` (once) when a charge settled ``paid`` is not refunded or prepaid money is held; a refund that leaves
+nothing clears the mark, and the clock of an ended subscription. Money that arrives after the end is due at once; it stops the
+clock, unless money is held for a settled period, which the failed delivery owes too (``_liwan_mark_payment_on_ended`` in
+``subscription_billing.py``). While the feature is closed the routes refuse the reports, so the timer moves every running clock
 forward to leave at least ``CLOSED_GATE_MARGIN_HOURS``. This addon owns the clock and the mark, not the refund: the billing
 bridge reads ``refund_due``.
 """
@@ -140,19 +140,30 @@ class LiwanSubscriptionIntegration(models.Model):
     # ---- the refund clock ----
 
     def _liwan_has_refundable_payment(self):
-        """Whether a charge settled ``paid`` is not refunded, or money is held that no such charge counts."""
+        """Whether any payment may still go back while a delivery is failed."""
         self.ensure_one()
-        return self._liwan_has_paid_charge() or self._liwan_holds_unclaimed_payment()
+        return self._liwan_holds_unearned_money() or self._liwan_holds_settled_money()
 
-    def _liwan_has_paid_charge(self):
-        """Whether a charge settled ``paid`` is not refunded."""
+    def _liwan_held_payments(self):
+        """``(open_payment, prepaid_charge_ids)`` read again: neither a payment nor a reconciliation invalidates them."""
+        self.invalidate_recordset(['open_payment', 'prepaid_charge_ids'])
+        return self.open_payment, self.prepaid_charge_ids
+
+    def _liwan_holds_unearned_money(self):
+        """Whether money is held that no period of the subscription stands for: prepaid money that is open or on the invoice of
+        an unsettled charge, or an invoice paid after the end. After an end it is always owed back."""
         self.ensure_one()
-        return any(charge.settlement == 'paid' and not charge.refunded_on for charge in self.charge_ids)
+        open_payment, prepaid = self._liwan_held_payments()
+        paid_late = self.charge_ids.filtered(lambda charge: charge.paid_on_ended and not charge.refunded_on)
+        return bool(open_payment or paid_late or prepaid.filtered(lambda charge: not charge.settlement))
 
-    def _liwan_holds_unclaimed_payment(self):
-        """``unclaimed_payment`` read again: neither a payment nor a reconciliation invalidates it."""
-        self.invalidate_recordset(['unclaimed_payment'])
-        return self.unclaimed_payment
+    def _liwan_holds_settled_money(self):
+        """Whether money is held for a settled period: a paid charge that is not refunded, or prepaid money on the invoice of
+        one settled by hand. After an end it is owed back only when the delivery had failed."""
+        self.ensure_one()
+        _open_payment, prepaid = self._liwan_held_payments()
+        paid = self.charge_ids.filtered(lambda charge: charge.settlement == 'paid' and not (charge.paid_on_ended or charge.refunded_on))
+        return bool(paid or prepaid.filtered(lambda charge: charge.settlement == 'manual'))
 
     @staticmethod
     def _liwan_episode_key(started):
@@ -187,7 +198,8 @@ class LiwanSubscriptionIntegration(models.Model):
                 self._liwan_write({'delivery_failed_at': False})
             return False
         made = not self.refund_due_at
-        self._liwan_write({'refund_due_at': self.refund_due_at or now})
+        if made:
+            self._liwan_write({'refund_due_at': now})
         if self._liwan_notify_team('refund_due', *self._liwan_episode_key(started)) or made:
             self._liwan_log('refund_due', 'timer', detail=f'delivery failed since {started}')
         return made

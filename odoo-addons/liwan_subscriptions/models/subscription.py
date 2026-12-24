@@ -126,10 +126,11 @@ class LiwanSubscription(models.Model):
     refund_due = fields.Boolean(compute='_compute_refund_due')
     # Whether a refund is due and no invoice is to come: money still open may go back wherever it was received.
     ended_refund_due = fields.Boolean(compute='_compute_ended_refund_due')
-    # Whether money was received that no paid charge counts and that may go back: open, or on the invoice of one of
-    # ``_liwan_owing_charges``. Never here: the bridge that hands payments over computes it. Elevated: a reader of
-    # subscriptions may not read payments. Read through ``_liwan_holds_unclaimed_payment``, which never trusts the cache.
-    unclaimed_payment = fields.Boolean(compute='_compute_unclaimed_payment', compute_sudo=True)
+    # Prepaid money, which only a bridge that hands payments over holds and computes: whether some is open, and the charges whose
+    # invoice took some and has not given it back. Elevated: a reader of subscriptions may not read payments. Read through
+    # ``_liwan_held_payments``, which never trusts the cache.
+    open_payment = fields.Boolean(compute='_compute_held_payments', compute_sudo=True)
+    prepaid_charge_ids = fields.Many2many('liwan.subscription.charge', compute='_compute_held_payments', compute_sudo=True)
     line_ids = fields.One2many('liwan.subscription.line', 'subscription_id')
     charge_ids = fields.One2many('liwan.subscription.charge', 'subscription_id')
     log_ids = fields.One2many('liwan.subscription.log', 'subscription_id')
@@ -178,8 +179,9 @@ class LiwanSubscription(models.Model):
         for subscription in self:
             subscription.ended_refund_due = subscription.status == 'ended' and bool(subscription.refund_due_at)
 
-    def _compute_unclaimed_payment(self):
-        self.unclaimed_payment = False
+    def _compute_held_payments(self):
+        self.open_payment = False
+        self.prepaid_charge_ids = False
 
     @api.depends('company_id')
     def _compute_reference(self):

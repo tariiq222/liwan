@@ -120,22 +120,22 @@ subscription with it.
 ### Money that arrives after the end
 
 A customer may finish a checkout that was opened before staff confirmed the order by hand, once the subscription has ended. The
-payment is handed over like any other, also when the order was cancelled in between. What it holds that no paid charge counts is
-then due at once, whether a delivery failed or not: in the same transaction `refund_due_at` is set (kept when it was set already),
-the team is told `payment_on_ended` (a bell each and one mail) and Sales shows the money as refundable. While
-`subscriptions.enabled` is closed the mark is made and nobody is told; the first hourly run after it opens tells them of the last
-arrival, unless nothing is left by then.
+payment is handed over like any other, also when the order was cancelled in between, and all of it is due at once, whether a
+delivery failed or not: in the same transaction `refund_due_at` is set (kept when it was set already) and the team is told
+`payment_on_ended` (a bell each and one mail). While `subscriptions.enabled` is closed the mark is made and nobody is told; the
+first hourly run after it opens tells them of the last arrival, unless that money was given back by then.
 
-- Every late payment is told once, also when an earlier one is still due or was just paid out.
-- The 72-hour clock of a failed delivery stops, unless a period was invoiced and settled: the failed delivery may owe that one
-  too. The clock then goes on and `refund_due` is sent when it is over. The mark stays until the late money and the paid charge
-  are both given back, in any order.
-- An open invoice of the subscription takes the late payment first. Once it is reported paid, its charge is `paid_on_ended` and the
-  seller alone is told, as for any invoice paid after the end; only what the invoice did not need is marked.
+- An invoice of the subscription that is still open takes the late payment first. The money is due all the same: what the invoice
+  took is Finance's to give back, by a credit note paid out in money, and Sales offers only what it did not need. The same holds
+  when a receipt, a credit or a second checkout pays that invoice after the end, whoever recorded it.
+- Every arrival is told once, to the whole team, the seller included. A payment that pays the invoice is one arrival.
+- The 72-hour clock of a failed delivery stops, unless money is held for a period that was settled before the end: the failed
+  delivery owes that one too. The clock then goes on and `refund_due` is sent when it is over. The mark stays until the late money
+  and that period are both given back, in any order.
 - Money on the invoice of a period settled by hand is not owed back when the subscription ended without a failed delivery: that
-  period was delivered. After a failed delivery it is.
-- The mark goes with the refund that leaves nothing, or at the next hourly run when an accountant gave the money back or cancelled
-  the payment. A charge paid and delivered before the end does not hold it.
+  period was delivered. After a failed delivery it is. A charge paid and delivered before the end is not owed back either.
+- Only a refund recorded in Sales, or the refund of an invoice that Finance reports, clears the mark, when it leaves nothing. What
+  an accountant does by hand never clears it (see the limits).
 - Money the subscription already held when it ended without a failed delivery is not announced (see the limits). A late payment
   makes it due together with the new money.
 
@@ -144,7 +144,16 @@ arrival, unless nothing is left by then.
 Nothing while the subscription is live. Once it has ended with a refund due, whatever made it due, or the order was cancelled,
 Sales offers what the order received less its refunds, and never more than what is still open of its payments in the books. The
 stored amount follows every reconciliation, cancellation and reset of those payments, so what an accountant paid out and allocated,
-or cancelled, is not offered. Money that an invoice took is Finance's to give back.
+or cancelled, is not offered, and is offered again when that is undone.
+
+- **A payout that is not allocated is not seen.** When an accountant records the money going back to the customer and does not
+  allocate that payment to the one it returns, the received payment stays open in the books and Sales still offers it: check
+  Finance before recording a refund, or allocate the payout. Sales counts only its own payments and recorded refunds, on any
+  quotation.
+- **Old and late money go back together.** Say 300 was open when the subscription ended, and 300 arrived late: Sales offers 600. By
+  default a refund is the whole amount or nothing, so a refund of 300 is refused ("the whole amount due at once") and one of 600 is
+  accepted. Where the tenant allows any part (`refund_amounts` `any`, for the company or the product), 300 is accepted and 300
+  stays due. To return the late payment alone under the default, Finance pays it out and allocates the payout to it.
 
 Sales records a refund on the newest payment. When an invoice took that one, the refund is reconciled with the other open
 payments of the subscription, so it leaves nothing open and cannot be recorded twice.
@@ -180,12 +189,12 @@ quotations.
   billing day with nothing invoiced or settled. Otherwise Sales gives nothing back, and Finance returns it if the company decides so.
 - A prepaid subscription that ends on or after its first billing day without an invoice (no founding days, or no Finance)
   and whose delivery failed is announced as due, and Sales or Finance returns the money.
-- What an accountant returns by hand in Finance, or the cancellation of the prepayment, does not clear the mark the 72-hour clock made:
+- What an accountant returns by hand in Finance, or the cancellation of the prepayment, does not clear a refund mark, whatever made it:
   `refund_due_at` stays, while a refund is refused from then on (`_liwan_refund_allowed()` answers no after the first billing
   day). Handing a due refund to Finance is part P4e of the plan, and clearing the mark belongs there. An outbound payment that is
   not allocated to the prepayment leaves the money open, so it still counts as due, and Sales still offers it for refund.
-- A late payment that Finance reset to draft loses its mark at the next hourly run. Once posted again it is open but neither due
-  nor announced: Finance returns it, or Sales after the order is cancelled.
+  Because the mark stays, money that an accountant opens again (a payout unallocated or cancelled, a payment posted again) is due
+  again at once, without a second notice.
 - The erase preview does not announce `open_subscription_terms`; the erase itself refuses, as for a live subscription.
 - A customer who opens only the link of the quotation sees neither the billing cycle nor the first billing day: the public page
   does not carry them, because `dump_public_quotation` has no hook for a bridge, and only the PDF states them. Terms should not
