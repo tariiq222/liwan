@@ -137,9 +137,11 @@ describe('SubscriptionsReasonPanel settling a period', () => {
     expect(panel.text()).not.toContain('01/12/2026')
   })
 
-  it.each([
+  type ReloadRefusal = [kind: string, refusal: ApiError, said: string]
+
+  it.each<ReloadRefusal>([
     ['activate', periodChanged(), ar.subscriptions.errors.conflict.period_changed.replace('{start}', '01/01/2027').replace('{end}', '31/01/2027')],
-    ...repeats.map(([kind, reason]) => [kind, refused(reason, null, null), ar.subscriptions.errors.conflict[reason]] as const),
+    ...repeats.map(([kind, reason]): ReloadRefusal => [kind, refused(reason, null, null), ar.subscriptions.errors.conflict[reason]]),
   ])('%s: a refusal whose reload closed the panel is said in a toast, without sending again', async (kind, refusal, said) => {
     let closePanel = () => {}
     const run = vi.fn(async () => {
