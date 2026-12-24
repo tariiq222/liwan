@@ -89,9 +89,13 @@ class AccountEdiFormat(models.Model):
     def _get_move_applicability(self, move):
         # Odoo's EDI format extension point (account_edi/models/account_edi_format.py:55).
         # Wrap only Saudi posting. The stock cron and immediate processing use this callback.
+        if self.code == ZATCA_FORMAT_CODE and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            # A move of a demo workspace gets no document. One that already waits keeps a callback that only refuses it,
+            # because stock marks a job that has no callback as sent (``account_edi/models/account_edi_document.py:186-189``).
+            return {'post': self._liwan_refuse_demo_post} if zatca_document(move).state == 'to_send' else None
         if self.code == ZATCA_FORMAT_CODE and not self._liwan_zatca_covers(move):
             # A journal that issued ZATCA documents keeps the format; a new move of an establishment that is no
-            # longer registered, like every move of a demo workspace, is neither checked nor sent.
+            # longer registered is neither checked nor sent.
             return None
         callbacks = super()._get_move_applicability(move)
         if self.code != ZATCA_FORMAT_CODE or not callbacks or not callbacks.get('post'):
@@ -122,6 +126,9 @@ class AccountEdiFormat(models.Model):
                 return post(invoice)
 
         return {**callbacks, 'post': guarded_post}
+
+    def _liwan_refuse_demo_post(self, invoice):
+        return {invoice: {'error': self.env._('A demo workspace sends nothing to ZATCA.'), 'blocking_level': 'error'}}
 
 
 class ZatcaOtpWizard(models.TransientModel):

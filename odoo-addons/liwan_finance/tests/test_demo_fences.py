@@ -12,6 +12,7 @@ from .write_common import INVOICES, PASSWORD
 from .zatca_common import SANDBOX_OTP, FakeZatca, LiwanZatcaCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_finance.serializers.zatca import dump_zatca_submission
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 REFUSAL = 'demo_external_disabled'
@@ -156,21 +157,33 @@ class TestZatcaDemoFences(LiwanZatcaCase):
 
     def test_a_demo_has_no_zatca_journal_format_or_applicability(self):
         self.onboarded_journal()
-        invoice = self.sale_invoice()
-        move = self.move_of(invoice)
+        draft = self.create_invoice(self.invoice_body(partner_id=self.b2b_buyer.id))
+        move = self.move_of(self.sale_invoice())
         self.assertTrue(self.zatca_format._is_compatible_with_journal(self.sale_journal))
         self.assertTrue(self.zatca_format._get_move_applicability(move))
         self.make_demo()
         self.assertFalse(self.zatca_format._is_compatible_with_journal(self.sale_journal))
-        self.assertIsNone(self.zatca_format._get_move_applicability(move))
+        self.assertIsNone(self.zatca_format._get_move_applicability(self.move_of(draft)))
         journal = self.env['account.journal'].with_company(self.company).create({
             'name': 'Demo sales', 'code': 'DEMOS', 'type': 'sale', 'company_id': self.company.id,
         })
         self.assertNotIn(self.zatca_format, journal.edi_format_ids)
-        # The stock processing behind the cron and "send and print" finds no callback for a waiting document.
+
+    def test_a_document_that_waits_in_a_demo_is_refused_and_never_reported_sent(self):
+        self.onboarded_journal()
+        processed_now, left_to_the_cron = self.sale_invoice(), self.sale_invoice()
+        self.make_demo()
         self.zatca = FakeZatca()
         with self.zatca.patched():
-            move.action_process_edi_web_services(with_commit=False)
+            self.move_of(processed_now).action_process_edi_web_services(with_commit=False)
+            # The hourly EDI cron takes the one document that is not blocked yet.
+            self.env['account.edi.document']._cron_process_documents_web_services()
+        for invoice in (processed_now, left_to_the_cron):
+            move = self.move_of(invoice)
+            document = move.edi_document_ids
+            self.assertEqual((document.state, document.blocking_level), ('to_send', 'error'))
+            self.assertIn('A demo workspace sends nothing to ZATCA.', document.error)
+            self.assertEqual(dump_zatca_submission(move)['state'], 'blocked')
         self.assertEqual(self.zatca.calls, [])
 
     def test_outside_a_demo_a_new_sales_journal_takes_the_zatca_format(self):
