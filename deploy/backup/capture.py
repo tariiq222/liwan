@@ -62,8 +62,9 @@ DAILY_KEEP_DAYS = 30
 # `tenantPattern`). A purge is stricter than a capture: it must never accept a name the
 # registry could not have issued.
 REGISTRY_TENANT_RE = re.compile(r'^[a-z][a-z0-9_-]{0,62}$')
-# A capture may still be uploading when a tenant is retired. This is the wait between the two
-# purge passes; the control-plane runner passes its own value, this one serves the tool.
+# The wait between the two purge passes; the control-plane runner passes its own value, this one
+# serves the tool. It does not cover a capture that was running when the tenant was retired, which
+# may upload for hours: the control plane waits for those before it purges (`CAPTURE_DRAIN_SECONDS`).
 DEFAULT_PURGE_SETTLE_SECONDS = 300.0
 MAXIMUM_PURGE_SETTLE_SECONDS = 24 * 3600.0
 MAXIMUM_PURGE_ROUNDS = 10_000
@@ -282,11 +283,13 @@ def purge_tenant(
 ) -> PurgeReport:
     """Delete every object under ``<tenant id>/``, wait, delete again, then require an empty prefix.
 
-    The second pass exists because a capture that was running when the tenant was retired
-    may upload after the first pass. Retention (:func:`prune`) always keeps the newest of
-    each kind, so deleting a tenant's backups is a separate operation with a separate
-    command. Fails with :class:`PurgeIncompleteError` unless a final listing is empty.
-    Versioned or replicated buckets keep earlier versions this function cannot see.
+    The second pass deletes what landed during the short wait. It does not cover a capture that
+    was running when the tenant was retired, which may upload for as long as its ceiling
+    (``watch.MAXIMUM_JOB_SECONDS``): the caller purges only after that, as the control plane
+    does. Retention (:func:`prune`) always keeps the newest of each kind, so deleting a
+    tenant's backups is a separate operation with a separate command. Fails with
+    :class:`PurgeIncompleteError` unless a final listing is empty. Versioned or replicated
+    buckets keep earlier versions this function cannot see.
     """
     _require_purgeable_tenant(tenant_id)
     require(isinstance(settle_seconds, (int, float)) and not isinstance(settle_seconds, bool)

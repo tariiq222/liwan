@@ -86,4 +86,18 @@ suite('commercial billing invoices + outbox', () => {
     await completeOutbox(pool, rows[0]!.id)
     expect(await claimOutbox(pool, [kind], 10)).toHaveLength(0)
   })
+  // A JS Date drops the microseconds, so only the database can order rows created within one millisecond.
+  it('claims rows created within one millisecond in creation order, then by id', async () => {
+    const claimed = async (rows: { id: string; microsecond: number }[]) => {
+      const kind = `t-${randomUUID()}`
+      for (const { id, microsecond } of rows) await pool.query(
+        "INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,created_at) VALUES($1::uuid,$2,$1::text,'k','2026-01-01T00:00:00.123Z'::timestamptz + $3 * interval '1 microsecond')", [id, kind, microsecond])
+      return (await claimOutbox(pool, [kind], 10)).map(row => row.id)
+    }
+    const ids = () => Array.from({ length: 8 }, () => randomUUID()).sort()
+    const newestFirst = ids()
+    expect(await claimed(newestFirst.map((id, i) => ({ id, microsecond: newestFirst.length - i })))).toEqual([...newestFirst].reverse())
+    const sameInstant = ids()
+    expect(await claimed([...sameInstant].reverse().map(id => ({ id, microsecond: 0 })))).toEqual(sameInstant)
+  })
 })
