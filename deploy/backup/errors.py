@@ -82,6 +82,12 @@ class BackupBusyError(NamedRefusalError):
     CODE = 'backup_in_progress'
 
 
+class RestoreBusyError(NamedRefusalError):
+    """Another run prepares or discards a restored copy of this database now: this one changes nothing."""
+
+    CODE = 'restore_in_progress'
+
+
 class TenantRetiredError(Exception):
     """The registry marks the tenant retired: its workspace is being or has been deleted.
 
