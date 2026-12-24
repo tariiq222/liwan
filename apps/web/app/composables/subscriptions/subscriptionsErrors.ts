@@ -1,4 +1,5 @@
-import { SubscriptionPeriodChangedDetailsSchema, type SubscriptionSettlePeriod } from '@liwan/contracts'
+import { SubscriptionSettleRefusalDetailsSchema, type SubscriptionSettlePeriod } from '@liwan/contracts'
+import type { z } from 'zod'
 
 interface Refusal { status?: number; code?: string; field?: string; details?: unknown }
 
@@ -19,13 +20,18 @@ const INVALID_REASONS = ['unchanged', 'customer_not_commercial', 'product_code_m
 const reasonOf = (failure: Refusal): string | undefined => (failure.details as { reason?: unknown } | undefined)?.reason as string | undefined
 const isOneOf = <T extends string>(list: readonly T[], value: string | undefined): value is T => value !== undefined && (list as readonly string[]).includes(value)
 
+/** What a refused activation or cover says: the period the request named and the one a settlement would cover now; null for any other failure. */
+export function subscriptionSettleRefusal(error: unknown): z.infer<typeof SubscriptionSettleRefusalDetailsSchema> | null {
+  const failure = error as Refusal | null
+  const details = failure?.status === 409 ? SubscriptionSettleRefusalDetailsSchema.safeParse(failure.details) : null
+  return details?.success ? details.data : null
+}
+
 /** The period the server would settle now, when it refused because the one the user saw is no longer it; null otherwise. */
 export function subscriptionChangedPeriod(error: unknown): SubscriptionSettlePeriod | null {
-  const failure = error as Refusal | null
-  const details = failure?.status === 409 ? SubscriptionPeriodChangedDetailsSchema.safeParse(failure.details) : null
-  if (!details?.success) return null
-  const { period_start, period_end } = details.data
-  return { period_start, period_end }
+  const details = subscriptionSettleRefusal(error)
+  if (details?.reason !== 'period_changed' || !details.period_start || !details.period_end) return null
+  return { period_start: details.period_start, period_end: details.period_end }
 }
 
 /** The field of a form a 422 names; null for any other refusal or a field this application does not know. */

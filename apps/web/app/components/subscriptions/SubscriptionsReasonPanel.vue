@@ -4,7 +4,7 @@ import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import type { SubscriptionReasonAction } from '@/composables/subscriptions/subscriptionsActions'
 import { SUBSCRIPTION_REASON_MAX } from '@/composables/subscriptions/subscriptionsDraft'
-import { subscriptionChangedPeriod, subscriptionFormField, subscriptionRefusalKey } from '@/composables/subscriptions/subscriptionsErrors'
+import { subscriptionChangedPeriod, subscriptionFormField, subscriptionRefusalKey, subscriptionSettleRefusal } from '@/composables/subscriptions/subscriptionsErrors'
 import { useSubscriptionAction, type SubscriptionActionRequest } from '@/composables/subscriptions/useSubscriptions'
 
 // One of the seller's moves that needs a reason, asked inline on the record page: moving the first billing day, stopping or
@@ -30,10 +30,14 @@ const reasonReady = computed(() => reason.value.trim().length > 0)
 // The first billing day must change, and it is never before today.
 const dayReady = computed(() => props.kind !== 'foundingEnd' || (!!day.value && day.value !== props.subscription.founding_ends_on))
 const changed = computed(() => subscriptionChangedPeriod(failure.value))
+const periodDays = (start: string, end: string) => ({ start: formatDate(start), end: formatDate(end) })
 const message = computed(() => {
   const key = subscriptionRefusalKey(failure.value)
   if (!key) return saveErrorMessage(failure.value, t('errors.generic'), t('errors.saveUncertain'))
-  return changed.value ? t(key, { start: formatDate(changed.value.period_start), end: formatDate(changed.value.period_end) }) : t(key)
+  const said = changed.value ? t(key, periodDays(changed.value.period_start, changed.value.period_end)) : t(key)
+  // A refused settlement first names the period the request was about: the reason may be about another one.
+  const refusal = subscriptionSettleRefusal(failure.value)
+  return refusal ? `${t('subscriptions.errors.requestedPeriod', periodDays(refusal.requested_period_start, refusal.requested_period_end))} ${said}` : said
 })
 const refusedAt = computed(() => subscriptionFormField(failure.value))
 watch([reason, day], () => { if (!changed.value) failure.value = null })

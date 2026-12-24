@@ -17,7 +17,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 
 describe.each(['activate', 'cover'] as const)('useSubscriptionAction %s', (action) => {
   it('sends the shown period, and a refusal reloads the subscription without sending again', async () => {
-    const refusal = new ApiError(409, 'conflict', 'x', undefined, { reason: 'period_changed', period_start: '2027-01-01', period_end: '2027-01-31' })
+    const refusal = new ApiError(409, 'conflict', 'x', undefined, { reason: 'period_changed', requested_period_start: '2026-12-01', requested_period_end: '2026-12-31', period_start: '2027-01-01', period_end: '2027-01-31' })
     const $api = vi.fn().mockRejectedValue(refusal)
     vi.stubGlobal('useApi', () => ({ $api }))
     const write = useSubscriptionAction() as unknown as Write

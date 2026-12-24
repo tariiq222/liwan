@@ -86,7 +86,11 @@ function mount(props: Record<string, unknown>, run: (args: unknown) => Promise<u
   }
 }
 
-const periodChanged = () => new ApiError(409, 'conflict', 'x', undefined, { reason: 'period_changed', period_start: '2027-01-01', period_end: '2027-01-31' })
+const named = { requested_period_start: '2026-12-01', requested_period_end: '2026-12-31' }
+const refused = (reason: string, start: string | null = '2027-01-01', end: string | null = '2027-01-31') =>
+  new ApiError(409, 'conflict', 'x', undefined, { reason, ...named, period_start: start, period_end: end })
+const periodChanged = () => refused('period_changed')
+const requested = (locale: 'ar' | 'en') => messages[locale].subscriptions.errors.requestedPeriod.replace('{start}', '01/12/2026').replace('{end}', '31/12/2026')
 
 describe('SubscriptionsReasonPanel settling a period', () => {
   it.each(['activate', 'cover'])('%s sends the period shown when the panel opened, not one refetched behind it', async (kind) => {
@@ -104,7 +108,7 @@ describe('SubscriptionsReasonPanel settling a period', () => {
     await panel.type('cash')
     await panel.confirm()
     const message = messages[locale].subscriptions.errors.conflict.period_changed.replace('{start}', '01/01/2027').replace('{end}', '31/01/2027')
-    expect(panel.text()).toContain(message)
+    expect(panel.text()).toContain(`${requested(locale)} ${message}`)
     await panel.type('cash again')
     await panel.confirm()
     expect(panel.text()).toContain(message)
@@ -113,10 +117,29 @@ describe('SubscriptionsReasonPanel settling a period', () => {
     expect(panel.toast).not.toHaveBeenCalled()
   })
 
+  const repeats = [['cover', 'nothing_due'], ['activate', 'not_activatable']] as const
+
+  it.each(repeats)('%s: an immediate repeat (%s) names the period the request was about, then the reason', async (kind, reason) => {
+    for (const locale of ['ar', 'en'] as const) {
+      const panel = mount({ subscription: overdueSubscription, kind }, vi.fn().mockRejectedValue(refused(reason, null, null)), locale)
+      await panel.type('cash')
+      await panel.confirm()
+      expect(panel.text()).toContain(`${requested(locale)} ${messages[locale].subscriptions.errors.conflict[reason]}`)
+      expect(panel.disabled()).toBe(false)
+    }
+  })
+
+  it('a refusal without the settlement details says the reason alone', async () => {
+    const panel = mount({ subscription: overdueSubscription, kind: 'cover' }, vi.fn().mockRejectedValue(new ApiError(409, 'conflict', 'x', undefined, { reason: 'nothing_due' })))
+    await panel.type('cash')
+    await panel.confirm()
+    expect(panel.text()).toContain(ar.subscriptions.errors.conflict.nothing_due)
+    expect(panel.text()).not.toContain('01/12/2026')
+  })
+
   it.each([
-    ['activate', periodChanged(), '01/01/2027'],
-    ['cover', new ApiError(409, 'conflict', 'x', undefined, { reason: 'nothing_due' }), ar.subscriptions.errors.conflict.nothing_due],
-    ['activate', new ApiError(409, 'conflict', 'x', undefined, { reason: 'not_activatable' }), ar.subscriptions.errors.conflict.not_activatable],
+    ['activate', periodChanged(), ar.subscriptions.errors.conflict.period_changed.replace('{start}', '01/01/2027').replace('{end}', '31/01/2027')],
+    ...repeats.map(([kind, reason]) => [kind, refused(reason, null, null), ar.subscriptions.errors.conflict[reason]] as const),
   ])('%s: a refusal whose reload closed the panel is said in a toast, without sending again', async (kind, refusal, said) => {
     let closePanel = () => {}
     const run = vi.fn(async () => {
@@ -129,7 +152,7 @@ describe('SubscriptionsReasonPanel settling a period', () => {
     await panel.type('cash')
     await panel.confirm()
     expect(panel.toast).toHaveBeenCalledTimes(1)
-    expect(panel.toast.mock.calls[0]![0].title.replace(/[\u2066\u2069]/g, '')).toContain(said)
+    expect(panel.toast.mock.calls[0]![0].title.replace(/[\u2066\u2069]/g, '')).toBe(`${requested('ar')} ${said}`)
     expect(run).toHaveBeenCalledTimes(1)
   })
 

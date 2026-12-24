@@ -60,6 +60,8 @@ export const suspendedSubscription: Subscription = {
   ...overdueSubscription, id: 4, reference: 'SUB/2026/00004', status: 'suspended', overdue: false, grace_ends_on: null, suspension_ends_on: '2027-01-07',
   delivery_state: 'failed', delivery_reason: 'تعذّر إنشاء مساحة العمل: اسم النطاق مستخدم.',
   delivery_failed_at: '2026-12-15T07:00:00Z', refund_due_at: '2026-12-18T07:00:00Z',
+  // A suspended subscription is settled from the day it is activated: one cycle from `today`.
+  settle_period: { period_start: '2026-12-22', period_end: '2027-01-21' },
 }
 
 export const endedSubscription: Subscription = {
