@@ -440,6 +440,11 @@ are not invoices, never below zero. Currencies are not mixed.
   (`account.payment._liwan_uncollected`).
 - Not held back: a credit note that names no invoice and bills no order line of one, and credit that staff already matched
   with another invoice. An invoice the cheque settles is not due while the cheque waits; a bounce makes it due again.
+  Limits: a credit note on a normal final invoice looks only at that invoice. If staff edit the note to exceed what the
+  final itself collected, the part that also returns a down payment paid by a waiting cheque counts as credit until the
+  cheque clears; a bounce makes the down payment due again. Held back too much: if staff match a waiting cheque with a
+  cancelled online order's refund instead of matching the refund with its receipt, up to the cheque's amount of the
+  customer's other credit is held until the cheque clears.
 
 How it is deducted: from the open invoices, oldest due first. A payment on its way or an open checkout holds its amount of
 the invoice, and only the rest takes credit, so the deductions computed together never exceed the credit. The balance shows
