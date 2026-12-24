@@ -100,14 +100,18 @@ def remove_tree(path: Path) -> None:
 
 
 def remove_filestore_copy(filestore: Path) -> None:
-    """Remove ``<filestore>.pre`` where the snapshot made it; one that is not there is removed already. Neither a capture nor a
-    restore accepts a link in place of the folder that holds the filestores, so a copy behind one is not the release's. A link
-    above it is: an operator who moves the volume to another disk leaves one."""
-    copy = filestore.with_name(filestore.name + FILESTORE_SNAPSHOT_SUFFIX)
-    if not os.path.lexists(copy):
+    """Remove ``<filestore>.pre`` where the snapshot made it. One that is not there is removed already, but only while the folder
+    that holds the filestores is there and can be read: a disk that is not mounted, a volume the process may not see and a disk
+    error all hide a copy that still exists. Neither a capture nor a restore accepts a link in place of that folder, so what is
+    behind one is not the release's. A link above it is: an operator who moves the volume to another disk leaves one."""
+    folder, copy = filestore.parent, filestore.with_name(filestore.name + FILESTORE_SNAPSHOT_SUFFIX)
+    if stat.S_ISLNK(folder.lstat().st_mode):
+        raise OSError(errno.ENOTDIR, 'its folder is a symbolic link', str(folder))
+    try:
+        copy.lstat()
+    except FileNotFoundError:
+        os.listdir(folder)  # raises unless the folder is there and readable
         return
-    if filestore.parent.is_symlink():
-        raise OSError(errno.ENOTDIR, 'its folder is a symbolic link', str(filestore.parent))
     remove_tree(copy)
 
 

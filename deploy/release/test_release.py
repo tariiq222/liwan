@@ -6143,14 +6143,81 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse((data.with_name('bigdisk') / 'filestore/tenant_one.pre').exists() or self.pool.grace.exists())
         self.assertTrue((data.with_name('bigdisk') / 'filestore/tenant_one/f').exists())
 
-    def test_a_copy_that_was_removed_by_hand_counts_as_dropped_behind_any_link(self):
+    def test_a_copy_that_was_removed_by_hand_counts_as_dropped_once_its_folder_is_no_link(self):
         self.committed()
         self.pass_hours(24)
         folder, moved = (self.root / 'data/filestore').resolve(), self.root.resolve() / 'moved'
         folder.rename(moved)
         folder.symlink_to(moved)
-        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
         shutil.rmtree(moved / 'tenant_one.pre')
+        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)  # the link may lead away from the folder that holds the copy
+        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
+        self.assertTrue(self.pool.grace.exists())
+        folder.unlink()
+        moved.rename(folder)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse(self.pool.grace.exists())
+
+    def test_a_copy_whose_folder_is_not_there_is_not_taken_for_a_dropped_one(self):
+        """The disk is not mounted, or the volume was moved and linked to a place the unit cannot see (``ProtectHome``)."""
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                self.setUp()
+                self.committed()
+                self.pass_hours(24)
+                data, away = (self.root / 'data').resolve(), self.root.resolve() / 'home'
+                data.rename(away)
+                if linked:
+                    data.symlink_to(self.root.resolve() / 'hidden')
+                self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+                self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
+                self.assertIn(f'not removed: {data}/filestore/tenant_one.pre ([Errno {errno.ENOENT}]', self.last_detail())
+                self.assertTrue((away / 'filestore/tenant_one.pre/f').exists() and self.pool.grace.exists())
+                if linked:
+                    data.unlink()
+                away.rename(data)
+                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+                self.assertFalse((data / 'filestore/tenant_one.pre').exists() or self.pool.grace.exists())
+
+    @contextlib.contextmanager
+    def failing_path(self, failing, number, *functions):
+        """Each of the ``os`` ``functions`` answers the error ``number`` for the path ``failing``, and works for every other."""
+        def failing_for(real):
+            def patched(path, *args, **kwargs):
+                if path == failing or path == str(failing):
+                    raise OSError(number, os.strerror(number), str(path))
+                return real(path, *args, **kwargs)
+            return patched
+
+        with contextlib.ExitStack() as patches:
+            for name in functions:
+                patches.enter_context(mock.patch.object(os, name, failing_for(getattr(os, name))))
+            yield
+
+    def test_a_copy_that_cannot_be_looked_at_is_not_taken_for_a_dropped_one(self):
+        for number in (errno.EIO, errno.ESTALE, errno.EACCES):
+            with self.subTest(errno.errorcode[number]):
+                self.setUp()
+                self.committed()
+                self.pass_hours(24)
+                copy = self.filestore('tenant_one').resolve().with_name('tenant_one.pre')
+                with self.failing_path(copy, number, 'stat', 'lstat'):
+                    self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+                self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
+                self.assertIn(f'not removed: {copy} ([Errno {number}]', self.last_detail())
+                self.assertTrue((copy / 'f').exists() and self.pool.grace.exists())
+                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+                self.assertFalse(copy.exists() or self.pool.grace.exists())
+
+    def test_a_missing_copy_in_a_folder_that_cannot_be_read_is_not_taken_for_a_dropped_one(self):
+        self.committed()
+        self.pass_hours(24)
+        copy = self.filestore('tenant_one').resolve().with_name('tenant_one.pre')
+        shutil.rmtree(copy)
+        with self.failing_path(copy.parent, errno.EACCES, 'listdir'):
+            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        self.assertIn(f'not removed: {copy} ([Errno {errno.EACCES}]', self.last_detail())
+        self.assertTrue(self.pool.grace.exists())
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
         self.assertFalse(self.pool.grace.exists())
 

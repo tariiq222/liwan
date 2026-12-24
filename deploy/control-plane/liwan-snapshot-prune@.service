@@ -23,6 +23,8 @@ WorkingDirectory=/opt/liwan/current
 ExecStart=/usr/bin/python3 -B /opt/liwan/current/deploy/release/release.py prune-snapshots --environment %i
 NoNewPrivileges=true
 PrivateTmp=true
+# It hides /home, /root and /run/user, as in the tenant backup unit, which reads the same volume. A volume moved there and linked is a
+# missing `filestore` folder to this unit, so the prune fails (exit 4) and names the copy; it never counts it as dropped.
 ProtectHome=true
 # No ProtectSystem: the command runs docker and removes the filestore copies from the volume the release config names.
 # A healthy run takes seconds. It holds the release lock while it runs, and a release that starts then answers "nothing to do", so a
