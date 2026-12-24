@@ -527,7 +527,7 @@ Switch all of them inside one window (plan section 11). No value belongs in this
 | Payment gateway callback URLs | the public URL of the workspace's payment callback, registered at the gateway account of the Liwan tenant (each tenant is its own merchant) | the gateway | the gateway's dashboard and the Liwan instance's payment provider settings; follows the workspace name, so a name change needs the gateway dashboard changed in the same window. Not read in this part (owner and gateway console) | main (P7g/P7c add more) |
 | Tenant registry entry | the new host's name and routing for the Liwan tenant | control plane, guard, AI tenant host files | registry data, published by the control plane (`POST /v1/registry/mutations`, `registry-recover` on a rebuilt host, `admin.ts:207-213`) | main; the move itself is B1 |
 
-The values inside the restored Liwan database (intake keys, the events endpoint and its secret, the billing source key row) are copied by the restore. They are correct after the move only if the receiving side was switched to the same secret. Step 7 of E5 reads each one back.
+The values inside the restored Liwan database (intake keys, the events endpoint and its secret, the billing source key row) are copied by the restore. They are correct after the move only if the receiving side was switched to the same secret. Step 7 of E5 reads back the endpoint's URL and event types, the intakes, and the key rows with their origin allowlists, never a secret or key value: step 12's test event proves the endpoint's secret only, the billing source key is proven by step 11's reconciliation pull, and an intake key only by a test lead or ticket sent with that key (steps 12 and 13).
 
 ### E4. Proof run on a second staging host (decision L, 2026-12-21)
 
