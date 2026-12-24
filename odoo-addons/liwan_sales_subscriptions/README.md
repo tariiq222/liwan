@@ -158,8 +158,17 @@ quotations.
   because it is not reported created a second time. A posted prepayment stays marked for the subscription: the accountant
   allocates it again in Finance, else the next invoice takes it. A cancelled one settles nothing.
 - The money is settled only on the receivable account it was recorded on; an invoice on another one is refused at posting.
-  Recording a refund in Sales after the customer's receivable account changed is refused too, whole: set the account back, then
-  record it. Money given back is so never left beside the prepayment as if it were still held.
+  No LiwanOS route or screen changes a customer's receivable account: it changes only through server-side work, such as a
+  script or a chart load, and is set back the same way.
+  Once the subscription is open (ended early, the order cancelled), recording a refund in Sales after the account changed is
+  refused whole (422 `invalid`): set the account back, then record it again.
+- A refund recorded on another account before the confirmation is accepted, and the hand-over that the confirmation runs is
+  refused: a staff confirm answers 422 `invalid`; an acceptance that would confirm the order is refused the same way and not
+  recorded; a payment that would confirm it stays done at the gateway with no payment entry, and stock retries it for four days.
+  Within four days: set the customer's account back, cancel the refund's payment in Finance, record the same amount there as a
+  new outbound payment to the customer, allocate it to the prepayment, then confirm. After that nothing records a waiting
+  payment, and the order's refund stays refused while it is unrecorded. `liwan_payments` posting a refund on the account of the
+  payment it gives back would end both refusals (follow-up).
 - After an activation or a cover by hand, money the customer adds on the order does not go to the invoice left open: it waits
   for the next invoice or for an accountant who allocates it.
 
