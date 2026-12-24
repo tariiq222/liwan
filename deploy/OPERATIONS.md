@@ -783,6 +783,8 @@ drop-ins included: `tenant-backup-cadence` and `control-backup-cadence`. A drop-
 calendar as a minute list (`*-*-* *:15,45:00 UTC`), because bring-up refuses a form it cannot read. A tick during an active
 service does not start a parallel run and is lost, so a whole run over all tenants must end within 30 minutes. Size the
 host for that: add up `duration_seconds` in `<work-root>/tenant-runs/<tenant>.json`. Keep the size-based service limits.
+The two items parse `systemctl show --property=TimersCalendar`, one `{ OnCalendar=... ; next_elapse=... }` line per entry.
+That format has not yet been captured from a real host.
 
 **Storage cost.** Every copy is full and the 7-day and 30-day windows do not thin it, so copies kept per tenant rise from
 198 (168 of the `hourly` kind and 30 daily) to 366 (336 and 30), and upload traffic doubles. This stays so until a

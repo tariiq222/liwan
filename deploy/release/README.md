@@ -554,7 +554,7 @@ in the window it fails on the `503` or on the missing listener.
 
 ## The backup fence
 
-The hourly `liwan-tenant-backup.timer` and a release both act on the same databases, and a release closes, copies and swaps
+The 30 minute `liwan-tenant-backup.timer` and a release both act on the same databases, and a release closes, copies and swaps
 them. They meet through one directory, `/run/liwan-backup-locks` (`LIWAN_BACKUP_LOCK_DIR` overrides it for a caller that is not
 root; it is created `0700`, never under `/tmp`, and a directory that is not owned by the caller or is group- or world-writable is
 refused). `liwan-tenant-backup.service` provides it (`RuntimeDirectory=liwan-backup-locks`, `RuntimeDirectoryPreserve=yes`), and the

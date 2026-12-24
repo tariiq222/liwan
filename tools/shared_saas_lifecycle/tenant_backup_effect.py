@@ -2,7 +2,7 @@
 # ruff: noqa: BLE001, EM101, TRY301 -- an effect answers only with a code, and its last resort must catch everything
 """Tenant backup effect: the scheduled hourly capture of one workspace, run now.
 
-It is the capture `deploy.backup.schedule` runs for a tenant every hour (the same command line, settings, store, class and locks), for
+It is the capture `deploy.backup.schedule` runs for a tenant every 30 minutes (the same command line, settings, store, class and locks), for
 the one workspace the request names. The copy is an ordinary `hourly` one: the scheduled run prunes it by the same rule. The effect
 prunes nothing, writes no schedule state or report, and never waits: a database a release holds or another capture copies is refused.
 
