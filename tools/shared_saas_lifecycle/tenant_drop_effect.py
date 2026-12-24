@@ -408,7 +408,8 @@ class TenantDrop:
             self.sleep(0.2)
 
     def _files(self, service, name, dry_run):
-        payload = files.filestore_payload(self.backend.data_dir(service), name, self.plan['requestId'], dry_run)
+        # The stack that serves tenants always has a filestore root; the restore stack has none until its first restore.
+        payload = files.filestore_payload(self.backend.data_dir(service), name, self.plan['requestId'], dry_run, root_required=service == 'odoo')
         return self.backend.filestore(service, payload)
 
     def _remove_filestores(self, service, names, stage):
@@ -544,7 +545,7 @@ class TenantDrop:
                 named = [release_copies.marked_databases(self._read_copies_marker(directory, name)) for name in markers]
             finally:
                 os.close(directory)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):  # the last one: JSON nested too deeply to parse
             return True
         return any(database in names for names in named)
 

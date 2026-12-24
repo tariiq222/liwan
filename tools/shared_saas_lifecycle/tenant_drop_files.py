@@ -30,7 +30,7 @@ EXPORT_DIRECTORY = 'tenant_exports'
 # a container that does not have this directory refuses (`path_invalid`) instead of looking elsewhere.
 CONTAINER_DATA_DIR = '/var/lib/odoo'
 # The one payload both sides agree on. The effect builds it with `filestore_payload`; `run` refuses anything else.
-PAYLOAD_KEYS = frozenset({'op', 'dataDir', 'name', 'requestId', 'dryRun'})
+PAYLOAD_KEYS = frozenset({'op', 'dataDir', 'name', 'requestId', 'dryRun', 'rootRequired'})
 MAX_STDIN = 65536
 MAX_RECORD = 4096
 
@@ -206,21 +206,23 @@ def read_record(parent, name):
 def _operation_remove_filestore(payload):
     root = require_directory(payload['dataDir'])
     store = root / 'filestore'
-    if not store.is_symlink() and not store.exists():
+    if not payload['rootRequired'] and not store.is_symlink() and not store.exists():
         return {'state': 'absent', 'files': 0, 'directories': 0, 'bytes': 0, 'exportFiles': 0}
     return remove_tree(store, payload['name'], FILESTORE_NAME, payload['requestId'], payload['dryRun'])
 
 
-def filestore_payload(data_dir, name, request_id, dry_run):
-    """The single place the payload of a filestore removal is built."""
-    return {'op': 'remove_filestore', 'dataDir': str(data_dir), 'name': name, 'requestId': request_id, 'dryRun': dry_run}
+def filestore_payload(data_dir, name, request_id, dry_run, root_required=False):
+    """The single place the payload of a filestore removal is built. With ``root_required`` a data directory without its
+    `filestore/` refuses (`path_invalid`): it may be the wrong one, or a volume that is not mounted, and proves nothing absent."""
+    return {'op': 'remove_filestore', 'dataDir': str(data_dir), 'name': name, 'requestId': request_id, 'dryRun': dry_run,
+            'rootRequired': root_required}
 
 
 def run(payload):
     """Dispatch one operation of the container protocol; returns evidence or `{'refused': code}`."""
     try:
         if (not isinstance(payload, dict) or set(payload) != PAYLOAD_KEYS or payload['op'] != 'remove_filestore'
-                or type(payload['dryRun']) is not bool):
+                or type(payload['dryRun']) is not bool or type(payload['rootRequired']) is not bool):
             raise FileRefused('operation_unavailable')
         return _operation_remove_filestore(payload)
     except FileRefused as refusal:

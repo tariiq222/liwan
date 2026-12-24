@@ -296,6 +296,10 @@ class FilesModuleTests(unittest.TestCase):
     def test_a_missing_filestore_root_is_done(self):
         shutil.rmtree(self.data / 'filestore')
         self.assertEqual(self.operation('liwan_drop_test_a')['state'], 'absent')
+        for dry_run in (True, False):  # unless the caller knows that there must be one
+            payload = files.filestore_payload(self.data, 'liwan_drop_test_a', self.REQUEST, dry_run, root_required=True)
+            self.assertEqual(files.run(payload), {'refused': 'path_invalid'})
+        self.assertEqual(files.run({**payload, 'rootRequired': None}), {'refused': 'operation_unavailable'})
 
     def test_the_files_module_accepts_only_the_suffixes_the_release_uses(self):
         suffixes = (release_copies.FILESTORE_SNAPSHOT_SUFFIX, release_copies.FILESTORE_FAILED_SUFFIX)
@@ -1000,6 +1004,7 @@ class RealDropTests(unittest.TestCase):
             'not json': lambda marker: replace(marker, b'x'),
             'not text': lambda marker: replace(marker, b'\xff\xfe'),
             'empty': lambda marker: replace(marker, b''),
+            'nested too deeply': lambda marker: replace(marker, b'[' * effect.MAX_COPIES_MARKER),
             'another shape': lambda marker: replace(marker, b'["another_tenant"]'),
             'another key': lambda marker: replace(marker, b'{"databases": [], "more": 1}'),
             'not a name': lambda marker: replace(marker, b'{"databases": ["Another Tenant"]}'),
@@ -1035,6 +1040,27 @@ class RealDropTests(unittest.TestCase):
         directory.unlink()
         directory.touch()
         self.assertEqual(self.remaining(), ['release_work'])
+
+    def test_a_missing_filestore_root_never_reads_as_no_files_and_the_step_can_be_repeated(self):
+        root = self.root / 'data' / 'filestore'
+        self.create_filestore()
+        self.create_copy_of_files('.pre')
+        away = root.rename(self.root / 'not-mounted')
+        for stage, dry_run in (('verify', True), ('verify', False), ('remove_filestore', True), ('remove_filestore', False)):
+            with self.subTest(stage=stage, dry_run=dry_run), self.assertRaisesRegex(EffectError, '^path_invalid$'):
+                self.run_stage(stage, dry_run=dry_run)
+        self.assertEqual(self.permits, [])
+        away.rename(root)
+        self.assertEqual(self.remaining(), ['filestore', 'filestore_pre'])
+        self.assertEqual(self.run_stage('remove_filestore')['state'], 'removed')
+        self.assertEqual(self.remaining(), [])  # an empty root is a real answer
+
+    def test_the_restore_stack_may_have_no_filestore_root(self):
+        shutil.rmtree(self.root / 'restore-data' / 'filestore')
+        copy = 'liwan_scratch_' + 'a' * 32
+        self.create_copy(copy)
+        result = self.run_stage('remove_restore_copies', plan={**self.plan, 'restoreCopies': [copy]})['copies'][0]
+        self.assertEqual((result['database']['state'], result['filestore']['state']), ('dropped', 'absent'))
 
     def test_a_directory_that_cannot_be_read_never_reads_as_nothing_left(self):
         self.state.chmod(0o300)
