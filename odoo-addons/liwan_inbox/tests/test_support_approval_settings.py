@@ -2,6 +2,7 @@
 from odoo.fields import Command
 from odoo.tests import tagged
 
+from .common import PASSWORD as INBOX_PASSWORD
 from .common import LiwanInboxCase
 from odoo.addons.liwan_api.tests.support_settings import (
     PASSWORD,
@@ -10,6 +11,7 @@ from odoo.addons.liwan_api.tests.support_settings import (
 )
 from odoo.addons.liwan_inbox.models.presets import PRESETS
 
+CHANNELS = '/api/v1/inbox/channels'
 DEPARTMENTS = '/api/v1/inbox/departments'
 
 
@@ -99,6 +101,94 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
         self.assertFalse(entry.after)
         self.env.invalidate_all()
         self.assertFalse((conversation | other).department_id)
+
+    def test_support_neither_clears_nor_changes_the_department_of_a_channel(self):
+        """A new conversation takes the department of its channel, which says who reads it."""
+        self.channel.department_id = self.department
+        self.env.flush_all()
+        self.authenticate(self.settings_support.login, PASSWORD)
+        path = f'{CHANNELS}/{self.channel.id}'
+        for department in (self.env['liwan.inbox.department'], self.other_department):
+            with self.subTest(department=department.name, path='route'):
+                # The harmless fields of the same form are not saved either.
+                self.assert_approval_refused(self.api('PATCH', path, {'name': 'Renamed', 'department_id': department.id or None}))
+            for su in (False, True):
+                channel = self.channel.with_env(self.env(user=self.settings_support.id, su=su))
+                with self.subTest(department=department.name, path='orm', sudo=su):
+                    self.assert_approval_refused_in_orm(lambda: channel.write({'department_id': department.id}))
+        # Deleted, it could be connected again without its department.
+        self.assert_approval_refused(self.api('DELETE', path))
+        self.assert_approval_refused_in_orm(self.channel.with_env(self.env(user=self.settings_support.id, su=True)).unlink)
+        self.env.invalidate_all()
+        self.assertEqual((self.channel.name, self.channel.department_id), ('Main WhatsApp', self.department))
+        # The form sends the department back as it read it.
+        saved = self.api('PATCH', path, {'name': 'Renamed', 'department_id': self.department.id, 'state': 'disabled'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual((saved.json()['name'], saved.json()['state']), ('Renamed', 'disabled'))
+        self.assertFalse(self.support_entries())
+
+    def test_support_names_the_first_department_of_a_channel(self):
+        self.authenticate(self.settings_support.login, PASSWORD)
+        named = self.api('PATCH', f'{CHANNELS}/{self.channel.id}', {'department_id': self.department.id})
+        self.assertEqual(named.status_code, 200, named.text)
+        body = {'kind': 'whatsapp', 'connection_id': self.channel.connection_id.id}
+        for phone_number_id, department in (('300000000001', self.department.id), ('300000000002', None)):
+            with self.subTest(department=department):
+                created = self.api('POST', CHANNELS, {
+                    **body, 'name': 'Branch line', 'phone_number_id': phone_number_id, 'department_id': department,
+                })
+                self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(self.api('DELETE', f"{CHANNELS}/{created.json()['id']}").status_code, 204)
+        self.env.invalidate_all()
+        self.assertEqual(self.channel.department_id, self.department)
+        self.assertFalse(self.support_entries())
+
+    def test_support_changes_the_department_of_a_channel_while_the_switch_is_on(self):
+        self.channel.department_id = self.department
+        allow_support_approvals(self.env)
+        self.authenticate(self.settings_support.login, PASSWORD)
+        path = f'{CHANNELS}/{self.channel.id}'
+        changed = self.api('PATCH', path, {'department_id': self.other_department.id})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        entry = self.support_entries()
+        self.assertEqual((len(entry), entry.actor_id), (1, self.settings_support))
+        logged = {'model': 'liwan.inbox.channel', 'record_id': self.channel.id}
+        self.assertEqual(
+            (entry.before, entry.after),
+            ({**logged, 'values': {'department_id': self.department.id}}, {**logged, 'values': {'department_id': self.other_department.id}}),
+        )
+        self.assertEqual(self.api('DELETE', path).status_code, 204)
+        deleted = self.support_entries() - entry
+        self.assertEqual(deleted.before, {**logged, 'values': {'department_id': self.other_department.id}})
+        self.assertFalse(deleted.after)
+
+    def test_the_manager_of_the_channels_is_unaffected(self):
+        self.channel.department_id = self.department
+        self.env.flush_all()
+        self.authenticate(self.manager.login, INBOX_PASSWORD)
+        path = f'{CHANNELS}/{self.channel.id}'
+        for department in (self.other_department.id, None, self.department.id):
+            with self.subTest(department=department):
+                changed = self.api('PATCH', path, {'department_id': department})
+                self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(self.api('DELETE', path).status_code, 204)
+        self.assertFalse(self.support_entries())
+
+    def test_support_keeps_a_department_that_only_a_channel_names(self):
+        self.channel.department_id = self.other_department
+        self.env.flush_all()
+        self.authenticate(self.settings_support.login, PASSWORD)
+        path = f'{DEPARTMENTS}/{self.other_department.id}'
+        self.assert_approval_refused(self.api('DELETE', path))
+        self.assert_approval_refused_in_orm(self.other_department.with_env(self.env(user=self.settings_support.id, su=True)).unlink)
+        self.env.invalidate_all()
+        self.assertEqual(self.channel.department_id, self.other_department)
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        self.assertEqual(self.api('DELETE', path).status_code, 204)
+        self.assertEqual(self.support_entries().before['record_id'], self.other_department.id)
+        self.env.invalidate_all()
+        self.assertFalse(self.channel.department_id)
 
     def test_support_edits_a_department_with_a_disabled_member(self):
         """The list the form reads hides the disabled member: sending it back removes them, leaving it out does not."""
