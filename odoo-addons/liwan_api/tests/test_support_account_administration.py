@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
@@ -127,6 +128,30 @@ class TestSupportAccountAdministrationApi(LiwanApiCase):
         self.service._liwan_clear_branch_cache()
         self.assertLessEqual(ACCOUNT_ADMINISTRATION_PERMISSIONS, self.service._liwan_capability_keys(self.support))
         self._refuse_all({REFUSED})
+
+    def test_a_branch_seat_is_changed_by_the_administrator_and_never_by_support(self):
+        company = self.env.company
+        profile = self.env.ref('liwan_platform.tenant_profile').sudo().with_context(**{OPERATOR_CONTEXT: True})
+        profile.write({'features': {**profile.features, 'branches.extra_limit': 1}})
+        profile._liwan_apply_branches('op-support', 'rev-1', [{'branch_id': 'support-b1', 'name': 'Support B1'}])
+        branch = self.env['liwan.tenant.branch'].search([('branch_uid', '=', 'support-b1')])
+        admin = new_test_user(
+            self.env, login='support_seat_admin', password='support_seat_admin_pass_123', groups='base.group_user',
+            company_id=company.id, company_ids=[Command.set((company | branch.company_id).ids)],
+        )
+        self.env['liwan.access.assignment'].create({
+            'user_id': admin.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': company.id,
+        })
+        path = f'/api/v1/admin/branches/{branch.company_id.id}/seat'
+        before = (branch.read_only, branch.seat_choice, branch.restore_priority)
+        refused = self.api('PATCH', path, {'read_only': True, 'priority': 1})
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, REFUSED), refused.text)
+        branch.invalidate_recordset()
+        self.assertEqual((branch.read_only, branch.seat_choice, branch.restore_priority), before)
+        self.authenticate(admin.login, 'support_seat_admin_pass_123')
+        changed = self.api('PATCH', path, {'read_only': True, 'priority': 1})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual((changed.json()['read_only'], changed.json()['restore_priority']), (True, 1))
 
     def test_support_still_reads_users_roles_permissions_and_the_access_log(self):
         listed = self.api('GET', f'{USERS}?q=support.target')
