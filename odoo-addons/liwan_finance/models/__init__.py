@@ -43,6 +43,7 @@ from . import (
     notification_types,
     payment_intent,
     payment_reminder,
+    payment_statement,
     payment_transaction,
     posting_gate,
     posting_policy,
