@@ -768,6 +768,10 @@ async function reinstate(ctx: Ctx): Promise<Outcome> {
 /** Most gate calls one pass makes: a due request that is blocked costs only database checks. */
 const ARMS_PER_PASS = 20
 
+/** SQL: the request is `deleting` with only `finish` left ($n: STEPS_BEFORE_FINISH). Nothing after that asks the gate for a destructive effect: `finish` only looks. */
+const onlyFinishLeft = (request: string, param: string) => `(${request}.state='deleting' AND (SELECT count(*) FROM tenant_deletion_steps done
+  WHERE done.request_id=${request}.id AND done.step=ANY(${param}::text[]) AND done.state IN ('done','skipped')) = cardinality(${param}::text[]))`
+
 /**
  * Arms the gate's deletion ledger for the requests that can run: a `deleting` request (it passed its checks to get there, and its entry may only have died unused) and a `due`
  * request once every pre-check of the preflight passes. A request blocked by a payment, a job or an undelivered notice takes none of the gate's few seats (`MAX_ARMED`), so a
@@ -775,10 +779,10 @@ const ARMS_PER_PASS = 20
  * ordinary deletion, and ends with its hold; one that was blocked starts its delay when the block clears. The gate answers `already_armed` to a request that is armed and keeps its
  * clock; the arm is audited once per entry (`recordArm`). A request the gate has no seat for is marked stuck as `deletion_arm_limit` (a `due` one at the preflight, a `deleting` one at its
  * next step) until a seat frees, and the pass goes on to the rest, because a request that already holds an entry still answers `already_armed`. Any other refusal is logged and tried
- * again next pass, and the preflight reports the request as `deletion_unarmed`. Never runs while the kill switch is off. Returns the requests it asked the gate about.
+ * again next pass, and the preflight reports the request as `deletion_unarmed`. A request held at `finish` is not armed: it needs no entry, and its seat was given back (`disarmSettled`). Never runs while the kill switch is off. Returns the requests it asked the gate about.
  */
 async function armDeletions(deps: TenantDeletionDeps): Promise<Set<string>> {
-  const rows = (await deps.pool.query(`SELECT * FROM tenant_deletion_requests WHERE state IN ('due','deleting') AND withdrawn_at IS NULL ORDER BY (state='due'),due_marked_at,id`)).rows as Row[]
+  const rows = (await deps.pool.query(`SELECT * FROM tenant_deletion_requests r WHERE state IN ('due','deleting') AND withdrawn_at IS NULL AND NOT ${onlyFinishLeft('r', '$1')} ORDER BY (state='due'),due_marked_at,id`, [STEPS_BEFORE_FINISH])).rows as Row[]
   const handled = new Set<string>()
   for (const row of rows) {
     if (deps.signal?.aborted || handled.size >= ARMS_PER_PASS) break
@@ -814,7 +818,7 @@ async function recordArm(deps: TenantDeletionDeps, row: Row, plan: DeletionPlan,
 /** The step a request is at: the first one of the ledger that is neither done nor skipped. */
 async function nextStep(client: Pick<PoolClient, 'query'>, requestId: string): Promise<TenantDeletionStepName> {
   const finished = new Set((await client.query("SELECT step FROM tenant_deletion_steps WHERE request_id=$1 AND state IN ('done','skipped')", [requestId])).rows.map(r => r.step as string))
-  return (['preflight', ...BEFORE_COMMIT.map(([name]) => name), ...AFTER_COMMIT.map(([name]) => name)] as TenantDeletionStepName[]).find(name => !finished.has(name)) ?? 'preflight'
+  return STEPS_IN_ORDER.find(name => !finished.has(name)) ?? 'preflight'
 }
 
 /** A request the gate has no seat for is stuck as `<step>:deletion_arm_limit`, the step being the one it is waiting at: an operator sees why it waits instead of a `deletion_unarmed` that looks like tampering. */
@@ -829,16 +833,17 @@ async function markArmLimit(deps: TenantDeletionDeps, row: Row): Promise<void> {
 }
 
 /**
- * Removes the gate's entry of every request that will not run: withdrawn (before or after access was stopped) or `deleted`. Without it a withdrawn request's entry would
+ * Removes the gate's entry of every request that asks nothing destructive of it any more: withdrawn (before or after access was stopped), `deleted`, or held at `finish`, which can wait
+ * long for an operator to remove a copy. Without it a withdrawn request's entry would
  * stay live until its TTL and the finished ones would fill the gate's arm limit. The tenant's registry id comes from the `tenant_deletion.armed` event, so it needs no binding that
  * may be gone. The gate removes the entry only when it belongs to this request, and one `tenant_deletion.disarmed` event ends the request's turn.
  */
 async function disarmSettled(deps: TenantDeletionDeps): Promise<void> {
   const rows = (await deps.pool.query(`SELECT DISTINCT ON (r.id) r.id,r.customer_id,a.metadata->>'tenant_id' AS tenant_id
     FROM audit_events a JOIN tenant_deletion_requests r ON r.id::text=a.metadata->>'request_id'
-    WHERE a.action='tenant_deletion.armed' AND r.state IN ('withdrawn','deleted')
+    WHERE a.action='tenant_deletion.armed' AND (r.state IN ('withdrawn','deleted') OR ${onlyFinishLeft('r', '$1')})
       AND NOT EXISTS (SELECT 1 FROM audit_events d WHERE d.action='tenant_deletion.disarmed' AND d.metadata->>'request_id'=r.id::text)
-    ORDER BY r.id,a.created_at DESC LIMIT 5`)).rows as { id: string; customer_id: string; tenant_id: string }[]
+    ORDER BY r.id,a.created_at DESC LIMIT 5`, [STEPS_BEFORE_FINISH])).rows as { id: string; customer_id: string; tenant_id: string }[]
   for (const row of rows) {
     if (deps.signal?.aborted) break
     try {
@@ -899,6 +904,9 @@ const AFTER_COMMIT: [TenantDeletionStepName, string, (ctx: Ctx, info: StepInfo) 
   ['finish', 'prove that no copy is left, mark the request deleted and queue the final mail', finish],
   ['anonymise_contacts', 'remove the administrator contact from the records', anonymiseContacts],
 ]
+
+const STEPS_IN_ORDER: TenantDeletionStepName[] = ['preflight', ...BEFORE_COMMIT.map(([name]) => name), ...AFTER_COMMIT.map(([name]) => name)]
+const STEPS_BEFORE_FINISH = STEPS_IN_ORDER.slice(0, STEPS_IN_ORDER.indexOf('finish'))
 
 async function runSteps(ctx: Ctx, steps: typeof BEFORE_COMMIT): Promise<boolean> {
   for (const [name, intent, body] of steps) if (await runStep(ctx, name, intent, info => body(ctx, info)) !== 'done') return false

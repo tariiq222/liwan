@@ -1801,6 +1801,60 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       expect(effects.armLog.filter(c => c.startsWith('disarm:'))).toHaveLength(1)
     })
 
+    it('gives the seat of a request held at `finish` back and does not arm it again, so held requests never block a new deletion', async () => {
+      effects.maxArmed = 3
+      effects.finalAnswers = [{ verdict: 'absent', remaining: ['restore_work'] }]
+      const held = [await fixture(), await fixture(), await fixture()]
+      await run()
+      for (const f of held) expect(await req(f)).toMatchObject({ state: 'deleting', stuck_code: 'finish:files_still_present' })
+      expect(effects.ledger.size).toBe(3)
+      const next = await fixture({ holdEndedMinutes: -600 })
+      await run()
+      expect([...effects.ledger.keys()]).toEqual([next.slug])
+      for (const f of held) expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([expect.objectContaining({ request_id: f.request, tenant_id: f.slug, state: 'disarmed' })])
+      // Later passes, one of them after the entries' TTL, look again and arm nothing for them.
+      for (const days of [0, 30]) { effects.clock += days * 86_400; await settle(); await run() }
+      for (const f of held) {
+        expect(effects.ledger.has(f.slug)).toBe(false)
+        expect(await auditRows('tenant_deletion.armed', f.customer)).toHaveLength(1)
+        expect(await req(f)).toMatchObject({ state: 'deleting', stuck_code: 'finish:files_still_present' })
+      }
+      // Without an entry the look still runs, and the request finishes once the copy is gone, with one disarm in its trail.
+      effects.finalAnswers = []
+      await settle(); await run(); await run()
+      for (const f of held) {
+        expect((await req(f)).state).toBe('deleted')
+        expect(await auditRows('tenant_deletion.disarmed', f.customer)).toHaveLength(1)
+      }
+    })
+
+    it('keeps the entry of a request that waits at any step before `finish`, and arms it again when the entry dies', async () => {
+      const waits: [string, string][] = [['drop_database', 'drop_database'], ['remove_filestore', 'remove_filestore'], ['purge_offsite', 'purge_offsite'], ['remove_side_files', 'remove_side_files']]
+      for (const [call, step] of waits) {
+        effects = new FakeEffects()
+        const f = await fixture()
+        effects.failures.set(call, Array(3).fill('crash_injected'))
+        await run(quiet); await settle(); await run(quiet)
+        expect((await steps(f))[step], step).toMatchObject({ state: 'failed', error_code: 'crash_injected' })
+        expect(effects.ledger.has(f.slug), step).toBe(true)
+        expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([])
+        effects.clock += 30 * 86_400
+        await settle(); await run(quiet)
+        expect(effects.ledger.get(f.slug)?.armedAt, step).toBe(effects.clock)
+      }
+      // `clean_registry_rows` asks nothing of the gate, but it is a step before `finish`: the entry stays until it is done.
+      const f = await fixture()
+      effects = new FakeEffects()
+      await run()
+      expect((await req(f)).state).toBe('deleted')
+      await pool.query("UPDATE tenant_deletion_requests SET state='deleting',deleted_at=NULL WHERE id=$1", [f.request])
+      await pool.query("DELETE FROM tenant_deletion_steps WHERE request_id=$1 AND step IN ('finish','anonymise_contacts')", [f.request])
+      await pool.query("UPDATE tenant_deletion_steps SET state='pending',next_attempt_at=now() + interval '1 hour' WHERE request_id=$1 AND step='clean_registry_rows'", [f.request])
+      await run()
+      expect(effects.ledger.has(f.slug)).toBe(true)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([])
+    })
+
     it('disarms in the reinstate pass: a request withdrawn after access was stopped is reinstated and its entry removed', async () => {
       const f = await fixture()
       effects.holdAtCommit()
