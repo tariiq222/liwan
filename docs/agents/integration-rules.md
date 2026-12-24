@@ -188,7 +188,15 @@ land together: it merges only those agreed branches with merge commits and goes 
    `main` run that contains the merge. Contract fixtures are compared only on pushes to `main` and full runs, with the
    files committed in that tree, so the first complete run after a burst of merges names every fixture that differs: the
    session that lands PRs reads the `contract-fixtures` job of each completed `main` run and reports a difference before the
-   next landing, and the release owner reads it on the candidate's run before a tag. Fetch and compare local/remote `main`.
+   next landing, and the release owner reads it on the candidate's run before a tag. A completed `main` run compares
+   everything since the last run whose `contract-fixtures` job reached a verdict, not only its head: the reader writes down
+   that range (both commits and the PRs in `git log --merges --first-parent <last>..<head>`), reports a difference against
+   the range, and notes each cancelled `main` run in it (run id and commit), so what was not checked on its own stays
+   visible. To attribute a difference over more than one landing, record the affected addon on the older commit and on the
+   head (`LIWAN_CONTRACT_FIXTURES=<absolute dir> npm run test:odoo -- --addons <addon> --no-dependents`, a separate
+   directory per commit) and compare the two recordings of the named routes, instead of re-running the whole workflow.
+   Finding no difference this way is not proof: CI records several addons together, and another addon's tests may have
+   produced the response. Fetch and compare local/remote `main`.
    Fast-forward local `main` only when behind without divergence and clean,
    or after proving every dirty/untracked path is disjoint from the incoming
    changes (including directory collisions), saving a byte-level snapshot of
