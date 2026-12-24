@@ -65,10 +65,10 @@ it was sent under. This applies to Liwan's own workspace too.
 | Declined, cancelled | nothing opens, and the administrator's name and login are dropped from the order |
 | Expired | nothing opens. When the validity date passes between the acceptance and the staff confirm, Sales refuses the confirm (422 `quotation_expired`): staff reopen the quotation, which clears the answer and the signature and keeps the terms, extend its validity date and send it to be answered again |
 | Answered, notified or confirmed again | nothing more opens: an order has at most one subscription |
-| Raced | the order row is locked first: the second one gets 409 `conflict`, or fails serialization and is run again |
+| Raced | the order row is locked first: the second one gets 409 `conflict` (`details.reason` `being_confirmed`), or fails serialization and is run again |
 | Cannot open (held) | the order stays `sent`, the acceptance or the payment stays recorded, `problem` names the reason, and staff confirm it once it is fixed. A staff confirm answers 422 `subscription_not_opened` with `details.reason`. A paid one asks for attention (`payment_awaits_confirmation`) |
 | The agreed first billing day passed before the confirmation | the subscription bills from the day of the confirmation |
-| Subscription opened | the order is never reopened (a returning customer gets a new quotation) and is not cancelled; nothing of its money is refundable |
+| Subscription opened | the order is never reopened (a returning customer gets a new quotation) and is not cancelled; nothing of its money is refundable in Sales |
 | Subscription ended before its first billing day, no charge invoiced or settled | the order may be cancelled, and Sales' own rule then lets all its money go back |
 
 The subscription is created by the person who confirms when they hold `subscriptions.manage`, else by the order's
@@ -76,7 +76,7 @@ salesperson, whose deal it is and whose capability is checked again then, with n
 as nobody. The administrator's name and login move to the subscription and are cleared on the order; the cycle and the
 agreed day stay as what the customer signed.
 
-Sales invoices nothing of an order with terms: its quantity, amount and room to invoice are 0, so neither a settled
+Sales invoices nothing of an order with terms, which the bridge marks `liwan_billed_elsewhere` (the hook of Sales): its quantity, amount and room to invoice are 0, so neither a settled
 payment (`sale.automatic_invoice`) nor the invoice route makes a deposit or a final invoice, and the customer's credit to
 invoice does not count it.
 
@@ -85,12 +85,36 @@ invoice does not count it.
 `account.payment.liwan_subscription_id` is the subscription a payment prepays. The payments of the order's own done
 transactions are handed over once each, when the subscription opens and after each later payment is recorded. The
 subscription is locked before they are written, so an invoice being posted and a payment being handed over never miss each
-other. What was refunded before the confirmation is first reconciled with its payment, so only the money kept prepays.
+other. A refund recorded in Sales is reconciled with the payment it gives back, at the hand-over when it came before the
+confirmation and as it is recorded afterwards, so only the money kept prepays.
 
 When an invoice of the subscription is reported created (inside its posting), the open lines of the handed payments are
 reconciled with it on the same receivable account, whoever posts it: the hourly run or an accountant. An invoice settled whole
 is reported paid by `liwan_subscriptions_finance`, and the subscription becomes active. What the invoice does not need waits for
 the next ones. An error is not caught: a prepaid invoice that could not be settled is not posted, and never sent as unpaid.
+
+### When the delivery fails
+
+Subscriptions keeps a failed delivery 72 hours, then announces the refund (`refund_due`, `refund_due_at`) or that nothing was
+paid (`delivery_unpaid`). Beside the paid charges it counts prepaid money that is open, and prepaid money that the invoice of
+any charge not settled `paid` took, less what was paid out on the credit notes of that invoice. So a deal paid in advance is
+announced as due before its first invoice, one paid by half as well while that invoice is open, and a payment that arrives after
+`delivery_unpaid` is announced by the next hourly run. Activating or covering the subscription by hand settles the charge
+`manual` and leaves its invoice open: the half on it still counts. Once the invoice is paid its charge decides, and a refunded
+one is not counted again. The mark stays while any prepaid money is left, a few halalas included, even after the refund of a
+charge.
+
+Ending the subscription gives no money back, so an ended one that still holds money is announced as due too. Money refunded in
+Sales before the 72 hours are over is not: `delivery_unpaid` is sent and the clock stops; after a partial refund the rest is due.
+
+The mark only announces; a person gives the money back:
+
+- Ended before its first billing day with nothing invoiced or settled: cancel the order and record the refund in Sales.
+- Otherwise: Finance. An invoiced period goes back by a credit note paid out in money, and what is left of the prepayment by an
+  outbound payment to the customer that the accountant allocates to it.
+
+A refund recorded in Sales, or the refund of a charge, that leaves nothing clears the mark, and the clock of an ended
+subscription with it.
 
 ## Routes
 
@@ -119,9 +143,12 @@ quotations.
   and the seller activates the subscription by hand.
 - No VAT document is issued for a prepayment before the first invoice.
 - A prepaid subscription that ends on or after its first billing day without an invoice (no founding days, or no Finance)
-  keeps its money: Sales gives nothing back, and Finance returns it by hand if the company decides so.
-- Until its first invoice a prepayment has no charge in Subscriptions, so Subscriptions does not count it as a payment when it
-  judges what may be refunded.
+  keeps its money: Sales gives nothing back. When its delivery failed the refund is announced as due and Finance returns it by
+  hand; otherwise nothing announces it, and Finance returns it if the company decides so.
+- What an accountant returns by hand in Finance, or the cancellation of the prepayment, does not clear the mark:
+  `refund_due_at` stays, while a refund is refused from then on (`_liwan_refund_allowed()` answers no after the first billing
+  day). Handing a due refund to Finance is part P4e of the plan, and clearing the mark belongs there. An outbound payment that is
+  not allocated to the prepayment leaves the money open, so it still counts as due.
 - The erase preview does not announce `open_subscription_terms`; the erase itself refuses, as for a live subscription.
 - A customer who opens only the link of the quotation sees neither the billing cycle nor the first billing day: the public page
   does not carry them, because `dump_public_quotation` has no hook for a bridge, and only the PDF states them. Terms should not
@@ -131,6 +158,19 @@ quotations.
   because it is not reported created a second time. A posted prepayment stays marked for the subscription: the accountant
   allocates it again in Finance, else the next invoice takes it. A cancelled one settles nothing.
 - The money is settled only on the receivable account it was recorded on; an invoice on another one is refused at posting.
+  No LiwanOS route or screen changes a customer's receivable account: it changes only through server-side work, such as a
+  script or a chart load, and is set back the same way.
+  Once the subscription is open (ended early, the order cancelled), recording a refund in Sales after the account changed is
+  refused whole (422 `invalid`): set the account back, then record it again.
+- A refund recorded on another account before the confirmation is accepted, and the hand-over that the confirmation runs is
+  refused: a staff confirm answers 422 `invalid`; an acceptance that would confirm the order is refused the same way and not
+  recorded; a payment that would confirm it stays done at the gateway with no payment entry, and stock retries it for four days.
+  Within four days: set the customer's account back, cancel the refund's payment in Finance, record the same amount there as a
+  new outbound payment to the customer, allocate it to the prepayment, then confirm. After that nothing records a waiting
+  payment, and the order's refund stays refused while it is unrecorded. `liwan_payments` posting a refund on the account of the
+  payment it gives back would end both refusals (follow-up).
+- After an activation or a cover by hand, money the customer adds on the order does not go to the invoice left open: it waits
+  for the next invoice or for an accountant who allocates it.
 
 ## Both modes
 

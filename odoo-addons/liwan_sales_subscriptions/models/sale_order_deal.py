@@ -11,21 +11,17 @@ from .sale_order import ADMIN_FIELDS
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_sales.models.sale_order import QUOTATION_STATES, ConfirmationHeld
 from odoo.addons.liwan_subscriptions.models.access_service import MANAGE
+from odoo.addons.liwan_subscriptions.models.errors import invalid
 
 FEATURE = 'subscriptions.enabled'
 
 
-def refuse(reason, message):
-    """422 ``invalid`` whose ``details.reason`` says why the quotation cannot open its subscription."""
-    code = 'invalid'
-    raise LiwanAccessRule(code, message, status=422, details={'reason': reason})
-
-
 def refuse_first(*rules):
-    """Refuse for the first of the ``(broken, reason, message)`` rules that is broken."""
+    """422 ``invalid`` for the first of the ``(broken, reason, message)`` rules that is broken: ``details.reason`` says why the
+    quotation cannot open its subscription."""
     for broken, reason, message in rules:
         if broken:
-            refuse(reason, message)
+            invalid(None, message, reason)
 
 
 @contextmanager
@@ -34,7 +30,7 @@ def refused_as(reason):
     try:
         yield
     except LiwanAccessRule as error:
-        refuse((error.details or {}).get('reason') or reason, error.message)
+        invalid(None, error.message, (error.details or {}).get('reason') or reason)
 
 
 class SaleOrder(models.Model):
@@ -109,7 +105,7 @@ class SaleOrder(models.Model):
         if env['liwan.subscriptions.settings']._liwan_current().one_live_per_customer and Subscription.search_count(
             [('partner_id', '=', customer.id), ('status', '!=', 'ended')],
         ):
-            refuse('customer_has_live_subscription', 'this customer already has a live subscription')
+            invalid(None, 'this customer already has a live subscription', 'customer_has_live_subscription')
         if needs_lines or self._liwan_subscription_lines():
             self._liwan_check_subscription_lines(Subscription, customer)
 
@@ -124,7 +120,7 @@ class SaleOrder(models.Model):
         with refused_as('product_unavailable'):
             resolved = Subscription._liwan_line_values(self._liwan_subscription_specs(), customer, self.company_id)
         if [variant.id for variant, _values in resolved] != lines.product_id.ids:
-            refuse('product_unavailable', 'a line sells a variant that Subscriptions does not')
+            invalid(None, 'a line sells a variant that Subscriptions does not', 'product_unavailable')
 
     def _liwan_subscription_specs(self):
         """The lines as ``liwan.subscription._liwan_create_subscription`` takes them, at the agreed prices."""
