@@ -3,8 +3,10 @@ import { getConfig } from './config.js'
 import { createPool, requireServingDatabase } from './db.js'
 import { syncProviderFile } from './ai-provider/sync.js'
 import { startServiceNoncePruning } from './service-nonces.js'
+import { requireProductionAllowlist } from './platform/config.js'
 
 const config = getConfig()
+requireProductionAllowlist(config.platform, process.env)
 const pool = createPool(config.databaseUrl, { max: 10 })
 await requireServingDatabase(pool)
 await syncProviderFile(pool, config)
