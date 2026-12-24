@@ -1835,7 +1835,7 @@ class Releaser:
                 raise ReleaseError('snapshot_missing')
             snapshot = {'oid': oid}
             if item['filestore']:
-                copy = Path(item['filestore'] + '.pre')
+                copy = Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)
                 if copy.exists():
                     shutil.rmtree(copy)
                 self.run_command(['cp', '-al', item['filestore'], str(copy)])
@@ -2385,7 +2385,7 @@ class Releaser:
                 continue
             self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} '
                       'WITH (FORCE);\n', control=item['control'])
-            copy = Path(item['filestore'] + '.pre') if item['filestore'] else None
+            copy = Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX) if item['filestore'] else None
             if copy is not None and copy.exists():
                 shutil.rmtree(copy)
 
@@ -2898,7 +2898,7 @@ class Releaser:
             kept = snapshot is not None and self.database_oid(
                 checkout, databases.snapshot_name(database), item['control']) == snapshot['oid']
             if kept and item['filestore']:
-                kept = databases.filestore_inode(Path(item['filestore'] + '.pre')) == snapshot['filestoreInode']
+                kept = databases.filestore_inode(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)) == snapshot['filestoreInode']
             if not kept:
                 raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is gone')
 

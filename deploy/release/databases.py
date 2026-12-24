@@ -10,6 +10,9 @@ from pathlib import Path
 from deploy.release.common import ReleaseError, sync_path
 from deploy.release.tenant_postgres import identifier
 
+FILESTORE_SNAPSHOT_SUFFIX = '.pre'  # <filestore>.pre: the hard-linked copy taken with the snapshot database
+FILESTORE_FAILED_SUFFIX = '.failed'  # <filestore>.failed: the live files a rollback set aside, until the copy is live
+
 
 def literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
@@ -84,7 +87,8 @@ def sync_filestore_copy(path: Path) -> None:
 
 def restore_filestore(live: Path, inode: int) -> None:
     """Only the recorded copy can become live; its identity also proves an interrupted rename completed."""
-    pre, failed = live.with_name(live.name + '.pre'), live.with_name(live.name + '.failed')
+    pre = live.with_name(live.name + FILESTORE_SNAPSHOT_SUFFIX)
+    failed = live.with_name(live.name + FILESTORE_FAILED_SUFFIX)
     if filestore_inode(live) != inode:
         if filestore_inode(pre) != inode:
             raise ReleaseError('rollback_filestore_missing')
