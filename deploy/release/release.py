@@ -3022,6 +3022,9 @@ class Releaser:
         if 'ended' in run:
             work = self.file(f'runs/{run["commit"]}/backup')
             state = f'its ending is done except for the removal of {work}, which may hold an unencrypted copy of a database'
+        elif halted is not None and run['phase'] in POST_OPEN_PHASES:  # no command writes this pair, so none ends it
+            state = (f'it opened, so rollback refuses it, and {self.file("halted.json")} ({halted.get("reason", "unknown")}) stops every other '
+                     'command: find out who left that file there and remove it by hand, then this command prints what ends the run')
         elif halted is not None:
             state = f'it halted ({halted.get("reason", "unknown")}): fix the cause first, then rollback finishes it'
         elif run['phase'] == RESTORING_PHASE:
@@ -3029,8 +3032,9 @@ class Releaser:
         else:
             back = '' if run['phase'] in POST_OPEN_PHASES else ', rollback takes it back'
             state = f'it was interrupted: {"rebuild" if rebuilding(run) else "run"} resumes it{back}'
+        commands = self.ending_commands(run)
         return (f'the run of {run["commit"]} is unfinished in phase {run["phase"]}, and prune-snapshots drops nothing until it ends; '
-                f'{kept}; {state}. Continue or end it with {self.ending_commands(run)}')
+                f'{kept}; {state}' + (f'. Continue or end it with {commands}' if commands else ''))
 
     def emergency_restore(self, release: str) -> int:
         """Operator command: swap the snapshots kept after a commit back in, through the rollback path, and serve the previous

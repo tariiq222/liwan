@@ -6056,6 +6056,16 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'rolled back emergency_restore')
         self.assertFalse((self.state / 'run.json').exists())
 
+    def test_the_prune_beside_an_opened_run_with_a_stray_halt_record_prints_no_command_that_is_refused(self):
+        self.interrupted('committed')
+        release.write_json(self.state / 'halted.json', {'commit': NEW, 'phase': 'upgrading', 'reason': 'left_over'})
+        self.assertEqual(self.prune_snapshots(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused run_unfinished')
+        self.assertIn(f'{self.state / "halted.json"} (left_over) stops every other command', self.last_detail())
+        self.assertNotIn('release.py', self.last_detail())
+        (self.state / 'halted.json').unlink()  # what the operator is told to do
+        self.assertEqual([command[0] for command in self.assert_prune_is_refused_for_the_run('it was interrupted: run resumes it')], ['run'])
+
     def test_the_prune_beside_a_first_deploy_that_halted_with_its_work_folder_left_prints_rollback_alone(self):
         self.first_deploy()
         self.seed_run_folder()
