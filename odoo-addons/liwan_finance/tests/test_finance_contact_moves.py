@@ -27,7 +27,7 @@ DRAFT_STAMP = {'liwan_control_revision'}
 STOCK_FIXED = (
     'Stock Odoo now takes the ZATCA buyer from the customer the invoice was booked on. Check that the PDF and the payment '
     'reminders do too, then delete the workaround: ResPartner._liwan_contacts_left in liwan_finance/models/res_partner.py, '
-    'this file, the README paragraph "A contact that leaves its customer" and row 3 of docs/odoo-update-assessment.md, section 9.'
+    'this file, the README paragraph "A contact that leaves its customer" and row 4 of docs/odoo-update-assessment.md, section 9.'
 )
 
 
