@@ -1,0 +1,44 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import api, models
+from odoo.fields import Domain
+
+ORDER_ADDRESS_FIELDS = ('partner_id', 'partner_invoice_id', 'partner_shipping_id')
+
+
+class ResPartner(models.Model):
+    _inherit = 'res.partner'
+
+    @api.model
+    def _liwan_contacts_left(self, former):
+        """The sales orders and quotations made with a contact stay with the customer it left, in every state.
+
+        An address is written only where it names a contact that left that same customer, so another company chosen on
+        purpose stays. The person who edits customers may hold no Sales right, so the orders are read and written elevated.
+        """
+        super()._liwan_contacts_left(former)
+        contact_ids = [contact.id for contact in former]
+        orders = self.env['sale.order'].sudo().search(
+            Domain.OR(Domain(field, 'in', contact_ids) for field in ORDER_ADDRESS_FIELDS),
+        )
+        # A pending recomputation is settled as stock would before the terms are pinned.
+        self.env.flush_all()
+        for order in orders:
+            customer = former.get(order.partner_id) or order.partner_id.commercial_partner_id
+            addresses = {field: customer.id for field in ORDER_ADDRESS_FIELDS if former.get(order[field]) == customer}
+            if addresses:
+                self._liwan_readdress_order(order, addresses)
+
+    @api.model
+    def _liwan_readdress_order(self, order, addresses):
+        """Write the ``addresses`` of ``order`` and nothing else.
+
+        Stock derives the price list, terms, fiscal position, salesperson, note and analytic distribution again from a
+        written customer; ``protecting`` keeps what was agreed. With ``update_delivery_shipping_partner`` stock's
+        ``sale_stock`` gives the order's transfers its new delivery address, instead of asking a person to do it.
+        """
+        pinned = [
+            ([field for field in records._fields.values() if field.store and field.compute and not field.related], records)
+            for records in (order, order.order_line)
+        ]
+        with self.env.protecting(pinned):
+            order.with_context(update_delivery_shipping_partner=True).write(addresses)
