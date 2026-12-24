@@ -2320,7 +2320,7 @@ class Releaser:
         else:
             self.drop_snapshots(run, checkout)
         self.prune(run)
-        self.clear_run()
+        self.clear_run(run)
 
     # --- the snapshot grace period ------------------------------------------------------------------------
     def snapshot_grace_hours(self) -> int:
@@ -2439,7 +2439,22 @@ class Releaser:
         return keep
 
     # --- rollback --------------------------------------------------------------------------------------
-    def clear_run(self) -> None:
+    def remove_capture_work(self, run: dict) -> None:
+        """Remove the work folder of the run's captures and migration rehearsal, where a killed one leaves a plain dump. Nothing
+        reads it once the run is over; the logs and restore records beside it stay."""
+        work = self.file(f'runs/{run["commit"]}/backup')
+        try:
+            databases.remove_tree(work)
+            if work.parent.exists():
+                sync_path(work.parent)
+        except OSError as error:
+            raise ReleaseError('capture_work_not_removed',
+                               detail=f'{work} was not removed ({error}); the run stays unfinished and the next one retries') from error
+
+    def clear_run(self, run: dict) -> None:
+        """End the run. The journal goes last, so a run that could not remove its capture work, or was killed there, is still
+        unfinished and the next one repeats its ending."""
+        self.remove_capture_work(run)
         path = self.file('run.json')
         try:
             unlink_synced(path)
@@ -2466,7 +2481,7 @@ class Releaser:
                 if rebuilding(run):  # after the stop: the candidate's cron selects databases by `datallowconn`
                     self.reopen_tenants(run)
                 self.halt(run, run['failedPhase'], reason, 'deploy_failed')
-                self.clear_run()
+                self.clear_run(run)
                 return self.finish(EXIT_FAILED, f'halted {reason}')
             self.restore(run)
             if run.get('emergency'):
@@ -2514,7 +2529,7 @@ class Releaser:
         reason = run['failure']
         self.alert('deploy_failed', run['commit'], run['failedPhase'], reason)
         self.record_failure(run['commit'], reason)
-        self.clear_run()
+        self.clear_run(run)
         return self.finish(EXIT_FAILED, f'rolled back {reason}')
 
     def conclude_emergency(self, run: dict) -> None:
@@ -2543,7 +2558,7 @@ class Releaser:
             if phase != 'verified' or reason == 'runtime_role_rejected':
                 # A host role refusal repeats until the volume changes; alert once per candidate.
                 self.record_failure(run['commit'], reason)
-        self.clear_run()
+        self.clear_run(run)
         if code == EXIT_REFUSED:
             return self.finish(code, f'refused {reason}')
         if reason:

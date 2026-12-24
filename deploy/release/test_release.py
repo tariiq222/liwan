@@ -5202,6 +5202,71 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), NEW)
 
+    RUN_ENDINGS = ('commit', 'rollback', 'cancel')
+
+    def seed_run_folder(self):
+        """What a killed capture and an operator's restore leave under ``runs/<commit>``."""
+        folder = self.state / 'runs' / NEW
+        for name in ('backup/capture-killed/db.dump', 'restore/t1.json', 'upgrade-tenant_one.log'):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text('{}')
+        return folder
+
+    def end_a_run(self, ending):
+        """Run the command that ends a run in ``ending``; the exit code and the RESULT line it ends with when nothing fails."""
+        if ending == 'cancel':
+            self.interrupted('captured')
+            self.main('rollback', '--environment', 'staging')
+            return release.EXIT_OK, f'cancelled {NEW} before anything was stopped or snapshotted'
+        self.fail_health = ending == 'rollback'
+        self.main()
+        return (release.EXIT_OK, f'committed {NEW}') if ending == 'commit' else (release.EXIT_FAILED, 'rolled back health_check_failed')
+
+    def assert_run_ended_without_its_capture_work(self, folder):
+        self.assertFalse((folder / 'backup').exists() or (self.state / 'run.json').exists())
+        self.assertTrue((folder / 'restore/t1.json').exists() and (folder / 'upgrade-tenant_one.log').exists())
+
+    def test_the_end_of_a_run_removes_the_work_root_of_its_captures(self):
+        for ending in self.RUN_ENDINGS:
+            with self.subTest(ending=ending):
+                self.setUp()
+                folder = self.seed_run_folder()
+                _code, result = self.end_a_run(ending)
+                self.assertEqual(self.result(), result)
+                self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_capture_work_that_cannot_be_removed_keeps_the_run_and_the_site_and_the_next_run_removes_it(self):
+        def denied(_unlink, *_args, **_kwargs):
+            raise PermissionError('denied')
+
+        for ending in self.RUN_ENDINGS:
+            with self.subTest(ending=ending):
+                self.setUp()
+                folder = self.seed_run_folder()
+                with self.removing_entry('db.dump', denied):
+                    code, result = self.end_a_run(ending)
+                self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed' if ending == 'commit'
+                                 else 'failed capture_work_not_removed')
+                self.assertIn(f'{folder / "backup"} was not removed', self.log_stream.getvalue())
+                self.assertTrue((folder / 'backup').exists() and (self.state / 'run.json').exists())
+                self.assertFalse(self.pool.marker.exists() or (self.state / 'halted.json').exists())
+                self.assertEqual(self.runner.tenant_request(), 200)
+                self.assertTrue(self.permit.exists() and self.worker_running)
+                self.assertEqual(self.main(), code)
+                self.assertEqual(self.result(), result)
+                self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_kill_while_the_capture_work_is_removed_leaves_the_run_unfinished(self):
+        def killed(_unlink, *_args, **_kwargs):
+            raise KeyboardInterrupt
+
+        folder = self.seed_run_folder()
+        with self.removing_entry('db.dump', killed), self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.assertEqual(self.phase_record()['phase'], 'cleanup')
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assert_run_ended_without_its_capture_work(folder)
+
     def test_status_answers_while_a_run_holds_the_lock(self):
         with open(self.state / 'lock', 'a+') as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

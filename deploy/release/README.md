@@ -270,6 +270,10 @@ failed check there keeps the marker on, stops the `proxy` and leaves the worker 
 exit 5). A failure before step 5 (phases `verified`,
 `quiescing`, `captured`) changes nothing but the worker: the run is cancelled and `run.json` cleared, and when a release is
 served the permit is written back for it and the worker restarted.
+Every run that ends, committed, rolled back or cancelled, removes `runs/<commit>/backup` just before `run.json`. It is the work
+folder of the run's captures and of the migration rehearsal, and a killed one leaves a plain dump of a database there. The rest
+of `runs/<commit>/` stays. A folder that cannot be removed leaves the run unfinished (`capture_work_not_removed`), with the site
+serving, and the next run retries.
 The first deploy has no previous release, so it skips the backup, the
 stop and the snapshots, and a failure leaves the environment stopped in maintenance and halted. Every failure sends an alert
 through `deploy/alerts.py`; when it is not delivered the log line carries the reason alerts gave (for example that no channel
@@ -722,7 +726,7 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: waiting <commit> restore` | 3 | the first call of `rebuild` prepared the host and waits for the operator's restores; no halt record is written |
 | `RESULT: rolled back <reason>` | 4 | the previous release is served again (`canary_probe_failed`: the canary tenant failed its probe and no other tenant was upgraded; `emergency_restore`: the kept snapshots were restored after a commit) |
 | `RESULT: pruned the snapshots of <commit>` | 0 | `prune-snapshots` dropped the kept snapshots of an ended grace period; `nothing to do: ...` when none are kept or the period is still running |
-| `RESULT: incomplete <commit> <reason>` | 4 | `opened` or later, and a last step failed (for example `worker_not_ready`, `release_proof_failed`), or a resumed run that could not prove the candidate serves (`candidate_ingress_not_ready`): the next run resumes it. Also a resumed run from `stopping`, `snapshotted` or `opening` that could not prove the worker drained: the site then stays in maintenance with no permit until the next run gets past the drain |
+| `RESULT: incomplete <commit> <reason>` | 4 | `opened` or later, and a last step failed (for example `worker_not_ready`, `release_proof_failed`, `capture_work_not_removed`), or a resumed run that could not prove the candidate serves (`candidate_ingress_not_ready`): the next run resumes it. Also a resumed run from `stopping`, `snapshotted` or `opening` that could not prove the worker drained: the site then stays in maintenance with no permit until the next run gets past the drain |
 
 The command never waits for input. One lock, `/var/lib/liwan-release/lock`, covers the whole host because the worker and its
 permit are host-wide: a second start of any environment or pool while one runs exits 0 at once; `status` takes no lock and
@@ -757,6 +761,7 @@ is started again.
 | `fence_persistence_failed` | `failed`, 4 | Wherever a journal, marker or permit write is made. | The log names the path that could not be synced. A marker that could not be removed is written back, a permit that could not be written is removed again, and a failed journal write at `committed` closes the ingress again, so no fence is left open by an unsynced write; `run.json` stays. Fix the disk or filesystem and start the job again: it resumes from the journal on disk. |
 | `candidate_ingress_not_ready` | `incomplete <commit> candidate_ingress_not_ready`, 4 | A run resumed at `opened`, `committed` or `cleanup` could not prove that the candidate serves; it also covers a failed gate, binding or `503` check on such a resume while the marker was put back. Both fences are held: the marker is written again, the permit revoked and the worker stopped; `run.json` stays at that phase and nothing rolls back. | Read why the candidate listener did not answer `200` at `/favicon.ico` (the logs of its `proxy`, `guard` and `web`) and fix it. The next run proves the ingress again before it grants a permit or starts the worker. |
 | `worker_not_ready` | `incomplete <commit> worker_not_ready`, 4 | `committed`, or the end of a rollback. | The worker is not active 5 seconds after `systemctl start`. Read `journalctl -u liwan-shared-worker`: `shared_worker_release_fenced` means the permit is missing or not readable by `liwan-worker`. The next run starts the worker again. |
+| `capture_work_not_removed` | `incomplete <commit> capture_work_not_removed`, 4, after a commit; `failed`, 4, at the end of a rollback or a cancelled run (`halted`, 5, at the end of a failed first deploy or rebuild) | The end of a run, after the release it leaves is served and the worker has its permit. No marker is written and nothing is stopped; `run.json` stays. | `<pool state>/runs/<commit>/backup` could not be removed and may hold a plain dump of a database. The log names the folder and the error. Fix it (a read-only or failing filesystem, a mount or an immutable file in the folder); the next run repeats the ending and removes it. |
 | `secret_ring_invalid` | `refused`, 2 | `prepare`, first of all, before anything stops. | `LIWAN_SECRET_KEYS` or `LIWAN_SECRET_KEY_ID` of the shared env file breaks the rule bring-up checks (`id:secret` pairs with unique ids matching `[a-z0-9_-]{1,32}`, URL-safe base64 secrets of at least 32 bytes, the current id in the list). The log names the rule, never a key. Fix the file and start the job again. |
 | `previous_env_unrenderable` | `refused`, 2 | `prepare`, before the candidate is rendered, when a release is served. | The compose files of the served release do not render with the shared env file and the release env a rollback restores, so a rollback would halt after the swap. The real runner logs the compose error that names the variable. Fix the shared env file (the old release still needs what it names) and start the job again. |
 | `canary_required` | `refused`, 2 | `quiesce`, with two or more tenants. The candidate is recorded in `failed.json`. | `LIWAN_RELEASE_CANARY_TENANT` is unset in the release config ("The canary tenant"). Set it, run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
@@ -791,7 +796,7 @@ the permit without listing the state.
 | `releases/<commit>.json` | the images pulled for a release, read by the prune (which keeps the union of every pool's served and previous commit); the prune deletes it only once none of its images is left on the host |
 | `repo.git` | bare repository of the fetched `main` and release tags |
 | `docker-config/` | the private docker login |
-| `runs/<commit>/` | backup work files and upgrade logs |
+| `runs/<commit>/` | upgrade logs, the operator's restore records of a rebuild (`restore/`) and, only while the run is unfinished, the work folder of its captures (`backup/`) |
 
 Two paths belong to the whole host, beside the pool root:
 
