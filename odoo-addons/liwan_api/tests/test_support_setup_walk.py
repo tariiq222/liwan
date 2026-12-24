@@ -144,13 +144,14 @@ class TestSupportSetupWalk(SupportApprovalAsserts, LiwanApiCase):
 
     def test_the_walk_covers_every_settings_page_support_may_save(self):
         """A settings route that is not in the walk is closed to support by its capability, whatever the switch says."""
-        walked = {path for _addon, path, _body in SETTINGS_STEPS}
+        walked = {path for _addon, path, _body in self.of_installed(SETTINGS_STEPS)}
         paths = {
             rule.rule for rule in self.env['ir.http'].routing_map().iter_rules()
             if rule.rule.startswith('/api/v1/') and rule.rule.endswith('/settings') and '<' not in rule.rule
             and 'PATCH' in rule.methods
         }
-        self.assertTrue(paths & walked)
+        # The routing map is really read: every installed settings page of the walk is found in it.
+        self.assertLessEqual({path for path in walked if path.endswith('/settings')}, paths)
         for path in sorted(paths - walked):
             with self.subTest(path=path):
                 answer = self.api('PATCH', path, {})
