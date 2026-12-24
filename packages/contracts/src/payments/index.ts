@@ -81,7 +81,7 @@ export const PaymentOptionSchema = z.object({
 /** The two documents a pay link names: a posted customer invoice, or an order the customer pays online. */
 export const PayDocumentKindSchema = z.enum(['invoice', 'order'])
 
-/** Settled payment receipt details shown once the document is paid online. */
+/** The latest settled online payment, shown once the document is paid, or once the customer's credit covers what the payment left. */
 export const PaymentReceiptSchema = z.object({
   reference: z.string().min(1),
   paid_at: z.string().datetime().nullable(),

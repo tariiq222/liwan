@@ -35,8 +35,11 @@ def dump_payable_order(order, status, options):
 
 
 def _dump_receipt(document, status):
-    """The latest settled payment receipt of a paid document, or None when unpaid or settled outside online payments."""
-    if status != 'paid':
+    """The latest settled online payment of a document that asks for nothing more, or None.
+
+    That is a paid document, or an invoice whose payment left the rest to the customer's credit (``covered``).
+    """
+    if status not in ('paid', 'covered'):
         return None
     done = document.transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation != 'refund')
     if not done:

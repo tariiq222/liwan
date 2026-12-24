@@ -229,8 +229,10 @@ class LiwanPaymentsStatementService(models.AbstractModel):
     def _liwan_statement_account(self, statement):
         """The customer's account now: its open credit taken off its open invoices, oldest due first in each currency.
 
-        An invoice leaves the credit alone for as much as a payment on its way or an open checkout may still pay. So the
-        deductions never add up to more than the credit, and paying one invoice changes no other invoice's deduction.
+        An invoice leaves the credit alone for as much as a payment on its way or an open checkout may still pay. The
+        deductions of one account never add up to more than the credit, and paying the net of one invoice changes no other
+        invoice's deduction. Anything else moves the credit: a full payment frees it for the next invoice, and an invoice
+        due earlier takes it first. A checkout that is open by then keeps the amount it started with.
         """
         credit = self._liwan_statement_credit(statement)
         left, due, deductions = dict(credit), defaultdict(float), {}
@@ -305,13 +307,15 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         """Which credits among ``_liwan_statement_item_domain`` are the customer's to spend.
 
         One matched with another customer's item, of a payment that names another customer's document or of a note that
-        reverses one is nobody's: the facts disagree. An application narrows it further for money that is not collected
-        yet (a cheque).
+        reverses one is nobody's: the facts disagree. A receipt that was rejected or cancelled is no money, whatever its
+        entry still says. An application narrows it further for money that is not collected yet (a cheque).
         """
         foreign = ~self._liwan_statement_booked_domain(statement)
         return (
             ~self._liwan_statement_settles_others_domain(statement)
-            & Domain('payment_id', 'not any', [('invoice_ids', 'any', foreign)])
+            & (Domain('payment_id', '=', False) | Domain('payment_id', 'any', [
+                ('state', 'in', RECEIVED_PAYMENT_STATES), ('invoice_ids', 'not any', foreign),
+            ]))
             & Domain('move_id', 'any', [('reversed_entry_id', 'not any', foreign)])
         )
 

@@ -40,6 +40,18 @@ export const Invoice: Story = {}
 export const InvoicePaidInPart: Story = { args: { payable: { ...invoice, amount_due: 3000, amount_total: 8000 } satisfies PayableInvoice } }
 export const InvoiceLessCredit: Story = { args: { payable: { ...invoice, credit: 1905, amount_due: 15000 } satisfies StatementPayableInvoice } }
 export const InvoiceCoveredByCredit: Story = { args: { payable: { ...invoice, credit: 16905, amount_due: 0, status: 'covered' } satisfies StatementPayableInvoice } }
+export const InvoiceNetPaidWithReceipt: Story = {
+  args: {
+    payable: {
+      ...invoice,
+      credit: 1905,
+      status: 'covered',
+      amount_due: 0,
+      amount_paid: 15000,
+      receipt: { reference: 'PAY-INV-2', paid_at: '2026-10-31T10:15:00Z', method: 'mada', method_name: 'مدى', amount: 15000 },
+    } satisfies StatementPayableInvoice,
+  },
+}
 export const InvoiceWithoutDueDate: Story = { args: { payable: { ...invoice, due_date: null } satisfies PayableInvoice } }
 export const Order: Story = { args: { kind: 'order', payable: order } }
 export const OrderDeposit: Story = { args: { kind: 'order', payable: { ...order, amount_due: 5000, amount_total: 16905 } satisfies PayableOrder } }

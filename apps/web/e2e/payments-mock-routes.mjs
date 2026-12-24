@@ -126,6 +126,7 @@ const GATEWAY_URL = 'https://gateway.example/checkout'
 const BUSY_INVOICE = 10
 
 const accessToken = id => `tok-${id}`
+const receiptOf = (reference, amount) => ({ reference, paid_at: '2026-10-31T10:15:00Z', method: 'mada', method_name: 'مدى', amount })
 const payerInvoice = (id, status, extra = {}) => ({
   id,
   merchant: 'ليوان',
@@ -142,14 +143,14 @@ const payerInvoice = (id, status, extra = {}) => ({
   amount_due: status === 'paid' ? 0 : 16905,
   amount_paid: status === 'paid' ? 16905 : 0,
   status,
-  receipt: status === 'paid' ? { reference: `PAY-INV-${id}`, paid_at: '2026-10-31T10:15:00Z', method: 'mada', method_name: 'مدى', amount: 16905 } : null,
+  receipt: status === 'paid' ? receiptOf(`PAY-INV-${id}`, 16905) : null,
   last_attempt_failed: false,
   options: status === 'payable' ? PAYER_OPTIONS : [],
   ...extra,
 })
 const PAYER_INVOICES = new Map([
   [2, payerInvoice(2, 'payable')],
-  [3, payerInvoice(3, 'payable', { amount_due: 3000, amount_total: 8000 })],
+  [3, payerInvoice(3, 'payable', { amount_due: 3000, amount_paid: 5000, amount_total: 8000 })],
   [4, payerInvoice(4, 'paid', { amount_due: 0 })],
   [6, payerInvoice(6, 'processing')],
   [8, payerInvoice(8, 'not_payable', { due_date: null })],
@@ -172,7 +173,7 @@ const payerOrder = (id, status, extra = {}) => ({
   amount_due: status === 'paid' ? 0 : 16905,
   amount_paid: status === 'paid' ? 16905 : 0,
   status,
-  receipt: status === 'paid' ? { reference: `PAY-ORD-${id}`, paid_at: '2026-10-31T10:15:00Z', method: 'mada', method_name: 'مدى', amount: 16905 } : null,
+  receipt: status === 'paid' ? receiptOf(`PAY-ORD-${id}`, 16905) : null,
   last_attempt_failed: false,
   options: status === 'payable' ? PAYER_OPTIONS : [],
   ...extra,
@@ -225,12 +226,15 @@ let statementCards = freshCards()
 const STATEMENT_CREDIT = 4905
 const DEDUCTIONS = new Map([[3, 3000], [2, 1905]])
 
-/** An invoice as the statement answers it: its own pay page, less its part of the customer's credit. */
+/**
+ * An invoice as the statement answers it: its own pay page, less its part of the customer's credit. One the credit covers
+ * after a payment carries the receipt of that payment.
+ */
 function statementPayable(document) {
   const credit = DEDUCTIONS.get(document.id) ?? 0
   const due = document.amount_due - credit
   const covered = document.status === 'payable' && due === 0
-  return { ...document, credit, amount_due: due, ...(covered ? { status: 'covered', options: [] } : {}) }
+  return { ...document, credit, amount_due: due, ...(covered ? { status: 'covered', options: [], receipt: receiptOf(`PAY-INV-${document.id}`, document.amount_paid) } : {}) }
 }
 
 const statementInvoice = (id, extra = {}) => {

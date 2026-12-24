@@ -6,7 +6,7 @@ import { formatPayAmount, formatPayDateTime, payDeadline, paymentMethodPresentat
 // What the payer sees of an invoice or an online order: the amount due (or amount paid once settled), who it is owed to
 // with VAT/CR registration and contact details, its number and deadline (an invoice's due date, the moment an unpaid
 // order expires with its time zone and remaining minutes when close), the customer's credit taken off an invoice opened from a
-// statement, and the printable payment receipt once paid.
+// statement, and the printable payment receipt once paid, or once a payment left the rest to the customer's credit.
 const props = defineProps<{ kind: PayDocumentKind; payable: PayableDocument }>()
 const { t, locale } = useI18n()
 // Format moments in Asia/Riyadh during SSR and initial hydration so there is never a "—" flash or hydration mismatch,
@@ -14,8 +14,8 @@ const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const timeZone = computed(() => (hydrated.value ? payViewerTimeZone() : 'Asia/Riyadh'))
 const deadline = computed(() => payDeadline(props.payable, locale.value, props.kind === 'order' ? timeZone.value : undefined))
-const paid = computed(() => props.payable.status === 'paid')
-const heroAmount = computed(() => (paid.value ? props.payable.amount_paid : props.payable.amount_due))
+const settled = computed(() => props.payable.status === 'paid' || props.payable.receipt !== null)
+const heroAmount = computed(() => (settled.value ? props.payable.amount_paid : props.payable.amount_due))
 const credit = computed(() => ('credit' in props.payable ? props.payable.credit : 0))
 // The server says whether tax shows on this document: its company is registered for VAT, or the document already
 // carries tax. A registered zero-rated document shows its tax lines at zero. The total is shown whenever it differs
@@ -60,7 +60,7 @@ function printReceipt() {
 <template>
   <div class="grid gap-(--liwan-gap-card)">
     <SharedSubCard v-if="payable.status !== 'not_payable'" tone="tinted" class="grid gap-1 text-center">
-      <span class="text-sm text-muted" data-testid="pay-amount-label">{{ t(paid ? 'payments.pay.amountPaid' : 'payments.pay.amountDue') }}</span>
+      <span class="text-sm text-muted" data-testid="pay-amount-label">{{ t(settled ? 'payments.pay.amountPaid' : 'payments.pay.amountDue') }}</span>
       <bdi dir="ltr" class="font-display text-2xl font-bold text-highlighted tabular-nums" data-testid="pay-amount-due">{{ formatPayAmount(heroAmount, payable.currency) }} <span class="text-base font-normal text-muted">{{ payable.currency }}</span></bdi>
     </SharedSubCard>
     <dl class="divide-y divide-default">
@@ -95,7 +95,7 @@ function printReceipt() {
         <bdi dir="ltr" class="tabular-nums">{{ formatPayAmount(credit, payable.currency) }} {{ payable.currency }}</bdi>
       </SharedPropertyRow>
     </dl>
-    <SharedSubCard v-if="paid && payable.receipt" tone="tinted" class="grid gap-2" data-testid="pay-receipt">
+    <SharedSubCard v-if="payable.receipt" tone="tinted" class="grid gap-2" data-testid="pay-receipt">
       <p class="text-sm font-semibold text-highlighted">{{ t('payments.receipt.title') }}</p>
       <dl class="divide-y divide-default">
         <SharedPropertyRow :label="t('payments.receipt.reference')" data-testid="pay-receipt-reference">
@@ -111,7 +111,7 @@ function printReceipt() {
       </dl>
     </SharedSubCard>
     <UButton
-      v-if="paid"
+      v-if="settled"
       type="button"
       color="neutral"
       variant="outline"

@@ -422,7 +422,7 @@ What counts, per currency: the net of the customer's open posted receivable item
 are not invoices, never below zero. Currencies are not mixed.
 
 - Credits: the open part of a credit note, a receipt (matched at the bank or not), an opening entry or a bank line booked
-  on the receivable.
+  on the receivable. A rejected or cancelled receipt is none, even while its entry is still posted.
 - Debits always reduce it: a refund paid out, an opening debt.
 - The money of an online order is netted per order (per set of orders, when one payment covers several) and currency. A net
   credit is held for the order's own invoice and is no credit of the customer. A net debit reduces the customer's credit:
@@ -432,14 +432,25 @@ are not invoices, never below zero. Currencies are not mixed.
   reverses one.
 - Not in the ledger yet, so not counted: drafts and gateway payments that are pending or authorized. Money on a liability
   account is not counted either.
-- Known gap: an uncleared cheque counts, so an unallocated one lowers the amount due until it clears, and the amount
-  returns if it bounces. `_liwan_statement_credit_domain` is the method Finance overrides to exclude it; it does not yet.
+- With `liwan_finance`, what rests on a cheque counts only once the bank collects it: the unallocated part of the cheque,
+  and the credit note of an invoice the cheque settles (all of the note, also when the cheque settled a part of the
+  invoice). Finance overrides `_liwan_statement_credit_domain` for this and owns when a cheque is collected
+  (`account.payment._liwan_uncollected`).
 
 How it is deducted: from the open invoices, oldest due first. A payment on its way or an open checkout holds its amount of
-the invoice, and only the rest takes credit. So the deductions never exceed the credit, and paying one invoice changes no
-other invoice's deduction: invoices of 100 and 100 with a credit of 50 are charged 50 and 100 in any order, even with both
-checkouts open. The balance shows the whole credit, also while part of it waits for such a payment. An invoice the credit
-covers is `covered`: it has no payment options and a start answers 409 `not_payable`.
+the invoice, and only the rest takes credit, so the deductions computed together never exceed the credit. The balance shows
+the whole credit, also while part of it waits for such a payment. An invoice the credit covers is `covered`: it has no
+payment options and a start answers 409 `not_payable`. When an online payment was settled on it, its page shows the amount
+paid and the receipt, as a paid invoice does.
+
+A net payment made from the statement changes no other invoice's deduction: invoices of 100 and 100 with a credit of 50 are
+charged 50 and 100 in any order, even with both checkouts open. Other events move the credit:
+
+- A full payment (invoice link, order pay, saved card) frees the invoice's part of the credit for the next invoice.
+- An invoice due earlier takes the credit first, so a `covered` invoice can become payable again when one is posted.
+- A checkout keeps the amount it started with. So two open checkouts can take the same credit: when a full checkout of the
+  older invoice is cancelled, or an invoice due earlier is posted, while a net checkout is open. Nothing is lost in the
+  ledger: the shortfall stays due on the statement.
 
 | Pay path | Charges |
 | --- | --- |

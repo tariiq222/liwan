@@ -138,6 +138,16 @@ class TestStatementCreditLedger(StatementCreditCase):
         })
         self.assert_account(115.0, 0.0)
 
+    def test_a_rejected_or_cancelled_receipt_is_no_credit(self):
+        for end, state in (('action_reject', 'rejected'), ('action_cancel', 'canceled')):
+            with self.subTest(state=state):
+                receipt = self.receipt(50.0)
+                self.assert_account(65.0, 50.0)
+                getattr(receipt, end)()
+                self.env.flush_all()
+                self.assertEqual(receipt.state, state)
+                self.assert_account(115.0, 0.0)
+
     def test_a_payment_on_its_way_is_no_credit(self):
         paid = self.other_invoice()
         self.pay_online(paid)
@@ -264,6 +274,22 @@ class TestStatementCreditCharge(StatementCreditCase):
         self.assertEqual((self.invoice.payment_state, self.invoice.amount_residual), ('partial', 50.0))
         self.assert_account(0.0, 50.0)
         self.assertEqual(self.rows(), {self.invoice.id: (50.0, 0.0, 'covered')})
+
+    def test_a_settled_net_payment_is_confirmed_with_its_receipt(self):
+        self.receipt(50.0)
+        self.assertIsNone(self.portal(f'/invoices/{self.invoice.id}').json()['receipt'])
+        transaction = self.charged(self.invoice)
+        self.settle(transaction)
+        page = self.portal(f'/invoices/{self.invoice.id}').json()
+        self.assertEqual((page['status'], page['amount_paid'], page['credit'], page['amount_due']), ('covered', 65.0, 50.0, 0.0))
+        self.assertEqual((page['receipt']['reference'], page['receipt']['amount']), (transaction.reference, 65.0))
+        # The invoice's own link still asks for the rest, so it confirms nothing.
+        self.assertIsNone(self.api('GET', self.summary_url()).json()['receipt'])
+
+    def test_an_invoice_covered_without_an_online_payment_has_no_receipt(self):
+        self.receipt(115.0)
+        page = self.portal(f'/invoices/{self.invoice.id}').json()
+        self.assertEqual((page['status'], page['receipt']), ('covered', None))
 
     def test_two_invoices_share_one_credit_whichever_is_paid_first(self):
         for order in ((0, 1), (1, 0)):
