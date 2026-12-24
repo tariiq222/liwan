@@ -72,7 +72,7 @@ class TestVendorSupportDeals(DealCase):
         self.assertEqual((order.create_uid, order.user_id), (self.support, self.seller))
         self.assert_withheld(order, *WITHHELD)
         self.sent_by_staff(order)
-        self.assert_withheld(order, *WITHHELD)
+        self.assert_withheld(order, *WITHHELD, 'reopen')
         self.act(self.seller, order.id, 'confirm')
         self.assertEqual(self.subscriptions_of(order), self.opened(order))
         self.assert_withheld(order, 'share-link', 'cancel')
@@ -85,6 +85,15 @@ class TestVendorSupportDeals(DealCase):
         self.assertEqual((support['support_refused'], support['resend_refused']), (True, False))
         self.assertTrue(all(seller['actions'][name] for name in ('edit', 'send', 'confirm', 'cancel')))
         self.assertFalse(seller['support_refused'])
+
+    def test_support_reopens_a_cancelled_one_and_never_an_answered_one(self):
+        order = self.accepted(self.sent_by_staff(self.prepared()))
+        self.assertEqual((order.state, order.liwan_answer), ('sent', 'accepted'))
+        self.assertFalse(self.detail(self.support, order)['actions']['reopen'])
+        self.assertTrue(self.detail(self.seller, order)['actions']['reopen'])
+        self.assert_withheld(order, 'reopen')
+        self.act(self.seller, order.id, 'cancel')
+        self.assertEqual(self.act(self.support, order.id, 'reopen')['state'], 'draft')
 
     def test_support_edits_the_lines_of_a_draft_with_terms_and_cannot_confirm_it(self):
         order = self.prepared()
@@ -115,17 +124,38 @@ class TestVendorSupportDeals(DealCase):
         self.assertEqual(path, f'/quote/{order.id}?access_token={order.access_token}')
         self.opened(self.accepted(order))
 
-    def test_a_link_support_took_before_the_terms_answers_nothing_after(self):
-        self.set_answer('accept', True)
+    def taken_link(self, pending):
+        """``(order, token)``: a quotation with terms and the token support took while it was an ordinary one. With
+        ``pending``, a payment still under way moved the draft to ``sent`` before staff sent it."""
         order = self.ordinary()
-        old = self.act(self.support, order.id, 'share-link')['path'].split('access_token=', 1)[1]
+        token = self.act(self.support, order.id, 'share-link')['path'].split('access_token=', 1)[1]
         self.act(self.seller, order.id, 'reopen')
         self.with_terms(order)
-        self.sent_by_staff(order)
-        before = self.footprint(order)
-        self.refused(self.anon('POST', f'{PUBLIC}/{order.id}/accept', {'access_token': old}), 404, 'not_found')
-        self.assertEqual(self.footprint(order), before)
-        self.opened(self.accepted(order))
+        if pending:
+            tx = self.paymob_transaction(300.0, sale_order_ids=[Command.set(order.ids)])
+            tx._set_pending()
+            tx._post_process()
+            self.env.invalidate_all()
+        self.assertEqual((order.state, order.liwan_answer_mode), ('sent' if pending else 'draft', False))
+        return order, token
+
+    def test_a_link_support_took_before_the_terms_answers_nothing_after(self):
+        self.set_answer('accept', True)
+        for pending in (False, True):
+            for opening in ('send', 'share-link'):
+                with self.subTest(pending=pending, opening=opening), self.pdf_engine():
+                    order, old = self.taken_link(pending)
+                    self.act(self.seller, order.id, opening)
+                    before = self.footprint(order)
+                    for action in ('accept', 'decline'):
+                        self.refused(self.anon('POST', f'{PUBLIC}/{order.id}/{action}', {'access_token': old}), 404, 'not_found')
+                    self.assertEqual(self.footprint(order), before)
+                    self.assertEqual(self.public(order).status_code, 200)
+
+    def test_the_link_of_an_open_quotation_survives_a_resend(self):
+        order = self.sent_by_staff(self.prepared())
+        token = order.access_token
+        self.assertEqual(self.sent_by_staff(order).access_token, token)
 
     def test_an_acceptance_in_the_support_session_that_would_confirm_records_nothing(self):
         self.set_answer('accept', True)

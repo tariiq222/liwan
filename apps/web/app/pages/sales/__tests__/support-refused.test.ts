@@ -3,15 +3,16 @@ import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 
-// The vendor support account opens a quotation with subscription terms: the server withholds confirm, send and cancel, and
-// the page says why and offers no customer link, the one action it decides by itself.
+// The vendor support account opens a sent quotation billed by another application: the server withholds confirm, send, cancel
+// and reopen, and the page says why and offers no customer link, the one action it decides by itself.
 const PAGE = resolve(import.meta.dirname, '..', '[id].vue')
 const ACTIONS = { edit: false, confirm: true, cancel: true, reopen: true, lock: false, unlock: false, duplicate: true, assign: true, send: true }
 const ORDER = {
   id: 7, number: 'S00007', state: 'sent', locked: false, expired: false, source: 'staff', customer_answer: null,
   salesperson: { id: 2, name: 'Maha', user_id: 2 }, actions: ACTIONS, resend_refused: false, support_refused: false,
 }
-const WITHHELD = { ...ORDER, actions: { ...ACTIONS, confirm: false, cancel: false, send: false }, support_refused: true }
+const COMMITTING = ['shareLink', 'confirm', 'sendAgain', 'cancel', 'backToDraft'].map(name => `sales.actions.${name}`)
+const WITHHELD = { ...ORDER, actions: { ...ACTIONS, confirm: false, cancel: false, reopen: false, send: false }, support_refused: true }
 
 const block = Vue.defineComponent({ inheritAttrs: false, setup(_, { slots }) { return () => Vue.h('div', [slots.actions?.(), slots.default?.(), slots.aside?.()]) } })
 const rowActions = Vue.defineComponent({ props: { actions: { type: Array, required: true } }, setup(props) { return () => Vue.h('ul', (props.actions as { label: string }[]).map(action => Vue.h('li', action.label))) } })
@@ -51,13 +52,13 @@ describe('a quotation withheld from the vendor support account', () => {
     const html = await render(WITHHELD)
     expect(html).toContain('data-testid="sales-support-refused"')
     expect(html).toContain('sales.record.supportRefused')
-    for (const offered of ['sales.actions.shareLink', 'sales.actions.confirm', 'sales.actions.sendAgain', 'sales.actions.cancel']) expect(html).not.toContain(offered)
-    expect(html).toContain('sales.actions.backToDraft')
+    for (const offered of COMMITTING) expect(html).not.toContain(offered)
+    expect(html).toContain('sales.actions.duplicate')
   })
 
   it('offers them all, and no notice, to anyone else', async () => {
     const html = await render(ORDER)
     expect(html).not.toContain('sales-support-refused')
-    for (const offered of ['sales.actions.shareLink', 'sales.actions.confirm', 'sales.actions.sendAgain', 'sales.actions.cancel']) expect(html).toContain(offered)
+    for (const offered of COMMITTING) expect(html).toContain(offered)
   })
 })

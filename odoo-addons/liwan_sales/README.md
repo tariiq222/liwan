@@ -154,11 +154,12 @@ the routes authorise each move from it.
 A `sent` staff document confirms and cancels as a `draft` does, and only a `draft` is edited: staff reopen a sent
 quotation to change it and send it again.
 
-The vendor support account prepares an order that another application bills (`liwan_billed_elsewhere`: a quotation with
-subscription terms) and the customer's own staff commit to it. For support, send, share-link, confirm and cancel on it are
-403 `support_cannot_decide`, their `actions` are false and `support_refused` is true; it still edits, reopens, assigns and
-duplicates it. `sale.order.action_confirm` holds the same guard for every other path into a confirmation. A draft of such an
-order gets a new access token when it is sent or shared, so a link taken while it was an ordinary quotation answers nothing.
+The vendor support account prepares an order billed by another application (`liwan_billed_elsewhere`) and the customer's own
+staff commit to it. For support, send, share-link, confirm, cancel and the reopen of a `sent` one (it erases the customer's
+answer and closes their page) are 403 `support_cannot_decide`, their `actions` are false and `support_refused` is true; it
+still edits a draft, reopens a cancelled one, assigns and duplicates. `sale.order.action_confirm` holds the same guard for
+every other path into a confirmation. The send or the share that opens the customer's page of such an order gives it a new
+access token, so a link taken while it was an ordinary quotation answers nothing.
 
 A move outside the table is 403 `transition_forbidden`; a document the caller cannot read is 404; a document that is
 not theirs to write is 403 `forbidden`. Confirm and send on an expired quotation are 422 `quotation_expired`, ahead of

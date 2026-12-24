@@ -136,7 +136,8 @@ class SaleOrder(models.Model):
 
     def _liwan_withheld_from(self, user):
         """Whether ``user`` is the vendor support account and another application bills this order: confirming it opens
-        a commitment there, so support prepares it and only the customer's own staff share, send, confirm or cancel it."""
+        a commitment there, so support prepares it and only the customer's own staff share, send, confirm, cancel or, once
+        sent, reopen it."""
         self.ensure_one()
         return self.liwan_billed_elsewhere and self.env['liwan.access.service']._liwan_is_vendor_support(user)
 
@@ -152,9 +153,10 @@ class SaleOrder(models.Model):
         return super().action_confirm()
 
     def _liwan_renew_link(self):
-        """Drop the access token of a draft that another application bills, before it is sent or shared: a link support
-        took while the quotation was still an ordinary one must not answer it now."""
-        if self.liwan_billed_elsewhere:
+        """Drop the access token of an order that another application bills while its customer page is not open yet, before
+        a send or a share opens it: a link support took while it was an ordinary quotation must not answer it now. The
+        state does not tell: a pending payment moves a draft to ``sent`` by itself."""
+        if self.liwan_billed_elsewhere and not self.liwan_answer_mode:
             self.access_token = False
 
     def _liwan_lines(self):
@@ -239,7 +241,7 @@ class SaleOrder(models.Model):
             'send': self._liwan_send_open(user) and not self._liwan_resend_refused(),
             'confirm': bool(commits and confirm and open_quotation),
             'cancel': bool(commits and ((quotation and manage) or (confirmed and not self.locked and confirm))),
-            'reopen': bool(mine and confirm and self.state in ('cancel', 'sent')),
+            'reopen': bool(confirm and ((mine and self.state == 'cancel') or (commits and self.state == 'sent'))),
             'lock': bool(mine and confirm and confirmed and not self.locked),
             'unlock': bool(mine and confirm and confirmed and self.locked),
             'duplicate': manage,
