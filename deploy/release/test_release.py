@@ -5360,7 +5360,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'failed capture_work_not_removed')
         self.assertEqual(release.read_json(self.state / 'halted.json')['reason'], 'health_check_failed')
         self.assertEqual(self.alert_events(), ['deploy_failed'])
-        self.assertIn(f'Then end the run with release.py rollback --environment staging --pool {self.pool.id}: ', self.log_stream.getvalue())
+        self.assertEqual(self.printed_commands(), [['rollback', '--environment', 'staging', '--pool', self.pool.id]])
         self.assert_only_ends_the_run((), release.EXIT_HALTED, 'halted health_check_failed')  # the halt record still stops `run`
         self.assertTrue((self.state / 'run.json').exists())
         self.assert_only_ends_the_run(('rollback', '--environment', 'staging'), release.EXIT_FAILED, 'halted health_check_failed')
@@ -5375,7 +5375,7 @@ class ReleaseTest(unittest.TestCase):
         rebuild = ('rebuild', '--environment', 'staging', '--tag', 'release/19.0.1.0.7')
         with self.removing_entry('db.dump', self.removal_denied):
             self.assert_only_ends_the_run(rebuild, release.EXIT_FAILED, f'incomplete {NEW} capture_work_not_removed')
-        self.assertIn('Then end the run with the same "rebuild" command: ', self.log_stream.getvalue())
+        self.assertEqual(self.printed_commands(), [list(rebuild)])
         self.assert_only_ends_the_run(rebuild, release.EXIT_OK, result)
         self.assert_run_ended_without_its_capture_work(folder)
 
@@ -5388,15 +5388,47 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'refused worker_unit_unfenced')
         self.assertTrue((self.state / 'run.json').exists())
 
-    def test_the_operator_is_told_what_is_left_and_how_to_end_the_run(self):
-        job, rollback = 'the release job (release.py run --environment staging)', f'release.py rollback --environment staging --pool {self.pool.id}'
-        for ending in self.RUN_ENDINGS:
+    def printed_commands(self):
+        """The commands of the last ``capture_work_not_removed`` in the log, each as the arguments ``release.py`` gets."""
+        line = [line for line in self.log_stream.getvalue().splitlines() if 'Then end the run with ' in line][-1]
+        tool = f'python3 -B {REPOSITORY}/deploy/release/release.py '
+        credential = f'set -a; . {self.paths.config_root}/github-read; set +a; '
+        commands = re.findall('"([^"]+)"', line.split('Then end the run with ')[1])
+        arguments = [command.removeprefix(credential).removeprefix(tool).split() for command in commands]
+        for command, (name, *_rest) in zip(commands, arguments):
+            self.assertTrue(command.startswith(tool if name == 'rollback' else credential + tool), command)
+        return arguments
+
+    def test_the_operator_is_told_what_is_left_and_every_printed_command_ends_the_run(self):
+        rollback = ['rollback', '--environment', 'staging', '--pool', self.pool.id]
+        for policy, tag in (('highest', []), ('explicit', ['--tag', self.tag])):
+            run = ['run', '--environment', 'staging', *tag]
+            for ending in (*self.RUN_ENDINGS, 'emergency'):
+                expected = [run] if ending == 'commit' else [run, rollback]
+                for chosen in range(len(expected)):
+                    with self.subTest(policy=policy, ending=ending, command=expected[chosen][0]):
+                        self.setUp()
+                        folder, code, result = self.stick(ending)
+                        shared = self.root / 'shared.env'
+                        shared.write_text(shared.read_text().replace(POLICY, f'LIWAN_RELEASE_TAG_POLICY={policy}\n'))
+                        with self.removing_entry('db.dump', self.removal_denied):
+                            self.main(*expected[chosen])
+                        self.assertIn(f"may hold an unencrypted copy of a database. Fix what the error names and remove it as root: "
+                                      f"rm -rf -- '{folder / 'backup'}'. ", self.log_stream.getvalue())
+                        self.assertEqual(self.printed_commands(), expected)
+                        self.assert_only_ends_the_run(self.printed_commands()[chosen], code, result)
+
+    def test_what_the_operator_is_told_of_the_other_commands_is_true_for_every_ending(self):
+        answers = {'commit': 'run_unfinished', 'rollback': 'no_grace_record', 'cancel': 'no_grace_record', 'emergency': 'no_grace_record'}
+        for ending, reason in answers.items():
             with self.subTest(ending=ending):
                 self.setUp()
-                folder, _code, _result = self.stick(ending)
-                commands = job if ending == 'commit' else f'{job} or {rollback}'
-                self.assertIn(f"may hold an unencrypted copy of a database. Fix what the error names and remove it as root: rm -rf -- '{folder / 'backup'}'. "
-                              f'Then end the run with {commands}: ', self.log_stream.getvalue())
+                self.stick(ending)
+                self.assertIn('Until then emergency-restore is refused, prune-snapshots answers run_unfinished, ', self.log_stream.getvalue())
+                self.assertEqual(self.emergency(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), f'refused {reason}')
+                self.assertEqual(self.main('prune-snapshots', '--environment', 'staging'), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused run_unfinished')
 
     def test_status_answers_while_a_run_holds_the_lock(self):
         with open(self.state / 'lock', 'a+') as handle:

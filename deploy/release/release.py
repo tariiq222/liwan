@@ -2454,18 +2454,22 @@ class Releaser:
             raise ReleaseError('capture_work_not_removed', detail=(
                 f'{work} was not removed ({error}) and may hold an unencrypted copy of a database. Fix what the error names and '
                 f"remove it as root: rm -rf -- '{work}'. Then end the run with {self.ending_commands(run)}: that only ends this run, "
-                'nothing of it is undone or repeated. Until then emergency-restore and prune-snapshots answer run_unfinished, expired '
-                'snapshots stay and no newer release is applied')) from error
+                'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
+                'expired snapshots stay and no newer release is applied')) from error
 
     def ending_commands(self, run: dict) -> str:
-        """The commands that end a run whose ending is recorded: ``run`` refuses a rebuild, a halt record stops everything but
-        ``rollback``, and ``rollback`` refuses a run that opened."""
-        commands = []
+        """The commands that end a run whose ending is recorded, complete as printed: ``run`` refuses a rebuild, a halt record
+        stops everything but ``rollback``, and ``rollback`` refuses a run that opened. They name this checkout's own command,
+        because after an emergency restore ``current`` is an older one that may not know a recorded ending."""
+        tool, commands = f'python3 -B {ROOT}/deploy/release/release.py', []
         if not self.file('halted.json').exists():
-            commands.append('the same "rebuild" command' if rebuilding(run)
-                            else f'the release job (release.py run --environment {self.environment})')
+            command = 'rebuild' if rebuilding(run) else 'run'
+            named = command == 'rebuild' or self.shared_env().get(TAG_POLICY_KEY) == 'explicit'
+            tag = f' --tag {run["ref"].removeprefix("refs/tags/")}' if named else ''
+            commands.append(f'"set -a; . {self.paths.config_root}/github-read; set +a; '
+                            f'{tool} {command} --environment {self.environment}{tag}"')
         if run['phase'] not in POST_OPEN_PHASES:
-            commands.append(f'release.py rollback --environment {self.environment} --pool {self.pool.id}')
+            commands.append(f'"{tool} rollback --environment {self.environment} --pool {self.pool.id}"')
         return ' or '.join(commands)
 
     def record_end(self, run: dict, code: int, result: str) -> None:
