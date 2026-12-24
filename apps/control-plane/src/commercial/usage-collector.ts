@@ -179,6 +179,8 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
         try {
           // The attempt is recorded before observing, so a hang or failure still moves the tenant to the back.
           await pool.query('INSERT INTO usage_collection_attempts(tenant_id,attempted_at) VALUES($1,clock_timestamp()) ON CONFLICT (tenant_id) DO UPDATE SET attempted_at=excluded.attempted_at', [target.tenant_id])
+          // The list may be older than a route closed since: nothing is started in a workspace that is no longer served.
+          if (!await stillBound(pool, target)) { result.skipped++; continue }
           const raw = await withDeadline(signal => input.runner({ tenant_id: target.tenant_id, database: target.database_name, signal }),
             Math.max(1, Math.min(input.timeout_ms ?? PER_TENANT_MS, deadline - clock())), input.signal)
           const observed = acceptObservation(raw, target.database_name, now())

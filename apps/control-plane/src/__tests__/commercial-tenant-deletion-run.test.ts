@@ -1063,6 +1063,14 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     }
   })
 
+  it('starts no other effect in the workspace once the request is withdrawn during the preflight, however short each of them is', async () => {
+    const f = await fixture()
+    effects.after = async name => { if (name === 'dry:verify') await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'customer', reason: null }) }
+    await run()
+    expect(effects.calls).toEqual(['dry:verify'])
+    expect((await req(f)).state).toBe('withdrawn')
+  })
+
   it('defers while the workspace is closed for maintenance: nothing is stopped or deleted, and the request goes on once it is open', async () => {
     const f = await fixture()
     await pool.query("INSERT INTO workspace_maintenance(control_tenant_id,operator,reason) VALUES($1,'cli:alice','Restore to yesterday')", [f.tenant])

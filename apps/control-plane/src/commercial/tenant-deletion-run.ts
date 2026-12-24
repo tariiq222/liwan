@@ -260,7 +260,8 @@ async function armDeferral(ctx: Ctx, plan: DeletionPlan): Promise<Extract<Gate, 
 async function verifyIdentity(ctx: Ctx, plan: DeletionPlan, assertOwned: AssertOwned): Promise<Gate> {
   const effect = plan.effect
   const digest = planDigestOf(effect)
-  const call = (stage: DropStage, dryRun: boolean) => ctx.effects.stage({ stage, plan: effect, planDigest: digest, dryRun, assertOwned })
+  // The heartbeat of an effect is slower than most dry runs, so ownership is proven before each one too: a request withdrawn meanwhile starts no other effect in the workspace.
+  const call = async (stage: DropStage, dryRun: boolean) => { await assertOwned(); return ctx.effects.stage({ stage, plan: effect, planDigest: digest, dryRun, assertOwned }) }
   const evidence: Record<string, unknown> = {}
   try {
     const unarmed = await armDeferral(ctx, plan)
@@ -277,7 +278,9 @@ async function verifyIdentity(ctx: Ctx, plan: DeletionPlan, assertOwned: AssertO
     }
     if (verdict.verdict !== 'ok') return { defer: verdict.verdict === 'absent' ? 'database_absent' : codeOf(Error(String(verdict.code))), alert: true, evidence: { verdict: verdict.verdict, checks: verdict.checks ?? null } }
     for (const stage of DESTRUCTIVE_STAGES) await call(stage, true)
+    await assertOwned()
     await ctx.effects.purgeOffsite({ tenantId: plan.offsite.prefix, requestId: effect.requestId, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: true, assertOwned })
+    await assertOwned()
     await ctx.effects.cleanTelephony({ tenantId: effect.tenantId, requestId: effect.requestId, database: effect.database, dryRun: true, assertOwned })
   } catch (error) {
     if (error instanceof LeaseLost || (error instanceof Error && LEASE_CODES.includes(error.message))) throw new LeaseLost()
