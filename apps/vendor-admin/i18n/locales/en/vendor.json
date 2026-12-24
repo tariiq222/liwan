@@ -632,6 +632,7 @@
         },
         "health": "Health check",
         "backup": "Create backup",
+        "capture": "Back up workspace now",
         "upgrade": "Upgrade installation",
         "restore": "Restore backup",
         "provision": "Set up customer workspace",
@@ -647,7 +648,8 @@
         "shared_execution_pending": "The operation is queued or running.",
         "shared_execution_verified": "The operation execution was verified.",
         "shared_execution_needs_attention": "An operator must review this operation before continuing changes.",
-        "shared_execution_abandoned": "The operation was abandoned by an operator and closed as failed."
+        "shared_execution_abandoned": "The operation was abandoned by an operator and closed as failed.",
+        "shared_execution_failed": "The operation did not complete and was closed as failed."
       },
       "abandon": {
         "title": "Abandon this operation",
@@ -943,6 +945,12 @@
           "lookup": {
             "mailed": "Workspace address mailed to the manager"
           }
+        },
+        "workspace_backup": {
+          "failed": "On-demand workspace backup failed",
+          "finished": "On-demand workspace backup finished",
+          "requested": "On-demand workspace backup requested",
+          "started": "On-demand workspace backup started"
         },
         "lead": {
           "updated": "Lead status or assignee changed"

@@ -7,6 +7,7 @@ import { PLATFORM_ROUTES } from '../routes.js'
 // The platform API only withdraws a deletion on the customer's behalf. It never starts or confirms one, and it never restores a workspace.
 // The break-glass CLI (`src/admin-cli`) has the same limit: it withdraws a deletion and never starts, confirms or restores one,
 // and neither queues work of its own (`enqueue(`, `enqueueSharedJob`): both ask for a stuck shared job's recovery or abandonment only.
+// The one exception is `requestWorkspaceBackup`, which takes no operation and can queue nothing but a workspace's backup.
 const FORBIDDEN: [name: string, pattern: RegExp][] = [
   ...['requestDeletion', 'confirmDeletion', 'restorePublication', 'requestRestorePublication', 'approveOdooRestore', 'runTenantDeletions', 'markDueDeletions', 'enqueueSharedJob']
     .map((name): [string, RegExp] => [name, new RegExp(`\\b${name}\\b`)]),
@@ -33,6 +34,14 @@ describe('the platform API and the break-glass CLI cannot start a deletion, rest
     expect(files.filter(file => pattern.test(readFileSync(file, 'utf8')))).toEqual([])
   })
 
+  it('the one entry that queues work is the workspace backup, named by its own route file alone', () => {
+    const naming = (pattern: RegExp) => files.filter(file => pattern.test(readFileSync(file, 'utf8')))
+    const route = join(platformRoot, 'workspace-backup.ts')
+    expect(naming(/\brequestWorkspaceBackup\b/)).toEqual([route])
+    expect(naming(/shared\/workspace-backup\.js/)).toEqual([route])
+    expect(naming(/\bINSERT\s+INTO\s+shared_jobs\b/i)).toEqual([])
+  })
+
   it('no platform or CLI source imports a module whose path contains restore', () => {
     expect(files.filter(file => /\b(?:from|import)\s*\(?\s*['"][^'"]*restore[^'"]*['"]/i.test(readFileSync(file, 'utf8')))).toEqual([])
   })
@@ -48,9 +57,9 @@ describe('the platform API and the break-glass CLI cannot start a deletion, rest
 
   it('the routes that write are exactly these; every other route is a read', () => {
     // The reads mounted beside the action they belong to, not from `read/`.
-    const reads = new Set([...READ_ROUTES.map(route => route.name), 'workspaces.suspension', 'workspaces.deletion.state', 'workspaces.operations_switch', 'workspaces.admin_login.preview', 'ai_provider.get', 'ai_provider.presets'])
+    const reads = new Set([...READ_ROUTES.map(route => route.name), 'workspaces.suspension', 'workspaces.deletion.state', 'workspaces.operations_switch', 'workspaces.backup.state', 'workspaces.admin_login.preview', 'ai_provider.get', 'ai_provider.presets'])
     expect(PLATFORM_ROUTES.map(route => route.name).filter(name => !reads.has(name)).sort()).toEqual([
-      'workspaces.deletion.withdraw', 'operations.recover', 'operations.abandon', 'workspaces.suspend', 'workspaces.resume', 'workspaces.operations_switch.set',
+      'workspaces.deletion.withdraw', 'operations.recover', 'operations.abandon', 'workspaces.suspend', 'workspaces.resume', 'workspaces.operations_switch.set', 'workspaces.backup.start',
       'workspaces.admin_login.change', 'workspaces.invitation.resend',
       'ai_provider.save', 'ai_provider.models', 'ai_provider.test', 'ai_provider.redeliver',
     ].sort())

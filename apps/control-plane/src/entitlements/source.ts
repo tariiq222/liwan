@@ -39,7 +39,7 @@ export async function declareWriter(client: Queryable, writer: TenantSource | 's
 
 /**
  * Moves a tenant to another source, the only way a source changes. Locks the tenant's unapplied releases, then its state
- * row. Refuses an unknown or ended tenant, a tenant hosted elsewhere, the same source, and a tenant with a non-AI job queued, running or in
+ * row. Refuses an unknown or ended tenant, a tenant hosted elsewhere, the same source, and a tenant with a job (AI pushes and on-demand backups aside) queued, running or in
  * intervention (the old source's delivery would race the new one). Revokes the old source's unapplied releases, declares
  * the writer `switch`, updates the source and records the change. Nothing returns to `billing` (the database refuses it).
  */
@@ -55,7 +55,7 @@ export async function switchSource(client: PoolClient, input: { tenantId: string
   if (state.source === to) throw new Error('entitlement_source_unchanged')
   await lockTenantJobs(client, tenantId)
   const busy = await client.query(`SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1 AND state IN ('queued','running','needs_intervention')
-    AND COALESCE(payload#>>'{authority,ai_push}','false')='false' LIMIT 1`, [tenantId])
+    AND COALESCE(payload#>>'{authority,ai_push}','false')='false' AND payload->>'operation' IS DISTINCT FROM 'capture' LIMIT 1`, [tenantId])
   if (busy.rowCount) throw new Error('entitlement_source_switch_busy')
   await client.query('UPDATE entitlement_releases SET authorized=false WHERE control_tenant_id=$1 AND source=$2 AND applied_at IS NULL AND authorized', [tenantId, state.source])
   await declareWriter(client, 'switch')

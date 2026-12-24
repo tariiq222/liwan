@@ -1682,7 +1682,8 @@ class Releaser:
         """The effect units and then the effect containers still running, by name. ``remaining`` gives each listing its timeout."""
         _, units = self.run_command(['systemctl', 'list-units', '--no-legend', '--no-pager', '--plain',
                                      '--state=active,activating,deactivating,reloading,maintenance',
-                                     'liwan-effect@*.service', 'liwan-effect-network@*.service'], timeout=remaining())
+                                     'liwan-effect@*.service', 'liwan-effect-network@*.service',
+                                     'liwan-tenant-backup-now@*.service'], timeout=remaining())
         yield from (line.split()[0] for line in units.splitlines() if line.strip())
         _, containers = self.run_command(['docker', 'ps', '--filter',
                                           'label=com.docker.compose.project=' + self.config['LIWAN_RELEASE_PROJECT'],

@@ -504,9 +504,12 @@ class RelayTests(GateCase):
                 self.assertEqual(names, set(child) & set(secrets))
         # The capture key can only put and get: it never reaches the purge, and the prune key never reaches another effect.
         self.assertNotIn('LIWAN_BACKUP_S3_ACCESS_KEY', set(gate.EFFECT_ENV['tenant_offsite_purge_effect']))
-        self.assertEqual({'tenant_offsite_purge_effect', 'tenant_telephony_effect', 'tenant_deletion_arm_effect'}, set(gate.EFFECT_ENV))
+        self.assertEqual({'tenant_offsite_purge_effect', 'tenant_telephony_effect', 'tenant_deletion_arm_effect', 'tenant_backup_effect'},
+                         set(gate.EFFECT_ENV))
         # the arm effect gets its three settings and nothing of the purges
         self.assertEqual(set(ledger.SETTINGS_ENV), set(gate.EFFECT_ENV['tenant_deletion_arm_effect']))
+        # the on-demand backup holds the capture key and never a secret of the network purges
+        self.assertFalse(set(gate.NETWORK_ONLY_ENV) & set(gate.EFFECT_ENV['tenant_backup_effect']))
 
 
 class DeletionSwitchTests(GateCase):
@@ -581,6 +584,24 @@ class DeletionSwitchTests(GateCase):
                 # the network instance holds them by design
                 self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(), env=env, scope='network')
 
+    def test_the_backup_scope_serves_only_the_on_demand_backup_and_no_other_scope_does(self):
+        self.effects.update({**{name: 'echo' for name in gate.EFFECTS}, 'tenant_backup_effect': 'touch'})
+        env = {'PATH': '/usr/bin:/bin'}  # no runtime config: this instance reads none and hands none to its effect
+        lines, _ = self.converse({'effect': 'tenant_backup_effect'}, tenant_backup_request(), env=env, scope='backup', validator=schema.validate)
+        self.assertEqual([{'request': tenant_backup_request()}, {'exit': 0}], lines)
+        for scope in ('local', 'network', gate.INVALID_SCOPE):
+            with self.subTest(scope=scope):
+                self.refused_as('effect_scope_refused', 'tenant_backup_effect', tenant_backup_request(), env=self.flagged(), scope=scope)
+        for effect in sorted(set(gate.EFFECTS) - {'tenant_backup_effect'}):
+            with self.subTest(effect=effect):
+                self.refused_as('effect_scope_refused', effect, {'action': 'x'}, env=self.flagged(), scope='backup')
+
+    def test_the_backup_scope_refuses_to_run_while_its_environment_holds_the_prune_key(self):
+        self.effects['tenant_backup_effect'] = 'echo'
+        for name in gate.NETWORK_ONLY_ENV:
+            with self.subTest(name=name):
+                self.refused_as('network_secrets_present', 'tenant_backup_effect', tenant_backup_request(), env=dict(self.env, **{name: 'x'}), scope='backup')
+
     def test_an_empty_network_secret_line_is_not_a_secret(self):
         # `NAME=` in effect.env sets the variable to an empty string; the control-plane worker's own check (config.ts) needs a value too
         for name in gate.NETWORK_ONLY_ENV:
@@ -605,7 +626,7 @@ class DeletionSwitchTests(GateCase):
     def test_the_command_line_gives_the_scope_and_no_argument_is_local(self):
         # no argument is the unit installed before the scopes existed (the docker instance); the type of stdin never matters
         self.assertEqual(gate.LOCAL_SCOPE, gate.scope_from([]))
-        for argv in (['--scope', 'local'], ['--scope', 'network']):
+        for argv in (['--scope', 'local'], ['--scope', 'network'], ['--scope', 'backup']):
             self.assertEqual(argv[1], gate.scope_from(argv))
         for argv in (['--scope'], ['--scope', 'docker'], ['--scope', ''], ['local'], ['--scope', 'local', 'x'], ['--scope=local'], ['-x']):
             with self.subTest(argv=argv):
@@ -936,7 +957,7 @@ class DestructiveClassificationTests(GateCase):
     # its schema regex-locks every request to `^liwan_demo_[a-f0-9]{12}$` (impossible to name a customer tenant) and
     # `drop` additionally verifies `liwan_tenant_profile.is_demo = true` as the non-superuser `odoo` role before dropping.
     NOT_A_DELETION = {'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect',
-                      'tenant_status_effect', 'tenant_deletion_arm_effect', 'demo_effect'}
+                      'tenant_status_effect', 'tenant_deletion_arm_effect', 'demo_effect', 'tenant_backup_effect'}
 
     def test_every_effect_the_gate_serves_is_classified_exactly_once(self):
         classes = [set(gate.ALWAYS_DESTRUCTIVE), set(gate.SAFE_OPERATIONS), self.NOT_A_DELETION]
@@ -1011,6 +1032,21 @@ class KillTests(GateCase):
         self.assertLess(time.monotonic() - started, 3)
         self.assertFalse(alive(pid))
         conn.finish()
+
+    def test_input_after_a_backup_request_never_blocks_the_hang_up_or_the_stop(self):
+        self.effects['tenant_backup_effect'] = 'termexit'  # it never reads again, so anything passed on would fill its pipe
+        for end in ('hang up', 'stop'):
+            with self.subTest(end=end):
+                conn = self.connect({'effect': 'tenant_backup_effect'}, tenant_backup_request(), env={'PATH': '/usr/bin:/bin'}, scope='backup', grace=5)
+                pid = conn.read_line()['ready']
+                self.addCleanup(lambda pid=pid: alive(pid) and os.kill(pid, 9))
+                flood = threading.Thread(target=lambda: [os.write(conn.in_w, b'x' * 65536) for _ in range(16)], daemon=True)
+                flood.start()
+                flood.join(5)
+                self.assertFalse(flood.is_alive(), 'the gate stopped reading')
+                conn.close_input() if end == 'hang up' else conn.stop.set()
+                conn.finish()
+                self.assertFalse(alive(pid))
 
     def test_an_effect_that_says_nothing_is_stopped_and_named_whatever_the_worker_does(self):
         conn = self.connect({'effect': 'termexit'}, {}, grace=5, silence=0.5)
@@ -1194,6 +1230,10 @@ def arm_request(**over):
     return request
 
 
+def tenant_backup_request(**over):
+    return {'schemaVersion': 1, 'tenantId': 'acme', 'requestId': UUID_A, **over}
+
+
 DEMO_HEX = '0123456789ab'
 DEMO_DB = f'liwan_demo_{DEMO_HEX}'
 DEMO_HOST = f'demo-{DEMO_HEX}.example.test'
@@ -1278,6 +1318,8 @@ IDENTIFIER_FIELDS = [
 ] + [
     ('tenant_deletion_arm_effect', lambda: arm_request(operation='disarm'), path) for path in (('tenantId',), ('requestId',), ('operation',), ('schemaVersion',))
 ] + [
+    ('tenant_backup_effect', tenant_backup_request, path) for path in (('tenantId',), ('requestId',), ('schemaVersion',))
+] + [
     ('demo_effect', demo_clone_request, path) for path in (('action',), ('database',), ('host',), ('expires_at',))
 ] + [
     ('demo_effect', demo_rotate_request, path) for path in (('action',), ('database',))
@@ -1322,6 +1364,7 @@ VALID = [
     ('tenant_deletion_arm_effect', arm_request()),
     ('tenant_deletion_arm_effect', arm_request(operation='status')),
     ('tenant_deletion_arm_effect', arm_request(operation='disarm')),
+    ('tenant_backup_effect', tenant_backup_request()),
     ('demo_effect', demo_clone_request()),
     ('demo_effect', demo_clone_request(login='visitor@company.sa', admin_name='أحمد', company_name='شركة المدار')),
     ('demo_effect', demo_clone_request(expires_at='2026-12-22T01:00:00.123456Z')),
@@ -1397,7 +1440,7 @@ class RequestSchemaTests(unittest.TestCase):
                               ('subscription_effect', subscription_request), ('admin_password_effect', password_request),
                               ('tenant_status_effect', status_request), ('tenant_drop_effect', drop_request),
                               ('tenant_storage_effect', storage_request), ('tenant_telephony_effect', telephony_purge_request),
-                              ('tenant_offsite_purge_effect', offsite_request),
+                              ('tenant_offsite_purge_effect', offsite_request), ('tenant_backup_effect', tenant_backup_request),
                               ('demo_effect', demo_clone_request), ('demo_effect', demo_drop_request)):
             with self.subTest(effect=effect):
                 self.refuses(effect, {**build(), 'extra': 1})
@@ -1422,6 +1465,8 @@ class RequestSchemaTests(unittest.TestCase):
                                     ('tenant_offsite_purge_effect', offsite_request, ('tenantId',)),
                                     ('tenant_offsite_purge_effect', offsite_request, ('requestId',)),
                                     ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',)),
+                                    ('tenant_backup_effect', tenant_backup_request, ('tenantId',)),
+                                    ('tenant_backup_effect', tenant_backup_request, ('requestId',)),
                                     ('demo_effect', demo_clone_request, ('host',)),
                                     ('demo_effect', demo_clone_request, ('expires_at',)),
                                     ('demo_effect', demo_extend_request, ('expires_at',)),
@@ -1633,7 +1678,7 @@ class GateRequestSchemaTests(GateCase):
 class EntryPointTests(unittest.TestCase):
     def test_effect_map_is_exactly_the_registered_modules(self):
         self.assertEqual(sorted(gate.EFFECTS), ['admin_password_effect', 'demo_effect', 'odoo_backup', 'odoo_effect', 'subscription_effect',
-                                                'tenant_deletion_arm_effect', 'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
+                                                'tenant_backup_effect', 'tenant_deletion_arm_effect', 'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
                                                 'tenant_storage_effect', 'tenant_telephony_effect'])
         for name, module in gate.EFFECTS.items():
             self.assertEqual(module, 'tools.shared_saas_lifecycle.' + name)

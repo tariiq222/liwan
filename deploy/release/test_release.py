@@ -2401,12 +2401,20 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(release.read_json(self.permit)['commit'], OLD)
         self.assertTrue(self.worker_running)
 
-    def test_the_worker_drain_waits_for_both_effect_gate_instances(self):
+    def test_the_worker_drain_waits_for_every_effect_gate_instance(self):
         self.assertEqual(self.main(), release.EXIT_OK)
         listings = [call for call in self.runner.calls if call[:2] == ['systemctl', 'list-units']]
         self.assertTrue(listings)
         for call in listings:
-            self.assertEqual(['liwan-effect@*.service', 'liwan-effect-network@*.service'], call[-2:])
+            self.assertEqual(['liwan-effect@*.service', 'liwan-effect-network@*.service', 'liwan-tenant-backup-now@*.service'], call[-3:])
+
+    def test_an_on_demand_backup_that_does_not_end_refuses_the_release_before_anything_stops(self):
+        self.fake_clock()
+        self.effect_units = ['liwan-tenant-backup-now@3-812.service']
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused worker_drain_timed_out')
+        self.assertFalse(self.commands('capture') or self.compose_stops() or self.renames())
+        self.assertTrue(self.worker_running)
 
     def test_uncertain_worker_drain_fails_before_backup_and_preserves_the_gate(self):
         gate = self.root / 'control-state/runtime-gate'

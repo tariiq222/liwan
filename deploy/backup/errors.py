@@ -73,6 +73,15 @@ class BackupHeldError(BackupError):
         self.database = database
 
 
+class BackupBusyError(NamedRefusalError):
+    """Another capture of this database runs now: this one yields, writes nothing, and a later run captures it.
+
+    The command line reports it with the exit code of a held database, :data:`deploy.backup.cli.EXIT_HELD`, and this word.
+    """
+
+    CODE = 'backup_in_progress'
+
+
 class TenantRetiredError(Exception):
     """The registry marks the tenant retired: its workspace is being or has been deleted.
 

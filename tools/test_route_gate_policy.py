@@ -385,8 +385,9 @@ class VendorLayerTests(unittest.TestCase):
     def test_the_vendor_route_is_read_with_its_literal_capability_keys(self):
         route = self.center_route(policy.extract_routes())
         self.assertEqual((route.rank, route.capability_source, route.capability_match), (7, 'decorator', 'any'))
-        self.assertEqual(len(route.capability_keys), 10)
+        self.assertEqual(len(route.capability_keys), 11)
         self.assertIn('platform_center.workspaces.admin_contact.manage', route.capability_keys)
+        self.assertIn('platform_center.backups.start', route.capability_keys)
         self.assertTrue(all(key.startswith('platform_center.') for key in route.capability_keys))
         self.assertEqual(route.feature_keys, ['platform_center.enabled'])
 
