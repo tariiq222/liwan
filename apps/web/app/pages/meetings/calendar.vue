@@ -7,7 +7,7 @@ import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { formatCalendarDate, formatLiwanTime, isCalendarDate } from '@liwan/ui/app/composables/calendarDate'
 import { formatLocalDateTime } from '@/utils/meetingDateTime'
-import { parseMeetingListFilters, patchMeetingListQuery, type MeetingFilterPatch } from '@/utils/meetingListFilters'
+import { meetingViewOptions, meetingViewQuery, parseMeetingListFilters, patchMeetingListQuery, type MeetingFilterPatch } from '@/utils/meetingListFilters'
 import { calendarCoverage } from '@/utils/meetingWorkspace'
 import { meetingStateBadge, meetingStateBadgeProps } from '@/utils/meetingStatus'
 import { firstQuery } from '@/utils/routeQuery'
@@ -43,10 +43,12 @@ const ALL_STATES = '__all__'
 const routeFilters = computed(() => parseMeetingListFilters(route.query))
 const search = ref(routeFilters.value.q)
 const debouncedSearch = refDebounced(search, 250)
+const leaving = ref(false)
 watch(() => routeFilters.value.q, value => {
   if (value !== search.value) search.value = value
 })
 watch(debouncedSearch, value => {
+  if (leaving.value) return
   const trimmed = value.trim()
   if (trimmed !== routeFilters.value.q) patchFilters({ q: trimmed || undefined })
 })
@@ -74,6 +76,18 @@ const scopeItems = computed(() => [
 ])
 function onScopeChange(value: unknown) {
   patchFilters({ mine: value === 'mine' })
+}
+const viewOptions = computed(() => meetingViewOptions(t))
+async function onViewChange(value: string) {
+  if (value !== 'list' || !hydrated.value || leaving.value) return
+  leaving.value = true
+  try {
+    const failure = await router.push({ path: '/meetings', query: meetingViewQuery({ ...routeFilters.value, q: search.value }) })
+    if (failure) leaving.value = false
+  } catch (error) {
+    leaving.value = false
+    throw error
+  }
 }
 // The tone dot of an event chip, from the same tone map as the state pill.
 const STATE_DOT: Record<string, string> = { neutral: 'bg-accented', info: 'bg-info', success: 'bg-success', warning: 'bg-warning', destructive: 'bg-error', primary: 'bg-primary' }
@@ -249,6 +263,9 @@ function goToday() {
           </template>
           <template #scope>
             <SharedSegmentedControl data-testid="meeting-scope" :label="t('meetingsFilters.scope')" :items="scopeItems" :model-value="routeFilters.mine ? 'mine' : 'all'" :disabled="!hydrated" @update:model-value="onScopeChange" />
+          </template>
+          <template #view>
+            <SharedViewSwitch data-testid="meeting-view-switch" model-value="calendar" :options="viewOptions" @update:model-value="onViewChange" />
           </template>
           <!-- The dropdowns show their own choice; only the filters inherited from a link have no control. -->
           <template v-if="routeFilters.organizerId || routeFilters.seriesId" #active>

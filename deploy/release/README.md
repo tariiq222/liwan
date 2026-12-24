@@ -52,7 +52,7 @@ amd64-only release (`document_invalid`). Use one release tag per commit: the ima
 architecture. The carriers published before the build moved to amd64 are arm64-only and cannot be read this way. The command never reuses a local copy: it pulls the document fresh for the
 candidate commit on every run and removes the image afterwards.
 
-- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it.
+- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it. The hook calls the deployment panel, which runs on the production host, so the production host must be up as well; if it is not, the publish job `notify-staging` fails within about two minutes with a message, and the staging job is started by hand.
 - production: only the owner starts the job from Openship, with the tag named in the command. There is no hook.
 
 ## Candidate and release document
