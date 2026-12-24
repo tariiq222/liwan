@@ -68,7 +68,7 @@ class SaleOrder(models.Model):
         - ``drafted``: draft invoices, which claim an amount until they are posted or cancelled (cancelling one gives it back);
         - ``to_invoice``: the total of a confirmed order less the invoiced and the drafted, never below zero: the room a
           new down payment may take. A credit note does not open it again, as in stock: finance drafts a new invoice if
-          the credited work is billed again;
+          the credited work is billed again. Zero for an order that is billed elsewhere;
         - ``paid``: what payments settled on the posted invoices, less what the posted credit notes gave back, never below
           zero. Money a customer paid at the gateway before an invoice existed is on the order's payment
           (``liwan_sales``) until the invoice is posted, when stock reconciles it with the invoice and it counts here.
@@ -89,7 +89,8 @@ class SaleOrder(models.Model):
             convert(move, move.amount_total)
             for move in moves.filtered(lambda move: move.state == 'draft' and move.move_type == 'out_invoice')
         )
-        to_invoice = max(self.amount_total - invoiced - drafted, 0.0) if self.state == CONFIRMED else 0.0
+        billed_here = self.state == CONFIRMED and not self.liwan_billed_elsewhere
+        to_invoice = max(self.amount_total - invoiced - drafted, 0.0) if billed_here else 0.0
         money = self.currency_id.round
         return {
             'invoiced': money(invoiced), 'credited': money(credited), 'drafted': money(drafted),

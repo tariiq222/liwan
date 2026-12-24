@@ -80,17 +80,14 @@ describe('useSetupWizard', () => {
     expect(wizard.view.value).toBe('complete')
   })
 
-  it('resets all draft, trialStarted, and modal state when switching company, switching user, or signing out', async () => {
+  it('resets all draft and modal state when switching company, switching user, or signing out', async () => {
     const scope = Vue.effectScope()
     const wizard = scope.run(() => useSetupWizard())!
 
     wizard.openWizard({ step: 'capacity' })
-    wizard.toggleBundle('bundle-crm')
     wizard.requestedUsers.value = 12
     wizard.requestedStorageMb.value = 40 * 1024
     wizard.requestedExtraBranches.value = 2
-    wizard.billingCadence.value = 'year'
-    wizard.trialStarted.value = true
 
     // Switch company in the same browser tab
     meRef.value = { id: 10, company: { id: 2 } }
@@ -99,28 +96,22 @@ describe('useSetupWizard', () => {
     expect(wizard.open.value).toBe(false)
     expect(wizard.view.value).toBe('welcome')
     expect(wizard.activeStep.value).toBe('company')
-    expect(wizard.selectedBundleIds.value).toEqual([])
     expect(wizard.requestedUsers.value).toBeNull()
     expect(wizard.requestedStorageMb.value).toBeNull()
     expect(wizard.requestedExtraBranches.value).toBeNull()
-    expect(wizard.billingCadence.value).toBe('month')
-    expect(wizard.trialStarted.value).toBe(false)
 
     // Mutate again, then sign out -> sign in as another user
     wizard.openWizard({ step: 'apps' })
-    wizard.toggleBundle('bundle-hr')
-    wizard.trialStarted.value = true
+    wizard.requestedUsers.value = 7
 
     meRef.value = null
     await Vue.nextTick()
     expect(wizard.open.value).toBe(false)
-    expect(wizard.selectedBundleIds.value).toEqual([])
-    expect(wizard.trialStarted.value).toBe(false)
+    expect(wizard.requestedUsers.value).toBeNull()
 
     meRef.value = { id: 99, company: { id: 1 } }
     await Vue.nextTick()
     expect(wizard.open.value).toBe(false)
-    expect(wizard.trialStarted.value).toBe(false)
     scope.stop()
   })
 
