@@ -23,6 +23,8 @@ suite('commercial trial', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
   const api = client(pool)
   const reason = 'Trial acceptance'
+  // Only the Liwan team starts a trial; `principal` below is the customer's own, for what the customer does afterwards.
+  const vendor = { actor_id: 'account:1', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] } as unknown as Principal
   let plan: any, principal: Principal, tenant: string, customer: string
   const now = new Date('2026-10-25T09:00:00Z')
   const request = () => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly,
@@ -59,7 +61,7 @@ suite('commercial trial', () => {
   it('creates a zero-due order and sets trialing with trial_ends_at', async () => {
     const c = await newCustomer()
     const customerId = c.id
-    const result = await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    const result = await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now })
     expect(result.order.due_now.minor).toBe(0)
     expect(result.order.payment_state).toBe('not_required')
     expect(result.order.fulfillment_state).toBe('queued')
@@ -71,16 +73,16 @@ suite('commercial trial', () => {
   })
   it('records the trial once per customer', async () => {
     const c = await newCustomer()
-    const first = await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
-    const resent = await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    const first = await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now })
+    const resent = await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now })
     expect(resent).toMatchObject({ replay: true, order: { id: first.order.id } })
-    await expect(startTrial(pool, { customer_id: c.id, request: { ...request(), requested_users: 4 }, principal: c.principal, now }))
+    await expect(startTrial(pool, { customer_id: c.id, request: { ...request(), requested_users: 4 }, principal: vendor, now }))
       .rejects.toMatchObject({ code: 'trial_already_used' })
   })
   it('starts a trial for a customer whose subscription row has moved past revision 0 without applying anything', async () => {
     const c = await newCustomer()
     await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id,revision) SELECT $1,id,tenant_id,2 FROM customers WHERE id=$2', [randomUUID(), c.id])
-    const result = await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    const result = await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now })
     expect(result.order.fulfillment_state).toBe('queued')
     expect(result.subscription).toMatchObject({ state: 'trialing' })
   })
@@ -88,17 +90,17 @@ suite('commercial trial', () => {
     const lone = randomUUID()
     owned.add(lone)
     await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [lone, 'No administrator'])
-    await expect(startTrial(pool, { customer_id: lone, request: request(), principal: { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] } as unknown as Principal, now })).rejects.toMatchObject({ status: 409, code: 'admin_login_required' })
+    await expect(startTrial(pool, { customer_id: lone, request: request(), principal: vendor, now })).rejects.toMatchObject({ status: 409, code: 'admin_login_required' })
     expect((await pool.query('SELECT trial_used_at FROM customers WHERE id=$1', [lone])).rows[0].trial_used_at).toBeNull()
   })
-  it('replays a resent customer start after the trial order was fulfilled', async () => {
+  it('replays a resent vendor start after the trial order was fulfilled', async () => {
     const c = await newCustomer()
-    // The customer page sends the revision it saw (0); the start itself moves the subscription past it.
+    // The request carries the revision the caller saw (0); the start itself moves the subscription past it.
     const body = { ...request(), expected_subscription_revision: 0 }
-    const first = await startTrial(pool, { customer_id: c.id, request: body, principal: c.principal, now })
+    const first = await startTrial(pool, { customer_id: c.id, request: body, principal: vendor, now })
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [c.id])
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [c.id])
-    const resent = await startTrial(pool, { customer_id: c.id, request: body, principal: c.principal, now })
+    const resent = await startTrial(pool, { customer_id: c.id, request: body, principal: vendor, now })
     expect(resent).toMatchObject({ replay: true, order: { id: first.order.id }, subscription: { state: 'trialing' } })
     expect((await pool.query('SELECT 1 FROM orders WHERE customer_id=$1', [c.id])).rowCount).toBe(1)
   })
@@ -110,7 +112,7 @@ suite('commercial trial', () => {
   async function trialAt(at: Date, daysLeft: number) {
     const c = await newCustomer()
     const start = new Date(at.getTime() - (plan.trial_days - daysLeft) * 86_400_000)
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now: start })
+    await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now: start })
     // Fulfillment is exercised by its own suite; here the trial is applied so expiry and renewals can see it.
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [c.id])
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE subscription_id=(SELECT id FROM subscriptions WHERE customer_id=$1)", [c.id])
@@ -140,7 +142,7 @@ suite('commercial trial', () => {
   })
   it('leaves a trial whose workspace is not active yet running instead of ending it with no invoice', async () => {
     const c = await newCustomer()
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now: new Date(now.getTime() - 20 * 86_400_000) })
+    await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now: new Date(now.getTime() - 20 * 86_400_000) })
     const returnOrigin = fixedReturnOrigin('https://liwan.test')
     const sub = await getSubscription(pool, c.id)
     expect((await expireTrials(pool, { now, subscription_id: sub.id })).lapsed).toEqual([])
@@ -373,7 +375,7 @@ suite('commercial trial', () => {
   })
   it('refuses to push a trial date without a tenant binding', async () => {
     const c = await newCustomer(false)
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now })
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [c.id])
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE subscription_id=(SELECT id FROM subscriptions WHERE customer_id=$1)", [c.id])
     const sub = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [c.id])).rows[0]
@@ -382,7 +384,7 @@ suite('commercial trial', () => {
   })
   it('leaves the date to a fulfilment that is still pending', async () => {
     const c = await newCustomer()
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now })
     const sub = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [c.id])).rows[0]
     const extended = await extendTrial(pool, { subscription_id: sub.id, days: 3, reason: 'pending', actor: 'vendor', now })
     expect(extended.trial_ends_at).toBeTruthy()
@@ -393,12 +395,12 @@ suite('commercial trial', () => {
     const c = await newCustomer()
     const tenant = (await pool.query('SELECT tenant_id FROM customers WHERE id=$1', [c.id])).rows[0].tenant_id
     await pool.query('UPDATE tenants SET post_trial_supported=false WHERE id=$1', [tenant])
-    await expect(startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now }))
+    await expect(startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now }))
       .rejects.toMatchObject({ code: 'tenant_upgrade_required' })
   })
   it('does not grant a trial for an application the customer did not choose', async () => {
     const c = await newCustomer()
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now })
     const sub = await getSubscription(pool, c.id)
     expect(sub.applied).toBeNull()
     const snapshot = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE subscription_id=$1', [sub.id])).rows[0].snapshot
@@ -474,7 +476,7 @@ suite('commercial trial', () => {
     it('does not treat a paid change of an applied subscription as a first order', async () => {
       // An applied subscription whose tenant has no enabled binding (e.g. during a restore) is not a first order.
       const c = await newCustomer(false)
-      await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+      await startTrial(pool, { customer_id: c.id, request: request(), principal: vendor, now })
       await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [c.id])
       await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [c.id])
       const draft = await api('POST', '/plans', { name: `Bigger ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',

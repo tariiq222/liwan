@@ -126,6 +126,13 @@ class SaleOrder(models.Model):
     # How the customer made the signature of an accepted, signed quotation.
     liwan_signature_method = fields.Selection([(mode, mode) for mode in SIGNATURE_METHODS], readonly=True, copy=False)
     liwan_decline_reason = fields.Text(readonly=True, copy=False)
+    # Whether another application bills this order, so Sales has nothing to invoice on it. Not stored: the fact belongs to the
+    # bridge that overrides the compute, and a column here would be a second copy of it that outlives the bridge.
+    liwan_billed_elsewhere = fields.Boolean(compute='_compute_liwan_billed_elsewhere')
+
+    def _compute_liwan_billed_elsewhere(self):
+        """No in Sales itself. A bridge sets it on its orders after ``super()``, under an ``@api.depends`` of its own."""
+        self.liwan_billed_elsewhere = False
 
     def _liwan_lines(self):
         """The lines Sales shows and edits: the section and the lines that stock adds for a down payment (``is_downpayment``)

@@ -13,7 +13,7 @@ function mountPresets() {
   const add = vi.fn()
   const bindings = {
     _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref,
-    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add }),
+    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add }), useAccess: () => ({ can: () => true }),
     useApplyInboxPreset: () => ({ mutate: apply, isPending: Vue.ref(false) }),
     InboxPresetKeySchema: { options: ['clinic', 'store', 'public_service'] },
   }

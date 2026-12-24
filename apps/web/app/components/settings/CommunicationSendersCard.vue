@@ -126,7 +126,7 @@ const columns = computed<TableColumn<IntegrationSender>[]>(() => [
       <UButton :to="CREATE_PATH" color="primary" icon="i-lucide-plus" :label="t('integrations.communications.senders.add')" data-testid="communication-sender-add" />
     </template>
     <SharedPageState empty-icon="i-lucide-message-square-text" :loading="connections.isLoading.value || providers.isLoading.value" :error="loadError" :empty="accountsReady && !hasAccounts" :empty-text="t('integrations.communications.senders.noAccount')" :empty-description="t('integrations.communications.senders.noAccountHint')" @retry="connections.refetch(); providers.refetch()">
-      <template #emptyAction>
+      <template v-if="canManage" #emptyAction>
         <UButton to="/settings/integrations#providers" color="neutral" variant="outline" :label="t('integrations.communications.senders.connectAccount')" data-testid="communication-connect-account" />
       </template>
       <div class="grid gap-3 p-(--liwan-card-pad-dense)">

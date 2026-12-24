@@ -4,7 +4,7 @@ import { TelephonyMyRoutingSchema, TelephonyMyRoutingWriteSchema, type Telephony
 import { ApiError } from '@/composables/useApi'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 
-/** Personal preferences belong to the signed-in employee's active extension in this company. */
+/** Personal preferences belong to the signed-in employee's active extension in this company. Without `canEdit` they are only shown. */
 const props = defineProps<{ canEdit: boolean }>()
 const { t } = useI18n()
 const { $api } = useApi()
@@ -13,7 +13,6 @@ const queryClient = useQueryClient()
 const queryKey = ['telephony', 'my-routing'] as const
 const routing = useQuery<TelephonyMyRouting | null>({
   queryKey,
-  enabled: () => props.canEdit,
   refetchInterval: query => query.state.data?.pending ? 3_000 : false,
   retry: (attempt, error) => !(error instanceof ApiError && error.status === 403) && attempt < 1,
   queryFn: ({ signal }) => $api<TelephonyMyRouting | null>('/api/v1/telephony/my-routing', { schema: TelephonyMyRoutingSchema.nullable(), signal }),
@@ -77,7 +76,7 @@ const ringError = computed(() => {
   return invalid.value && (!Number.isInteger(seconds) || seconds < 5 || seconds > 60) ? t('telephony.routing.invalid') : undefined
 })
 const unassigned = computed(() => routing.data.value === null)
-const forbidden = computed(() => !props.canEdit || (routing.error.value instanceof ApiError && routing.error.value.status === 403))
+const forbidden = computed(() => routing.error.value instanceof ApiError && routing.error.value.status === 403)
 const locked = computed(() => !hydrated.value || !props.canEdit || denied.value || !routing.data.value || state.value.saving || state.value.reloading || state.value.conflict)
 async function saveRouting() { if (!locked.value) await save() }
 </script>
