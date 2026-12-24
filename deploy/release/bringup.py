@@ -1587,6 +1587,7 @@ def timer_cadence(ctx: Context, timer: str) -> Status:
     values = loaded_properties(ctx, timer, 'TimersCalendar')
     if values is None:
         return missing(f'systemd has not loaded {timer}')
+    # The property, not `systemctl cat`: a drop-in's reset is already applied to it.
     entries = values.get('TimersCalendar', '').splitlines()
     # An entry of another shape goes through whole, so the rule refuses it by name.
     problem = cadence_problem([found[1] if (found := TIMER_CALENDAR.search(entry)) else entry for entry in entries])

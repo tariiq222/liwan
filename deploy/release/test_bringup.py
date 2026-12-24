@@ -401,6 +401,8 @@ class FakeHost:
 CAPTURED_TENANT = 'TimersCalendar={ OnCalendar=*-*-* *:15:00 UTC ; next_elapse=Thu 2026-12-24 10:15:00 UTC }'
 CAPTURED_CONTROL = 'TimersCalendar={ OnCalendar=*-*-* *:00,30:00 ; next_elapse=Thu 2026-12-24 10:00:00 UTC }'
 CAPTURED_DAILY = 'TimersCalendar={ OnCalendar=*-*-* 02:15:00 UTC ; next_elapse=Fri 2026-12-25 02:15:00 UTC }'
+# The same host under the stopgap drop-in `30min.conf`: the reset leaves one line.
+CAPTURED_TENANT_DROP_IN = 'TimersCalendar={ OnCalendar=*-*-* *:15,45:00 UTC ; next_elapse=Thu 2026-12-24 12:15:00 UTC }'
 DAILY_TIMER = 'liwan-control-backup-daily.timer'
 
 
@@ -2382,6 +2384,11 @@ class ReadinessGatesTest(unittest.TestCase):
         for part in ('reinstall liwan-tenant-backup.timer from deploy/control-plane/', 'daemon-reload', 'restart the timer',
                      'reset-failed liwan-tenant-backup.service', '3600 s pass between two starts'):
             self.assertIn(part, line)
+
+    def test_the_captured_tenant_timer_with_the_stopgap_drop_in_passes(self):
+        host = seeded_host()
+        host.loaded_units[bringup.TENANT_BACKUP_TIMER] = captured(CAPTURED_TENANT_DROP_IN)
+        self.assertEqual('ok tenant-backup-cadence', self.line(host, 'tenant-backup-cadence'))
 
     def test_the_captured_control_timer_without_a_zone_passes(self):
         host = seeded_host()
