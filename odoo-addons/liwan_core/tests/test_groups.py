@@ -30,9 +30,16 @@ class TestLiwanGroups(TransactionCase):
         for xmlid in (
             'liwan_core.group_customer_admin', 'liwan_core.group_access_admin',
             'liwan_core.group_cap_settings_company_vat_manage',
+            'liwan_core.group_cap_access_users_grant', 'liwan_core.group_cap_access_users_assign_roles',
+            'liwan_core.group_cap_access_users_disable', 'liwan_core.group_cap_access_users_reset_password',
+            'liwan_core.group_cap_access_roles_manage',
         ):
             self.assertNotIn(self.env.ref(xmlid), vendor.all_implied_ids, xmlid)
-        self.assertIn(self.env.ref('liwan_core.group_cap_settings_company_manage'), vendor.all_implied_ids)
+        for xmlid in (
+            'liwan_core.group_cap_settings_company_manage', 'liwan_core.group_cap_access_users_read',
+            'liwan_core.group_cap_access_roles_read', 'liwan_core.group_cap_access_audit_read',
+        ):
+            self.assertIn(self.env.ref(xmlid), vendor.all_implied_ids, xmlid)
 
     def test_core_depends_on_base_only(self):
         module = self.env['ir.module.module']._get('liwan_core')

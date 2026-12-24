@@ -220,6 +220,8 @@ class LiwanAccessHrService(models.AbstractModel):
     @api.model
     def _liwan_link_employee(self, employee_id, user_id, company=None):
         """Point the employee of COMPANY (the current company by default) at USER_ID, or at nobody when it is falsy."""
+        # Raw SQL below: the account fence never sees this write.
+        self._liwan_require_account_administrator()
         # ``hr.employee.user_id`` is a stored related field whose source is
         # ``resource.resource.user_id``. Update both columns so the private
         # link preserves the stock HR relation and its search index.

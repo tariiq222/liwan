@@ -1,11 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import importlib.util
+from contextlib import closing
 from pathlib import Path
 
 from odoo import Command
 from odoo.exceptions import AccessDenied
 from odoo.tests import new_test_user, tagged
 
+from .common import make_archivable
 from .leave_approval_case import LeaveApprovalCase, next_monday
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_hr.models.expense_constants import KIND as EXPENSE_KIND
@@ -54,6 +56,305 @@ class TestHrVendorSupport(LeaveApprovalCase):
         refused = self.api('GET', f'/api/v1/document-contexts/employee/{self.staff.id}')
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
         self.assertFalse(self.env['liwan.document'].with_user(self.support)._liwan_actor_allows('read'))
+
+    # --- accounts belong to the customer's own administrators ----------------------------------------------
+
+    def support_employee(self, name, user=None):
+        employee = self.env['hr.employee'].create({
+            'name': name, 'user_id': user.id if user else False, 'company_id': self.env.company.id,
+        })
+        return make_archivable(self.env, employee)
+
+    def test_support_gives_no_employee_an_account(self):
+        employee = self.env['hr.employee'].create({
+            'name': 'No account', 'work_email': 'no.account@example.com', 'company_id': self.env.company.id,
+        })
+        assignments = [{
+            'role_id': self.env.ref('liwan_core.role_employee').id, 'scope': {'kind': 'company', 'id': self.env.company.id},
+        }]
+        payload = {'employee_id': employee.id, 'login': 'no.account@example.com', 'assignments': assignments}
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for method, path, body in (
+            ('GET', '/api/v1/admin/employee-accounts/candidates', None),
+            ('POST', '/api/v1/admin/employee-accounts', payload),
+        ):
+            refused = self.api(method, path, json=body)
+            self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
+        self.patch(type(self.service), '_liwan_has_capability', lambda *args, **kwargs: True)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.service.with_user(self.support)._liwan_grant_employee_account(employee.id, payload['login'], assignments)
+        self.assertEqual((caught.exception.code, caught.exception.status), ('forbidden', 403))
+        # The link itself is raw SQL, which no ORM fence sees.
+        for service in (self.service.with_user(self.support), self.service.with_user(self.support).sudo()):
+            with self.assertRaises(LiwanAccessRule) as caught:
+                service._liwan_link_employee(employee.id, self.bystander.id)
+            self.assertEqual(caught.exception.code, 'forbidden')
+        employee.invalidate_recordset(['user_id'])
+        self.assertFalse(employee.user_id)
+
+    def test_support_archives_an_employee_only_when_no_live_account_closes_with_it(self):
+        user = new_test_user(
+            self.env, login='hr_support_leaver', groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        leaver = self.support_employee('Leaver with an account', user)
+        plain = self.support_employee('Leaver without an account')
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        refused = self.api('POST', f'/api/v1/hr/employees/{leaver.id}/archive', json={})
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
+        self.env.invalidate_all()
+        self.assertTrue(leaver.active)
+        self.assertTrue(user.active)
+        user.active = False
+        for employee in (leaver, plain):
+            archived = self.api('POST', f'/api/v1/hr/employees/{employee.id}/archive', json={})
+            self.assertEqual(archived.status_code, 200, archived.text)
+            self.env.invalidate_all()
+            self.assertFalse(employee.active)
+
+    def test_support_reads_the_branch_switches_and_changes_neither(self):
+        Strict = self.env['liwan.access.branch.strict']
+        before = Strict.search([]).mapped('scope')
+        # Both write capabilities are carried, so the fence is what refuses.
+        self.assertLessEqual({'hr.employees.manage', 'hr.payroll.config'}, self.service._liwan_capability_keys(self.support))
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for scope, path in (('hr', '/api/v1/hr/branch-strictness'), ('payroll', '/api/v1/hr/payroll/branch-strictness')):
+            with self.subTest(scope=scope):
+                read = self.api('GET', path)
+                self.assertEqual(read.status_code, 200, read.text)
+                refused = self.api('PATCH', path, json={'enabled': not read.json()['enabled']})
+                self.assertEqual(
+                    (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
+                )
+        self.env.invalidate_all()
+        self.assertEqual(Strict.search([]).mapped('scope'), before)
+
+    def test_support_redirects_no_sign_in_email(self):
+        user = new_test_user(
+            self.env, login='hr_support_target@example.com', email='hr_support_target@example.com',
+            groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        linked = self.support_employee('Employee with an account', user)
+        plain = self.support_employee('Employee without an account')
+        email = linked.work_email
+        path = f'/api/v1/hr/employees/{linked.id}'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        for value in ('redirected@example.com', ''):
+            refused = self.api('PATCH', path, json={'work_email': value})
+            self.assertEqual(
+                (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
+            )
+        for sudo in (False, True):
+            employee = linked.with_user(self.support)
+            employee = employee.sudo() if sudo else employee
+            for method in (employee.write, employee._liwan_write):
+                with self.subTest(method=method.__name__, sudo=sudo), self.assertRaises(LiwanAccessRule) as caught:
+                    method({'work_email': 'redirected@example.com'})
+                self.assertEqual(caught.exception.code, 'forbidden')
+        self.env.invalidate_all()
+        self.assertEqual((linked.work_email, user.email), (email, email))
+        unchanged = self.api('PATCH', path, json={'work_email': email, 'job_title': 'Accountant'})
+        self.assertEqual(unchanged.status_code, 200, unchanged.text)
+        edited = self.api('PATCH', f'/api/v1/hr/employees/{plain.id}', json={'work_email': 'plain@example.com'})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.login_as(self.officer)
+        changed = self.api('PATCH', path, json={'work_email': 'moved.by.hr@example.com'})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.env.invalidate_all()
+        self.assertEqual(user.email, 'moved.by.hr@example.com')
+
+    def test_support_redirects_no_sign_in_email_through_recruitment(self):
+        """Stock writes an applicant's email, and a hired employee's work email, onto the existing contact."""
+        email = 'hr_support_applicant@example.com'
+        user = new_test_user(
+            self.env, login=email, email=email, groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        self.env.company.email = 'office@example.com'
+        department = self.env['hr.department'].create({'name': 'Hiring', 'company_id': self.env.company.id})
+        job = self.env['hr.job'].create({
+            'name': 'Support hire', 'department_id': department.id, 'company_id': self.env.company.id,
+        })
+        applicants = '/api/v1/hr/recruitment/applicants'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        created = self.api('POST', applicants, json={'partner_name': user.name, 'job_id': job.id, 'email_from': email})
+        self.assertEqual(created.status_code, 201, created.text)
+        applicant = self.env['hr.applicant'].browse(created.json()['id'])
+        self.assertEqual(applicant.partner_id, user.partner_id)
+        path = f'{applicants}/{applicant.id}'
+        for method, url, body in (
+            ('PATCH', path, {'email_from': 'redirected@example.com'}),
+            ('POST', f'{path}/hire', {}),
+        ):
+            refused = self.api(method, url, json=body)
+            self.assertEqual(
+                (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
+            )
+        self.env.invalidate_all()
+        self.assertEqual(user.email, email)
+        self.assertFalse(applicant.employee_id)
+        # A contact without an account is still edited and hired.
+        other = self.api('POST', applicants, json={
+            'partner_name': 'Newcomer', 'job_id': job.id, 'email_from': 'newcomer@example.com',
+        })
+        self.assertEqual(other.status_code, 201, other.text)
+        other_path = f"{applicants}/{other.json()['id']}"
+        edited = self.api('PATCH', other_path, json={'email_from': 'newcomer.moved@example.com'})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        hired = self.api('POST', f'{other_path}/hire', json={})
+        self.assertEqual(hired.status_code, 200, hired.text)
+
+    def test_support_hires_nobody_onto_the_contact_of_an_account(self):
+        """Stock leaves a contact two employees share out of the work email: the second hire would keep another address."""
+        email = 'hr_support_twice@example.com'
+        user = new_test_user(
+            self.env, login=email, email=email, groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        # Without a company email stock hires on the applicant's own address, which changes nothing on the contact.
+        self.env.company.email = False
+        department = self.env['hr.department'].create({'name': 'Hiring twice', 'company_id': self.env.company.id})
+        job = self.env['hr.job'].create({
+            'name': 'Support hires twice', 'department_id': department.id, 'company_id': self.env.company.id,
+        })
+        applicants = '/api/v1/hr/recruitment/applicants'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+
+        def apply(name, address):
+            created = self.api('POST', applicants, json={'partner_name': name, 'job_id': job.id, 'email_from': address})
+            self.assertEqual(created.status_code, 201, created.text)
+            return self.env['hr.applicant'].browse(created.json()['id'])
+
+        def assert_hire_refused(applicant):
+            refused = self.api('POST', f'{applicants}/{applicant.id}/hire', json={})
+            self.assertEqual(
+                (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
+            )
+            self.env.invalidate_all()
+            self.assertFalse(applicant.employee_id)
+
+        def assert_hired(applicant):
+            hired = self.api('POST', f'{applicants}/{applicant.id}/hire', json={})
+            self.assertEqual(hired.status_code, 200, hired.text)
+            self.env.invalidate_all()
+            self.assertEqual(applicant.employee_id.work_contact_id, applicant.partner_id)
+
+        first, second = apply(user.name, email), apply(user.name, email)
+        self.assertEqual((first.partner_id, second.partner_id), (user.partner_id, user.partner_id))
+        for applicant in (first, second):
+            assert_hire_refused(applicant)
+        self.login_as(self.officer)
+        assert_hired(first)
+        # The contact has an employee now, so the next hire would store the company's address and write no contact.
+        self.env.company.email = 'office@example.com'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        assert_hire_refused(second)
+        assert_hired(apply('Newcomer hired by support', 'newcomer.twice@example.com'))
+        self.login_as(self.officer)
+        assert_hired(second)
+
+    def test_support_creates_no_employee_on_the_contact_of_another_account(self):
+        user = new_test_user(
+            self.env, login='hr_support_contact', groups='liwan_core.group_employee', company_id=self.env.company.id,
+        )
+        contact = self.env['res.partner'].create({'name': 'Contact without an account'})
+        Employee = self.env['hr.employee'].with_user(self.support)
+        for model in (Employee, Employee.sudo()):
+            for method in (model.create, model._liwan_create):
+                with self.subTest(method=method.__name__, sudo=model.env.su):
+                    with self.assertRaises(LiwanAccessRule) as caught:
+                        method({'name': 'On an account', 'work_contact_id': user.partner_id.id})
+                    self.assertEqual(caught.exception.code, 'forbidden')
+        for allowed in (contact, self.support.partner_id):
+            employee = Employee.create({'name': 'Allowed contact', 'work_contact_id': allowed.id})
+            self.assertEqual(employee.work_contact_id, allowed)
+        self.assertTrue(Employee.create({'name': 'New contact'}).work_contact_id)
+        by_customer = self.env['hr.employee'].with_user(self.officer).create({
+            'name': 'By the customer', 'work_contact_id': user.partner_id.id,
+        })
+        self.assertEqual(by_customer.work_contact_id, user.partner_id)
+
+    def test_support_changes_no_tie_between_an_employee_and_an_account(self):
+        """Each row is refused to support and changes something for the customer's HR officer."""
+        def account(name):
+            return new_test_user(
+                self.env, login=f'hr_tie_{name}', email=f'hr_tie_{name}@example.com', groups='liwan_core.group_employee',
+                company_id=self.env.company.id,
+            )
+        user, free = account('linked'), account('free')
+        linked, plain = self.env['hr.employee'].create([
+            {'name': 'Linked', 'user_id': user.id, 'company_id': self.env.company.id},
+            {'name': 'Plain', 'company_id': self.env.company.id},
+        ])
+        job = self.env['hr.job'].create({'name': 'Interviewed', 'company_id': self.env.company.id})
+        taken = self.env['resource.resource'].create(
+            {'name': 'Taken', 'user_id': free.id, 'company_id': self.env.company.id},
+        )
+        interviewers = self.env.ref('hr_recruitment.group_hr_recruitment_interviewer')
+
+        def state():
+            self.env.flush_all()
+            self.env.invalidate_all()
+            return (
+                linked.exists().user_id, plain.user_id, linked.resource_id.user_id, linked.exists().work_contact_id,
+                plain.work_contact_id, linked.exists().work_email, user.email, interviewers in free.group_ids,
+            )
+        rows = [
+            ('work email', linked, {'work_email': 'moved.tie@example.com'}),
+            ('contact of an account', plain, {'work_contact_id': free.partner_id.id}),
+            ('contact of a linked employee', linked, {'work_contact_id': plain.work_contact_id.id}),
+            ('interviewer group', job, {'interviewer_ids': [Command.link(free.id)]}),
+        ]
+        # Without sudo the field rules of the employee and of its resource refuse everyone these three first.
+        elevated_rows = [
+            ('link', plain, {'user_id': free.id}),
+            ('unlink', linked, {'user_id': False}),
+            ('resource', linked.resource_id, {'user_id': False}),
+            ('resource of an account', plain, {'resource_id': taken.id}),
+        ]
+        before = state()
+        support = self.env(user=self.support.id)
+        for env, checked in ((support, rows), (support(su=True), rows + elevated_rows)):
+            for label, record, vals in checked:
+                with self.subTest(refused=label, sudo=env.su):
+                    with self.assertRaises(LiwanAccessRule) as caught:
+                        record.with_env(env).write(vals)
+                    self.assertEqual((caught.exception.code, caught.exception.status), ('forbidden', 403))
+                    self.assertEqual(state(), before)
+            with self.subTest(refused='delete', sudo=env.su), self.assertRaises(LiwanAccessRule) as caught:
+                linked.with_env(env).unlink()
+            self.assertEqual(caught.exception.code, 'forbidden')
+        officer = self.env(user=self.officer.id, su=True)
+        for label, record, vals in rows + elevated_rows:
+            with self.subTest(allowed=label):
+                with closing(self.env.cr.savepoint()):
+                    record.with_env(officer).write(vals)
+                    self.assertNotEqual(state(), before)
+                self.env.invalidate_all()
+                self.env.registry.clear_all_caches()
+        linked.with_env(officer).unlink()
+        self.assertFalse(linked.exists())
+
+    def test_support_still_names_a_manager(self):
+        """Stock gives the time-off responsible group to a manager and takes it back: open question to the owner."""
+        responsible = self.env.ref('hr_holidays.group_hr_holidays_responsible')
+        employee = self.support_employee('Managed by a colleague')
+        department = self.env['hr.department'].create({
+            'name': 'Managed', 'company_id': self.env.company.id, 'manager_id': self.manager_employee.id,
+        })
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        managed = employee.with_user(self.support)
+        managed.write({'parent_id': self.bystander_employee.id})
+        self.assertEqual(employee.leave_manager_id, self.bystander)
+        self.assertIn(responsible, self.bystander.group_ids)
+        managed.write({'leave_manager_id': False})
+        self.assertNotIn(responsible, self.bystander.group_ids)
+        department.with_user(self.support).write({'manager_id': self.bystander_employee.id})
+        self.assertEqual(department.manager_id, self.bystander_employee)
+        # Only that group: another one beside it in the same write is refused.
+        officers = self.env.ref('hr_holidays.group_hr_holidays_user')
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.bystander.with_user(self.support).sudo().write({
+                'group_ids': [Command.link(responsible.id), Command.link(officers.id)],
+            })
+        self.assertEqual(caught.exception.code, 'forbidden')
 
     def test_without_support_access_the_login_is_refused_and_no_capability_is_left(self):
         self.set_support_access(False)

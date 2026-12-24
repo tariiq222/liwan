@@ -37,6 +37,12 @@ SYSTEM_PERMISSIONS = {
     'access.roles.manage', 'access.audit.read', 'settings.branding.manage',
     'settings.company.read', 'settings.company.manage', VAT_PERMISSION,
 }
+# Adding people and changing accounts, roles or memberships belongs to the customer's own administrators: vendor support
+# reads users and roles and holds none of these (owner decision 2026-12-24).
+ACCOUNT_ADMINISTRATION_PERMISSIONS = frozenset({
+    'access.users.grant', 'access.users.assign_roles', 'access.users.disable',
+    'access.users.reset_password', 'access.roles.manage',
+})
 # The keys liwan_core owns. Each application adds its own through
 # _liwan_capability_definitions(); the composed map is the catalog.
 CAPABILITIES = frozenset(SYSTEM_PERMISSIONS)
@@ -130,7 +136,7 @@ class LiwanAccessService(models.AbstractModel):
         return {
             'liwan_core.role_employee': set(),
             'liwan_core.role_system_admin': set(SYSTEM_PERMISSIONS),
-            SUPPORT_ROLE: SYSTEM_PERMISSIONS - {VAT_PERMISSION},
+            SUPPORT_ROLE: SYSTEM_PERMISSIONS - ACCOUNT_ADMINISTRATION_PERMISSIONS - {VAT_PERMISSION},
         }
 
     @api.model
@@ -346,6 +352,7 @@ class LiwanAccessService(models.AbstractModel):
 
         It administers the applications, but it is never an approver, a reviewer or an approval recipient of the
         customer, even when a customer record names it: whoever resolves one of those leaves it out through this.
+        It adds no person and changes no account or role either (``account_fence``).
         """
         return user.has_group('liwan_core.group_vendor_support')
 
@@ -369,6 +376,17 @@ class LiwanAccessService(models.AbstractModel):
         """
         if not self._liwan_may_decide():
             code = 'support_cannot_decide'
+            raise LiwanAccessRule(code, status=403)
+
+    @api.model
+    def _liwan_require_account_administrator(self):
+        """Refuse to add a person or change an account, a role or a membership to the vendor support account.
+
+        Whatever capability or group it still carries, and even in a sudo environment. The account fence
+        (``account_fence``) asks this for every ORM write; a method calls it only when the fence cannot see its write.
+        """
+        if self._liwan_is_vendor_support(self.env.user):
+            code = 'forbidden'
             raise LiwanAccessRule(code, status=403)
 
     @api.model
@@ -865,7 +883,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_invitation_states(self, users):
-        """User id -> ``{state, delivery, sent_at, expires_at}`` of an active user awaiting acceptance, else None."""
+        """User id -> ``{state, delivery, issued_at, sent_at, expires_at}`` of an active user awaiting acceptance, else None."""
         latest = self._liwan_tokens()._liwan_latest_invitations(users.ids)
         now = fields.Datetime.now()
         states = {}
@@ -877,6 +895,7 @@ class LiwanAccessService(models.AbstractModel):
             states[user.id] = {
                 'state': 'expired' if token.expires_at <= now else 'pending',
                 'delivery': token.delivery,
+                'issued_at': self._liwan_iso(token.create_date),
                 'sent_at': self._liwan_iso(token.sent_at),
                 'expires_at': self._liwan_iso(token.expires_at),
             }
@@ -1194,7 +1213,11 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_account_extra_fields(self, user_ids):
         """User id -> extra payload fields merged into the admin user shape. Bridges extend this through super()."""
         states = self._liwan_invitation_states(self.env['res.users'].with_context(active_test=False).browse(user_ids))
-        return {user_id: {'invitation': states[user_id]} for user_id in user_ids}
+        # The wire shape of an invitation carries no issue time.
+        return {
+            user_id: {'invitation': state and {key: value for key, value in state.items() if key != 'issued_at'}}
+            for user_id, state in states.items()
+        }
 
     @api.model
     def _liwan_assert_account_reactivation(self, user):

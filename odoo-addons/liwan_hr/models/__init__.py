@@ -65,6 +65,7 @@ from . import (
     payslip_payment,
     res_company,
     res_company_leave_approval,
+    res_groups,
     shift_settings,
     tenant_export,
     warning_settings,

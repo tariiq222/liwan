@@ -7,6 +7,8 @@ from datetime import timedelta
 from odoo import api, fields, models
 from odoo.exceptions import LockError
 
+from .account_fence import ALL_FIELDS
+
 TOKEN_TTL = {'invite': timedelta(hours=72), 'reset': timedelta(minutes=60)}
 RESET_LINKS_PER_HOUR = 3
 MAX_TOKEN_LENGTH = 128
@@ -27,6 +29,8 @@ class LiwanAccountToken(models.Model):
     _description = 'LiwanOS Account Link Token'
     _liwan_scope = 'tenant'
     _order = 'id desc'
+    _liwan_account_fields = ALL_FIELDS
+    _liwan_account_owner = 'user_id'
 
     user_id = fields.Many2one('res.users', required=True, ondelete='cascade', index=True)
     purpose = fields.Selection([('invite', 'Invitation'), ('reset', 'Password reset')], required=True)
