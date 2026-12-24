@@ -20,6 +20,14 @@ class TestPurchaseApprovalSettings(SupportSettingsMixin, LiwanPurchaseApprovalCa
     protected_settings = {'order_approval': 'above_threshold', 'order_threshold': 900.0}
     open_settings = {'receipt_mode': 'manual'}
 
+    def test_support_changes_no_second_approval_of_stock(self):
+        """Confirming an order still asks stock's own approval of the company, which no route changes."""
+        company = self.env.company
+        for name, value in (('po_double_validation', 'two_step'), ('po_double_validation_amount', 1.0)):
+            with self.subTest(setting=name):
+                as_support = company.with_env(self.env(user=self.settings_support.id, su=True))
+                self.assert_approval_refused_in_orm(lambda: as_support.write({name: value}))
+
     def test_support_publishes_the_default_process_only_while_the_switch_is_on(self):
         self.archive_process()
         self.authenticate(self.settings_support.login, 'support_settings_pass_123')

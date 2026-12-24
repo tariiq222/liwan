@@ -67,6 +67,7 @@ from . import (
     res_company,
     res_company_leave_approval,
     res_groups,
+    res_partner,
     shift_settings,
     tenant_export,
     warning_settings,

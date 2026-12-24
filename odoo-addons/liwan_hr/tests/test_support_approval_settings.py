@@ -2,7 +2,13 @@
 from odoo.tests import tagged
 
 from .common import LiwanHrCase
-from odoo.addons.liwan_api.tests.support_settings import SupportSettingsMixin
+from odoo.addons.liwan_api.tests.support_settings import (
+    PASSWORD,
+    SupportSettingsMixin,
+    allow_support_approvals,
+)
+
+CATEGORIES = '/api/v1/hr/expenses/categories'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -34,6 +40,35 @@ class TestExpenseApprovalSettings(SupportSettingsMixin, LiwanHrCase):
     def settings_body(self, values, state):
         """An amount nobody set is zero in the column and null on the wire."""
         return {**{name: value or None for name, value in values.items()}, 'revision': state['revision']}
+
+    def test_support_overrides_no_receipt_policy_through_a_category(self):
+        category = self.env['liwan.hr.expense.category'].create({
+            'name': 'Always a receipt', 'company_id': self.env.company.id, 'requires_receipt': 'required',
+        })
+        self.env.flush_all()
+        self.authenticate(self.settings_support.login, PASSWORD)
+        listed = self.api('GET', CATEGORIES)
+        self.assertEqual(listed.status_code, 200, listed.text)
+        path = f'{CATEGORIES}/{category.id}'
+        revision = next(row['revision'] for row in listed.json()['items'] if row['id'] == category.id)
+        for value in (False, None):
+            with self.subTest(path='change', value=value):
+                self.assert_approval_refused(self.api('PATCH', path, {'requires_receipt': value, 'revision': revision}))
+        for value in (False, True):
+            with self.subTest(path='create', value=value):
+                self.assert_approval_refused(self.api('POST', CATEGORIES, {'name': 'Own policy', 'requires_receipt': value}))
+        self.env.invalidate_all()
+        self.assertEqual(category.requires_receipt, 'required')
+        # The rest of a category stays open, and the form sends the override back as it read it.
+        renamed = self.api('PATCH', path, {'name': 'Renamed', 'requires_receipt': True, 'revision': revision})
+        self.assertEqual((renamed.status_code, renamed.json().get('name')), (200, 'Renamed'), renamed.text)
+        plain = self.api('POST', CATEGORIES, {'name': 'Follows the policy'})
+        self.assertEqual((plain.status_code, plain.json().get('requires_receipt')), (201, None), plain.text)
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        freed = self.api('PATCH', path, {'requires_receipt': False, 'revision': renamed.json()['revision']})
+        self.assertEqual((freed.status_code, freed.json().get('requires_receipt')), (200, False), freed.text)
+        self.assertEqual(self.support_entries().after['values'], {'requires_receipt': 'not_required'})
 
 
 @tagged('post_install', '-at_install', 'liwan')

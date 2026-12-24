@@ -18,6 +18,7 @@ from . import (
     purchase_receipt_service,
     purchase_settings,
     purchase_settings_approval,
+    res_company,
     res_users,
     tenant_export,
 )

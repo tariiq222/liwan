@@ -56,8 +56,9 @@ class LiwanHrEmployee(models.Model):
     # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
     # ``user_id`` is a stored copy of the resource's, so another resource is another account too.
     _liwan_account_fields = frozenset({'user_id', 'resource_id', 'work_contact_id', 'work_email'})
-    # Who approves the employee's requests, and the address an account made for the employee later would sign in with.
-    _liwan_approval_fields = frozenset({'parent_id', 'leave_manager_id', 'work_email'})
+    # Who approves the employee's requests, and the address an account made for the employee later would sign in with,
+    # which stock takes from the work contact.
+    _liwan_approval_fields = frozenset({'parent_id', 'leave_manager_id', 'work_email', 'work_contact_id'})
 
     # Version fields behind a group are redeclared on the employee, like stock hr does.
     contract_date_start = fields.Date(
@@ -114,9 +115,29 @@ class LiwanHrEmployee(models.Model):
             return self.parent_id and self.department_id.manager_id
         if name == 'leave_manager_id':
             return self.leave_manager_id and self.parent_id.user_id
-        if name == 'work_email':
-            return self.work_email
+        if name in ('work_email', 'work_contact_id'):
+            return self[name]
         return super()._liwan_approval_baseline(name)
+
+    def _liwan_approval_matters(self, changes):
+        """Another work contact alone matters when it brings another address; stock keeps the address without a contact."""
+        if changes.keys() != {'work_contact_id'}:
+            return True
+        contact = changes['work_contact_id'][1]
+        return bool(contact) and (contact.email or False) != (self.work_email or False)
+
+    def _liwan_without_unchanged_manager(self, vals):
+        """VALS without a manager that stays the same, for a caller who may name nobody.
+
+        Stock takes any ``parent_id`` it is sent for a choice, and gives that manager the time-off approval of an employee
+        who has no approver. A form that sends the manager back chooses nobody.
+        """
+        if 'parent_id' not in vals or self.env['liwan.access.service']._liwan_may_change_approval_settings():
+            return vals
+        field = self._fields['parent_id']
+        if any(employee._liwan_field_value(field, vals['parent_id']) != employee.parent_id for employee in self):
+            return vals
+        return {name: value for name, value in vals.items() if name != 'parent_id'}
 
     @api.model
     def _search(
@@ -264,7 +285,7 @@ class LiwanHrEmployee(models.Model):
                 )
         if 'company_id' in vals:
             self._liwan_refuse_company_move_with_records(vals['company_id'])
-        return super().write(vals)
+        return super().write(self._liwan_without_unchanged_manager(vals))
 
     def _liwan_refuse_company_move_with_records(self, company_id):
         """A warning or an insurance enrollment belongs to the employee's company: moving the employee would orphan it."""
@@ -313,7 +334,7 @@ class LiwanHrEmployee(models.Model):
         if 'user_id' in vals or 'active' in vals:
             raise LiwanHrRule(INVALID_FIELD_CODE, 'user access is managed by the access actions', field='user_id')
         with self.env.cr.savepoint():
-            return super().write(vals)
+            return super().write(self._liwan_without_unchanged_manager(vals))
 
     def _liwan_exit_blockers(self):
         """What keeps these employees from leaving the company, as ``{code, message, details}`` dicts.

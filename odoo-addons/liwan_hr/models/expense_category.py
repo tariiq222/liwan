@@ -24,6 +24,8 @@ class LiwanHrExpenseCategory(models.Model):
     _description = 'LiwanOS HR expense category'
     _liwan_scope = 'company'
     _order = 'sequence, id'
+    # It overrides the receipt policy, which is an approval setting itself (``liwan.hr.expense.settings``).
+    _liwan_approval_fields = frozenset({'requires_receipt'})
 
     company_id = fields.Many2one(
         'res.company', required=True, index=True, ondelete='cascade', default=lambda self: self.env.company,

@@ -164,15 +164,73 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         self.env.invalidate_all()
         self.assertFalse(leave.exists())
 
-    def test_support_records_a_departure_without_coming_leaves(self):
+    def departure_with_a_leave_that_ends(self, days_after):
+        """Support records a departure DAYS_AFTER the last day of a pending leave, which stock leaves alone."""
         leave = self.file_leave()
-        departure_date = leave.request_date_to + timedelta(days=7)
+        days = (leave.request_date_from, leave.request_date_to)
+        departure_date = leave.request_date_to + timedelta(days=days_after)
         self.authenticate(self.support.login, SUPPORT_PASSWORD)
         recorded = self.register_departure(self.staff, departure_date)
         self.assertEqual(recorded.status_code, 201, recorded.text)
         self.env.invalidate_all()
         self.assertEqual((self.staff.departure_date, leave.state), (departure_date, 'confirm'))
+        self.assertEqual((leave.request_date_from, leave.request_date_to), days)
+        self.assertEqual(self.approval_request(leave).state, 'pending')
         self.assertTrue(self.employee.active)
+
+    def test_support_records_a_departure_without_coming_leaves(self):
+        self.departure_with_a_leave_that_ends(days_after=7)
+
+    def test_support_records_a_departure_on_the_last_day_of_a_leave(self):
+        self.departure_with_a_leave_that_ends(days_after=0)
+
+    def allocation(self, date_from):
+        allocation = self.env['hr.leave.allocation'].create({
+            'employee_id': self.staff.id, 'holiday_status_id': self.annual.id, 'number_of_days': 5, 'date_from': date_from,
+        })
+        if allocation.state != 'validate':
+            allocation.action_approve()
+        return allocation
+
+    def test_support_records_no_departure_that_deletes_a_balance(self):
+        """Stock deletes a balance that starts after the departure; only the customer's own HR staff take it back."""
+        departure_date = next_monday(0)
+        coming = self.allocation(departure_date + timedelta(days=1))
+        balances = self.env['hr.leave.allocation'].search([('employee_id', '=', self.staff.id)])
+        before = balances.mapped(lambda balance: (balance.id, balance.date_from, balance.date_to, balance.state))
+        allow_support_approvals(self.env)
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        refused = self.register_departure(self.staff, departure_date)
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'support_cannot_decide'), refused.text)
+        self.assertIn("The customer's own HR staff record it.", refused.json()['message'])
+        self.env.invalidate_all()
+        self.assertFalse(self.staff.departure_date)
+        self.assertEqual(
+            balances.exists().mapped(lambda balance: (balance.id, balance.date_from, balance.date_to, balance.state)), before,
+        )
+        self.login_as(self.officer)
+        recorded = self.register_departure(self.staff, departure_date)
+        self.assertEqual(recorded.status_code, 201, recorded.text)
+        self.env.invalidate_all()
+        self.assertFalse(coming.exists())
+        self.assertEqual(set((balances - coming).mapped('date_to')), {departure_date})
+
+    def test_a_departure_that_only_end_dates_open_balances_is_recorded(self):
+        """A balance that starts on the departure day has started: stock end-dates it like the others."""
+        departure_date = next_monday(0)
+        for user, password in ((self.support, SUPPORT_PASSWORD), (self.officer, f'{self.officer.login}_pass_123')):
+            with self.subTest(recorded_by=user.login), closing(self.env.cr.savepoint()):
+                started = self.allocation(departure_date)
+                balances = self.env['hr.leave.allocation'].search([('employee_id', '=', self.staff.id)])
+                self.assertGreater(len(balances), 1)
+                self.env.flush_all()
+                self.authenticate(user.login, password)
+                recorded = self.register_departure(self.staff, departure_date)
+                self.assertEqual(recorded.status_code, 201, recorded.text)
+                self.env.invalidate_all()
+                self.assertTrue(started.exists())
+                self.assertEqual(set(balances.mapped('date_to')), {departure_date})
+            self.env.invalidate_all()
 
     def test_support_reads_the_branch_switches_and_changes_neither(self):
         Strict = self.env['liwan.access.branch.strict']
@@ -522,6 +580,114 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         allow_support_approvals(self.env)
         moved = self.api('PATCH', path, json={'work_email': 'moved@example.com'})
         self.assertEqual((moved.status_code, moved.json()['work_email']), (200, 'moved@example.com'), moved.text)
+
+    def test_support_moves_no_work_email_through_the_work_contact(self):
+        """Stock recomputes the work email from the contact without a write of the employee."""
+        employee = self.env['hr.employee'].create({
+            'name': 'Has a contact', 'company_id': self.env.company.id, 'work_email': 'kept@example.com',
+        })
+        contact = employee.work_contact_id
+        other = self.env['res.partner'].create({'name': 'Other', 'email': 'moved@example.com'})
+        twin = self.env['res.partner'].create({'name': 'Twin', 'email': 'kept@example.com'})
+        self.env.flush_all()
+        self.assertTrue(contact)
+        self.assertFalse(contact.user_ids)
+        for archived in (False, True):
+            if archived:
+                make_archivable(self.env, employee)._liwan_archive()
+            for su in (False, True):
+                env = self.env(user=self.support.id, su=su)
+                for label, record, vals in (
+                    ('email of the contact', contact, {'email': 'moved@example.com'}),
+                    ('no email', contact, {'email': False}),
+                    ('another contact', employee, {'work_contact_id': other.id}),
+                ):
+                    with self.subTest(refused=label, sudo=su, archived=archived):
+                        self.assert_approval_refused_in_orm(lambda: record.with_env(env).write(vals), label)
+                        self.env.flush_all()
+                        self.env.invalidate_all()
+                        self.assertEqual((employee.work_email, contact.email), ('kept@example.com', 'kept@example.com'))
+        self.assertFalse(self.support_entries())
+        # What moves nobody's address stays open: the rest of the contact, a contact of no employee, the same address.
+        contact.with_user(self.support).write({'name': 'Renamed', 'phone': '+966110000007', 'email': 'kept@example.com'})
+        other.with_user(self.support).write({'email': 'free@example.com'})
+        employee.with_user(self.support).sudo().write({'work_contact_id': twin.id})
+        self.env.invalidate_all()
+        self.assertEqual((employee.work_email, contact.name, other.email), ('kept@example.com', 'Renamed', 'free@example.com'))
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        twin.with_user(self.support).write({'email': 'allowed@example.com'})
+        self.env.invalidate_all()
+        self.assertEqual(employee.work_email, 'allowed@example.com')
+        self.assertEqual(self.support_entries().after['values'], {'email': 'allowed@example.com'})
+
+    def test_support_moves_no_work_email_through_an_application(self):
+        """Stock writes an applicant's email onto the contact, which may be the work contact of an employee."""
+        employee = self.env['hr.employee'].create({
+            'name': 'Applies inside', 'company_id': self.env.company.id, 'work_email': 'inside@example.com',
+        })
+        job = self.env['hr.job'].create({'name': 'Internal opening', 'company_id': self.env.company.id})
+        applicants = '/api/v1/hr/recruitment/applicants'
+        self.authenticate(self.support.login, SUPPORT_PASSWORD)
+        applied = self.api('POST', applicants, json={
+            'partner_name': 'Applies inside', 'job_id': job.id, 'email_from': 'inside@example.com',
+        })
+        self.assertEqual(applied.status_code, 201, applied.text)
+        applicant = self.env['hr.applicant'].browse(applied.json()['id'])
+        self.assertEqual(applicant.partner_id, employee.work_contact_id)
+        self.assert_approval_refused(self.api(
+            'PATCH', f'{applicants}/{applicant.id}', json={'email_from': 'moved@example.com'},
+        ))
+        self.env.invalidate_all()
+        self.assertEqual(employee.work_email, 'inside@example.com')
+
+    def leader(self, login):
+        """A manager who got an account only after being named: the employee under them has no time-off approver."""
+        company = self.env.company
+        leader = self.env['hr.employee'].create({'name': login, 'company_id': company.id})
+        department = self.env['hr.department'].create({'name': login, 'company_id': company.id, 'manager_id': leader.id})
+        member = self.env['hr.employee'].create({
+            'name': f'{login} member', 'company_id': company.id, 'department_id': department.id, 'parent_id': leader.id,
+        })
+        leader.user_id = new_test_user(
+            self.env, login=login, groups='base.group_user', company_id=company.id,
+            company_ids=[Command.set(company.ids)],
+        )
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual((member.parent_id, member.leave_manager_id.ids), (leader, []), 'precondition')
+        return leader, department, member
+
+    def resend_manager(self, target, leader, department, member):
+        """The PATCH of a form that sends back the manager of TARGET as it read it."""
+        if target == 'employee':
+            return self.api('PATCH', f'/api/v1/hr/employees/{member.id}', json={'parent_id': leader.id, 'job_title': 'Clerk'})
+        return self.api('PATCH', f'/api/v1/hr/departments/{department.id}', json={'name': 'Renamed', 'manager_id': leader.id})
+
+    def test_support_resends_the_manager_of_an_employee_or_a_department(self):
+        for target in ('employee', 'department'):
+            with self.subTest(target=target):
+                leader, department, member = self.leader(f'resent_{target}')
+                self.authenticate(self.support.login, SUPPORT_PASSWORD)
+                response = self.resend_manager(target, leader, department, member)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.env.invalidate_all()
+                self.assertEqual((member.parent_id, member.leave_manager_id.ids), (leader, []))
+                self.assertEqual(department.manager_id, leader)
+        self.assertFalse(self.support_entries())
+
+    def test_a_resent_manager_becomes_the_approver_for_whoever_may_name_one(self):
+        """Stock's own behaviour, for the customer's HR and for support while the switch is on: it fills an empty approver."""
+        allow_support_approvals(self.env)
+        for target in ('employee', 'department'):
+            for user, password in ((self.officer, f'{self.officer.login}_pass_123'), (self.support, SUPPORT_PASSWORD)):
+                with self.subTest(target=target, sent_by=user.login):
+                    leader, department, member = self.leader(f'filled_{target}_{user.login}')
+                    self.authenticate(user.login, password)
+                    response = self.resend_manager(target, leader, department, member)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.env.invalidate_all()
+                    self.assertEqual((member.parent_id, member.leave_manager_id), (leader, leader.user_id))
 
     def test_support_changes_no_phone_of_an_employee_with_an_account(self):
         """Stock writes the work phone onto the contact of the account."""
