@@ -19,7 +19,7 @@ const known = new Set(['integrations.endpoints.eventType.finance.invoice.paid', 
 const te = (key: string) => known.has(key)
 
 const endpoint: IntegrationEndpoint = {
-  id: 1, company_id: 1, name: 'نظام المحاسبة', url: 'https://accounting.example.com/events', event_types: ['finance.invoice.paid', 'crm.lead.created'],
+  id: 1, company_id: 1, name: 'نظام المحاسبة', url: 'https://accounting.example.com/events', event_types: ['finance.invoice.paid', 'subscription.created'],
   active: true, state: 'active', consecutive_failures: 0, last_success_at: null, disabled_at: null,
 }
 const draft = (patch = {}) => ({ name: endpoint.name, url: endpoint.url, eventTypes: [...endpoint.event_types], ...patch })
@@ -47,8 +47,8 @@ describe('endpointUpdateBodyFor', () => {
   })
 
   it('treats the same event types in another order as no change and sends the new set otherwise', () => {
-    expect(endpointUpdateBodyFor(endpoint, draft({ eventTypes: ['crm.lead.created', 'finance.invoice.paid'] }))).toEqual({ body: {} })
-    expect(endpointUpdateBodyFor(endpoint, draft({ eventTypes: ['crm.lead.created'] }))).toEqual({ body: { event_types: ['crm.lead.created'] } })
+    expect(endpointUpdateBodyFor(endpoint, draft({ eventTypes: ['subscription.created', 'finance.invoice.paid'] }))).toEqual({ body: {} })
+    expect(endpointUpdateBodyFor(endpoint, draft({ eventTypes: ['subscription.created'] }))).toEqual({ body: { event_types: ['subscription.created'] } })
   })
 
   it('names a refusable draft instead of building a body', () => {

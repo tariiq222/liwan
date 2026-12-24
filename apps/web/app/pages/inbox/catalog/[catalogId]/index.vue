@@ -11,7 +11,7 @@ const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const id = computed(() => {
   const value = Number(route.params.catalogId)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -40,12 +40,12 @@ const fail = (e: unknown) => toast.add({ title: e instanceof Error ? e.message :
     <template v-if="catalog && manage" #actions>
       <UButton type="button" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="!hydrated || syncing" :label="t('inbox.catalog.syncNow')" data-testid="inbox-catalog-page-sync" @click="sync(catalog.id, { onSuccess: () => toast.add({ title: t('inbox.catalog.syncStarted'), color: 'success' }), onError: fail })" />
     </template>
-    <SharedForbiddenState v-if="!manage" />
+    <SharedForbiddenState v-if="!canView('inbox.catalog.manage')" />
     <template v-else-if="catalog">
       <UAlert v-if="catalog.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.catalog.lastError')" :description="catalog.last_error" />
       <InboxCatalogSettingsForm :catalog="catalog" :manage="manage" />
       <InboxCatalogItemsSection :catalog-id="catalog.id" :manage="manage" />
-      <SharedRecordSection variant="panel" :title="t('inbox.catalog.dangerTitle')">
+      <SharedRecordSection v-if="manage" variant="panel" :title="t('inbox.catalog.dangerTitle')">
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <p class="min-w-0 flex-1 text-sm text-muted">{{ t('inbox.catalog.deleteHint') }}</p>

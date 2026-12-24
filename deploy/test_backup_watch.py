@@ -110,6 +110,14 @@ class TestCeiling(unittest.TestCase):
             time.sleep(0.65)
         self.assertEqual(watch.ceiling_seconds(10 * GIB), 1.6)
 
+    def test_no_size_carries_a_job_past_the_maximum(self):
+        started = time.monotonic()
+        with mock.patch.object(watch, 'MAXIMUM_JOB_SECONDS', 0.9), \
+                self.assertRaisesRegex(StageCeilingError, '^stage_ceiling$'), watch.ceiling():
+            watch.cover(1000 * GIB)  # its size alone would allow 100 seconds
+            time.sleep(30)
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_only_bytes_moved_count_as_progress(self):
         until = time.process_time() + 0.3
         while time.process_time() < until:
@@ -120,6 +128,21 @@ class TestCeiling(unittest.TestCase):
 
     def test_the_rate_is_documented_where_operators_read(self):
         self.assertIn('2 MiB', (Path(__file__).resolve().parent / 'OPERATIONS.md').read_text(encoding='utf-8'))
+
+
+class TestMaximum(unittest.TestCase):
+    """The real figures: the deletion of a workspace relies on no job living longer than a day."""
+
+    def test_no_size_is_allowed_more_than_a_day(self):
+        self.assertEqual(watch.MAXIMUM_JOB_SECONDS, 24 * 3600)
+        for size in (0, GIB, 161 * GIB, 162 * GIB, 1024 * GIB, 10 ** 18):
+            with self.subTest(size=size):
+                self.assertLessEqual(watch.ceiling_seconds(size), 24 * 3600)
+        self.assertEqual(watch.ceiling_seconds(162 * GIB), 24 * 3600)
+
+    def test_a_size_below_the_maximum_keeps_its_own_ceiling(self):
+        self.assertEqual(watch.ceiling_seconds(0), 3600)
+        self.assertEqual(watch.ceiling_seconds(12 * GIB), 3600 + 6144)  # 2 hours and 42 minutes
 
 
 class TestRestoreRoom(unittest.TestCase):

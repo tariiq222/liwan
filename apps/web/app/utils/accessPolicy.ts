@@ -1,4 +1,4 @@
-import { canUse, capabilityAllowed, featureForPath, hasFeature, pathIsWrite, sectionOpen, settingsPageOpensReadOnly } from '../modules/registry'
+import { canUse, capabilityAllowed, featureForPath, hasFeature, pathIsWrite, pathOpensReadOnly, sectionOpen } from '../modules/registry'
 import { activeManifests, bellSources, manifestForPath, settingsPartForPath } from '../modules/manifests'
 import { appSettingsPages, settingsPageForPath, settingsPages, type SettingsPage } from '../composables/nav/settingsSections'
 import type { AppSection } from '../modules/types'
@@ -22,6 +22,7 @@ export type AccessIdentity = {
     writable_features: readonly string[]
     state?: string
     read_only?: boolean
+    is_demo?: boolean
   }
 } | null | undefined
 /** Authenticated LiwanOS /api/v1/me identities carry a capabilities array. Portal/legacy role-only objects do not. */
@@ -81,12 +82,19 @@ function destinations(): readonly Destination[] {
   ]
 }
 /**
- * A capability's own feature gate on `path`. A write capability needs its feature writable, except on a settings page that
- * opens read-only: there the capability only names who may open the page, so the readable feature is enough.
+ * A capability's own feature gate on `path`. A write capability needs its feature writable, except on a page that opens
+ * read-only: there the capability only names who may open the page, so the readable feature is enough.
  */
 function capabilityOpenOn(identity: AccessIdentity, capability: string, path: string | undefined, write: boolean): boolean {
-  if (path && !write && settingsPageOpensReadOnly(path)) return capabilityAllowed(identity, capability, false)
+  if (path && !write && pathOpensReadOnly(path)) return capabilityAllowed(identity, capability, false)
   return canUse(identity, capability, write)
+}
+/**
+ * Whether the identity may see what a capability covers: it holds it and the capability's features are readable. A page
+ * that opens read-only shows its content by this; offering a change is `canReach`, at the capability's own level.
+ */
+export function canView(identity: AccessIdentity, capability: string): boolean {
+  return hasCapability(identity, capability) && capabilityAllowed(identity, capability, false)
 }
 /** `feature` is an entry's explicit sub-feature (manifest `feature`), required on top of the capability's own gates. */
 export function canReach(identity: AccessIdentity, capability: string, path?: string, feature?: string): boolean {

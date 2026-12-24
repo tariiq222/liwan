@@ -134,7 +134,7 @@ describe('customer commercial BFF', () => {
     expect(raw).toHaveBeenCalledOnce()
   })
   it('keeps the control-plane refusal code on a 409', async () => {
-    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial', method: 'POST', body: '{"plan_id":"p"}' })
+    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial/convert', method: 'POST', body: '{"plan_id":"p"}' })
     raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 409, data: { code: 'tenant_upgrade_required', message: 'tenant needs an upgrade' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 409, data: { code: 'tenant_upgrade_required' } })
   })
@@ -176,7 +176,10 @@ describe('customer commercial BFF', () => {
   it('only forwards the documented customer routes', () => {
     expect(customerRoute('GET', 'subscription')?.upstream).toBe('/v1/customer/subscription')
     expect(customerRoute('POST', 'preview')).toEqual({ upstream: '/v1/customer/preview', needs: 'subscription.read' })
-    expect(customerRoute('POST', 'trial')).toEqual({ upstream: '/v1/customer/trial', needs: 'subscription.manage' })
+    // A customer never starts a trial: the Liwan team opens it from the vendor side.
+    expect(customerRoute('POST', 'trial')).toBeNull()
+    expect(customerRoute('POST', 'trial/retry')).toEqual({ upstream: '/v1/customer/trial/retry', needs: 'subscription.manage' })
+    expect(customerRoute('GET', 'trial/end-preview')).toEqual({ upstream: '/v1/customer/trial/end-preview', needs: 'subscription.read' })
     expect(customerRoute('POST', 'trial/convert')).toEqual({ upstream: '/v1/customer/trial/convert', needs: 'subscription.manage' })
     expect(customerRoute('POST', 'orders/abc/payment-attempts')?.needs).toBe('subscription.manage')
     expect(customerRoute('POST', 'orders/abc/cancel')?.needs).toBe('subscription.manage')

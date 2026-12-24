@@ -16,6 +16,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
 
 const filters = computed(() => parseCampaignListRoute(route.query))
 const list = useInboxCampaignList(filters)
@@ -82,7 +83,7 @@ const createTo = computed(() => ({ path: '/inbox/campaigns/new', query: route.qu
         :title="filtered ? t('inbox.campaigns.emptyFiltered') : t('inbox.campaigns.empty')"
         :description="filtered ? undefined : t('inbox.campaigns.emptyHint')" data-testid="inbox-campaigns-empty"
       >
-        <template v-if="!filtered" #action>
+        <template v-if="!filtered && can('inbox.campaigns.manage')" #action>
           <UButton :to="createTo" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.campaigns.new')" />
         </template>
       </SharedEmptyState>

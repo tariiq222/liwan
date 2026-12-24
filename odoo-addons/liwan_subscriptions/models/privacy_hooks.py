@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
-from . import gate
+from . import gate, revision_hold
 from odoo.addons.liwan_customers.models.privacy_hooks import (
     ACTION_RETAIN,
     refuse_incomplete,
@@ -74,9 +74,22 @@ class LiwanSubscriptionsPrivacyHooks(models.AbstractModel):
             refuse_incomplete([{'key': KEY, 'owner': OWNER, 'reason': 'live_subscription'}])
         if subscriptions and not subscriptions.has_access('write'):
             refuse_incomplete([{'key': KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}])
-        counts = super()._liwan_subject_erase(partners)
-        with gate.opened('liwan.subscription', subscriptions.ids):
-            for subscription in subscriptions:
-                subscription.write({'admin_name': f'Erased {subscription.id}', 'admin_login': f'erased-{subscription.id}'})
+        # The customer is anonymised in several writes and the administrator last: no event may carry what is half erased.
+        with revision_hold.held(self.env):
+            counts = super()._liwan_subject_erase(partners)
+            with gate.opened('liwan.subscription', subscriptions.ids):
+                for subscription in subscriptions:
+                    subscription.write({'admin_name': f'Erased {subscription.id}', 'admin_login': f'erased-{subscription.id}'})
         counts[KEY] = len(subscriptions)
         return counts
+
+
+class LiwanSubscriptionsPrivacyService(models.AbstractModel):
+    _inherit = 'liwan.customers.privacy.service'
+
+    @api.model
+    def _liwan_erase(self, customer_id, token, confirmation, reason):
+        """The hold around the whole erase, so it also covers what a hook outside this application's writes to the
+        customer, whatever its place in the chain of hooks."""
+        with revision_hold.held(self.env):
+            return super()._liwan_erase(customer_id, token, confirmation, reason)

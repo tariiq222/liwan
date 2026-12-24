@@ -11,7 +11,7 @@ import {
 // switch: turning one on makes TikTok recreate every stored item, so the server's answer replaces the list. Items are
 // created and edited in place, never in a dialog; TikTok's review locks an item (no edit until it settles) and the
 // lengths are TikTok's.
-const props = defineProps<{ channelId: number; questionsEnabled: boolean; promptsEnabled: boolean }>()
+const props = defineProps<{ channelId: number; questionsEnabled: boolean; promptsEnabled: boolean; readonly?: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -40,7 +40,7 @@ const editingId = ref<number | null>(null)
 const draft = ref<ShortcutDraft>(emptyShortcutDraft('question'))
 const attempted = ref(false)
 const confirmId = ref<number | null>(null)
-const off = computed(() => !hydrated.value || saving.value || removing.value)
+const off = computed(() => !hydrated.value || saving.value || removing.value || props.readonly)
 const invalid = computed(() => attempted.value && !buildShortcut(draft.value))
 
 function fail(e: unknown) {
@@ -137,8 +137,8 @@ function create(kind: InboxTikTokShortcutKind) {
               </div>
               <div class="flex shrink-0 items-center gap-1">
                 <SharedStatusBadge size="sm" :tone="SHORTCUT_AUDIT_TONE[item.audit]" :label="t(`inbox.tiktok.audit.${item.audit}`)" :data-testid="`inbox-tiktok-audit-${item.id}`" />
-                <UButton type="button" color="neutral" variant="ghost" square icon="i-lucide-pencil" :aria-label="t('inbox.tiktok.shortcuts.edit')" :disabled="off || shortcutEditBlocked(item)" :data-testid="`inbox-tiktok-edit-${item.id}`" @click="startEdit(item)" />
-                <UButton type="button" color="error" variant="ghost" square icon="i-lucide-trash-2" :aria-label="t('inbox.tiktok.shortcuts.delete')" :disabled="off" :data-testid="`inbox-tiktok-delete-${item.id}`" @click="confirmId = item.id" />
+                <UButton v-if="!props.readonly" type="button" color="neutral" variant="ghost" square icon="i-lucide-pencil" :aria-label="t('inbox.tiktok.shortcuts.edit')" :disabled="off || shortcutEditBlocked(item)" :data-testid="`inbox-tiktok-edit-${item.id}`" @click="startEdit(item)" />
+                <UButton v-if="!props.readonly" type="button" color="error" variant="ghost" square icon="i-lucide-trash-2" :aria-label="t('inbox.tiktok.shortcuts.delete')" :disabled="off" :data-testid="`inbox-tiktok-delete-${item.id}`" @click="confirmId = item.id" />
               </div>
               <SharedInlineConfirm
                 v-if="confirmId === item.id"
@@ -175,7 +175,7 @@ function create(kind: InboxTikTokShortcutKind) {
             <UButton type="submit" :disabled="off || (attempted && invalid)" :loading="saving" :label="t('app.save')" :data-testid="`inbox-tiktok-${kind}-save`" />
           </div>
         </form>
-        <div v-else class="flex flex-wrap items-center justify-between gap-2">
+        <div v-else-if="!props.readonly" class="flex flex-wrap items-center justify-between gap-2">
           <p v-if="limitReached[kind]" class="text-xs text-muted" data-testid="inbox-tiktok-shortcut-limit">{{ t(`inbox.tiktok.shortcuts.${kind}.limit`) }}</p>
           <span v-else />
           <UButton type="button" color="neutral" variant="outline" icon="i-lucide-plus" :label="t(`inbox.tiktok.shortcuts.${kind}.add`)" :disabled="off || limitReached[kind]" :data-testid="`inbox-tiktok-${kind}-add`" @click="create(kind)" />
