@@ -75,7 +75,9 @@ const saveName = (category: HrExpenseCategory, name: string) => name.trim() && n
 const saveReceipt = (category: HrExpenseCategory, value: string) => supportLocked.value ? undefined : save(category, { requires_receipt: value === POLICY ? null : value === 'required' })
 const saveAccount = (category: HrExpenseCategory, value: string) => save(category, { account_id: recordId(value) })
 const saveAnalytic = (category: HrExpenseCategory, value: string) => save(category, { analytic_account_id: recordId(value) })
-const setActive = (category: HrExpenseCategory, active: boolean) => save(category, { active })
+// Restoring a category that exempts claims from a receipt brings the exemption back, so it is an approval setting too.
+const restoreLocked = (category: HrExpenseCategory) => supportLocked.value && !category.active && category.requires_receipt === false
+const setActive = (category: HrExpenseCategory, active: boolean) => restoreLocked(category) ? undefined : save(category, { active })
 async function addCategory() {
   const name = newName.value.trim()
   if (!name) return
@@ -120,6 +122,7 @@ async function reload() {
       :active="category.active"
       :can-edit="canEdit"
       :busy="busy"
+      :archive-disabled="restoreLocked(category)"
       :data-testid="`hr-expense-category-${category.id}`"
       @focusin="captureRevision(category)"
       @focusout="releaseRevision(category.id, $event)"

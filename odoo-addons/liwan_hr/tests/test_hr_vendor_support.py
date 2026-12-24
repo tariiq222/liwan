@@ -572,6 +572,25 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         self.env.invalidate_all()
         self.assertNotIn(self.env.ref('hr_recruitment.group_hr_recruitment_interviewer'), self.bystander.group_ids)
 
+    def test_support_removes_no_leave_balance_limit(self):
+        leave_type = self.env['hr.leave.type'].create({'name': 'Limited', 'requires_allocation': True})
+        self.env.flush_all()
+        env = self.env(user=self.support.id, su=True)
+        with self.subTest(path='change'):
+            self.assert_approval_refused_in_orm(
+                lambda: leave_type.with_env(env).write({'requires_allocation': False}),
+            )
+        with self.subTest(path='create'):
+            self.assert_approval_refused_in_orm(
+                lambda: env['hr.leave.type'].create({'name': 'Unlimited', 'requires_allocation': False}),
+            )
+        self.env.invalidate_all()
+        self.assertTrue(leave_type.requires_allocation)
+        # The customer's own people still decide it.
+        leave_type.with_env(self.env(user=self.officer.id, su=True)).write({'requires_allocation': False})
+        self.assertFalse(leave_type.requires_allocation)
+        self.assertFalse(self.support_entries())
+
     def test_support_recruits_and_adds_a_leave_type_that_name_nobody(self):
         jobs, applicants = '/api/v1/hr/recruitment/jobs', '/api/v1/hr/recruitment/applicants'
         self.authenticate(self.support.login, SUPPORT_PASSWORD)

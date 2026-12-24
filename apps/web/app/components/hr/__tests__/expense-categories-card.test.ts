@@ -42,6 +42,23 @@ describe('expense categories for a locked support account', () => {
     await state.addCategory()
     expect(create).toHaveBeenCalledWith({ name: 'Fuel' })
   })
+  it('restores no archived category that needs no receipt, and still archives and restores the others', async () => {
+    expect(descriptor.template!.content).toContain(':archive-disabled="restoreLocked(category)"')
+    const exempt = { ...category, active: false, requires_receipt: false }
+    const { state, patch } = load(true)
+    expect(state.restoreLocked(exempt)).toBe(true)
+    await state.setActive(exempt, true)
+    expect(patch).not.toHaveBeenCalled()
+    for (const other of [{ ...exempt, requires_receipt: true }, { ...exempt, requires_receipt: null }, { ...exempt, active: true }]) {
+      expect(state.restoreLocked(other)).toBe(false)
+      await state.setActive(other, !other.active)
+    }
+    expect(patch).toHaveBeenCalledTimes(3)
+    const unlocked = load(false)
+    expect(unlocked.state.restoreLocked(exempt)).toBe(false)
+    await unlocked.state.setActive(exempt, true)
+    expect(unlocked.patch).toHaveBeenCalledWith({ id: 1, body: { active: true, revision: 2 } })
+  })
   it('writes the receipt rule for everyone else', async () => {
     const { state, patch } = load(false)
     await state.saveReceipt(category, 'required')

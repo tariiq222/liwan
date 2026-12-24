@@ -70,6 +70,35 @@ class TestExpenseApprovalSettings(SupportSettingsMixin, LiwanHrCase):
         self.assertEqual((freed.status_code, freed.json().get('requires_receipt')), (200, False), freed.text)
         self.assertEqual(self.support_entries().after['values'], {'requires_receipt': 'not_required'})
 
+    def test_support_reopens_no_retired_receipt_exemption(self):
+        exempt, strict, plain = self.env['liwan.hr.expense.category'].create([
+            {'name': name, 'company_id': self.env.company.id, 'requires_receipt': override, 'active': False}
+            for name, override in (
+                ('Retired exemption', 'not_required'), ('Retired, with a receipt', 'required'), ('Retired, by the policy', False),
+            )
+        ])
+        self.env.flush_all()
+
+        def switch(category, active):
+            self.env.invalidate_all()
+            return self.api('PATCH', f'{CATEGORIES}/{category.id}', {'active': active, 'revision': category.revision})
+
+        self.authenticate(self.settings_support.login, PASSWORD)
+        self.assert_approval_refused(switch(exempt, True))
+        self.env.invalidate_all()
+        self.assertFalse(exempt.active)
+        for category in (strict, plain):
+            with self.subTest(restored=category.name):
+                response = switch(category, True)
+                self.assertEqual((response.status_code, response.json().get('active')), (200, True), response.text)
+        # The customer's own configurator restores the exemption, and support may still retire it.
+        for user, active in ((self.settings_manager, True), (self.settings_support, False)):
+            with self.subTest(switched_by=user.login):
+                self.authenticate(user.login, PASSWORD)
+                response = switch(exempt, active)
+                self.assertEqual((response.status_code, response.json().get('active')), (200, active), response.text)
+        self.assertFalse(self.support_entries())
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestWarningApprovalSettings(SupportSettingsMixin, LiwanHrCase):

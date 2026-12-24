@@ -25,7 +25,7 @@ class LiwanHrExpenseCategory(models.Model):
     _liwan_scope = 'company'
     _order = 'sequence, id'
     # It overrides the receipt policy, which is an approval setting itself (``liwan.hr.expense.settings``).
-    _liwan_approval_fields = frozenset({'requires_receipt'})
+    _liwan_approval_fields = frozenset({'requires_receipt', 'active'})
 
     company_id = fields.Many2one(
         'res.company', required=True, index=True, ondelete='cascade', default=lambda self: self.env.company,
@@ -40,6 +40,11 @@ class LiwanHrExpenseCategory(models.Model):
 
     _code_unique = models.Constraint('UNIQUE(company_id, code)', 'a company has one expense category per seeded code')
     _name_unique = models.Constraint('UNIQUE(company_id, name)', 'a company has one expense category per name')
+
+    def _liwan_approval_matters(self, changes):
+        """Restoring a category that needs no receipt brings its exemption back; any other archive or restore is open."""
+        restored = 'active' in changes and changes['active'][1]
+        return 'requires_receipt' in changes or bool(restored and self.requires_receipt == 'not_required')
 
     def _liwan_finance_view(self):
         """The accounting block of the answer: none without the finance bridge, which overrides it."""
