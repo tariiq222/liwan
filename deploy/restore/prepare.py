@@ -5,7 +5,8 @@ The run stops, restarts and recreates no service: it starts one-off helper conta
 a template from its first moment, so neither the web hosts nor the cron of the shared Odoo ever see it
 (``odoo-addons/liwan_shared_dbselect``), and no Odoo process runs against it. It ends in one of three ways: a refusal, before
 anything was created; a finished copy, whose state file says ``ready``; or a failure that removed all it had made. A run
-that is killed is cleaned up by the next one for the same tenant.
+that is killed is cleaned up by the next one for the same tenant, or by ``discard``, also when the tenant is gone by then: the
+state file names the tenant before anything of the artifact is decrypted.
 
 The live database is only read: its name, and once the row counts of the report. Its bucket is read, and written in one case: an
 object the artifact names and the bucket no longer has is put back, never over another one, after everything else has passed.
@@ -30,7 +31,7 @@ from deploy.backup.errors import (
     ObjectStorageUnsupportedError,
     require,
 )
-from deploy.backup.lock import restore_lock, shared_hold
+from deploy.backup.lock import copy_run, lock_directory
 from deploy.backup.manifest import as_utc, require_tenant
 from deploy.backup.recover import require_pinned
 from deploy.backup.tenant_restore import (
@@ -62,6 +63,7 @@ from deploy.restore.record import (
     require_new_record,
     require_operator,
     require_reason,
+    require_record_apart,
     reserve_record,
 )
 from deploy.restore.report import row_report
@@ -75,6 +77,7 @@ from deploy.restore.stack import (
 )
 from deploy.restore.workspace_copy import (
     DATABASE,
+    FETCHING,
     FILESTORE,
     PREPARING,
     READY,
@@ -180,6 +183,7 @@ def prepare_copy(
     """
     live = request.database
     names = CopyNames(live)
+    require_record_apart(request.record_path, request.runtime.state_dir, lock_directory())
     require(request.attachment_storage is None or request.attachment_storage.database == live,
             'original attachment storage disagrees with the registry')
     require_unbound(names, bound_databases())
@@ -187,8 +191,8 @@ def prepare_copy(
                       captured_at=request.captured_at)
     manifest = require_pinned(store, keyring, pin)
     stack = Stack(request.runtime, runner, container_mark=names.container_mark)
-    with restore_lock(live), shared_hold(live), terminating_on_signal():
-        run = _Prepare(request, pin, manifest, WorkspaceCopy(names, stack), store, keyring, read_binding, bound_databases,
+    with copy_run(live), terminating_on_signal():
+        run = _Prepare(request, pin, manifest, WorkspaceCopy(names, stack, tenant=request.tenant), store, keyring, read_binding, bound_databases,
                        as_utc(now), clock, hostname or socket.gethostname())
         return run.dry_run() if request.dry_run else run.run()
 
@@ -202,7 +206,7 @@ class _Prepare:
         self.started_at, self.clock, self.hostname = started_at, clock, hostname
         self.live, self.name, self.stack = copy.names.live, copy.names.database, copy.stack
         self.began = clock()
-        self.state = CopyState(uuid.uuid4().hex, PREPARING, pin, started_at.isoformat())
+        self.state = CopyState(uuid.uuid4().hex, FETCHING, pin, started_at.isoformat())
         self.spared: set[str] = set()  # what carries the copy's name and this run knows it did not make
         self.checks: dict[str, object] = {}
         self.report: dict[str, object] | None = None
@@ -214,13 +218,19 @@ class _Prepare:
         self.require_live_database()
         self.clear_earlier_run()
         require_disk_room(self.stack, self.manifest, fetched=False)
-        with private_work_directory(self.copy.state_dir, self.copy.names.work_prefix) as work:
-            opened = self.open_artifact(work)
-            require_disk_room(self.stack, self.manifest, fetched=True)
-            self.copy.require_own(None)
-            self.require_still_bound()
-            reserve_record(self.request.record_path, self._record(STARTED, None))
-            failure = self.build(opened, work)
+        try:
+            self.claim()
+            with private_work_directory(self.copy.state_dir, self.copy.names.work_prefix) as work:
+                opened = self.open_artifact(work)
+                require_disk_room(self.stack, self.manifest, fetched=True)
+                self.copy.require_own(None)
+                self.require_still_bound()
+                reserve_record(self.request.record_path, self._record(STARTED, None))
+                failure = self.build(opened, work)
+        except BaseException:
+            if self.state.status == FETCHING:
+                self.copy.forget()
+            raise
         return self.finish(failure)
 
     def dry_run(self) -> dict[str, object]:
@@ -238,10 +248,18 @@ class _Prepare:
     def clear_earlier_run(self) -> None:
         """Refuse a finished copy, and remove what a killed run of this tenant left."""
         earlier = self.copy.read_state()
-        if earlier is not None and earlier.status == READY:
+        if earlier is not None and self.copy.is_finished(earlier):
             raise CopyExistsError(f'{self.live} has a finished copy, {self.name}: discard it first')
         problems = self.copy.remove(earlier)
         require(not problems, f'an earlier run of this tenant left what cannot be removed: {", ".join(problems)}')
+
+    def claim(self) -> None:
+        """Say whose files are about to be decrypted here: a killed run is found by it, also when the tenant is unbound by then."""
+        try:
+            self.copy.write_state(self.state)
+        except OSError as error:
+            message = f'cannot write the state of the copy: {error.strerror}'
+            raise BackupError(message) from error
 
     def require_still_bound(self) -> None:
         """The registry still binds the tenant to the live database, and the copy's name to nobody."""
@@ -301,8 +319,7 @@ class _Prepare:
             ignore_termination()  # the outcome is decided: a signal can no longer come between the mark and the record
             # Before the mark: a run killed in between leaves an unfinished copy, not a finished one beside decrypted files.
             remove_work_directories(self.copy.state_dir, self.copy.names.work_prefix)
-            self.state = replace(self.state, status=READY, ready_at=self._finished_at().isoformat())
-            self.copy.write_state(self.state)
+            self.mark(status=READY, ready_at=self._finished_at().isoformat())
         except (BackupError, OSError) as error:
             failure = failure_of(error)
         except RestoreTerminated as stop:
@@ -318,14 +335,20 @@ class _Prepare:
         self.clean_up()
         return failure
 
+    def mark(self, **changes: str) -> None:
+        """Take the state on, once the disk has it: a clean-up works from what the state file says."""
+        state = replace(self.state, **changes)
+        self.copy.write_state(state)
+        self.state = state
+
     def create(self) -> None:
         # The state comes first: a run killed between the CREATE and the comment leaves a database only the state proves.
-        self.copy.write_state(self.state)
+        self.mark(status=PREPARING)
         try:
             self.stack.db_script('create', create_database_script(self.name, DB_SERVICE, template=True), self.name)
         except RestoreStageError as error:
             if error.reason == STATEMENT_REFUSED:
-                self.spared.add(DATABASE)
+                self.spared |= {DATABASE, FILESTORE}  # a filestore beside somebody else's database is not this run's either
             raise
         self.copy.stamp(self.state)
 

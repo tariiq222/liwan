@@ -1143,7 +1143,8 @@ Run it as root with the variables `restore-original` needs; `status` and `discar
 
 - **`prepare`** restores the named backup into the database and filestore `liwan_copy_<digest>`; the digest is the first 16 digits of
   the SHA-256 of the live database's name. The database is a template from its first moment, so neither the web hosts nor the cron of
-  the shared Odoo see it. Captures go on meanwhile, and a release does not start. A bucket object the backup names and the bucket
+  the shared Odoo see it. Captures go on meanwhile, and no release starts on this host, whichever tenant the run is for; the same holds
+  for `discard`. A bucket object the backup names and the bucket
   lacks is put back; none is overwritten. The record holds the capture time, the data-loss window and `report`: the rows of every
   table that has any, live and in the copy, and how many of the live ones were created since the capture (null for a relation
   table, which carries no time). A live database that cannot be read leaves its numbers null, named in `report.unavailable`, and
@@ -1153,17 +1154,22 @@ Run it as root with the variables `restore-original` needs; `status` and `discar
 - **`discard --copy`** removes the copy, its files, its helper containers and any decrypted work directory of that tenant, and
   nothing else. With no copy it says so and exits 0.
 
-A killed `prepare` or `discard` is finished by running `discard --copy` again; the next `prepare` cleans up as well. Each run needs a
-new `--record` path: the record of a killed run still says `started`.
+A killed `prepare` or `discard` is finished by running `discard --copy` again, also when the tenant is gone by then; the next
+`prepare` cleans up as well. Each run needs a new `--record` path, outside the state directory and the lock directory: the
+record of a killed run still says `started`. A full disk does not stop `discard`. When the database cannot be dropped, its
+filestore stays with it.
 
 **Orphan copy.** Deleting a workspace does not remove a copy that a finished `prepare` left: the customer's data stays in it until
 `discard --copy` is run by hand. `status` shows it with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or
 `bound_to_another_database`, and `discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion.
 
 **Unproven copy.** Something with a copy's name that no readable state file and no matching database comment prove is
-refused (`copy_unproven`) and left alone, by both commands. Find out who made it before removing it by hand. One case is a
-`prepare` killed while it fetched, whose tenant was unbound before the next run: its decrypted files stay in
-`<state dir>/.restore-copy-<digest>-*`, which `status` without `--tenant` shows as `unproven`; delete that directory.
+refused (`copy_unproven`) and left alone, by both commands. Find out who made it before removing it by hand. While a
+state file nobody can read, or a work directory `<state dir>/.restore-copy-<digest>-*` without a state file, is on the host, a tenant
+without a copy of its own gets this refusal in place of "no copy": the remains may be its own.
+
+**Copy of another tenant.** When a database name was bound to another tenant after the copy was made, `prepare` and `discard` for the
+new one are refused (`copy_of_another_tenant`). Run `discard --copy` for the tenant `status` names.
 
 | Exit | Meaning |
 | --- | --- |

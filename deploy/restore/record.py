@@ -6,6 +6,7 @@ gone when the run ends. A run that was killed leaves that directory behind: the 
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -27,6 +28,7 @@ RECORD_SCHEMA_VERSION = 1
 MAX_OPERATOR_CHARACTERS = 100
 MAX_REASON_CHARACTERS = 500
 WORK_DIRECTORY_MODE = 0o700
+DISK_FULL_ERRORS = (errno.ENOSPC, errno.EDQUOT)
 
 
 def _sync_directory(directory: Path) -> None:
@@ -52,6 +54,10 @@ def write_new_file(path: Path, data: bytes, mode: int) -> None:
         raise
 
 
+def disk_is_full(error: BaseException | None) -> bool:
+    return isinstance(error, OSError) and error.errno in DISK_FULL_ERRORS
+
+
 def replacement_path(path: Path) -> Path:
     """Where :func:`replace_record` writes the new content before it takes the place of ``path``."""
     return path.with_name(f'.{path.name}.tmp')
@@ -73,6 +79,13 @@ def replace_record(path: Path, payload: Mapping[str, object]) -> None:
 def require_new_record(path: Path) -> None:
     require(path.is_absolute() and path.parent.is_dir() and not os.path.lexists(path),
             '--record must be a new absolute path in an existing directory')
+
+
+def require_record_apart(path: Path, *directories: Path) -> None:
+    """Refuse a record in a directory whose files the commands and the stack own: it could take the place of one of them."""
+    parent = path.parent.resolve()
+    for directory in directories:
+        require(not parent.is_relative_to(directory.resolve()), f'--record must not be in {directory}, whose files belong to the stack')
 
 
 def reserve_record(path: Path, payload: Mapping[str, object]) -> None:

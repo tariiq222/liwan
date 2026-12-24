@@ -5,8 +5,8 @@ What is removed is called by names that derive from the live database's (``CopyN
 ``WorkspaceCopy.remove`` asks for: neither a live database nor a kept one can be reached. No service is stopped, restarted or
 recreated. A run that is killed is finished by the next one.
 
-The run holds the live database shared, as ``prepare`` does: a release recreates the ``db`` service this run works in, so the two
-exclude each other, also for a retired tenant, while captures go on.
+The run holds what ``prepare`` holds (:func:`deploy.backup.lock.copy_run`): a release recreates the ``db`` service it works in, so the two
+exclude each other, also for a retired or unbound tenant, while captures go on.
 """
 from __future__ import annotations
 
@@ -17,15 +17,17 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from deploy.backup.errors import BackupError
-from deploy.backup.lock import restore_lock, shared_hold
+from deploy.backup.lock import copy_run, lock_directory
 from deploy.backup.manifest import as_utc, require_tenant
 from deploy.restore.record import (
     audit_facts,
     complete_record,
+    disk_is_full,
     failure_of,
     require_new_record,
     require_operator,
     require_reason,
+    require_record_apart,
     reserve_record,
 )
 from deploy.restore.stack import (
@@ -35,7 +37,14 @@ from deploy.restore.stack import (
     terminating_on_signal,
 )
 from deploy.restore.status import published_binding, tenant_databases, tenant_state
-from deploy.restore.workspace_copy import CopyNames, WorkspaceCopy, require_unbound
+from deploy.restore.workspace_copy import (
+    DATABASE_PREFIX,
+    CopyNames,
+    CopyUnprovenError,
+    WorkspaceCopy,
+    require_unbound,
+    unclaimed_digests,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -80,22 +89,25 @@ def discard_copy(
 ) -> dict[str, object]:
     """Remove the copy and answer the audit record, whose ``status`` is ``discarded`` or ``failed``.
 
-    ``no_copy`` (nothing there) and ``dry_run`` change nothing and write no record. ``not_removed`` names the parts of the copy
+    ``no_copy`` (nothing there) and ``dry_run`` remove no copy and write no record. ``not_removed`` names the parts of the copy
     that are still there; the next run removes them. Raises :class:`BackupError` for a refusal, with nothing changed: among
     them :class:`BackupHeldError` while a release or ``restore-original`` holds the live database, :class:`RestoreBusyError` while
-    another run makes or removes this copy, and :class:`CopyUnprovenError` when nothing proves that the copy is one.
+    another run makes or removes this copy, and :class:`CopyUnprovenError` when nothing proves that the copy is one, when it is
+    another tenant's, or when the host has remains of a copy that could be this tenant's.
     """
+    require_record_apart(request.record_path, request.runtime.state_dir, lock_directory())
     run = _Discard(request, as_utc(now), clock, hostname or socket.gethostname())
     binding = published_binding(request.tenant, read_binding)
     databases = tenant_databases(request.tenant, request.runtime.state_dir, binding)
     if not databases:
-        return run.unchanged(NO_COPY)
+        return run.no_copy()
     live = databases[0]
     names = CopyNames(live)
     require_unbound(names, bound_databases())
     run.facts.update(database=live, copy=names.database, tenant_state=tenant_state(binding, live))
-    with restore_lock(live), shared_hold(live), terminating_on_signal():
-        return run.run(WorkspaceCopy(names, Stack(request.runtime, runner, container_mark=names.container_mark)))
+    stack = Stack(request.runtime, runner, container_mark=names.container_mark)
+    with copy_run(live), terminating_on_signal():
+        return run.run(WorkspaceCopy(names, stack, tenant=request.tenant))
 
 
 class _Discard:
@@ -113,21 +125,39 @@ class _Discard:
         del found['refusal']  # what would refuse a new copy; nothing refuses this one any more
         self.facts.update(copy_status=found.pop('status'), artifact=state and state.artifact.payload(), found=found)
         if state is None and not any(found.values()):
-            return self.unchanged(NO_COPY)
+            if not self.request.dry_run:
+                copy.forget()  # a run killed while it wrote its first state leaves the file that was to become it
+            return self.no_copy()
         if self.request.dry_run:
             return self.unchanged(DRY_RUN)
-        reserve_record(self.request.record_path, self._record(STARTED))
+        self.reserve_record()
         ignore_termination()  # a removal that has begun goes on to its end and its record
         not_removed, failure = self.remove(copy, state)
         status = FAILED if failure else DISCARDED
         return complete_record(self.request.record_path, self._record(status, not_removed=not_removed, failure=failure))
+
+    def no_copy(self) -> dict[str, object]:
+        """The tenant has no copy, unless something is left here that nobody can say is not its."""
+        unclaimed = unclaimed_digests(self.request.runtime.state_dir)
+        if unclaimed:
+            named = ', '.join(f'{DATABASE_PREFIX}{digest}' for digest in unclaimed)
+            raise CopyUnprovenError(f'the state directory has files of {named} and no readable state file says whose: they may be this tenant\'s')
+        return self.unchanged(NO_COPY)
+
+    def reserve_record(self) -> None:
+        """A full disk does not stop the removal that frees it: the record is then written at the end, or missed there."""
+        try:
+            reserve_record(self.request.record_path, self._record(STARTED))
+        except BackupError as error:
+            if not disk_is_full(error.__cause__):
+                raise
 
     @staticmethod
     def remove(copy: WorkspaceCopy, state: CopyState | None) -> tuple[list[str], dict[str, str] | None]:
         try:
             not_removed = copy.remove(state)
         except (BackupError, OSError) as error:
-            return [], failure_of(error)
+            return copy.parts_left(), failure_of(error)
         return not_removed, failure_of(RestoreStageError(REMOVE, 'incomplete')) if not_removed else None
 
     def unchanged(self, status: str) -> dict[str, object]:

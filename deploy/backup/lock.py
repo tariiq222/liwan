@@ -8,8 +8,8 @@ Three ``flock`` files per database live in one lock directory that every party o
   before its snapshot until it commits or rolls back, and ``restore-original`` for its whole run. A capture that meets the
   hold exits as held and writes nothing; a release that meets a running capture waits a bounded time and then refuses
   before it stops anything. The captures a release starts itself inherit its hold and skip the shared step
-  (``holds_exclusively``). A run that builds or removes a copy beside the live database takes the hold shared too
-  (:func:`shared_hold`), so captures go on meanwhile and a release does not start.
+  (``holds_exclusively``). A run that builds or removes a copy beside the live database takes holds shared too
+  (:func:`copy_run`), so captures go on meanwhile and a release does not start.
 * ``<db>.restore``: an exclusive, non-blocking lock of whoever makes or removes the restored copy of the database
   (:func:`restore_lock`), so two runs on one tenant never overlap: the shared hold lets them both through.
 
@@ -46,6 +46,8 @@ LOCK_FILE_MODE = 0o644
 LOCK_SUFFIX = '.lock'
 HOLD_SUFFIX = '.hold'
 RESTORE_SUFFIX = '.restore'
+# The one database every release holds: it leaves out the retired and unbound tenants, whose copies are still removed.
+RELEASE_DATABASE = 'liwan_control'
 # The descriptor of its own exclusive hold that a release passes to the captures it starts (see `holds_exclusively`).
 RELEASE_HOLD_FD_ENV = 'LIWAN_BACKUP_RELEASE_HOLD_FD'
 # How long a release waits for a running capture before it refuses. Unmeasured: a staging drill is to time a real dump.
@@ -183,6 +185,18 @@ def restore_lock(db: str) -> AbstractContextManager[None]:
     """
     path = lock_directory() / f'{db}{RESTORE_SUFFIX}'
     return _locked(path, fcntl.LOCK_EX, RestoreBusyError(f'another restore of database {db} is already running (lock {path})'))
+
+
+@contextmanager
+def copy_run(db: str) -> Iterator[None]:
+    """Everything a run that makes or removes the restored copy of ``db`` holds, or its refusal at once.
+
+    No other such run, no ``restore-original`` of ``db`` and no release at all: a release recreates the database service the run
+    works in, and holds ``db`` only while the registry lists its tenant. So the run also holds, shared, the database that
+    every release holds. Captures of both go on.
+    """
+    with restore_lock(db), shared_hold(db), shared_hold(RELEASE_DATABASE):
+        yield
 
 
 @contextmanager

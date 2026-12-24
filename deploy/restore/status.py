@@ -17,7 +17,9 @@ from deploy.restore.stack import Stack
 from deploy.restore.workspace_copy import (
     CONTAINERS,
     DATABASE_PREFIX,
+    FETCHING,
     PREPARING,
+    STATUS_CONTAINER_MARK,
     WORK_DIRECTORY,
     CopyNames,
     CopyUnprovenError,
@@ -25,6 +27,7 @@ from deploy.restore.workspace_copy import (
     copy_digests,
     read_copy_state,
     state_files,
+    unclaimed_digests,
 )
 
 if TYPE_CHECKING:
@@ -32,6 +35,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from deploy.restore.stack import RuntimeConfig
+    from deploy.restore.workspace_copy import CopyState
 
     ReadBinding = Callable[[str], Mapping[str, object]]
 
@@ -39,7 +43,6 @@ if TYPE_CHECKING:
 BOUND, RETIRED, UNBOUND, REBOUND = 'bound', 'retired', 'unbound', 'bound_to_another_database'
 # The states of a copy that no state file says: there is none, or nothing proves that these commands made it.
 NONE, UNPROVEN = 'none', 'unproven'
-SURVEY_CONTAINER_MARK = '-restore-status-'
 
 
 def published_binding(tenant: str, read_binding: ReadBinding) -> Mapping[str, object] | None:
@@ -61,23 +64,24 @@ def tenant_state(binding: Mapping[str, object] | None, live: str) -> str:
 def tenant_databases(tenant: str, state_dir: Path, binding: Mapping[str, object] | None) -> list[str]:
     """The live databases a copy of the tenant may belong to: those a state file names with it, then the bound one.
 
-    A state file that cannot be read may be the only trace of a tenant the registry does not bind: with nothing else found that
-    is a :class:`CopyUnprovenError`, never the answer that there is no copy.
+    A state file nobody can read is not among them: :func:`unclaimed_digests` names what could be anybody's.
     """
-    found, unreadable = [], None
+    found = [state.artifact.scope for state in readable_states(state_dir) if state.artifact.source == tenant]
+    if binding is not None:
+        found.append(str(binding['database']))
+    return list(dict.fromkeys(found))
+
+
+def readable_states(state_dir: Path) -> list[CopyState]:
+    states = []
     for path in state_files(state_dir):
         try:
             state = read_copy_state(path)
-        except CopyUnprovenError as error:
-            unreadable = error
-            continue
-        if state is not None and state.artifact.source == tenant:
-            found.append(state.artifact.scope)
-    if binding is not None:
-        found.append(str(binding['database']))
-    if not found and unreadable is not None:
-        raise unreadable
-    return list(dict.fromkeys(found))
+        except CopyUnprovenError:
+            continue  # shown as unproven by its digest
+        if state is not None:
+            states.append(state)
+    return states
 
 
 def workspace_status(
@@ -89,7 +93,10 @@ def workspace_status(
     runner: Callable[..., object] = subprocess.run,
     now: datetime | None = None,
 ) -> dict[str, object]:
-    """Every copy of ``tenant``, or of the host without one; a tenant without a copy is one entry whose state is ``none``."""
+    """Every copy of ``tenant``, or of the host without one; a tenant without a copy is one entry whose state is ``none``.
+
+    When the host has remains of a copy that could be anybody's, they are shown as ``unproven`` in place of that ``none``.
+    """
     survey = _Survey(runtime, runner, read_binding, as_utc(now))
     if tenant is None:
         copies = survey.host(bound_databases())
@@ -102,34 +109,31 @@ class _Survey:
     """One look at the host."""
 
     def __init__(self, runtime: RuntimeConfig, runner: Callable[..., object], read_binding: ReadBinding, now: datetime) -> None:
-        self.runtime, self.runner, self.read_binding, self.now = runtime, runner, read_binding, now
+        self.runtime, self.read_binding, self.now = runtime, read_binding, now
+        self.stack = Stack(runtime, runner, container_mark=STATUS_CONTAINER_MARK)
 
     def tenant(self, tenant: str) -> list[dict[str, object]]:
         databases = tenant_databases(tenant, self.runtime.state_dir, published_binding(tenant, self.read_binding))
-        return [self.copy_of(live, tenant) for live in databases] or [_entry(tenant=tenant, tenant_state=UNBOUND, state=NONE)]
+        copies = [self.copy_of(live, tenant) for live in databases] or [_entry(tenant=tenant, tenant_state=UNBOUND, state=NONE)]
+        if any(copy['state'] != NONE for copy in copies):
+            return copies
+        return [_unproven(digest) for digest in unclaimed_digests(self.runtime.state_dir)] or copies
 
     def host(self, bound: Iterable[str]) -> list[dict[str, object]]:
         databases = {CopyNames(live).digest: live for live in bound}
-        for path in state_files(self.runtime.state_dir):
-            try:
-                state = read_copy_state(path)
-            except CopyUnprovenError:
-                continue  # shown below as unproven, by its digest
-            if state is not None:
-                databases[CopyNames(state.artifact.scope).digest] = state.artifact.scope
-        digests = copy_digests(Stack(self.runtime, self.runner, container_mark=SURVEY_CONTAINER_MARK))
-        return [self.copy_of(databases[digest], None) if digest in databases else _entry(copy=f'{DATABASE_PREFIX}{digest}', state=UNPROVEN)
-                for digest in sorted(digests)]
+        databases.update((CopyNames(state.artifact.scope).digest, state.artifact.scope) for state in readable_states(self.runtime.state_dir))
+        return [self.copy_of(databases[digest], None) if digest in databases else _unproven(digest)
+                for digest in sorted(copy_digests(self.stack))]
 
     def copy_of(self, live: str, tenant: str | None) -> dict[str, object]:
         names = CopyNames(live)
-        copy = WorkspaceCopy(names, Stack(self.runtime, self.runner, container_mark=names.container_mark))
+        copy = WorkspaceCopy(names, self.stack, tenant=None)
         parts = copy.survey()
         status, refusal = parts.pop('status'), parts.pop('refusal')
         if refusal == CopyUnprovenError.CODE:
             state = UNPROVEN
-        elif status is None and (parts[CONTAINERS] or parts[WORK_DIRECTORY]):
-            state = PREPARING  # a run that is still fetching the artifact, or was killed there, has written no state yet
+        elif status == FETCHING or (status is None and (parts[CONTAINERS] or parts[WORK_DIRECTORY])):
+            state = PREPARING
         else:
             state = status or NONE
         facts = {'database': live, 'copy': names.database, 'state': state, 'parts': parts}
@@ -138,7 +142,7 @@ class _Survey:
         except CopyUnprovenError:
             recorded = None
         if recorded is not None:
-            tenant = tenant or recorded.artifact.source
+            tenant = recorded.artifact.source  # whose copy it is, also when another tenant is bound to its database now
             since = recorded.ready_at or recorded.started_at
             facts.update(source_backup=recorded.artifact.payload(), captured_at=recorded.artifact.ref.captured_at.isoformat(),
                          started_at=recorded.started_at, ready_at=recorded.ready_at, upgrade_required=recorded.upgrade_required,
@@ -147,6 +151,10 @@ class _Survey:
             facts['tenant_state'] = tenant_state(published_binding(tenant, self.read_binding), live)
             facts['orphan'] = state != NONE and facts['tenant_state'] != BOUND
         return _entry(tenant=tenant, **facts)
+
+
+def _unproven(digest: str) -> dict[str, object]:
+    return _entry(copy=f'{DATABASE_PREFIX}{digest}', state=UNPROVEN)
 
 
 def _entry(**facts: object) -> dict[str, object]:
