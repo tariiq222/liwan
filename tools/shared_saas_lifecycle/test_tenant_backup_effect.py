@@ -15,6 +15,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -182,6 +183,35 @@ class CaptureTest(Host):
         *progress, result = map(json.loads, out.getvalue().splitlines())
         self.assertIn({'progress': True}, progress)  # without it the gate and the worker end a long capture as silent
         self.assertEqual('captured', result['result']['state'])
+
+    def test_an_upload_longer_than_the_silence_limit_keeps_reporting(self):
+        part_seconds, spent, said = 5 * 60, [0], []
+
+        class Stream(io.StringIO):
+            def write(self, text):
+                said.append(spent[0])
+                return super().write(text)
+
+        def transport(message):
+            query = parse_qs(urlsplit(message.url).query, keep_blank_values=True)
+            if message.method == 'GET':
+                return 200, {}, b'<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'
+            if 'uploads' in query:
+                return 200, {}, b'<InitiateMultipartUploadResult><UploadId>one</UploadId></InitiateMultipartUploadResult>'
+            if 'partNumber' in query:
+                spent[0] += part_seconds
+            return 200, {'etag': '"part"'}, b'<CompleteMultipartUploadResult/>'
+
+        bucket = {name: 'https://bucket.invalid' for name, _field in s3_client.ENVIRONMENT_FIELDS}
+        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + spent[0])
+        out = Stream()
+        self.addCleanup(watch.report_progress_to, lambda: None)
+        with mock.patch.dict(os.environ, {**bucket, schedule.ENV_STORE_ROOT: ''}), mock.patch.object(watch, 'time', clock), \
+                mock.patch.object(s3_client, 'urlopen_transport', transport), mock.patch.object(s3_client, 'MULTIPART_PART_BYTES', 1024):
+            self.assertEqual(0, effect.main(io.StringIO(json.dumps(request()) + '\n'), out))
+        self.assertGreater(spent[0], gate.SILENCE_LIMIT)
+        moments = [0, *said, spent[0]]
+        self.assertLessEqual(max(later - earlier for earlier, later in zip(moments, moments[1:])), part_seconds)  # one part, not the whole upload
 
     def test_a_workspace_that_is_retired_or_not_bound_is_refused(self):
         for tenant, code in (('gone', 'workspace_retired'), ('nobody', 'workspace_not_bound'), ('control-plane', 'workspace_not_bound')):

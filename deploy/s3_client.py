@@ -424,6 +424,7 @@ class S3Store:
     answers 204 and is reported as success. Every other error is a `StorageError`.
     A store holds either the capture key or the prune key: only one built with
     ``allow_delete`` (the prune key) may delete, so the capture key never reaches a delete.
+    ``progressed`` is called after each part of a multipart upload the store accepted.
     """
 
     def __init__(
@@ -432,6 +433,7 @@ class S3Store:
         transport: Callable | None = None,
         *,
         allow_delete: bool = False,
+        progressed: Callable[[], None] | None = None,
     ) -> None:
         scheme = urlsplit(credentials.endpoint).scheme.lower()
         if scheme not in ALLOWED_SCHEMES:
@@ -439,6 +441,7 @@ class S3Store:
             raise StorageError(message)
         self._credentials = credentials
         self._allow_delete = allow_delete
+        self._progressed = progressed
         self._client = S3Client(credentials)
         self._transport = transport or urlopen_transport
 
@@ -503,6 +506,8 @@ class S3Store:
             part = ET.SubElement(parts, 'Part')
             ET.SubElement(part, 'PartNumber').text = str(number)
             ET.SubElement(part, 'ETag').text = _response_header(headers, 'etag')
+            if self._progressed is not None:
+                self._progressed()
         if handle.read(1):
             msg = 'archive grew during upload'
             raise StorageError(msg)
