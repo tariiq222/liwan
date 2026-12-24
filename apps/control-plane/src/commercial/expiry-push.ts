@@ -7,12 +7,12 @@ import { deliveredEntitlement } from './ai-ledger.js'
 import { trialHeld } from './invoice-due.js'
 
 /**
- * The latest order of the applied revision, applied or not, except a replacement nobody has paid and an order reversed
- * before it was delivered: neither of them delivers anything. While it is not applied (an outstanding renewal) the push waits.
+ * The latest order of the applied revision, applied or not, except a replacement nobody has paid and an order reversed or
+ * cancelled before it was delivered: none of them delivers anything. While it is not applied (an outstanding renewal) the push waits.
  */
 async function newestOrderOfApplied(client: PoolClient, subscription: { id: string; applied_revision_id: string }) {
   return (await client.query(`SELECT fulfillment_state FROM orders WHERE subscription_id=$1 AND target_revision_id=$2
-    AND NOT (replaces_order_id IS NOT NULL AND payment_state='awaiting_payment') AND NOT (payment_state='reversed' AND fulfillment_state<>'applied')
+    AND NOT (replaces_order_id IS NOT NULL AND payment_state='awaiting_payment') AND NOT ((payment_state='reversed' OR cancelled) AND fulfillment_state<>'applied')
     ORDER BY created_at DESC,id DESC LIMIT 1`, [subscription.id, subscription.applied_revision_id])).rows[0] as { fulfillment_state: string } | undefined
 }
 

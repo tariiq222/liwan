@@ -2,7 +2,7 @@
 // workspace. It runs in a control database of its own. Gated on CONTROL_TEST_DATABASE_URL.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Pool, type PoolClient } from 'pg'
@@ -13,12 +13,13 @@ import { runEvaluatePass } from '../billing-source/evaluate-pass.js'
 import { seedSubscription } from '../billing-source/__tests__/source-support.js'
 import { MAPPING } from '../billing-source/__tests__/support.js'
 import { changeAdminLogin } from '../commercial/admin-login.js'
+import { workspaceMaintenance } from '../admin-cli/workspace-maintenance.js'
 import { pushAiEntitlement } from '../commercial/ai-ledger.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { acceptInvitation, INVITATION_KIND, issueInvitation, sendInvitationOutbox } from '../commercial/invitations.js'
 import { resendInvitation } from '../commercial/invitation-http.js'
 import type { MailMessage } from '../commercial/mail-adapter.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote, hasReachableManager } from '../commercial/orders.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
@@ -47,6 +48,9 @@ import { runSharedJob } from '../shared/job-worker.js'
 import { hostOperatorActor, publishRegistryMutation, recoverRegistry } from '../shared/registry-store.js'
 import { changeHosting, exportTenant } from '../shared/tenant-move.js'
 import { claimTenantStorage, discoverTenantStorage, requestTenantStorage, runTenantStorageDue } from '../shared/tenant-storage.js'
+import { approveOdooRestore } from '../shared/odoo-backup.js'
+import { requestRestorePublication } from '../shared/restore-publication.js'
+import type { SharedRuntimeConfig } from '../shared/runtime-config.js'
 import { closeMaintenance, openMaintenance } from '../shared/workspace-maintenance.js'
 import { maintenanceOpenSql } from '../shared/workspace-maintenance-read.js'
 import { client as vendorApi, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
@@ -297,6 +301,30 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
       } finally { finish() }
       expect(await accepted).toMatchObject({ tenant_id: w.id })
       expect(await on(w.id)).toEqual({ result: 'closed' })
+    })
+
+    it('says to run the command again for each refusal that passes by itself, and leaves the others as they are', async () => {
+      const w = await workspace(), holder = await pool.connect()
+      const refusal = async () => { const { code, stdout, stderr } = await cli([w.id, '--on', ...cliWho]); expect([code, stdout]).toEqual([1, '']); return stderr }
+      const again = '; nothing was changed, run the same command again\n'
+      try {
+        await unchangedBy(async () => {
+          await holder.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [`tenant-status:${w.id}`])
+          expect(await refusal()).toBe(`tenant_status_push_running: the workspace's status is being pushed${again}`)
+          await holder.query('SELECT pg_advisory_unlock_all()')
+        })
+        await invite(w)
+        await unchangedBy(async () => {
+          await holder.query('BEGIN'); await holder.query('SELECT 1 FROM admin_invitations WHERE tenant_id=$1 FOR UPDATE', [w.id])
+          expect(await refusal()).toBe(`tenant_admin_password_running: an administrator's password is being set in the workspace${again}`)
+          await holder.query('ROLLBACK')
+        })
+        await writeFile(`${registry}.publisher-lock`, '{}')
+        try { expect(await refusal()).toBe(`registry_lock_unavailable: the registry is being published${again}`) } finally { await rm(`${registry}.publisher-lock`) }
+      } finally { await holder.query('SELECT pg_advisory_unlock_all()'); holder.release() }
+      await insertJob(w, 'needs_intervention')
+      expect(await refusal()).toBe('tenant_job_needs_intervention\n')
+      expect(await rows(w)).toEqual([])
     })
 
     it('says tenant_busy when another transaction holds the tenant, with nothing written, and works when it is run again', async () => {
@@ -657,6 +685,17 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
       expect(log.mock.calls.map(([message]) => message)).toEqual([`tenant ${broken.id}: script_failed`])
     })
 
+    it('B4: no observation is started in a workspace closed after the run listed it', async () => {
+      const w = await workspace(), observed: string[] = [], log = vi.fn()
+      let closed = false
+      await collectUsage(pool, { limit: 500, log, busy: async () => { if (!closed) { closed = true; await on(w.id) } return false },
+        runner: async ({ tenant_id, database }) => { observed.push(tenant_id); return { database } } })
+      expect(closed).toBe(true)
+      expect(observed.length).toBeGreaterThan(0)
+      expect(observed).not.toContain(w.id)
+      expect(log).not.toHaveBeenCalled()
+    })
+
     it('B5: «find my workspace» still mails the address of a closed workspace', async () => {
       const w = await subscribed(), gone = await subscribed(), box = mailbox()
       await on(w.id)
@@ -786,14 +825,58 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
         expect(await deadlines(w)).toHaveLength(1)
       })
 
-      it('goes out with an order that is still being delivered, and is not owed after that', async () => {
+      it('goes out with an order that is still being delivered, and is owed until that delivery ends', async () => {
         vi.spyOn(console, 'error').mockImplementation(() => {})
-        const w = await trialing()
+        const w = await trialing(), { drain, of } = worker()
         await on(w.id)
         await push(w)
-        await pool.query("UPDATE orders SET fulfillment_state='queued' WHERE id=$1", [w.order])
+        // A renewal of the revision that runs: its delivery carries the deadline.
+        const { order } = await renewalOf(w, 'queued')
         expect(await reopen(w.id)).toEqual({ result: 'opened', trialEnd: 'with_order' })
+        await unchangedBy(async () => { expect(await reopen(w.id)).toEqual({ result: 'unchanged', trialEnd: 'with_order' }) })
+        await processFulfillmentOutbox(pool, { limit: 100 }); await drain()
+        expect(of(w).map(job => job.authority.order_id)).toContain(order)
+        const before = (await jobs(w)).length
         await unchangedBy(async () => { expect(await reopen(w.id)).toEqual({ result: 'unchanged', trialEnd: null }) })
+        expect(await jobs(w)).toHaveLength(before)
+      })
+
+      it('is sent past an order of the same revision that was cancelled before it was delivered, and stays owed to one cancelled later', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const cancelled = await trialing(), later = await trialing()
+        for (const w of [cancelled, later]) { await on(w.id); await push(w) }
+        await cancel((await renewalOf(cancelled, 'not_started')).order)
+        expect(await reopen(cancelled.id)).toEqual({ result: 'opened', trialEnd: 'sent' })
+        expect(await deadlines(cancelled)).toEqual([await endOf(cancelled)])
+        const { order } = await renewalOf(later, 'not_started')
+        expect(await reopen(later.id)).toEqual({ result: 'opened', trialEnd: 'with_order' })
+        await cancel(order)
+        expect(await reopen(later.id)).toEqual({ result: 'unchanged', trialEnd: 'sent' })
+        expect(await deadlines(later)).toEqual([await endOf(later)])
+      })
+      const cancel = (order: string) => pool.query('UPDATE orders SET cancelled=true WHERE id=$1', [order])
+      /** The latest order of the subscription renews the revision it runs. */
+      async function renewalOf(w: Paid, state: 'queued' | 'not_started') {
+        const order = randomUUID()
+        await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+          VALUES($1,$2,$3,'renewal',$4,$5,$5,$6,$7,$8,'test',100,'SAR',2)`, [order, w.customer, w.subscription, randomUUID(), w.applied, state === 'queued' ? 'paid' : 'awaiting_payment', state, randomUUID()])
+        if (state === 'queued') await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,'fulfillment.enqueue',$2,$3,$4)", [randomUUID(), order, randomUUID(), { order_id: order }])
+        return { order }
+      }
+
+      it('that another operator\'s --on overtakes between the end of a maintenance and its sending waits for that maintenance, and the command says to leave it closed', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const w = await trialing(), said: string[] = []
+        await on(w.id)
+        await push(w)
+        // The command's first connection publishes the route, its second sends the deadline: the other operator closes the workspace in between.
+        let connections = 0
+        const overtaken = { query: pool.query.bind(pool), connect: async () => { if (++connections === 2) await on(w.id, { operator: 'cli:bob', reason: 'Second attempt' }); return pool.connect() } } as unknown as Pool
+        await workspaceMaintenance({ pool: overtaken, config: { tenantRegistryPath: registry } as Config, out: line => said.push(line) }, [w.id, '--off', ...cliWho])
+        expect(said).toEqual([`tenant ${w.id} is open again (reopened)`, 'its trial deadline, kept back while it was closed, was not sent: the workspace is closed for another maintenance by now, and the --off that ends it sends the deadline'])
+        expect(await rows(w)).toMatchObject([{ open: false }, { operator: 'cli:bob', open: true }])
+        expect(await reopen(w.id)).toEqual({ result: 'opened', trialEnd: 'sent' })
+        expect(await deadlines(w)).toEqual([await endOf(w)])
       })
 
       it('is not queued for a route that was closed while the push was being written', async () => {
@@ -888,6 +971,9 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
         await expect(changeAdminLogin(pool, { customer_id: w.customer, admin_login: 'new@example.test', reason: 'Asked by the customer', actor: 'cli:alice', client_address: null })).rejects.toMatchObject(refused)
         await expect(resendInvitation(pool, { customer_id: w.customer, ttl_seconds: 3600, audit })).rejects.toMatchObject(refused)
         await expect(requestDeletion(pool, { actor: 'customer', client_address: null, customer_id: w.customer, secret: 'x'.repeat(32) })).rejects.toMatchObject(refused)
+        const runtime = { projectName: 'liwan-shared-maintenance' } as SharedRuntimeConfig
+        await expect(approveOdooRestore(pool, runtime, vendor, w.id, { backup_id: randomUUID(), reason: 'Look at yesterday' })).rejects.toThrow('tenant_unavailable')
+        await expect(requestRestorePublication(pool, runtime, vendor, w.id, randomUUID(), 'Look at yesterday')).rejects.toMatchObject(refused)
         await expect(grantPermanentEntitlement(pool, { tenantId: w.id, apps: 'all', replaces: 'billing', actor: 'cli:alice', reason: 'By hand', dryRun: false })).rejects.toThrow('no enabled workspace binding')
       })
       // A suspension and an ordinary resume are only recorded, and go on.
@@ -907,6 +993,15 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
       await pool.query("UPDATE subscriptions SET trial_ends_at=now()-interval '1 hour',revision=revision+1 WHERE id=$1", [trial.subscription])
       await pool.query('UPDATE tenants SET post_trial_supported=true,excess_supported=true WHERE id=$1', [trial.id])
       await extend()
+    })
+
+    it('its manager is still reachable for a first order that names none, and one of a route off for another reason is not', async () => {
+      const w = await workspace(), nobody = { enrollment_request_id: null, admin_login: null, tenant_id: w.id }
+      await on(w.id)
+      expect(await hasReachableManager(pool, nobody, undefined, 'shared')).toBe(true)
+      await off(w.id)
+      await pool.query(ROUTE_OFF, [w.id])
+      expect(await hasReachableManager(pool, nobody, undefined, 'shared')).toBe(false)
     })
 
     it('a deletion that fell due waits for it', async () => {

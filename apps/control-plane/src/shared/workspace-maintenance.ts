@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg'
 import { recordCliAudit } from '../admin-cli/audit.js'
-import { sendMissedTrialEnd, type TrialEndPush } from '../commercial/trial-checkout.js'
+import { sendMissedTrialEnd, type MissedTrialEnd } from '../commercial/trial-checkout.js'
 import { forgetPushedStatus } from '../entitlements/lifecycle.js'
 import { hostOperatorActor, publishTenantMove, RegistryError, registryTargetSchema, type RegistryMove } from './registry-store.js'
 import { BINDING_USABLE, HOSTED_HERE, JOB_NEEDS_INTERVENTION, JOB_WAITING, lockedFacts, NO_OPEN_DELETION, NOT_RETIRING, requireAll, STATUS_PUSH_RUNNING, STORAGE_RUN_OPEN, TENANT_ACTIVE, type Check, type Facts } from './tenant-move.js'
@@ -13,7 +13,7 @@ export type MaintenanceEnd = 'restored' | 'reopened'
 type OpenMaintenance = { id: string; operator: string; reason: string; opened_at: Date }
 /** `unchanged` names the maintenance that already stood. */
 export type ClosingResult = { result: 'closed' } | { result: 'unchanged'; standing: OpenMaintenance }
-export type OpeningResult = { result: 'opened' | 'unchanged'; trialEnd: TrialEndPush | null }
+export type OpeningResult = { result: 'opened' | 'unchanged'; trialEnd: MissedTrialEnd | null }
 type Request = { tenantId: string; operator: string; reason: string; dryRun: boolean }
 
 /** What must hold for a workspace to be closed, in this order: nothing may be acting on it, and its route must be one `--off` may open again. */
