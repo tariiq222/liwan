@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import type { z, ZodType } from 'zod'
+import type { ZodType } from 'zod'
 import {
   SubscriptionCreateSchema,
   SubscriptionCycleChangeSchema,
@@ -18,6 +18,7 @@ import {
   type SubscriptionFoundingEnd,
   type SubscriptionSetLines,
   type SubscriptionReasonBody,
+  type SubscriptionSettleBody,
 } from '@liwan/contracts'
 import { subscriptionsKeys } from './subscriptionsKeys'
 import { subscriptionsApiQuery, type SubscriptionsListState } from './subscriptionsListParams'
@@ -96,7 +97,7 @@ export type SubscriptionActionRequest =
   | { id: number; action: 'foundingEnd'; body: SubscriptionFoundingEnd }
   | { id: number; action: 'cycle'; body: SubscriptionCycleChange }
   | { id: number; action: 'lines'; body: SubscriptionSetLines }
-  | { id: number; action: SubscriptionSettleAction; body: z.infer<typeof SubscriptionSettleBodySchema> }
+  | { id: number; action: SubscriptionSettleAction; body: SubscriptionSettleBody }
   | { id: number; action: Exclude<SubscriptionReasonAction, SubscriptionSettleAction>; body: SubscriptionReasonBody }
 
 /** One of the seller's moves on a subscription, with the reason it needs, answering the subscription as saved. */

@@ -92,10 +92,10 @@ describe('SubscriptionsReasonPanel settling a period', () => {
   it.each(['activate', 'cover'])('%s sends the period shown when the panel opened, not one refetched behind it', async (kind) => {
     const run = vi.fn().mockResolvedValue({})
     const panel = mount({ subscription: overdueSubscription, kind }, run)
-    panel.state.value = { kind, subscription: { ...overdueSubscription, settle_period: { period_start: '2027-01-01', period_end: '2027-01-31' } } }
+    panel.state.value = { kind, subscription: { ...overdueSubscription, settle_period: { period_start: '2026-12-01', period_end: '2027-02-28' } } }
     await panel.type('مدفوع نقدًا')
     await panel.confirm()
-    expect(run).toHaveBeenCalledWith({ id: 3, action: kind, body: { reason: 'مدفوع نقدًا', period_start: '2026-12-01' } })
+    expect(run).toHaveBeenCalledWith({ id: 3, action: kind, body: { reason: 'مدفوع نقدًا', period_start: '2026-12-01', period_end: '2026-12-31' } })
   })
 
   it.each(['ar', 'en'] as const)('%s: names the reported period and cannot be confirmed again', async (locale) => {
@@ -113,18 +113,24 @@ describe('SubscriptionsReasonPanel settling a period', () => {
     expect(panel.toast).not.toHaveBeenCalled()
   })
 
-  it('says it in a toast when the reload closed the panel', async () => {
+  it.each([
+    ['activate', periodChanged(), '01/01/2027'],
+    ['cover', new ApiError(409, 'conflict', 'x', undefined, { reason: 'nothing_due' }), ar.subscriptions.errors.conflict.nothing_due],
+    ['activate', new ApiError(409, 'conflict', 'x', undefined, { reason: 'not_activatable' }), ar.subscriptions.errors.conflict.not_activatable],
+  ])('%s: a refusal whose reload closed the panel is said in a toast, without sending again', async (kind, refusal, said) => {
     let closePanel = () => {}
-    const panel = mount({ subscription: overdueSubscription, kind: 'activate' }, async () => {
+    const run = vi.fn(async () => {
       closePanel()
       await Vue.nextTick()
-      throw periodChanged()
+      throw refusal
     })
+    const panel = mount({ subscription: overdueSubscription, kind }, run)
     closePanel = () => { panel.shown.value = false }
     await panel.type('cash')
     await panel.confirm()
     expect(panel.toast).toHaveBeenCalledTimes(1)
-    expect(panel.toast.mock.calls[0]![0].title).toContain('01/01/2027')
+    expect(panel.toast.mock.calls[0]![0].title.replace(/[\u2066\u2069]/g, '')).toContain(said)
+    expect(run).toHaveBeenCalledTimes(1)
   })
 
   it('sends nothing for a record with no period to settle', async () => {

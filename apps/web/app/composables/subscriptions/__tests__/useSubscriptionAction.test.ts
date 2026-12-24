@@ -21,7 +21,7 @@ describe.each(['activate', 'cover'] as const)('useSubscriptionAction %s', (actio
     const $api = vi.fn().mockRejectedValue(refusal)
     vi.stubGlobal('useApi', () => ({ $api }))
     const write = useSubscriptionAction() as unknown as Write
-    const args = { id: 3, action, body: { reason: 'مدفوع نقدًا', period_start: '2026-12-01' } }
+    const args = { id: 3, action, body: { reason: 'مدفوع نقدًا', period_start: '2026-12-01', period_end: '2026-12-31' } }
     await expect(write.mutationFn(args)).rejects.toBe(refusal)
     await write.onError(refusal, args)
     expect($api).toHaveBeenCalledTimes(1)

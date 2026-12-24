@@ -1,3 +1,5 @@
+import { SubscriptionPeriodChangedDetailsSchema, type SubscriptionSettlePeriod } from '@liwan/contracts'
+
 interface Refusal { status?: number; code?: string; field?: string; details?: unknown }
 
 /** The fields of the create form and of the actions a 422 can name. */
@@ -18,10 +20,11 @@ const reasonOf = (failure: Refusal): string | undefined => (failure.details as {
 const isOneOf = <T extends string>(list: readonly T[], value: string | undefined): value is T => value !== undefined && (list as readonly string[]).includes(value)
 
 /** The period the server would settle now, when it refused because the one the user saw is no longer it; null otherwise. */
-export function subscriptionChangedPeriod(error: unknown): { period_start: string; period_end: string } | null {
+export function subscriptionChangedPeriod(error: unknown): SubscriptionSettlePeriod | null {
   const failure = error as Refusal | null
-  if (failure?.status !== 409 || reasonOf(failure) !== 'period_changed') return null
-  const { period_start, period_end } = failure.details as { period_start: string; period_end: string }
+  const details = failure?.status === 409 ? SubscriptionPeriodChangedDetailsSchema.safeParse(failure.details) : null
+  if (!details?.success) return null
+  const { period_start, period_end } = details.data
   return { period_start, period_end }
 }
 
@@ -34,7 +37,8 @@ export function subscriptionFormField(error: unknown): SubscriptionField | null 
 /** The locale key of a refusal the subscription screens explain in their own words; null for one the generic message covers. */
 export function subscriptionRefusalKey(error: unknown): string | null {
   const failure = error as Refusal | null
-  const reason = failure ? reasonOf(failure) : undefined
+  // A `period_changed` without its period has no dates to say: it is worded as any other conflict.
+  const reason = !failure || (reasonOf(failure) === 'period_changed' && !subscriptionChangedPeriod(failure)) ? undefined : reasonOf(failure)
   if (failure?.status === 409 && failure.code === 'conflict') return isOneOf(CONFLICT_REASONS, reason) ? `subscriptions.errors.conflict.${reason}` : 'subscriptions.errors.conflict.other'
   if (failure?.status === 422) {
     if (isOneOf(INVALID_REASONS, reason)) return `subscriptions.errors.invalid.${reason}`

@@ -38,6 +38,9 @@ describe('subscriptionChangedPeriod', () => {
     expect(subscriptionChangedPeriod(changed)).toEqual({ period_start: '2027-01-01', period_end: '2027-01-31' })
     expect(subscriptionChangedPeriod(conflict('nothing_due'))).toBeNull()
     expect(subscriptionChangedPeriod(null)).toBeNull()
+    const empty = conflict('period_changed')
+    expect(subscriptionChangedPeriod(empty)).toBeNull()
+    expect(subscriptionRefusalKey(empty)).toBe('subscriptions.errors.conflict.other')
   })
 })
 

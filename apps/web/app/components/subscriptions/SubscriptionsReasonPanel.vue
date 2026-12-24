@@ -11,7 +11,7 @@ import { useSubscriptionAction, type SubscriptionActionRequest } from '@/composa
 // resuming the renewal, settling by hand (activate, cover) and ending. The reason is kept in the activity log. Ending says it is
 // final. The server judges the state, so a refusal is shown in simple words here and nothing changes. `done` fires after the
 // server accepted the move and the record is already replaced. A settlement names the period shown when the panel opened; if the
-// server says that period changed, the panel can no longer be confirmed, and a toast says it when the reload closed the panel.
+// server says that period changed, the panel can no longer be confirmed. A refusal whose reload closed the panel is a toast.
 const props = defineProps<{ subscription: Subscription; kind: SubscriptionReasonAction | 'foundingEnd' }>()
 const emit = defineEmits<{ done: []; cancel: [] }>()
 const { t } = useI18n()
@@ -42,7 +42,7 @@ function request(): SubscriptionActionRequest {
   const id = props.subscription.id
   const trimmed = reason.value.trim()
   if (props.kind === 'foundingEnd') return { id, action: 'foundingEnd', body: { reason: trimmed, founding_ends_on: day.value! } }
-  if (props.kind === 'activate' || props.kind === 'cover') return { id, action: props.kind, body: { reason: trimmed, period_start: seenPeriod!.period_start } }
+  if (props.kind === 'activate' || props.kind === 'cover') return { id, action: props.kind, body: { reason: trimmed, ...seenPeriod! } }
   return { id, action: props.kind, body: { reason: trimmed } }
 }
 
@@ -59,7 +59,8 @@ async function proceed() {
     emit('done')
   } catch (error) {
     failure.value = error
-    if (closed && changed.value) toast.add({ title: message.value, color: 'error' })
+    // The reload after a refusal can close the panel before the refusal gets here; without the toast it reads as success.
+    if (closed) toast.add({ title: message.value, color: 'error' })
   }
 }
 </script>
