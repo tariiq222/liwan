@@ -11,6 +11,7 @@ import { Pool } from 'pg'
 import { TENANT_DELETION_HOLD_HOURS } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
 import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import { attention } from '../commercial/attention.js'
 import { withdrawDeletion, requestDeletion, markDueDeletions } from '../commercial/tenant-deletion.js'
 import { runTenantDeletions, queueLastCalls, tenantDeletionMode, type TenantDeletionDeps } from '../commercial/tenant-deletion-run.js'
@@ -1055,7 +1056,11 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       expect((await steps(f)).reinstate).toMatchObject({ state: 'done' })
       expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
       expect(await req(f)).toMatchObject({ state: 'withdrawn', stuck_code: null })
-    } finally { await pool.query('DELETE FROM workspace_maintenance WHERE control_tenant_id=$1', [f.tenant]) }
+    } finally {
+      await pool.query('DELETE FROM workspace_maintenance WHERE control_tenant_id=$1', [f.tenant])
+      // A withdrawal is a fact the owner alerts of a later file would announce.
+      await removeAuditEvents(pool, 'subject=ANY($1)', [[f.customer, f.tenant]])
+    }
   })
 
   it('defers while the workspace is closed for maintenance: nothing is stopped or deleted, and the request goes on once it is open', async () => {
