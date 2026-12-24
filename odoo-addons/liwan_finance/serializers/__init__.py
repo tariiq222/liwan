@@ -13,6 +13,7 @@ from . import (
     invoice,
     journal,
     mis,
+    paid_invoice,
     parsing,
     partner,
     payment,
