@@ -36,7 +36,7 @@ const noteBlock = (line: Bi): MailBlock => ({ type: 'note', ...line })
 
 const WHAT_IS_DELETED: Bi = {
   ar: 'عند بدء الحذف نحذف بيانات المساحة وملفاتها ونسخها الاحتياطية، ولا يمكن استرجاعها. نحتفظ بالفواتير وسجلات الدفع للمحاسبة.',
-  en: 'When the deletion starts we delete the workspace\'s data, files and backups, and they cannot be recovered. We keep invoices and payment records for accounting.',
+  en: 'When the deletion starts we delete the workspace data, files and backups, and they cannot be recovered. We keep invoices and payment records for accounting.',
 }
 /** Said together wherever backups are claimed deleted: an update's temporary snapshot and the control plane's own database backups outlive the deletion. */
 const WHAT_REMAINS: Bi[] = [
