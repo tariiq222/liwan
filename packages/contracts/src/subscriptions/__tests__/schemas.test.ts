@@ -146,8 +146,17 @@ describe('session bodies', () => {
       expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason }).success, reason).toBe(true)
     }
     expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason: 'ended' }).success).toBe(false)
-    const none = { ...details, reason: 'period_mismatch', period_start: null, period_end: null }
-    expect(SubscriptionSettleRefusalDetailsSchema.parse(none)).toEqual(none)
+    const none = { ...details, period_start: null, period_end: null }
+    for (const reason of ['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch']) {
+      expect(SubscriptionSettleRefusalDetailsSchema.parse({ ...none, reason })).toEqual({ ...none, reason })
+      for (const key of ['period_start', 'period_end']) {
+        expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason, [key]: null }).success, `${reason} ${key}`).toBe(false)
+      }
+    }
+    for (const nulls of [none, { ...details, period_start: null }, { ...details, period_end: null }]) {
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse(nulls).success).toBe(false)
+    }
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...none, reason: 'nothing_due', extra: 1 }).success).toBe(false)
     expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, requested_period_start: null }).success).toBe(false)
     expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, extra: 1 }).success).toBe(false)
     for (const key of Object.keys(details)) {

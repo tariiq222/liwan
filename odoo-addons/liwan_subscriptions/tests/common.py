@@ -35,7 +35,7 @@ def period_json(period):
 
 
 def refusal_json(reason, requested, covered):
-    """The details of a 409 of activate or cover: the ``requested`` period and the ``covered`` one (None: there is none)."""
+    """The details of a 409 of activate or cover: the ``requested`` period and the ``covered`` one (None: both actions are refused)."""
     start, end = requested
     return {
         'reason': reason, 'requested_period_start': start.isoformat(), 'requested_period_end': end.isoformat(),

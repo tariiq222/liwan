@@ -149,7 +149,7 @@ class TestOneSettlementPerRequestAcrossTransactions(CommittedCustomerCase):
     def test_two_identical_activations_settle_one_period_and_the_other_is_409(self):
         first = billing_period(self.today)
         self.race('activate', first)
-        self.assertEqual(self.replay_details('activate', first), refusal_json('not_activatable', first, billing_period(self.today, 1)))
+        self.assertEqual(self.replay_details('activate', first), refusal_json('not_activatable', first, None))
         self.assertEqual(self.settled(), [first])
 
     def test_two_identical_covers_settle_one_period_and_the_other_is_409(self):
@@ -160,7 +160,7 @@ class TestOneSettlementPerRequestAcrossTransactions(CommittedCustomerCase):
         # The last day of the second period: covered today, the third one is due at midnight.
         self.today = second[1]
         self.race('cover', second)
-        self.assertEqual(self.replay_details('cover', second), refusal_json('nothing_due', second, third))
+        self.assertEqual(self.replay_details('cover', second), refusal_json('nothing_due', second, None))
         self.today = third[0]
         self.assertEqual(self.replay_details('cover', second), refusal_json('period_changed', second, third))
         self.assertEqual(self.settled(), [first, second])
@@ -173,7 +173,7 @@ class TestOneSettlementPerRequestAcrossTransactions(CommittedCustomerCase):
         self.today = second[1] + timedelta(days=1)
         lapsed, following = billing_period(self.today), billing_period(self.today, 1)
         self.race('cover', lapsed)
-        self.assertEqual(self.replay_details('cover', lapsed), refusal_json('nothing_due', lapsed, following))
+        self.assertEqual(self.replay_details('cover', lapsed), refusal_json('nothing_due', lapsed, None))
         self.today = following[0]
         self.assertEqual(self.replay_details('cover', lapsed), refusal_json('period_changed', lapsed, following))
         self.assertEqual(self.settled(), [first, lapsed])

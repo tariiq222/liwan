@@ -55,7 +55,7 @@ class SettlePeriodCase(SubscriptionEventsCase):
 
     def assert_refused(self, subscription, action, period, reason, covered):
         """The request is a 409 whose details are exactly ``reason``, the requested ``period`` and ``covered``, the one a
-        settlement would cover now (None when there is none), and it writes nothing."""
+        settlement would cover now (None when both actions are refused), and it writes nothing."""
         before = self.rows(subscription)
         body = self.settle(subscription, action, period, expect=409)
         self.assertEqual((body['code'], body['details']), ('conflict', refusal_json(reason, period, covered)))
@@ -97,9 +97,9 @@ class SettlePeriodCase(SubscriptionEventsCase):
         """The grace clock never ran: the first step only starts it, so the calendar holds."""
         return self.founding(days=45, cycle='yearly'), 'activate', billing_period(self.START, months=12)
 
-    def activate_suspension_due(self, invoiced=False):
+    def activate_suspension_due(self, invoiced=False, subscription=None):
         """The grace is over and the hourly run has not suspended the subscription yet: the action does it first."""
-        subscription = self.founding(invoiced)
+        subscription = subscription or self.founding(invoiced)
         subscription._liwan_settle_timers()
         self.today = self.day(1, subscription.grace_ends_on)
         return subscription, 'activate', billing_period(self.today)
@@ -129,6 +129,9 @@ class SettlePeriodCase(SubscriptionEventsCase):
         self.today = self.day(1, second[1])
         return subscription, action, billing_period(self.today)
 
+    def activate_active_suspension_due(self, invoiced=False):
+        return self.activate_suspension_due(subscription=self.cover(invoiced)[0])
+
     def cover_invoiced_in_advance(self):
         subscription = self.active()
         self.today = self.day(-10, subscription.renewal_date)
@@ -146,6 +149,7 @@ class SettlePeriodCase(SubscriptionEventsCase):
         for name, build in (
             ('founding', self.activate_founding), ('founding, days late', lambda invoiced: self.activate_founding(invoiced, 5)),
             ('founding, period over', self.activate_founding_lapsed), ('founding, suspension due', self.activate_suspension_due),
+            ('active, suspension due', self.activate_active_suspension_due),
             ('suspended', self.activate_suspended), ('active, first day', self.cover),
             ('active, in the period', lambda invoiced: self.cover(invoiced, 5)), ('active, last day', self.cover_last_day),
             ('active, period over', self.cover_lapsed),
@@ -175,33 +179,215 @@ class TestTheSettledPeriodIsTheShownOne(SettlePeriodCase):
                 self.assertEqual((answer['status'], answer['paid_until']), ('active', end.isoformat()))
                 self.assertEqual(self.last_charge(subscription), ('manual', covered))
                 self.assertEqual(len(subscription.charge_ids), charges + 1)
-                # The same request again settles nothing: the coverage lasts, and it is told the period that comes next.
+                # The same request again settles nothing: the coverage lasts, so there is no period to settle.
                 following = billing_period(
                     subscription.anchor_date or subscription.founding_ends_on, 2 if action == 'cover' and not subscription.anchor_date else 1,
                     months=12 if subscription.cycle == 'yearly' else 1,
                 )
                 self.assertEqual(following[0], subscription.renewal_date)
                 again = 'not_activatable' if action == 'activate' else 'nothing_due'
-                self.assert_refused(subscription, action, covered, again, following)
+                self.assertIsNone(answer['settle_period'])
+                self.assert_refused(subscription, action, covered, again, None)
                 # Nor once the next period is due.
                 self.today = following[0]
                 self.assertEqual(self.shown(subscription), period_json(following))
                 self.assert_changed(subscription, 'cover', covered, following)
 
-    def test_the_period_moves_with_the_coverage_and_an_invoice_in_advance_keeps_it(self):
+    def test_a_period_is_shown_from_the_day_it_is_due_until_it_is_paid(self):
         subscription = self.make()
         first = billing_period(subscription.founding_ends_on)
-        self.assertEqual(self.shown(subscription), period_json(first))
+        self.assertIsNone(self.shown(subscription))
         charge = self.bill(subscription)
-        self.assertEqual(self.shown(subscription), period_json(first))
+        self.assertIsNone(self.shown(subscription))
         self.today = first[0]
+        self.assertEqual(self.shown(subscription), period_json(first))
         subscription._liwan_report_invoice_paid(charge.invoice_id)
+        self.assertIsNone(self.shown(subscription))
+        self.today = first[1]
+        self.assertIsNone(self.shown(subscription))
+        self.today = self.day(1)
         self.assertEqual(self.shown(subscription), period_json(billing_period(first[0], 1)))
 
     def test_the_list_does_not_carry_the_period(self):
         self.make()
         for item in self.call(self.reader, 'GET', SUBSCRIPTIONS)['items']:
             self.assertNotIn('settle_period', item)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestThePageAndTheActionsAgree(SettlePeriodCase):
+    """Every state of a subscription, due timer steps included: the detail shows a period exactly when one of the two
+    actions accepts it, and shows the same one before and after the hourly run performs the due step."""
+
+    def setUp(self):
+        super().setUp()
+        self.linked = False
+        case = self
+        self.patch(type(self.env['liwan.subscription']), '_liwan_invoicing_linked', lambda record: case.linked)
+
+    def free_lines(self, **line):
+        return [{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 0.0, **line}]
+
+    def free_first_period(self, days=0):
+        """A first period with nothing to bill, ``days`` after its first day and not settled by the hourly run yet."""
+        lines = self.free_lines(unit_price=100.0, free_until=billing_period(self.START)[1])
+        subscription = self.make(founding_in=0, lines=lines if not days else self.free_lines())
+        self.today = self.day(days)
+        return subscription
+
+    def free_next_period(self, days=0):
+        subscription = self.active()
+        subscription._liwan_set_lines(self.free_lines(), 'free from now on')
+        self.today = self.day(days, subscription.renewal_date)
+        return subscription
+
+    def billed(self, subscription):
+        self.bill(subscription)
+        return subscription
+
+    def stopped(self, subscription, end_due=False):
+        subscription._liwan_stop_renewal('leaving')
+        if end_due:
+            self.today = self.day(1, subscription._liwan_coverage_end())
+        return subscription
+
+    def ended(self, invoiced):
+        subscription = self.founding(invoiced)
+        subscription._liwan_end('left')
+        return subscription
+
+    def suspension_over(self):
+        subscription = self.activate_suspended()[0]
+        self.today = self.day(1, subscription.suspension_ends_on)
+        return subscription
+
+    def misfit(self, subscription, assignment, table, where):
+        self.env.flush_all()
+        self.env.cr.execute(f'UPDATE {table} SET {assignment} WHERE {where} = %s', (subscription.id,))
+        self.env.invalidate_all()
+        return subscription
+
+    def grace_running(self):
+        subscription = self.cover()[0]
+        subscription._liwan_settle_timers()
+        self.assertTrue(subscription.grace_ends_on)
+        return subscription
+
+    def awaiting_invoice(self):
+        self.linked = True
+        return self.cover()[0]
+
+    def suspended_with_nothing_to_bill(self):
+        """The invoice was voided after the lines became free: a suspended subscription has no timer step for that."""
+        subscription = self.active()
+        self.today = subscription.renewal_date
+        charge = self.bill(subscription)
+        subscription._liwan_set_lines(self.free_lines(), 'free from now on')
+        self.activate_suspension_due(subscription=subscription)
+        subscription._liwan_settle_timers()
+        subscription._liwan_report_invoice_voided(charge.invoice_id)
+        self.assertEqual(subscription.status, 'suspended')
+        return subscription
+
+    def refused_states(self):
+        """The states both actions refuse, by name."""
+        return {
+            'founding': self.make,
+            'founding, invoiced in advance': lambda: self.billed(self.make()),
+            'founding, renewal stopped': lambda: self.stopped(self.make()),
+            'founding, end due': lambda: self.stopped(self.make(), end_due=True),
+            'founding, free first period due': self.free_first_period,
+            'founding, free first period over': lambda: self.free_first_period(45),
+            'active': self.active,
+            'active, invoiced in advance': lambda: self.billed(self.active()),
+            'active, renewal stopped': lambda: self.stopped(self.active()),
+            'active, end due': lambda: self.stopped(self.active(), end_due=True),
+            'active, free period due': self.free_next_period,
+            'active, free period over': lambda: self.free_next_period(45),
+            'active, charge not the next period': lambda: self.misfit(
+                self.cover(True)[0], 'period_end = period_end + 1', 'liwan_subscription_charge', 'settlement IS NULL AND subscription_id',
+            ),
+            'active, paid-until day ends no period': lambda: self.misfit(
+                self.cover()[0], 'paid_until = paid_until - 3', 'liwan_subscription', 'id',
+            ),
+            'suspended, end due': self.suspension_over,
+            'ended': lambda: self.ended(False),
+            'ended, invoiced': lambda: self.ended(True),
+        }
+
+    def accepted_states(self):
+        """The states one action accepts beyond ``allowed()``: ``(subscription, action)`` by name."""
+        return {
+            'active, grace running': lambda: (self.grace_running(), 'cover'),
+            'active, waiting for its invoice': lambda: (self.awaiting_invoice(), 'cover'),
+            'suspended, nothing to bill': lambda: (self.suspended_with_nothing_to_bill(), 'activate'),
+        }
+
+    def states(self):
+        """``(name, subscription, the action that is accepted or None)`` for every state, each on its own day."""
+        for name, subscription, action, _covered in self.allowed():
+            yield name, subscription, action
+        for name, build in self.accepted_states().items():
+            self.today, self.linked = self.START, False
+            yield (name, *build())
+        for name, build in self.refused_states().items():
+            self.today, self.linked = self.START, False
+            yield name, build(), None
+
+    def request(self, subscription, action, shown, expect):
+        return self.call(
+            self.activate_only, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/{action}', {'reason': 'cheque', **shown}, expect=expect,
+        )
+
+    def test_a_period_is_shown_exactly_when_an_action_accepts_it(self):
+        wrong = period_json(billing_period(self.START - timedelta(days=400)))
+        for name, subscription, accepted in self.states():
+            with self.subTest(state=name):
+                before = self.rows(subscription)
+                shown = self.shown(subscription)
+                self.assert_rows(subscription, before)
+                self.assertEqual(shown is not None, accepted is not None)
+                covered = shown or {'period_start': None, 'period_end': None}
+                # Naming another period, or the shown one through the other action, is refused with the shown one.
+                for action in ('activate', 'cover'):
+                    for named in filter(None, (wrong, shown)):
+                        if action == accepted and named == shown:
+                            continue
+                        details = self.request(subscription, action, named, 409)['details']
+                        self.assertEqual({key: details[key] for key in covered}, covered)
+                        self.assertEqual(details['reason'] == 'period_changed', action == accepted)
+                self.assert_rows(subscription, before)
+                if accepted:
+                    answer = self.request(subscription, accepted, shown, 200)
+                    self.assertEqual((answer['status'], answer['paid_until']), ('active', shown['period_end']))
+                    self.env.invalidate_all()
+                    settled = self.last_charge(subscription)
+                    self.assertEqual((settled[0], period_json(settled[1])), ('manual', shown))
+
+    def test_the_hourly_run_does_not_change_the_shown_period(self):
+        refused = self.refused_states()
+        for step, build in (
+            ('settle_free', refused['founding, free first period due']),
+            ('settle_free', refused['founding, free first period over']),
+            ('settle_free', refused['active, free period due']),
+            ('settle_free', refused['active, free period over']),
+            ('suspend', lambda: self.activate_suspension_due()[0]),
+            ('suspend', lambda: self.activate_active_suspension_due(True)[0]),
+            ('end_unrenewed', refused['founding, end due']),
+            ('end_unrenewed', refused['active, end due']),
+            ('end_suspension', refused['suspended, end due']),
+            ('period_mismatch', refused['active, paid-until day ends no period']),
+            ('start_grace', self.founding),
+            ('start_grace', lambda: self.cover(True)[0]),
+            ('await_invoice', self.awaiting_invoice),
+        ):
+            self.today, self.linked = self.START, False
+            subscription = build()
+            with self.subTest(step=step, state=subscription.status):
+                shown = self.shown(subscription)
+                self.assertEqual(subscription._liwan_settle_timers(), [(subscription, step)])
+                self.env.flush_all()
+                self.assertEqual(self.shown(subscription), shown)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -248,13 +434,16 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
     def test_a_state_that_does_not_allow_the_action_is_named_before_the_period(self):
         wrong = billing_period(self.START - timedelta(days=400))
         founding = self.make()
-        first = billing_period(founding.founding_ends_on)
-        self.assert_refused(founding, 'cover', wrong, 'not_active', first)
-        self.assert_refused(founding, 'activate', wrong, 'founding_not_ended', first)
+        self.assert_refused(founding, 'cover', wrong, 'not_active', None)
+        self.assert_refused(founding, 'activate', wrong, 'founding_not_ended', None)
+        self.today = founding.founding_ends_on
+        self.assert_refused(founding, 'cover', wrong, 'not_active', billing_period(self.today))
+        self.today = self.START
         active = self.active()
-        second = billing_period(active.founding_ends_on, 1)
-        self.assert_refused(active, 'cover', wrong, 'nothing_due', second)
-        self.assert_refused(active, 'activate', wrong, 'not_activatable', second)
+        self.assert_refused(active, 'cover', wrong, 'nothing_due', None)
+        self.assert_refused(active, 'activate', wrong, 'not_activatable', None)
+        self.today = active.renewal_date
+        self.assert_refused(active, 'activate', wrong, 'not_activatable', billing_period(active.founding_ends_on, 1))
 
     def test_a_suspended_subscription_names_its_period_and_an_ended_one_none(self):
         suspended, _action, covered = self.activate_suspended()
@@ -280,8 +469,6 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
         founding = self.make()
         founding._liwan_stop_renewal('leaving')
         first = billing_period(founding.founding_ends_on)
-        self.today = self.day(-1, first[0])
-        self.assertEqual(self.shown(founding), period_json(first))
         self.today = first[0]
         self.assert_nothing_to_cover(founding, first)
         self.assertEqual(founding.status, 'founding')
@@ -309,7 +496,8 @@ class TestTheStateRefusalsComeFirst(SettlePeriodCase):
         self.env.invalidate_all()
         charged = (second[0], second[1] + timedelta(days=1))
         for named in (charged, second, billing_period(self.START)):
-            self.assert_refused(subscription, action, named, 'period_mismatch', charged)
+            self.assert_refused(subscription, action, named, 'period_mismatch', None)
+        self.assertIsNone(self.shown(subscription))
 
     def test_a_paid_until_day_that_ends_no_period_shows_none_and_stays_a_mismatch(self):
         subscription = self.active()

@@ -211,18 +211,20 @@ the coverage; any other charge is stamped, logged and announced (`mismatch`) and
 unsettled charge that has no live invoice from today's lines and period before it settles it.
 
 A manual settlement names the period it means by its first and last day (`period_start` and `period_end`, both required).
-`_liwan_settle_period()` answers the period the settlement covers: the period of the invoice that waits for its payment, else
-the one after the coverage, re-anchored to today by the rule the settlement itself uses (`_liwan_covered_period()`). The detail
-shows it as `settle_period`, counting an end or a suspension that is due and not yet performed. Under the row lock and after
-the state refusals, any other start or end is refused with 409 `period_changed`, before anything is written, so a repeated or
-stale request never settles a period it did not name. A re-anchored period starts today, so a request sent after midnight is
-refused.
+`_liwan_settle_answer()` is the one judge of the two actions and of the detail: it says why each action is refused, and which
+period the accepted one covers: the period after the coverage (the invoice that waits for its payment must bill it),
+re-anchored to today by the rule the settlement itself uses (`_liwan_covered_period()`). The detail shows that period as
+`settle_period`, judged as if the due timer step were already done (`_liwan_state_after()`), because the actions perform that
+step first; the read itself writes nothing. Under the row lock and after the state refusals, any other start or end is refused
+with 409 `period_changed`, before anything is written, so a repeated or stale request never settles a period it did not name. A
+re-anchored period starts today, so a request sent after midnight is refused.
 
 Every 409 of the two actions (`founding_not_ended`, `not_activatable`, `not_active`, `nothing_due`, `period_mismatch`,
 `period_changed`) names both periods in `details`: `requested_period_start` and `requested_period_end` as the request gave them,
-and `period_start` and `period_end`, the period a settlement would cover now. Both are null, like `settle_period`, when nothing
-can be covered: the subscription has ended (or its end is due), the paid-until day ends no period, or the period passes the end
-of the calendar.
+and `period_start` and `period_end`, the period a settlement would cover now. Both are null, like `settle_period`, exactly when
+both actions are refused: before the first billing day, while nothing is overdue, when the due period has nothing to bill (the
+timer step settles it), when the subscription has ended or its end is due, and when the due charge or the paid-until day does
+not fit the periods. They are never null for `period_changed`.
 
 ### What the billing bridge calls (all on `liwan.subscription`)
 

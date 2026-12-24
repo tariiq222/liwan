@@ -15,7 +15,6 @@ from .errors import conflict, invalid
 from .integration_registry import EVENT_CREATED
 from .periods import CYCLES
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
-from .subscription_timers import END_SUSPENSION, END_UNRENEWED, SUSPEND
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
@@ -204,71 +203,63 @@ class LiwanSubscriptionActions(models.Model):
         self._liwan_log('renewal', 'seller', reason, detail='resumed')
         return self
 
-    def _liwan_settle_period(self, today, suspended):
-        """``(start, end)`` of the period a manual settlement on ``today`` covers: the period of the invoice that waits
-        for its payment, else the one after the coverage, re-anchored as the settlement does it. None when the
-        subscription has ended, the paid-until day ends no period or the period passes the calendar's end. A pure read."""
-        if self.status == 'ended':
-            return None
+    def _liwan_settle_answer(self, today, step=None):
+        """What a manual settlement on ``today`` meets once the due timer ``step`` is performed: ``(refusals, period)``.
+        ``refusals`` holds the ``(reason, message)`` that refuses ``activate`` and ``cover``, None for the one that is
+        accepted; ``period`` is the ``(start, end)`` that one covers, None when both are refused. The one judge of the
+        two actions and of the detail. A pure read."""
+        self.ensure_one()
+        status, overdue = self._liwan_state_after(step, today)
+        activate = cover = blocked = None
+        if status == 'founding' and today < self.founding_ends_on:
+            activate = ('founding_not_ended', 'the founding period has not ended')
+        elif status not in ('founding', 'suspended'):
+            activate = ('not_activatable', 'only a founding or suspended subscription is activated')
+        if status != 'active':
+            cover = ('not_active', 'only an active subscription is covered')
+        elif not overdue:
+            cover = ('nothing_due', 'no payment is overdue')
+        if activate and cover:
+            return {'activate': activate, 'cover': cover}, None
         charge = self._liwan_unsettled_charge()
-        due = (charge.period_start, charge.period_end) if charge.invoice_id else self._liwan_expected_period(strict=False)
-        return due and self._liwan_covered_period(*due, today, suspended)[:2]
+        expected = self._liwan_expected_period(strict=False)
+        if expected is None or (charge.invoice_id and (charge.period_start, charge.period_end) != expected):
+            blocked = ('period_mismatch', 'the due charge is not the period after the coverage')
+        elif not charge.invoice_id and not self._liwan_due_charge(today):
+            blocked = ('nothing_due', 'no payment is due')
+        period = None if blocked else self._liwan_covered_period(*expected, today, status == 'suspended')[:2]
+        return {'activate': activate or blocked, 'cover': cover or blocked}, period
 
     def _liwan_offered_period(self):
-        """The period a manual settlement asked for now would cover, for the reader to name in the request. The action
-        first performs the due timer step, so an end or a suspension that is due already counts."""
+        """The period a manual settlement asked for now would cover, for the reader to name in the request; None when both
+        actions would be refused. The action first performs the due timer step, so that step already counts."""
         self.ensure_one()
         today = self._liwan_today(self.company_id)
-        decision = self._liwan_timer_decision(today)
-        if decision in (END_SUSPENSION, END_UNRENEWED):
-            return None
-        return self._liwan_settle_period(today, self.status == 'suspended' or decision == SUSPEND)
-
-    def _liwan_refuse_settle(self, reason, message, today, requested):
-        """409 ``conflict`` of a manual settlement: ``details`` name the period the request means and the one a settlement
-        would cover now (both days None when there is none)."""
-        start, end = self._liwan_settle_period(today, self.status == 'suspended') or (None, None)
-        conflict(
-            reason, message,
-            requested_period_start=requested[0].isoformat(), requested_period_end=requested[1].isoformat(),
-            period_start=start and start.isoformat(), period_end=end and end.isoformat(),
-        )
+        return self._liwan_settle_answer(today, self._liwan_timer_decision(today))[1]
 
     def _liwan_manual_settle(self, reason, mode, period_start, period_end):
         """Settle the due period by hand. ``activate``: a founding subscription after its first billing day, or a
         suspended one, becomes active; ``cover``: an active subscription whose payment is overdue is covered.
         ``period_start`` and ``period_end`` name the period the caller means: 409 ``period_changed`` when the settlement
-        would cover another one, so a repeated or stale request never settles an unnamed period."""
+        would cover another one, so a repeated or stale request never settles an unnamed period. The ``details`` of every
+        409 name the requested period and the one a settlement would cover now (both days None when there is none)."""
         reason = clean_reason(reason)
         self._liwan_begin()
         today = self._liwan_today(self.company_id)
-        requested = (period_start, period_end)
-        if mode == 'activate':
-            if self.status == 'founding' and today < self.founding_ends_on:
-                self._liwan_refuse_settle('founding_not_ended', 'the founding period has not ended', today, requested)
-            if self.status not in ('founding', 'suspended'):
-                self._liwan_refuse_settle(
-                    'not_activatable', 'only a founding or suspended subscription is activated', today, requested,
-                )
-        else:
-            if self.status != 'active':
-                self._liwan_refuse_settle('not_active', 'only an active subscription is covered', today, requested)
-            if not self._liwan_is_overdue(today):
-                self._liwan_refuse_settle('nothing_due', 'no payment is overdue', today, requested)
-        charge = self._liwan_unsettled_charge()
-        expected = self._liwan_expected_period(strict=False)
-        if expected is None or (charge.invoice_id and (charge.period_start, charge.period_end) != expected):
-            self._liwan_refuse_settle('period_mismatch', 'the due charge is not the period after the coverage', today, requested)
-        due = None if charge.invoice_id else self._liwan_due_charge(today)
-        if not charge.invoice_id and not due:
-            self._liwan_refuse_settle('nothing_due', 'no payment is due', today, requested)
-        if self._liwan_settle_period(today, self.status == 'suspended') != requested:
-            self._liwan_refuse_settle(
-                'period_changed', 'the settlement would cover another period than the one the request names', today, requested,
+        refusals, period = self._liwan_settle_answer(today)
+        refused = refusals[mode]
+        if not refused and period != (period_start, period_end):
+            refused = ('period_changed', 'the settlement would cover another period than the one the request names')
+        if refused:
+            start, end = period or (None, None)
+            conflict(
+                *refused, requested_period_start=period_start.isoformat(), requested_period_end=period_end.isoformat(),
+                period_start=start and start.isoformat(), period_end=end and end.isoformat(),
             )
-        if due:
+        charge = self._liwan_unsettled_charge()
+        if not charge.invoice_id:
             # No live invoice: the charge row, if a voided invoice left one, is rebuilt from today's lines and period.
-            charge = self._liwan_new_charge(due)
+            charge = self._liwan_new_charge(self._liwan_due_charge(today))
         self._liwan_settle_charge(charge, 'manual', 'seller', reason, today)
         return self
 

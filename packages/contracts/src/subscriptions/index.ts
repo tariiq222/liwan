@@ -156,7 +156,7 @@ export const SubscriptionRefundSchema = z.object({
   reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding']),
 }).strict()
 
-/** The period a manual activation or cover asked for now would cover (from today when the subscription is suspended or the due period is over); the request names both days. */
+/** The period the manual activation or cover the server would accept now covers (from today when the subscription is suspended or the due period is over); the request names both days. */
 export const SubscriptionSettlePeriodSchema = z.object({ period_start: IsoDay, period_end: IsoDay }).strict()
 
 export const SubscriptionSchema = SubscriptionSummarySchema.extend({
@@ -177,7 +177,7 @@ export const SubscriptionSchema = SubscriptionSummarySchema.extend({
   refund_due_at: UtcTimestamp.nullable(),
   lines: z.array(SubscriptionLineSchema),
   charges: z.array(SubscriptionChargeSchema),
-  /** Null when nothing can be covered: the subscription has ended or its end is due, the paid-until day ends no billing period, or the period passes the year 9999. */
+  /** Null exactly when both activate and cover would be refused: nothing is due yet, nothing is left to bill, the subscription has ended or its end is due, or the charge does not fit the periods. */
   settle_period: SubscriptionSettlePeriodSchema.nullable(),
   refund: SubscriptionRefundSchema,
   created_at: UtcTimestamp.nullable(),
@@ -280,14 +280,22 @@ export const SubscriptionReasonBodySchema = z.object({ reason: Reason }).strict(
 /** Body of activate and cover: the first and last day of the period the user saw (`settle_period`). */
 export const SubscriptionSettleBodySchema = SubscriptionSettlePeriodSchema.extend({ reason: Reason }).strict()
 
-/** `details` of every 409 `conflict` of activate and cover: why, the period the body named, and the one a settlement would cover now (as `settle_period`; both days null when there is none, never for `period_changed`). Nothing was written. */
-export const SubscriptionSettleRefusalDetailsSchema = z.object({
-  reason: z.enum(['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed']),
+const SettleRefusalReasonSchema = z.enum(['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed'])
+const SettleRefusalSchema = z.object({
+  reason: SettleRefusalReasonSchema,
   requested_period_start: IsoDay,
   requested_period_end: IsoDay,
-  period_start: IsoDay.nullable(),
-  period_end: IsoDay.nullable(),
+  period_start: IsoDay,
+  period_end: IsoDay,
 }).strict()
+
+/** `details` of every 409 `conflict` of activate and cover: why, the period the body named, and the one a settlement would cover now (as `settle_period`; both days null when both actions are refused, so never for `period_changed`). Nothing was written. */
+export const SubscriptionSettleRefusalDetailsSchema = z.union([
+  SettleRefusalSchema,
+  SettleRefusalSchema.extend({
+    reason: SettleRefusalReasonSchema.exclude(['period_changed']), period_start: z.null(), period_end: z.null(),
+  }).strict(),
+])
 
 // ---- Settings (`/api/v1/subscriptions/settings`) ----
 
