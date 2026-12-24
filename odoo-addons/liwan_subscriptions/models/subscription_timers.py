@@ -154,8 +154,8 @@ class LiwanSubscriptionTimers(models.Model):
     @api.model
     def _liwan_run_timers(self):
         """The hourly run: every live subscription settles its due step and sends its due notices, every running delivery
-        clock is judged (an ended subscription's until it is marked), and the mark of money that arrived after an end is
-        announced if nobody was told yet and dropped once that money is gone, each inside a savepoint (a failing one is
+        clock is judged, an ended subscription's too, and money that arrived after an end is announced if nobody was told yet
+        and its mark dropped once nothing is left, each inside a savepoint (a failing one is
         logged and the rest still run), and the progress is committed in batches. While the feature is closed it only holds
         the delivery clocks."""
         if not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
@@ -164,9 +164,7 @@ class LiwanSubscriptionTimers(models.Model):
         cron = self.env['ir.cron']
         self._liwan_send_ended_notices()
         ids = self.search([
-            '|', '|', ('status', '!=', 'ended'),
-            '&', ('delivery_failed_at', '!=', False), ('refund_due_at', '=', False),
-            '&', ('delivery_failed_at', '=', False), ('refund_due_at', '!=', False),
+            '|', '|', ('status', '!=', 'ended'), ('delivery_failed_at', '!=', False), ('refund_due_at', '!=', False),
         ], order='id').ids
         cron._commit_progress(remaining=len(ids))
         for start in range(0, len(ids), BATCH):
@@ -177,8 +175,8 @@ class LiwanSubscriptionTimers(models.Model):
                             subscription._liwan_settle_timers()
                             if subscription.status != 'ended':
                                 subscription._liwan_send_reminders()
-                            subscription._liwan_settle_delivery_clock()
                             subscription._liwan_settle_payment_on_ended()
+                            subscription._liwan_settle_delivery_clock()
                 except Exception:
                     _logger.exception('subscription %s timers failed', subscription.id)
             if cron._commit_progress(len(ids[start:start + BATCH])) <= 0:

@@ -9,27 +9,20 @@ class LiwanSubscription(models.Model):
     # What is left of the payments that prepay this subscription. Computed elevated: whoever posts an invoice learns that
     # there is money for it, and one who cannot reach that money is refused instead of posting the invoice as unpaid.
     liwan_prepayment_line_ids = fields.Many2many('account.move.line', compute='_compute_liwan_prepayment', compute_sudo=True)
-    # Whether prepaid money may still go back that no paid charge counts: it is open, or on the invoice of another charge.
-    liwan_prepayment_refundable = fields.Boolean(compute='_compute_liwan_prepayment', compute_sudo=True)
+    unclaimed_payment = fields.Boolean(compute='_compute_liwan_prepayment')
 
     def _compute_liwan_prepayment(self):
         for subscription in self:
             payments = self.env['account.payment'].search([('liwan_subscription_id', '=', subscription.id)])
-            subscription.liwan_prepayment_line_ids = payments._liwan_open_receivables().filtered(lambda line: line.amount_residual < 0)
-            unpaid = subscription.charge_ids.filtered(lambda charge: charge.settlement != 'paid')
-            kept = payments._liwan_kept_by_invoices(unpaid.mapped('invoice_id'))
-            subscription.liwan_prepayment_refundable = (
-                bool(subscription.liwan_prepayment_line_ids) or subscription.currency_id.compare_amounts(kept, 0.0) > 0
-            )
+            left = payments._liwan_open_receivables().filtered(lambda line: line.amount_residual < 0)
+            kept = payments._liwan_kept_by_invoices(subscription._liwan_owing_charges().mapped('invoice_id'))
+            subscription.liwan_prepayment_line_ids = left
+            subscription.unclaimed_payment = bool(left) or subscription.currency_id.compare_amounts(kept, 0.0) > 0
 
     def _liwan_with_fresh_prepayment(self):
         """This subscription with its prepayment read again: neither a payment nor a reconciliation invalidates it."""
-        self.invalidate_recordset(['liwan_prepayment_line_ids', 'liwan_prepayment_refundable'])
+        self.invalidate_recordset(['liwan_prepayment_line_ids'])
         return self
-
-    def _liwan_holds_unclaimed_payment(self):
-        """Prepaid money that is left and that no paid charge counts."""
-        return self._liwan_with_fresh_prepayment().liwan_prepayment_refundable
 
     def _liwan_report_invoice_created(self, due, invoice_id):
         """The invoice of the charge takes the prepayment as it is posted. An error is not caught: a prepaid invoice

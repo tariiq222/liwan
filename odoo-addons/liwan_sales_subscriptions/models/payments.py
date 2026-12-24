@@ -45,8 +45,11 @@ class PaymentTransaction(models.Model):
             subscription._liwan_payment_given_back()
 
     def _liwan_settle_own_refunds(self):
-        """Reconcile what was given back of this payment with it, so only the money kept prepays."""
+        """Reconcile what was given back of this payment with it, then with the other money its subscription holds: Sales records
+        a refund on the newest payment, whose money an invoice may have taken. So only the money kept prepays."""
         self.ensure_one()
-        refunds = self.child_transaction_ids.filtered(lambda tx: tx.operation == 'refund' and tx.state == 'done')
-        if refunds.payment_id:
-            (self | refunds).payment_id._liwan_open_receivables().reconcile()
+        refunds = self.child_transaction_ids.filtered(lambda tx: tx.operation == 'refund' and tx.state == 'done').payment_id
+        others = self.payment_id.liwan_subscription_id._liwan_with_fresh_prepayment().liwan_prepayment_line_ids.payment_id
+        for held in (self.payment_id, others):
+            if refunds._liwan_open_receivables():
+                (held | refunds)._liwan_open_receivables().reconcile()

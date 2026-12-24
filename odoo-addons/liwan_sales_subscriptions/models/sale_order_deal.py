@@ -175,11 +175,11 @@ class SaleOrder(models.Model):
         self._liwan_prepay_subscription()
 
     def _liwan_prepay_subscription(self):
-        """Hand the recorded payments of this confirmed order to the subscription it opened, once each. It is locked before
-        they are written, so an invoice being posted and a payment being handed over never miss each other: the later one
+        """Hand the recorded payments of this order, even a cancelled one, to the subscription it opened, once each. It is locked
+        before they are written, so an invoice being posted and a payment being handed over never miss each other: the later one
         fails serialization and runs again on what the first one left."""
         self.ensure_one()
-        if self.state != 'sale' or not self.liwan_subscription_id:
+        if not self.liwan_subscription_id:
             return
         # Sales elevates this read (``_liwan_own_payments``): whoever confirms holds no right on payments. All below stays in it.
         received = self._liwan_own_payments(('done',)).filtered(

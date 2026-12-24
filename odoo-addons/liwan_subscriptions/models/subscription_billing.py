@@ -131,7 +131,7 @@ class LiwanSubscriptionBilling(models.Model):
         billing day, it may not."""
         self.ensure_one()
         paid_on_ended = self.charge_ids.filtered(lambda charge: charge.paid_on_ended and not charge.refunded_on)
-        if self.status == 'ended' and (paid_on_ended or (self.payment_on_ended_due and self._liwan_holds_unclaimed_payment())):
+        if self.status == 'ended' and (paid_on_ended or (self._liwan_late_payment() and self._liwan_refund_left())):
             return {'allowed': True, 'reason': 'payment_on_ended'}
         if self._liwan_today(self.company_id) < self.founding_ends_on:
             return {'allowed': True, 'reason': 'within_founding'}
@@ -340,12 +340,6 @@ class LiwanSubscriptionBilling(models.Model):
         subscription._liwan_clear_refund_mark()
         return APPLIED
 
-    def _liwan_refund_left(self):
-        """Whether what the refund mark stands for is still to be given back. The mark of money that arrived after the end
-        looks at that money alone: a charge paid and delivered before the end is not owed back."""
-        self.ensure_one()
-        return self._liwan_holds_unclaimed_payment() if self.payment_on_ended_due else self._liwan_has_refundable_payment()
-
     def _liwan_clear_refund_mark(self):
         """After a refund, under the lock of the caller: drop the refund mark when nothing is left to refund."""
         self.ensure_one()
@@ -366,27 +360,53 @@ class LiwanSubscriptionBilling(models.Model):
 
     # ---- money that arrives after the end ----
 
+    def _liwan_owing_charges(self):
+        """The charges whose invoice may hold money that goes back although it did not pay them: the unsettled ones, and those
+        settled by hand unless the subscription ended without a failed delivery, because that period was delivered."""
+        self.ensure_one()
+        delivered = self.status == 'ended' and not self.delivery_failed_at
+        return self.charge_ids.filtered(lambda charge: not charge.settlement or (charge.settlement != 'paid' and not delivered))
+
+    def _liwan_refund_left(self):
+        """Whether something is still to be given back: money no paid charge counts and, unless the subscription ended without a
+        failed delivery, a paid charge as well. One paid and delivered before the end is not owed back."""
+        self.ensure_one()
+        if self.status == 'ended' and not self.delivery_failed_at:
+            return self._liwan_holds_unclaimed_payment()
+        return self._liwan_has_refundable_payment()
+
     def _liwan_mark_payment_on_ended(self):
         """Money was just handed to this subscription, under the lock of the caller: when it has ended, what no paid charge
-        counts is due for refund at once, with no 72 hours to wait, and the team is told. A failed delivery whose paid charge
-        is not refunded keeps its clock and its mark, which count this money too. Nothing is announced while the feature is
+        counts is due for refund at once, with no 72 hours to wait, and the team is told. The clock of a failed delivery goes
+        on only when a period was invoiced and settled, which it may owe as well. Nothing is announced while the feature is
         closed: the hourly run does it when it opens."""
         self.ensure_one()
         if self.status != 'ended' or not self._liwan_holds_unclaimed_payment():
             return
-        if self.delivery_failed_at and self._liwan_has_paid_charge():
-            return
-        if not self.payment_on_ended_due:
-            self._liwan_write({'refund_due_at': self.refund_due_at or self._liwan_now(), 'delivery_failed_at': False})
-            self._liwan_log('refund_due', 'system', detail='payment on an ended subscription')
+        values = {'refund_due_at': self.refund_due_at or self._liwan_now()}
+        if not self.charge_ids.filtered(lambda charge: charge.settlement and charge.invoice_id and not charge.refunded_on):
+            values['delivery_failed_at'] = False
+        self._liwan_write(values)
+        self._liwan_log('refund_due', 'system', detail='payment on an ended subscription')
         if self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
             self._liwan_settle_payment_on_ended()
 
+    def _liwan_late_payment(self):
+        """The log row of the money that arrived last after the end, while it is what the refund mark stands for: nothing once
+        the mark is gone, or once the clock of a failed delivery made or confirmed it (a ``timer`` row)."""
+        self.ensure_one()
+        Log = self.env['liwan.subscription.log']
+        if not self.ended_refund_due:
+            return Log
+        last = Log.search([('subscription_id', '=', self.id), ('kind', '=', 'refund_due')], order='id desc', limit=1)
+        return last.filtered(lambda row: row.trigger == 'system')
+
     def _liwan_settle_payment_on_ended(self):
-        """Tell the team, once per mark, of the money that arrived after the end, or drop the mark when that money is gone (an
+        """Tell the team, once per arrival, of the money that arrived after the end, or drop the mark when nothing is left (an
         accountant paid it out or cancelled it, which reports nothing here)."""
         self.ensure_one()
-        if self.payment_on_ended_due:
+        arrival = self._liwan_late_payment()
+        if arrival:
             self._liwan_clear_refund_mark()
-        if self.payment_on_ended_due:
-            self.with_company(self.company_id)._liwan_notify_team('payment_on_ended', *self._liwan_episode_key(self.refund_due_at))
+        if arrival and self.refund_due_at:
+            self.with_company(self.company_id)._liwan_notify_team('payment_on_ended', arrival.at.date(), arrival.id)

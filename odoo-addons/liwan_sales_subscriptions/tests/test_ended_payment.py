@@ -51,6 +51,20 @@ class LateCaptureMoves(FailedDeliveryMoves, DealMoves):
             'refund': subscription._liwan_refund_allowed(),
         }
 
+    def paid_out(self, payment, amount):
+        """An accountant pays ``amount`` of ``payment`` out and allocates it to that payment."""
+        outbound = self.env['account.payment'].create({
+            'payment_type': 'outbound', 'partner_type': 'customer', 'partner_id': payment.partner_id.id,
+            'journal_id': payment.journal_id.id, 'currency_id': payment.currency_id.id, 'amount': amount,
+        })
+        outbound.action_post()
+        (payment | outbound)._liwan_open_receivables().reconcile()
+
+    def refund_in_sales(self, order, amount, reference='GW-LATE', expect=200):
+        response = self.api_as(self.refunder, 'POST', f'{ORDERS}/{order.id}/refunds', {'amount': amount, 'reference': reference})
+        self.assertEqual(response.status_code, expect, response.text)
+        self.env.invalidate_all()
+
     def assert_due(self, order, subscription, since, amount, notices=1):
         self.assertEqual(self.facts(order, subscription), {
             'refund_due_at': since, 'team_notices': notices, 'refundable_in_sales': amount, 'refund': PAYMENT_ON_ENDED,
@@ -81,20 +95,6 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.assert_due(order, subscription, since, amount)
         self.assertFalse(subscription.delivery_failed_at)
         self.assertEqual(subscription.log_ids.mapped('kind').count('refund_due'), 1)
-
-    def refund_in_sales(self, order, amount, reference='GW-LATE', expect=200):
-        response = self.api_as(self.refunder, 'POST', f'{ORDERS}/{order.id}/refunds', {'amount': amount, 'reference': reference})
-        self.assertEqual(response.status_code, expect, response.text)
-        self.env.invalidate_all()
-
-    def give_back(self, payment, amount):
-        """An accountant pays ``amount`` of ``payment`` out and allocates it to that payment."""
-        outbound = self.env['account.payment'].create({
-            'payment_type': 'outbound', 'partner_type': 'customer', 'partner_id': payment.partner_id.id,
-            'journal_id': payment.journal_id.id, 'currency_id': payment.currency_id.id, 'amount': amount,
-        })
-        outbound.action_post()
-        (payment | outbound)._liwan_open_receivables().reconcile()
 
     # ---- when it is due and who is told ----
 
@@ -129,7 +129,7 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.hourly_run(HOURS)
         marked = self.MOMENT + timedelta(hours=HOURS)
         self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((marked, self.MOMENT), (1, 0)))
-        self.assertEqual((order.liwan_refund_due_amount, self.told(subscription)), (0.0, 0))
+        self.assertEqual(self.told(subscription), 0)
         self.capture(tx, HOURS + 5)
         self.assert_due(order, subscription, marked, 450.0)
         self.assertEqual(self.announced(subscription), (1, 0))
@@ -146,14 +146,54 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.assertEqual(self.money_left(subscription), 300.0)
         self.assert_due(order, subscription, since, 300.0)
 
-    def test_a_second_late_capture_adds_to_the_same_mark_without_a_second_notice(self):
+    def test_a_second_late_capture_adds_to_the_same_mark_and_is_told_too(self):
         order, subscription, tx = self.confirmed_with_open_checkout()
         second = self.checkout(order, 300.0)
         self.end_by_route(subscription)
         since = self.capture(tx, 1)
         self.capture(second, 5)
         self.hourly_run(6)
-        self.assert_due(order, subscription, since, 600.0)
+        self.assert_due(order, subscription, since, 600.0, notices=2)
+
+    def test_a_late_capture_after_an_accountant_paid_the_first_out_is_told(self):
+        order, subscription, tx = self.confirmed_with_open_checkout()
+        second = self.checkout(order, 300.0)
+        self.end_by_route(subscription)
+        since = self.capture(tx, 1)
+        self.paid_out(tx.payment_id, 300.0)
+        # The hourly run has not dropped the mark yet.
+        self.capture(second, 2)
+        self.assert_due(order, subscription, since, 300.0, notices=2)
+        self.hourly_run(3)
+        self.assert_due(order, subscription, since, 300.0, notices=2)
+
+    def test_a_capture_after_the_order_was_cancelled_too_is_due_and_told(self):
+        order, subscription, tx = self.confirmed_with_open_checkout()
+        self.end_by_route(subscription)
+        self.act(self.boss, order.id, 'cancel')
+        since = self.capture(tx, 1)
+        self.assertEqual((order.state, tx.payment_id.liwan_subscription_id), ('cancel', subscription))
+        self.assert_due(order, subscription, since, 300.0)
+        self.refund_in_sales(order, 300.0)
+        self.assert_nothing_due(order, subscription, notices=1)
+        self.refund_in_sales(order, 300.0, 'GW-AGAIN', expect=422)
+
+    def test_money_paid_out_by_the_accountant_is_not_offered_on_a_cancelled_order(self):
+        order, subscription, tx = self.confirmed_with_open_checkout()
+        self.end_by_route(subscription)
+        self.act(self.boss, order.id, 'cancel')
+        self.capture(tx, 1)
+        self.paid_out(tx.payment_id, 300.0)
+        self.assertEqual(order.liwan_refund_due_amount, 0.0)
+        self.refund_in_sales(order, 300.0, expect=422)
+
+    def test_a_payment_of_a_cancelled_quotation_without_a_subscription_stays_with_sales(self):
+        order = self.deal('percent', 50)
+        tx = self.checkout(order, 300.0)
+        self.act(self.boss, order.id, 'cancel')
+        self.capture(tx, 1)
+        self.assertEqual((order.state, order.liwan_refund_due_amount, self.subscriptions_of(order).ids), ('cancel', 300.0, []))
+        self.assertFalse(tx.payment_id.liwan_subscription_id)
 
     def test_the_visitor_whose_gateway_callback_records_it_tells_the_team(self):
         _order, subscription, tx = self.confirmed_with_open_checkout()
@@ -205,7 +245,7 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         # The payment is recorded and paid out before the hand-over, which then finds nothing open.
         with patch.object(type(order), '_liwan_prepay_subscription', lambda record: None):
             self.capture(tx, 1)
-        self.give_back(tx.payment_id, 300.0)
+        self.paid_out(tx.payment_id, 300.0)
         order._liwan_prepay_subscription()
         self.assertEqual(tx.payment_id.liwan_subscription_id, subscription)
         self.hourly_run(2)
@@ -232,7 +272,7 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.assertEqual((self.money_left(subscription), self.announced(subscription)), (300.0, (0, 0)))
         self.assert_nothing_due(order, subscription)
 
-    def test_an_ordinary_72_hour_mark_gives_nothing_back_in_sales(self):
+    def test_the_open_money_of_an_ended_subscription_marked_at_72_hours_goes_back_in_sales(self):
         order, subscription, tx = self.confirmed_with_open_checkout()
         self.capture(tx, 1)
         self.delivery_fails(subscription)
@@ -240,7 +280,10 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.hourly_run(HOURS)
         self.today = subscription.founding_ends_on + timedelta(days=1)
         self.assertEqual((self.announced(subscription), subscription._liwan_refund_allowed()), ((1, 0), ALLOWED))
-        self.assertEqual((self.told(subscription), order.liwan_refund_due_amount), (0, 0.0))
+        self.assertEqual((self.told(subscription), order.liwan_refund_due_amount), (0, 300.0))
+        self.refund_in_sales(order, 300.0)
+        self.assertEqual((self.clock_of(subscription), order.liwan_refund_due_amount), ((False, False), 0.0))
+        self.refund_in_sales(order, 300.0, 'GW-AGAIN', expect=422)
 
     # ---- giving it back ----
 
@@ -266,17 +309,67 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
     def test_a_payout_of_the_accountant_leaves_sales_nothing_to_give_back(self):
         self.seats.liwan_refund_amounts = 'any'
         order, subscription, tx, since = self.late_capture()
-        self.give_back(tx.payment_id, 100.0)
+        self.paid_out(tx.payment_id, 100.0)
         self.assert_due(order, subscription, since, 200.0)
         self.refund_in_sales(order, 300.0, expect=422)
-        self.give_back(tx.payment_id, 200.0)
+        self.paid_out(tx.payment_id, 200.0)
         # Sales knows at once; the hourly run then drops the mark.
         self.assertEqual((order.liwan_refund_due_amount, subscription._liwan_refund_allowed()), (0.0, REFUSED))
         self.refund_in_sales(order, 200.0, expect=422)
         self.hourly_run(2)
         self.assert_nothing_due(order, subscription, notices=1)
 
-    # ---- beside a paid charge ----
+    def test_a_late_payment_cancelled_or_reset_in_the_books_is_not_offered(self):
+        for method in ('action_cancel', 'action_draft'):
+            with self.subTest(method=method):
+                self.today = self.START
+                order, subscription, tx, _since = self.late_capture()
+                getattr(tx.payment_id, method)()
+                self.env.invalidate_all()
+                self.assertEqual(order.liwan_refund_due_amount, 0.0)
+                self.refund_in_sales(order, 300.0, expect=422)
+                self.hourly_run(2)
+                self.assert_nothing_due(order, subscription, notices=1)
+
+    def test_one_of_two_late_payments_cancelled_leaves_the_other_due(self):
+        order, subscription, tx = self.confirmed_with_open_checkout()
+        second = self.checkout(order, 300.0)
+        self.end_by_route(subscription)
+        since = self.capture(tx, 1)
+        self.capture(second, 2)
+        second.payment_id.action_cancel()
+        self.assert_due(order, subscription, since, 300.0, notices=2)
+        self.hourly_run(3)
+        self.assert_due(order, subscription, since, 300.0, notices=2)
+
+    def test_the_older_checkout_captured_late_is_refunded_once_and_the_books_match(self):
+        """The refund is recorded on the newest payment, whose money the paid year took: it settles the older, open one."""
+        self.seats.liwan_refund_amounts = 'any'
+        for parts in ((300.0,), (100.0, 200.0)):
+            with self.subTest(parts=parts):
+                self.today = self.START
+                order, subscription, older = self.confirmed_with_open_checkout(cycle='yearly')
+                newer = self.checkout(order, 300.0)
+                self.capture(newer, 1)
+                self.today = subscription.founding_ends_on
+                move = self.report_created(subscription, self.subscription_invoice(order))
+                self.assertEqual(subscription._liwan_report_invoice_paid(move.id), 'applied')
+                self.end_by_route(subscription)
+                since, left = self.capture(older, 2), 300.0
+                for number, amount in enumerate(parts):
+                    self.assert_due(order, subscription, since, left)
+                    self.refund_in_sales(order, amount, f'GW-{number}')
+                    left -= amount
+                    self.assertEqual(self.money_left(subscription), left)
+                self.assert_nothing_due(order, subscription, notices=1)
+                self.refund_in_sales(order, 300.0, 'GW-AGAIN', expect=422)
+                refunds = newer.child_transaction_ids | older.child_transaction_ids
+                self.assertEqual(sum(refunds.mapped('amount')), -300.0)
+                self.assertFalse((newer | older | refunds).payment_id._liwan_open_receivables())
+                self.assertEqual((move.payment_state in ('paid', 'in_payment'), move.amount_residual), (True, 0.0))
+                self.assertEqual((subscription.charge_ids.settlement, subscription.charge_ids.refunded_on), ('paid', False))
+
+    # ---- beside a period that was invoiced ----
 
     def paid_then_ended(self, delivery_failed=False):
         """``(order, subscription, tx)``: the first year was invoiced and paid otherwise, then the subscription ended."""
@@ -300,21 +393,102 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
                 if by == 'sales':
                     self.refund_in_sales(order, 300.0)
                 else:
-                    self.give_back(tx.payment_id, 300.0)
+                    self.paid_out(tx.payment_id, 300.0)
                     self.assertEqual(subscription._liwan_refund_allowed(), REFUSED)
                     self.hourly_run(2)
                 self.assert_nothing_due(order, subscription, notices=1)
                 self.assertFalse(subscription.charge_ids.refunded_on)
 
-    def test_a_failed_delivery_with_a_paid_charge_keeps_its_clock(self):
+    def test_late_money_beside_a_paid_charge_of_a_failed_delivery_is_due_at_once(self):
         order, subscription, tx = self.paid_then_ended(delivery_failed=True)
-        self.capture(tx, 10)
-        self.assertEqual((self.clock_of(subscription), self.told(subscription)), ((False, self.MOMENT), 0))
+        since = self.capture(tx, 10)
+        self.assert_due(order, subscription, since, 300.0)
+        self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
+        # The clock of the failed delivery goes on for the charge, which the team hears of when it is over.
+        for hours in (11, HOURS, HOURS + 1):
+            self.hourly_run(hours)
+            self.assertEqual((self.announced(subscription), self.told(subscription)), ((int(hours >= HOURS), 0), 1))
+        self.assertEqual(self.clock_of(subscription), (since, self.MOMENT))
+        self.assertEqual((order.liwan_refund_due_amount, subscription._liwan_refund_allowed()['allowed']), (300.0, True))
+
+    def test_the_paid_charge_stays_due_after_the_late_money_went_back(self):
+        for refunded_at in (11, HOURS + 1):
+            with self.subTest(refunded_at=refunded_at):
+                self.today = self.START
+                order, subscription, tx = self.paid_then_ended(delivery_failed=True)
+                self.capture(tx, 10)
+                self.hourly_run(refunded_at)
+                self.refund_in_sales(order, 300.0)
+                self.hourly_run(HOURS + 2)
+                self.assertEqual((bool(subscription.refund_due_at), self.announced(subscription)), (True, (1, 0)))
+                self.assertEqual((subscription._liwan_refund_allowed(), order.liwan_refund_due_amount), (ALLOWED, 0.0))
+                self.refund_in_sales(order, 300.0, 'GW-AGAIN', expect=422)
+                charge = subscription.charge_ids
+                self.assertEqual(subscription._liwan_report_invoice_refunded(charge.invoice_id), 'applied')
+                self.assertEqual(self.clock_of(subscription), (False, False))
+
+    def test_the_late_money_stays_due_after_the_paid_charge_was_refunded(self):
+        for refunded_at in (11, HOURS + 1):
+            with self.subTest(refunded_at=refunded_at):
+                self.today = self.START
+                order, subscription, tx = self.paid_then_ended(delivery_failed=True)
+                self.capture(tx, 10)
+                self.hourly_run(refunded_at)
+                self.assertEqual(subscription._liwan_report_invoice_refunded(subscription.charge_ids.invoice_id), 'applied')
+                self.hourly_run(HOURS + 2)
+                self.assertEqual((bool(subscription.refund_due_at), order.liwan_refund_due_amount), (True, 300.0))
+                self.refund_in_sales(order, 300.0)
+                self.assertEqual((self.clock_of(subscription), self.told(subscription)), ((False, False), 1))
+
+    def test_late_money_beside_a_paid_charge_captured_while_closed_is_told_once_it_opens(self):
+        # Before the 72 hours, and after the clock already made its own mark.
+        for hours in (10, HOURS + 5):
+            with self.subTest(hours=hours):
+                self.today = self.START
+                order, subscription, tx = self.paid_then_ended(delivery_failed=True)
+                self.hourly_run(hours - 1)
+                self.feature('subscriptions.enabled', False)
+                self.capture(tx, hours)
+                self.assertEqual((order.liwan_refund_due_amount, self.told(subscription)), (300.0, 0))
+                self.feature('subscriptions.enabled', True)
+                self.hourly_run(HOURS + 6)
+                self.hourly_run(HOURS + 7)
+                self.assertEqual((self.told(subscription), self.announced(subscription)), (1, (1, 0)))
+
+    def half_prepaid_settled_by_hand(self, delivery_failed=False):
+        """``(order, subscription, late)``: half was prepaid and is on the open invoice of a period that staff settled by hand,
+        then the subscription ended; ``late`` is a checkout of the other half."""
+        order = self.deal('percent', 50)
+        first, late = self.checkout(order, 150.0), self.checkout(order, 150.0)
+        self.notify(first)
+        subscription = self.opened(order)
+        move = self.report_created(subscription, self.subscription_invoice(order))
+        self.today = subscription.founding_ends_on
+        subscription.with_user(self.boss)._liwan_manual_settle('cash', 'activate')
+        self.env.invalidate_all()
+        if delivery_failed:
+            self.delivery_fails(subscription)
+        self.end_by_route(subscription)
+        self.assertEqual((move.amount_residual, subscription.charge_ids.settlement), (150.0, 'manual'))
+        return order, subscription, late
+
+    def test_money_on_a_delivered_period_settled_by_hand_does_not_hold_the_mark(self):
+        order, subscription, late = self.half_prepaid_settled_by_hand()
+        since = self.capture(late, 1)
+        self.assert_due(order, subscription, since, 150.0)
+        self.refund_in_sales(order, 150.0)
+        self.assert_nothing_due(order, subscription, notices=1)
+        self.hourly_run(2)
+        self.assert_nothing_due(order, subscription, notices=1)
+
+    def test_money_on_a_period_settled_by_hand_whose_delivery_failed_stays_due(self):
+        order, subscription, late = self.half_prepaid_settled_by_hand(delivery_failed=True)
+        since = self.capture(late, 1)
+        self.assert_due(order, subscription, since, 150.0)
+        self.refund_in_sales(order, 150.0)
         self.hourly_run(HOURS)
-        marked = self.MOMENT + timedelta(hours=HOURS)
-        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((marked, self.MOMENT), (1, 0)))
-        self.assertEqual((self.told(subscription), subscription._liwan_refund_allowed()), (0, ALLOWED))
-        self.assertEqual(order.liwan_refund_due_amount, 0.0)
+        self.assertEqual((bool(subscription.refund_due_at), self.announced(subscription)), (True, (1, 0)))
+        self.assertEqual((subscription._liwan_refund_allowed(), order.liwan_refund_due_amount), (ALLOWED, 0.0))
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -337,3 +511,13 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
                 self.assertEqual((subscription.refund_due_at, self.told(subscription)), (since, 1) if left else (False, 0))
                 self.assertEqual(order.liwan_refund_due_amount, left)
                 self.assertEqual(subscription._liwan_refund_allowed(), PAYMENT_ON_ENDED)
+
+    def test_a_late_payment_the_accountant_cancels_is_not_offered(self):
+        order, subscription, tx = self.confirmed_with_open_checkout(345.0, lines=[self.deal_line(self.seats, 3, 115.0)])
+        self.end_by_route(subscription)
+        self.capture(tx, 1)
+        self.assertEqual(order.liwan_refund_due_amount, 345.0)
+        self.ask(self.accountant, 'POST', f'/api/v1/finance/payments/{tx.payment_id.id}/cancel', {})
+        self.env.invalidate_all()
+        self.assertEqual(order.liwan_refund_due_amount, 0.0)
+        self.refund_in_sales(order, 345.0, expect=422)

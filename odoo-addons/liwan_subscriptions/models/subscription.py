@@ -121,11 +121,15 @@ class LiwanSubscription(models.Model):
     # The moment ``delivery_state`` became ``failed`` from another state, null otherwise: the 72-hour refund clock starts here.
     delivery_failed_at = fields.Datetime(readonly=True, copy=False)
     # The moment the system marked the subscription as owing a refund: a paid deal whose delivery stayed failed 72 hours, or
-    # money that arrived after the end (``payment_on_ended_due``).
+    # money that arrived after the end.
     refund_due_at = fields.Datetime(readonly=True, copy=False)
     refund_due = fields.Boolean(compute='_compute_refund_due')
-    # Whether the mark is that of money that arrived after the end: no clock of a failed delivery stands behind it.
-    payment_on_ended_due = fields.Boolean(compute='_compute_payment_on_ended_due')
+    # Whether a refund is due and no invoice is to come: money still open may go back wherever it was received.
+    ended_refund_due = fields.Boolean(compute='_compute_ended_refund_due')
+    # Whether money was received that no paid charge counts and that may go back: open, or on the invoice of one of
+    # ``_liwan_owing_charges``. Never here: the bridge that hands payments over computes it. Elevated: a reader of
+    # subscriptions may not read payments. Read through ``_liwan_holds_unclaimed_payment``, which never trusts the cache.
+    unclaimed_payment = fields.Boolean(compute='_compute_unclaimed_payment', compute_sudo=True)
     line_ids = fields.One2many('liwan.subscription.line', 'subscription_id')
     charge_ids = fields.One2many('liwan.subscription.charge', 'subscription_id')
     log_ids = fields.One2many('liwan.subscription.log', 'subscription_id')
@@ -169,12 +173,13 @@ class LiwanSubscription(models.Model):
         for subscription in self:
             subscription.refund_due = bool(subscription.refund_due_at)
 
-    @api.depends('status', 'refund_due_at', 'delivery_failed_at')
-    def _compute_payment_on_ended_due(self):
+    @api.depends('status', 'refund_due_at')
+    def _compute_ended_refund_due(self):
         for subscription in self:
-            subscription.payment_on_ended_due = bool(
-                subscription.status == 'ended' and subscription.refund_due_at and not subscription.delivery_failed_at,
-            )
+            subscription.ended_refund_due = subscription.status == 'ended' and bool(subscription.refund_due_at)
+
+    def _compute_unclaimed_payment(self):
+        self.unclaimed_payment = False
 
     @api.depends('company_id')
     def _compute_reference(self):

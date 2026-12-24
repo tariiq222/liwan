@@ -16,8 +16,8 @@ The refund clock (owner rule: a paid deal whose setup breaks is kept 72 hours wi
 subscription (an ended one with nothing to refund stops after the team heard so). Once 72 hours have passed the hourly timer
 marks ``refund_due_at`` (once) when a charge settled ``paid`` is not refunded or money is held that no paid charge counts; a
 refund that leaves nothing clears the mark, and the clock of an ended subscription. Money that arrives after the end is due at
-once and stops the clock, unless a paid charge is still to be refunded by it (``_liwan_mark_payment_on_ended`` in
-``subscription_billing.py``). While the feature is closed the routes refuse the reports, so the timer moves every running clock
+once; it stops the clock, unless a settled period was invoiced, which the failed delivery may owe too
+(``_liwan_mark_payment_on_ended`` in ``subscription_billing.py``). While the feature is closed the routes refuse the reports, so the timer moves every running clock
 forward to leave at least ``CLOSED_GATE_MARGIN_HOURS``. This addon owns the clock and the mark, not the refund: the billing
 bridge reads ``refund_due``.
 """
@@ -150,9 +150,9 @@ class LiwanSubscriptionIntegration(models.Model):
         return any(charge.settlement == 'paid' and not charge.refunded_on for charge in self.charge_ids)
 
     def _liwan_holds_unclaimed_payment(self):
-        """Hook: whether money was received that no paid charge counts and that was not given back. False here; the bridge
-        that hands payments over answers."""
-        return False
+        """``unclaimed_payment`` read again: neither a payment nor a reconciliation invalidates it."""
+        self.invalidate_recordset(['unclaimed_payment'])
+        return self.unclaimed_payment
 
     @staticmethod
     def _liwan_episode_key(started):
@@ -170,15 +170,15 @@ class LiwanSubscriptionIntegration(models.Model):
         """The clock of a failed delivery, ended subscriptions included. It tells the team of the failure (once per
         episode), and when the 72 hours are over marks ``refund_due_at`` once if a payment may be refunded and tells the
         team, or, when nothing was paid, tells the team once that there is nothing to refund (and stops the clock of an
-        ended subscription, which has nothing left to wait for). Nothing without a running clock. True when the mark was
-        made."""
+        ended subscription, which has nothing left to wait for). A mark that money made after the end does not stop it: the team
+        still hears that the failed delivery is due. Nothing without a running clock. True when the mark was made."""
         self.ensure_one()
         now = now or self._liwan_now()
         started = self.delivery_failed_at
         if not started or self.delivery_state == 'delivered':
             return False
         self._liwan_alert_delivery_failed()
-        if self.refund_due_at or now < started + timedelta(hours=DELIVERY_REFUND_HOURS):
+        if now < started + timedelta(hours=DELIVERY_REFUND_HOURS) or (self.refund_due_at and not self._liwan_late_payment()):
             return False
         if not self._liwan_has_refundable_payment():
             if self._liwan_notify_team('delivery_unpaid', *self._liwan_episode_key(started)):
@@ -186,10 +186,11 @@ class LiwanSubscriptionIntegration(models.Model):
             if self.status == 'ended':
                 self._liwan_write({'delivery_failed_at': False})
             return False
-        self._liwan_write({'refund_due_at': now})
-        self._liwan_log('refund_due', 'timer', detail=f'delivery failed since {started}')
-        self._liwan_notify_team('refund_due', *self._liwan_episode_key(started))
-        return True
+        made = not self.refund_due_at
+        self._liwan_write({'refund_due_at': self.refund_due_at or now})
+        if self._liwan_notify_team('refund_due', *self._liwan_episode_key(started)) or made:
+            self._liwan_log('refund_due', 'timer', detail=f'delivery failed since {started}')
+        return made
 
     @api.model
     def _liwan_hold_delivery_clocks(self, now=None):
