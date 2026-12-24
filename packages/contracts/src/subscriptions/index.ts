@@ -177,7 +177,7 @@ export const SubscriptionSchema = SubscriptionSummarySchema.extend({
   refund_due_at: UtcTimestamp.nullable(),
   lines: z.array(SubscriptionLineSchema),
   charges: z.array(SubscriptionChargeSchema),
-  /** Null exactly when both activate and cover would be refused: nothing is due yet, nothing is left to bill, the subscription has ended or its end is due, or the charge does not fit the periods. */
+  /** Null exactly when both activate and cover would be refused: nothing is due yet, a founding or active subscription whose due period has nothing to bill, the subscription has ended or its end is due, or the charge does not fit the periods. */
   settle_period: SubscriptionSettlePeriodSchema.nullable(),
   refund: SubscriptionRefundSchema,
   created_at: UtcTimestamp.nullable(),
