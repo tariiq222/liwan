@@ -139,6 +139,17 @@ export function startErrorKey(kind: PayDocumentKind, error: unknown): string | n
   return errorKeyFor(error, startErrorKeys(kind))
 }
 
+const SETTLE_ERROR_KEYS: Readonly<Record<string, string>> = {
+  credit_unavailable: 'payments.statement.settle.unavailable',
+  payment_in_progress: 'payments.pay.invoice.errors.inProgress',
+  rate_limited: 'payments.pay.errors.busy',
+}
+
+/** The locale key of a refused settlement of an invoice with the customer's credit. */
+export function settleErrorKey(error: unknown): string {
+  return errorKeyFor(error, SETTLE_ERROR_KEYS) ?? 'payments.statement.settle.failed'
+}
+
 /** The cookie string the pay page writes before it leaves: it carries the payer back to the status page from the gateway's return. */
 export function payReturnCookie(link: PayTarget, secure: boolean): string {
   const back: PayReturn = link.kind === 'statement'

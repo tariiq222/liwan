@@ -92,6 +92,10 @@ class CheckoutOpen(UserError):
     """Another checkout of this document is open or being started right now."""
 
 
+class NotSettleable(UserError):
+    """The customer's credit does not close this invoice now."""
+
+
 class PaidMeanwhile(UserError):
     """An earlier checkout of this document turned out paid while a new one was being started."""
 
@@ -165,6 +169,40 @@ class LiwanPaymentsPayer(models.AbstractModel):
             be kept, so the caller answers without rolling back.
         :raise UserError: when the pair is not offered or the gateway refuses to start.
         """
+        self._liwan_hold(document)
+        offered = self._liwan_options(document, self._liwan_amount_to_pay(document, statement))
+        options = {(provider.id, method.id): (provider, method) for provider, method in offered}
+        if (provider_id, payment_method_id) not in options:
+            raise UserError(self.env._("This payment method is not available for this document."))
+        provider, method = options[provider_id, payment_method_id]
+        Transaction = self.env['payment.transaction']
+        if Transaction._liwan_release_earlier_checkouts(document.transaction_ids):
+            raise PaidMeanwhile(self.env._("This document was paid meanwhile."))
+        link = document._liwan_pay_link()
+        amount = self._liwan_amount_to_pay(document, statement)
+        # The payer cannot create transactions (system-only ACL); every value below is the document's.
+        transaction = Transaction.sudo().create({
+            'provider_id': provider.id,
+            'payment_method_id': method.id,
+            'reference': Transaction._compute_reference(provider.code, **link),
+            'amount': amount,
+            'liwan_statement_credit': document.currency_id.round(document._liwan_pay_amount() - amount) if statement else 0.0,
+            'currency_id': document.currency_id.id,
+            'partner_id': document.partner_id.id,
+            'operation': 'online_redirect',
+            **link,
+        })
+        processing = transaction._get_processing_values()
+        if transaction.state == 'error' or not processing.get('redirect_form_html'):
+            raise UserError(self.env._("The payment gateway could not start the payment."))
+        return self._liwan_redirect(processing['redirect_form_html'])
+
+    @api.model
+    def _liwan_hold(self, document):
+        """Lock ``document`` for one payer and refuse while a payment of it is open.
+
+        :raise CheckoutOpen: when another start holds the document or a recent checkout is open.
+        """
         try:
             document.lock_for_update(allow_referencing=True)
         except LockError as error:
@@ -177,30 +215,26 @@ class LiwanPaymentsPayer(models.AbstractModel):
             document.transaction_ids, now - UNRESOLVED_CHARGE,
         ):
             raise CheckoutOpen(self.env._("A payment of this document is already open; finish it or try again later."))
-        offered = self._liwan_options(document, self._liwan_amount_to_pay(document, statement))
-        options = {(provider.id, method.id): (provider, method) for provider, method in offered}
-        if (provider_id, payment_method_id) not in options:
-            raise UserError(self.env._("This payment method is not available for this document."))
-        provider, method = options[provider_id, payment_method_id]
-        Transaction = self.env['payment.transaction']
-        if Transaction._liwan_release_earlier_checkouts(document.transaction_ids):
-            raise PaidMeanwhile(self.env._("This document was paid meanwhile."))
-        link = document._liwan_pay_link()
-        # The payer cannot create transactions (system-only ACL); every value below is the document's.
-        transaction = Transaction.sudo().create({
-            'provider_id': provider.id,
-            'payment_method_id': method.id,
-            'reference': Transaction._compute_reference(provider.code, **link),
-            'amount': self._liwan_amount_to_pay(document, statement),
-            'currency_id': document.currency_id.id,
-            'partner_id': document.partner_id.id,
-            'operation': 'online_redirect',
-            **link,
-        })
-        processing = transaction._get_processing_values()
-        if transaction.state == 'error' or not processing.get('redirect_form_html'):
-            raise UserError(self.env._("The payment gateway could not start the payment."))
-        return self._liwan_redirect(processing['redirect_form_html'])
+
+    @api.model
+    def _liwan_settle(self, invoice, statement):
+        """Close ``invoice`` with the customer's credit alone, on the word of the customer who opened it from ``statement``.
+
+        Nothing is charged. A repeated call finds the invoice paid and changes nothing, and one that finds an earlier
+        checkout paid keeps that payment and applies nothing.
+
+        :raise CheckoutOpen: as ``_liwan_start``.
+        :raise NotSettleable: when the credit no longer closes the invoice, or closes it without any money in it
+            (``_liwan_statement_settleable``).
+        """
+        self._liwan_hold(invoice)
+        if self._liwan_status(invoice) == 'paid' or self.env['payment.transaction']._liwan_release_earlier_checkouts(invoice.transaction_ids):
+            return
+        service = self.env['liwan.payments.service']
+        account = service._liwan_statement_account(statement)
+        if not service._liwan_statement_settleable(statement, invoice, account):
+            raise NotSettleable(self.env._("Your credit cannot close this invoice."))
+        service._liwan_statement_apply_credit(statement, invoice, account.deducted_from(invoice))
 
     @api.model
     def _liwan_redirect(self, form_html):

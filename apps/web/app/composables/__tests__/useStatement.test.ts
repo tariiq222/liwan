@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CardSetupSchema, StatementCardRemovedSchema, StatementInvoiceListSchema, StatementSchema } from '@liwan/contracts'
-import { statementKeys, useRemoveStatementCard, useStatement, useStatementCardSetup, useStatementInvoices } from '../useStatement'
+import { CardSetupSchema, StatementCardRemovedSchema, StatementInvoiceListSchema, StatementSchema, StatementSettledSchema } from '@liwan/contracts'
+import { statementKeys, useRemoveStatementCard, useSettleByCredit, useStatement, useStatementCardSetup, useStatementInvoices } from '../useStatement'
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), invalidate: vi.fn() }))
 vi.mock('@tanstack/vue-query', async original => ({
@@ -31,6 +31,16 @@ describe('the statement portal reads', () => {
   it('pages the open invoices', async () => {
     await (useStatementInvoices(ADDRESS, true, 3) as unknown as Options).queryFn()
     expect(mocks.api).toHaveBeenCalledWith(`${BASE}/invoices`, { query: { access_token: 'tok-3', limit: 20, offset: 40, open: true }, schema: StatementInvoiceListSchema })
+  })
+})
+
+describe('settling an invoice with the credit', () => {
+  it('sends the token only and reads the statement again whatever the answer', async () => {
+    const settle = useSettleByCredit(ADDRESS) as unknown as Options
+    await settle.mutationFn(12)
+    expect(mocks.api).toHaveBeenCalledWith(`${BASE}/invoices/12/settlement`, { method: 'POST', body: { access_token: 'tok-3' }, schema: StatementSettledSchema })
+    settle.onSettled()
+    expect(mocks.invalidate).toHaveBeenCalledWith({ queryKey: statementKeys.all(ADDRESS) })
   })
 })
 

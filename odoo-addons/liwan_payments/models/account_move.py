@@ -4,6 +4,8 @@ from odoo.tools import float_is_zero, float_round
 
 PAY_PATH = '/pay/invoice/%s'
 PAID_STATES = ('paid', 'in_payment')
+# Context key: ``(journal item id, amount)``, the most of that credit one matching may take.
+CREDIT_SHARE = 'liwan_payments_credit_share'
 # The Saudi localization (stock l10n_sa) asks every customer credit note for its ZATCA reason; an online
 # order is credited only once it is cancelled.
 SA_REASON_FIELD = 'l10n_sa_reason'
@@ -133,3 +135,20 @@ class AccountMove(models.Model):
         if SA_REASON_FIELD in self._fields:
             values[SA_REASON_FIELD] = SA_CANCELLATION_REASON
         return values
+
+
+class AccountMoveLine(models.Model):
+    _inherit = 'account.move.line'
+
+    def _prepare_reconciliation_plan(self, plan, amls_values_map, shadowed_aml_values=None):
+        """Offer a matching only the part of a credit that ``CREDIT_SHARE`` names: stock takes the whole open amount."""
+        item_id, amount = self.env.context.get(CREDIT_SHARE) or (None, 0.0)
+        for item in plan['amls'].filtered(lambda item: item.id == item_id):
+            values = amls_values_map[item]
+            share = min(amount / -values['amount_residual_currency'], 1.0)
+            amls_values_map[item] = {
+                **values,
+                'amount_residual': item.company_currency_id.round(values['amount_residual'] * share),
+                'amount_residual_currency': item.currency_id.round(values['amount_residual_currency'] * share),
+            }
+        return super()._prepare_reconciliation_plan(plan, amls_values_map, shadowed_aml_values=shadowed_aml_values)

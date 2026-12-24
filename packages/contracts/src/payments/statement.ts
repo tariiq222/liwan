@@ -56,6 +56,16 @@ export const StatementInvoiceListSchema = z.object({
   total: z.number().int().nonnegative(),
 }).strict()
 
+/** POST body that closes an invoice the credit covers, with that credit: the invoice is named in the path and nothing is charged. */
+export const StatementSettleSchema = z.object({
+  access_token: z.string().min(1).max(128),
+}).strict()
+
+/** Where the invoice stands after it. */
+export const StatementSettledSchema = z.object({
+  status: StatementInvoiceStatusSchema,
+}).strict()
+
 /** Money received from the customer, or given back (`refund`); `online` says it went through a payment gateway. */
 export const StatementPaymentSchema = z.object({
   reference: z.string().min(1),

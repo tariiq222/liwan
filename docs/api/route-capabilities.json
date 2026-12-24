@@ -17906,6 +17906,18 @@
       "handler": "remove_statement_card",
       "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
+    "POST /api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/settlement": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "settle_statement_invoice",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
     "POST /api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/transactions": {
       "addon": "liwan_payments",
       "auth": "public",

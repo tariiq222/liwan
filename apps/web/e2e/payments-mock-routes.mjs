@@ -234,7 +234,7 @@ function statementPayable(document) {
   const credit = DEDUCTIONS.get(document.id) ?? 0
   const due = document.amount_due - credit
   const covered = document.status === 'payable' && due === 0
-  return { ...document, credit, amount_due: due, ...(covered ? { status: 'covered', options: [], receipt: receiptOf(`PAY-INV-${document.id}`, document.amount_paid) } : {}) }
+  return { ...document, credit, settleable: covered, amount_due: due, ...(covered ? { status: 'covered', options: [], receipt: receiptOf(`PAY-INV-${document.id}`, document.amount_paid) } : {}) }
 }
 
 const statementInvoice = (id, extra = {}) => {
@@ -259,11 +259,14 @@ const page = (items, url) => {
 function statementAnswer(method, id, rest, url, body) {
   const token = method === 'GET' ? url.searchParams.get('access_token') : body.access_token
   if (id !== STATEMENT_ID || token !== accessToken(id)) return notFound()
-  const invoice = /^\/invoices\/(\d+)(\/transactions)?$/.exec(rest)
+  const invoice = /^\/invoices\/(\d+)(\/transactions|\/settlement)?$/.exec(rest)
   if (invoice) {
     const document = PAYER_INVOICES.get(Number(invoice[1]))
     if (!document) return notFound()
     const payable = statementPayable(document)
+    if (invoice[2] === '/settlement') {
+      return payable.settleable ? { status: 200, body: { status: 'paid' } } : { status: 409, body: { code: 'credit_unavailable', message: 'the credit cannot close this invoice now' } }
+    }
     return invoice[2] ? startPayment(payable, body) : { status: 200, body: payable }
   }
   if (rest === '') return { status: 200, body: statement() }

@@ -2,7 +2,7 @@
 import functools
 
 from odoo import http
-from odoo.exceptions import AccessError, MissingError
+from odoo.exceptions import AccessError, MissingError, UserError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
@@ -20,6 +20,7 @@ from odoo.addons.liwan_payments.controllers.payer import (
     reject_unknown_fields,
     start_payment,
 )
+from odoo.addons.liwan_payments.models.payer_service import CheckoutOpen
 from odoo.addons.liwan_payments.models.statement_service import MAX_RECORD_ID
 from odoo.addons.liwan_payments.serializers.statement import (
     dump_statement,
@@ -30,6 +31,7 @@ from odoo.addons.liwan_payments.serializers.statement import (
 
 PAGE_LIMIT = 20
 MAX_PAGE_LIMIT = 100
+SETTLE_FIELDS = {'access_token'}
 
 
 def uniform_refusal(route):
@@ -123,7 +125,8 @@ class StatementController(http.Controller):
         status = service._liwan_statement_status(invoice, account)
         options = request.env['liwan.payments.payer']._liwan_options(invoice, account.due_on(invoice)) if status == 'payable' else []
         settled = service._liwan_statement_settled_transactions(statement, invoice)
-        return dump_statement_payable(invoice, status, account, options, settled)
+        settleable = service._liwan_statement_settleable(statement, invoice, account)
+        return dump_statement_payable(invoice, status, account, options, settled, settleable)
 
     @refusing_self
     @http.route(
@@ -142,6 +145,33 @@ class StatementController(http.Controller):
         except LiwanAccessRule as error:
             # A read-only branch takes no new payment; the link itself is valid, so this is not the 404 of an unknown one.
             raise ApiError(422, 'payment_unavailable', error.message) from error
+
+    @refusing_self
+    @http.route(
+        '/api/v1/public/payments/statements/<int:statement_id>/invoices/<int:invoice_id>/settlement', type='json2',
+        auth='public', methods=['POST'], readonly=False, save_session=False,
+    )
+    @api_handler
+    @uniform_refusal
+    @requires_feature(FEATURE, operation='write')
+    def settle_statement_invoice(self, statement_id, invoice_id, **payload):
+        """Close an invoice the customer's credit covers, with that credit; nothing is charged."""
+        # The gateway budget: an earlier checkout of the invoice is released at its gateway first.
+        statement = open_statement(statement_id, payload.get('access_token'), gateway=True)
+        reject_unknown_fields(payload, SETTLE_FIELDS)
+        service = request.env['liwan.payments.service']
+        invoice = service._liwan_statement_invoice(statement, invoice_id)
+        try:
+            request.env['liwan.payments.payer']._liwan_settle(invoice, statement)
+        except CheckoutOpen as error:
+            raise ApiError(409, 'payment_in_progress', str(error)) from error
+        except LiwanAccessRule as error:
+            # As for a start: a read-only branch takes no change, and the link itself is valid.
+            raise ApiError(422, 'payment_unavailable', error.message) from error
+        except UserError as error:
+            # The credit does not close it, or the ledger refused; the text may name a document, so it is not repeated.
+            raise ApiError(409, 'credit_unavailable', "the credit cannot close this invoice now") from error
+        return {'status': service._liwan_statement_status(invoice, service._liwan_statement_account(statement))}
 
     @refusing_self
     @http.route(

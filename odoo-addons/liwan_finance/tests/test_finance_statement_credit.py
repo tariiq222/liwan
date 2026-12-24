@@ -1,24 +1,31 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""A customer cheque is no credit on the statement portal until the bank collects it."""
+"""A customer cheque is no credit on the statement portal until the bank collects it, and none is applied before that."""
 from odoo import Command
 from odoo.tests import tagged
 
 from .cheque_common import CHEQUES, DAY, ChequeCase
 from .paid_event_common import PaidEventMixin
+from odoo.addons.liwan_payments.models.payer_service import NotSettleable
+from odoo.addons.liwan_payments.tests.common import PAYMOB_CREDENTIALS
 
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestFinanceStatementCredit(PaidEventMixin, ChequeCase):
 
-    def account(self):
-        """``(amount due, credit)`` of the customer's statement, as the visitor who holds its link reads it."""
+    def opened(self):
+        """The payments service of the visitor who holds the customer's link, and the statement it opens."""
         self.env.flush_all()
         self.env.invalidate_all()
         service = self.env['liwan.payments.service']
         statement = service._liwan_statement_issue(self.customer, self.company)
         token = service._liwan_statement_path(statement).rpartition('=')[2]
         service = service.with_user(self.env.ref('base.public_user'))
-        balances = service._liwan_statement_account(service._liwan_statement_open(statement.id, token)).balances
+        return service, service._liwan_statement_open(statement.id, token)
+
+    def account(self):
+        """``(amount due, credit)`` of the customer's statement, as the visitor who holds its link reads it."""
+        service, statement = self.opened()
+        balances = service._liwan_statement_account(statement).balances
         return next(((due, credit) for _currency, due, credit in balances), (0.0, 0.0))
 
     def received(self, amount, *moves, number='S-1'):
@@ -49,11 +56,11 @@ class TestFinanceStatementCredit(PaidEventMixin, ChequeCase):
         (transit | entry.line_ids.filtered(lambda line: line.account_id == transit.account_id)).reconcile()
         self.assertEqual(cheque._liwan_cheque_status(), 'cleared')
 
-    def transfer(self, amount, *moves, payment_type='inbound'):
+    def transfer(self, amount, *moves, payment_type='inbound', **values):
         """A receipt of ``amount`` that is no cheque, matched with ``moves`` if any; ``outbound``: a refund paid out."""
         payment = self.env['account.payment'].with_company(self.company).create({
             'payment_type': payment_type, 'partner_type': 'customer', 'partner_id': self.customer.id, 'amount': amount,
-            'date': DAY, 'journal_id': self.bank.id,
+            'date': DAY, 'journal_id': self.bank.id, **values,
         })
         payment.action_post()
         if moves:
@@ -192,3 +199,154 @@ class TestFinanceStatementCredit(PaidEventMixin, ChequeCase):
         self.assertEqual(self.account(), (200.0, 0.0))
         self.collect(cheque)
         self.assertEqual(self.account(), (180.0, 20.0))
+
+    # ---- the credit a net payment applies in the ledger ----
+
+    def pay_net(self, invoice, before_recording=None):
+        """Pay ``invoice`` as the statement portal charges it now, its own part of the credit deducted."""
+        service = self.env['liwan.payments.service']
+        account = service._liwan_statement_account(service._liwan_statement_issue(self.customer, self.company))
+        provider = self.env['payment.provider'].search([('code', '=', 'paymob'), ('company_id', '=', self.company.id)])
+        provider.write({**PAYMOB_CREDENTIALS, 'paymob_account_country_id': self.env.ref('base.sa').id, 'state': 'test'})
+        transaction = self.env['payment.transaction'].create({
+            'provider_id': provider.id, 'payment_method_id': self.env.ref('payment.payment_method_card').id,
+            'currency_id': invoice.currency_id.id, 'partner_id': self.customer.id, 'reference': f'NET-{invoice.id}',
+            'operation': 'online_redirect', 'amount': account.due_on(invoice), 'invoice_ids': [Command.set(invoice.ids)],
+            'liwan_statement_credit': account.deducted_from(invoice),
+        })
+        if before_recording:
+            before_recording()
+        transaction._set_done()
+        transaction._post_process()
+        self.env.invalidate_all()
+        return transaction
+
+    def open_on(self, move):
+        """What is open of the credit of ``move``."""
+        return -move.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable').amount_residual
+
+    def allocations(self):
+        audit = self.env['liwan.finance.audit.event'].search([('action', '=', 'payment_allocated'), ('res_model', '=', 'account.payment')])
+        return self.env['account.payment'].browse(audit.mapped('res_id'))
+
+    def test_a_net_payment_applies_the_real_credit_and_leaves_an_older_cheque_alone(self):
+        invoice = self.make_move()
+        cheque = self.received(50)
+        receipt = self.transfer(30)
+        transaction = self.pay_net(invoice)
+        self.assertEqual((transaction.amount, transaction.liwan_statement_credit), (170.0, 30.0))
+        self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
+        self.assertEqual((self.open_on(cheque.move_id), self.open_on(receipt.move_id)), (50.0, 0.0))
+        self.assertEqual(self.allocations(), receipt)
+
+    def test_the_part_of_a_credit_note_that_waits_for_a_cheque_is_not_applied(self):
+        invoice = self.make_move(lines=[self.line(self.crm, 10)])
+        settled = self.make_move()
+        self.transfer(150, settled)
+        cheque = self.received(50, settled)
+        note = self.credit_note(settled)
+        self.pay_net(invoice, before_recording=lambda: self.transfer(20, payment_type='outbound'))
+        self.assertEqual((invoice.payment_state, invoice.amount_residual, self.open_on(note)), ('partial', 20.0, 70.0))
+        self.assertEqual(self.account(), (20.0, 0.0))
+        self.collect(cheque)
+        self.assertEqual(self.account(), (0.0, 50.0))
+
+    def test_a_cheque_that_bounces_after_the_start_takes_nothing_from_the_real_credit(self):
+        invoice = self.make_move()
+        cheque = self.received(50)
+        receipt = self.transfer(30)
+        self.pay_net(invoice, before_recording=lambda: self.return_cheque({'id': cheque.id}))
+        self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
+        self.assertEqual(self.open_on(receipt.move_id), 0.0)
+        self.assertEqual(self.account(), (0.0, 0.0))
+
+    def test_a_cleared_cheque_that_bounces_no_more_is_applied(self):
+        invoice = self.make_move()
+        cheque = self.received(50)
+        self.collect(cheque)
+        self.pay_net(invoice)
+        self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
+        self.assertEqual(self.open_on(cheque.move_id), 0.0)
+
+    def test_a_net_payment_announces_the_invoice_once_with_its_net_quantities(self):
+        """The credit is a note of another invoice only: the card part is money, so the invoice is paid, not reversed, and
+        that note changes no quantity of it."""
+        other = self.make_move(lines=[self.line(self.credit, 1)])
+        self.settle(other)
+        self.credit_note(other)
+        known = self.events()
+        invoice = self.make_move(lines=[self.line(self.crm, 5)])
+        self.credit_note(invoice, [self.line(self.crm, 1)])
+        transaction = self.pay_net(invoice)
+        self.assertEqual((transaction.amount, transaction.liwan_statement_credit), (300.0, 100.0))
+        self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
+        event = self.events() - known
+        self.assertEqual(len(event), 1)
+        data = self.data_of(event)
+        self.assertEqual((data['invoice_id'], data['lines']), (invoice.id, [{'product_code': 'APP-CRM', 'quantity': 4}]))
+        transaction._post_process()
+        self.assertEqual(self.events() - known, event)
+
+    def test_a_net_payment_whose_credit_is_gone_announces_nothing(self):
+        invoice = self.make_move()
+        receipt = self.transfer(30)
+        transaction = self.pay_net(invoice, before_recording=receipt.action_cancel)
+        self.assertEqual((invoice.payment_state, invoice.amount_residual, transaction.payment_id.amount), ('partial', 30.0, 170.0))
+        self.assertFalse(self.events())
+
+    def test_a_closed_period_does_not_stop_the_credit_of_that_period(self):
+        invoice = self.make_move()
+        self.transfer(30)
+        self.company.fiscalyear_lock_date = '2026-10-31'
+        self.pay_net(invoice)
+        self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
+
+    def test_a_part_of_a_foreign_credit_keeps_the_rate_of_what_is_left_of_it(self):
+        euro = self.env.ref('base.EUR')
+        euro.active = True
+        self.env['res.currency.rate'].search([('currency_id', '=', euro.id), ('company_id', '=', self.company.id)]).unlink()
+        self.env['res.currency.rate'].create([
+            {'currency_id': euro.id, 'company_id': self.company.id, 'name': day, 'rate': rate}
+            for day, rate in (('2026-10-01', 0.25), (DAY, 0.2))
+        ])
+        invoice = self.make_move(currency_id=euro.id)
+        receipt = self.transfer(100, currency_id=euro.id)
+        self.pay_net(invoice, before_recording=lambda: self.transfer(30, payment_type='outbound', currency_id=euro.id))
+        self.assertEqual((invoice.currency_id, invoice.payment_state, invoice.amount_residual), (euro, 'partial', 30.0))
+        left = receipt.move_id.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        self.assertEqual((left.amount_residual_currency, left.amount_residual), (-30.0, -150.0))
+        open_item = invoice.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        self.assertEqual((open_item.amount_residual_currency, open_item.amount_residual), (30.0, 120.0))
+
+    # ---- an invoice the credit covers, closed by the customer ----
+
+    def settle_by_credit(self, invoice):
+        """The visitor closes ``invoice`` with the credit of the customer, as the route does."""
+        service, statement = self.opened()
+        service.env['liwan.payments.payer']._liwan_settle(service._liwan_statement_invoice(statement, invoice.id), statement)
+        self.env.invalidate_all()
+
+    def test_the_customer_closes_a_covered_invoice_and_finance_records_it(self):
+        self.transfer(150)
+        note_of = self.make_move()
+        self.settle(note_of)
+        self.credit_note(note_of, [self.line(self.crm, 1)])
+        known = self.events()
+        invoice = self.make_move()
+        self.settle_by_credit(invoice)
+        self.assertIn(invoice.payment_state, ('paid', 'in_payment'))
+        self.assertEqual(self.data_of(self.events() - known)['invoice_id'], invoice.id)
+        self.assertEqual(self.allocations().mapped('amount'), [150.0])
+        self.assertEqual(self.account(), (0.0, 50.0))
+        self.settle_by_credit(invoice)
+        self.assertEqual(len(self.events() - known), 1)
+        self.assertEqual(self.account(), (0.0, 50.0))
+
+    def test_an_uncollected_cheque_closes_nothing(self):
+        invoice = self.make_move()
+        cheque = self.received(200)
+        with self.assertRaises(NotSettleable):
+            self.settle_by_credit(invoice)
+        self.collect(cheque)
+        self.settle_by_credit(invoice)
+        self.assertIn(invoice.payment_state, ('paid', 'in_payment'))

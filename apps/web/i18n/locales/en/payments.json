@@ -127,7 +127,7 @@
         "states": {
           "paid": {
             "title": "This invoice is paid",
-            "body": "Thank you. We received the payment and nothing more is needed."
+            "body": "Thank you. Nothing more is needed."
           },
           "notPayable": {
             "title": "This invoice cannot be paid now",
@@ -273,6 +273,13 @@
         "covered": "Covered by your credit",
         "not_payable": "Not payable",
         "overdue": "Overdue"
+      },
+      "settle": {
+        "title": "Your credit covers this invoice",
+        "body": "You can use your credit with the issuer to pay what is left of it. Nothing is charged to your card.",
+        "action": "Pay with my credit",
+        "unavailable": "Your credit no longer pays this invoice. Check its status now.",
+        "failed": "The invoice could not be paid with your credit. Try again."
       },
       "kind": {
         "payment": "Payment",

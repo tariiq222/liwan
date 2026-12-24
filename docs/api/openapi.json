@@ -155100,6 +155100,9 @@
               }
             ]
           },
+          "settleable": {
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "payable",
@@ -155133,7 +155136,8 @@
           "last_attempt_failed",
           "options",
           "due_date",
-          "credit"
+          "credit",
+          "settleable"
         ],
         "type": "object"
       },
@@ -155385,6 +155389,41 @@
           "balances",
           "cards",
           "card_provider_id"
+        ],
+        "type": "object"
+      },
+      "StatementSettleSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "access_token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token"
+        ],
+        "type": "object"
+      },
+      "StatementSettledSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "payable",
+              "processing",
+              "paid",
+              "not_payable",
+              "covered"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ],
         "type": "object"
       },
@@ -227861,6 +227900,54 @@
           ],
           "feature_operation": "read",
           "handler": "get_statement_invoice",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/settlement": {
+      "post": {
+        "operationId": "liwan_payments.StatementController.settle_statement_invoice.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "Close an invoice the customer's credit covers, with that credit; nothing is charged.",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "settle_statement_invoice",
           "readonly": false,
           "route_type": "json2"
         }

@@ -7,6 +7,7 @@ import {
   StatementInvoiceListSchema,
   StatementPaymentListSchema,
   StatementSchema,
+  StatementSettledSchema,
   type CardFinish,
 } from '@liwan/contracts'
 import { statementAddressOf, type StatementAddress } from './paymentPay'
@@ -76,6 +77,18 @@ export function useRemoveStatementCard(address: MaybeRefOrGetter<StatementAddres
   return useMutation({
     mutationFn: (cardId: number) => $api(`${statementApiPath(toValue(address))}/cards/${cardId}/remove`, {
       method: 'POST', body: { access_token: toValue(address).token }, schema: StatementCardRemovedSchema,
+    }),
+    onSettled: () => qc.invalidateQueries({ queryKey: statementKeys.all(toValue(address)) }),
+  })
+}
+
+/** Close an invoice the customer's credit covers, with that credit; the statement is read again whatever the answer. */
+export function useSettleByCredit(address: MaybeRefOrGetter<StatementAddress>) {
+  const { $api } = useApi()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (invoiceId: number) => $api(`${statementApiPath(toValue(address))}/invoices/${invoiceId}/settlement`, {
+      method: 'POST', body: { access_token: toValue(address).token }, schema: StatementSettledSchema,
     }),
     onSettled: () => qc.invalidateQueries({ queryKey: statementKeys.all(toValue(address)) }),
   })

@@ -9,6 +9,8 @@ import {
   StatementPaymentListSchema,
   StatementPaymentSchema,
   StatementSchema,
+  StatementSettledSchema,
+  StatementSettleSchema,
 } from '../index'
 
 const STATEMENT = {
@@ -83,13 +85,23 @@ describe('the credit of a statement', () => {
       number: 'INV/2026/00001', due_date: null, currency: 'SAR', amount_untaxed: 100, amount_tax: 15, amount_total: 115, tax_applies: true,
       amount_due: 115, amount_paid: 0, status: 'payable', receipt: null, last_attempt_failed: false, options: [],
     }
-    const covered = { ...page, credit: 115, amount_due: 0, status: 'covered' }
+    const covered = { ...page, credit: 115, amount_due: 0, status: 'covered', settleable: true }
     expect(StatementPayableInvoiceSchema.parse(covered)).toEqual(covered)
+    expect(() => StatementPayableInvoiceSchema.parse({ ...covered, settleable: undefined })).toThrow()
     expect(() => StatementPayableInvoiceSchema.parse(page)).toThrow()
     expect(() => StatementPayableInvoiceSchema.parse({ ...covered, customer_id: 3 })).toThrow()
     expect(PayableInvoiceSchema.parse(page)).toEqual(page)
     expect(() => PayableInvoiceSchema.parse({ ...page, credit: 115 })).toThrow()
     expect(() => PayableInvoiceSchema.parse({ ...page, status: 'covered' })).toThrow()
+  })
+})
+
+describe('settling an invoice with the credit', () => {
+  it('takes the access token only and answers where the invoice stands', () => {
+    expect(StatementSettleSchema.parse({ access_token: 'tok' })).toEqual({ access_token: 'tok' })
+    expect(() => StatementSettleSchema.parse({ access_token: 'tok', amount: 1 })).toThrow()
+    expect(StatementSettledSchema.parse({ status: 'paid' })).toEqual({ status: 'paid' })
+    expect(() => StatementSettledSchema.parse({ status: 'reversed' })).toThrow()
   })
 })
 

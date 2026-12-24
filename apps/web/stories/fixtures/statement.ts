@@ -28,6 +28,7 @@ export const statementPayable: StatementPayableInvoice = {
   amount_total: 16905,
   tax_applies: true,
   credit: 1905,
+  settleable: false,
   amount_due: 15000,
   amount_paid: 0,
   status: 'payable',

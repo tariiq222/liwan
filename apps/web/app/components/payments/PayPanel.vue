@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PayDocumentKind } from '@liwan/contracts'
+import StatementCreditSettle from '@/components/payments/StatementCreditSettle.vue'
 import { leaveForGateway } from '@/composables/gatewayRedirect'
 import { formatPayAmount, isInvalidLink, optionKey, paymentMethodPresentation, startErrorKey, type PayableDocument, type PayTarget } from '@/composables/paymentPay'
 import { useStartPayment } from '@/composables/usePayableDocument'
@@ -34,6 +35,11 @@ const radioItems = computed(() => options.value.map(option => {
   }
 }))
 const formattedDue = computed(() => `${formatPayAmount(props.payable.amount_due, props.payable.currency)} ${props.payable.currency}`)
+
+// An invoice the customer's credit covers and the customer may close with it (the server says when).
+const settleLink = computed(() => (
+  props.link.kind === 'statement' && 'settleable' in props.payable && props.payable.settleable ? props.link : null
+))
 
 // The payer leaves the page after a successful start; the button stays busy until then.
 const redirecting = ref(false)
@@ -104,6 +110,7 @@ useEventListener('pageshow', (event: PageTransitionEvent) => {
     </template>
     <UAlert v-else-if="payable.status === 'payable'" role="status" color="warning" variant="subtle" icon="i-lucide-credit-card" :title="text('states.noOptions.title')" :description="text('states.noOptions.body')" data-testid="pay-no-options" />
     <UAlert v-else-if="payable.status === 'paid'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="text('states.paid.title')" :description="text('states.paid.body')" data-testid="pay-paid" />
+    <StatementCreditSettle v-else-if="settleLink" :link="settleLink" :refetch="refetch" />
     <UAlert v-else-if="payable.status === 'covered'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('payments.pay.states.covered.title')" :description="t('payments.pay.states.covered.body')" data-testid="pay-covered" />
     <template v-else-if="payable.status === 'processing'">
       <UAlert role="status" color="info" variant="subtle" icon="i-lucide-clock" :title="t('payments.pay.states.processing.title')" :description="t('payments.pay.states.processing.body')" data-testid="pay-processing" />

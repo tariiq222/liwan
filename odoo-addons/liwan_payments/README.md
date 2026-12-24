@@ -413,10 +413,11 @@ moves a document, and the portal shows what the ledger says:
 ### The customer's credit
 
 Owner decision, 2026-12-24: the customer's credit is a line of its own on the statement and is deducted from the amount
-due, never below zero; "pay" on the statement charges the net amount. Who applies the credit in the ledger is not decided
-yet: matching stays as Finance does it today.
+due, never below zero; "pay" on the statement charges the net amount. Owner decision of the same day: when that net payment
+is recorded, LiwanOS applies the deducted credit to the invoice in the ledger ("Applied in the ledger" below).
 
-`_liwan_statement_account` computes the account on every read and every start. Nothing is stored.
+`_liwan_statement_account` computes the account on every read and every start. The only thing stored is
+`payment.transaction.liwan_statement_credit`, what one payment left out when it started.
 
 What counts, per currency: the net of the customer's open posted receivable items in the root company and its branches that
 are not invoices, never below zero. Currencies are not mixed.
@@ -449,7 +450,7 @@ are not invoices, never below zero. Currencies are not mixed.
 How it is deducted: from the open invoices, oldest due first. A payment on its way or an open checkout holds its amount of
 the invoice, and only the rest takes credit, so the deductions computed together never exceed the credit. The balance shows
 the whole credit, also while part of it waits for such a payment. An invoice the credit covers is `covered`: it has no
-payment options and a start answers 409 `not_payable`. When an online payment of the customer still
+payment options and a start answers 409 `not_payable`; the customer may close it with the credit (below). When an online payment of the customer still
 settles a part of it, its page shows the amount paid and the receipt, as a paid invoice does.
 
 A net payment made from the statement changes no other invoice's deduction: invoices of 100 and 100 with a credit of 50 are
@@ -468,11 +469,39 @@ charged 50 and 100 in any order, even with both checkouts open. Other events mov
 | Order link, `/pay/order/<id>` | what the order asks for; less would never confirm it |
 | Saved card, `_liwan_charge_invoice` | the whole residual; after one recorded charge an invoice takes no second one |
 
-While the credit is not applied in the ledger, the books and the portal differ. After a net payment, or when the credit
-covers the invoice:
+#### Applied in the ledger
 
-- The invoice stays `partial` (or `not_paid`) with the credit part as its residual, and stays among the open invoices of
-  the statement as `covered`.
+A net payment stores the credit it left out (`liwan_statement_credit`). When stock records the payment, the same
+post-processing sets that credit against the invoice (`_liwan_statement_apply_credit`), so the invoice is paid, its reminders
+stop, its subscription settles and `finance.invoice.paid` is sent once. A payment with no such amount applies nothing: the
+invoice link, an order, a saved card, a receipt entered by staff, or a statement payment that deducted none.
+
+- At most the stored amount, at most what is left of the invoice, and at most the customer's credit now. If the credit was
+  used, refunded, rejected or its cheque bounced meanwhile, what still exists is applied and the rest stays due.
+- The credits are the ones that count above, oldest first, in the order stock matches items, and only on the invoice's own
+  receivable account. What waits for a cheque is never applied. The money of an online order waits for its own invoice.
+- The matching is stock's `js_assign_outstanding_line`. Stock takes the whole open amount of a credit;
+  `account.move.line._prepare_reconciliation_plan` offers it only the part that may be spent. `tools/odoo_override_signatures.json`
+  records the stock method, so an Odoo update that changes it is noticed.
+- With `liwan_finance`, a receipt that carries withholding or belongs to a source document is not set against another invoice
+  (the rule of its allocate route), and each receipt that is gets the audit event `payment_allocated`. A lock date does not
+  stop a matching, as it does not stop one by staff.
+- Only the call that records the payment applies the credit, so a webhook, a return and a cron run apply it once. The credits
+  are locked and touched; a second payment working on them, or on an older snapshot, is undone whole and runs again.
+- It runs in a savepoint after the payment. A failure is logged with the reference only, the payment stays recorded and the
+  invoice stays `partial`: the statement shows it `covered`, or due for what the credit no longer pays.
+
+An invoice the credit covers has nothing to charge. It is not closed by opening the page: the customer closes it with a
+button (`POST /invoices/<id>/settlement`, `_liwan_settle`), which locks the invoice, releases its earlier checkouts and applies
+the credit. Pressing it again changes nothing. The button shows (`settleable`) only when money, a receipt or a bank line, is part
+of what settles the invoice. Stock calls an invoice settled by credit notes alone `reversed`, a cancelled one: Subscriptions
+would void the period and bill it again, and `finance.invoice.paid` is not sent. The route answers 409 `credit_unavailable`
+for it.
+
+What stays open for staff, an invoice covered by credit notes only (or by an opening entry), covered from another receivable
+account, or whose application failed:
+
+- It stays `partial` or `not_paid`, and among the open invoices of the statement as `covered`.
 - Payment reminders continue, and they send the invoice link, which asks for the whole residual.
 - A subscription is not reported paid, so it can still be suspended.
 - Staff match a receipt with the invoice in Finance (`POST /api/v1/finance/payments/<id>/allocate`). Finance has no route
@@ -482,8 +511,11 @@ The charge is what is due when pay is pressed. A credit that changes after the c
 becomes credit and a shortfall stays due. A net amount that equals an early-payment-discounted amount takes that discount,
 as any payment of that amount does.
 
-Evidence: `tests/test_statement_credit.py`, and on real cursors
-`test_a_credit_applied_to_the_invoice_makes_an_older_start_replay` in `tests/test_statement.py`.
+Evidence: `tests/test_statement_credit.py`; on real cursors, in `tests/test_statement.py`,
+`test_a_credit_applied_to_the_invoice_makes_an_older_start_replay`,
+`test_a_webhook_and_a_return_that_settle_together_apply_the_credit_once` and
+`test_two_payments_recorded_together_never_spend_one_credit_twice`; `tests/test_finance_statement_credit.py` in
+`liwan_finance` and `tests/test_statement_credit.py` in `liwan_subscriptions_finance`.
 
 ### Owner decisions, 2026-12-23
 
@@ -561,8 +593,9 @@ Statement portal, under `/api/v1/public/payments/statements/<id>` with the token
 
 - `GET` (the merchant, the credit and the amount due per currency, saved cards), `GET /invoices` (`open`, `limit`,
   `offset`), `GET /invoices/<invoice id>`, `GET /payments` (`limit`, `offset`). An invoice carries `credit`, its part of
-  the customer's credit, and `amount_due` is what is left.
-- `POST /invoices/<invoice id>/transactions`, `POST /card-setups` then `POST /cards` to save a card,
+  the customer's credit, and `amount_due` is what is left; an opened one also says whether it is `settleable`.
+- `POST /invoices/<invoice id>/transactions`, `POST /invoices/<invoice id>/settlement` (closes an invoice the credit covers;
+  409 `credit_unavailable` when it cannot), `POST /card-setups` then `POST /cards` to save a card,
   `POST /cards/<card id>/remove`.
 
 Its staff side, behind `payments.enabled` and `payments.links.manage`: `GET`, `POST`, `DELETE

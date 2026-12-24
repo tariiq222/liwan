@@ -82,6 +82,7 @@ class TestStatementAttacks(StatementAttackCase):
             ('/card-setups', {'provider_id': self.moyasar.id, 'consent': True}),
             ('/cards', {'provider_id': self.moyasar.id, 'state': state, 'token_id': OTHER_TOKEN_ID}),
             (f'/cards/{card.id}/remove', {}),
+            (f'/invoices/{self.invoice.id}/settlement', {}),
         )
         for extra in ({'partner_id': self.other_customer.id}, {'amount': 1}, {'company_id': self.env.company.id}, {'self': 1}):
             for suffix, body in writes:
@@ -100,7 +101,7 @@ class TestStatementAttacks(StatementAttackCase):
         url = f'{PUBLIC}/{self.statement.id}'
         for token in (None, True, 5, 1.5, [], [self.token], {}, {'$ne': ''}, 'x' * 100000, self.token + '\x00', ' ' + self.token):
             with self.subTest(token=str(token)[:30]):
-                for suffix in (f'/invoices/{self.invoice.id}/transactions', '/card-setups', '/cards', '/cards/1/remove'):
+                for suffix in (f'/invoices/{self.invoice.id}/transactions', f'/invoices/{self.invoice.id}/settlement', '/card-setups', '/cards', '/cards/1/remove'):
                     response = self.api('POST', url + suffix, json={'access_token': token})
                     self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'), response.text)
         for body in ([], [{'access_token': self.token}], 'text', 7, None):

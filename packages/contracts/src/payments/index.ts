@@ -124,9 +124,14 @@ export const PayableInvoiceSchema = z.object({
   due_date: z.string().nullable(),
 }).strict()
 
-/** An invoice opened from a statement: its pay page, less the customer's `credit`. `amount_due` is the net, and is what is charged. */
+/**
+ * An invoice opened from a statement: its pay page, less the customer's `credit`. `amount_due` is the net, and is what is
+ * charged. `settleable` says the customer may close a `covered` invoice with that credit; one that only credit notes would
+ * close stays with the issuer's staff.
+ */
 export const StatementPayableInvoiceSchema = PayableInvoiceSchema.extend({
   credit: z.number().nonnegative(),
+  settleable: z.boolean(),
   status: StatementInvoiceStatusSchema,
 }).strict()
 

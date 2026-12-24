@@ -79,6 +79,10 @@ class StatementCase(SavedCardCase):
         body = {'provider_id': self.paymob.id, 'payment_method_id': self.card.id, **overrides}
         return self.send(f'/invoices/{(document or self.invoice).id}/transactions', link, **body)
 
+    def settle_by_credit(self, document=None, link=None, **body):
+        """The customer's word to close an invoice its credit covers."""
+        return self.send(f'/invoices/{(document or self.invoice).id}/settlement', link, **body)
+
     def items(self, suffix, link=None, **query):
         response = self.portal(suffix, link, **query)
         self.assertEqual(response.status_code, 200, response.text)
@@ -121,11 +125,11 @@ class TestStatementAccess(StatementCase):
         self.assertEqual(len({response.content for response in responses}), 1)
 
     def every_route(self, link=None):
-        """One well-formed request to each of the eight routes."""
+        """One well-formed request to each of the nine routes."""
         card = self.save_card(token_id=OTHER_TOKEN_ID)
         return [
             self.portal(link=link), self.portal('/invoices', link), self.portal(f'/invoices/{self.invoice.id}', link),
-            self.portal('/payments', link), self.start(link=link),
+            self.portal('/payments', link), self.start(link=link), self.settle_by_credit(link=link),
             self.send('/card-setups', link, provider_id=self.moyasar.id, consent=True),
             self.send('/cards', link, provider_id=self.moyasar.id, state='1.2', token_id=TOKEN_ID),
             self.send(f'/cards/{card.id}/remove', link),
@@ -196,7 +200,7 @@ class TestStatementAccess(StatementCase):
         responses = [self.portal(link=(self.statement, 'wrong-token'))]
         for document_id in (foreign_invoice.id, draft.id, credit.id, UNKNOWN_ID, 2 ** 31, 10 ** 30):
             document = self.env['account.move'].browse(document_id)
-            responses += [self.portal(f'/invoices/{document_id}'), self.start(document)]
+            responses += [self.portal(f'/invoices/{document_id}'), self.start(document), self.settle_by_credit(document)]
         responses += [self.send(f'/cards/{card_id}/remove') for card_id in (foreign_card.id, UNKNOWN_ID, 10 ** 30)]
         self.assert_same_404(responses)
         self.assertTrue(foreign_card.active)
@@ -396,8 +400,8 @@ class TestStatementContents(StatementBooksCase):
 
     def test_an_invoice_opens_as_on_its_own_pay_page(self):
         body = self.portal(f'/invoices/{self.invoice.id}').json()
-        self.assertEqual(set(body), INVOICE_KEYS | {'credit'})
-        self.assertEqual(body, {**self.api('GET', self.summary_url()).json(), 'credit': 0.0})
+        self.assertEqual(set(body), INVOICE_KEYS | {'credit', 'settleable'})
+        self.assertEqual(body, {**self.api('GET', self.summary_url()).json(), 'credit': 0.0, 'settleable': False})
 
     def test_payments_and_refunds_come_newest_first_with_the_invoices_they_paid(self):
         paid = self.pay_online(self.invoice)
@@ -965,6 +969,83 @@ class TestStatementOnRealCursors(CommittedChargeCase):
                 entry = api.Environment(cursor, SUPERUSER_ID, world.context)['account.move'].browse(entry_id)
                 entry.line_ids.remove_move_reconcile()
                 entry.with_context(force_delete=True).unlink()
+            self.discard(world)
+
+    def net_payment(self, world, invoice_id, reference, amount=65.0, credit=50.0):
+        """A committed net checkout of the statement that the gateway has captured, not recorded yet; its id."""
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, world.context)
+            transaction = env['payment.transaction'].create({
+                'provider_id': world.provider_id, 'payment_method_id': env.ref('payment.payment_method_card').id,
+                'reference': f'{world.label} {reference}', 'amount': amount, 'currency_id': env.ref('base.SAR').id,
+                'partner_id': world.partner_id, 'operation': 'online_redirect', 'liwan_statement_credit': credit,
+                'invoice_ids': [Command.set([invoice_id])],
+            })
+            transaction._set_done()
+            return transaction.id
+
+    def undo_books(self, world):
+        """Take back what the payments of the world's customer booked, so that its documents can be discarded."""
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, world.context)
+            env['account.move.line'].search([('partner_id', '=', world.partner_id)]).remove_move_reconcile()
+            payments = env['payment.transaction'].search([('partner_id', '=', world.partner_id)]).payment_id
+            payments.action_draft()
+            payments.move_id.with_context(force_delete=True).unlink()
+            payments.exists().unlink()
+            env['account.move'].search([
+                ('line_ids.partner_id', '=', world.partner_id), ('id', '!=', world.move_id),
+            ]).with_context(force_delete=True).unlink()
+
+    def residual_of(self, world, invoice_id):
+        with self.registry.cursor() as cursor:
+            return api.Environment(cursor, SUPERUSER_ID, world.context)['account.move'].browse(invoice_id).amount_residual
+
+    def test_a_webhook_and_a_return_that_settle_together_apply_the_credit_once(self):
+        world = self.statement_world()
+        self.credit_entry(world, 50.0)
+        transaction_id = self.net_payment(world, world.move_id, 'both')
+        try:
+            with self.registry.cursor() as older:
+                late = api.Environment(older, SUPERUSER_ID, world.context)['payment.transaction'].browse(transaction_id)
+                self.assertFalse(late.is_post_processed)
+                with self.registry.cursor() as cursor:
+                    api.Environment(cursor, SUPERUSER_ID, world.context)['payment.transaction'].browse(transaction_id)._liwan_post_process_now()
+                with mute_logger('odoo.sql_db', 'odoo.addons.liwan_payments.models.payment_transaction'):
+                    late._liwan_post_process_now()
+                older.rollback()
+                self.assertTrue(late.is_post_processed)
+                late._liwan_post_process_now()
+            self.assertEqual(self.residual_of(world, world.move_id), 0.0)
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                self.assertEqual(env['account.payment'].search_count([('payment_transaction_id', '=', transaction_id)]), 1)
+        finally:
+            self.undo_books(world)
+            self.discard(world)
+
+    def test_two_payments_recorded_together_never_spend_one_credit_twice(self):
+        world = self.statement_world()
+        self.credit_entry(world, 50.0)
+        with self.registry.cursor() as cursor:
+            invoice = api.Environment(cursor, SUPERUSER_ID, world.context)['account.move'].browse(world.move_id)
+            second = invoice.copy({'invoice_date': invoice.invoice_date})
+            second.action_post()
+            second_id = second.id
+        first_tx, second_tx = self.net_payment(world, world.move_id, 'one'), self.net_payment(world, second_id, 'two')
+        try:
+            with self.registry.cursor() as older:
+                late = api.Environment(older, SUPERUSER_ID, world.context)['payment.transaction'].browse(second_tx)
+                self.assertFalse(late.is_post_processed)
+                with self.registry.cursor() as cursor:
+                    api.Environment(cursor, SUPERUSER_ID, world.context)['payment.transaction'].browse(first_tx)._post_process()
+                with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
+                    late._post_process()
+                older.rollback()
+                late._post_process()
+            self.assertEqual((self.residual_of(world, world.move_id), self.residual_of(world, second_id)), (0.0, 50.0))
+        finally:
+            self.undo_books(world)
             self.discard(world)
 
     def test_two_first_links_issued_together_are_a_conflict(self):

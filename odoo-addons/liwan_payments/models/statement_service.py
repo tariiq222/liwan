@@ -7,10 +7,11 @@ from typing import NamedTuple
 from psycopg2.errors import UniqueViolation
 
 from odoo import api, fields, models
-from odoo.exceptions import MissingError, UserError
+from odoo.exceptions import ConcurrencyError, LockError, MissingError, UserError
 from odoo.fields import Domain
 from odoo.tools import consteq
 
+from .account_move import CREDIT_SHARE
 from .payer_service import payments_in_flight
 from .statement import SECRET_PURPOSE
 from odoo.addons.liwan_core.models import secret_box
@@ -271,18 +272,28 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         order may count here. Last, what rests on money not collected yet is held back
         (``_liwan_statement_uncollected_credit``).
         """
-        items = statement.env['account.move.line'].search(
+        items = self._liwan_statement_open_items(statement)
+        return self._liwan_statement_net_credit(items, self._liwan_statement_uncollected_credit(statement, items))
+
+    @api.model
+    def _liwan_statement_open_items(self, statement):
+        """The open journal items the customer's credit is computed from: every debit, and the credits that count."""
+        return statement.env['account.move.line'].search(
             self._liwan_statement_item_domain(statement) & Domain('reconciled', '=', False)
             & (Domain('amount_residual_currency', '>', 0) | self._liwan_statement_credit_domain(statement)),
         )
+
+    @api.model
+    def _liwan_statement_net_credit(self, items, held):
+        """The credit of ``_liwan_statement_credit`` from its open ``items`` and what is ``held`` back of it."""
         nets = defaultdict(float)
         for item in items:
             nets[item.currency_id, self._liwan_statement_orders(item)] += item.amount_residual_currency
         credit = defaultdict(float)
         for (currency, orders), net in nets.items():
             credit[currency] -= max(net, 0.0) if orders else net
-        for currency, amount in self._liwan_statement_uncollected_credit(statement, items).items():
-            credit[currency] -= amount
+        for item, amount in held.items():
+            credit[item.currency_id] -= amount
         return {
             currency: currency.round(amount) for currency, amount in credit.items()
             if currency.compare_amounts(amount, 0.0) > 0
@@ -290,13 +301,85 @@ class LiwanPaymentsStatementService(models.AbstractModel):
 
     @api.model
     def _liwan_statement_uncollected_credit(self, statement, items):
-        """What to hold back of the customer's credit because the bank has not collected it yet, ``{currency: amount}``.
+        """What to hold back of the customer's credit because the bank has not collected it yet: ``{journal item: amount}``.
 
+        The item is the credit that rests on such money, or a debt it closed, which holds back whatever other credit there is.
         Nothing here: an application that records such money (a cheque) answers for it.
 
         :param items: the open journal items the credit is computed from.
         """
         return {}
+
+    # ---- the credit, applied to an invoice in the ledger ----
+
+    @api.model
+    def _liwan_statement_apply_credit(self, statement, invoice, limit):
+        """Set the customer's credit against ``invoice`` in the ledger, up to ``limit`` and to what is left of the invoice.
+
+        It is the credit the statement counts, no other: what is held back stays open, and the credits of one customer never
+        give more than their net. They are taken in the order stock matches journal items, the oldest first, and only those
+        on the receivable account of the invoice. An invoice that is not an open one of this customer any more takes nothing.
+
+        :raise ConcurrencyError: when another transaction works on the same credits: the caller runs again.
+        """
+        items = self._liwan_statement_open_items(statement)
+        try:
+            items.lock_for_update(allow_referencing=True)
+        except LockError as error:
+            message = "The credit of this customer is being used by another transaction"
+            raise ConcurrencyError(message) from error
+        # A real change of every item the net rests on: another application on an older repeatable-read snapshot is then
+        # refused the lock by Postgres and runs again, so two payments never spend one credit.
+        items._write({})
+        for item, part in self._liwan_statement_credit_parts(statement, invoice, limit):
+            self._liwan_statement_match(invoice, item, part)
+
+    @api.model
+    def _liwan_statement_credit_parts(self, statement, invoice, limit):
+        """``[(credit item, amount)]`` that ``_liwan_statement_apply_credit`` sets against ``invoice`` now."""
+        invoice = invoice.filtered_domain(self._liwan_statement_open_domain(statement))
+        items = self._liwan_statement_open_items(statement)
+        held = self._liwan_statement_uncollected_credit(statement, items)
+        currency, residual, parts = invoice.currency_id, invoice.amount_residual, []
+        left = min(limit, residual, self._liwan_statement_net_credit(items, held).get(currency, 0.0))
+        accounts = invoice.line_ids.account_id.filtered(lambda account: account.account_type == 'asset_receivable')
+        credits = self._liwan_statement_spendable(items.filtered(lambda item: (
+            item.amount_residual_currency < 0 and item.currency_id == currency and item.account_id in accounts
+        )))
+        for item in credits.sorted(lambda item: (item.date_maturity or item.date, item.id)):
+            part = currency.round(min(left, -item.amount_residual_currency - held.get(item, 0.0)))
+            if currency.compare_amounts(part, 0.0) > 0:
+                parts.append((item, part))
+                left = currency.round(left - part)
+        return parts
+
+    @api.model
+    def _liwan_statement_settleable(self, statement, invoice, account):
+        """Whether the customer may close ``invoice``, which the credit of ``account`` covers, with that credit alone.
+
+        Only when money (a receipt or a bank line) is part of what settles it. An invoice that credit notes alone settle is
+        ``reversed`` for stock, a cancelled invoice: applications then take it as voided, not as paid. Staff settle that one.
+        """
+        if self._liwan_statement_status(invoice, account) != 'covered':
+            return False
+        parts = self._liwan_statement_credit_parts(statement, invoice, account.deducted_from(invoice))
+        if invoice.currency_id.compare_amounts(sum(part for _item, part in parts), invoice.amount_residual) < 0:
+            return False
+        receivable = invoice.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        settling = receivable.matched_credit_ids.credit_move_id.union(*(item for item, _part in parts))
+        return any(item.payment_id or item.statement_line_id for item in settling)
+
+    @api.model
+    def _liwan_statement_spendable(self, items):
+        """The credits among ``items`` that may be set against an invoice; the money of an online order waits for its own."""
+        return items.filtered(lambda item: not self._liwan_statement_orders(item))
+
+    @api.model
+    def _liwan_statement_match(self, invoice, item, amount):
+        """Match ``amount`` of the credit ``item`` with ``invoice``."""
+        if invoice.currency_id.compare_amounts(invoice.amount_residual, amount) > 0:
+            invoice = invoice.with_context(**{CREDIT_SHARE: (item.id, amount)})
+        invoice.js_assign_outstanding_line(item.id)
 
     @api.model
     def _liwan_statement_orders(self, item):

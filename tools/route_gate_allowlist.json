@@ -187,6 +187,7 @@
         "liwan_payments/controllers/statements.py:get_statement_invoice",
         "liwan_payments/controllers/statements.py:list_statement_invoices",
         "liwan_payments/controllers/statements.py:list_statement_payments",
+        "liwan_payments/controllers/statements.py:settle_statement_invoice",
         "liwan_payments/controllers/statements.py:start_statement_payment"
       ]
     },

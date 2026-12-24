@@ -81,7 +81,7 @@ test('an invoice the credit covers is shown as covered with no way to pay, in th
   await expect(open).toContainText('يغطيها رصيدك')
   await expect(open.getByRole('link', { name: 'ادفع الفاتورة INV/2026/0003' })).toHaveCount(0)
   await open.getByRole('link', { name: 'عرض الفاتورة INV/2026/0003' }).click()
-  await expect(page.getByTestId('pay-covered')).toBeVisible()
+  await expect(page.getByTestId('pay-settleable')).toBeVisible()
   await expect(page.getByTestId('pay-submit')).toHaveCount(0)
   await page.goto('/pay/statement/3/invoices/3?access_token=tok-3&returned=1')
   await expect(page.getByTestId('pay-status-covered')).toBeVisible()
@@ -91,6 +91,35 @@ test('an invoice the credit covers is shown as covered with no way to pay, in th
   await expect(page.getByTestId('pay-credit')).toContainText('3,000.00 SAR')
   await expect(page.getByTestId('pay-receipt-reference')).toContainText('PAY-INV-3')
   await expect(page.getByTestId('pay-print-receipt')).toBeEnabled()
+})
+
+test('the customer closes a covered invoice with the credit, and only by pressing the button', async ({ page }) => {
+  const url = '**/api/v1/public/payments/statements/3/invoices/3?*'
+  const sent: unknown[] = []
+  page.on('request', request => { if (request.url().endsWith('/invoices/3/settlement')) sent.push(request.postDataJSON()) })
+  await page.goto('/pay/statement/3/invoices/3?access_token=tok-3')
+  await expect(page.getByTestId('settle-submit')).toBeEnabled()
+  expect(sent).toEqual([])
+  // The mock keeps no settled state (its reset needs a session): the read after the answer is worded here.
+  await page.route(url, async route => {
+    const answer = await route.fetch()
+    await route.fulfill({ response: answer, json: { ...await answer.json(), status: 'paid', credit: 0, settleable: false, amount_paid: 8000 } })
+  })
+  await page.getByTestId('settle-submit').click()
+  await expect(page.getByTestId('pay-paid')).toBeVisible()
+  await expect(page.getByTestId('settle-submit')).toHaveCount(0)
+  expect(sent).toEqual([{ access_token: 'tok-3' }])
+})
+
+test('a covered invoice that only credit notes would close has no button', async ({ page }) => {
+  await page.route('**/api/v1/public/payments/statements/3/invoices/3?*', async route => {
+    const answer = await route.fetch()
+    await route.fulfill({ response: answer, json: { ...await answer.json(), settleable: false } })
+  })
+  await page.goto(PORTAL)
+  await page.getByTestId('statement-open-invoices').getByRole('link', { name: 'عرض الفاتورة INV/2026/0003' }).click()
+  await expect(page.getByTestId('pay-covered')).toBeVisible()
+  await expect(page.getByTestId('settle-submit')).toHaveCount(0)
 })
 
 test('removing a card says automatic charges stop, then removes it', async ({ page }) => {

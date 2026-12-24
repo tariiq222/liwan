@@ -42,16 +42,18 @@ def dump_statement_invoice(invoice, status, account):
     }
 
 
-def dump_statement_payable(invoice, status, account, options, settled):
+def dump_statement_payable(invoice, status, account, options, settled, settleable):
     """An invoice opened from the statement: its own pay page, with the customer's credit taken off what is due.
 
     ``settled`` are the online payments that still settle the invoice: one the credit covers shows their receipt.
+    ``settleable``: the customer may close it with that credit.
     """
     page = dump_payable_invoice(invoice, status, options)
     return {
         **page,
         'receipt': dump_receipt(settled) if status == 'covered' else page['receipt'],
         'credit': account.deducted_from(invoice),
+        'settleable': settleable,
         'amount_due': 0.0 if status == 'not_payable' else account.due_on(invoice),
     }
 

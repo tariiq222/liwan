@@ -38,13 +38,14 @@ type Story = StoryObj<typeof meta>
 
 export const Invoice: Story = {}
 export const InvoicePaidInPart: Story = { args: { payable: { ...invoice, amount_due: 3000, amount_total: 8000 } satisfies PayableInvoice } }
-export const InvoiceLessCredit: Story = { args: { payable: { ...invoice, credit: 1905, amount_due: 15000 } satisfies StatementPayableInvoice } }
-export const InvoiceCoveredByCredit: Story = { args: { payable: { ...invoice, credit: 16905, amount_due: 0, status: 'covered' } satisfies StatementPayableInvoice } }
+export const InvoiceLessCredit: Story = { args: { payable: { ...invoice, credit: 1905, settleable: false, amount_due: 15000 } satisfies StatementPayableInvoice } }
+export const InvoiceCoveredByCredit: Story = { args: { payable: { ...invoice, credit: 16905, settleable: true, amount_due: 0, status: 'covered' } satisfies StatementPayableInvoice } }
 export const InvoiceNetPaidWithReceipt: Story = {
   args: {
     payable: {
       ...invoice,
       credit: 1905,
+      settleable: true,
       status: 'covered',
       amount_due: 0,
       amount_paid: 15000,

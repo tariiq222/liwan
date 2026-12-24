@@ -1,13 +1,23 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The customer's credit on the statement: what counts, what each "pay" charges, and the paths it never touches."""
+"""The customer's credit on the statement: what counts, what each "pay" charges, what a net payment then applies in the
+ledger, and the paths it never touches."""
+from unittest.mock import patch
+
+from psycopg2.errors import SerializationFailure
+
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .common import LiwanOrderCase
 from .test_payer import INVOICE_KEYS
 from .test_refunds import LiwanRefundCase
 from .test_statement import StatementBooksCase
+from odoo.addons.liwan_payments.models.statement_service import (
+    GATEWAY_LIMIT,
+    GATEWAY_SCOPE,
+)
 
 
 class StatementCreditCase(StatementBooksCase):
@@ -72,6 +82,11 @@ class StatementCreditCase(StatementBooksCase):
         transaction._set_done()
         transaction._post_process()
         self.env.invalidate_all()
+
+    def assert_paid(self, documents):
+        for document in documents:
+            self.assertEqual(document.amount_residual, 0.0)
+            self.assertIn(document.payment_state, ('paid', 'in_payment'))
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -271,9 +286,8 @@ class TestStatementCreditCharge(StatementCreditCase):
         transaction = self.charged(self.invoice)
         self.assertEqual((transaction.amount, transaction.partner_id), (65.0, self.customer))
         self.settle(transaction)
-        self.assertEqual((self.invoice.payment_state, self.invoice.amount_residual), ('partial', 50.0))
-        self.assert_account(0.0, 50.0)
-        self.assertEqual(self.rows(), {self.invoice.id: (50.0, 0.0, 'covered')})
+        self.assert_paid(self.invoice)
+        self.assertEqual((self.balances(), self.rows()), ({}, {}))
 
     def test_a_settled_net_payment_is_confirmed_with_its_receipt(self):
         self.receipt(50.0)
@@ -281,16 +295,23 @@ class TestStatementCreditCharge(StatementCreditCase):
         transaction = self.charged(self.invoice)
         self.settle(transaction)
         page = self.portal(f'/invoices/{self.invoice.id}').json()
-        self.assertEqual((page['status'], page['amount_paid'], page['credit'], page['amount_due']), ('covered', 65.0, 50.0, 0.0))
+        self.assertEqual((page['status'], page['amount_paid'], page['credit'], page['amount_due']), ('paid', 115.0, 0.0, 0.0))
         self.assertEqual((page['receipt']['reference'], page['receipt']['amount']), (transaction.reference, 65.0))
+        self.assertEqual(self.api('GET', self.summary_url()).json()['receipt'], page['receipt'])
+
+    def test_a_covered_invoice_an_online_payment_settles_in_part_shows_its_receipt(self):
+        payment = self.pay_online(self.invoice, 65.0)
+        self.receipt(50.0)
+        page = self.portal(f'/invoices/{self.invoice.id}').json()
+        self.assertEqual((page['status'], page['amount_paid'], page['credit'], page['amount_due']), ('covered', 65.0, 50.0, 0.0))
+        self.assertEqual(page['receipt']['reference'], payment.payment_transaction_id.reference)
         # The invoice's own link still asks for the rest, so it confirms nothing.
         self.assertIsNone(self.api('GET', self.summary_url()).json()['receipt'])
 
     def test_a_payment_that_settles_the_invoice_no_more_shows_no_receipt_on_it(self):
+        payment = self.pay_online(self.invoice, 65.0)
         self.receipt(50.0)
-        transaction = self.charged(self.invoice)
-        self.settle(transaction)
-        transaction.payment_id.move_id.line_ids.remove_move_reconcile()
+        payment.move_id.line_ids.remove_move_reconcile()
         self.env.invalidate_all()
         page = self.portal(f'/invoices/{self.invoice.id}').json()
         self.assertEqual((page['status'], page['amount_paid'], page['credit']), ('covered', 0.0, 115.0))
@@ -298,13 +319,12 @@ class TestStatementCreditCharge(StatementCreditCase):
 
     def test_a_payment_booked_on_another_customer_shows_no_receipt(self):
         """The payer's contact moved: the ledger books the payment on another customer than the invoice it settles."""
+        payment = self.pay_online(self.invoice, 65.0)
         self.receipt(50.0)
-        transaction = self.charged(self.invoice)
-        self.settle(transaction)
         self.env.flush_all()
         self.env.cr.execute(
             'UPDATE account_move_line SET partner_id = %s WHERE move_id = %s',
-            [self.other_customer.id, transaction.payment_id.move_id.id],
+            [self.other_customer.id, payment.move_id.id],
         )
         self.env.invalidate_all()
         page = self.portal(f'/invoices/{self.invoice.id}').json()
@@ -329,7 +349,8 @@ class TestStatementCreditCharge(StatementCreditCase):
                     charges[index] = transaction.amount
                     self.settle(transaction)
                 self.assertEqual(charges, {0: 65.0, 1: 115.0})
-                self.assert_account(0.0, 50.0, link)
+                self.assert_paid(documents)
+                self.assertEqual(self.balances(link), {})
 
     def test_a_credit_larger_than_the_first_invoice_goes_on_to_the_next(self):
         second = self.other_invoice()
@@ -429,6 +450,300 @@ class TestStatementCreditCharge(StatementCreditCase):
         self.assertEqual(self.charge()['state'], 'paid')
         self.assertEqual(self.attempts().amount, 115.0)
         self.assert_account(0.0, 50.0)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestStatementCreditApplied(StatementCreditCase):
+    """The credit a net payment left out is applied to its invoice in the ledger once the payment is recorded."""
+
+    def open_on(self, move):
+        """What is open of the receivable item of ``move``, in its currency; a credit is negative."""
+        return move.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable').amount_residual_currency
+
+    def assert_left(self, residual, credit):
+        """The invoice is paid but for ``residual``, and the statement asks for that less the ``credit`` that is still open."""
+        self.assertEqual((self.invoice.payment_state, self.invoice.amount_residual), ('partial', residual))
+        self.assert_account(max(residual - credit, 0.0), credit)
+
+    def test_every_kind_of_credit_is_applied_and_used_up(self):
+        credits = self.receipt(20.0).move_id | self.customer_invoice(15.0, move_type='out_refund') | self.entry((self.customer, -10.0))
+        transaction = self.charged(self.invoice)
+        self.assertEqual((transaction.amount, transaction.liwan_statement_credit), (70.0, 45.0))
+        self.settle(transaction)
+        self.assert_paid(self.invoice)
+        self.assertEqual([self.open_on(move) for move in credits], [0.0, 0.0, 0.0])
+        self.assertEqual(self.open_on(transaction.payment_id.move_id), 0.0)
+
+    def test_the_oldest_credit_is_applied_first_and_never_more_than_was_deducted(self):
+        newer = self.receipt(50.0, date='2026-11-05')
+        transaction = self.charged(self.invoice)
+        older = self.receipt(30.0, date='2026-11-01')
+        self.settle(transaction)
+        self.assert_paid(self.invoice)
+        self.assertEqual((self.open_on(older.move_id), self.open_on(newer.move_id)), (0.0, -30.0))
+
+    def test_a_residual_that_grew_takes_only_what_was_deducted(self):
+        older, newer = self.receipt(50.0, date='2026-10-30'), self.receipt(100.0)
+        # As a payment that started while 90 was left of the invoice: what had settled the rest is undone since.
+        transaction = self.paymob_transaction(15.0, invoice_ids=[Command.set(self.invoice.ids)])
+        transaction.liwan_statement_credit = 75.0
+        self.settle(transaction)
+        self.assertEqual((self.invoice.payment_state, self.invoice.amount_residual), ('partial', 25.0))
+        self.assertEqual((self.open_on(older.move_id), self.open_on(newer.move_id)), (0.0, -75.0))
+
+    def test_a_credit_that_was_used_meanwhile_leaves_its_part_due(self):
+        receipt = self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        self.allocate(receipt, self.other_invoice())
+        self.settle(transaction)
+        self.assertEqual((self.invoice.payment_state, self.invoice.amount_residual), ('partial', 50.0))
+        self.assertEqual(self.balances()['SAR'][1], 0.0)
+
+    def test_a_credit_note_refunded_meanwhile_gives_only_what_is_left_of_it(self):
+        for matched in (True, False):
+            with self.subTest(matched=matched), self.env.cr.savepoint() as savepoint:
+                note = self.customer_invoice(50.0, move_type='out_refund')
+                transaction = self.charged(self.invoice)
+                refund = self.receipt(20.0, payment_type='outbound')
+                if matched:
+                    (note | refund.move_id).line_ids.filtered(
+                        lambda line: line.account_id.account_type == 'asset_receivable').reconcile()
+                self.settle(transaction)
+                self.assert_left(20.0, 0.0)
+                self.assertEqual(self.open_on(note), 0.0 if matched else -20.0)
+                savepoint.rollback()
+                self.env.invalidate_all()
+
+    def test_a_receipt_rejected_meanwhile_is_not_applied(self):
+        receipt = self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        receipt.action_reject()
+        self.settle(transaction)
+        self.assert_left(50.0, 0.0)
+
+    def test_an_invoice_paid_in_full_meanwhile_takes_no_credit(self):
+        self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        self.allocate(self.receipt(115.0), self.invoice)
+        self.settle(transaction)
+        self.assert_paid(self.invoice)
+        self.assert_account(0.0, 115.0)
+
+    def test_two_open_checkouts_never_spend_one_credit_twice(self):
+        second = self.other_invoice()
+        self.receipt(50.0)
+        first_charge = self.charged(self.invoice)
+        first_charge._set_canceled()
+        second.invoice_date_due = '2026-11-01'
+        second_charge = self.charged(second)
+        self.assertEqual((first_charge.amount, second_charge.amount), (65.0, 65.0))
+        for transaction in (second_charge, first_charge):  # the cancelled one is captured late
+            transaction.state = 'pending'
+            self.settle(transaction)
+        self.assert_paid(second)
+        self.assert_left(50.0, 0.0)
+
+    def test_a_failed_application_keeps_the_payment_and_the_credit(self):
+        receipt = self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+
+        def refuse(_service, _invoice, _item, _amount):
+            message = 'secret of the customer'
+            raise UserError(message)
+        self.patch(type(self.env['liwan.payments.service']), '_liwan_statement_match', refuse)
+        with self.assertLogs('odoo.addons.liwan_payments.models.payment_transaction', 'ERROR') as logs:
+            self.settle(transaction)
+        self.assertIn(transaction.reference, logs.output[0])
+        self.assertNotIn('secret', ''.join(logs.output))
+        self.assertEqual((transaction.is_post_processed, transaction.payment_id.amount), (True, 65.0))
+        self.assertEqual(self.open_on(receipt.move_id), -50.0)
+        self.assert_left(50.0, 50.0)
+        self.assertEqual(self.portal(f'/invoices/{self.invoice.id}').json()['status'], 'covered')
+
+    def test_a_conflict_with_another_transaction_undoes_the_recording_for_a_retry(self):
+        self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        transaction._set_done()
+        service = type(self.env['liwan.payments.service'])
+
+        def conflict(_service, _invoice, _item, _amount):
+            raise SerializationFailure
+        with patch.object(service, '_liwan_statement_match', conflict), mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
+            transaction._liwan_post_process_now()
+        self.assertEqual((transaction.is_post_processed, transaction.payment_id.id), (False, False))
+        transaction._liwan_post_process_now()
+        self.assert_paid(self.invoice)
+        self.assertEqual(self.env['account.payment'].search_count([('payment_transaction_id', '=', transaction.id)]), 1)
+
+    def test_a_repeated_settlement_applies_nothing_again(self):
+        receipt = self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        self.allocate(receipt, self.other_invoice())
+        self.settle(transaction)
+        later = self.receipt(50.0)
+        self.settle(transaction)
+        self.assertEqual(self.env['account.payment'].search_count([('payment_transaction_id', '=', transaction.id)]), 1)
+        self.assertEqual((self.invoice.amount_residual, self.open_on(later.move_id)), (50.0, -50.0))
+
+    def test_a_refused_or_cancelled_payment_applies_nothing(self):
+        for end in ('_set_canceled', '_set_error'):
+            with self.subTest(end=end), self.env.cr.savepoint() as savepoint:
+                receipt = self.receipt(50.0)
+                transaction = self.charged(self.invoice)
+                getattr(transaction, end)('Refused')
+                transaction._post_process()
+                self.assertEqual((self.invoice.amount_residual, self.open_on(receipt.move_id)), (115.0, -50.0))
+                savepoint.rollback()
+                self.env.invalidate_all()
+
+    def test_a_payment_that_did_not_start_from_the_statement_applies_nothing(self):
+        receipt = self.receipt(50.0)
+        transaction = self.pay_online(self.invoice, 65.0).payment_transaction_id
+        self.assertEqual(transaction.liwan_statement_credit, 0.0)
+        self.assertEqual(self.open_on(receipt.move_id), -50.0)
+        self.assert_left(50.0, 50.0)
+
+    def test_a_payment_from_the_statement_with_no_credit_applies_none_that_came_later(self):
+        transaction = self.charged(self.invoice)
+        self.assertEqual((transaction.amount, transaction.liwan_statement_credit), (115.0, 0.0))
+        self.receipt(50.0)
+        self.settle(transaction)
+        self.assert_account(0.0, 50.0)
+
+    def test_the_credit_is_applied_after_the_link_was_revoked(self):
+        self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        self.env['liwan.payments.service']._liwan_statement_revoke(self.customer, self.root)
+        self.settle(transaction)
+        self.assert_paid(self.invoice)
+
+    def test_a_credit_on_another_receivable_account_stays_open(self):
+        entry = self.entry((self.customer, -50.0), post=False)
+        entry.line_ids.filtered('partner_id').account_id = self.env['account.account'].create({
+            'name': 'Other receivable', 'code': '490900', 'account_type': 'asset_receivable', 'reconcile': True,
+        })
+        entry.action_post()
+        self.settle(self.charged(self.invoice))
+        self.assertEqual(self.open_on(entry), -50.0)
+        self.assert_left(50.0, 50.0)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestStatementCreditSettlement(StatementCreditCase):
+    """An invoice the credit covers is closed on the word of the customer, never by opening the page."""
+
+    def page(self, document=None):
+        return self.portal(f'/invoices/{(document or self.invoice).id}').json()
+
+    def assert_not_settleable(self, document=None):
+        before = (document or self.invoice).amount_residual
+        self.assertFalse(self.page(document)['settleable'])
+        self.assert_error(self.settle_by_credit(document), 409, 'credit_unavailable')
+        self.assertEqual((document or self.invoice).amount_residual, before)
+
+    def test_the_customer_closes_a_covered_invoice_and_nothing_is_charged(self):
+        self.receipt(150.0)
+        page = self.page()
+        self.assertEqual((page['status'], page['settleable']), ('covered', True))
+        self.portal()
+        self.assertEqual(self.invoice.amount_residual, 115.0, 'reading changes nothing')
+        response = self.settle_by_credit()
+        self.assertEqual((response.status_code, response.json()), (200, {'status': 'paid'}), response.text)
+        self.assertNotIn('set-cookie', {key.lower() for key in response.headers})
+        self.assert_paid(self.invoice)
+        self.assert_account(0.0, 35.0)
+        page = self.page()
+        self.assertEqual((page['status'], page['settleable'], page['receipt']), ('paid', False, None))
+        self.assertFalse(self.invoice.transaction_ids)
+        self.assertEqual(self.gateway.sent, [])
+
+    def test_a_repeated_word_changes_nothing(self):
+        receipt = self.receipt(150.0)
+        for _again in range(2):
+            self.assertEqual(self.settle_by_credit().json(), {'status': 'paid'})
+        self.assertEqual(len(receipt.move_id.line_ids.matched_debit_ids), 1)
+        self.assert_account(0.0, 35.0)
+
+    def test_the_settlement_leaves_the_part_of_an_older_invoice_alone(self):
+        second = self.other_invoice()
+        self.receipt(230.0)
+        self.assertEqual(self.settle_by_credit(second).json(), {'status': 'paid'})
+        self.assertEqual(self.balances(), {'SAR': (0.0, 115.0)})
+        self.assertEqual(self.page()['status'], 'covered')
+
+    def test_an_invoice_that_credit_notes_alone_would_close_is_left_to_staff(self):
+        """Stock calls such an invoice ``reversed``: cancelled, not paid."""
+        self.customer_invoice(100.0, move_type='out_refund')
+        self.entry((self.customer, -15.0))
+        self.assertEqual(self.page()['status'], 'covered')
+        self.assert_not_settleable()
+
+    def test_a_credit_note_with_money_beside_it_closes_the_invoice(self):
+        self.customer_invoice(100.0, move_type='out_refund')
+        self.receipt(15.0)
+        self.assertEqual(self.settle_by_credit().json(), {'status': 'paid'})
+        self.assert_paid(self.invoice)
+
+    def test_a_credit_note_closes_what_an_earlier_payment_left(self):
+        self.pay_online(self.invoice, 65.0)
+        self.customer_invoice(50.0, move_type='out_refund')
+        self.assertTrue(self.page()['settleable'])
+        self.assertEqual(self.settle_by_credit().json(), {'status': 'paid'})
+        self.assert_paid(self.invoice)
+
+    def test_an_invoice_the_credit_does_not_cover_is_refused(self):
+        self.receipt(50.0)
+        self.assert_not_settleable()
+
+    def test_a_credit_used_after_the_page_was_read_is_refused(self):
+        receipt = self.receipt(115.0)
+        self.assertTrue(self.page()['settleable'])
+        self.allocate(receipt, self.other_invoice())
+        self.assert_not_settleable()
+
+    def test_a_credit_on_another_account_does_not_offer_the_settlement(self):
+        entry = self.entry((self.customer, -115.0), post=False)
+        entry.line_ids.filtered('partner_id').account_id = self.env['account.account'].create({
+            'name': 'Other receivable', 'code': '490900', 'account_type': 'asset_receivable', 'reconcile': True,
+        })
+        entry.action_post()
+        self.assertEqual(self.page()['status'], 'covered')
+        self.assert_not_settleable()
+
+    def test_an_open_checkout_or_a_payment_on_its_way_waits(self):
+        transaction = self.charged(self.invoice)
+        self.receipt(300.0)
+        self.assert_error(self.settle_by_credit(), 409, 'payment_in_progress')
+        transaction._set_pending()
+        self.assert_error(self.settle_by_credit(), 409, 'credit_unavailable')
+        self.assertEqual(self.invoice.amount_residual, 115.0)
+
+    def test_a_ledger_refusal_closes_nothing_and_tells_nothing(self):
+        self.receipt(100.0)
+        self.receipt(15.0)
+        service = type(self.env['liwan.payments.service'])
+        match = service._liwan_statement_match
+        done = []
+
+        def refuse_the_second(model, invoice, item, amount):
+            if done:
+                message = 'secret of the ledger'
+                raise UserError(message)
+            done.append(item)
+            match(model, invoice, item, amount)
+        self.patch(service, '_liwan_statement_match', refuse_the_second)
+        response = self.settle_by_credit()
+        self.assert_error(response, 409, 'credit_unavailable')
+        self.assertNotIn('secret', response.text)
+        self.env.invalidate_all()
+        self.assertEqual((len(done), self.invoice.amount_residual), (1, 115.0))
+
+    def test_only_the_token_is_accepted_and_the_gateway_budget_applies(self):
+        self.receipt(150.0)
+        self.assert_error(self.settle_by_credit(amount=1), 422, 'unknown_field')
+        self.counted(GATEWAY_SCOPE, GATEWAY_LIMIT)
+        self.assert_error(self.settle_by_credit(), 429, 'rate_limited')
+        self.assertEqual(self.invoice.amount_residual, 115.0)
 
 
 @tagged('post_install', '-at_install', 'liwan')
