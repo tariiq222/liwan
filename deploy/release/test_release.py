@@ -3179,7 +3179,7 @@ class ReleaseTest(unittest.TestCase):
         run = {'commit': NEW, 'ref': 'refs/tags/release/19.0.1.0.7', 'version': [1, 0, 7], 'document': document(NEW), 'imageSet': pools.CUSTOMER_SET,
                'previous': {'commit': OLD, 'odooCommit': 'e' * 40, 'version': [1, 0, 6]},
                'previousReleaseEnv': release.release_env_text(OLD, 'e' * 40), 'phase': phase,
-               'tenants': [{'tenantId': 't1', 'database': name, 'filestore': str(self.filestore(name))} for name in names],
+               'tenants': [{'tenantId': 't1', 'database': name, 'filestore': str(self.filestore(name).resolve())} for name in names],
                'bound': names, 'snapshots': {}, 'access': {}}
         write_smoke(self.paths.releases / NEW)
         if phase != 'verified':
@@ -6094,6 +6094,105 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(answers, [answer])
                 self.assertEqual((self.served(), self.kept_snapshot_databases()), (NEW, []))
 
+    def last_detail(self):
+        """The log line before the last RESULT line."""
+        return self.log_stream.getvalue().splitlines()[-2]
+
+    def test_a_copy_that_is_a_dangling_link_is_a_failed_drop_and_stays(self):
+        self.committed()
+        self.pass_hours(24)
+        copy, target = self.replace_a_copy_by_a_link()
+        shutil.rmtree(target)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
+        self.assertIn(f'not removed: {copy} (', self.last_detail())
+        self.assertTrue(copy.is_symlink() and self.pool.grace.exists())
+
+    def test_a_copy_whose_folder_became_a_link_is_not_removed_through_it(self):
+        self.committed()
+        self.pass_hours(24)
+        folder, moved = (self.root / 'data/filestore').resolve(), self.root.resolve() / 'moved'
+        folder.rename(moved)
+        folder.symlink_to(moved)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
+        self.assertIn(f'its folder is reached through a symbolic link: {str(folder)!r}', self.last_detail())
+        self.assertTrue((moved / 'tenant_one.pre/f').exists() and self.pool.grace.exists())
+        folder.unlink()
+        moved.rename(folder)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse((folder / 'tenant_one.pre').exists() or self.pool.grace.exists())
+
+    def test_every_other_copy_is_dropped_when_some_cannot_be_and_each_that_stayed_is_named(self):
+        self.two_tenants()
+        self.committed()
+        self.pass_hours(24)
+        stuck = databases.snapshot_name('tenant_one')
+        self.undroppable = {stuck}
+        link = self.filestore('tenant_two').resolve().with_name('tenant_two.pre')
+        shutil.rmtree(link)
+        link.symlink_to(self.root)
+        for _hour in range(2):
+            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+            self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
+            self.assertRegex(self.last_detail(), rf'not removed: {stuck} \(.*\); {re.escape(str(link))} \(')
+            self.assertEqual(self.kept_snapshot_databases(), [stuck])  # the control database's own copy, the last one, is gone
+            self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+            self.assertTrue(self.pool.grace.exists())
+        self.undroppable = set()
+        link.unlink()
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertEqual((self.kept_snapshot_databases(), self.pool.grace.exists()), ([], False))
+
+    def test_a_stack_that_cannot_be_rendered_does_not_keep_the_copies_that_need_none(self):
+        self.committed()
+        self.pass_hours(24)
+        shutil.rmtree(self.paths.releases / NEW / 'deploy/stack')
+        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
+        self.assertIn(f'{databases.snapshot_name("tenant_one")} (candidate_not_stack: ', self.last_detail())
+        self.assertEqual(self.kept_snapshot_databases(), [databases.snapshot_name('tenant_one')])
+        self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+
+    def damage_the_grace_record(self, damage):
+        record = self.grace()
+        if callable(damage):
+            damage(record)
+            release.write_json(self.pool.grace, record)
+        else:
+            self.pool.grace.write_text(damage)
+
+    DAMAGED_GRACE = {'no expiry': lambda record: record.pop('expiresAt'), 'not a time': lambda record: record.update(expiresAt='soon'),
+                     'a number': lambda record: record.update(expiresAt=5),
+                     'no zone': lambda record: record.update(expiresAt='2026-12-13T10:00:00'),
+                     'no previous release': lambda record: record.pop('previous'), 'not JSON': 'x', 'not an object': '[]'}
+
+    def test_a_grace_record_that_cannot_be_read_never_hides_an_unfinished_run(self):
+        for name, damage in self.DAMAGED_GRACE.items():
+            with self.subTest(name):
+                self.setUp()
+                self.committed()
+                self.interrupted('upgrading')
+                self.damage_the_grace_record(damage)
+                commands = self.assert_prune_is_refused_for_the_run('is unfinished in phase upgrading', f'{self.pool.grace} is not a usable record')
+                self.assertEqual([command[0] for command in commands], ['run', 'rollback'])
+
+    def test_a_grace_record_that_cannot_be_read_is_refused_by_its_file_and_drops_nothing(self):
+        emergency = ('emergency-restore', '--environment', 'staging', '--release', NEW)
+        for name, damage in self.DAMAGED_GRACE.items():
+            for argv in (('prune-snapshots', '--environment', 'staging'), ('run', '--environment', 'staging'), emergency):
+                with self.subTest(name, command=argv[0]):
+                    self.setUp()
+                    self.committed()
+                    self.pass_hours(100)
+                    self.damage_the_grace_record(damage)
+                    stops = len(self.worker_mutations())
+                    self.assertEqual(self.main(*argv), release.EXIT_REFUSED)
+                    self.assertEqual(self.result(), 'refused grace_record_invalid')
+                    self.assertIn(f'{self.pool.grace} is not a usable record', self.last_detail())
+                    self.assert_every_copy_is_kept('tenant_one')
+                    self.assertEqual((self.served(), len(self.worker_mutations())), (NEW, stops))
+
     def replace_a_copy_by_a_link(self):
         """The copy of ``tenant_one`` is a link to a folder that is not the release's."""
         copy, target = self.filestore('tenant_one').resolve().with_name('tenant_one.pre'), self.root / 'elsewhere'
@@ -6107,10 +6206,9 @@ class ReleaseTest(unittest.TestCase):
         self.committed()
         self.pass_hours(24)
         copy, target = self.replace_a_copy_by_a_link()
-        for command, code, result in ((self.prune_snapshots, release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'),
-                                      (self.main, release.EXIT_FAILED, 'failed snapshot_grace_drop_failed')):
-            self.assertEqual((command(), self.result()), (code, result))
-            self.assertIn(f'the snapshot copy {copy} was not removed (Cannot call rmtree on a symbolic link', self.log_stream.getvalue().splitlines()[-2])
+        for command in (self.prune_snapshots, self.main):
+            self.assertEqual((command(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+            self.assertIn(f'it is a symbolic link, which is never followed: {str(copy)!r}', self.last_detail())
             self.assertTrue(copy.is_symlink() and self.pool.grace.exists())
             self.assertEqual((target / 'f').read_text(), 'not a copy')
         self.assertEqual(self.served(), NEW)
@@ -6126,7 +6224,7 @@ class ReleaseTest(unittest.TestCase):
         stops = len(self.compose_stops())
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'rolled back snapshot_grace_drop_failed')
-        self.assertIn(f'the snapshot copy {copy} was not removed', self.log_stream.getvalue())
+        self.assertIn(f'not removed: {copy} (', self.log_stream.getvalue())
         self.assertEqual((self.served(), len(self.compose_stops()), self.worker_running), (NEW, stops, True))
         self.assertTrue(self.pool.grace.exists())
 
@@ -6135,8 +6233,9 @@ class ReleaseTest(unittest.TestCase):
         with self.removing_entry('f', self.removal_denied):
             self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.result(), f'incomplete {NEW} snapshot_grace_drop_failed')
-        self.assertIn(f'the snapshot copy {self.filestore("tenant_one").resolve()}.pre was not removed (denied)', self.log_stream.getvalue())
+        self.assertIn(f'not removed: {self.filestore("tenant_one").resolve()}.pre ([Errno {errno.EACCES}] denied', self.last_detail())
         self.assertTrue(self.worker_running)
+        self.assert_prune_is_refused_for_the_run('is unfinished in phase cleanup')  # only the next `run` retries, as the README says
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.result(), f'committed {NEW}')
         self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
@@ -6157,8 +6256,8 @@ class ReleaseTest(unittest.TestCase):
                 self.undroppable, self.runner.answer = undroppable, answer
                 self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
                 self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-                self.assertIn(f'the snapshot copy {copy} was not removed (', self.log_stream.getvalue().splitlines()[-2])
-                self.assertTrue(self.pool.grace.exists() and copy in self.postgres.databases)
+                self.assertIn(f'not removed: {copy} (', self.last_detail())
+                self.assertEqual((self.pool.grace.exists(), self.kept_snapshot_databases()), (True, [copy]))
         self.runner.answer = real
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
 
@@ -6514,7 +6613,7 @@ class ReleaseTest(unittest.TestCase):
 
     @staticmethod
     def removal_denied(_unlink, *_args, **_kwargs):
-        raise PermissionError('denied')
+        raise PermissionError(errno.EACCES, 'denied')
 
     @contextlib.contextmanager
     def removing_entry(self, name, act):
@@ -6901,6 +7000,34 @@ class ReleaseTest(unittest.TestCase):
                     self.main(*argv)
                     self.assertFalse((self.state / 'run.json').exists(), self.result())
                     self.assertTrue(self.worker_running and self.permit.exists())
+
+    def test_a_refused_rollback_of_an_old_halted_record_keeps_the_halt_that_stops_the_next_run(self):
+        self.interrupted('rolling_back')
+        self.without_bound(self.state / 'run.json')
+        for name in ('halted.json', 'failed.json'):
+            release.write_json(self.state / name, {'commit': NEW, 'phase': 'upgrading', 'reason': 'rollback_command_failed', 'at': 'now'})
+        files = {name: (self.state / name).read_bytes() for name in ('run.json', 'halted.json', 'failed.json')}
+        with self.the_bound_list_hangs():
+            self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused bound_databases_unreadable')
+        self.assertEqual({name: (self.state / name).read_bytes() for name in files}, files)
+        self.assertEqual(self.main(), release.EXIT_HALTED)  # nothing rolls back by itself
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertFalse((self.state / 'halted.json').exists() or (self.state / 'run.json').exists())
+        self.assertTrue(self.worker_running)
+
+    def test_the_ending_of_a_cancelled_old_record_needs_no_bound_list(self):
+        for argv in ((), ('rollback', '--environment', 'staging')):
+            with self.subTest(command=argv[:1] or 'run'):
+                self.setUp()
+                self.interrupted('captured')
+                release.write_json(self.state / 'run.json', {**self.phase_record(), 'phase': 'rolled_back', 'failure': 'backup_failed',
+                                                             'failedPhase': 'captured', 'failureCode': release.EXIT_FAILED})
+                self.without_bound(self.state / 'run.json')
+                with self.hanging(lambda argv: argv[0] == 'node') as reads:
+                    self.assertEqual(self.main(*argv), release.EXIT_FAILED)
+                self.assertEqual((self.result(), reads), ('rolled back backup_failed', []))
+                self.assert_the_served_release_has_its_worker('rolled_back')
 
     def test_a_bound_list_that_hangs_for_an_old_record_that_opened_keeps_both_fences_and_the_next_run_commits(self):
         self.interrupted('opened')

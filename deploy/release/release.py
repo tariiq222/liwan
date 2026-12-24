@@ -69,6 +69,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Callable, Iterator
 from urllib.parse import urlsplit
@@ -276,6 +277,11 @@ def runtime_role_failure_output(output: str) -> bool:
     """Whether a failed role check names a problem with the host's volume — a rule of RUNTIME_ROLE_RULES, or a missing,
     unloggable or wrongly authenticated admin role — rather than a transient connection error the next run can retry."""
     return any(reason in output for reason, _ in RUNTIME_ROLE_RULES) or bool(ROLE_PROBLEM_OUTPUT.search(output))
+
+
+def cause_of(error: Exception) -> str:
+    """One line for a log that names ``error`` as the cause of another: a release error with its reason and its detail."""
+    return f'{error.reason}: {error.detail}' if isinstance(error, ReleaseError) and error.detail else str(error)
 
 
 def rebuilding(run: dict) -> bool:
@@ -757,8 +763,7 @@ class Releaser:
             except ReleaseError as error:
                 self.log(error.detail or error.reason)
                 return self.fail(run, run['phase'], error.reason, error.exit_code)
-        if run['previous'] is not None and run['phase'] not in (*PRE_SNAPSHOT_PHASES, *POST_OPEN_PHASES):
-            self.run_bound(run)  # services may be stopped: a record without the list is refused here, not halfway through a restart or swap
+        self.require_bound(run)
         if run['phase'] in (*ROLLBACK_PHASES, 'rolled_back'):
             return self.roll_back(run, run.get('failure', 'interrupted'))
         return self.forward(run)
@@ -1126,10 +1131,17 @@ class Releaser:
             try:
                 run['bound'] = self.bound_databases(self.checkout(run['commit']))
             except ReleaseError as error:
-                cause = f'{error.reason}: {error.detail}' if error.detail else error.reason
                 raise ReleaseError('bound_databases_unreadable', EXIT_REFUSED,
-                                   f'the record of {run["commit"]} has no bound database list and the registry cannot be read ({cause})') from None
+                                   f'the record of {run["commit"]} has no bound database list and the registry cannot be read '
+                                   f'({cause_of(error)})') from None
         return run['bound']
+
+    def require_bound(self, run: dict) -> None:
+        """Services may be stopped: a record without the list is refused here, before anything of the run or its halt record
+        changes, not halfway through a restart or swap. A run that ends as cancelled restarts and swaps nothing."""
+        phase = run['failedPhase'] if run['phase'] == 'rolled_back' else run['phase']
+        if run['previous'] is not None and phase not in (*PRE_SNAPSHOT_PHASES, *POST_OPEN_PHASES):
+            self.run_bound(run)
 
     def checked_tenant(self, item: dict) -> dict:
         """The registry names the filestore like the database; the backup package places it at <data>/filestore/<name>."""
@@ -2443,8 +2455,23 @@ class Releaser:
     def grace_expired(record: dict) -> bool:
         return datetime.fromisoformat(now()) >= datetime.fromisoformat(record['expiresAt'])
 
+    def kept_snapshots(self) -> dict | None:
+        """The record of the kept snapshots, or None. One that does not say what is kept until when is refused by the name of its
+        file: nothing may be dropped, or restored, on a guess."""
+        try:
+            record = read_json(self.pool.grace)
+            if record is not None:
+                record['previous']['commit']  # every answer names it
+                if datetime.fromisoformat(record['expiresAt']).tzinfo is None:
+                    raise ValueError('expiresAt has no time zone')
+        except (ValueError, KeyError, TypeError) as error:
+            raise ReleaseError('grace_record_invalid', EXIT_REFUSED,
+                               f'{self.pool.grace} is not a usable record of kept snapshots ({type(error).__name__}: {error}), so nothing was '
+                               'dropped; it needs previous.commit and an expiresAt with a zone, such as 2026-12-13T10:00:00+00:00') from None
+        return record
+
     def drop_expired_grace(self) -> None:
-        record = read_json(self.pool.grace)
+        record = self.kept_snapshots()
         if record is not None and self.grace_expired(record):
             self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
 
@@ -2461,20 +2488,26 @@ class Releaser:
     def drop_snapshots(self, run: dict, checkout: Path) -> None:
         """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
         after a commit, and a tenant deleted since may have no live database at all. A copy that is already gone counts as
-        dropped; one that cannot be dropped is named and stops the rest."""
+        dropped. One that cannot be dropped keeps no other: every copy is tried, and the error at the end names each that stayed."""
+        stayed = []
+
+        def attempt(copy: str, drop: Callable[[], object]) -> None:
+            try:
+                drop()
+            except (ReleaseError, CommandFailed, OSError) as error:
+                stayed.append(f'{copy} ({cause_of(error)})')
+
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
             copy = databases.snapshot_name(item['database'])
-            try:
-                self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(copy)} WITH (FORCE);\n', control=item['control'])
-                if item['filestore']:
-                    copy = item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX
-                    databases.remove_tree(Path(copy))
-            except (CommandFailed, OSError) as error:
-                # rmtree refuses a link with an OSError that has a message and no errno, which prints as "[Errno None] None".
-                cause = error.args[0] if isinstance(error, OSError) and error.errno is None and error.args else error
-                raise ReleaseError('snapshot_grace_drop_failed', detail=f'the snapshot copy {copy} was not removed ({cause})') from error
+            attempt(copy, partial(self.psql, checkout, f'DROP DATABASE IF EXISTS {identifier(copy)} WITH (FORCE);\n',
+                                  control=item['control']))
+            if item['filestore']:
+                attempt(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX,
+                        partial(databases.remove_filestore_copy, Path(item['filestore'])))
+        if stayed:
+            raise ReleaseError('snapshot_grace_drop_failed', detail=f'snapshot copies not removed: {"; ".join(stayed)}')
 
     def prune(self, run: dict) -> None:
         """Keep every commit a pool serves or is upgrading, and the previous one; remove the images, records, run folders
@@ -2948,6 +2981,7 @@ class Releaser:
             self.require_worker_fence()
             if (code := self.finish_ended(run)) is not None:
                 return code
+            self.require_bound(run)
         self.file('halted.json').unlink(missing_ok=True)
         self.file('failed.json').unlink(missing_ok=True)
         if run is None:
@@ -2962,9 +2996,9 @@ class Releaser:
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()
         unfinished = self.read_run()
-        record = read_json(self.pool.grace)
         if unfinished is not None:
-            raise ReleaseError('run_unfinished', EXIT_REFUSED, self.unfinished_run_detail(unfinished, record))
+            raise ReleaseError('run_unfinished', EXIT_REFUSED, self.unfinished_run_detail(unfinished))
+        record = self.kept_snapshots()
         if record is None:
             return self.finish(EXIT_OK, 'nothing to do: no snapshots are kept')
         if not self.grace_expired(record):
@@ -2973,13 +3007,17 @@ class Releaser:
         self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
         return self.finish(EXIT_OK, f'pruned the snapshots of {record["previous"]["commit"]}')
 
-    def unfinished_run_detail(self, run: dict, record: dict | None) -> str:
+    def unfinished_run_detail(self, run: dict) -> str:
         """Why ``prune-snapshots`` drops nothing beside ``run``, what that keeps, and the commands that end the run from its state."""
-        if record is None:
-            kept = 'no snapshots are recorded as kept'
-        else:
-            when = 'are past their period, which ended at' if self.grace_expired(record) else 'are inside their period, which ends at'
-            kept = f'the kept snapshots of {record["previous"]["commit"]} {when} {record["expiresAt"]}'
+        try:
+            record = self.kept_snapshots()
+            if record is None:
+                kept = 'no snapshots are recorded as kept'
+            else:
+                when = 'are past their period, which ended at' if self.grace_expired(record) else 'are inside their period, which ends at'
+                kept = f'the kept snapshots of {record["previous"]["commit"]} {when} {record["expiresAt"]}'
+        except ReleaseError as error:  # the run is what has to end first, whatever its record says
+            kept = error.detail
         halted = read_json(self.file('halted.json'))
         if 'ended' in run:
             work = self.file(f'runs/{run["commit"]}/backup')
@@ -3054,7 +3092,7 @@ class Releaser:
 
     def require_grace(self, release: str) -> dict:
         """The record the command may act on: one exists, ``release`` names its commit or tag, and its period has not ended."""
-        record = read_json(self.pool.grace)
+        record = self.kept_snapshots()
         if record is None:
             raise ReleaseError('no_grace_record', EXIT_REFUSED, 'no snapshots are kept for a committed release of this pool')
         tag = record['ref'].removeprefix('refs/tags/')

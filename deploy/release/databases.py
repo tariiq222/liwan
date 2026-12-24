@@ -1,6 +1,7 @@
 """SQL and filestore helpers of the pre-upgrade snapshot and its rollback (pure functions, no command is run)."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import shutil
@@ -87,12 +88,23 @@ def sync_filestore_copy(path: Path) -> None:
 
 def remove_tree(path: Path) -> None:
     """Remove a folder that something else may be removing too: an entry that is already gone counts as removed, the rest of
-    the folder still goes, and any other error is raised."""
+    the folder still goes, and any other error is raised. A link in its place, dangling or not, is an error."""
+    if path.is_symlink():
+        raise OSError(errno.ENOTDIR, 'it is a symbolic link, which is never followed', str(path))
+
     def accept_gone(_function, _path, error: OSError) -> None:
         if not isinstance(error, FileNotFoundError):
             raise error
 
     shutil.rmtree(path, onexc=accept_gone)
+
+
+def remove_filestore_copy(filestore: Path) -> None:
+    """Remove ``<filestore>.pre`` where the snapshot made it. The path was recorded with every link resolved, and neither a capture nor
+    a restore accepts a linked filestore folder, so a link found on it now leads to files that are not the release's."""
+    if filestore.parent.resolve() != filestore.parent:
+        raise OSError(errno.ENOTDIR, 'its folder is reached through a symbolic link', str(filestore.parent))
+    remove_tree(filestore.with_name(filestore.name + FILESTORE_SNAPSHOT_SUFFIX))
 
 
 def restore_filestore(live: Path, inode: int) -> None:
