@@ -51,6 +51,7 @@ const opportunity = {
     { key: 'followers', label: 'المتابعون', type: 'integer', value: 3 },
     { key: 'notes', label: 'ملاحظات', type: 'char', value: null },
   ],
+  references: [],
 }
 
 describe('CrmOpportunitySchema', () => {
@@ -67,6 +68,13 @@ describe('CrmOpportunitySchema', () => {
     const { can_quote: _quote, ...withoutQuote } = opportunity
     expect(() => CrmOpportunitySchema.parse(withoutQuote)).toThrow()
     expect(CrmOpportunitySchema.parse({ ...opportunity, win_by_order: true, can_quote: true }).can_quote).toBe(true)
+  })
+
+  it('carries the lead references and requires the list', () => {
+    const references = [{ kind: 'trial', id: 'a1', title: 'Trial', state: 'pending', detail: null, url: null, expires_at: null, reported_at: '2026-12-23T09:00:00Z' }]
+    expect(CrmOpportunitySchema.parse({ ...opportunity, references }).references).toEqual(references)
+    const { references: _references, ...without } = opportunity
+    expect(() => CrmOpportunitySchema.parse(without)).toThrow()
   })
 
   it('rejects an unknown key and an unknown status', () => {

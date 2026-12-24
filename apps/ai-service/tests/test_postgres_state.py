@@ -17,10 +17,12 @@ from liwan_ai_service.contracts import RunRequest, ToolResult
 from liwan_ai_service.control import open_control
 from liwan_ai_service.graph import initial_state, run_config
 from liwan_ai_service.store import PostgresRunStore, StateCompatibilityError, initialize_tenant, validate_tenant
+from liwan_ai_service.tenant_state import TenantStates
 from tests.fakes import PLATFORM_POLICY, BoundGraph, ScriptedChatModel, ai_text, ai_tool_call, new_id
 from tests.tenant_schema_v1 import create_version_1_tenant
 from tests.test_contracts import PMO_AGENT, READ_TOOL
 from tests.test_state_compatibility import _cli
+from tests.test_tenancy import demo_directory, demo_target
 
 pytestmark = pytest.mark.skipif(not os.environ.get("AI_TEST_DATABASE_URL"), reason="needs AI_TEST_DATABASE_URL")
 
@@ -250,6 +252,30 @@ def test_the_cli_prints_why_it_refuses_a_hand_edited_schema(tmp_path):
     finally:
         with psycopg.connect(base_url(), autocommit=True) as admin:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
+
+
+async def test_a_demo_cloned_from_a_bootstrapped_template_opens_its_state_with_no_bootstrap_of_its_own(tmp_path):
+    """What `demo_effect` does: the template carries the `liwan_ai` schema, so a clone is usable as soon as it is published."""
+    demo_id = uuid4().hex[:12]
+    template, demo = f"tenant_{demo_id}", f"liwan_demo_{demo_id}"
+    template_url = make_conninfo(base_url(), dbname=template, options="-c search_path=liwan_ai")
+    admin = await psycopg.AsyncConnection.connect(base_url(), autocommit=True)
+    states = TenantStates(demo_directory(tmp_path, [demo_target(demo_id)]), base_url(), lambda _checkpointer: None)
+    try:
+        await admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(template)))
+        async with await psycopg.AsyncConnection.connect(template_url, autocommit=True) as conn:
+            await conn.execute("CREATE EXTENSION vector SCHEMA pg_catalog")
+            await conn.execute("CREATE SCHEMA liwan_ai")
+        await initialize_tenant(template_url)
+        await admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(sql.Identifier(demo), sql.Identifier(template)))
+        async with states.use(f"demo_{demo_id}") as state:
+            run_id = (await state.store.create(new_id(), "42", None)).run_id
+            assert (state.database, (await state.store.get(run_id)).user_ref) == (demo, "42")
+    finally:
+        await states.aclose()
+        for name in (demo, template):
+            await admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+        await admin.close()
 
 
 async def stored_versions(conninfo: str):

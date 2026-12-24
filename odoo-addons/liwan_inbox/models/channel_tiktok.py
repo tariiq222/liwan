@@ -116,6 +116,7 @@ class LiwanInboxChannel(models.Model):
     def _liwan_tiktok_bind(self):
         """Register the account with the shared relay; `tiktok_bound` records whether it succeeded."""
         self.ensure_one()
+        self.env['liwan.entitlement.service']._liwan_require_external_comms()
         open_id = self.connection_id.external_id
         # A queued removal of this account is obsolete. Dropping it before the call keeps the cron from undoing the bind.
         self.env['liwan.inbox.tiktok.unbind'].search([('open_id', '=', open_id)]).unlink()
@@ -143,8 +144,12 @@ class LiwanInboxChannel(models.Model):
     @api.model
     def _liwan_retry_tiktok_bindings(self):
         """The cron step: remove the queued bindings, then register every active account the relay does not hold yet."""
+        entitlement = self.env['liwan.entitlement.service']
+        # A demo calls no relay, not even to remove a binding; an unpaid tenant still removes its own.
+        if not entitlement._liwan_external_comms_allowed():
+            return
         self.env['liwan.inbox.tiktok.unbind']._liwan_run_unbinds()
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if not entitlement._liwan_may_act_outward():
             return
         channels = self.search([
             ('kind', '=', 'tiktok'), ('state', 'in', ('connected', 'error')), ('tiktok_bound', '=', False),
@@ -211,6 +216,8 @@ class LiwanInboxChannel(models.Model):
     def _liwan_tiktok_push_welcome(self):
         """Push the welcome record to TikTok's own WELCOME_MESSAGE (D10); LiwanOS never sends that message itself."""
         self.ensure_one()
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return  # A demo keeps the welcome row only: it is pushed from plain writes, which must not fail.
         credentials = self._liwan_credentials()
         try:
             if not self.welcome_enabled:
