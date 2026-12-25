@@ -26,7 +26,7 @@ AUTH_TOKEN = 'demo-test-auth-token-0123456789'
 NUMBER = '+15005550006'
 MESSAGE_SID = 'SMdemo1'
 INVOICE = 'test_demo.invoice.paid'
-EVENT_TYPE = {'type': INVOICE, 'owner': 'liwan_integrations_sa', 'feature': 'integrations.enabled'}
+EVENT_TYPE = {'type': INVOICE, 'owner': 'liwan_integrations_sa', 'feature': 'integrations.enabled', 'personal': {}}
 KEY_SCOPE = {
     'key': 'test_demo.echo', 'owner': 'liwan_integrations_sa', 'feature': 'integrations.enabled',
     'browser_safe': False, 'binding_model': None, 'needs_customer': False,
@@ -151,7 +151,7 @@ class TestDemoReadOnly(LiwanIntegrationsCase):
         endpoint, _secret = self.env['liwan.integration.endpoint']._liwan_create_endpoint({
             'name': 'Receiver', 'url': 'https://hooks.example.com/in', 'event_types': [INVOICE],
         })
-        event = self.env['liwan.integration.event']._liwan_emit(INVOICE, {'invoice_id': 7})
+        event = self.env['liwan.integration.event']._liwan_emit(INVOICE, {'invoice_id': 7}, self.env['res.partner'])
         dispatch = self.env['liwan.integration.dispatch'].search([('event_id', '=', event.id)])
         delivery = self.env['liwan.integration.delivery'].create({
             'dispatch_id': dispatch.id, 'endpoint_id': endpoint.id, 'company_id': self.env.company.id,

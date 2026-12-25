@@ -169,6 +169,9 @@ Events and log rows are kept 30 days. Manual redeliver creates a new row with `m
 `event_id`, signed with a fresh `t`. It is allowed for an event in the log within those 30 days, also after the
 24-hour retry window. On an endpoint that is not `active` it is refused with 422 `invalid`.
 
+After a customer erasure the personal values in a stored event body may be redacted. The event keeps its `id` and
+`sequence`, and a later attempt or redelivery sends the redacted body. A receiver that already handled the id ignores it.
+
 ### Settings routes (session, P1a and P1b)
 
 Session routes of the settings page (`auth='user'`, `type='json2'`, feature `integrations.enabled`). Reads need

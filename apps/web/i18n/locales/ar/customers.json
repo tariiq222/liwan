@@ -307,7 +307,8 @@
         "payment_orders": "طلبات الدفع",
         "payment_order_lines": "بنود طلبات الدفع",
         "payment_transactions": "عمليات الدفع",
-        "payment_tokens": "بطاقات الدفع المحفوظة"
+        "payment_tokens": "بطاقات الدفع المحفوظة",
+        "integration_events": "أحداث التكامل المحفوظة"
       },
       "keptWhy": {
         "finance_documents": "مستندات محاسبية مرحّلة يجب حفظها بأرقامها ومبالغها.",
@@ -325,14 +326,16 @@
         "stored_documents": "الملفات والمستندات المحفوظة خارج سجل العميل",
         "backups": "النسخ الاحتياطية",
         "accounting_name_copies": "الاسم المنسوخ داخل المستندات المحاسبية",
-        "inbox_provider_events": "أحداث مزوّد الرسائل المحفوظة كما وصلت"
+        "inbox_provider_events": "أحداث مزوّد الرسائل المحفوظة كما وصلت",
+        "integration_receivers": "النسخ التي وصلت إلى الأنظمة المربوطة لا تُمسح"
       },
       "owners": {
         "liwan_customers": "العملاء",
         "liwan_crm": "إدارة العملاء",
         "liwan_inbox": "رسائل العملاء",
         "liwan_finance": "المالية",
-        "liwan_payments_customers": "الدفع الإلكتروني"
+        "liwan_payments_customers": "الدفع الإلكتروني",
+        "liwan_integrations_customers": "التكاملات"
       }
     }
   }
