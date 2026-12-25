@@ -1,0 +1,104 @@
+{
+  "terms": {
+    "health": {
+      "ar": [
+        "مرض", "أمراض", "مريض", "مريضة", "مرضى", "مرضية",
+        "مصاب", "إصابة", "أصيب", "أصيبت",
+        "تشخيص", "علاج", "علاجي", "دواء", "أدوية", "دوائي", "وصفة طبية",
+        "إعاقة", "معاق", "كفيف", "حامل", "حوامل", "إجهاض",
+        "سكري", "سرطان", "ورم", "أورام", "ربو", "صرع", "جلطة", "التهاب", "إيدز", "زهايمر", "طيف توحد", "غسيل كلى",
+        "اكتئاب", "صحة نفسية", "حالة نفسية", "اضطراب نفسي", "طبيب نفسي", "عيادة نفسية", "انتحار", "إدمان", "مدمن",
+        "جراحة", "جراحي", "تنويم",
+        "حالة صحية", "وضع صحي", "ظرف صحي", "ظروف صحية", "سبب صحي", "أسباب صحية", "مشكلة صحية", "مشاكل صحية",
+        "تقرير طبي", "تقارير طبية", "سجل طبي", "ملف طبي", "سجل صحي", "ملف صحي", "فحص طبي"
+      ],
+      "en": [
+        "disease", "diseases", "illness", "illnesses", "sick", "sickness", "patient", "patients",
+        "diagnosis", "diagnoses", "diagnosed", "treatment", "treatments", "therapy", "medication", "medications",
+        "prescription", "prescriptions", "disability", "disabilities", "disabled person", "disabled employee",
+        "pregnant", "pregnancy", "miscarriage", "abortion",
+        "diabetes", "diabetic", "cancer", "tumor", "tumour", "chemotherapy", "asthma", "epilepsy", "epileptic", "hepatitis",
+        "HIV", "AIDS", "autism", "autistic", "dementia", "heart attack", "injury", "injuries", "injured",
+        "depression", "mental health", "psychiatric", "psychiatrist", "psychologist", "schizophrenia", "bipolar",
+        "suicide", "suicidal", "addiction", "surgery", "surgeries", "surgical",
+        "hospitalized", "hospitalised", "hospitalization", "hospitalisation",
+        "health condition", "health conditions", "health issue", "health issues", "health problem", "health problems",
+        "health reason", "health reasons", "health record", "health records",
+        "medical condition", "medical conditions", "medical reason", "medical reasons", "medical record", "medical records",
+        "medical report", "medical reports", "medical history", "medical leave"
+      ]
+    },
+    "belief": {
+      "ar": [
+        "ديانة", "معتقد", "مذهب", "مذاهب", "مذهبي", "طائفة", "طوائف", "طائفي",
+        "مسيحي", "نصراني", "يهودي", "شيعي", "شيعة", "سني", "ملحد", "إلحاد",
+        "سياسي", "حزب", "أحزاب", "حزبي", "شيوعي", "انتماء فكري", "توجه فكري", "انتماء ديني", "توجه ديني"
+      ],
+      "en": [
+        "religion", "religions", "religious", "christian", "christians", "christianity", "jewish", "judaism",
+        "hindu", "hindus", "hinduism", "buddhist", "buddhists", "shia", "shiite", "shiites", "sunni", "sect", "sects", "sectarian",
+        "atheist", "atheists", "atheism", "political", "politically", "politics", "ideology", "ideological", "communist"
+      ]
+    },
+    "origin": {
+      "ar": ["قبيلة", "قبائل", "قبلي", "عرقي", "إثنية"],
+      "en": ["tribe", "tribes", "tribal", "ethnic", "ethnicity", "race", "racial", "racially"]
+    },
+    "criminal": {
+      "ar": [
+        "جنائي", "جناية", "جنحة", "سوابق", "إدانة", "مدان", "سجن", "سجون", "سجين", "سجناء", "مسجون", "اعتقال", "معتقل",
+        "مخدر", "مخدرات", "جريمة", "جرائم", "مجرم", "إجرامي", "إرهاب", "إرهابي", "مطلوب أمني"
+      ],
+      "en": [
+        "criminal", "criminals", "crime", "crimes", "convicted", "conviction", "convictions", "felony", "offender", "offenders",
+        "prison", "prisoner", "prisoners", "imprisoned", "imprisonment", "jail", "jailed", "inmate", "inmates",
+        "arrest", "arrested", "police record", "drug", "drugs", "narcotic", "narcotics", "terrorism", "terrorist"
+      ]
+    },
+    "biometric": {
+      "ar": [
+        "بصمة إصبع", "بصمة أصابع", "بصمة يد", "بصمة كف", "بصمة وجه", "بصمة عين", "بصمة صوت", "بصمة صوتية", "بصمة حيوية",
+        "صورة بصمة", "صور بصمة", "قالب بصمة", "قوالب بصمة",
+        "قزحية", "بيانات حيوية", "قياسات حيوية", "سمات حيوية", "تعرف على وجه"
+      ],
+      "en": [
+        "biometric", "biometrics", "fingerprint", "fingerprints", "voiceprint", "iris scan", "retina scan",
+        "face recognition", "facial recognition"
+      ]
+    },
+    "genetic": {
+      "ar": ["وراثي", "وراثة", "جينات", "جيني", "حمض نووي"],
+      "en": ["genetic", "genetics", "genetically", "hereditary", "genome", "DNA"]
+    },
+    "parentage": {
+      "ar": [
+        "مجهول نسب", "غير معروف نسب", "مجهول أبوين", "مجهول والدين", "مجهول أب", "مجهول والد", "مجهول أم",
+        "لقيط", "لقطاء", "ابن غير شرعي"
+      ],
+      "en": [
+        "unknown parent", "unknown parents", "unknown parentage", "unknown father", "unknown mother", "foundling",
+        "illegitimate child", "born out of wedlock"
+      ]
+    },
+    "credit": {
+      "ar": [
+        "سجل ائتماني", "تقييم ائتماني", "تقرير ائتماني", "تصنيف ائتماني", "درجة ائتمانية", "تاريخ ائتماني", "ملف ائتماني",
+        "وضع ائتماني", "تقرير سمة"
+      ],
+      "en": [
+        "credit score", "credit scores", "credit history", "credit report", "credit reports", "credit rating", "credit ratings",
+        "credit record", "credit records", "credit bureau", "SIMAH"
+      ]
+    }
+  },
+  "ordinary": [
+    "حامل البطاقة", "حامل الهوية", "حامل الشهادة", "حامل السهم", "حامل السند",
+    "نتائج مرضية", "نتيجة مرضية", "أداء مرضي", "مستوى مرضي", "حل مرضي", "بشكل مرضي",
+    "من قبلي", "اختبار قبلي", "دفع قبلي",
+    "تشخيص العطل", "تشخيص الأعطال", "تشخيص الخلل", "تشخيص المشكلة", "علاج المشكلة", "علاج الخلل", "إصابة الهدف",
+    "تمر سكري",
+    "tax treatment", "accounting treatment", "water treatment", "surface treatment", "heat treatment",
+    "be patient", "being patient", "race condition", "race conditions", "economic depression", "visual aids",
+    "browser fingerprint", "certificate fingerprint"
+  ]
+}
