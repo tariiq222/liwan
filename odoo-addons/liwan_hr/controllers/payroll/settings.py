@@ -13,7 +13,7 @@ from odoo.addons.liwan_api.controllers.common import (
 from odoo.addons.liwan_hr.controllers.common import hr_rule_handler, unique_conflict
 from odoo.addons.liwan_hr.serializers.payroll.files import dump_profile, parse_profile
 from odoo.addons.liwan_hr.serializers.payroll.revision import (
-    parse_delete_revision,
+    parse_revision_only,
     require_revision,
     split_revision,
 )
@@ -158,7 +158,7 @@ class HrPayrollSettingsController(http.Controller):
     @requires_capability('hr.payroll.config')
     def delete_gosi_rate(self, rate_id, **payload):
         rate = _writable_rate(rate_id)
-        revision = parse_delete_revision(payload)
+        revision = parse_revision_only(payload)
         require_revision(rate, revision, RATE_CONFLICT)
         with request.env.cr.savepoint():
             _audit()._liwan_log('gosi_rate_deleted', rate)
@@ -206,7 +206,7 @@ class HrPayrollSettingsController(http.Controller):
     @requires_capability('hr.payroll.config')
     def delete_bank_profile(self, profile_id, **payload):
         profile = _writable_profile(profile_id)
-        revision = parse_delete_revision(payload)
+        revision = parse_revision_only(payload)
         require_revision(profile, revision, PROFILE_CONFLICT)
         with request.env.cr.savepoint():
             _audit()._liwan_log('bank_profile_deleted', profile)

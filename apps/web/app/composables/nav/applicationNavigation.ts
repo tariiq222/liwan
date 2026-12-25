@@ -73,6 +73,7 @@ export function applicationNavigation(input: ApplicationNavigationInput): ShellN
       const landing = !link.section && link.labelKey === entry.labelKey && targetPath(link.to) === entry.to
       const row: ShellNavigationLink = {
         id: link.id, label: t(landing ? 'nav.viewAll' : link.labelKey), icon: link.icon,
+        ...(link.tint ? { tint: link.tint } : {}),
         to: landing ? landingTarget(link.to, entry.to) : link.to,
         active: active && isActive && !(landing && presetActive), testId: contextLinkTestId(link.id),
       }
@@ -86,6 +87,14 @@ export function applicationNavigation(input: ApplicationNavigationInput): ShellN
       }
       metadata.set(row, link)
       return row
+    }
+    if (entry.id === 'settings') {
+      item.sections = groupSections(roots, link => link.group ?? null).map(section => ({
+        id: section.id,
+        title: section.titleKey ? t(section.titleKey) : '',
+        items: section.links.map(link => rowOf(link, !!link.active)),
+      }))
+      return item
     }
     const cache = new Map<string, ShellContextLink[]>()
     function contextAt(path: string) {

@@ -1,8 +1,7 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
-import { describe, expect, it } from 'vitest'
-import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
-import * as routePath from '../../../utils/routePath'
+import { describe, expect, it, vi } from 'vitest'
+import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import * as settingsSections from '../../../composables/nav/settingsSections'
 import * as shellModules from '../../../composables/nav/shellModules'
 import type { AccessIdentity } from '../../../utils/accessPolicy'
@@ -68,11 +67,18 @@ const UDropdownMenuStub = Vue.defineComponent({
   },
 })
 
+const SettingsSearchStub = Vue.defineComponent({
+  inheritAttrs: false,
+  props: { identity: { type: Object, default: undefined } },
+  emits: ['navigate'],
+  setup(_, { attrs }) {
+    return () => Vue.h('div', { ...attrs, 'data-testid': 'settings-search' }, 'search')
+  },
+})
+
 function renderMobileNav(options: {
   identity: AccessIdentity
   path: string
-  hash?: string
-  activePart?: string | null
   hydrated?: boolean
 }) {
   return renderShared(
@@ -83,13 +89,12 @@ function renderMobileNav(options: {
       hydrated: options.hydrated ?? true,
       stubs: { ...DEFAULT_STUBS, UDropdownMenu: UDropdownMenuStub },
       globals: {
-        useRoute: () => ({ path: options.path, hash: options.hash ?? '' }),
-        useSettingsActivePart: () => Vue.ref(options.activePart ?? null),
+        useRoute: () => ({ path: options.path, hash: '' }),
       },
       modules: {
-        '@/utils/routePath': routePath,
         '@/composables/nav/settingsSections': settingsSections,
         '@/composables/nav/shellModules': shellModules,
+        '@/components/settings/SettingsSearch.vue': { __esModule: true, default: SettingsSearchStub },
       },
     },
   )
@@ -107,102 +112,158 @@ const adminIdentity: AccessIdentity = {
     'pmo.settings.manage',
     'hr.leave.config',
     'hr.payroll.read',
+    'crm.settings.read',
+    'sales.settings.manage',
   ],
 }
 
 describe('SettingsMobileNav', () => {
-  it('renders a compact single-row bar with grouped core and app settings dropdown items', async () => {
+  it('renders a compact 44px domain switcher with Platform and Apps groups plus a mobile search toggle', async () => {
     const html = await renderMobileNav({ identity: adminIdentity, path: '/settings/company' })
     expect(html).toContain('data-testid="settings-mobile-nav"')
-    expect(html).toContain('flex min-w-0 max-w-full items-center gap-2')
     expect(html).not.toContain('overflow-x-auto')
 
-    // Primary trigger shows the active page icon, label, trailing chevron, and true 44px touch target.
-    expect(html).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*icon="i-lucide-building-2"[^>]*label="settings\.sections\.company\.title"[^>]*trailing-icon="i-lucide-chevron-down"[^>]*data-testid="settings-mobile-page-trigger"[^>]*min-h-\[44px\] w-full justify-between/)
+    // Primary domain trigger and search toggle both carry true 44px touch targets.
+    expect(html).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*icon="i-lucide-building-2"[^>]*label="settings\.domains\.company\.title"[^>]*trailing-icon="i-lucide-chevron-down"[^>]*data-testid="settings-mobile-page-trigger"[^>]*min-h-\[44px\] w-full justify-between/)
+    expect(html).toMatch(/<button[^>]*icon="i-lucide-search"[^>]*data-testid="settings-mobile-search-trigger"[^>]*min-h-\[44px\] min-w-\[44px\]/)
 
-    // Group 0 holds core platform settings without a group label.
+    // Group 0 holds platform domains in order under the Platform group label.
     const group0Match = html.match(/data-group-index="0">([\s\S]*?)<\/div><div role="group" data-group-index="1">/)
     expect(group0Match).toBeTruthy()
     const group0 = group0Match![1]!
-    expect(group0).not.toContain('data-menu-label="true"')
-    const coreOrder = [
+    expect(group0).toContain('<div data-menu-label="true">settings.domains.groups.platform</div>')
+    const platformOrder = [
       'settings-mobile-nav-company',
       'settings-mobile-nav-team',
-      'settings-mobile-nav-system',
+      'settings-mobile-nav-messaging',
       'settings-mobile-nav-integrations',
+      'settings-mobile-nav-system',
     ].map(id => group0.indexOf(`data-testid="${id}"`))
-    expect(coreOrder.every(index => index >= 0)).toBe(true)
-    expect(coreOrder).toEqual([...coreOrder].sort((a, b) => a - b))
-    expect(group0).not.toContain('settings-mobile-nav-projects')
-    expect(group0).not.toContain('settings-mobile-nav-hr')
+    expect(platformOrder.every(index => index >= 0)).toBe(true)
+    expect(platformOrder).toEqual([...platformOrder].sort((a, b) => a - b))
+    expect(group0).not.toContain('settings-mobile-nav-billing')
 
-    // Group 1 starts with the apps section label and lists per-application settings pages.
+    // Group 1 holds app domains under the Apps group label.
     const group1Match = html.match(/data-group-index="1">([\s\S]*?)<\/div><\/div><\/div><\/div>/)
     expect(group1Match).toBeTruthy()
     const group1 = group1Match![1]!
-    expect(group1).toContain('<div data-menu-label="true">settings.sections.apps.title</div>')
-    expect(group1).toContain('data-testid="settings-mobile-nav-projects"')
-    expect(group1).toContain('href="/settings/apps/projects"')
+    expect(group1).toContain('<div data-menu-label="true">settings.domains.groups.apps</div>')
     expect(group1).toContain('data-testid="settings-mobile-nav-hr"')
-    expect(group1).toContain('href="/settings/apps/hr"')
+    expect(group1).toContain('data-testid="settings-mobile-nav-sales-customers"')
+    expect(group1).toContain('data-testid="settings-mobile-nav-work-projects"')
 
-    // Active page is marked active with aria-current="page" and a check icon; inactive pages are not.
-    expect(group0).toMatch(/href="\/settings\/company"[^>]*data-testid="settings-mobile-nav-company"[^>]*data-active="true"[^>]*aria-current="page"[^>]*>settings\.sections\.company\.title(<!--\[-->)?<span name="i-lucide-check"/)
-    expect(group0.match(/name="i-lucide-check"/g)).toHaveLength(1)
-    expect(group1).not.toContain('name="i-lucide-check"')
-    expect(group1).not.toContain('data-active="true"')
+    // Active domain is marked active with aria-current="page" and a check icon; inactive domains are not.
+    expect(group0).toMatch(/href="\/settings\/company"[^>]*data-testid="settings-mobile-nav-company"[^>]*data-active="true"[^>]*aria-current="page"[^>]*>settings\.domains\.company\.title(<!--\[-->)?<span name="i-lucide-check"/)
+    expect(html.match(/name="i-lucide-check"/g)).toHaveLength(1)
   })
 
-  it('shows the in-page sections dropdown on the same row when the open page has two or more anchors', async () => {
-    const html = await renderMobileNav({ identity: adminIdentity, path: '/settings/company', activePart: 'address' })
-    expect(html).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*icon="i-lucide-list"[^>]*label="settings\.sections\.company\.address"[^>]*trailing-icon="i-lucide-chevron-down"[^>]*data-testid="settings-mobile-anchors"[^>]*min-h-\[44px\][^>]*max-w-\[48%\] justify-between/)
+  it('tracks active domain across moved and paired sub-routes and uses dynamic single-app titles', async () => {
+    // Communications resolves to the messaging domain, not integrations.
+    const commHtml = await renderMobileNav({ identity: adminIdentity, path: '/settings/integrations/communications' })
+    expect(commHtml).toMatch(/label="settings\.domains\.messaging\.title"[^>]*data-testid="settings-mobile-page-trigger"/)
+    expect(commHtml).toMatch(/data-testid="settings-mobile-nav-messaging"[^>]*data-active="true"[^>]*aria-current="page"/)
+    expect(commHtml).not.toMatch(/data-testid="settings-mobile-nav-integrations"[^>]*data-active="true"/)
 
-    for (const part of ['profile', 'address', 'contact', 'tax', 'branding']) {
-      expect(html).toContain(`data-testid="settings-mobile-anchor-${part}"`)
-      expect(html).toContain(`href="/settings/company#${part}"`)
-    }
-    expect(html).toMatch(/href="\/settings\/company#address"[^>]*data-testid="settings-mobile-anchor-address"[^>]*data-active="true"[^>]*aria-current="location"[^>]*>settings\.sections\.company\.address(<!--\[-->)?<span name="i-lucide-check"/)
-    expect(html).not.toMatch(/data-testid="settings-mobile-anchor-profile"[^>]*data-active="true"/)
-    // Exactly two check icons across the whole bar: one on the active page, one on the active anchor.
-    expect(html.match(/name="i-lucide-check"/g)).toHaveLength(2)
+    // /settings/apps/sales lights sales-customers when both crm and sales are visible.
+    const pairedHtml = await renderMobileNav({ identity: adminIdentity, path: '/settings/apps/sales' })
+    expect(pairedHtml).toMatch(/label="settings\.domains\.sales-customers\.title"[^>]*data-testid="settings-mobile-page-trigger"/)
+    expect(pairedHtml).toMatch(/data-testid="settings-mobile-nav-sales-customers"[^>]*data-active="true"[^>]*aria-current="page"/)
+
+    // When only one app of a paired domain is visible, its label uses that app's own title.
+    const salesOnlyHtml = await renderMobileNav({
+      identity: { role: 'manager', capabilities: ['sales.settings.manage'] },
+      path: '/settings/apps/sales',
+    })
+    expect(salesOnlyHtml).toMatch(/label="sales\.title"[^>]*data-testid="settings-mobile-page-trigger"/)
+    expect(salesOnlyHtml).toMatch(/href="\/settings\/apps\/sales"[^>]*data-testid="settings-mobile-nav-sales-customers"[^>]*data-active="true"/)
+    expect(salesOnlyHtml).not.toContain('settings.domains.groups.platform')
   })
 
-  it('hides the in-page sections dropdown on tabbed app settings pages and nested sub-pages', async () => {
-    const hrHtml = await renderMobileNav({ identity: adminIdentity, path: '/settings/apps/hr' })
-    expect(hrHtml).toMatch(/label="nav\.hr"[^>]*trailing-icon="i-lucide-chevron-down"[^>]*data-testid="settings-mobile-page-trigger"/)
-    expect(hrHtml).toMatch(/href="\/settings\/apps\/hr"[^>]*data-testid="settings-mobile-nav-hr"[^>]*data-active="true"[^>]*aria-current="page"/)
-    expect(hrHtml).not.toContain('data-testid="settings-mobile-anchors"')
-
-    const teamSubHtml = await renderMobileNav({ identity: adminIdentity, path: '/settings/team/users' })
-    expect(teamSubHtml).toMatch(/label="settings\.sections\.team\.title"[^>]*data-testid="settings-mobile-page-trigger"/)
-    expect(teamSubHtml).toMatch(/href="\/settings\/team"[^>]*data-testid="settings-mobile-nav-team"[^>]*data-active="true"[^>]*aria-current="page"/)
-    expect(teamSubHtml).not.toContain('data-testid="settings-mobile-anchors"')
-  })
-
-  it('omits empty groups when an identity only sees core settings or only sees app settings', async () => {
+  it('shows billing in Platform group only in SaaS builds and hides empty groups', async () => {
     const coreOnlyHtml = await renderMobileNav({
-      identity: { role: 'manager', capabilities: ['settings.company.read'] },
+      identity: { role: 'manager', capabilities: ['settings.branding.manage'] },
       path: '/settings/company',
     })
     expect(coreOnlyHtml).toContain('data-testid="settings-mobile-nav-company"')
-    expect(coreOnlyHtml).not.toContain('settings.sections.apps.title')
+    expect(coreOnlyHtml).not.toContain('settings.domains.groups.apps')
+    expect(coreOnlyHtml).not.toContain('settings-mobile-nav-billing')
 
-    const appOnlyHtml = await renderMobileNav({
-      identity: { role: 'manager', capabilities: ['hr.leave.config'] },
-      path: '/settings/apps/hr',
-    })
-    expect(appOnlyHtml).toContain('<div data-menu-label="true">settings.sections.apps.title</div>')
-    expect(appOnlyHtml).toContain('data-testid="settings-mobile-nav-hr"')
-    expect(appOnlyHtml).not.toContain('data-group-index="1"')
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const saasHtml = await renderMobileNav({
+        identity: { role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage'] },
+        path: '/subscription/invoices',
+      })
+      expect(saasHtml).toContain('data-testid="settings-mobile-nav-billing"')
+      expect(saasHtml).toMatch(/label="settings\.domains\.billing\.title"[^>]*data-testid="settings-mobile-page-trigger"/)
+      expect(saasHtml).toMatch(/data-testid="settings-mobile-nav-billing"[^>]*data-active="true"/)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
-  it('disables dropdown triggers before hydration and renders nothing without visible settings pages', async () => {
+  it('disables triggers before hydration, toggles SettingsSearch on click, and renders nothing without visible domains', async () => {
     const ssrHtml = await renderMobileNav({ identity: adminIdentity, path: '/settings/company', hydrated: false })
-    expect(ssrHtml).toMatch(/data-testid="settings-mobile-page-trigger"/)
     expect(ssrHtml).toMatch(/disabled[^>]*data-testid="settings-mobile-page-trigger"/)
-    expect(ssrHtml).toMatch(/disabled[^>]*data-testid="settings-mobile-anchors"/)
+    expect(ssrHtml).toMatch(/disabled[^>]*data-testid="settings-mobile-search-trigger"/)
 
     const emptyHtml = await renderMobileNav({ identity: { role: 'employee', capabilities: ['pmo.tasks.read'] }, path: '/settings/company' })
     expect(emptyHtml).not.toContain('data-testid="settings-mobile-nav"')
+
+    // Verify clicking the mobile search trigger reveals SettingsSearch.
+    const component = loadShared(mobileNavFile, {
+      hydrated: true,
+      globals: { useRoute: () => ({ path: '/settings/company', hash: '' }) },
+      modules: {
+        '@/composables/nav/settingsSections': settingsSections,
+        '@/composables/nav/shellModules': shellModules,
+        '@/components/settings/SettingsSearch.vue': { __esModule: true, default: SettingsSearchStub },
+      },
+    })
+    interface Node { tag: string; props: Record<string, unknown>; children: Node[]; parent: Node | null }
+    const makeNode = (tag = 'root'): Node => ({ tag, props: {}, children: [], parent: null })
+    const renderer = Vue.createRenderer<Node, Node>({
+      createElement: tag => makeNode(tag),
+      createText: text => makeNode(`#text:${text}`),
+      createComment: () => makeNode('#comment'),
+      setText: () => undefined,
+      setElementText: (el, text) => { el.children = [makeNode(`#text:${text}`)] },
+      patchProp: (el, key, _prev, next) => { el.props[key] = next },
+      insert: (child, parent, anchor) => {
+        if (child.parent) {
+          const idx = child.parent.children.indexOf(child)
+          if (idx >= 0) child.parent.children.splice(idx, 1)
+        }
+        child.parent = parent
+        const idx = anchor ? parent.children.indexOf(anchor) : -1
+        if (idx >= 0) parent.children.splice(idx, 0, child)
+        else parent.children.push(child)
+      },
+      remove: (child) => {
+        if (!child.parent) return
+        const idx = child.parent.children.indexOf(child)
+        if (idx >= 0) child.parent.children.splice(idx, 1)
+        child.parent = null
+      },
+      parentNode: node => node.parent,
+      nextSibling: (node) => {
+        if (!node.parent) return null
+        const idx = node.parent.children.indexOf(node)
+        return idx >= 0 ? node.parent.children[idx + 1] ?? null : null
+      },
+    })
+    const app = renderer.createApp({ render: () => Vue.h(component, { identity: adminIdentity }) })
+    for (const [name, stub] of Object.entries({ ...DEFAULT_STUBS, UDropdownMenu: UDropdownMenuStub })) app.component(name, stub)
+    const root = makeNode()
+    app.mount(root)
+    const find = (testId: string, node: Node = root): Node | undefined =>
+      node.props['data-testid'] === testId ? node : node.children.map(child => find(testId, child)).find(Boolean)
+    expect(find('settings-search')).toBeUndefined()
+    const trigger = find('settings-mobile-search-trigger')!
+    expect(trigger).toBeDefined()
+    ;(trigger.props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(find('settings-search')).toBeDefined()
+    app.unmount()
   })
 })

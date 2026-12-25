@@ -301,9 +301,13 @@ test('the receipt card shows the mode in force and the presets card is absent wh
   await expect(page.getByTestId('purchase-presets')).toHaveCount(0)
 })
 
-test('a preset the server offers is listed and says when the settings already match it', async ({ page }) => {
+test('a preset the server offers is listed on the Settings tab and says when the settings already match it', async ({ page }) => {
   presets = [{ key: 'trading', values: { receipt_mode: 'manual' }, matches: true }, { key: 'services', values: { receipt_mode: 'manual' }, matches: true }]
   await openSettings(page)
+  await expect(page.getByTestId('settings-domain-tab-purchase')).toHaveAttribute('aria-current', 'page')
+  await page.getByTestId('settings-domain-tab-settings').click()
+  await expect(page.getByTestId('settings-domain-tab-settings')).toHaveAttribute('aria-current', 'page')
+  await expect(page).toHaveURL(/tab=settings/)
   const list = page.getByTestId('purchase-presets')
   await expect(list).toBeVisible()
   await chooseOption(list, /^تجارة/)

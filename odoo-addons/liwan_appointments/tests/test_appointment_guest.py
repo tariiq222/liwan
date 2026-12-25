@@ -639,15 +639,43 @@ class TestAppointmentGuest(LiwanAppointmentsCase):
         self._schedule(self.invited)
         self.assertEqual(self._call('POST', self.invited, '/cancel', reason_id=reason.id).status_code, 200)
         self.assertEqual(self.invited.liwan_cancel_reason_id, reason)
+        other = self._invited(self.booking_type)
+        self._schedule(other)
+        canceled = self._call('POST', other, '/cancel')
+        self.assertEqual((canceled.status_code, canceled.json()['state']), (200, 'canceled'), canceled.text)
+        self.assertFalse(other.liwan_cancel_reason_id)
+
+    def test_a_required_cancel_reason_is_not_enforced_without_active_cancel_reasons(self):
+        self._settings(cancel_reason_required=True)
+        self.env['liwan.appointment.reason'].create([
+            {'company_id': self.env.company.id, 'kind': 'cancel', 'name': 'Retired', 'active': False},
+            {'company_id': self.env.company.id, 'kind': 'visit', 'name': 'Consultation'},
+        ])
+        self.env.flush_all()
+        body = self._call('GET', self.invited).json()
+        self.assertFalse(body['cancel_reason_required'])
+        self.assertEqual(body['cancel_reasons'], [])
+        self._schedule(self.invited)
+        canceled = self._call('POST', self.invited, '/cancel')
+        self.assertEqual((canceled.status_code, canceled.json()['state']), (200, 'canceled'), canceled.text)
+        self.assertFalse(self.invited.liwan_cancel_reason_id)
 
     def test_an_unknown_or_archived_cancel_reason_is_refused(self):
         self._settings(cancel_reason_required=True)
+        other_company = self.env['res.company'].create({'name': 'Guest foreign cancel reason company'})
         archived = self.env['liwan.appointment.reason'].create({
             'company_id': self.env.company.id, 'kind': 'cancel', 'name': 'Retired', 'active': False,
         })
+        foreign = self.env['liwan.appointment.reason'].create({
+            'company_id': other_company.id, 'kind': 'cancel', 'name': 'Foreign cancel',
+        })
+        visit = self.env['liwan.appointment.reason'].create({
+            'company_id': self.env.company.id, 'kind': 'visit', 'name': 'Visit kind',
+        })
+        self.env.flush_all()
         self._schedule(self.invited)
-        self._error(self._call('POST', self.invited, '/cancel', reason_id=archived.id), 422, 'invalid', 'reason_id')
-        self._error(self._call('POST', self.invited, '/cancel', reason_id=999999), 422, 'invalid', 'reason_id')
+        for reason_id in (archived.id, foreign.id, visit.id, 999999):
+            self._error(self._call('POST', self.invited, '/cancel', reason_id=reason_id), 422, 'invalid', 'reason_id')
         self.assertEqual(self.invited.state, 'confirmed')
 
     # --- the slot grid (#548) ---
