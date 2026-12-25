@@ -14,7 +14,7 @@ import re
 
 from odoo.tools.mail import html2plaintext
 
-from odoo.addons.liwan_platform.outbound_scan import withhold_text
+from odoo.addons.liwan_platform.outbound_terms import protect_outbound
 
 CHUNK_CHARS = 1500
 MAX_CHUNKS = 20
@@ -60,7 +60,8 @@ def field_text(record, name):
     if not value:
         return ''
     if field.type == 'html':
-        return html2plaintext(value).strip()
+        # No references: they would append every link address and image source, embedded images included, to the text.
+        return html2plaintext(value, include_references=False).strip()
     if field.type == 'selection':
         return dict(field._description_selection(record.env)).get(value, '')
     if field.type == 'many2one':
@@ -69,7 +70,7 @@ def field_text(record, name):
 
 
 def record_title(record, source):
-    return withhold_text(field_text(record.with_context(lang=KNOWLEDGE_LANG), source['title_field']))
+    return protect_outbound(field_text(record.with_context(lang=KNOWLEDGE_LANG), source['title_field']))
 
 
 def instruction_matches(text):
@@ -78,7 +79,8 @@ def instruction_matches(text):
 
 
 def record_text(record, source):
-    """The title of ``record`` followed by one ``label: value`` line per declared field that has a value, withheld.
+    """The title of ``record`` followed by one ``label: value`` line per declared field that has a value, as the outbound
+    data policy lets it leave (``protect_outbound``).
 
     A record whose text reads like an instruction is tagged on the chunks that carry it (``record_chunks``), not here:
     a search returns one chunk, so the notice has to travel in that chunk to be seen at all.
@@ -89,7 +91,7 @@ def record_text(record, source):
         text = field_text(record, name)
         if text:
             lines.append(f'{record._fields[name]._description_string(record.env)}: {text}')
-    return withhold_text('\n'.join(line for line in lines if line))
+    return protect_outbound('\n'.join(line for line in lines if line))
 
 
 def _chunk_spans(text, limit=CHUNK_CHARS, maximum=MAX_CHUNKS):
