@@ -55,7 +55,7 @@ const headerTags = computed<PageHeaderTag[]>(() => {
 
 const pending = computed(() => mutation.isPending.value)
 const failure = ref<string | null>(null)
-const confirmError = ref<string | null>(null)
+const confirmError = ref<unknown>(null)
 type ConfirmAction =
   | { kind: 'cancel' }
   | { kind: 'confirm' }
@@ -87,6 +87,13 @@ const canConfirmAction = computed(() =>
   || (cancelGate.value === 'ready'
     && canSubmitBookingCancel(settings.data.value?.cancel_reason_required, activeCancelReasons.value, cancelReasonId.value)),
 )
+// A refusal over the reason asks for one only while the rule just read still requires it.
+const cancelErrorText = computed(() => {
+  const cause = confirmError.value
+  if (!cause) return null
+  if (isCancelReasonRefusal(cause)) return cancelReasonRequired.value ? t('appointments.record.cancelReasonPlaceholder') : null
+  return cause instanceof Error ? cause.message : t('errors.generic')
+})
 function refetchCancelReads() {
   void settings.refetch()
   void cancelReasons.refetch()
@@ -149,13 +156,13 @@ async function run(command: Parameters<typeof mutation.mutateAsync>[0]) {
     if (command.action === 'cancel') clearShareUrl()
     await booking.refetch()
   } catch (cause) {
-    const message = cause instanceof Error ? cause.message : t('errors.generic')
-    if (command.action !== 'cancel') failure.value = message
-    else if (isCancelReasonRefusal(cause)) {
+    if (command.action !== 'cancel') failure.value = cause instanceof Error ? cause.message : t('errors.generic')
+    else {
+      confirmError.value = cause
+      if (!isCancelReasonRefusal(cause)) return
       cancelReasonId.value = undefined
-      confirmError.value = t('appointments.record.cancelReasonPlaceholder')
       refetchCancelReads()
-    } else confirmError.value = message
+    }
   }
 }
 
@@ -370,12 +377,12 @@ const attendanceTone = computed(() => {
           />
         </UFormField>
         <p
-          v-if="confirming.kind === 'cancel' && confirmError"
+          v-if="confirming.kind === 'cancel' && cancelErrorText"
           role="alert"
           class="mt-2 text-sm font-medium text-error"
           data-testid="appointments-cancel-error"
         >
-          {{ confirmError }}
+          {{ cancelErrorText }}
         </p>
       </SharedInlineConfirm>
       <SharedRecordSection variant="panel" :title="t('appointments.record.notes')" data-testid="appointments-notes">
