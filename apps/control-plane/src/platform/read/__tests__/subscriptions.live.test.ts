@@ -4,13 +4,15 @@ import { join } from 'node:path'
 import { randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
-import { platformSubscriptionStateSchema } from '@liwan/commercial-contracts/platform/read'
+import { PLATFORM_SUBSCRIPTION_MAX_RELEASES, platformSubscriptionStateSchema } from '@liwan/commercial-contracts/platform/read'
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { seedSubscription } from '../../../billing-source/__tests__/source-support.js'
 import { MAPPING, seedTenant } from '../../../billing-source/__tests__/support.js'
 import { recordUsage } from '../../../commercial/usage.js'
 import { insertRelease, markApplied, revokeUnapplied } from '../../../entitlements/store.js'
+import { createSubscriptionRoutes } from '../subscriptions.js'
+import { runReadOnly } from './read-only-pool.js'
 import { askAs, auditRows, expectInvalidInput, expectNoMarker, expectRefusedWithoutCapability, grantedActor, marker } from './workspace-fixtures.js'
 
 const mapping = vi.hoisted(() => ({ path: '' }))
@@ -74,12 +76,41 @@ describe.skipIf(!url)('platform read: subscriptions (live PostgreSQL)', () => {
       workspace: { id: tenant, host: expect.stringMatching(/\.example\.test$/) }, applied: { release_id: second.id, features: entitlement.features },
       usage: { metrics: { 'users.limit': 2 } }, mapping_available: true, product_lines: [{ product_code: 'APP-CRM', quantity: 1, kind: 'app', application: 'crm' }],
     })
-    expect(data.releases.map(item => [item.release_id, item.applied_at !== null])).toEqual([[first.id, true], [second.id, true], [pending.id, false]])
-    expect(data.first_applied_at).toBe(data.releases[0]!.applied_at)
+    expect(data.releases.map(item => [item.release_id, item.applied_at !== null])).toEqual([[pending.id, false], [second.id, true], [first.id, true]])
+    expect(data).toMatchObject({ releases_total: 3, first_applied_at: data.releases[2]!.applied_at })
     expectNoMarker(answer, [secret])
     expect((await auditRows(pool, actor)).map(row => [row.route, row.target, row.result, row.status])).toEqual([
       ['subscriptions.state', String(id), 'authorized', null], ['subscriptions.state', String(id), 'succeeded', 200],
     ])
+  })
+
+  it('reads a delivered subscription through statements that are all plain reads', async () => {
+    const tenant = await seedTenant(pool)
+    const id = await subscription(tenant)
+    const delivered = release(tenant, 'billing_source')
+    await insertRelease(pool, delivered)
+    await markApplied(pool, delivered.id)
+    await recordUsage(pool, { tenant_id: tenant, observed_at: new Date(), metrics: { 'users.limit': 1 }, source: 'test' })
+    const [route] = createSubscriptionRoutes(() => ({ billingSourceMappingPath: mapping.path }))
+    const { answer, sql } = await runReadOnly(route!, pool, stateOf(id))
+    expect(platformSubscriptionStateSchema.parse(answer.data)).toMatchObject({ workspace: { id: tenant }, applied: { release_id: delivered.id }, releases_total: 1 })
+    for (const table of ['billing_source_subscriptions', 'tenants t', 'shared_registry_bindings', 'entitlement_state', 'entitlement_releases', 'usage_snapshots', 'catalog_releases'])
+      expect(sql.some(statement => statement.includes(`FROM ${table}`)), table).toBe(true)
+  })
+
+  it('lists the newest releases only, and counts and dates them all', async () => {
+    const tenant = await seedTenant(pool)
+    const id = await subscription(tenant)
+    const oldest = release(tenant, 'billing_source')
+    await insertRelease(pool, oldest)
+    await markApplied(pool, oldest.id)
+    for (let index = 0; index < PLATFORM_SUBSCRIPTION_MAX_RELEASES; index += 1) await insertRelease(pool, release(tenant, 'billing_source'))
+    await revokeUnapplied(pool, tenant, 'billing_source')
+    const data = await stateAs(id)
+    const applied = (await pool.query('SELECT applied_at FROM entitlement_releases WHERE id=$1', [oldest.id])).rows[0].applied_at as Date
+    expect(data.releases).toHaveLength(PLATFORM_SUBSCRIPTION_MAX_RELEASES)
+    expect(data.releases.map(item => item.release_id)).not.toContain(oldest.id)
+    expect(data).toMatchObject({ releases_total: PLATFORM_SUBSCRIPTION_MAX_RELEASES + 1, first_applied_at: applied.toISOString() })
   })
 
   it('says which source feeds a workspace the billing source does not, and why the subscription is held', async () => {

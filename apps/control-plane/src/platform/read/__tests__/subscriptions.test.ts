@@ -20,7 +20,7 @@ afterAll(() => { rmSync(directory, { recursive: true, force: true }) })
 const feature = (key: string, parent?: string) => ({ key, kind: 'boolean', selectable: true, requires: [], enforcement_refs: [], ...(parent ? { parent } : {}) })
 const application = (id: string) => ({
   id, name_ar: id, name_en: id, modules: [], requires_apps: [], conflicts_with_apps: [], selectable: true,
-  features: [feature(`${id}.enabled`), feature(`${id}.extra.enabled`, `${id}.enabled`)],
+  features: [feature(`${id}.enabled`), feature(`${id}.extra.enabled`, `${id}.enabled`), { ...feature(`${id}.extra.limit`, `${id}.enabled`), kind: 'limit' }],
 })
 const catalog = {
   id: releaseId(9), catalog_version: 'v1', source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), base_modules: [],
@@ -34,7 +34,9 @@ const subscription = {
   subscription_id: '41', revision: 2, status: 'active', control_tenant_id: tenant, hold: null, held_since: null,
   lines: [{ product_code: 'APP-CRM', quantity: 1 }, { product_code: 'NOT-MAPPED', quantity: 3 }],
 }
-const release = (n: number, createdDay: number, appliedDay: number | null) => ({ id: releaseId(n), source: 'billing_source', created_at: at(createdDay), applied_at: appliedDay ? at(appliedDay) : null })
+/** A release row as the query answers it: the total and the first application come with every row. */
+const release = (n: number, createdDay: number, appliedDay: number | null, total: number, firstDay: number | null) =>
+  ({ id: releaseId(n), source: 'billing_source', created_at: at(createdDay), applied_at: appliedDay ? at(appliedDay) : null, total, first_applied_at: firstDay ? at(firstDay) : null })
 
 function stubPool(rows: { subscription?: object; releases?: object[] }): Pool {
   const answers: [RegExp, object[]][] = [
@@ -57,30 +59,37 @@ async function ask(pool: Pool, path: string | undefined = mappingPath) {
 
 describe('platform read: subscriptions.state', () => {
   it('assembles the delivered workspace, its releases and the modules of the mapped applications only', async () => {
-    const data = await ask(stubPool({ subscription, releases: [release(1, 2, null), release(2, 3, 5), release(3, 4, 4)] }))
+    const data = await ask(stubPool({ subscription, releases: [release(3, 4, 4, 30, 2), release(2, 3, 5, 30, 2)] }))
     expect(data).toMatchObject({
       subscription_id: 41, source: 'billing_source', workspace: { id: tenant, host: 'acme.example.test' },
       applied: { release_id: releaseId(2), features: { 'crm.enabled': true } }, usage: { metrics: { 'users.limit': 2 } },
-      first_applied_at: at(4).toISOString(), mapping_available: true,
+      releases_total: 30, first_applied_at: at(2).toISOString(), mapping_available: true,
       product_lines: [{ product_code: 'APP-CRM', quantity: 1, kind: 'app', application: 'crm' }, { product_code: 'NOT-MAPPED', quantity: 3, kind: null, application: null }],
     })
-    expect(data.releases.map(item => item.release_id)).toEqual([releaseId(1), releaseId(2), releaseId(3)])
+    expect(data.releases.map(item => item.release_id)).toEqual([releaseId(3), releaseId(2)])
     expect(data.module_catalog!.applications).toEqual([{ id: 'crm', name_ar: 'crm', name_en: 'crm', modules: [{ key: 'crm.extra.enabled', parent: 'crm.enabled', requires: [] }] }])
   })
 
   it('has a null first_applied_at when nothing was applied', async () => {
-    expect((await ask(stubPool({ subscription, releases: [release(1, 2, null)] }))).first_applied_at).toBeNull()
+    expect((await ask(stubPool({ subscription, releases: [release(1, 2, null, 1, null)] }))).first_applied_at).toBeNull()
   })
 
   it('answers an unbound subscription with its hold and no workspace', async () => {
     const data = await ask(stubPool({ subscription: { ...subscription, control_tenant_id: null, hold: 'unbound', held_since: at(2) } }))
-    expect(data).toMatchObject({ hold: { reason: 'unbound', held_since: at(2).toISOString() }, source: null, workspace: null, applied: null, usage: null, releases: [], first_applied_at: null })
+    expect(data).toMatchObject({ hold: { reason: 'unbound', held_since: at(2).toISOString() }, source: null, workspace: null, applied: null, usage: null, releases: [], releases_total: 0, first_applied_at: null })
   })
 
   it('names no application without an operator mapping', async () => {
     const data = await ask(stubPool({ subscription }), '')
     expect(data).toMatchObject({ mapping_available: false, module_catalog: { applications: [] } })
     expect(data.product_lines.map(line => line.application)).toEqual([null, null])
+  })
+
+  it('degrades to an unnamed answer when the mapping file cannot be read', async () => {
+    const partial = join(directory, 'partial.json')
+    writeFileSync(partial, '{"version":1,')
+    const data = await ask(stubPool({ subscription }), partial)
+    expect(data).toMatchObject({ mapping_available: false, module_catalog: { applications: [] } })
   })
 
   it('answers not_found for an unknown subscription', async () => {

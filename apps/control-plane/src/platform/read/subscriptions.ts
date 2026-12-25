@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
-import { platformSubscriptionStateInputSchema, platformSubscriptionStateSchema, platformUsageMetricKeySchema } from '@liwan/commercial-contracts/platform/read'
+import { isModuleFeature } from '@liwan/commercial-contracts/server'
+import { PLATFORM_SUBSCRIPTION_MAX_RELEASES, platformSubscriptionStateInputSchema, platformSubscriptionStateSchema, platformUsageMetricKeySchema } from '@liwan/commercial-contracts/platform/read'
 import { loadMapping } from '../../billing-source/mapping.js'
 import type { BillingSourceMapping } from '../../billing-source/mapping.js'
 import { latestPublishedRelease } from '../../commercial/catalog-releases.js'
@@ -17,10 +18,25 @@ type StateRow = {
   source: string; status: string; suspension_reason: string | null
   release_id: string | null; applied_at: Date | null; features: Record<string, unknown> | null
 }
-type ReleaseRow = { id: string; source: string; created_at: Date; applied_at: Date | null }
+/** One listed release, with the count and the first application over every release of the tenant. */
+type ReleaseRow = { id: string; source: string; created_at: Date; applied_at: Date | null; total: number; first_applied_at: Date | null }
 
 /** A tenant without a state row is billing's, as the database's release guard reads it. */
 const DEFAULT_SOURCE = 'billing'
+
+/**
+ * The mapping file as it is on disk now, which may differ from the copy the worker loaded at its start. Null when it is unset or cannot
+ * be read, so that a half-written file leaves the lines unnamed and never fails the read.
+ */
+function mappingOnDisk(path: string | undefined): BillingSourceMapping | null {
+  if (!path) return null
+  try {
+    return loadMapping(path)
+  } catch {
+    console.error('[control-plane] billing source mapping unreadable; the platform read names no application')
+    return null
+  }
+}
 
 function productLines(mapping: BillingSourceMapping | null, lines: SubscriptionRow['lines']) {
   return (lines ?? []).map(({ product_code, quantity }) => {
@@ -36,7 +52,7 @@ async function moduleCatalog(pool: Pool, applicationIds: ReadonlySet<string>) {
     catalog_release_id: release.id, catalog_version: release.version,
     applications: release.applications.filter(app => applicationIds.has(app.id)).map(app => ({
       id: app.id, name_ar: app.name_ar, name_en: app.name_en,
-      modules: app.features.flatMap(feature => (feature.parent ? [{ key: feature.key, parent: feature.parent, requires: feature.requires }] : [])),
+      modules: app.features.filter(isModuleFeature).map(feature => ({ key: feature.key, parent: feature.parent!, requires: feature.requires })),
     })),
   }
 }
@@ -56,8 +72,9 @@ async function deliveredOf(pool: Pool, tenantId: string) {
   const host: string | null = (await pool.query('SELECT host FROM shared_registry_bindings WHERE control_tenant_id=$1', [tenantId])).rows[0]?.host ?? null
   const state: StateRow | undefined = (await pool.query(`SELECT e.source,e.status,e.suspension_reason,r.id AS release_id,r.applied_at,r.entitlement->'features' AS features
     FROM entitlement_state e LEFT JOIN entitlement_releases r ON r.id=e.applied_release_id WHERE e.control_tenant_id=$1`, [tenantId])).rows[0]
-  const releases: ReleaseRow[] = (await pool.query('SELECT id,source,created_at,applied_at FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows
-  const applied = releases.flatMap(release => (release.applied_at ? [release.applied_at.getTime()] : []))
+  // The window aggregates are computed before the limit: they cover every release, listed or not.
+  const releases: ReleaseRow[] = (await pool.query(`SELECT id,source,created_at,applied_at,count(*) OVER ()::int AS total,min(applied_at) OVER () AS first_applied_at
+    FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT ${PLATFORM_SUBSCRIPTION_MAX_RELEASES}`, [tenantId])).rows
   return {
     source: state?.source ?? DEFAULT_SOURCE,
     workspace: { ...workspaceItem(found), host },
@@ -65,11 +82,12 @@ async function deliveredOf(pool: Pool, tenantId: string) {
     applied: state?.release_id ? { release_id: state.release_id, applied_at: instantOrNull(state.applied_at), features: policyOf(state.features) ?? {} } : null,
     usage: await usageOf(pool, tenantId),
     releases: releases.map(release => ({ release_id: release.id, source: release.source, created_at: instantOf(release.created_at), applied_at: instantOrNull(release.applied_at) })),
-    first_applied_at: applied.length ? instantOf(new Date(Math.min(...applied))) : null,
+    releases_total: releases[0]?.total ?? 0,
+    first_applied_at: instantOrNull(releases[0]?.first_applied_at ?? null),
   }
 }
 
-const UNBOUND = { source: null, workspace: null, entitlement: null, applied: null, usage: null, releases: [], first_applied_at: null }
+const UNBOUND = { source: null, workspace: null, entitlement: null, applied: null, usage: null, releases: [], releases_total: 0, first_applied_at: null }
 
 function subscriptionsState(sources: () => ReadSources): PlatformRoute<Record<string, never>> {
   return {
@@ -85,8 +103,7 @@ function subscriptionsState(sources: () => ReadSources): PlatformRoute<Record<st
       const row: SubscriptionRow | undefined = (await pool.query(`SELECT subscription_id::text,revision,status,snapshot->'lines' AS lines,control_tenant_id,hold,held_since
         FROM billing_source_subscriptions WHERE subscription_id=$1`, [match[1]!])).rows[0]
       if (!row) throw new CommercialHttpError('not_found', 404)
-      const path = sources().billingSourceMappingPath
-      const mapping = path ? loadMapping(path) : null
+      const mapping = mappingOnDisk(sources().billingSourceMappingPath)
       const lines = productLines(mapping, row.lines)
       return recordAnswer(platformSubscriptionStateSchema, {
         subscription_id: Number(row.subscription_id), revision: row.revision, status: row.status,
