@@ -17,6 +17,7 @@ crm-settings.spec.ts
 crm-probability.spec.ts
 payments-settings-mocked.spec.ts
 payments-pay-mocked.spec.ts
+payments-statement-mocked.spec.ts
 appointments-book-mocked.spec.ts
 pilot-projects.spec.ts
 project-charter-approval.spec.ts
