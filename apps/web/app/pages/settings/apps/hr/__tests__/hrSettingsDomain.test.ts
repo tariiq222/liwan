@@ -1,0 +1,216 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
+import ts from 'typescript'
+import * as Vue from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import hrManifest from '../../../../../modules/hr/manifest'
+import {
+  settingsActiveGroup,
+  settingsPages,
+  settingsPartPath,
+  visibleSettingsGroups,
+} from '../../../../../composables/nav/settingsSections'
+import { usePayrollConflict } from '../../../../../composables/usePayrollConflict'
+
+const filename = resolve(import.meta.dirname, '../index.vue')
+const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
+
+function stubComponent(name: string) {
+  return Vue.defineComponent({
+    name,
+    inheritAttrs: false,
+    setup(_, { attrs, slots }) {
+      return () => Vue.h('div', { 'data-stub': name, ...attrs }, slots.default?.())
+    },
+  })
+}
+
+async function renderHrSettings(options: { visibleParts: string[]; activeTab?: string; hash?: string }) {
+  const settingsPage = settingsPages().find(page => page.id === 'hr')!
+  const visibleParts = settingsPage.parts.filter(part => options.visibleParts.includes(part.id))
+  const groups = visibleSettingsGroups(settingsPage.groups, visibleParts.map(part => part.id))
+  const activeTab = settingsActiveGroup(groups, options.hash ?? '', options.activeTab)
+  const tabItems = groups.length < 2
+    ? []
+    : groups.map(group => ({
+        key: `settings-tab-${group.id}`,
+        label: group.labelKey,
+        to: { query: { tab: group.id }, hash: '' },
+        active: group.id === activeTab,
+      }))
+  const shows = (id: string) => visibleParts.some(part => part.id === id)
+  const inTab = (partId: string) => {
+    const group = groups.find(candidate => candidate.parts.includes(partId))
+    return !group || group.id === activeTab
+  }
+
+  const query = (data: unknown) => ({ data: Vue.ref(data), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: vi.fn() })
+  const script = compileScript(descriptor, { id: 'hr-settings-domain-test', inlineTemplate: false })
+  const compiledTemplate = compileTemplate({
+    id: 'hr-settings-domain-test',
+    filename,
+    source: descriptor.template!.content,
+    compilerOptions: { mode: 'function', bindingMetadata: script.bindings, expressionPlugins: ['typescript'] },
+  })
+  const scriptCode = script.content
+    .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
+    .replace('export default', 'return')
+  const templateCode = compiledTemplate.code
+
+  const bindings = {
+    _defineComponent: Vue.defineComponent,
+    ref: Vue.ref,
+    computed: Vue.computed,
+    LeaveSettingsForm: stubComponent('LeaveSettingsForm'),
+    LeaveApprovalCard: stubComponent('LeaveApprovalCard'),
+    ShiftSettingsForm: stubComponent('ShiftSettingsForm'),
+    WarningSettingsForm: stubComponent('WarningSettingsForm'),
+    WarningTypesCard: stubComponent('WarningTypesCard'),
+    ExpenseSettingsForm: stubComponent('ExpenseSettingsForm'),
+    ExpenseCategoriesCard: stubComponent('ExpenseCategoriesCard'),
+    ExpenseFinanceSettingsForm: stubComponent('ExpenseFinanceSettingsForm'),
+    InsuranceSettingsForm: stubComponent('InsuranceSettingsForm'),
+    InsuranceProvidersCard: stubComponent('InsuranceProvidersCard'),
+    EosCaseMapTable: stubComponent('EosCaseMapTable'),
+    PayrollCostCenterTable: stubComponent('PayrollCostCenterTable'),
+    PayrollFinanceSettingsForm: stubComponent('PayrollFinanceSettingsForm'),
+    BankProfileForm: stubComponent('BankProfileForm'),
+    BranchStrictCard: stubComponent('BranchStrictCard'),
+    GosiRateTable: stubComponent('GosiRateTable'),
+    PayrollGeneralSettingsForm: stubComponent('PayrollGeneralSettingsForm'),
+    useI18n: () => ({ t: (key: string) => key }),
+    useRoute: () => ({ query: {}, hash: options.hash ?? '' }),
+    useHydrated: () => Vue.ref(true),
+    useAccess: () => ({ can: () => true }),
+    useSettingsDomain: () => ({
+      title: Vue.ref('settings.domains.hr.title'),
+      description: Vue.ref('settings.domains.hr.description'),
+      icon: Vue.ref('i-lucide-id-card'),
+      tint: Vue.ref('coral'),
+    }),
+    useSettingsPage: () => ({
+      parts: Vue.ref(visibleParts),
+      activeTab: Vue.ref(activeTab),
+      tabItems: Vue.ref(tabItems),
+      inTab,
+      shows,
+    }),
+    useHrLeaveSettings: () => query({ revision: 1 }),
+    useHrLeaveApprovalProcess: () => query({ process: null, can_manage: true, href: null }),
+    useHrShiftSettings: () => query({ revision: 1 }),
+    useHrWarningSettings: () => query({ revision: 1 }),
+    useHrWarningTypes: () => query({ items: [], total: 0 }),
+    useHrExpenseSettings: () => query({ revision: 1 }),
+    useHrExpenseCategories: () => query({ items: [], total: 0 }),
+    useOperationProcesses: () => query({ items: [], total: 0 }),
+    useHrExpenseFinanceSettings: () => query({ revision: 1 }),
+    useHrInsuranceSettings: () => query({ revision: 1 }),
+    useHrInsuranceProviders: () => query({ items: [], total: 0 }),
+    useHrPayrollSettings: () => query({ revision: 1 }),
+    useHrPayrollStructures: () => query({ items: [], total: 0 }),
+    useHrGosiRates: () => query({ items: [], total: 0 }),
+    useHrBankProfiles: () => query({ items: [], total: 0 }),
+    useHrLeaveTypes: () => query({ items: [], total: 0 }),
+    useHrPayrollFinanceSettings: () => query({ revision: 1 }),
+    useHrPayrollFinanceLookups: () => ({ accounts: query({ items: [] }), journals: query({ items: [] }), analyticAccounts: query({ items: [] }) }),
+    useHrPayrollCostCenters: () => query({ items: [], total: 0 }),
+    useSetHrPayrollCostCenter: () => ({ mutateAsync: vi.fn() }),
+    useSaveHrEosCase: () => ({ mutateAsync: vi.fn() }),
+    useHrEosCases: () => query({ items: [], total: 0 }),
+    ApiError: Error,
+    isTruncated: () => false,
+    saveErrorMessage: String,
+    usePayrollConflict,
+    isPayrollConflict: () => false,
+  }
+  const js = ts.transpileModule(scriptCode, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
+  const component = new Function(...Object.keys(bindings), js)(...Object.values(bindings))
+  component.render = new Function('Vue', templateCode)(Vue)
+
+  const app = Vue.createSSRApp(component)
+  for (const name of [
+    'SharedSettingsPage',
+    'SharedPageHeader',
+    'SharedForbiddenState',
+    'SharedPageState',
+    'SharedRecordSection',
+    'SharedSettingsNavList',
+    'SharedSettingsNavRow',
+    'UAlert',
+    'UButton',
+  ]) {
+    app.component(name, stubComponent(name))
+  }
+  app.component('SharedRouteTabs', Vue.defineComponent({
+    name: 'SharedRouteTabs',
+    props: ['items', 'ariaLabel'],
+    setup(props) {
+      return () => Vue.h('nav', { 'data-stub': 'SharedRouteTabs', 'aria-label': props.ariaLabel })
+    },
+  }))
+  return renderToString(app)
+}
+
+describe('HR settings domain (Domain #8)', () => {
+  it('declares three calm tabs ending with settings while preserving all eight part definitions', () => {
+    const settings = hrManifest.settings!
+    expect(settings.domain).toBe('hr')
+    expect(settings.tint).toBe('coral')
+    expect(settings.groups).toEqual([
+      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['leave', 'shifts'] },
+      { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
+      { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
+    ])
+    expect(settings.parts.map(part => [part.id, part.capability, part.to, part.feature])).toEqual([
+      ['leave', 'hr.leave.config', undefined, undefined],
+      ['payroll', 'hr.payroll.read', undefined, undefined],
+      ['audit', 'hr.payroll.audit.read', '/settings/apps/hr/audit', undefined],
+      ['shifts', 'hr.shifts.manage', undefined, undefined],
+      ['warnings', 'hr.warnings.manage', undefined, undefined],
+      ['insurance', 'hr.insurance.manage', undefined, undefined],
+      ['expenses', 'hr.expenses.config', undefined, 'hr.expenses'],
+      ['branch-access', 'hr.employees.manage', undefined, undefined],
+    ])
+    const page = settingsPages().find(candidate => candidate.id === 'hr')!
+    const auditPart = page.parts.find(part => part.id === 'audit')!
+    expect(settingsPartPath(page, auditPart)).toBe('/settings/apps/hr/audit')
+    expect(settingsActiveGroup(settings.groups!, '#audit', undefined)).toBe('settings')
+    expect(visibleSettingsGroups(settings.groups, ['audit'])).toEqual([
+      { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['audit'] },
+    ])
+  })
+
+  it('keeps all eight anchors and both branch strictness cards mounted across tabs with calm audit link on tab 3', async () => {
+    const html = await renderHrSettings({
+      visibleParts: ['leave', 'shifts', 'payroll', 'insurance', 'expenses', 'warnings', 'branch-access', 'audit'],
+      activeTab: 'settings',
+    })
+    expect(html).toContain('title="settings.domains.hr.title"')
+    expect(html).toContain('description="settings.domains.hr.description"')
+    expect(html).toContain('aria-label="hr.settingsGroups.label"')
+    for (const id of ['leave', 'shifts', 'payroll', 'insurance', 'expenses', 'warnings', 'branch-access', 'audit']) {
+      expect(html).toContain(`id="${id}"`)
+    }
+    expect(html).toContain('scope="payroll"')
+    expect(html).toContain('scope="hr"')
+    expect(html).toContain('test-id="hr-settings-audit-link"')
+    expect(html).toContain('to="/settings/apps/hr/audit"')
+    expect(html).toContain('icon="i-lucide-history"')
+    expect(html).toContain('tint="coral"')
+    expect(html).toContain('test-id="hr-payroll-sections-nav"')
+  })
+
+  it('omits the audit section and payroll jump card when the reader lacks those capabilities', async () => {
+    const html = await renderHrSettings({
+      visibleParts: ['leave', 'payroll'],
+      activeTab: 'payroll',
+    })
+    expect(html).toContain('id="payroll"')
+    expect(html).toContain('id="leave"')
+    expect(html).not.toContain('id="audit"')
+    expect(html).not.toContain('hr-settings-audit-link')
+    expect(html).not.toContain('hr-payroll-sections-nav')
+  })
+})

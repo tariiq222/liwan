@@ -7,10 +7,15 @@ import AppointmentRequesterCard from '@/components/appointments/settings/Appoint
 import { mergeReasonRows, useAppointmentReasons } from '@/composables/appointments/useAppointmentReasons'
 import { useAppointmentSettings } from '@/composables/appointments/useAppointmentSettings'
 
-// The appointment policy of the company: a sector preset, the booking timing rules, requester fields and cancel reasons.
-// Only a holder of `appointments.bookings.manage` edits; others read.
+// The appointment policy of the company under the telephony-appointments domain: booking timing rules and requester
+// fields sit on the main Appointments tab, while the sector preset and cancellation policy/reasons sit on the Settings
+// tab; both stay mounted via v-show so unsaved drafts survive tab switches. Every part is shown to the holder of
+// `appointments.bookings.manage` only.
+const route = useRoute()
+const hydrated = useHydrated()
 const { t } = useI18n()
 const { can } = useAccess()
+const domain = useSettingsDomain('telephony-appointments')
 const { parts, shows } = useSettingsPage('appointments')
 const enabled = computed(() => parts.value.length > 0)
 const settings = useAppointmentSettings(enabled)
@@ -32,6 +37,35 @@ function retryCancelReasons() {
   void activeCancelReasons.refetch()
   void archivedCancelReasons.refetch()
 }
+const onSettingsTab = computed(() => {
+  const hash = hydrated.value ? route.hash.replace(/^#/, '') : ''
+  if (hash === 'preset' || hash === 'cancellation' || hash === 'cancel-reasons') return true
+  if (hash === 'booking' || hash === 'requester') return false
+  return route.query.tab === 'settings'
+})
+const domainTabs = computed(() => domain.buildTabs([
+  {
+    id: 'telephony',
+    labelKey: 'settings.domains.telephony-appointments.tabs.telephony',
+    to: { path: domain.pageTarget('telephony') ?? '/settings/apps/telephony', query: { tab: 'telephony' } },
+    visible: domain.hasPage('telephony'),
+    active: false,
+  },
+  {
+    id: 'appointments',
+    labelKey: 'settings.domains.telephony-appointments.tabs.appointments',
+    to: { path: '/settings/apps/appointments', query: {}, hash: '' },
+    visible: domain.hasPage('appointments'),
+    active: !onSettingsTab.value,
+  },
+  {
+    id: 'settings',
+    labelKey: 'settings.domains.telephony-appointments.tabs.settings',
+    to: { path: '/settings/apps/appointments', query: { tab: 'settings' }, hash: '' },
+    visible: domain.hasPage('appointments'),
+    active: onSettingsTab.value,
+  },
+]))
 async function reloadSettings() {
   const result = await settings.refetch()
   if (result.isError) throw result.error
@@ -42,9 +76,17 @@ async function reloadSettings() {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('appointments.title')" />
+    <SharedPageHeader
+      :title="domain.title.value || t('appointments.title')"
+      :description="domain.hasPage('telephony') ? domain.description.value : undefined"
+    />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
+      <SharedRouteTabs
+        v-if="domainTabs.length"
+        :items="domainTabs"
+        :ariaLabel="domain.title.value || t('settings.domains.telephony-appointments.title')"
+      />
       <SharedPageState
         empty-icon="i-lucide-settings"
         :loading="settings.isLoading.value"
@@ -53,24 +95,28 @@ async function reloadSettings() {
         @retry="settings.refetch()"
       >
         <template v-if="settings.data.value">
-          <AppointmentPresetCard v-if="shows('preset')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
-          <AppointmentBookingCard v-if="shows('booking')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
-          <AppointmentRequesterCard v-if="shows('requester')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
-          <AppointmentCancelPolicyCard
-            v-if="shows('cancellation')"
-            :settings="settings.data.value"
-            :can-edit="canEdit"
-            :has-active-reasons="hasActiveCancelReasons"
-            :reload-settings="reloadSettings"
-          />
-          <AppointmentCancelReasonsCard
-            v-if="shows('cancel-reasons')"
-            :rows="cancelReasonRows"
-            :loading="cancelReasonsLoading"
-            :error="cancelReasonsError"
-            :can-edit="canEdit"
-            @retry="retryCancelReasons"
-          />
+          <div v-show="!onSettingsTab" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-appointments">
+            <AppointmentBookingCard v-if="shows('booking')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
+            <AppointmentRequesterCard v-if="shows('requester')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
+          </div>
+          <div v-show="onSettingsTab" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-settings">
+            <AppointmentPresetCard v-if="shows('preset')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
+            <AppointmentCancelPolicyCard
+              v-if="shows('cancellation')"
+              :settings="settings.data.value"
+              :can-edit="canEdit"
+              :has-active-reasons="hasActiveCancelReasons"
+              :reload-settings="reloadSettings"
+            />
+            <AppointmentCancelReasonsCard
+              v-if="shows('cancel-reasons')"
+              :rows="cancelReasonRows"
+              :loading="cancelReasonsLoading"
+              :error="cancelReasonsError"
+              :can-edit="canEdit"
+              @retry="retryCancelReasons"
+            />
+          </div>
         </template>
       </SharedPageState>
     </template>

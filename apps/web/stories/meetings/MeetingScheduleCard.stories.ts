@@ -28,7 +28,7 @@ const meta = {
   component: MeetingScheduleCard,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/meetings/index.vue:26', 'من يجدول الاجتماعات في الشركة: كل الموظفين أو أصحاب دور منظّم الاجتماعات فقط، يُحفظ مع رقم المراجعة ويُعاد التحميل عند التعارض.'),
+    ...storyContext('apps/web/app/pages/settings/apps/meetings/index.vue:51', 'من يجدول الاجتماعات في الشركة: كل الموظفين أو أصحاب دور منظّم الاجتماعات فقط، يُحفظ مع رقم المراجعة ويُعاد التحميل عند التعارض.'),
     msw: { handlers: { api: [manage, save] } },
   },
   args: { settings, canEdit: true, reloadSettings: async () => changedElsewhere },

@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadShared, DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
-import { canReachPath } from '../../../utils/accessPolicy'
+import { canReach, canReachPath } from '../../../utils/accessPolicy'
 import { useNav } from '../../../composables/nav/shellModules'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
@@ -12,8 +12,8 @@ import { MaintenancePreferencePatchSchema, MaintenanceBookingInputSchema, Mainte
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { exportStateTone, isBranchIdentity } from '../../../utils/tenantExport'
 
-type Node = { type: string; props: Record<string, any>; children: Node[]; parent: Node | null; prev: Node | null; next: Node | null; text?: string }
-const node = (type = 'root'): Node => ({ type, props: {}, children: [], parent: null, prev: null, next: null })
+type Node = { type: string; props: Record<string, any>; style: Record<string, string>; children: Node[]; parent: Node | null; prev: Node | null; next: Node | null; text?: string }
+const node = (type = 'root'): Node => ({ type, props: {}, style: {}, children: [], parent: null, prev: null, next: null })
 const detach = (el: Node) => {
   if (el.prev) el.prev.next = el.next
   if (el.next) el.next.prev = el.prev
@@ -135,6 +135,9 @@ function pageHarness(file: string, setup: {
     SharedPageContainer: passthrough,
     SharedPageHeader: Vue.defineComponent({ inheritAttrs: false, props: ['title', 'description', 'icon'], setup: props => () => Vue.h('header', { 'data-testid': 'page-header', 'data-description': props.description, 'data-icon': props.icon }) }),
     SharedCreatePanel: passthrough,
+    SharedRouteTabs: Vue.defineComponent({ inheritAttrs: false, props: ['items'], setup: props => () => Vue.h('nav', { 'data-testid': 'route-tabs', 'data-count': String(props.items?.length ?? 0) }) }),
+    SharedSettingsNavList: Vue.defineComponent({ inheritAttrs: false, props: ['title', 'description', 'testId'], setup: (props, { attrs, slots }) => () => Vue.h('section', { ...attrs, 'data-testid': props.testId }, slots.default?.()) }),
+    SharedSettingsNavRow: Vue.defineComponent({ inheritAttrs: false, props: ['label', 'summary', 'icon', 'tint', 'to', 'testId'], setup: props => () => Vue.h('a', { 'data-testid': props.testId, to: props.to, 'data-tint': props.tint }, props.label) }),
     SharedSettingsPage: Vue.defineComponent({ inheritAttrs: false, setup(_, { slots }) { return () => Vue.h('div', { 'data-testid': 'settings-page' }, slots.default?.()) } }),
     MaintenanceSettings: Vue.defineComponent({ setup: () => () => Vue.h('div', { 'data-testid': 'maintenance-settings' }) }),
     NuxtPage: Vue.defineComponent({ setup: () => () => Vue.h('div', { 'data-testid': 'nuxt-page' }) }),
@@ -146,6 +149,7 @@ function pageHarness(file: string, setup: {
       '@liwan/contracts': contracts,
       '@liwan/ui/app/utils/formatDate': { formatDateTime },
       '@/composables/useApi': { ApiError },
+      '@/utils/accessPolicy': { canReach },
       '@/utils/formFeedback': { saveErrorMessage },
       '@/composables/useTenantExport': { useTenantExport: (enabled: () => boolean) => { exportEnabled = enabled; return { list: exportList, request: {}, download: {} } } },
       '@/utils/tenantExport': { exportStateTone, isBranchIdentity },
@@ -161,7 +165,21 @@ function pageHarness(file: string, setup: {
       useAccess: () => ({ can: (cap: string) => setup.canAccess && cap === 'settings.maintenance.manage' }),
       useApi: () => ({ $api: vi.fn() }),
       useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, read_only: false, is_root_company: setup.isRootCompany ?? true, tz: 'Asia/Riyadh' }) }),
-      useSettingsPage: () => ({ shows: (id: string) => visibleParts.includes(id), parts: Vue.ref(visibleParts.map(id => ({ id }))) }),
+      useSettingsDomain: () => ({
+        title: Vue.computed(() => 'settings.domains.system.title'),
+        description: Vue.computed(() => 'settings.domains.system.description'),
+        icon: Vue.computed(() => 'i-lucide-server'),
+        buildTabs: (defs: Array<{ id: string; labelKey: string; to: unknown; visible: boolean; active: boolean }>) => {
+          const visible = defs.filter(def => def.visible)
+          return visible.length < 2 ? [] : visible.map(def => ({ key: `settings-domain-tab-${def.id}`, label: def.labelKey, to: def.to, active: def.active }))
+        },
+      }),
+      useSettingsPage: () => ({
+        shows: (id: string) => visibleParts.includes(id),
+        parts: Vue.ref(visibleParts.map(id => ({ id }))),
+        tabItems: Vue.ref([]),
+        inTab: () => true,
+      }),
     },
   })
   const app = renderer.createApp({ render: () => Vue.h(component, {}) })
@@ -182,7 +200,7 @@ describe('maintenance settings', () => {
   it('gates direct navigation, settings links and the booking routes on the maintenance capability', () => {
     expect(canReachPath({ capabilities: [] }, '/settings/system')).toBe(false)
     expect(canReachPath({ capabilities: ['settings.maintenance.manage'] }, '/settings/system')).toBe(true)
-    expect(useNav({ capabilities: ['settings.maintenance.manage'] }).map(item => item.to)).toContain('/settings/system#maintenance')
+    expect(useNav({ capabilities: ['settings.maintenance.manage'] }).map(item => item.to)).toContain('/settings/system?tab=settings#maintenance')
     for (const path of ['/settings/system/maintenance/new', '/settings/system/maintenance/3/edit']) {
       expect(canReachPath({ capabilities: [] }, path)).toBe(false)
       expect(canReachPath({ capabilities: ['settings.maintenance.manage'] }, path)).toBe(true)
@@ -463,7 +481,7 @@ describe('maintenance booking routes', () => {
     }
     h.app.unmount()
   })
-  it('renders the data export card and full header description only when export is shown, with live storage and export summaries', () => {
+  it('renders the system domain header and gates the data export card with live storage and export summaries', () => {
     const route = Vue.reactive({ path: '/settings/system' })
     const withExport = pageHarness(wrapperFile, {
       route,
@@ -473,7 +491,7 @@ describe('maintenance booking routes', () => {
       storageData: { items: [], total: 4, summary: { limit_mb: 100, used_bytes: 5 * 1024 * 1024, over_limit_bytes: 0 } },
       exportsData: { items: [{ id: 1, state: 'done', requested_at: '2026-10-01T08:00:00Z', finished_at: '2026-10-01T08:05:00Z' }] },
     })
-    expect(withExport.find('page-header')!.props['data-description']).toBe('settings.sections.system.description')
+    expect(withExport.find('page-header')!.props['data-description']).toBe('settings.domains.system.description')
     expect(withExport.find('page-header')!.props['data-icon']).toBe('i-lucide-server')
     expect(withExport.find('system-storage-open')!.props.to).toBe('/settings/system/storage')
     expect(withExport.find('system-storage-summary')).toBeDefined()
@@ -484,7 +502,7 @@ describe('maintenance booking routes', () => {
     withExport.app.unmount()
 
     const withoutExport = pageHarness(wrapperFile, { route, canAccess: true, data: snapshot(), visibleParts: ['storage', 'maintenance'] })
-    expect(withoutExport.find('page-header')!.props['data-description']).toBe('settings.sections.system.descriptionNoExport')
+    expect(withoutExport.find('page-header')!.props['data-description']).toBe('settings.domains.system.description')
     expect(withoutExport.find('system-export-open')).toBeUndefined()
     expect(withoutExport.exportEnabled).toBe(false)
     withoutExport.app.unmount()

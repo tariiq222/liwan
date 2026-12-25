@@ -322,10 +322,11 @@ test('a reader sees the same fields disabled, a view-only badge and no save bar'
   await expect(page.locator('#finance-fiscal-fiscalyear_last_day')).toBeDisabled()
   await expect(page.locator('#finance-fiscal-fiscalyear_lock_date')).toBeDisabled()
   await expect(saveBar(page)).toBeHidden()
-  // `finance.setup.read` alone opens the section switches too, but only to read them.
-  await expect(page.getByTestId('settings-tab-sections')).toBeVisible()
-  await page.getByTestId('settings-tab-sections').click()
+  // `finance.setup.read` alone opens the Settings and Compliance tabs too, but only to read them.
+  await expect(page.getByTestId('settings-tab-settings')).toBeVisible()
+  await page.getByTestId('settings-tab-settings').click()
   await expect(page.getByTestId('finance-sections-readonly')).toBeVisible()
+  await page.getByTestId('settings-tab-compliance').click()
   const lockedPeriod = page.getByTestId('finance-locked-period')
   await expect(lockedPeriod.getByTestId('finance-locked-depreciation-select')).toBeDisabled()
   await expect(lockedPeriod.getByTestId('finance-locked-bill-date-select')).toBeDisabled()
@@ -335,7 +336,7 @@ test('a reader sees the same fields disabled, a view-only badge and no save bar'
 
 test('locked-period choices save separately and a refusal keeps the previous policy', async ({ page }) => {
   await openFiscal(page)
-  await page.getByTestId('settings-tab-sections').click()
+  await page.getByTestId('settings-tab-compliance').click()
   const card = page.getByTestId('finance-locked-period')
   const bills = card.getByTestId('finance-locked-bill-date-select')
   await expect(bills).toHaveText('الترحيل في أول فترة مفتوحة')
@@ -432,11 +433,11 @@ test('reverting sends nothing and drops the draft', async ({ page }) => {
   await page.getByTestId('settings-save-bar-revert').click()
   await expect(day).toHaveValue('31')
   await expect(saveBar(page)).toBeHidden()
-  // The manager holds `finance.setup.manage` besides the setup, section and credit-limit reads, so the strip offers setup, sections and accounting.
+  // The manager holds `finance.setup.manage` besides the setup, compliance and settings reads, so the strip offers accounts, compliance and settings.
   await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(3)
-  await expect(page.getByTestId('settings-tab-setup')).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByTestId('settings-tab-sections')).toBeVisible()
-  await expect(page.getByTestId('settings-tab-accounting')).toBeVisible()
+  await expect(page.getByTestId('settings-tab-accounts')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('settings-tab-compliance')).toBeVisible()
+  await expect(page.getByTestId('settings-tab-settings')).toBeVisible()
   expect(fiscalPatches).toHaveLength(0)
 })
 

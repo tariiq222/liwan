@@ -45,7 +45,7 @@ const settings = FinanceSettingsSchema.parse({
 
 const meta = {
   title: 'Finance/FinanceLockedPeriodCard', component: FinanceLockedPeriodCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:149', 'سياستا ترحيل الإهلاك ومستندات المشتريات عند قفل الفترة، في تبويب الأقسام بإعدادات المالية.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:253', 'سياستا ترحيل الإهلاك ومستندات المشتريات عند قفل الفترة، في تبويب الأقسام بإعدادات المالية.') },
   render: args => ({
     components: { FinanceLockedPeriodCard },
     setup() {
