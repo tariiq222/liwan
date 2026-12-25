@@ -278,6 +278,19 @@ class TestOnlineOrderMoney(LiwanOrderCase):
         self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', 'False')
         self.assertEqual(self.env['liwan.payments.payer']._liwan_status(order), 'payable')
 
+    def test_the_sales_journal_of_the_parent_offers_a_branch_no_pay_link(self):
+        branch = self.env['res.company'].create(branch_values('Orders branch', self.env.company))
+        self.env.cr.flush()  # stock gives the branch its journals here
+        journals = self.env['account.journal'].search([('type', '=', 'sale')])
+        self.assertIn(self.env.company, journals.company_id)
+        journals.filtered(lambda journal: journal.company_id == branch).active = False
+        order = self.online_order(company=branch)
+        self.assertFalse(order._liwan_payment_recordable())
+        with self.assertRaises(NotInvoiceable):
+            self.env['liwan.payments.service']._liwan_payment_path(order)
+        self.env['account.journal'].create({'name': 'Branch orders', 'code': 'BRO', 'type': 'sale', 'company_id': branch.id})
+        self.assertTrue(order._liwan_payment_recordable())
+
     def test_without_invoice_when_paid_a_paid_order_is_confirmed_without_an_invoice(self):
         self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', 'False')
         order = self.online_order()

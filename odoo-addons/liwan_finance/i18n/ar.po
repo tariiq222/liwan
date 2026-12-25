@@ -24,6 +24,24 @@ msgstr "إعادة تقييم العملات في %(date)s"
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "Create a journal for this kind of document in the finance settings first."
+msgstr "أنشئ أولًا يومية لهذا النوع من المستندات من إعدادات المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "This document, or one it pays, credits or is matched with, is recorded in a journal of the parent company, so this cannot be done from this branch. Ask the finance staff of %(company)s."
+msgstr "هذا المستند، أو مستند يسدده أو يخصه إشعاره أو مطابَق معه، مسجّل في يومية تتبع الشركة الأم، فلا يمكن تنفيذ هذا الإجراء من هذا الفرع. اطلبه من موظفي المالية في %(company)s."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "the parent company"
+msgstr "الشركة الأم"
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/models/fx_settlement.py:0
 msgid "Manage this entry through its currency revaluation."
 msgstr "يمكنك إدارة هذا القيد من خلال عملية إعادة تقييم العملات المرتبطة به."

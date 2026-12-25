@@ -63,6 +63,7 @@ The policy is read on the server for the route and mirrored in `can_invoice` and
 | A posted credit note of a final invoice, reset to draft or cancelled, once the deposit that final deducts no longer holds what all its live finals would deduct without the note (the freed deposit was credited, reset to draft or cancelled since, or a new final deducts it again) | 422 `invalid`, naming the credit note, the deposit invoice and the finals that would deduct it: put the deposit back (post it again, or reset its credit notes to draft), or reset a final that deducts it to draft and cancel it, first. Same doors, same callers; while the deposit still holds the amount the note may leave, and the final deducts the deposit again |
 | Another request holds the order of the deposit while it is reset, cancelled or credited, or while a credit note of the final that deducts it is reset or cancelled | 409 `conflict` (retry): the guards take the order lock of the billing plan before they read |
 | The company has no sales journal (a branch has none of its own until one is made) | 422 `no_journal` on `journal_id` |
+| Cancelling a branch order whose draft invoice is in a parent company's journal the caller cannot read | 422 `parent_journal` with finance's message; the action stays offered on the order |
 | Either application not included | 403 `feature_not_included` |
 
 ## Concurrency
@@ -178,8 +179,9 @@ environment.
 `fixed_amount`, `deduct_down_payments`, `consolidated_billing`, `sale_order_ids`), `sale.order` (`_create_invoices`,
 `_prepare_invoice`, `_get_invoiceable_lines`, `invoice_ids`, `invoice_status`), `sale.order.line._prepare_invoice_line` and
 `account.move.line.is_downpayment` are pinned by `tests/test_stock_entry_points.py`, so a stock rename fails there; the
-wizard is now called by the Sales billing plan, not by the bridge. `_prepare_invoice` is extended (a public hook) to give
-the invoice its company's own sales journal, `account.move.action_post` to refuse a final invoice whose deducted down
+wizard is now called by the Sales billing plan, not by the bridge. The invoice takes its company's own sales journal from
+`liwan_finance` (`account.move._search_default_journal`); `_prepare_invoice` is extended (a public hook) to drop a parent
+company's journal a quotation template names. `account.move.action_post` is extended to refuse a final invoice whose deducted down
 payment the order no longer holds or a credit note of a deposit a live final deducts (or of a part of one the standing sale
 will deduct), and `button_draft` with
 `button_cancel` to keep a posted deposit invoice a live final deducts on the ledger, and the posted credit note of a final

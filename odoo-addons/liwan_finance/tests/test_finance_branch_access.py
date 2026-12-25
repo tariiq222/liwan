@@ -16,6 +16,8 @@ class TestFinanceBranchAccess(LiwanFinanceCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.branch = cls.env['res.company'].create({'name': 'Finance Branch', 'parent_id': cls.company.id})
+        cls.env.cr.flush()  # stock gives the branch its own journals here, and the ZATCA format with them
+        cls._unlink_zatca(cls.branch)
         accounts = cls.env['account.account'].search([('company_ids', 'in', cls.company.ids)])
         cls.partner.with_company(cls.branch).write({
             'property_account_receivable_id': accounts.filtered(lambda account: account.account_type == 'asset_receivable')[:1].id,
@@ -143,7 +145,7 @@ class TestFinanceBranchAccess(LiwanFinanceCase):
         # Native accounting references permit compatible ancestors; actor
         # visibility and the document's kind still apply.
         self.assertTrue(ancestor_account.filtered_domain(ancestor_account._check_company_domain(self.branch)))
-        parent_journal = self.branch_invoice.journal_id
+        journal = self.branch_invoice.journal_id
         response = self.api('PATCH', route, json={
             'lines': [{**line, 'account_id': ancestor_account.id, 'tax_ids': [parent_tax.id],
                        'analytic_distribution': {str(parent_analytic.id): 100}}],
@@ -152,7 +154,7 @@ class TestFinanceBranchAccess(LiwanFinanceCase):
         self.branch_invoice.invalidate_recordset()
         self.assertEqual(self.branch_invoice.company_id, self.branch)
         self.assertEqual(self.branch_invoice.invoice_line_ids.tax_ids, parent_tax)
-        self.assertEqual(self.branch_invoice.journal_id, parent_journal)
+        self.assertEqual(self.branch_invoice.journal_id, journal)
         self.assertTrue(parent_partner.filtered_domain(parent_partner._check_company_domain(self.branch)))
         response = self.api('PATCH', route, json={'partner_id': parent_partner.id})
         self.assertEqual(response.status_code, 200, response.text)

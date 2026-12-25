@@ -98,7 +98,7 @@ class LiwanSubscriptionInvoicing(models.Model):
 
     def _liwan_create(self, due):
         """The draft invoice of ``due``, then posted. The draft stays when Finance refuses to post it."""
-        journal = self.env['account.journal'].search([('company_id', '=', self.company_id.id), ('type', '=', 'sale')], limit=1)
+        journal = self.env['account.journal']._liwan_own_journal(self.company_id, 'sale')
         if not journal or self.currency_id != self.company_id.currency_id:
             _logger.warning('subscription %s: no sales journal, or not in the company currency: not invoiced', self.reference)
             return

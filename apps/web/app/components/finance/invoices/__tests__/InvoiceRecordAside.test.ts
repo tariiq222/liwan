@@ -92,4 +92,22 @@ describe('InvoiceRecordAside', () => {
     expect(captured.recordDate).toBe('2026-10-01')
     expect(html).toContain('data-schedule-date="2026-10-01"')
   })
+
+  it('renders a bill whose journal the caller may not read', async () => {
+    vi.stubGlobal('computed', computed)
+    vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+    vi.stubGlobal('useAccess', () => ({ can: () => true }))
+
+    const record = {
+      invoice: { ...billWithDifferentDates, journal: null },
+      actions: { can: () => false, offers: () => false, blockedReason: () => null, reasons: [] },
+      busy: false,
+    } as unknown as InvoiceRecordState
+
+    const app = createSSRApp(InvoiceRecordAside, { record, moveType: 'in_invoice' })
+    const pass = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })
+    app.component('SharedPropertiesPanel', pass).component('SharedPropertyRow', pass)
+
+    await expect(renderToString(app)).resolves.toContain('data-schedule-date="2026-10-01"')
+  })
 })

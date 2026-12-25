@@ -133,9 +133,10 @@ describe('the figures of an automatic matching', () => {
         { line_id: 6, reason: 'rule_unbalanced', candidates: [] },
         { line_id: 7, reason: 'failed', candidates: [], message: 'locked', code: 'period_locked' },
         { line_id: 8, reason: 'failed', candidates: [11], message: 'register the bill', code: 'withholding_registration_required' },
+        { line_id: 9, reason: 'failed', candidates: [12], message: 'ask the parent company', code: 'parent_journal' },
       ],
     }
-    // A line vendor withholding refused needs a person, not another run: it counts apart from the failed ones.
-    expect(autoMatchCounts(result)).toEqual({ matched: 1, proposed: 2, review: 4, unbalanced: 1, failed: 1, withholding: 1 })
+    // A line vendor withholding or a parent journal refused needs a person, not another run: each counts apart from the failed ones.
+    expect(autoMatchCounts(result)).toEqual({ matched: 1, proposed: 2, review: 5, unbalanced: 1, failed: 1, withholding: 1, parentJournal: 1 })
   })
 })

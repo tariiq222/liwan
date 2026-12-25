@@ -27032,6 +27032,7 @@
           "deposit_has_bounced_cheques",
           "deposit_already_cleared",
           "empty_deposit",
+          "parent_journal",
           "approval_required",
           "approval_frozen",
           "approval_stale",
@@ -28365,6 +28366,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -30111,6 +30113,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -30537,6 +30540,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -35842,6 +35846,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -37490,6 +37495,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -37599,6 +37605,7 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "parent_journal",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -37728,6 +37735,7 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "parent_journal",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -38403,6 +38411,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -38714,6 +38723,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -39199,6 +39209,7 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "parent_journal",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -39328,6 +39339,7 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "parent_journal",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -39764,6 +39776,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -39893,6 +39906,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -43341,6 +43355,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -43656,6 +43671,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -43800,22 +43816,29 @@
             ]
           },
           "journal": {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
               },
-              "name": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "id",
-              "name"
-            ],
-            "type": "object"
+            ]
           },
           "lines": {
             "items": {
@@ -44878,6 +44901,7 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "parent_journal",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -45006,22 +45030,29 @@
                   ]
                 },
                 "journal": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "id": {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
                     },
-                    "name": {
-                      "type": "string"
+                    {
+                      "type": "null"
                     }
-                  },
-                  "required": [
-                    "id",
-                    "name"
-                  ],
-                  "type": "object"
+                  ]
                 },
                 "move_type": {
                   "enum": [
@@ -45488,6 +45519,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -45803,6 +45835,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -45947,22 +45980,29 @@
             ]
           },
           "journal": {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
               },
-              "name": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "id",
-              "name"
-            ],
-            "type": "object"
+            ]
           },
           "lines": {
             "items": {
@@ -46718,6 +46758,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -46846,22 +46887,29 @@
             ]
           },
           "journal": {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
               },
-              "name": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "id",
-              "name"
-            ],
-            "type": "object"
+            ]
           },
           "move_type": {
             "enum": [
@@ -49990,6 +50038,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -50298,6 +50347,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -50680,6 +50730,7 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "parent_journal",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -50806,6 +50857,7 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "parent_journal",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -51228,6 +51280,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -51354,6 +51407,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -52072,6 +52126,7 @@
                             "deposit_has_bounced_cheques",
                             "deposit_already_cleared",
                             "empty_deposit",
+                            "parent_journal",
                             "approval_required",
                             "approval_frozen",
                             "approval_stale",
@@ -52380,6 +52435,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -52757,6 +52813,7 @@
                             "deposit_has_bounced_cheques",
                             "deposit_already_cleared",
                             "empty_deposit",
+                            "parent_journal",
                             "approval_required",
                             "approval_frozen",
                             "approval_stale",
@@ -53065,6 +53122,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -122919,6 +122977,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -123228,6 +123287,7 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "parent_journal",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -123771,6 +123831,7 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "parent_journal",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -124179,6 +124240,7 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "parent_journal",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",

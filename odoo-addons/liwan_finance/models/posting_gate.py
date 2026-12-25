@@ -14,6 +14,9 @@ from odoo.exceptions import AccessError, MissingError, UserError
 
 from odoo.addons.liwan_api.controllers.common import ApiError
 
+# A branch document recorded in a journal of the parent company, which the branch's own staff cannot read or change.
+PARENT_JOURNAL = 'parent_journal'
+
 
 @dataclass(frozen=True)
 class PostingKind:

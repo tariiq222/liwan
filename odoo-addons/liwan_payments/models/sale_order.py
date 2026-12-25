@@ -150,14 +150,13 @@ class SaleOrder(models.Model):
 
     def _liwan_payment_recordable(self):
         """Whether stock can record a payment of this order: it cannot invoice it when invoicing on payment is on
-        and the company has no sales journal (finance not set up). No pay link is offered then, so the customer's
+        and the company has no sales journal of its own (finance not set up; a parent's journal never serves a branch). No pay link is offered then, so the customer's
         money never lands on an order whose payment fails to be recorded.
         """
         self.ensure_one()
         if not self.env['liwan.payments.settings']._liwan_invoices_when_paid():
             return True
-        Journal = self.env['account.journal']
-        return bool(Journal.search_count([*Journal._check_company_domain(self.company_id), ('type', '=', 'sale')], limit=1))
+        return bool(self.env['account.journal'].search_count([('company_id', '=', self.company_id.id), ('type', '=', 'sale')], limit=1))
 
     @api.model
     def _liwan_cron_expire_unpaid(self):
