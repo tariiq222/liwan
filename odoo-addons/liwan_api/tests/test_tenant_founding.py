@@ -1,11 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import base64
+import struct
+import zlib
 from io import BytesIO
 from unittest.mock import patch
 
+import psycopg2
 from PIL import Image
 
-from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.exceptions import AccessError, LockError, UserError, ValidationError
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.serializers.company_profile import dump_company_profile
@@ -18,6 +21,7 @@ PROFILE = {
     'street': 'طريق الملك فهد', 'street2': 'العليا', 'city': 'الرياض', 'zip': '12211', 'phone': '+966110000000',
     'website': 'founding.example', 'email': 'info@founding.example',
 }
+LOGGER = 'odoo.addons.liwan_api.models.tenant_founding'
 TEAM_PASSWORD = 'founding_team_pass_123'
 USERS = '/api/v1/admin/users'
 
@@ -35,6 +39,14 @@ def image(image_format='PNG'):
     stream = BytesIO()
     Image.effect_noise((8, 8), 90).convert('RGB').save(stream, format=image_format)
     return stream.getvalue()
+
+
+def png_with(kind, data, *, after_pixels=True):
+    """A valid 8x8 PNG with one more chunk, whose content is broken but whose checksum is right."""
+    raw = image()
+    chunk = struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    at = len(raw) - len(PNG_END) if after_pixels else PNG_HEADER_BYTES
+    return raw[:at] + chunk + raw[at:]
 
 
 def logo(image_format='PNG'):
@@ -124,6 +136,18 @@ class TestTenantFounding(LiwanApiCase):
         profile = self.dump()
         self.assertEqual((profile['vat'], profile['vat_registered'], profile['address']['city']), (None, False, 'جدة'))
 
+    def test_a_text_that_stock_accepts_without_checking_it_is_no_tax_number(self):
+        if not self.checked:
+            self.skipTest('base_vat is not installed: no number format is checked')
+        # ``/`` says there is no number, an EU prefix is taken unchecked and the last one is a real German number.
+        for number in ('/', 'EU123', 'EU', 'eu300000000000003', 'DE123456788'):
+            with self.subTest(number=number):
+                self.assertEqual(self.founding._liwan_apply_founding({'taxNumber': number, 'city': 'جدة'}, None), ['taxNumber'])
+                profile = self.dump()
+                self.assertEqual((profile['vat'], profile['vat_registered'], profile['address']['city']), (None, False, 'جدة'))
+        self.assertEqual(self.founding._liwan_apply_founding({'taxNumber': VALID_VAT}, None), [])
+        self.assertTrue(self.dump()['vat_registered'])
+
     def test_without_a_number_check_the_number_is_saved_and_the_registration_is_not(self):
         with patch.object(type(self.company), '_liwan_vat_number_is_checked', lambda company: False):
             skipped = self.founding._liwan_apply_founding({'taxNumber': VALID_VAT}, None)
@@ -143,6 +167,33 @@ class TestTenantFounding(LiwanApiCase):
         self.assertEqual((profile['logo_url'], profile['address']['city']), (None, 'الرياض'))
         self.assertEqual(self.founding._liwan_apply_founding({}, logo('JPEG')), [])
         self.assertTrue(self.dump()['logo_url'])
+
+    def test_a_value_that_makes_stock_or_the_image_library_fail_costs_only_itself(self):
+        wide = BytesIO()
+        Image.new('RGB', (3000, 1), (0, 85, 255)).save(wide, format='PNG')
+        for label, profile, picture, name in (
+            ('website open bracket', {'website': 'http://[x'}, None, 'website'),
+            ('website closed bracket', {'website': 'https://exa]mple.com'}, None, 'website'),
+            ('website without a scheme', {'website': '//a]b'}, None, 'website'),
+            ('eXIf', {}, png_with(b'eXIf', b'not exif at all'), 'logo'),
+            ('eXIf before the pixels', {}, png_with(b'eXIf', b'not exif at all', after_pixels=False), 'logo'),
+            ('gAMA', {}, png_with(b'gAMA', b'\x00'), 'logo'),
+            ('cHRM', {}, png_with(b'cHRM', b'\x00\x00\x00'), 'logo'),
+            ('tRNS', {}, png_with(b'tRNS', b'\x00'), 'logo'),
+            ('iCCP', {}, png_with(b'iCCP', b''), 'logo'),
+            ('one pixel high', {}, wide.getvalue(), 'logo'),
+        ):
+            with self.subTest(label=label), self.assertLogs(LOGGER, 'WARNING') as logs:
+                self.company.write({'city': False})
+                skipped = self.founding._liwan_apply_founding(
+                    {**profile, 'city': 'الرياض'}, picture and upload(picture),
+                )
+                self.assertEqual(skipped, [name])
+                founded = self.dump()
+                self.assertEqual((founded['address']['city'], founded['website'], founded['logo_url']), ('الرياض', None, None))
+                self.assertTrue(any(record.args[0] == name for record in logs.records))
+                for value in profile.values():
+                    self.assertNotIn(value, ''.join(logs.output))
 
     def refuse_writes(self, field, error):
         model = type(self.company)
@@ -170,8 +221,19 @@ class TestTenantFounding(LiwanApiCase):
         profile = self.dump()
         self.assertEqual((profile['vat'], profile['vat_registered'], profile['address']['city']), (None, False, 'الرياض'))
 
-    def test_an_access_error_or_a_programming_error_is_never_swallowed(self):
-        for error in (AccessError('no right'), TypeError('a bug')):
+    def test_any_other_failure_of_a_value_is_logged_by_name_and_kind_alone(self):
+        self.refuse_writes('street', TypeError('طريق الملك فهد'))
+        with self.assertLogs(LOGGER, 'WARNING') as logs:
+            self.assertEqual(set(self.founding._liwan_apply_founding(PROFILE, None)), self.unavailable | {'street'})
+        self.assertIn('street refused (TypeError)', ''.join(logs.output))
+        self.assertNotIn(PROFILE['street'], ''.join(logs.output))
+        self.assertEqual(self.dump()['address']['city'], PROFILE['city'])
+
+    def test_a_failure_that_is_not_the_values_stops_the_founding(self):
+        for error in (
+            AccessError('no right'), LockError('locked'), psycopg2.errors.SerializationFailure(),
+            psycopg2.OperationalError('connection lost'), psycopg2.InterfaceError('cursor already closed'),
+        ):
             with self.subTest(error=type(error).__name__), self.assertRaises(type(error)):
                 self.refuse_writes('street', error)
                 self.founding._liwan_apply_founding(PROFILE, None)

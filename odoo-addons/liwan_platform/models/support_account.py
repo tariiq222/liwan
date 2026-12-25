@@ -173,14 +173,3 @@ class ResUsersApikeys(models.Model):
         if self.env.uid == self.env['liwan.tenant.profile']._liwan_support_account_ids()[0]:
             _refuse()
         return super()._generate(scope, name, expiration_date)
-
-
-class LiwanPartnerMerge(models.TransientModel):
-    _inherit = 'base.partner.merge.automatic.wizard'
-
-    def _merge(self, partner_ids, dst_partner=None, extra_checks=True):
-        """R9 override of a private stock method, as in ``liwan_core``: the merge repoints accounts with raw SQL, out of
-        the fence's reach, and has no public hook before it."""
-        partners = self.env['res.partner'].browse(partner_ids) | (dst_partner or self.env['res.partner'])
-        partners._liwan_fence_accounts({})
-        return super()._merge(partner_ids, dst_partner=dst_partner, extra_checks=extra_checks)

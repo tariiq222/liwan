@@ -29,6 +29,8 @@ profile fields) and `logo` (`contentType`, `dataBase64`). `effect_schema.py` own
 - `job.foundingSha256` is present exactly when `founding` is: the SHA-256 of its canonical JSON (UTF-8, sorted keys, separators `,` and
   `:`, no ASCII escaping). The effect recomputes it before the first permit. `test_odoo_effect.FoundingTests` holds a fixture with its
   digest that the control plane must reproduce.
+- `observe` needs the same `founding` as `apply`: the digest is part of the job, and a job with the digest and no payload is refused. The
+  control plane therefore keeps the payload, logo included, until its last observation of the provision.
 - The `admin` stage creates the team account (`_liwan_ensure_support_account`) and writes the profile and logo
   (`_liwan_apply_founding`) in the transaction that writes the administrator. The values travel only on the standard input of that
   shell. The observation checks the account's state and carries no founding value.

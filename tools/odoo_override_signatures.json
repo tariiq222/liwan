@@ -2860,25 +2860,6 @@
       ]
     },
     {
-      "addon": "liwan_platform",
-      "file": "odoo-addons/liwan_platform/models/support_account.py",
-      "line": 181,
-      "class": "LiwanPartnerMerge",
-      "model": "base.partner.merge.automatic.wizard",
-      "method": "_merge",
-      "stock": [
-        {
-          "module": "base",
-          "file": "odoo/addons/base/wizard/base_partner_merge.py",
-          "line": 410,
-          "class": "BasePartnerMergeAutomaticWizard",
-          "decorators": [],
-          "params": "self, partner_ids, dst_partner ~ None, extra_checks ~ True",
-          "body_sha256": "1631356d5008ebda"
-        }
-      ]
-    },
-    {
       "addon": "liwan_pmo",
       "file": "odoo-addons/liwan_pmo/models/project_project.py",
       "line": 141,
@@ -3019,7 +3000,7 @@
     {
       "addon": "liwan_pmo",
       "file": "odoo-addons/liwan_pmo/models/task_notifications.py",
-      "line": 137,
+      "line": 143,
       "class": "ProjectTaskNotifications",
       "model": "project.task",
       "method": "_message_post_after_hook",
