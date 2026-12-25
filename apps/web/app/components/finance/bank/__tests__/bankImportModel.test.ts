@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FinanceBankImportPreviewRequestSchema, FinanceBankImportReadSchema, FinanceBankImportSchema } from '@liwan/contracts'
 import {
-  applySuggestedMapping, closingMatches, emptyImportDraft, expectedClosing, csvOptionsChosen, decodeStatementFile, declaredCharset, detectionBody, importBody, importFileBody, importMapping, isStatementFile, readFoundLines, suggestedBalances,
+  IMPORT_DELIMITERS, IMPORT_SELECT_NONE, applySuggestedMapping, closingMatches, emptyImportDraft, expectedClosing, csvOptionsChosen, decodeStatementFile, declaredCharset, detectionBody, fromSelectValue, importBody, importColumnOptions, importFileBody, importMapping, isStatementFile, readFoundLines, suggestedBalances, toSelectValue,
 } from '../bankImportModel'
 
 const ready = () => {
@@ -137,6 +137,45 @@ describe('bank import model', () => {
     it('shows the balances the file suggests, and nothing where it does not say', () => {
       expect(suggestedBalances({ balance_start: 1000, balance_end_real: 1279.5 })).toEqual({ balanceStart: '1000', balanceEnd: '1279.5' })
       expect(suggestedBalances({ balance_start: null, balance_end_real: 279.5 })).toEqual({ balanceStart: '', balanceEnd: '279.5' })
+    })
+  })
+
+  describe('select boundary', () => {
+    it('round-trips empty draft values through the sentinel and passes real values unchanged', () => {
+      expect(IMPORT_SELECT_NONE).not.toBe('')
+      expect(toSelectValue('')).toBe(IMPORT_SELECT_NONE)
+      expect(fromSelectValue(IMPORT_SELECT_NONE)).toBe('')
+      expect(fromSelectValue(toSelectValue(''))).toBe('')
+      expect(fromSelectValue('')).toBe('')
+      expect(fromSelectValue(undefined)).toBe('')
+
+      for (const value of [...IMPORT_DELIMITERS, 'Date', '0']) {
+        expect(toSelectValue(value)).toBe(value)
+        expect(fromSelectValue(value)).toBe(value)
+      }
+      expect(toSelectValue('\t')).toBe('\t')
+      expect(fromSelectValue('\t')).toBe('\t')
+    })
+
+    it('drops blank column headers so no option carries an empty value', () => {
+      const options = importColumnOptions(['Date', '', '   ', 'Amount', ''], true, 'Not mapped')
+      expect(options).toEqual([
+        { value: IMPORT_SELECT_NONE, label: 'Not mapped' },
+        { value: 'Date', label: 'Date' },
+        { value: 'Amount', label: 'Amount' },
+      ])
+      expect(options.every(option => option.value !== '')).toBe(true)
+    })
+
+    it('keeps every column by its original position when the file has no header', () => {
+      const options = importColumnOptions(['Date', '', 'Amount'], false, 'Not mapped')
+      expect(options).toEqual([
+        { value: IMPORT_SELECT_NONE, label: 'Not mapped' },
+        { value: '0', label: 'Date' },
+        { value: '1', label: '1' },
+        { value: '2', label: 'Amount' },
+      ])
+      expect(options.every(option => option.value !== '')).toBe(true)
     })
   })
 })

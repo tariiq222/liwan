@@ -7,13 +7,14 @@ test.skip(process.env.E2E_PROJECT_POPUPS !== '1', MOCK_STACK_ONLY)
 // The finance screens PR #8 added, each opened in Arabic (RTL) and English (LTR) against the synthetic finance data: the page
 // shows its h1, raises no page or console error and keeps the direction of its language. Issue #19 asks for this proof;
 // docs/verification/2026-10-31-finance-pr8.md records what was run.
-const SCREENS: { screen: string; path: string }[] = [
+const SCREENS: { screen: string; path: string; testId?: string }[] = [
   { screen: 'ledger settings: accounts', path: '/settings/apps/finance/accounts' },
   { screen: 'ledger settings: asset files', path: '/settings/apps/finance/asset-profiles' },
   { screen: 'payments list', path: '/finance/payments' },
   { screen: 'payment create (standalone)', path: '/finance/payments/new' },
   { screen: 'bank statements', path: '/finance/bank/statements' },
-  { screen: 'bank statement import', path: '/finance/bank/statements/new' },
+  { screen: 'bank statement create', path: '/finance/bank/statements/new' },
+  { screen: 'bank statement import', path: '/finance/bank/statements/new?kind=import', testId: 'finance-bank-import-form' },
   { screen: 'bank statement lines (auto-match, undo, correct, delete)', path: '/finance/bank/statements/1' },
   { screen: 'asset record (disposal)', path: '/finance/assets/1' },
   { screen: 'cash-flow report', path: '/finance/reports/cash-flow' },
@@ -63,10 +64,11 @@ for (const locale of ['ar', 'en'] as const) {
       await expect(review).toBeEnabled()
     })
 
-    for (const { screen, path } of SCREENS) {
+    for (const { screen, path, testId } of SCREENS) {
       test(`${screen} opens`, async ({ page }) => {
         await open(page, path)
         await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible()
+        if (testId) await expect(page.getByTestId(testId)).toBeVisible()
         await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr')
       })
     }
