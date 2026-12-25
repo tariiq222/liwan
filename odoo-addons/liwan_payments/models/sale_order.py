@@ -77,6 +77,11 @@ class SaleOrder(models.Model):
         self.ensure_one()
         return False
 
+    def _liwan_payment_may_confirm(self):
+        """Extension point: whether the money this open order received may still confirm it, now or once it is held no more."""
+        self.ensure_one()
+        return True
+
     def _liwan_pay_amount(self):
         """What the payer pays now: the part the order asks for (all of it, or the deposit) not received yet."""
         self.ensure_one()
@@ -159,6 +164,10 @@ class SaleOrder(models.Model):
         return self._liwan_invoices_and_credit_notes()[0].filtered(
             lambda move: move.currency_id == self.currency_id and move.currency_id.compare_amounts(move.amount_residual, 0.0) > 0,
         ).sorted('id')
+
+    def _liwan_draft_invoices(self):
+        """The draft invoices of these orders: someone's work in progress."""
+        return self.invoice_ids.filtered(lambda move: move.state == 'draft')
 
     def _liwan_invoice_owed(self):
         """What this order received and must invoice, less what it invoiced and has not credited.

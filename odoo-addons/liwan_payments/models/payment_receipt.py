@@ -132,9 +132,10 @@ class PaymentTransaction(models.Model):
 
     def _liwan_make_if_owed(self, make):
         """Run ``make`` with what the order owes an invoice for, then post what it made: the one step every invoice of an online
-        order goes through. Nothing is made of an order that owes none (``sale.order._liwan_invoice_owed``)."""
+        order goes through. Nothing is made of an order that owes none (``sale.order._liwan_invoice_owed``), nor beside a draft
+        of the order, which is someone's work in progress: the receipt waits for its end."""
         owed = min(order._liwan_invoice_owed() for order in self.sale_order_ids)
-        if self.currency_id.compare_amounts(owed, 0.0) <= 0:
+        if self.currency_id.compare_amounts(owed, 0.0) <= 0 or self.sale_order_ids._liwan_draft_invoices():
             return
         known = self.invoice_ids
         make(owed)

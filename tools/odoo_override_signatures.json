@@ -1052,7 +1052,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 306,
+      "line": 360,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -1080,7 +1080,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 322,
+      "line": 376,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",
@@ -2736,7 +2736,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 214,
+      "line": 223,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_send_order_confirmation_mail",
@@ -2755,7 +2755,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 219,
+      "line": 228,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",

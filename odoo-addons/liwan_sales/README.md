@@ -455,7 +455,10 @@ confirmation that a policy holds (`ConfirmationHeld`): the first run after the p
 online order keeps the cause until its deadline, when it is tried once more. The customer's acceptance, which the payment is, stays
 recorded meanwhile. Reopening or sending the quotation again drops the cause: that money confirms nothing by itself any more.
 
-A payment that came before the one that confirms a quotation gets its own document too, within the room of the billing plan.
+Money that came before the confirmation, whatever confirms the quotation in the end (a later payment, the customer's signature or
+acceptance, staff), gets its document too, within the room of the billing plan: the confirmation leaves it to the hourly run, which
+starts at once. Only the money still held counts. When a policy holds the acceptance of a paid quotation, its money keeps
+`order_held` as well. A held quotation that expires loses the cause: its money is due back.
 
 A payment for a quotation that cannot be confirmed now (expired, reopened to a draft, or cancelled) is never refused and
 never confirms the order, as `liwan_payments` does for its own late payments: the transaction stays recorded on the order,

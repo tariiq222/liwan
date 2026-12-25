@@ -235,6 +235,18 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
         self.finish_due()
         self.assert_settled(order, first, 20.0)
 
+    def test_no_second_deposit_invoice_is_made_beside_a_draft_one(self):
+        order = self.online_order(prepayment_percent=0.3)
+        order.action_confirm()
+        draft = order.with_context(downpayment_fixed_amount=34.5)._generate_downpayment_invoices()
+        tx = self.captured(order, 34.5)
+        self.assertEqual((order.invoice_ids, draft.state, tx.liwan_invoice_cause), (draft, 'draft', 'pending'))
+        self.finish_due()
+        self.assertEqual((order.invoice_ids, draft.state, tx.liwan_invoice_cause), (draft, 'draft', 'pending'))
+        draft.action_post()
+        self.finish_due()
+        self.assertEqual((order.invoice_ids, draft.amount_residual, self.left_open(tx), tx.liwan_invoice_cause), (draft, 0.0, 0.0, False))
+
     def test_an_open_receipt_is_matched_with_an_open_invoice_of_its_order(self):
         """The invoice was posted while the money was on its way, so stock linked the two nowhere."""
         order = self.online_order(prepayment_percent=0.3)

@@ -484,12 +484,16 @@ class SaleOrder(models.Model):
 
     def _liwan_confirm_by_payment(self, transaction=None):
         """``_liwan_confirm_received``, then the confirmation e-mail: what the customer's acceptance of a paid quotation runs. A
-        policy that holds the confirmation leaves the acceptance recorded and the quotation as it is."""
+        policy that holds the confirmation leaves the acceptance recorded and the quotation as it is, and the money waits until
+        the policy lets it go."""
         try:
             with self.env.cr.savepoint():
                 confirmed = self._liwan_confirm_received(transaction)
-        except ConfirmationHeld:
+        except ConfirmationHeld as held:
             self.invalidate_recordset()
+            service = self.env['liwan.payments.service']
+            waiting = service._liwan_elevated(self)._liwan_receipts().filtered(lambda tx: tx._liwan_awaits_invoice())
+            waiting._liwan_wait(service._liwan_invoice_cause_of(held))
             return self.browse()
         if confirmed:
             confirmed._liwan_mail_confirmed()
@@ -532,6 +536,17 @@ class SaleOrder(models.Model):
         order = self.with_company(self.company_id)
         if not self.env['liwan.sales.document']._liwan_queue_confirmation_mail(order):
             order.message_post(body=NO_MAIL_NOTE, subtype_xmlid='mail.mt_note')
+
+    def _liwan_payment_may_confirm(self):
+        """Money on an expired or reopened staff quotation confirms nothing: it is due back."""
+        dead = self.liwan_staff_document and self._liwan_held_reason() in NOTES
+        return not dead and super()._liwan_payment_may_confirm()
+
+    def _liwan_bill_receipts(self):
+        """Leave the money this order held when it was confirmed to the finishing cron, which gives each receipt its invoice."""
+        order = self.env['liwan.payments.service']._liwan_elevated(self)
+        if order.state == 'sale':
+            (order._liwan_receipts().filtered('liwan_invoice_cause') | order._liwan_due_receipts())._liwan_wait('pending')
 
     def _liwan_forget_answer(self, snapshot=None):
         """Leave no answer of an earlier send, under the answer settings ``snapshot`` of a new one. The money received before may

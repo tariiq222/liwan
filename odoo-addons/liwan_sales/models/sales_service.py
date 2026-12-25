@@ -229,10 +229,13 @@ class LiwanSalesService(models.AbstractModel):
     @api.model
     def _liwan_move(self, order, action):
         """Move ``order`` by ``action`` once the caller's checks have passed: the one path a staff move and the
-        customer's confirming acceptance share. Stock sends no confirmation mail from it. A reopen leaves no answer."""
+        customer's confirming acceptance share. Stock sends no confirmation mail from it. A reopen leaves no answer. What the
+        order received before a confirmation is billed after it."""
         if action == 'confirm':
             self._liwan_require_product_line(order)
         getattr(order, TRANSITIONS[action])()
+        if action == 'confirm':
+            order._liwan_bill_receipts()
         if action == 'reopen':
             order._liwan_forget_answer()
         return order

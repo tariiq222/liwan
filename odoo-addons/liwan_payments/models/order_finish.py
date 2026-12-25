@@ -68,10 +68,14 @@ class LiwanPaymentsService(models.AbstractModel):
     def _liwan_confirm_received(self, order):
         """Confirm the order if it is still open and received what it asks; the cause of the refusal, if any.
 
-        A held order is not tried while it is held: a person releases it. It is tried once more past its deadline.
+        A held order is not tried while it is held: a person releases it. It is tried once more past its deadline. Money that
+        can no longer confirm its order waits for nothing: it is due back.
         """
         receipts = order._liwan_receipts()
         if order.state not in OPEN_STATES or not receipts or not order._is_confirmation_amount_reached():
+            return None
+        if not order._liwan_payment_may_confirm():
+            receipts.filtered('liwan_invoice_cause')._liwan_stop_waiting()
             return None
         if order._liwan_confirmation_held() and not order._liwan_past_deadline():
             return receipts.filtered('liwan_invoice_cause')[-1:].liwan_invoice_cause
@@ -90,19 +94,18 @@ class LiwanPaymentsService(models.AbstractModel):
     def _liwan_issue_invoices(self, order):
         """Give each receipt that waits its invoice, the oldest first; the cause of the first refusal, if any.
 
-        A draft of the order is someone's work in progress: nothing is made beside it, and the receipts wait until it is
-        posted, cancelled or deleted.
+        Nothing is made beside a draft of the order: the receipts wait until it is posted, cancelled or deleted.
         """
         if order.state != 'sale':
             return None
         invoicing = self.env['liwan.payments.settings']._liwan_invoices_when_paid()
         for receipt in order._liwan_receipts().filtered('liwan_invoice_cause') | order._liwan_due_receipts():
             if invoicing and receipt._liwan_awaits_invoice():
-                if order.invoice_ids.filtered(lambda move: move.state == 'draft'):
-                    continue
                 _made, error = receipt._liwan_attempt(receipt._liwan_make_due_invoice)
                 if error:
                     return self._liwan_invoice_cause_of(error)
+                if receipt._liwan_awaits_invoice() and order._liwan_draft_invoices():
+                    continue
             if receipt.liwan_invoice_cause != FOLLOW_UP:
                 receipt._liwan_stop_waiting()
             receipt._liwan_tell_recorded()
