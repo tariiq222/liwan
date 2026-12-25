@@ -12,6 +12,7 @@ from odoo.addons.liwan_helpdesk.tests.common import (
     seed_team,
     set_feature,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
 # After install: liwan_tasks_pmo lets the link field through PMO's create whitelist and loads after this bridge.
@@ -49,6 +50,35 @@ class TicketTasksTest(LiwanHelpdeskCase):
         self.assertEqual(task.liwan_helpdesk_ticket_id.id, ticket['id'])
         # The task's assignee defaults to the ticket's agent, who is the caller here.
         self.assertIn(self.agent, task.user_ids)
+
+    @classmethod
+    def make_support(cls):
+        """The vendor support account, while the tenant keeps support access on."""
+        cls.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        return new_test_user(
+            cls.env, login='ticket_task_support', password='ticket_task_support_pass_123', name='Support', groups='liwan_core.group_vendor_support',
+            company_id=cls.env.company.id, company_ids=[Command.set(cls.env.company.ids)],
+        )
+
+    def test_a_ticket_stored_on_support_gives_its_task_to_the_caller(self):
+        support = self.make_support()
+        self.as_user(self.agent)
+        ticket = self.env['helpdesk.ticket'].browse(self.ticket_body()['id'])
+        ticket.user_id = support
+        created = self.task(ticket.id)
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(self.env['project.task'].browse(created.json()['id']).user_ids, self.agent)
+
+    def test_support_is_no_assignee_of_a_ticket_task_and_creates_none(self):
+        support = self.make_support()
+        self.as_user(self.agent)
+        ticket_id = self.ticket_body()['id']
+        refused = self.task(ticket_id, assignees=[self.agent.id, support.id])
+        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
+        self.assertEqual(self.as_user(support).task(ticket_id).status_code, 403)
+        self.assertFalse(self.env['project.task'].search([('liwan_helpdesk_ticket_id', '=', ticket_id)]))
 
     def test_a_closed_ticket_and_a_foreign_ticket_take_no_task(self):
         self.as_user(self.agent)

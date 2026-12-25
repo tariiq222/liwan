@@ -29,15 +29,30 @@ URL = '/api/v1/crm/opportunities/<int:lead_id>/tasks'
 CREATE_FIELDS = frozenset({'name', 'description', 'date_deadline', 'priority', 'assignees'})
 
 
+def _assignees(lead, named):
+    """Who does the task: the people the body names, else the opportunity's agent, else the caller.
+
+    Vendor support does no task: naming it is 422, and an opportunity that holds it counts as one with no agent. It is never the
+    caller, because it holds no tasks capability.
+    """
+    service = request.env['liwan.access.service']
+    if named is None:
+        agent = lead.user_id.filtered(lambda user: not service._liwan_is_vendor_support(user))
+        return (agent or request.env.user).ids
+    support_ids = service._liwan_vendor_support_users().ids
+    if isinstance(named, list) and any(user_id in support_ids for user_id in named):
+        raise ApiError(422, 'invalid', 'vendor support is no assignee', field='assignees')
+    return named
+
+
 def _create_values(lead, payload):
-    """The service's wire values: the payload with the default assignee (the agent, else the caller) and a required due date."""
+    """The service's wire values: the payload with its assignees and a required due date."""
     if not payload.get('date_deadline'):
         raise ApiError(422, 'invalid', 'date_deadline is required for a follow-up task', field='date_deadline')
     for key in payload:
         if key not in CREATE_FIELDS:
             raise ApiError(422, 'invalid', f'{key} is not supported', field=key)
-    assignees = payload.get('assignees')
-    return {**payload, 'assignees': [(lead.user_id or request.env.user).id] if assignees is None else assignees}
+    return {**payload, 'assignees': _assignees(lead, payload.get('assignees'))}
 
 
 class CrmOpportunityTasksController(http.Controller):

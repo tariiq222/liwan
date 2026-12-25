@@ -7,6 +7,7 @@ another company is out of reach.
 """
 from odoo import api, models
 
+from .helpdesk_service import not_eligible
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_helpdesk.hooks import ENGINE_STAGES
 
@@ -126,7 +127,7 @@ class LiwanHelpdeskResources(models.AbstractModel):
             raise invalid(self.env._('must be a list of user ids'), field='member_ids')
         users = self.env['liwan.helpdesk.service']._liwan_staff(self.env['res.users'].search([('id', 'in', ids)]))
         if len(users) != len(set(ids)):
-            raise invalid(self.env._('a member is not an internal user'), field='member_ids')
+            raise not_eligible(self.env._('a member is not an internal user'), 'member_ids')
         return users
 
     @api.model
@@ -176,7 +177,9 @@ class LiwanHelpdeskResources(models.AbstractModel):
         if record:
             record.write(values)
             return record
-        return model.create({'company_id': self.env.company.id, **values})
+        # A follower of a team follows every new ticket of it, and vendor support follows none.
+        staff = self.env['liwan.helpdesk.service']._liwan_staff(self.env.user)
+        return model.with_context(mail_create_nosubscribe=not staff).create({'company_id': self.env.company.id, **values})
 
     @api.model
     def _liwan_save_stage(self, payload):

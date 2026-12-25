@@ -341,7 +341,10 @@ def _extension_user(user_id):
         ('company_ids', 'in', request.env.company.ids),
     ], limit=1)
     if not user or request.env['liwan.access.service']._liwan_is_vendor_support(user):
-        _refuse('userId', 'The user is not an active internal user of the current company.')
+        raise ApiError(
+            422, 'invalid', 'The user is not an active internal user of the current company.', field='userId',
+            details={'reason': 'telephony_user_not_eligible'},
+        )
     return user
 
 

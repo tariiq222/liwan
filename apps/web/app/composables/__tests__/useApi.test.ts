@@ -1,6 +1,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../useApi'
 import { useApi } from '../useApi'
+import arCommon from '../../../i18n/locales/ar/common.json'
+import enCommon from '../../../i18n/locales/en/common.json'
 
 // `me` is not loaded unless a test states it.
 beforeEach(() => vi.stubGlobal('useNuxtData', () => ({ data: { value: null } })))
@@ -167,6 +169,17 @@ describe('localized server refusals', () => {
   it('prefers details.reason when its locale key exists', async () => {
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'self_chat' } })).message).toBe(ar['errors.reasons.self_chat'])
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'unknown_reason' } })).message).toBe(ar['errors.api.invalid'])
+  })
+
+  // What the server refuses someone who cannot do the customer's work with (vendor support among them), in the real texts.
+  it.each(['crm_agent_not_eligible', 'helpdesk_person_not_eligible', 'telephony_user_not_eligible'] as const)('words %s in both languages', async (reason) => {
+    for (const [language, texts] of [['ar', arCommon], ['en', enCommon]] as const) {
+      vi.stubGlobal('useI18n', () => ({ t: (key: string) => (key === `errors.reasons.${reason}` ? texts.errors.reasons[reason] : key), te: (key: string) => key === `errors.reasons.${reason}`, locale: { value: language } }))
+      vi.stubGlobal('$fetch', vi.fn().mockRejectedValue({ statusCode: 422, data: { code: 'invalid', message: 'English text', details: { reason } } }))
+      const error = await useApi().$api('/api/v1/crm/settings', { method: 'PATCH' }).catch(value => value) as ApiError
+      expect(error.message).toBe(texts.errors.reasons[reason])
+      expect(error.message).toBeTruthy()
+    }
   })
 
   it('shows a server message already written in the UI language', async () => {

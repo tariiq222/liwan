@@ -1,8 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.tests import tagged
+from odoo import Command
+from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_crm.tests.common import LiwanCrmCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 BASE = '/api/v1/crm/opportunities/{}/meetings'
 BOTH = ['crm.leads.read', 'crm.leads.work', 'meetings.read', 'meetings.create']
@@ -56,6 +58,29 @@ class TestOpportunityMeetings(LiwanCrmCase):
         self.assertEqual((blank.status_code, blank.json()['field']), (422, 'name'))
         outsider_attendee = self.create(self.lead, attendee_ids=[999999999])
         self.assertEqual(outsider_attendee.status_code, 422, outsider_attendee.text)
+
+    @classmethod
+    def make_support(cls):
+        """The vendor support account, while the tenant keeps support access on."""
+        cls.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        return new_test_user(
+            cls.env, login='crm_meet_support', password='crm_meet_support_pass_123', name='Support', groups='liwan_core.group_vendor_support',
+            company_id=cls.env.company.id, company_ids=[Command.set(cls.env.company.ids)],
+        )
+
+    def test_a_meeting_support_plans_from_a_lead_is_organized_by_its_agent(self):
+        support = self.make_support()
+        self.as_user(support)
+        created = self.create(self.lead)
+        self.assertEqual((created.status_code, created.json()['organizer']['id']), (201, self.rep.id), created.text)
+        meeting = self.env['liwan.meeting.minute'].browse(created.json()['id'])
+        self.assertNotIn(support, meeting._liwan_participant_users())
+        for lead in (self.make_lead(), self.make_lead(support)):
+            refused = self.create(lead)
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, 'organizer_id'), refused.text)
+            self.assertFalse(self.env['liwan.meeting.minute'].search([('lead_id', '=', lead.id)]))
 
     def test_each_closed_feature_refuses_both_routes(self):
         for key in ('crm.enabled', 'meetings.enabled'):

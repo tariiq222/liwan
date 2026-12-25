@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_crm.models.distribution import AGENT_NOT_ELIGIBLE
 from odoo.addons.liwan_crm.serializers.settings import (
     dump_settings,
     dump_terms,
@@ -86,7 +87,7 @@ def _existing_company_users(user_ids):
     if set(users.ids) != set(user_ids):
         raise ApiError(
             422, 'invalid', 'every user must belong to the current company and take opportunities',
-            field='distribution_user_ids',
+            field='distribution_user_ids', details={'reason': AGENT_NOT_ELIGIBLE},
         )
     return users.ids
 

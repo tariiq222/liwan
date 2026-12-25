@@ -123,7 +123,7 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
           />
         </UFormField>
         <UFormField :label="t('telephony.settings.extensionUser')" :help="t('telephony.settings.extensionUserHint')" :error="fieldErrors.userId" name="extension-user">
-          <SharedPersonPicker v-model="draft.userId" deciders value-key="user_id" :aria-label="t('telephony.settings.extensionUser')" :disabled="locked" data-testid="telephony-extension-user" />
+          <SharedPersonPicker v-model="draft.userId" value-key="user_id" :aria-label="t('telephony.settings.extensionUser')" :disabled="locked" data-testid="telephony-extension-user" />
         </UFormField>
       </div>
       <div :class="canEdit && 'border-t border-default pt-(--liwan-gap-card)'">

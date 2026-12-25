@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import datetime
+from unittest.mock import patch
 
 from odoo import Command
 from odoo.exceptions import AccessDenied
@@ -124,6 +125,38 @@ class TestCrmVendorSupport(CrmSupportCase):
         self.env['liwan.crm.followup']._liwan_release_due_follow_ups(self.company, NOW)
         self.assertEqual(lead.user_id, self.agent)
 
+    def test_a_follow_up_whose_release_failed_rings_no_support(self):
+        left, own = self.make_lead(self.support, liwan_next_call_at=NOW), self.make_lead(self.agent, liwan_next_call_at=NOW)
+        with (
+            patch.object(type(left), '_liwan_release_agent', side_effect=ValueError('release failed')),
+            self.assertLogs('odoo.addons.liwan_crm.models.followup', 'ERROR'),
+        ):
+            self.env['liwan.crm.followup']._liwan_cron_tick(NOW)
+        self.assertEqual(left.user_id, self.support)
+        self.assertFalse(self.bell_rows(self.support, left, 'crm.followup_due'))
+        self.assertTrue(self.bell_rows(self.agent, own, 'crm.followup_due'))
+
+    def test_a_call_logged_by_support_counts_no_attempt(self):
+        body = {'outcome_id': self.env.ref('liwan_crm.outcome_no_answer').id, 'note': 'Tried the number'}
+        for lead in (self.make_lead(self.agent, liwan_next_call_at=NOW), self.make_lead()):
+            due = lead.liwan_next_call_at
+            logged = self.call_as(self.support, 'POST', f'{URL}/{lead.id}/calls', body)
+            self.assertEqual(logged.status_code, 200, logged.text)
+            call = self.env['crm.phonecall'].search([('opportunity_id', '=', lead.id)])
+            self.assertEqual((call.user_id, call.description), (self.support, 'Tried the number'))
+            self.assertEqual((lead.liwan_attempt_count, lead.liwan_next_call_at), (0, due))
+        lead = self.make_lead(self.agent)
+        self.assertEqual(self.call_as(self.agent, 'POST', f'{URL}/{lead.id}/calls', body).status_code, 200)
+        self.assertEqual(lead.liwan_attempt_count, 1)
+
+    def test_support_follows_no_opportunity(self):
+        for user, phone, follows in ((self.support, '0501234567', False), (self.agent, '0501234568', True)):
+            with self.subTest(user=user.login):
+                created = self.call_as(user, 'POST', URL, {'contact_name': 'Followed', 'phone': phone})
+                self.assertEqual(created.status_code, 200, created.text)
+                lead = self.env['crm.lead'].browse(created.json()['id'])
+                self.assertEqual(user.partner_id in lead.message_partner_ids, follows)
+
     def test_support_is_refused_in_the_distribution_pool(self):
         for user in (self.manager, self.support):
             with self.subTest(user=user.login):
@@ -131,7 +164,8 @@ class TestCrmVendorSupport(CrmSupportCase):
                     'revision': 0, 'values': {'distribution_user_ids': [self.agent.id, self.support.id]},
                 })
                 self.assertEqual(
-                    (refused.status_code, refused.json()['field']), (422, 'distribution_user_ids'), refused.text,
+                    (refused.status_code, refused.json()['field'], refused.json()['details']),
+                    (422, 'distribution_user_ids', {'reason': 'crm_agent_not_eligible'}), refused.text,
                 )
         self.assertFalse(self.env['liwan.crm.settings'].with_company(self.company)._liwan_current())
 

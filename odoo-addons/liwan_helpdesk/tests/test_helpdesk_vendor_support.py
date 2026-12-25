@@ -46,6 +46,7 @@ class TestHelpdeskVendorSupport(LiwanHelpdeskCase):
 
     def refused(self, response, field):
         self.assertEqual((response.status_code, response.json().get('field')), (422, field), response.text)
+        return response.json()
 
     def test_the_role_holds_exactly_the_helpdesk_keys(self):
         service = self.env['liwan.access.service']
@@ -97,7 +98,8 @@ class TestHelpdeskVendorSupport(LiwanHelpdeskCase):
         for user in (self.manager, self.support):
             with self.subTest(user=user.login):
                 self.as_user(user)
-                self.refused(self.create_ticket(assignee_id=self.support.id), 'assignee_id')
+                refusal = self.refused(self.create_ticket(assignee_id=self.support.id), 'assignee_id')
+                self.assertEqual(refusal['details'], {'reason': 'helpdesk_person_not_eligible'})
                 self.refused(self.api('PATCH', f'{TICKETS}/{ticket_id}', {'assignee_id': self.support.id}), 'assignee_id')
                 self.refused(
                     self.api('POST', f'{TICKETS}/{ticket_id}/assign', {'assignee_id': self.support.id}), 'assignee_id',
@@ -109,9 +111,10 @@ class TestHelpdeskVendorSupport(LiwanHelpdeskCase):
         for user in (self.manager, self.support):
             with self.subTest(user=user.login):
                 self.as_user(user)
-                self.refused(self.api('POST', TEAMS, {
+                refusal = self.refused(self.api('POST', TEAMS, {
                     'id': self.team.id, 'name': self.team.name, 'member_ids': [self.agent.id, self.support.id],
                 }), 'member_ids')
+                self.assertEqual(refusal['details'], {'reason': 'helpdesk_person_not_eligible'})
         self.assertEqual(self.team.user_ids, members)
         # A team that already names support still does not get it as the leader.
         self.team.user_ids = [Command.link(self.support.id)]
@@ -128,6 +131,42 @@ class TestHelpdeskVendorSupport(LiwanHelpdeskCase):
             ('liwan_notification_kind', '=', 'helpdesk.auto_closed'), ('res_id', '=', ticket.id),
         ])
         self.assertEqual(notices.partner_ids, self.agent.partner_id)
+
+    def test_a_reply_of_support_is_not_the_first_response(self):
+        ticket = self.env['helpdesk.ticket'].browse(self.as_user(self.agent).ticket_body()['id'])
+        url = f'{TICKETS}/{ticket.id}/messages'
+        replied = self.as_user(self.support).api('POST', url, {'body': 'We are looking into it.'})
+        self.assertEqual(replied.status_code, 200, replied.text)
+        message = ticket.message_ids.filtered(lambda item: item.author_id == self.support.partner_id and item.message_type == 'comment')
+        self.assertEqual(message.body, '<p>We are looking into it.</p>')
+        self.assertFalse(ticket.liwan_first_response_at)
+        self.as_user(self.agent).api('POST', url, {'body': 'It is fixed.'})
+        self.assertTrue(ticket.liwan_first_response_at)
+
+    def test_support_follows_no_ticket(self):
+        opened = self.env['helpdesk.ticket'].browse(self.as_user(self.support).ticket_body()['id'])
+        answered = self.env['helpdesk.ticket'].browse(self.as_user(self.agent).ticket_body()['id'])
+        self.as_user(self.support)
+        for ticket in (opened, answered):
+            for body in ({'body': 'Reply'}, {'body': 'Note', 'internal': True}):
+                sent = self.api('POST', f'{TICKETS}/{ticket.id}/messages', body)
+                self.assertEqual(sent.status_code, 200, sent.text)
+            self.assertNotIn(self.support.partner_id, ticket.message_partner_ids)
+        self.assertIn(self.agent.partner_id, answered.message_partner_ids)
+        self.as_user(self.agent2).api('POST', f'{TICKETS}/{opened.id}/messages', {'body': 'Mine now'})
+        self.assertIn(self.agent2.partner_id, opened.message_partner_ids)
+
+    def test_support_follows_no_team_it_creates_nor_its_tickets(self):
+        for user, follows in ((self.support, False), (self.manager, True)):
+            with self.subTest(user=user.login):
+                saved = self.as_user(user).api('POST', TEAMS, {'name': f'Team of {user.login}', 'member_ids': [self.agent.id]})
+                self.assertEqual(saved.status_code, 200, saved.text)
+                team = self.env['helpdesk.ticket.team'].browse(saved.json()['id'])
+                self.assertEqual(user.partner_id in team.message_partner_ids, follows)
+                ticket = self.env['helpdesk.ticket'].create({
+                    'name': 'Routed', 'description': '<p>d</p>', 'company_id': self.company.id, 'team_id': team.id, 'user_id': False,
+                })
+                self.assertEqual(user.partner_id in ticket.message_partner_ids, follows)
 
     def test_without_support_access_the_login_is_refused(self):
         self.set_support_access(False)

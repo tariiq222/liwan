@@ -21,6 +21,10 @@ describe('crmErrorMessage', () => {
   it('names the refused discount on 422', () => {
     expect(crmErrorMessage(fail(422, 'discount_percent'), t)).toBe('crm.opportunities.errors.discount')
   })
+  it('names an assignee who takes no task and a meeting nobody can organize on 422', () => {
+    expect(crmErrorMessage(fail(422, 'assignees'), t)).toBe('crm.opportunities.errors.assignees')
+    expect(crmErrorMessage(fail(422, 'organizer_id'), t)).toBe('crm.opportunities.errors.organizer')
+  })
   it('names a refused stage on 422', () => {
     expect(crmErrorMessage(fail(422, 'stage_id'), t)).toBe('crm.opportunities.errors.stage')
   })

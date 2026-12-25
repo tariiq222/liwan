@@ -32,6 +32,7 @@
       "forbidden": "You do not have permission for this action.",
       "closed": "The ticket is closed and takes nothing new. Reopen it first.",
       "noCustomer": "The ticket is not linked to a customer.",
+      "assignees": "Someone you chose cannot take the task. Choose from your company's own people.",
       "missing": "The ticket was not found, or you cannot see it."
     }
   }

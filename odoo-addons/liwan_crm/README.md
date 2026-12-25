@@ -143,4 +143,6 @@ and the dependency on `liwan_integrations_sa`.
 
 `19.0.1.14.0` links the capability groups of CRM and of its products to the vendor support group. The support account administers
 CRM while the tenant keeps support access on, but it is never an agent: what it creates goes to the company's distribution, and a
-price outside the company's policy is the tenant's own decision (403 `support_cannot_decide`).
+price outside the company's policy is the tenant's own decision (403 `support_cannot_decide`). A call it logs counts no attempt, and
+it follows no opportunity. The upgrade also takes it out of the leads (open ones go back to the distribution), the distribution
+pools, the intake owners, the stock Sales team and the followers.

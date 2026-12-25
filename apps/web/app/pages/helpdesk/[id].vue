@@ -208,7 +208,7 @@ const secondaryActions = computed<RowAction[]>(() => {
       </SharedPropertiesPanel>
       <SharedRecordSection v-if="canAssign" variant="panel" :title="t('helpdesk.record.assignTo')">
         <div class="flex flex-col gap-2">
-          <SharedPersonPicker v-model="colleagueId" deciders :aria-label="t('helpdesk.record.assignTo')" :disabled="!hydrated || action.isPending.value" class="w-full" data-testid="helpdesk-assignee-picker" />
+          <SharedPersonPicker v-model="colleagueId" :aria-label="t('helpdesk.record.assignTo')" :disabled="!hydrated || action.isPending.value" class="w-full" data-testid="helpdesk-assignee-picker" />
           <UButton
             color="neutral"
             variant="outline"

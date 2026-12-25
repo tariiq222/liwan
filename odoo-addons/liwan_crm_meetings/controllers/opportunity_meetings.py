@@ -23,6 +23,18 @@ ORDER = 'meeting_date desc, id desc'
 BODY_FIELDS = CREATE_FIELDS - {'series_id', 'project_id', 'minutes_form'}
 
 
+def _link_values(lead):
+    """What the bridge adds to the meeting: its opportunity, and for vendor support, which organizes no meeting, the
+    opportunity's agent as the organizer (422 when it has none)."""
+    service = request.env['liwan.access.service']
+    if not service._liwan_is_vendor_support(request.env.user):
+        return {'lead_id': lead.id}
+    organizer = lead.user_id.filtered(lambda user: not service._liwan_is_vendor_support(user))
+    if not organizer:
+        raise ApiError(422, 'invalid', 'the opportunity needs an agent to organize its meeting', field='organizer_id')
+    return {'lead_id': lead.id, 'organizer_id': organizer.id}
+
+
 class OpportunityMeetingsController(http.Controller):
 
     @http.route('/api/v1/crm/opportunities/<int:opportunity_id>/meetings', type='json2', auth='user', methods=['GET'],
@@ -53,5 +65,5 @@ class OpportunityMeetingsController(http.Controller):
         request.env['liwan.crm.visibility']._liwan_check_write(lead, request.env.user)
         if not lead.active:
             raise ApiError(422, 'invalid', 'an archived opportunity takes no new meeting', field='lead_id')
-        meeting = create_meeting_from_body(request_body(), {'lead_id': lead.id})
+        meeting = create_meeting_from_body(request_body(), _link_values(lead))
         return request.make_json_response(dump_meeting(meeting, detail=True), status=201)

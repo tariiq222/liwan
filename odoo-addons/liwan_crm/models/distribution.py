@@ -10,15 +10,17 @@ from odoo.tools import SQL
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 WORK_CAPABILITY = 'crm.leads.work'
+# `details.reason` of the 422 for someone who cannot be an agent; the UI words it (`errors.reasons`).
+AGENT_NOT_ELIGIBLE = 'crm_agent_not_eligible'
 # A competing transaction committed the company's rotation row after this snapshot opened; Odoo replays the request.
 ROTATION_RACE = 'the CRM rotation was created concurrently; retry in a fresh snapshot'
 
 
 def agent_not_eligible():
-    """The 422 for an agent who cannot take opportunities; `reason` is the locale key the UI shows."""
+    """The 422 for an agent who cannot take opportunities."""
     return ApiError(
         422, 'invalid', 'the chosen agent cannot take opportunities', field='user_id',
-        details={'reason': 'crm_agent_not_eligible'},
+        details={'reason': AGENT_NOT_ELIGIBLE},
     )
 
 

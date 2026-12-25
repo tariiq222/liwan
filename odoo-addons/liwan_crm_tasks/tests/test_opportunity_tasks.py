@@ -7,6 +7,7 @@ from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_crm.tests.common import LiwanCrmCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 DEADLINE = '2026-12-01T09:00:00Z'
 
@@ -56,6 +57,31 @@ class TestOpportunityTasks(LiwanCrmCase):
         self.assertEqual({person['id'] for person in body['assignees']}, {self.agent.id, self.manager.id})
         body = self.create(self.manager, lead, assignees=[self.manager.id]).json()
         self.assertEqual([person['id'] for person in body['assignees']], [self.manager.id])
+
+    @classmethod
+    def make_support(cls):
+        """The vendor support account, while the tenant keeps support access on."""
+        cls.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        return new_test_user(
+            cls.env, login='crm_task_support', password='crm_task_support_pass_123', name='Support', groups='liwan_core.group_vendor_support',
+            company_id=cls.env.company.id, company_ids=[Command.set(cls.env.company.ids)],
+        )
+
+    def test_a_lead_stored_on_support_gives_its_task_to_the_caller(self):
+        lead = self.make_lead(self.make_support())
+        created = self.create(self.manager, lead)
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(self.env['project.task'].browse(created.json()['id']).user_ids, self.manager)
+
+    def test_support_is_no_assignee_of_an_opportunity_task_and_creates_none(self):
+        support = self.make_support()
+        lead = self.make_lead(self.agent)
+        refused = self.create(self.agent, lead, assignees=[self.agent.id, support.id])
+        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
+        self.assertEqual(self.create(support, lead).status_code, 403)
+        self.assertFalse(self.env['project.task'].search([('lead_id', '=', lead.id)]))
 
     def test_the_list_hides_tasks_the_caller_may_not_see_and_other_opportunities(self):
         lead = self.make_lead(self.agent)

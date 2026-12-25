@@ -56,8 +56,13 @@ def forbidden(message='forbidden'):
     return LiwanAccessRule(FORBIDDEN, message, status=403)
 
 
-def invalid(message, field=None):
-    return LiwanAccessRule(INVALID, message, field=field, status=422)
+def invalid(message, field=None, details=None):
+    return LiwanAccessRule(INVALID, message, field=field, status=422, details=details)
+
+
+def not_eligible(message, field):
+    """The 422 for a person who cannot work the desk (assignee or team member); `reason` is the locale key the UI shows."""
+    return invalid(message, field=field, details={'reason': 'helpdesk_person_not_eligible'})
 
 
 class LiwanHelpdeskService(models.AbstractModel):
@@ -135,7 +140,7 @@ class LiwanHelpdeskService(models.AbstractModel):
     def _liwan_assignee(self, user_id):
         user = self._liwan_staff(self.env['res.users'].search([('id', '=', user_id)], limit=1))
         if not user or self.env.company not in user.company_ids:
-            raise invalid(self.env._('the assignee is not an internal user of the company'), field='assignee_id')
+            raise not_eligible(self.env._('the assignee is not an internal user of the company'), 'assignee_id')
         return user
 
     @api.model
@@ -244,15 +249,16 @@ class LiwanHelpdeskService(models.AbstractModel):
             ticket_values['partner_id'] = self.env.user.partner_id.id
             ticket_values['liwan_requester_user_id'] = self.env.user.id
         # An agent takes the ticket they open; a request, or a ticket vendor support opens, waits for whoever dispatches it.
+        staff = self._liwan_staff(self.env.user)
         assignee = None
         if agent:
-            assignee = self._liwan_assignee(values['assignee_id']) if values.get('assignee_id') \
-                else self._liwan_staff(self.env.user)
+            assignee = self._liwan_assignee(values['assignee_id']) if values.get('assignee_id') else staff
         ticket_values['user_id'] = assignee.id if assignee else False
         # The customer's page token exists from the first moment: the ticket detail is a read-only route and may
         # not write it later, so a link is never a request that mutates the record it displays.
         ticket_values['liwan_portal_token'] = secrets.token_urlsafe(32)
-        ticket = self.env['helpdesk.ticket'].create(ticket_values)
+        # Vendor support follows no ticket it opens.
+        ticket = self.env['helpdesk.ticket'].with_context(mail_create_nosubscribe=not staff).create(ticket_values)
         self._liwan_mail_ack(ticket)
         if ticket.user_id:
             self._liwan_notify(ticket, ticket.user_id, self.env._(
@@ -424,7 +430,11 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_comment(self, ticket, body, internal=False):
-        """Post a public reply or an internal note; the requester may answer their own ticket."""
+        """Post a public reply or an internal note; the requester may answer their own ticket.
+
+        A reply of vendor support is sent and signed by name like any other, but it is not the desk's first response and
+        it does not make support a follower.
+        """
         keys = self._liwan_keys(ticket.company_id)
         agent = WRITE in keys
         own_request = (
@@ -438,14 +448,15 @@ class LiwanHelpdeskService(models.AbstractModel):
         if not text or len(text) > MAX_COMMENT:
             raise invalid(self.env._('body is required and at most %d characters' % MAX_COMMENT), field='body')
         subtype = 'mail.mt_note' if internal else 'mail.mt_comment'
-        message = ticket.message_post(
+        staff = self._liwan_staff(self.env.user)
+        message = ticket.with_context(mail_post_autofollow_author_skip=not staff).message_post(
             body=plaintext2html(text), message_type='comment', subtype_xmlid=subtype,
             author_id=self.env.user.partner_id.id,
         )
         if agent and not internal:
             self._liwan_mail_reply(ticket, message)
         values = {'liwan_last_activity_at': fields.Datetime.now()}
-        if agent and not internal and not ticket.liwan_first_response_at:
+        if agent and staff and not internal and not ticket.liwan_first_response_at:
             values['liwan_first_response_at'] = fields.Datetime.now()
         ticket.write(values)
         return ticket

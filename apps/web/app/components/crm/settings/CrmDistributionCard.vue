@@ -49,7 +49,7 @@ const stageItems = computed(() => (stages.data.value?.items ?? [])
         <USelect id="distribution-mode" v-model="draft.distribution_mode" class="w-full" :items="modeItems" :disabled="locked" />
       </UFormField>
       <UFormField :label="t('crm.settings.distribution.members')" name="distribution-members" :help="t('crm.settings.distribution.membersHint')">
-        <SharedPersonPicker id="distribution-members" v-model="members" multiple deciders value-key="user_id" :known="props.settings.distribution_users" :disabled="locked" />
+        <SharedPersonPicker id="distribution-members" v-model="members" multiple value-key="user_id" :known="props.settings.distribution_users" :disabled="locked" />
       </UFormField>
       <UFormField :label="t('crm.settings.distribution.startStage')" name="start-stage-mode" :help="t('crm.settings.distribution.startStageHint')">
         <USelect id="start-stage-mode" :model-value="draft.start_stage_mode" class="w-full" :items="startModeItems" :disabled="locked" @update:model-value="value => { draft.start_stage_mode = value as 'auto' | 'stage'; if (value === 'auto') draft.start_stage_id = null }" />

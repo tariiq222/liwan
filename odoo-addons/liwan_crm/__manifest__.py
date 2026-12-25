@@ -27,6 +27,7 @@
         'data/crm_seed.xml',
         'data/crm_cron.xml',
     ],
+    'post_init_hook': 'post_init_hook',
     'installable': True,
     'application': False,
 }

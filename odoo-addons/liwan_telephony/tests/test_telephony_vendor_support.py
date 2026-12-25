@@ -101,7 +101,9 @@ class TestTelephonyVendorSupport(LiwanTelephonyCase):
         for user, password in ((self.manager, MANAGER_PASSWORD), (self.support, SUPPORT_PASSWORD)):
             with self.subTest(user=user.login):
                 self.sign_in(user, password)
-                self.refused(self.api('POST', EXTENSIONS, {'number': '1003', 'userId': self.support.id}), 'userId')
+                refused = self.api('POST', EXTENSIONS, {'number': '1003', 'userId': self.support.id})
+                self.refused(refused, 'userId')
+                self.assertEqual(refused.json()['details'], {'reason': 'telephony_user_not_eligible'})
                 self.refused(
                     self.api('PATCH', f'{EXTENSIONS}/{self.spare_extension.id}', {'userId': self.support.id}), 'userId',
                 )
