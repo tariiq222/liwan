@@ -58,7 +58,8 @@ export function formatAuditTime(iso: string, locale: string): string {
 
 const MODEL_RECORDS = [
   'account.account', 'account.analytic.account', 'account.analytic.plan', 'account.asset', 'account.asset.profile', 'account.bank.statement',
-  'account.bank.statement.line', 'account.fiscal.position', 'account.journal', 'account.move.template', 'account.payment', 'account.payment.term', 'account.tax', 'liwan.finance.zakat.adjustment',
+  'account.bank.statement.line', 'account.check.deposit', 'account.fiscal.position', 'account.journal', 'account.move.template', 'account.payment',
+  'account.payment.term', 'account.reconcile.model', 'account.tax', 'liwan.finance.settings', 'liwan.finance.zakat.adjustment',
   'liwan.finance.zakat.review', 'mis.budget.by.account', 'res.company', 'res.partner',
 ] as const
 
@@ -73,23 +74,31 @@ export interface AuditOutcome {
   params: Record<string, string>
 }
 
-const OUTCOME_SHAPES: [RegExp, string, string[]][] = [
+const APPROVAL_ACTIONS: readonly AuditActionFilter[] = [
+  'approval_submitted', 'approval_approved', 'approval_rejected', 'approval_released', 'approval_consumed',
+]
+
+type OutcomeShape = [shape: RegExp, key: string, names: string[], actions?: readonly AuditActionFilter[]]
+
+const OUTCOME_SHAPES: OutcomeShape[] = [
   [/^(\d+) lines, (\d+) reconciled$/, 'linesReconciled', ['lines', 'reconciled']],
   [/^(\d+) lines$/, 'lines', ['lines']],
   [/^(\d+) entries$/, 'entries', ['count']],
-  // The acknowledged ZATCA test documents are stored as their bare count.
-  [/^(\d+)$/, 'testDocuments', ['count']],
+  // Bare numbers and <id>:<revision> belong to their own actions so they do not collide with each other or year:state.
+  [/^(\d+)$/, 'testDocuments', ['count'], ['zatca_test_documents_acknowledged']],
+  [/^(\d+)(?::\d+)?$/, 'approvalRequest', ['id'], APPROVAL_ACTIONS],
   [/^(add|deduct) (.+)$/, 'zakatAdjustment', ['kind', 'amount']],
   [/^statement (\d+)$/, 'statement', ['id']],
   [/^sold for (.+)$/, 'soldFor', ['amount']],
   [/^base (.+)$/, 'zakatBase', ['amount']],
-  [/^(\d{4}):(\w+)$/, 'yearClosed', ['year', 'state']],
+  [/^(\d{4}):([a-z]+)$/, 'yearClosed', ['year', 'state'], ['fiscal_year_closed']],
   [/^(\d{4}-\d{2}-\d{2})?>(\d{4}-\d{2}-\d{2})?$/, 'lockChange', ['old', 'new']],
 ]
 
-/** The outcome text the server stores, as a locale key with its figures; null when the text is a plain state word. */
-export function auditOutcome(outcome: string): AuditOutcome | null {
-  for (const [shape, key, names] of OUTCOME_SHAPES) {
+/** The outcome text the server stores, as a locale key with its figures; null when the text is a plain state word or free text. */
+export function auditOutcome(outcome: string, action: AuditActionFilter): AuditOutcome | null {
+  for (const [shape, key, names, actions] of OUTCOME_SHAPES) {
+    if (actions && !actions.includes(action)) continue
     const match = shape.exec(outcome)
     if (match) return { key, params: Object.fromEntries(names.map((name, index) => [name, match[index + 1] ?? ''])) }
   }

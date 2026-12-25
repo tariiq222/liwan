@@ -26,6 +26,18 @@ describe('finance audit contracts', () => {
     expect(FinanceAuditActionSchema.parse('asset_line_reversed')).toBe('asset_line_reversed')
   })
 
+  it('names the bank proposal, reconciliation rule, cheque, settings and approval actions', () => {
+    for (const action of [
+      'bank_proposal_confirmed', 'bank_proposal_rejected', 'bank_proposals_batch_confirmed',
+      'reconcile_model_created', 'reconcile_model_changed', 'reconcile_model_archived', 'reconcile_model_unarchived',
+      'cheque_bounced', 'cheque_printed', 'cheque_deposit_validated', 'cheque_deposit_reset',
+      'finance_settings_changed',
+      'approval_submitted', 'approval_approved', 'approval_rejected', 'approval_released', 'approval_consumed',
+    ]) {
+      expect(FinanceAuditActionSchema.parse(action)).toBe(action)
+    }
+  })
+
   it('refuses an unknown action, a stray key such as a value, and a missing actor', () => {
     expect(() => FinanceAuditActionSchema.parse('company_deleted')).toThrow()
     expect(() => FinanceAuditEventSchema.parse({ ...EVENT, values: { vat: '1' } })).toThrow()
