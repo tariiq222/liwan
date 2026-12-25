@@ -20,6 +20,7 @@ class LiwanHrWarningSettings(models.Model):
     _name = 'liwan.hr.warning.settings'
     _description = 'LiwanOS HR warning settings'
     _liwan_scope = 'company'
+    _liwan_approval_fields = frozenset({'warnings_issued_by'})
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     warnings_issued_by = fields.Selection(

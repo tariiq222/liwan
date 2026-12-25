@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { HrWarningSettings } from '@liwan/contracts'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // The three warning policies of the company: who issues, whether the employee answers, and the escalation window.
 // It saves with the revision the manager read: a save after someone else's answers 409, keeps the draft and locks the
@@ -8,6 +9,7 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ settings: HrWarningSettings; canEdit: boolean; reloadSettings: () => Promise<HrWarningSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { mutateAsync: saveSettings } = usePatchHrWarningSettings()
 
 const WINDOW_MONTHS = { min: 1, max: 60 }
@@ -45,8 +47,8 @@ async function submit() {
 <template>
   <SharedSettingsCard id="warning-policy" v-bind="state" :title="t('hrWarnings.settings.title')" :description="t('hrWarnings.settings.hint')" :can-edit="canEdit" data-testid="hr-warning-settings" @save="submit" @revert="revert" @reload="reload">
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-    <UFormField :label="t('hrWarnings.settings.issuedBy')" name="warning-issued-by">
-      <USelect id="warning-issued-by" v-model="draft.warnings_issued_by" class="w-full" :items="issuedByItems" :disabled="locked" data-testid="hr-warning-issued-by" />
+    <UFormField :label="t('hrWarnings.settings.issuedBy')" name="warning-issued-by" :help="supportReason">
+      <USelect id="warning-issued-by" v-model="draft.warnings_issued_by" class="w-full" :items="issuedByItems" :disabled="locked || supportLocked" data-testid="hr-warning-issued-by" />
     </UFormField>
     <UFormField :label="t('hrWarnings.settings.acknowledgement')" name="warning-acknowledgement">
       <USelect id="warning-acknowledgement" v-model="draft.warnings_employee_acknowledgement" class="w-full" :items="acknowledgementItems" :disabled="locked" data-testid="hr-warning-acknowledgement" />

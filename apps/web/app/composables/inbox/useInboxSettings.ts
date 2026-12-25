@@ -99,7 +99,7 @@ export function useSaveInboxDepartment() {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id?: number; body: InboxDepartmentWrite }) => id
+    mutationFn: ({ id, body }: { id?: number; body: InboxDepartmentWrite | Partial<InboxDepartmentWrite> }) => id
       ? $api(`/api/v1/inbox/departments/${id}`, { method: 'PATCH', body, schema: InboxDepartmentSchema })
       : $api('/api/v1/inbox/departments', { method: 'POST', body, schema: InboxDepartmentSchema }),
     onSuccess: () => qc.invalidateQueries({ queryKey: inboxSettingsKeys.departments }),

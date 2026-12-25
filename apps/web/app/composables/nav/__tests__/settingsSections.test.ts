@@ -23,7 +23,7 @@ describe('settings pages', () => {
     expect(page('integrations').parts.map(part => [part.id, part.capability])).toEqual([['connections', 'integrations.read'], ['keys', 'integrations.read'], ['endpoints', 'integrations.read'], ['deliveries', 'integrations.log.read'], ['providers', 'integrations.manage'], ['communications', 'integrations.read']])
     expect(page('company').parts.every(part => part.to === undefined)).toBe(true)
     expect(page('team').to).toBe('/settings/team')
-    expect(page('team').parts.map(part => part.within)).toEqual(['/settings/team/users', '/settings/team/roles', '/settings/team/branches', undefined, '/settings/team/access-log'])
+    expect(page('team').parts.map(part => part.within)).toEqual(['/settings/team/users', '/settings/team/roles', '/settings/team/branches', undefined, undefined, '/settings/team/access-log'])
   })
   it('registers the storage page as a company-administration system part', () => {
     const path = '/settings/system/storage'

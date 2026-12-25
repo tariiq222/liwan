@@ -2,8 +2,8 @@
 """The account fence: vendor support adds no person and changes no account, role or membership of the customer.
 
 ``LiwanAccountFence.create/write/unlink`` sit under every write surface (routes, stock side effects, background code)
-instead of beside each method. A model that holds account identity declares it next to its fields, in the addon that
-owns it, and the fence only reads the declaration:
+instead of beside each method; the approval fence (``approval_fence``) is asked from the same three. A model that holds
+account identity declares it next to its fields, in the addon that owns it, and the fence only reads the declaration:
 
 * ``_liwan_account_fields``: the fields that are account identity, or ``ALL_FIELDS`` when every row is.
 * ``_liwan_account_owner``: the ``res.users`` field naming the account a row belongs to, when its holder may change it.
@@ -35,49 +35,60 @@ class LiwanAccountFence(models.AbstractModel):
     def create(self, vals_list):
         records = super().create(vals_list)
         # After the insert, once defaults and inverse fields are known; the caller's savepoint takes the rows back.
-        if self._liwan_account_fields is not None:
-            records._liwan_fence_accounts()
+        records._liwan_fence_support()
         return records
 
     def write(self, vals):
-        if self._liwan_account_fields is not None:
-            self._liwan_fence_accounts(vals)
+        self._liwan_fence_support(vals)
         return super().write(vals)
 
     def unlink(self):
-        if self._liwan_account_fields is not None:
-            self._liwan_fence_accounts()
+        self._liwan_fence_support(deleted=True)
         return super().unlink()
 
-    def _liwan_fence_accounts(self, vals=None):
-        """Refuse vendor support a change of another account: writing VALS, or creating or deleting these rows."""
+    def _liwan_fence_support(self, vals=None, *, deleted=False):
+        """Ask both fences about a change by vendor support: writing VALS, or creating or (DELETED) deleting these rows."""
+        if self._liwan_account_fields is None and self._liwan_approval_fields is None:
+            return
         if not self.env.uid or self.env.user._is_superuser():
             return
-        service = self.env['liwan.access.service']
-        if not service._liwan_is_vendor_support(self.env.user):
+        if not self.env['liwan.access.service']._liwan_is_vendor_support(self.env.user):
+            return
+        self._liwan_fence_accounts(vals)
+        self._liwan_fence_approvals(vals, deleted=deleted)
+
+    def _liwan_fence_accounts(self, vals=None):
+        """Refuse vendor support, the caller, a change of another account."""
+        declared = self._liwan_account_fields
+        if declared is None:
             return
         for record in self.with_context(active_test=False):
-            changes = record._liwan_account_changes(vals)
+            changes = {
+                name: record._liwan_changed_records(before, after) if isinstance(before, models.BaseModel) else after
+                for name, (before, after) in record._liwan_declared_changes(declared, vals, record._liwan_field_default).items()
+            }
             if changes and record._liwan_concerns_other_account(changes):
-                service._liwan_require_account_administrator()
+                self.env['liwan.access.service']._liwan_require_account_administrator()
 
     def _liwan_concerns_other_account(self, changes):
-        """Whether CHANGES (see ``_liwan_account_changes``) of this row touch an account other than the caller's own."""
+        """Whether CHANGES of this row touch an account other than the caller's own.
+
+        ``{name: change}``: the records a relational field gains and loses, the new value of any other field.
+        """
         self.ensure_one()
         owner = self._liwan_account_owner
         return owner is None or bool((self[owner] | changes.get(owner, self[owner])) - self.env.user)
 
-    def _liwan_account_changes(self, vals=None):
-        """The declared fields whose value really changes on this row: ``{name: change}``.
+    def _liwan_declared_changes(self, declared, vals, baseline):
+        """The DECLARED fields whose value really changes on this row: ``{name: (before, after)}``.
 
-        The change of a relational field is the records it gains and loses, of any other field its new value. Without
-        VALS the row is created or deleted: what differs from the default counts, or the row itself for ``ALL_FIELDS``.
+        Without VALS the row is created or deleted: what differs from ``baseline(name)``, the value the field takes when
+        nobody chooses it, counts, or the row itself for ``ALL_FIELDS``.
         """
         self.ensure_one()
-        declared = self._liwan_account_fields
         if vals is None:
             if declared is ALL_FIELDS:
-                return {'id': self.id}
+                return {'id': (False, self.id)}
             names = declared
         else:
             names = [name for name in vals if name in self._fields and (declared is ALL_FIELDS or name in declared)]
@@ -85,21 +96,26 @@ class LiwanAccountFence(models.AbstractModel):
         for name in names:
             field = self._fields[name]
             if vals is None:
-                before = self._liwan_field_value(field, field.default(self) if field.default else None)
-                after = self[name]
+                before, after = baseline(name), self[name]
             elif field.compute and not field.store and not field.related:
                 # Such a field does not read back what its inverse sets (a password reads empty), so it always changes.
-                changes[name] = vals[name]
+                changes[name] = (None, vals[name])
                 continue
             else:
                 before, after = self[name], self._liwan_field_value(field, vals[name])
-            if field.relational:
-                changed = (before | after) - (before & after)
-                if changed:
-                    changes[name] = changed
-            elif (before or False) != (after or False):
-                changes[name] = after
+            if self._liwan_changed_records(before, after) if field.relational else (before or False) != (after or False):
+                changes[name] = (before, after)
         return changes
+
+    @api.model
+    def _liwan_changed_records(self, before, after):
+        """The records a relational field gains and loses."""
+        return (before | after) - (before & after)
+
+    def _liwan_field_default(self, name):
+        """The default of the field NAME for this row, in the record format."""
+        field = self._fields[name]
+        return self._liwan_field_value(field, field.default(self) if field.default else None)
 
     def _liwan_field_value(self, field, value):
         """What FIELD of this row holds once VALUE is written, in the record format."""
