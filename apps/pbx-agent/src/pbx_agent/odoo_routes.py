@@ -28,7 +28,7 @@ from pbx_agent.destinations import E164_PATTERN, EXTENSION_NUMBER, TARGET_PATTER
 from pbx_agent.esl import EslError
 from pbx_agent.hours import BusinessHoursRequest
 from pbx_agent.ivr import MAX_IVR_BODY_BYTES, IvrPrompt, IvrPromptRef, IvrRequest, IvrRevisionConflict, IvrTenantPurged, PromptMedia
-from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
+from pbx_agent.object_storage import ObjectRefusedError, ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.queue_status import MAX_QUEUES, QueueStatus
 from pbx_agent.recordings import (
     delete_tenant_recording,
@@ -489,8 +489,9 @@ def _delete_recordings(
 
     A call the stream still has a leg of is left alone and reported in none of the lists: its recording is still being
     written, and Odoo must keep it available. A call without a recording is ``missing``, which a repeat of the same
-    request reports again instead of failing. A local file the system refuses to delete is ``failed`` and the rest of
-    the request goes on; an object-storage failure propagates so the route answers 502 fail-closed.
+    request reports again instead of failing. A local file the system or an object the storage refuses to delete is
+    ``failed`` and the rest of the request goes on; any other object-storage failure propagates so the route answers 502
+    fail-closed.
     """
     deleted: list[str] = []
     missing: list[str] = []
@@ -502,7 +503,7 @@ def _delete_recordings(
                 continue
             try:
                 removed = delete_tenant_recording(root, tenant, linkedid, object_store=deletions, queue=queue)
-            except OSError:
+            except (ObjectRefusedError, OSError):
                 log.warning("recording not deleted: tenant %s call %s cannot be removed", tenant.tenant_id, linkedid)
                 failed.append(linkedid)
                 continue

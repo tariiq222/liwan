@@ -24,11 +24,12 @@ still holds stays ``available`` and is asked about again after ``HELD_DELAY`` ra
 holds. So is a row stored under a call id the agent's call-id rule refuses, because the agent refuses the whole request
 for it. A request that fails is repeated with half its calls until the one that fails is alone, and that one is asked
 about again after ``RETRY_DELAY``. When nothing else is answered either, the agent is down, not the recording bad: no
-call is marked and the run is repeated after ``RETRY_DELAY``.
+call is marked and the run is repeated after ``RETRY_DELAY``. Every run plans the next one for the first call that
+waits, so none depends on when the daily run comes.
 
-A file no call row points at is never named by those requests, so a run that has nothing left to ask about, the hourly
-repeats and the runs an anonymisation starts included, ends by asking the agent to sweep every recording written before
-the same retention cutoff.
+A file no call row points at is never named by those requests, so every run ends by asking the agent to sweep the
+recordings written before the same retention cutoff, whatever the requests answered. Only a run out of time leaves that
+to the run right after it.
 
 The recording's honest timestamp is the call's end: the file exists once the call's legs ended. A finished call that
 never recorded an end time falls back to the row's creation, never to a guess.
@@ -60,8 +61,7 @@ RETENTION_BATCH = int(AGENT_TIMEOUT_SECONDS / 2 / RECORDING_DELETE_SECONDS)
 # batch takes four, and the others are single calls from anywhere among the due ones.
 FAILED_REQUESTS_LIMIT = 8
 RETRY_DELAY = timedelta(hours=1)
-# Short of the day between two daily runs by more than a long run lasts, so the next daily run asks again.
-HELD_DELAY = timedelta(hours=20)
+HELD_DELAY = timedelta(days=1)
 DELETE_RECORDINGS_PATH = '/recordings/delete'
 SWEEP_RECORDINGS_PATH = '/recordings/sweep'
 # No real call is still up this long after its first event: twice the silence after which the agent drops a leg
@@ -178,10 +178,10 @@ class LiwanTelephonyCron(models.AbstractModel):
     def _liwan_expire_calls(self, queues, now):
         """Ask the agent about the due calls until none is left, the cron's time is used or the agent does not answer.
 
-        Returns how many rows were expired and whether every due call was asked about. An answered call is expired or
-        waits for its ``recording_ask_after``, so it is not due again in this run. The calls that failed alone are kept
-        aside until an answer proves that the agent is up, and only then wait too. The time is not looked at within a
-        row of failures: the next run would start over with a full batch and never reach the call that fails.
+        Returns how many rows were expired and whether the run is over rather than out of time. An answered call is
+        expired or waits for its ``recording_ask_after``, so it is not due again in this run. The calls that failed alone
+        are kept aside until an answer proves that the agent is up, and only then wait too. The time is not looked at
+        within a row of failures: the next run would start over with a full batch and never reach the call that fails.
         """
         batch, failures, expired = RETENTION_BATCH, 0, 0
         failed_alone = self.env['liwan.telephony.call']
@@ -207,14 +207,12 @@ class LiwanTelephonyCron(models.AbstractModel):
                     failed_alone |= asked
                     settled = calls
             if failures >= FAILED_REQUESTS_LIMIT:
-                self._liwan_repeat_run(failures, now)
-                self._liwan_commit_progress(remaining=0)
-                return expired, False
+                break
             seconds_left = self._liwan_commit_progress(len(settled))
         if failures:
-            # No call is left that could prove the agent is up.
-            self._liwan_repeat_run(failures, now)
-        self._liwan_wake_for_waiting(now)
+            # The limit is reached, or no call is left that could prove the agent is up.
+            _logger.warning(NO_ANSWER, failures, RETRY_DELAY)
+        self._liwan_plan_next_run(now, agent_down=bool(failures))
         return expired, True
 
     @api.model
@@ -250,29 +248,25 @@ class LiwanTelephonyCron(models.AbstractModel):
             calls.write({'recording_ask_after': now + RETRY_DELAY})
 
     @api.model
-    def _liwan_repeat_run(self, failures, now):
-        _logger.warning(NO_ANSWER, failures, RETRY_DELAY)
-        self._liwan_wake_at(now + RETRY_DELAY)
-
-    @api.model
-    def _liwan_wake_for_waiting(self, now):
-        """Have the cron run when the first call that waits no longer than ``RETRY_DELAY`` is due again; the daily run
-        takes those that wait longer."""
-        waiting = self.env['liwan.telephony.call'].search([
-            ('recording_ask_after', '>', now), ('recording_ask_after', '<=', now + RETRY_DELAY),
-        ], order='recording_ask_after', limit=1)
-        if waiting:
-            self._liwan_wake_at(waiting.recording_ask_after)
-
-    @api.model
-    def _liwan_wake_at(self, moment):
-        """Have the cron run at ``moment``, unless a run is already planned between now and then."""
+    def _liwan_plan_next_run(self, now, *, agent_down):
+        """Have the cron run when the first call that waits is due again, or after ``RETRY_DELAY`` when the agent is
+        down. One such run is planned at a time: it plans the one after it."""
+        moments = self.env['liwan.telephony.call'].search(
+            [('recording_ask_after', '>', now)], order='recording_ask_after', limit=1,
+        ).mapped('recording_ask_after')
+        if agent_down:
+            moments.append(now + RETRY_DELAY)
+        if not moments:
+            return
+        moment = min(moments)
         cron = self.env.ref(RETENTION_CRON)
-        planned = self.env['ir.cron.trigger'].search_count([
-            ('cron_id', '=', cron.id), ('call_at', '>', fields.Datetime.now()), ('call_at', '<=', moment),
-        ], limit=1)
-        if not planned:
-            cron._trigger(moment)
+        planned = self.env['ir.cron.trigger'].search([
+            ('cron_id', '=', cron.id), ('call_at', '>', fields.Datetime.now()),
+        ])
+        if any(trigger.call_at <= moment for trigger in planned):
+            return
+        planned.unlink()
+        cron._trigger(moment)
 
     @api.model
     def _liwan_commit_progress(self, processed=0, *, remaining=None):

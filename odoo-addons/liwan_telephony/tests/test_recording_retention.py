@@ -417,14 +417,109 @@ class TestRecordingRetention(LiwanTelephonyCase):
         for call in (kept, failed, refused):
             self.assertEqual(call.recording_state, 'available')
             self.assert_in(call.recording_ask_after, HELD_DELAY)
-        # The next daily run takes them: none is planned for them.
-        self.assertEqual(self.planned_runs(), [])
+        self.assertEqual(self.planned_runs(), [kept.recording_ask_after])
         self.assertEqual(self.run_cron(9), 0)
         self.assertEqual(len(self.sent), 1)
-        self.pass_time(timedelta(days=1))
+        self.pass_time(HELD_DELAY)
         with self.assertLogs(CRON_LOGGER, level='WARNING'):
             self.run_cron(9)
         self.assertEqual(self.sent[1][2], [kept.linkedid, failed.linkedid])
+
+    def keep_recordings(self):
+        """The agent still counts a leg of every call as live."""
+        def answer(method, url, payload, headers):
+            self.sent.append((method, url, json.loads(payload)['linkedids']))
+            return {'deleted': [], 'missing': []}
+
+        self.patch_batch(answer)
+
+    def run_keeping(self):
+        with self.assertLogs(CRON_LOGGER, level='WARNING'):
+            self.run_cron(9)
+
+    def test_an_erased_recording_the_agent_keeps_is_asked_about_a_day_later_not_two(self):
+        """The erasure at 15:00, the daily run at 02:00: the call is due between two daily runs."""
+        call = self.recorded_call('1764200212.1', days_ago=1)
+        call._liwan_anonymise()
+        self.keep_recordings()
+        self.run_keeping()
+        self.assertEqual(self.planned_runs(), [call.recording_ask_after])
+        self.assert_in(call.recording_ask_after, HELD_DELAY)
+        self.pass_time(timedelta(hours=11))
+        self.assertEqual(self.run_cron(9), 0)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.planned_runs(), [call.recording_ask_after])
+        self.pass_time(timedelta(hours=13))
+        # The planned run is the one that is due now.
+        self.assertEqual(self.planned_runs(), [])
+        self.patch_batch(self.answer_deleted)
+        self.assertEqual(self.run_cron(9), 1)
+
+    def test_a_daily_run_five_hours_late_does_not_delay_a_recording_the_agent_keeps(self):
+        call = self.recorded_call('1764200213.1')
+        self.keep_recordings()
+        self.run_keeping()
+        self.pass_time(HELD_DELAY)
+        self.run_keeping()
+        self.assertEqual(len(self.sent), 2)
+        self.pass_time(timedelta(hours=5))
+        # The late daily run finds it waiting for its own run, which stays planned.
+        self.assertEqual(self.run_cron(9), 0)
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.planned_runs(), [call.recording_ask_after])
+        self.assert_in(call.recording_ask_after, HELD_DELAY - timedelta(hours=5))
+
+    def test_an_earlier_run_replaces_the_planned_one(self):
+        kept = self.recorded_call('1764200214.1')
+        self.keep_recordings()
+        self.run_keeping()
+        self.recorded_call('1764200214.2')
+        self.agent_down()
+        self.run_failing()
+        [planned] = self.planned_runs()
+        self.assert_in(planned, RETRY_DELAY)
+        self.pass_time(RETRY_DELAY)
+        self.patch_batch(self.answer_deleted)
+        self.assertEqual(self.run_cron(9), 1)
+        self.assertEqual(self.planned_runs(), [kept.recording_ask_after])
+
+    def test_recordings_the_agent_reports_failed_do_not_count_as_failed_requests(self):
+        """More refused recordings than a row of failed requests could pass, and a good one behind them."""
+        refused = [
+            self.recorded_call(f'1764200215.{index}')
+            for index in range((FAILED_REQUESTS_LIMIT + 2) * RETENTION_BATCH)
+        ]
+        good = self.recorded_call('1764200216.1')
+
+        def answer(method, url, payload, headers):
+            asked = json.loads(payload)['linkedids']
+            self.sent.append((method, url, asked))
+            return {
+                'deleted': [linkedid for linkedid in asked if linkedid == good.linkedid], 'missing': [],
+                'failed': [linkedid for linkedid in asked if linkedid != good.linkedid],
+            }
+
+        self.patch_batch(answer)
+        with self.assertLogs(CRON_LOGGER, level='WARNING') as logs:
+            self.assertEqual(self.run_cron(9), 1)
+        self.assertNotIn('none was answered since', '\n'.join(logs.output))
+        self.assertEqual(len(self.sent), FAILED_REQUESTS_LIMIT + 3)
+        self.assertEqual(good.recording_state, 'expired')
+        self.assertEqual({call.recording_state for call in refused}, {'available'})
+        for call in refused:
+            self.assert_in(call.recording_ask_after, HELD_DELAY)
+
+    def test_the_sweep_runs_although_every_deletion_request_failed(self):
+        """Six calls that always fail use up the row of failures: the files no call points at are still swept."""
+        calls = [self.recorded_call(f'1764200217.{index}') for index in range(6)]
+        self.agent_down()
+        self.orphans = ['1764200218.1']
+        self.assertEqual(self.run_failing(), 0)
+        self.assertEqual([len(asked) for asked in self.asked], [6, 3, 1, 1, 1, 1, 1, 1])
+        self.assertEqual(len(self.sweeps), 1)
+        self.assertEqual(self.commits[-1], (0, 0))
+        self.assertFalse(any(call.recording_ask_after for call in calls))
+        self.assertEqual(len(self.planned_runs()), 1)
 
     def test_an_erasure_does_not_wait_for_an_earlier_attempt(self):
         call = self.recorded_call('1764200209.1')

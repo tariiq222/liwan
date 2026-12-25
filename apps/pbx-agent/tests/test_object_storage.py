@@ -19,6 +19,7 @@ from fakes import make_tenant  # noqa: E402
 
 from pbx_agent.object_storage import (  # noqa: E402
     EMPTY_PAYLOAD_SHA256,
+    ObjectRefusedError,
     ObjectStorageError,
     RecordingBucketConfig,
     S3RecordingStore,
@@ -39,6 +40,7 @@ class _FakeS3State:
         self.connections: list[tuple[str, int]] = []
         self.close_after: int | None = None
         self.force_status: dict[str, int] = {}
+        self.delete_status: dict[str, int] = {}
 
 
 def _make_s3_handler(state: _FakeS3State):
@@ -141,6 +143,9 @@ def _make_s3_handler(state: _FakeS3State):
                 return
             if not self._verify_sigv4("DELETE", b""):
                 self._send_empty(403)
+                return
+            if self.path in state.delete_status:
+                self._send_empty(state.delete_status[self.path])
                 return
             state.objects.pop(self.path, None)
             # Standard S3/OCI DELETE returns 204 even when the key did not exist.
@@ -353,9 +358,48 @@ class S3RecordingStoreIntegrationTest(unittest.TestCase):
         self.assertFalse(self.store.exists(self.bucket_cfg, "call-1"))
         self.assertFalse(self.store.delete(self.bucket_cfg, "call-1"))
 
+    def _path(self, call_id: str) -> str:
+        return f"/liwan-acme-recordings/telephony/recordings/{call_id}.wav"
+
     def _store_objects(self, *call_ids: str) -> None:
         for call_id in call_ids:
-            self.state.objects[f"/liwan-acme-recordings/telephony/recordings/{call_id}.wav"] = (b"RIFF", "audio/wav")
+            self.state.objects[self._path(call_id)] = (b"RIFF", "audio/wav")
+
+    def _delete_ten(self, answers: dict[str, int]) -> tuple[list[str], list[str], list[str]]:
+        """One request for ten stored recordings, whose DELETE the storage answers with ``answers`` where it names one."""
+        self.call_ids = [f"call-{index}" for index in range(10)]
+        self._store_objects(*self.call_ids)
+        self.state.delete_status = {self._path(call_id): status for call_id, status in answers.items()}
+        tenant = make_tenant("acme", recording_storage=self.bucket_cfg)
+        return _delete_recordings(self.root, tenant, self.call_ids, lambda _tenant, _call: False, self.store, None)
+
+    def test_a_refused_object_is_failed_and_the_rest_of_the_request_goes_on(self) -> None:
+        for status in (403, 409):
+            with self.subTest(status=status), self.assertLogs("pbx_agent.odoo_routes", level="WARNING"):
+                deleted, missing, failed = self._delete_ten({"call-4": status})
+                self.assertEqual((missing, failed), ([], ["call-4"]))
+                self.assertEqual(deleted, [call_id for call_id in self.call_ids if call_id != "call-4"])
+                self.assertEqual(list(self.state.objects), [self._path("call-4")])
+
+    def test_a_request_of_refused_objects_reports_them_all(self) -> None:
+        with self.assertLogs("pbx_agent.odoo_routes", level="WARNING"):
+            deleted, missing, failed = self._delete_ten({f"call-{index}": 403 for index in range(10)})
+        self.assertEqual((deleted, missing, failed), ([], [], self.call_ids))
+
+    def test_a_storage_failure_in_the_middle_fails_the_request(self) -> None:
+        for status in (400, 401, 429, 500, 503):
+            with self.subTest(status=status):
+                with self.assertRaises(ObjectStorageError) as caught:
+                    self._delete_ten({"call-4": status})
+                self.assertNotIsInstance(caught.exception, ObjectRefusedError)
+                self.assertEqual(list(self.state.objects), [self._path(call_id) for call_id in self.call_ids[4:]])
+
+    def test_refused_credentials_fail_the_request_at_its_first_object(self) -> None:
+        self.state.secret_key = "sk-rotated"
+        with self.assertRaises(ObjectStorageError) as caught:
+            self._delete_ten({})
+        self.assertNotIsInstance(caught.exception, ObjectRefusedError)
+        self.assertEqual([request[0] for request in self.state.requests], ["HEAD"])
 
     def test_deletions_share_one_connection_and_tell_deleted_from_missing(self) -> None:
         self._store_objects("call-1", "call-3")

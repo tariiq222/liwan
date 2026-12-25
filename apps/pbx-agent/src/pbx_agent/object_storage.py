@@ -30,12 +30,17 @@ EMPTY_PAYLOAD_SHA256 = hashlib.sha256(b"").hexdigest()
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_CHUNK_SIZE = 65536
 RECORDING_CONTENT_TYPE = "audio/wav"
+# What a DELETE answers when the storage will not delete this object: 403 (``AccessDenied``, S3's answer to an object under
+# a retention period or a legal hold) and 409 (OCI's ``Conflict`` and ``ResourceLocked``). OCI documents no status for its
+# retention rules in the S3 API; any other one fails the request and Odoo finds the call by asking about fewer at a time.
+OBJECT_REFUSED_STATUSES = frozenset({403, 409})
 
 __all__ = [
     "DEFAULT_CHUNK_SIZE",
     "DEFAULT_TIMEOUT_SECONDS",
     "EMPTY_PAYLOAD_SHA256",
     "RECORDING_CONTENT_TYPE",
+    "ObjectRefusedError",
     "ObjectStorageError",
     "RecordingBucketConfig",
     "RecordingDeletions",
@@ -48,6 +53,10 @@ __all__ = [
 
 class ObjectStorageError(RuntimeError):
     """Any network, TLS, or unexpected HTTP failure talking to S3/OCI Object Storage (always secret-free)."""
+
+
+class ObjectRefusedError(ObjectStorageError):
+    """The storage works and will not delete this one object."""
 
 
 def object_key(prefix: str, call_id: str) -> str:
@@ -186,7 +195,10 @@ class RecordingObjectStore(Protocol):
         """Open a streaming download of the recording, or ``None`` when absent (404)."""
 
     def delete(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
-        """Delete the recording from ``bucket_cfg``; returns ``True`` if it existed and was deleted, ``False`` if missing."""
+        """Delete the recording from ``bucket_cfg``; returns ``True`` if it existed and was deleted, ``False`` if missing.
+
+        Raises ``ObjectRefusedError`` when the storage refuses this object, ``ObjectStorageError`` for any other failure.
+        """
 
     def deletions(self) -> AbstractContextManager[RecordingDeletions]:
         """The same ``delete`` for many recordings in a row, over one connection."""
@@ -280,7 +292,10 @@ class _S3Connection:
             return True
         if status == 404:
             return False
-        raise ObjectStorageError(f"object storage DELETE failed with HTTP {status}")
+        # The HEAD was answered with the same credentials, so it is this deletion that is refused and not the agent. Refused
+        # credentials fail the HEAD, and with it the whole request.
+        error = ObjectRefusedError if status in OBJECT_REFUSED_STATUSES else ObjectStorageError
+        raise error(f"object storage DELETE failed with HTTP {status}")
 
     def _status(self, method: str, bucket_cfg: RecordingBucketConfig, call_id: str) -> int:
         if self._endpoint != bucket_cfg.endpoint:
