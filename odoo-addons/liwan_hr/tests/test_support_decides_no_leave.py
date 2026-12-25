@@ -8,6 +8,7 @@ from .common import live_support_user
 from .leave_approval_case import LEAVES, LeaveApprovalCase
 from .leave_cancellation_case import LeaveCancellationCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_hr.models.notification_types import FIRST_APPROVAL_KIND
 
 ALLOCATIONS = '/api/v1/hr/leave/allocations'
 SUPPORT_CODE = 'support_cannot_decide'
@@ -89,6 +90,72 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
         self.assertTrue(self.shown(leave)['can_approve_cancellation'])
         approved = self.api('POST', f'{LEAVES}/{leave.id}/cancellation/approve', body)
         self.assertEqual((approved.status_code, approved.json()['state']), (200, 'cancel'), approved.text)
+
+    # --- the customer names support as the time-off approver, no approval process published ---------------
+
+    def filed_leave(self):
+        """The employee's own request through the route, which asks the first approver."""
+        self._as_staff()
+        filed = self.api('POST', LEAVES, {
+            'leave_type_id': self.kind.id, 'date_from': self.monday.isoformat(), 'date_to': self.monday.isoformat(),
+        })
+        self.assertEqual((filed.status_code, filed.json()['state']), (201, 'confirm'), filed.text)
+        return self.env['hr.leave'].browse(filed.json()['id'])
+
+    def first_approval_bells(self, leave):
+        return self.env['mail.notification'].search([
+            ('mail_message_id.liwan_notification_kind', '=', FIRST_APPROVAL_KIND), ('mail_message_id.res_id', '=', leave.id),
+        ]).res_partner_id
+
+    def flags(self, leave):
+        seen = self.shown(leave)
+        return seen['can_approve'], seen['can_refuse']
+
+    def test_hr_gives_the_first_approval_when_the_direct_manager_is_support(self):
+        self.staff.leave_manager_id = self.support
+        leave = self.filed_leave()
+        self.assertFalse(leave._liwan_direct_manager())
+        self.assertIn(self.manager.partner_id, self.first_approval_bells(leave))
+        self.assertNotIn(self.support.partner_id, self.first_approval_bells(leave))
+        self.assertTrue(self.env['ir.rule'].with_user(self.support)._liwan_leave_manager_read_domain().is_false())
+        self._as_support()
+        self.assertEqual(self.flags(leave), (False, False))
+        for action in ('approve', 'refuse'):
+            self.assert_support_refused(self.api('POST', f'{LEAVES}/{leave.id}/{action}', {'expected_state': 'confirm'}))
+        for decide in (leave.with_user(self.support)._liwan_approve, leave.with_user(self.support)._liwan_refuse):
+            with self.assertRaises(LiwanAccessRule) as caught:
+                decide()
+            self.assertEqual(caught.exception.code, SUPPORT_CODE)
+        self._as_manager()
+        for expected, state in (('confirm', 'validate1'), ('validate1', 'validate')):
+            self.assertEqual(self.flags(leave), (True, True))
+            approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': expected})
+            self.assertEqual((approved.status_code, approved.json().get('state')), (200, state), approved.text)
+        self.assertFalse(leave.liwan_manager_decider_id)
+
+    def test_hr_alone_decides_in_the_hr_only_mode_when_the_direct_manager_is_support(self):
+        self.env['liwan.hr.leave.settings'].create({'company_id': self.env.company.id, 'approval_mode': 'hr_only'})
+        self.staff.leave_manager_id = self.support
+        leave = self.filed_leave()
+        self.assertFalse(self.first_approval_bells(leave))
+        self._as_support()
+        self.assertEqual(self.flags(leave), (False, False))
+        self.assert_support_refused(self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': 'confirm'}))
+        self._as_manager()
+        approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': 'confirm'})
+        self.assertEqual((approved.status_code, approved.json().get('state')), (200, 'validate'), approved.text)
+
+    def test_a_direct_manager_of_the_customer_still_gives_the_first_approval(self):
+        colleague = self._user_with_leave_role('leave_real_manager', 'Reads leave', ['hr.leave.read', 'hr.employees.read'])
+        self.staff.leave_manager_id = colleague
+        leave = self.filed_leave()
+        self.assertEqual(leave._liwan_direct_manager(), colleague)
+        self.assertEqual(self.first_approval_bells(leave), colleague.partner_id)
+        self._as_manager()
+        self.assertEqual(self.flags(leave), (False, True))
+        self.authenticate(colleague.login, f'{colleague.login}_pass_123')
+        approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': 'confirm'})
+        self.assertEqual((approved.status_code, approved.json().get('state')), (200, 'validate1'), approved.text)
 
     def test_a_leave_type_without_validation_still_approves_a_leave_support_records(self):
         """The type settles the leave, not whoever recorded it."""

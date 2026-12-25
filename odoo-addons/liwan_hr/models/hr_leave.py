@@ -79,16 +79,17 @@ class HrLeave(models.Model):
     def _liwan_direct_manager(self):
         """The time-off approver who can decide this leave; empty when HR stands in for them.
 
-        The eligibility of the workflow's manager stage: an active member of the company, other than the employee, who
-        holds the read capability. It is evaluated in the leave's company, so the answer is the same whoever asks.
-        ``active`` comes last: the capability is false for a user outside the company, whose record the caller may
-        not read.
+        The eligibility of the workflow's manager stage: an active member of the company, other than the employee and
+        never vendor support, who holds the read capability. It is evaluated in the leave's company, so the answer is
+        the same whoever asks. ``active`` comes last: the capability is false for a user outside the company, whose
+        record the caller may not read.
         """
         self.ensure_one()
         service = self.env['liwan.access.service'].with_company(self.company_id)
         return self.employee_id.leave_manager_id.filtered(
             lambda user: user != self.employee_id.user_id
             and service._liwan_has_capability(user, 'hr.leave.read', company=self.company_id)
+            and not service._liwan_is_vendor_support(user)
             and user.active,
         )
 
@@ -104,15 +105,16 @@ class HrLeave(models.Model):
 
         The one rule of a leave no approval workflow governs. HR (``hr.leave.approve``) decides; in the
         ``manager_then_hr`` mode the direct manager gives the first approval, or refuses, by relationship, and HR gives
-        it only when the employee has no direct manager. Nobody decides their own request. The stock flags stay a
-        ceiling, so this narrows stock and never widens it.
+        it only when the employee has no direct manager. Nobody decides their own request, and vendor support decides
+        none. The stock flags stay a ceiling, so this narrows stock and never widens it.
         """
         self.ensure_one()
         user = self.env.user
+        service = self.env['liwan.access.service']
         if self.state not in ('confirm', 'validate1', 'validate') or self.employee_id in user.employee_ids \
-                or self._liwan_approval_governed():
+                or not service._liwan_may_decide() or self._liwan_approval_governed():
             return False, False
-        is_hr = self.env['liwan.access.service']._liwan_has_capability(user, LEAVE_APPROVE, company=self.company_id)
+        is_hr = service._liwan_has_capability(user, LEAVE_APPROVE, company=self.company_id)
         if self._liwan_awaits_first_approval():
             manager = self._liwan_direct_manager()
             approve = (manager == user if manager else is_hr) and self.can_approve
@@ -139,6 +141,7 @@ class HrLeave(models.Model):
 
     def _liwan_approve(self):
         """One approval by the caller: the first of two (confirm to validate1), or the final one."""
+        self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         may_approve, _may_refuse = self._liwan_decision_rights()
         if not may_approve:
