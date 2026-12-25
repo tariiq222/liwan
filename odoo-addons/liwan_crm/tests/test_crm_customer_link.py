@@ -290,3 +290,85 @@ class TestCrmCustomerLink(LiwanCrmCase):
         self.assertEqual(
             (lead.contact_name, lead.email_from, lead.phone), ('Known Co', 'new@example.test', '+966500000322'),
         )
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestCrmCustomerLinkCompany(LiwanCrmCase):
+    """Stock voids the company of a lead nobody holds when it is linked to a shared customer: a link here never does."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.service = cls.env['liwan.customers.service']
+        cls.package = cls.make_package(1000)
+        cls.branch = cls.env['res.company'].create({'name': 'CRM branch', 'parent_id': cls.company.id})
+        cls.offer(cls.package, cls.branch)
+        cls.branch_manager = cls._user('crm_branch_manager', 'CRM Branch Manager', 'liwan_crm.role_crm_manager')
+        cls.branch_manager.write({'company_ids': [(4, cls.branch.id)], 'company_id': cls.branch.id})
+        cls.env['liwan.access.service']._liwan_replace_assignments(cls.branch_manager, [{
+            'role_id': cls.env.ref('liwan_crm.role_crm_manager').id, 'company_id': cls.branch.id,
+        }])
+        cls.phones = (f'+9665010{number:05d}' for number in range(1, 100000))
+        cls.no_team = cls.env['crm.team']
+        cls.shared_team = cls.env['crm.team'].create({'name': 'Team of every company', 'company_id': False})
+
+    def set_sharing(self, mode):
+        self.env['liwan.customers.settings']._liwan_current().sharing = mode
+
+    def customer(self, company):
+        return self.service.with_company(company)._liwan_create({'name': 'Known', 'phone': next(self.phones)})
+
+    def pool_lead(self, company, team):
+        return self.make_lead(None, company=company, contact_name='Pool', phone=next(self.phones), team_id=team.id)
+
+    def assertKeepsCompany(self, response, lead, company, customer=None):
+        self.assertEqual(response.status_code, 200, response.text)
+        self.env.invalidate_all()
+        self.assertEqual(lead.company_id, company)
+        self.assertTrue(lead.partner_id)
+        if customer:
+            self.assertEqual(lead.partner_id, customer)
+        self.assertEqual(self.api('GET', f'{URL}/{lead.id}').status_code, 200)
+
+    def check_every_pool_lead(self, action, body):
+        """``action`` with a named customer, a new one and one made from the lead, on every kind of lead nobody holds."""
+        for user, company in ((self.manager, self.company), (self.branch_manager, self.branch)):
+            self.as_user(user)
+            for sharing in ('establishment', 'branch'):
+                self.set_sharing(sharing)
+                for team in (self.no_team, self.shared_team):
+                    known = self.customer(company)
+                    for choice, customer in (({'customer_id': known.id}, known), ({'create_new': True}, None), ({}, None)):
+                        with self.subTest(company=company.name, sharing=sharing, team=team.name, choice=[*choice]):
+                            lead = self.pool_lead(company, team)
+                            response = self.api('POST', f'{URL}/{lead.id}/{action}', json={**body, **choice})
+                            self.assertKeepsCompany(response, lead, company, customer)
+
+    def test_linking_a_lead_nobody_holds_keeps_its_company(self):
+        self.check_every_pool_lead('customer', {})
+
+    def test_winning_a_lead_nobody_holds_keeps_its_company(self):
+        self.check_every_pool_lead('won', {'package_id': self.package.id, 'final_price': 1000})
+
+    def test_a_won_call_on_a_lead_nobody_holds_keeps_its_company(self):
+        lead = self.pool_lead(self.company, self.no_team)
+        response = self.as_user(self.manager).api('POST', f'{URL}/{lead.id}/calls', json={
+            'outcome_id': self.env.ref('liwan_crm.outcome_sold').id, 'package_id': self.package.id, 'final_price': 1000,
+        })
+        self.assertKeepsCompany(response, lead, self.company)
+        self.assertEqual(self.env['crm.phonecall'].search([('opportunity_id', '=', lead.id)]).company_id, self.company)
+
+    def test_a_customer_the_caller_may_not_see_stays_refused(self):
+        self.set_sharing('branch')
+        for user, company, hidden_in in (
+            (self.manager, self.company, self.branch), (self.branch_manager, self.branch, self.company),
+            (self.branch_manager, self.branch, self.other_company),
+        ):
+            hidden = self.customer(hidden_in)
+            lead = self.pool_lead(company, self.no_team)
+            self.as_user(user)
+            for action, body in (('customer', {}), ('won', {'package_id': self.package.id, 'final_price': 1000})):
+                response = self.api('POST', f'{URL}/{lead.id}/{action}', json={**body, 'customer_id': hidden.id})
+                self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'), response.text)
+            self.env.invalidate_all()
+            self.assertEqual((lead.company_id, lead.won_status, bool(lead.partner_id)), (company, 'pending', False))

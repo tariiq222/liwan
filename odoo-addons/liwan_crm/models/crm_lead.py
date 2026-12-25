@@ -129,6 +129,9 @@ class CrmLead(models.Model):
         made from the lead's data unless customers with its phone exist, which answers 409 ``conflict`` with them. The
         service never merges on its own. A caller who may not pick a customer is 403 ``forbidden`` first, so the answer
         never tells a hidden link from none.
+
+        The company is kept as it is: stock gives a lead with no agent and no team of a company the company of its
+        customer, which is none for a shared customer, and nobody reads a lead without a company.
         """
         self.ensure_one()
         service = self.env['liwan.customers.service']
@@ -141,7 +144,7 @@ class CrmLead(models.Model):
                 raise ApiError(409, 'already_linked', 'the opportunity is already linked to a customer')
             return linked
         values = None if customer_id is not None else self._liwan_customer_values()
-        self.partner_id = service._liwan_resolve(
-            customer_id=customer_id, values=values, create_new=create_new,
-        )
+        customer = service._liwan_resolve(customer_id=customer_id, values=values, create_new=create_new)
+        with self.env.protecting([self._fields['company_id']], self):
+            self.partner_id = customer
         return self.partner_id
