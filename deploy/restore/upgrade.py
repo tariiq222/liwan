@@ -60,9 +60,10 @@ from deploy.restore.release_state import (
     release_facts,
     require_no_unfinished_release,
     require_served_image,
-    served_ai,
     served_release,
+    served_stack,
 )
+from deploy.restore.sealed_keys import copy_key_ids, require_keys
 from deploy.restore.stack import (
     AI_SERVICE,
     ODOO_SERVICE,
@@ -269,12 +270,14 @@ class _Upgrade:
 
     def run(self) -> dict[str, object]:
         state = self.require_finished_copy()
-        self.ai = served_ai(self.stack, self.served)
+        serving = served_stack(self.stack, self.served)
+        self.ai = serving.ai
         self.prove_isolation()
         copy, release, decision = self.compare(state.loaded_by)
         self.facts = {'restore_id': state.restore_id, 'plan': asdict(decision), 'notice': CHAIN_NOTICE if decision.crosses_versions else None}
         if decision.action == ACCEPT:
             return self.unchanged(CURRENT)
+        require_keys(copy_key_ids(self.stack, self.name), serving.key_ids, COPY)
         storages = self.read_storages()
         external = {number: attachment for number, attachment in self.read_attachments().items() if attachment.key is not None}
         self.facts['external_attachments'] = {'before': len(external), 'removed': None}

@@ -76,17 +76,6 @@ def ai_state_sql(state: str, checkpoint: int, schema: int) -> str:
             f"INSERT INTO liwan_ai.ai_tenant_schema VALUES (true, '{state}', {checkpoint}, {schema});")
 
 
-def require_on_ci(available: object, missing: str) -> None:
-    """Fail on CI without ``available``: there the run must not pass without the tests that need it, which are skipped elsewhere."""
-    if not available and os.environ.get('GITHUB_ACTIONS') == 'true':
-        raise AssertionError(missing)
-
-
-# The cases below skip with the skips of the ones they extend.
-require_on_ci(prepared.POSTGRES_AVAILABLE and prepared.PG_DUMP and prepared.PG_RESTORE and shutil.which('node'),
-              'the PostgreSQL programs and node are needed by the upgrade tests')
-
-
 class UpgradeHost(prepared.Host):
     """The shared host with a compose that can render, and an Odoo that raises the modules of the database it is given."""
 
@@ -643,6 +632,28 @@ class TestUpgrade(UpgradeCase):
             release_state.served_release(PROJECT)
         self.assertEqual(raised.exception.CODE, 'served_release_unreadable')
 
+    def test_a_copy_sealed_under_a_key_that_left_the_ring_is_refused_until_the_key_is_back(self):
+        self.cluster.sql(self.names.database, f"CREATE TABLE a_secret (name varchar, first_enc varchar, second_enc text); INSERT INTO a_secret VALUES ('k7.gAAAAAB', '{prepared.sealed('k0')}', NULL), "
+                                              f"('one', '{prepared.sealed('k0')}', '{prepared.sealed(None, 5000)}'), ('two', '', 'k8.not-a-token')", role=ODOO_RUNTIME_ROLE)
+        for ring, missing in ((('k1', 'k2'), 'k0'), (('k2',), 'k0, k1')):
+            with self.subTest(ring=ring):
+                self.host.rendered = {'stack-services': prepared.with_ring(*ring)}
+                self.assert_refused('sealed_key_missing')
+                stderr = self.upgrade()[2]
+                self.assertTrue(stderr.rstrip().endswith(f': {missing}'), stderr)
+        self.host.rendered = {'stack-services': prepared.with_ring('k0', 'k1', 'k2')}
+        self.assertEqual(self.upgrade()[0], 0)
+        self.assert_upgraded()
+
+    def test_keys_of_the_copy_that_cannot_be_read_refuse(self):
+        execute = self.host.execute
+        for answer in ('', '{}', '[1]', '["K 1"]'):
+            def lying(argv, stage, kwargs, answer=answer):
+                return subprocess.CompletedProcess(argv, 0, answer, '') if stage == 'copy-keys' else execute(argv, stage, kwargs)
+
+            with self.subTest(answer=answer), mock.patch.object(self.host, 'execute', lying):
+                self.assert_changes_nothing(self.upgrade, 2, message='copy-keys failed: unreadable_answer')
+
     # -- the copy and who else works on it ---------------------------------------------------------------------------------------
 
     def test_a_tenant_without_a_finished_copy_is_refused(self):
@@ -732,6 +743,17 @@ class TestUpgrade(UpgradeCase):
                 self.assert_changes_nothing(self.upgrade, 2)
         self.host.save_containers(services)
         self.assert_untouched()
+
+    def test_the_restore_services_of_the_stack_are_no_helper_of_another_copy(self):
+        services = self.host.containers()
+        restoring = [*services, *([f'{PROJECT}-{service}-1', service, 'running'] for service in ('restore-db', 'restore-odoo'))]
+        self.host.save_containers([*restoring, [f'{PROJECT}{CopyNames(OTHER).container_mark}0a1b2c3d-upgrade-odoo', 'odoo', 'running']])
+        self.assert_changes_nothing(self.upgrade, 75, 'restore_in_progress', message=CopyNames(OTHER).database)
+        self.host.save_containers(restoring)
+        self.assertEqual(self.upgrade()[0], 0)
+        self.assert_upgraded()
+        self.assertEqual(self.host.containers(), restoring)
+        self.host.save_containers(services)
 
     def test_a_record_that_exists_or_lies_among_the_files_of_the_stack_is_refused(self):
         self.record_path.touch()
@@ -963,14 +985,17 @@ class TestUpgrade(UpgradeCase):
                         self.assertLess(stages.index('rm'), stages.index('drop'))
                         self.assert_another_tenant_is_kept_out(False)
 
-    def test_a_client_that_outlives_its_run_before_any_container_exists_keeps_another_tenant_out(self):
+    def test_a_client_that_outlives_its_run_before_any_container_exists_keeps_every_tenant_out(self):
         self.worked_on.append(OTHER)
+        again = ('--record', str(self.root / 'records' / 'again.json'))
         with self.stashed_copy() as put_back:
             for stage in ('object-storage', 'upgrade-odoo', 'upgrade-smoke'):
                 with self.subTest(stage=stage):
                     put_back()
                     orphan = self.run_orphaned(stage, self.upgrade)
                     self.assert_another_tenant_is_kept_out(True)
+                    for run in (self.upgrade, self.run_prepare):
+                        self.assert_changes_nothing(lambda run=run: run(*again), 75, 'restore_in_progress', message='an earlier prepare or upgrade')
                     self.end(orphan)
                     self.wait_until_ended(orphan)
                     self.assert_another_tenant_is_kept_out(False)
@@ -1130,7 +1155,7 @@ class TestUpgradeWithAi(UpgradeCase):
         available = cls.cluster.sql('postgres', "SELECT count(*) FROM pg_available_extensions WHERE name IN ('vector', 'pgcrypto')")
         if available != '2':
             message = 'the extensions of the AI schema, vector and pgcrypto, are not installed'
-            require_on_ci(False, f'{message}: the workflow step "Postgres extensions" installs them')
+            prepared.require_on_ci(False, f'{message}: the workflow step "Postgres extensions" installs them')
             raise unittest.SkipTest(message)
         cls.cluster.sql('postgres', 'CREATE ROLE liwan_ai LOGIN')
         super().make_live_database()
@@ -1380,7 +1405,7 @@ class TestUpgradeWithAi(UpgradeCase):
 
     def test_the_dump_and_the_database_say_the_same_of_an_ai_state(self):
         served = release_state.ServedRelease(COMMIT, ODOO_COMMIT, self.checkout)
-        self.assertEqual(release_state.served_ai(self.copy().stack, served), AiVersions('1', 9, 2))
+        self.assertEqual(release_state.served_stack(self.copy().stack, served), release_state.ServedStack(AiVersions('1', 9, 2), frozenset({'k1', 'k2'})))
         (self.root / 'work').mkdir()
         every = ', '.join(f'liwan_ai.{table}' for table in AI_TABLES)
         for sql, found in (('SELECT 1', AiVersions('1', 9, 1)), ('ALTER TABLE liwan_ai.ai_tenant_schema DROP COLUMN schema_version', AiVersions('1', 9, None)),
@@ -1448,7 +1473,7 @@ class TestLoggedCommand(unittest.TestCase):
             stack.run_logged(['/no/such/program'], 'stage')
 
 
-require_on_ci(shutil.which('docker'), 'the docker CLI is needed to render the stack')
+prepared.require_on_ci(shutil.which('docker'), 'the docker CLI is needed to render the stack')
 
 
 @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the stack')
@@ -1466,7 +1491,7 @@ class TestRealStack(unittest.TestCase):
         with stack_render.rendered_stack(template) as stack_file:
             subprocess.run(['docker', 'compose', '--project-directory', str(DEPLOY), '-p', PROJECT, '-f', str(stack_file), '--env-file', str(template),
                             '--env-file', str(stack_file.with_name(stack_render.SIZING_FILE)), '--profile', '*', 'config', '--format', 'json', '--output', str(compose_file)],
-                           capture_output=True, text=True, check=True, timeout=120, env={**os.environ, 'LIWAN_IMAGE_TAG': COMMIT, **changes})
+                           capture_output=True, text=True, check=True, timeout=120, env={**os.environ, 'LIWAN_IMAGE_TAG': COMMIT, 'LIWAN_SECRET_KEYS': 'k1:a-secret', **changes})
         return RuntimeConfig(PROJECT, compose_file, template, self.root)
 
     def runner(self, argv, **options):
@@ -1485,7 +1510,7 @@ class TestRealStack(unittest.TestCase):
         request = upgrade.UpgradeRequest(TENANT, runtime, self.root / 'record.json', 'operator-one', 'a test')
         served = release_state.ServedRelease(COMMIT, ODOO_COMMIT, REPO)
         run = upgrade._Upgrade(request, copy, served, dict, list, prepared.NOW, lambda: 0.0, 'host-one')
-        run.ai = release_state.served_ai(run.stack, served)
+        run.ai = release_state.served_stack(run.stack, served).ai
         return run
 
     def test_the_override_leaves_the_database_network_alone_and_no_way_out(self):

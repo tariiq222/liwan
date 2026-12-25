@@ -70,10 +70,11 @@ from deploy.restore.release_difference import ARTIFACT, artifact_facts, decide
 from deploy.restore.release_state import (
     release_facts,
     require_no_unfinished_release,
-    served_ai,
     served_release,
+    served_stack,
 )
 from deploy.restore.report import row_report
+from deploy.restore.sealed_keys import artifact_key_ids, require_keys
 from deploy.restore.stack import (
     CREATE_REFUSED,
     DB_SERVICE,
@@ -293,12 +294,13 @@ class _Prepare:
 
     def open_artifact(self, work: Path) -> _Opened:
         """Fetch the artifact and rule out what it, the running code or the bucket can refuse."""
-        ai = served_ai(self.stack, self.served)
+        serving = served_stack(self.stack, self.served)
         fetched, integrity = fetch_and_check(self.store, self.keyring, self.pin, work / 'artifact', database=self.live,
                                              runner=self.stack.runner)
         index = bucket.parse_index((fetched.artifact_dir / CONTENTS_MEMBER).read_bytes())
-        facts = artifact_facts(self.stack, fetched.artifact_dir, work, ai_served=ai is not None)
-        decision = decide(facts, release_facts(self.stack, self.served, facts, ai), ARTIFACT)
+        facts = artifact_facts(self.stack, fetched.artifact_dir, work, ai_served=serving.ai is not None)
+        decision = decide(facts, release_facts(self.stack, self.served, facts, serving.ai), ARTIFACT)
+        require_keys(artifact_key_ids(self.stack, fetched.artifact_dir, work), serving.key_ids, ARTIFACT)
         self.state = replace(self.state, upgrade_required=decision)
         target, missing = self.compare_bucket(fetched.artifact_dir, work, index)
         installed = sorted(name for name in facts.installed if name.startswith(LIWAN_MODULE_PREFIX))

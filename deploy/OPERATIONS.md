@@ -218,8 +218,10 @@ service as soon as it is recreated, before reopening writes.
    expected to be empty, and stop on any nonzero exit.
 4. Take a fresh [encrypted backup](#automated-encrypted-backups-owner-decisions-2026-11-06)
    of each tenant database. Older database backups may still need the retired
-   key; protect it off-host for those backups. After restoring one, re-add its
-   key and re-seal before serving the restored database.
+   key; protect it off-host for those backups. To bring one back with
+   [`deploy.restore`](#restore-one-workspace-on-a-shared-host-deployrestore), re-add its key first: `prepare` and
+   `upgrade` refuse the backup without it (`sealed_key_missing`). After any other restore, re-add it then. Re-seal before
+   serving the restored database.
 5. Remove the retired entry, refresh the worker copy, and recreate all readers
    together again. Verify the retired id is absent in all effective rings. Run
    the check and release smoke again per database, using the smoke's nonempty
@@ -1206,7 +1208,9 @@ Run `prepare` and `upgrade` from the served checkout (`/opt/liwan/current`): the
   for `discard`. One `prepare` or `upgrade` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. What a
   killed run left behind counts as one too: while a process, a container or a database session of another tenant's copy may still be
   writing, both commands are refused (`restore_in_progress`, exit 75) and name that copy, `liwan_copy_<digest>`. Wait for it to end, or
-  find its tenant with `status` and run `discard --copy` for it; neither command touches it, and `status` and `discard` are never kept out. `prepare` is
+  find its tenant with `status` and run `discard --copy` for it; neither command touches it, and `status` and `discard` are never kept out. A
+  process that a killed run of the same tenant left keeps both commands out too, because it may still start a container: wait for it to end,
+  or run `discard --copy`, which removes the container it works in. The `restore-db` and `restore-odoo` services count as nothing here. `prepare` is
   refused (`storage_insufficient`, also with `--dry-run`) when the finished copy would bring the Docker disk to the default level of
   the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. No
   timer measures the disk, so watch it yourself (`df -h`) for as long as a copy is kept. A dry run names a finished copy before it
@@ -1216,8 +1220,9 @@ Run `prepare` and `upgrade` from the served checkout (`/opt/liwan/current`): the
   lacks is put back; none is overwritten. The record holds the capture time, the data-loss window and `report`: the rows of every
   table that has any, live and in the copy, and how many of the live ones were created since the capture (null for a relation
   table, which carries no time). A live database that cannot be read leaves its numbers null, named in `report.unavailable`, and
-  the copy stays. `prepare` decides about the backup exactly as `upgrade` will about the copy, before a database exists, so a backup
-  it accepts is one `upgrade` accepts from the same release. `upgrade_required` holds that plan.
+  the copy stays. `prepare` decides about the modules, the AI state and the secret keys of the backup exactly as `upgrade` will about the
+  copy, before a database exists, so `upgrade` refuses none of them later from the same release and with the same Odoo key ring. How the copy
+  routes its attachments (`storage_unknown`, `storage_routed`) only `upgrade` asks. `upgrade_required` holds the plan.
 - **`upgrade`** brings the copy to the release this host serves. Run it after every `prepare` and after a release the copy has lived
   through. A copy is upgraded once by the served release before it can be used, also when every module already has the running version:
   access rules, views and scheduled jobs change without a version, and a backup does not say which release it came from. Only a copy
@@ -1271,6 +1276,7 @@ The other refusals, also before any write:
 
 | Code | What it found | What to do |
 | --- | --- | --- |
+| `sealed_key_missing` | Stored secrets are sealed under an Odoo key that has left `LIWAN_SECRET_KEYS`; the message names the key ids, and `k1` also stands for secrets from before they named their key | Put the retired key back first: add its `id:secret` pair to the ring and keep the current key id, as steps 1 and 2 of [the rotation](#rotate-odoo-stored-secret-keys) do. Then run it again. `discard` and a new `prepare` do not help |
 | `no_served_release` | The release command on this host has served no release yet, or its record names no commit | Run a release (`release.py run`), then run it again |
 | `served_release_unreadable` | The configuration or the records of the release command cannot be read | Run it as root; check `release.py status` and repair what it names |
 | `served_release_unknown` | No environment, or more than one, of the release command runs the compose project of `--runtime-config` | Give the `shared-runtime.json` of the stack; give each environment its own project |
@@ -1304,7 +1310,8 @@ record of a killed run still says `started`. A full disk does not stop `discard`
 filestore stays with it.
 
 **Half-upgraded copy.** An `upgrade` that failed, was stopped or was killed after it began leaves the copy `upgrading`. It is never
-upgraded again (`copy_half_upgraded`): run `discard --copy`, then `prepare` again. A new `prepare` alone removes it too. The live
+upgraded again (`copy_half_upgraded`): run `discard --copy`, then `prepare` again. A new `prepare` alone removes it too. When the new copy
+fails in the same way, a third one will as well: the cause is in the backup or the release, so read the log and report it. The live
 workspace is not involved. The record names the `stage` and `reason`; Odoo's output is in the private directory
 `<state dir>/.restore-copy-<digest>-*` until the discard, and it holds customer values: read it on the host and do not copy it out.
 

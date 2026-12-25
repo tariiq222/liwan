@@ -3615,7 +3615,7 @@ class ReleaseTest(unittest.TestCase):
         with backup_lock.database_lock('tenant_one'):
             self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused backup_in_progress')
-        self.assertIn('a backup of tenant_one, or a deploy.restore prepare or discard on this host, was still running', self.log_stream.getvalue())
+        self.assertIn('a backup of tenant_one, or a deploy.restore prepare, upgrade or discard on this host, was still running', self.log_stream.getvalue())
         self.assertGreaterEqual(self.now, backup_lock.BACKUP_HOLD_WAIT_SECONDS)
         self.assertFalse(self.commands('capture'))  # refused before the release's own captures, so never `backup_failed`
         self.assertFalse(any('pg_terminate_backend' in sql for sql in self.sql))
@@ -3635,7 +3635,7 @@ class ReleaseTest(unittest.TestCase):
         with backup_lock.copy_run('a_retired_tenant'):
             self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused backup_in_progress')
-        self.assertIn('a backup of liwan_control, or a deploy.restore prepare or discard on this host, was still running', self.log_stream.getvalue())
+        self.assertIn('a backup of liwan_control, or a deploy.restore prepare, upgrade or discard on this host, was still running', self.log_stream.getvalue())
         self.assertFalse(self.compose_stops())
         self.assertEqual(self.served(), OLD)
 

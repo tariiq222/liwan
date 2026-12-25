@@ -116,6 +116,15 @@ DATABASE = 'customerdb'
 PROJECT = 'liwan-shared-test'
 
 
+def require_on_ci(available: object, missing: str) -> None:
+    """Fail on CI without ``available``: there the run must not pass without the tests that need it, which are skipped elsewhere."""
+    if not available and os.environ.get('GITHUB_ACTIONS') == 'true':
+        raise AssertionError(missing)
+
+
+require_on_ci(POSTGRES_AVAILABLE and PG_DUMP and PG_RESTORE and shutil.which('node'), 'the PostgreSQL programs and node are needed by the workspace restore tests')
+
+
 def shared_dbselect():
     """The server-wide module of the shared Odoo, by path: it imports Odoo only inside the server."""
     spec = importlib.util.spec_from_file_location('liwan_shared_dbselect_prepare', REPO / 'odoo-addons/liwan_shared_dbselect/__init__.py')
@@ -247,15 +256,17 @@ class TestRestoreLock(test_backup.PipelineCase):
 class TestHelpersHold(test_backup.PipelineCase):
     def test_a_run_is_seen_by_every_other_database_for_as_long_as_one_of_its_processes_lives(self):
         self.assertEqual(databases_with_helpers(besides=DATABASE), [])
-        with helpers_hold(DATABASE) as descriptor, helpers_hold(DATABASE):
+        with helpers_hold(DATABASE) as descriptor:
             left_behind = subprocess.Popen(['sleep', '60'], pass_fds=(descriptor,))
         self.addCleanup(left_behind.wait)
         self.addCleanup(left_behind.kill)
         self.assertEqual((databases_with_helpers(besides='otherdb'), databases_with_helpers(besides=DATABASE)), ([DATABASE], []))
-        with helpers_hold(DATABASE):
-            pass
+        with self.assertRaises(RestoreBusyError), helpers_hold(DATABASE):
+            self.fail('the next run on the same database must not start')
         left_behind.kill()
         left_behind.wait()
+        with helpers_hold(DATABASE):
+            pass
         self.assertEqual(databases_with_helpers(besides='otherdb'), [])
 
     def test_a_hold_that_cannot_be_looked_at_is_not_a_free_one(self):
@@ -483,12 +494,26 @@ class config:
 
 STACK_ENVIRONMENT = {
     'odoo': {'HTTP_PROXY': 'http://odoo-egress:3128', 'HTTPS_PROXY': 'http://odoo-egress:3128', 'NO_PROXY': 'db', 'ODOO_SMTP_SERVER': 'odoo-mail',
+             'LIWAN_SECRET_KEYS': 'k2:hunter2,k1:hunter1',
              'LIWAN_SENTRY_DSN': 'https://sentry', 'LIWAN_TIKTOK_RELAY_URL': 'http://tiktok-relay:8090', 'LIWAN_AUTHENTICA_API_KEY': 'a-key', 'PASSWORD': 'hunter2'},
     'ai': {'HTTP_PROXY': 'http://ai-egress:3128', 'HTTPS_PROXY': 'http://ai-egress:3128', 'AI_DATABASE_URL': 'postgresql://liwan_ai:hunter2@db/liwan_ai',
            'AI_PLATFORM_PROVIDER_FILE': '/etc/liwan-ai/platform-provider.json'},
 }
 STACK_NETWORKS = {'odoo': ('guard_odoo', 'database', 'relay_odoo', 'odoo_egress', 'odoo_mail'), 'ai': ('guard_web', 'database', 'ai_internal')}
 IMAGES = {'odoo': f'liwan-odoo:{COMMIT}', 'ai': f'liwan-ai-service:{COMMIT}'}
+
+
+def sealed(key_id: str | None, length: int = 100) -> str:
+    """A stored secret as Odoo seals it; without a key id, as it did before the tokens named theirs."""
+    return f'{key_id}.'.removeprefix('None.') + 'gAAAAABn' + 'x' * length + '=='
+
+
+def with_ring(*key_ids: str):
+    """What makes the answer of ``compose config`` one of a stack whose Odoo has these keys."""
+    def render(document):
+        document['services']['odoo']['environment']['LIWAN_SECRET_KEYS'] = ','.join(f'{key_id}:hunter2' for key_id in key_ids)
+        return document
+    return render
 
 
 def store_name(payload: bytes) -> str:
@@ -1177,6 +1202,41 @@ class TestPrepare(PrepareCase):
                 self.capture(self.store, stamp)
                 self.assert_refused('inspect-modules failed: unreadable_answer', captured_at=stamp.strftime(STAMP_FORMAT))
                 self.cluster.sql(LIVE, "DELETE FROM ir_module_module WHERE name IS NULL OR name = 'unread'", role=ODOO_RUNTIME_ROLE)
+
+    def test_a_backup_sealed_under_a_key_that_left_the_ring_is_refused_before_a_database_exists(self):
+        self.addCleanup(self.cluster.sql, LIVE, 'DROP TABLE a_secret', ODOO_RUNTIME_ROLE)
+        self.cluster.sql(LIVE, f"CREATE TABLE a_secret (name varchar, first_enc varchar, second_enc text); INSERT INTO a_secret VALUES ('k7.gAAAAAB', '{sealed('k2')}', NULL), "
+                               f"('one', '{sealed('k0')}', '{sealed(None, 5000)}'), ('two', '', 'k8.not-a-token')", role=ODOO_RUNTIME_ROLE)
+        self.capture(self.store, NOW)
+        at = {'captured_at': NOW.strftime(STAMP_FORMAT)}
+        for ring, missing in ((('k1', 'k2'), 'k0'), (('k0', 'k2'), 'k1'), (('k2',), 'k0, k1')):
+            with self.subTest(ring=ring):
+                self.host.rendered = {'stack-services': with_ring(*ring)}
+                error = self.assert_refused(CodedRefusalError, **at)
+                self.assertEqual((error.CODE, str(error).rpartition(': ')[2]), ('sealed_key_missing', missing))
+        self.host.rendered = {'stack-services': with_ring('k0', 'k1', 'k2')}
+        self.assert_ready(self.prepare(**at))
+
+    def test_sealed_columns_or_a_key_ring_that_cannot_be_read_are_never_none(self):
+        execute = self.host.execute
+        for cut in ('', 'LIWAN_COLUMNS_LISTED\n', 'CREATE TABLE public.ir_module_module (\n    id integer\n);\n'):
+            def lying(argv, stage, kwargs, cut=cut):
+                return subprocess.CompletedProcess(argv, 0, cut, '') if stage == 'inspect-columns' else execute(argv, stage, kwargs)
+
+            with self.subTest(cut=cut), mock.patch.object(self.host, 'execute', lying):
+                self.assert_refused('inspect-columns failed: unreadable_answer')
+        for ring in ((), ('k1', 'K 2')):
+            with self.subTest(ring=ring):
+                self.host.rendered = {'stack-services': with_ring(*ring)}
+                self.assert_refused('stack-services failed: unreadable_answer')
+
+    def test_a_stack_whose_odoo_is_not_the_served_one_is_refused(self):
+        def another_odoo(document):
+            document['services']['odoo']['image'] = 'liwan-odoo:latest'
+            return document
+
+        self.host.rendered = {'stack-services': another_odoo}
+        self.assertEqual(self.assert_refused(CodedRefusalError).CODE, 'stack_not_served_release')
 
     def test_a_backup_without_a_tenant_profile_is_refused(self):
         self.addCleanup(self.cluster.sql, LIVE, 'INSERT INTO liwan_tenant_profile DEFAULT VALUES', ODOO_RUNTIME_ROLE)
@@ -2137,16 +2197,20 @@ class TestCommands(CommandCase):
                     self.record_path.unlink()
                     self.assert_the_second_tenant_is_kept_out(False)
 
-    def test_a_client_that_outlives_its_run_before_any_container_exists_keeps_another_tenant_out(self):
+    def test_a_client_that_outlives_its_run_before_any_container_exists_keeps_every_tenant_out(self):
         self.second_tenant()
         for stage in ('inspect-modules', 'create', 'unpack'):
             with self.subTest(stage=stage):
                 orphan = self.run_orphaned(stage, self.run_prepare)
                 self.assert_the_second_tenant_is_kept_out(True)
                 self.assertNotEqual(self.run_status()['state'], 'none')
+                again = ('--record', str(self.root / 'records' / 'again.json'))
+                for extra in (again, (*again, '--dry-run')):
+                    self.assert_changes_nothing(lambda extra=extra: self.run_prepare(*extra), 75, 'restore_in_progress', message='an earlier prepare or upgrade')
                 self.end(orphan)
                 self.wait_until_ended(orphan)
                 self.assert_the_second_tenant_is_kept_out(False)
+                self.assertEqual(self.run_prepare(*again, '--dry-run')[0], 0)
                 self.record_path.unlink(missing_ok=True)
                 self.assertEqual(self.run_discard()[0], 0)
                 self.record_path.unlink()
@@ -2155,7 +2219,7 @@ class TestCommands(CommandCase):
         services = self.host.containers()
         other = CopyNames(OTHER)
         for mark, state, kept_out in (*((other.container_mark, state, True) for state in ('created', 'running', 'paused', 'restarting', 'removing', 'a new state')),
-                                      ('-restore-something-', 'running', True), *((other.container_mark, state, False) for state in ('exited', 'dead')),
+                                      ('-restore-something-', 'running', False), *((other.container_mark, state, False) for state in ('exited', 'dead')),
                                       ('-restore-status-', 'running', False), (self.names.container_mark, 'running', False)):
             with self.subTest(mark=mark, state=state):
                 self.host.save_containers([*services, [f'{PROJECT}{mark}0a1b2c3d-unpack', 'db', state]])
@@ -2166,6 +2230,19 @@ class TestCommands(CommandCase):
                     self.assertEqual(self.run_prepare('--dry-run')[0], 0)
         self.host.save_containers([row for row in services if row[1] != 'db'])
         self.assert_changes_nothing(self.run_prepare, 2, message='incomplete_list')
+        self.host.save_containers(services)
+
+    def test_the_restore_services_of_the_stack_are_no_helper_of_another_copy(self):
+        """A restore from the console leaves both running, and only an operator ends them."""
+        services = self.host.containers()
+        restoring = [*services, *([f'{PROJECT}-{service}-1', service, 'running'] for service in ('restore-db', 'restore-odoo'))]
+        self.host.save_containers([*restoring, [f'{PROJECT}{CopyNames(OTHER).container_mark}0a1b2c3d-unpack', 'db', 'running']])
+        self.assert_changes_nothing(self.run_prepare, 75, 'restore_in_progress', message=CopyNames(OTHER).database)
+        self.host.save_containers(restoring)
+        self.assertEqual(self.run_prepare()[0], 0)
+        self.record_path.unlink()
+        self.assertEqual(self.run_discard()[0], 0)
+        self.assertEqual(self.host.containers(), restoring)
         self.host.save_containers(services)
 
     def test_a_server_process_that_works_in_another_copy_keeps_a_prepare_out(self):

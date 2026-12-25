@@ -69,6 +69,8 @@ RESTORE_ID_RE = re.compile(r'[0-9a-f]{32}')
 # What the names of a copy begin with, each followed by the digest of the live database's name.
 DATABASE_PREFIX, STATE_FILE_PREFIX, WORK_DIRECTORY_PREFIX = 'liwan_copy_', 'restore-copy-', '.restore-copy-'
 DIGEST_CHARACTERS = 16
+# A helper container of a copy, after the project's name. The stack's own `restore-db` and `restore-odoo` services are not one.
+COPY_CONTAINER_RE = re.compile(rf'{RESTORE_CONTAINER_MARK}([0-9a-f]{{{DIGEST_CHARACTERS}}})-')
 # A database, a state file or a work directory of a copy; not the file a state is written to before it takes its name.
 COPY_NAME_RE = re.compile(rf'(?:{DATABASE_PREFIX}(?=\w+$)|{STATE_FILE_PREFIX}(?=\w+\.json$)|{re.escape(WORK_DIRECTORY_PREFIX)}(?=\w+-))'
                           rf'([0-9a-f]{{{DIGEST_CHARACTERS}}})(?!\w)')
@@ -349,8 +351,12 @@ class WorkspaceCopy:
 
         A list without the database service, which every step works in, is not the list of the project: it proves no absence.
         """
-        prefix = f'{self.stack.runtime.project_name}{self.names.container_mark}'
-        return [name for name, _state in self._listed() if name.startswith(prefix)]
+        return [name for name, _state in self._listed() if self._copy_of(name) == self.names.digest]
+
+    def _copy_of(self, container: str) -> str | None:
+        """The digest of the copy whose helper ``container`` is, None for any other container of the project."""
+        found = COPY_CONTAINER_RE.match(container.removeprefix(self.stack.runtime.project_name))
+        return found and found[1]
 
     def _listed(self) -> list[tuple[str, str]]:
         """The name and the state of every container of the project."""
@@ -367,9 +373,10 @@ class WorkspaceCopy:
         is connected to. They are asked in that order, so nothing can appear behind the question that was just answered:
 
         1. the caller holds the host's one place (``lock.prepare_run``), so no other such run is alive;
-        2. nobody holds the helpers of another database, so no process such a run started through :class:`Stack` is alive, and none can
-           still create or start a container;
-        3. no container of another copy is in a state other than exited or dead: also one that was created and never started;
+        2. nobody holds the helpers of another database, and the caller holds those of this one alone (``lock.helpers_hold``), so no
+           process an earlier run started through :class:`Stack` is alive, and none can still create or start a container;
+        3. no container of another copy is in a state other than exited or dead: also one that was created and never started. One of
+           this copy is the caller's to remove or to refuse;
         4. no server process works in another copy or creates one. The ``db`` service runs those; no container list shows them.
 
         Neither command starts a writer with ``compose exec``. One process is outside the rule: the ``openssl`` that decrypts the
@@ -377,12 +384,10 @@ class WorkspaceCopy:
         writes into the work directory of its own copy only.
         """
         busy = {CopyNames(live).database for live in databases_with_helpers(besides=self.names.live)}
-        prefix = f'{self.stack.runtime.project_name}{RESTORE_CONTAINER_MARK}'
-        for name, state in self._listed():
-            if name.startswith(prefix) and state not in STOPPED_STATES and not name.startswith(
-                    (f'{self.stack.runtime.project_name}{STATUS_CONTAINER_MARK}', f'{self.stack.runtime.project_name}{self.names.container_mark}')):
-                busy.add(DATABASE_PREFIX + name.removeprefix(prefix).partition('-')[0])
-        busy.update(self._server_writers() - {self.names.database})
+        digests = {self._copy_of(name) for name, state in self._listed() if state not in STOPPED_STATES}
+        busy.update(f'{DATABASE_PREFIX}{digest}' for digest in digests if digest is not None)
+        busy.update(self._server_writers())
+        busy.discard(self.names.database)
         if busy:
             raise RestoreBusyError(f'a helper of another copy may still be writing: {", ".join(sorted(busy))}; try again when it has ended, or remove '
                                    'that copy with discard --copy for the tenant `status` names')

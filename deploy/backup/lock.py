@@ -13,7 +13,7 @@ Three ``flock`` files per database live in one lock directory that every party o
 * ``<db>.restore``: an exclusive, non-blocking lock of whoever makes or removes the restored copy of the database
   (:func:`restore_lock`), so two runs on one tenant never overlap: the shared hold lets them both through.
 
-* ``<db>.helpers``: held shared by a run that builds or upgrades the copy of the database, and by every process it starts
+* ``<db>.helpers``: held by a run that builds or upgrades the copy of the database, and by every process it starts
   (:func:`helpers_hold`): the descriptor is passed on, so the hold outlives a killed run for as long as one of them lives.
 
 One more file is not of a database: ``host.prepare``, the exclusive, non-blocking lock of the one run on the host that builds a
@@ -222,15 +222,16 @@ def prepare_run(db: str) -> Iterator[None]:
 
 @contextmanager
 def helpers_hold(db: str) -> Iterator[int]:
-    """A shared hold on the helpers of ``db``, as the descriptor a run hands to every process it starts (``pass_fds``).
+    """The one hold on the helpers of ``db``, as the descriptor a run hands to every process it starts (``pass_fds``).
 
-    Several may hold it: a process that a killed run of ``db`` left behind does not keep the next one out, which removes it.
+    A process that a killed run of ``db`` left behind keeps the next one out: it may still create a container, or write through one.
     """
     path = lock_directory() / f'{db}{HELPERS_SUFFIX}'
     descriptor = open_lock_file(path)
     try:
-        if not _flock(descriptor, fcntl.LOCK_SH, path):
-            raise RestoreBusyError(f'the helpers of database {db} are being looked at (lock {path}): try again')
+        if not _flock(descriptor, fcntl.LOCK_EX, path):
+            raise RestoreBusyError(f'a process of an earlier prepare or upgrade of database {db} is still running (lock {path}): try again when it '
+                                   'has ended; discard --copy removes the container it works in')
         yield descriptor
     finally:
         os.close(descriptor)

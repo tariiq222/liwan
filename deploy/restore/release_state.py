@@ -35,6 +35,7 @@ from deploy.restore.release_difference import (
     AiVersions,
     ReleaseFacts,
 )
+from deploy.restore.sealed_keys import KEY_ID_RE
 from deploy.restore.stack import (
     AI_SERVICE,
     ODOO_SERVICE,
@@ -77,6 +78,8 @@ from liwan_ai_service.contracts import AI_STATE_VERSION
 from liwan_ai_service.store import schema_version
 print(json.dumps([AI_STATE_VERSION,len(AsyncPostgresSaver.MIGRATIONS)-1,schema_version()]))
 """
+# The key ring of Odoo in the environment of its service: `id:secret` pairs, of which only the ids are read.
+SECRET_KEYS = 'LIWAN_SECRET_KEYS'
 # The image the release builds for each service whose code these commands run.
 IMAGES = {ODOO_SERVICE: 'liwan-odoo', AI_SERVICE: 'liwan-ai-service'}
 NO_NETWORK_OVERRIDE = f'services:\n  {AI_SERVICE}:\n    networks: !reset null\n    network_mode: none\n'
@@ -94,6 +97,16 @@ class ServedRelease:
     def identity(self) -> tuple[str, str]:
         """What a copy it upgraded records."""
         return self.commit, self.odoo_commit
+
+
+@dataclass(frozen=True)
+class ServedStack:
+    """What the stack of the served release runs with: the versions of its AI service, None on a host that serves no AI, and the ids of
+    the keys Odoo opens stored secrets with.
+    """
+
+    ai: AiVersions | None
+    key_ids: frozenset[str]
 
 
 def require_no_unfinished_release() -> None:
@@ -146,26 +159,32 @@ def _served_release(paths: Paths, project_name: str) -> ServedRelease:
     return ServedRelease(commit, odoo_commit, checkout)
 
 
-def served_ai(stack: Stack, served: ServedRelease) -> AiVersions | None:
-    """The versions of an AI state the ``ai`` service of the release works with, None on a host that serves no AI.
+def served_stack(stack: Stack, served: ServedRelease) -> ServedStack:
+    """What the stack runs, once each service whose code these commands run is proven to be the one of the served release.
 
-    A stack without that service, or without a database for it, serves none, as the release command reads it. The whole stack is
+    A stack without an ``ai`` service, or without a database for it, serves no AI, as the release command reads it. The whole stack is
     rendered for that: an answer that shows Odoo's service is one that would show this one. It holds the secrets of the stack, and
-    nothing of it is kept or shown.
+    nothing of it but the ids of the key ring is kept or shown.
     """
     try:
         services = json.loads(stack.run([*stack.runtime.compose(), '--profile', '*', 'config', '--format', 'json'], SERVICES_STAGE))['services']
-        ai = services.get(AI_SERVICE)
-        readable = ODOO_SERVICE in services
+        odoo, ai = services[ODOO_SERVICE], services.get(AI_SERVICE)
+        odoo_image, key_ids = odoo['image'], [entry.partition(':')[0].strip() for entry in odoo['environment'][SECRET_KEYS].split(',')]
+        readable = all(map(KEY_ID_RE.fullmatch, key_ids))
         serves = ai is not None and bool(ai['environment'].get(AI_DATABASE_URL_KEY))
         image = ai['image'] if serves else None
     except (ValueError, TypeError, KeyError, AttributeError):
         readable = False
     if not readable:
         raise RestoreStageError(SERVICES_STAGE, 'unreadable_answer')
-    if not serves:
-        return None
-    require_served_image(AI_SERVICE, image, served)
+    require_served_image(ODOO_SERVICE, odoo_image, served)
+    if serves:
+        require_served_image(AI_SERVICE, image, served)
+    return ServedStack(_ai_versions(stack) if serves else None, frozenset(key_ids))
+
+
+def _ai_versions(stack: Stack) -> AiVersions:
+    """The versions of an AI state the ``ai`` service works with, read in its image."""
     name = stack.container_name(AI_STAGE)
     argv = [*stack.runtime.compose(), '--file', '-', 'run', '--rm', '--no-deps', '--pull', 'never', '-T', '--name', name,
             '--entrypoint', 'python', AI_SERVICE, '-c', AI_VERSIONS_SCRIPT]

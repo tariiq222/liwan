@@ -7,11 +7,13 @@ and from a database, is shown by the tests of ``prepare`` and ``upgrade``, which
 from __future__ import annotations
 
 import ast
+import base64
 import re
 import sys
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +22,7 @@ from deploy.restore import (
     cli,  # noqa: F401 - imports every module that can refuse
     release_difference,
     release_state,
+    sealed_keys,
     upgrade,
 )
 from deploy.restore.release_difference import (
@@ -271,6 +274,23 @@ class TestRealRelease(unittest.TestCase):
                     path.write_text(f'{release_state.REMOVED_ADDONS_NAME} = {value}\n', encoding='utf-8')
                     self.assertIsNone(release_state._removed_addons(Path(checkout)))
 
+    def test_every_sealed_field_is_a_column_the_key_check_reads(self):
+        found = set()
+        for path in (path for root in ('odoo-addons', 'vendor/odoo-addons') for path in (REPO / root).rglob('*.py') if 'tests' not in path.parts):
+            text = path.read_text(encoding='utf-8')
+            if '_liwan_sealed_fields = ' in text:
+                found |= sealed_fields(ast.parse(text), path)
+        self.assertLessEqual({'value_enc', 'secret_current_enc', 'liwan_moyasar_webhook_secret_enc'}, found)
+        self.assertEqual({name for name in found if not name.endswith(sealed_keys.SEALED_SUFFIX)}, set())
+
+    def test_the_key_check_reads_a_secret_as_odoo_seals_it(self):
+        secret_box = (REPO / 'odoo-addons/liwan_core/models/secret_box.py').read_text(encoding='utf-8')
+        self.assertIn(f"KEY_ID = re.compile(r'{sealed_keys.KEY_ID_RE.pattern}')\n", secret_box)
+        self.assertIn(f"KEYS_ENV = '{release_state.SECRET_KEYS}'\n", secret_box)
+        self.assertIn(f"else f'{sealed_keys.UNLABELLED_KEY_ID}.{{token}}'\n", (REPO / 'odoo-addons/liwan_core/models/sealed_mixin.py').read_text(encoding='utf-8'))
+        token = base64.urlsafe_b64encode(b'\x80' + int(datetime(2100, 1, 1, tzinfo=timezone.utc).timestamp()).to_bytes(8, 'big')).decode()
+        self.assertTrue(token.startswith(sealed_keys.TOKEN_START))
+
     def test_the_ai_tables_are_those_of_the_first_schema_version(self):
         store = (REPO / 'apps/ai-service/src/liwan_ai_service/store.py').read_text(encoding='utf-8')
         query = store[store.index('TENANT_TABLES_QUERY = ('):]
@@ -278,6 +298,24 @@ class TestRealRelease(unittest.TestCase):
         self.assertLessEqual(set(AI_TABLES), set(running))  # a later version may have more of them
         self.assertEqual(running[-1], AI_TABLES[-1], 'the marker of the versions is the last one written')
         self.assertIn(f'BASELINE_SCHEMA_VERSION = {FIRST_AI_SCHEMA}\n', store)
+
+
+def sealed_fields(module: ast.Module, path: Path) -> set[str]:
+    """The names the models of a file declare as sealed; a way of writing them that is not read here fails the test."""
+    maps = {target.id: node.value for node in module.body if isinstance(node, ast.Assign) for target in node.targets if isinstance(target, ast.Name)}
+
+    def names(node: ast.expr, read) -> set[str]:
+        match node:
+            case ast.Dict():
+                return set().union(*(names(value, read) if key is None else {read(key, value)} for key, value in zip(node.keys, node.values, strict=True)))
+            case ast.Name(id=name) if name in maps:
+                return names(maps[name], read)
+            case ast.Call(func=ast.Attribute(value=ast.Name(id='dict'), attr='fromkeys'), args=[ast.Call(func=ast.Attribute(value=fields, attr='values')), _]):
+                return names(fields, lambda _key, value: ast.literal_eval(value))
+        raise AssertionError(f'{path}:{node.lineno}: sealed fields this test cannot read')
+
+    declared = [node.value for node in ast.walk(module) if isinstance(node, ast.Assign) and [getattr(target, 'id', None) for target in node.targets] == ['_liwan_sealed_fields']]
+    return set().union(*(names(value, lambda key, _value: ast.literal_eval(key)) for value in declared))
 
 
 # Named refusals of the backup that no command of a restore can answer: a capture's, and `restore-original`'s.
