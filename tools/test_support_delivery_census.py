@@ -58,7 +58,6 @@ AT_SOURCE = 'excluded at the source'
 AT_CALL = 'excluded at the call'          # the calling function itself leaves support out
 FORWARDS = 'only forwards'                # its own callers count too, and are declared
 NOT_SUPPORT = 'support cannot be there'   # `why` says what makes it impossible, or whom the customer named
-OPEN_S1B = 'open in S1b'                  # support can still be reached, or is left out by accident; closed by part S1b
 
 
 class Declared(NamedTuple):
@@ -192,22 +191,22 @@ DECLARED = {
         NOT_SUPPORT, 'the agents reply to conversations, a permission the support role does not hold'),
     'liwan_integrations_notify/models/endpoint_disabled.py::LiwanIntegrationsEndpointDisabled._liwan_notify_endpoint_disabled':
         Declared(AT_CALL),
-    # part S1b: these files are its own to close
-    'liwan_ai_notify/models/limit_warning.py::LiwanAiLimitAudit._liwan_deliver_warnings': Declared(
-        OPEN_S1B, 'support is left out only because it holds the settings group by implication, not as a direct member'),
+    # AI, CRM, support desk and calls
+    'liwan_ai_notify/models/limit_warning.py::LiwanAiLimitAudit._liwan_deliver_warnings': Declared(AT_CALL),
     'liwan_crm/models/crm_lead_flow.py::CrmLeadFlow._liwan_notify_assigned': Declared(
-        OPEN_S1B, 'tells the owner of an opportunity without asking whether it is support'),
-    'liwan_crm/models/crm_lead_flow.py::CrmLeadFlow._liwan_notify_managers': Declared(
-        OPEN_S1B, 'tells whoever may assign opportunities, chosen without the shared helper'),
+        AT_SOURCE, 'tells who was just given an opportunity, and nobody else may own one',
+        guard='_liwan_may_own', where='liwan_crm/models/distribution.py'),
+    'liwan_crm/models/crm_lead_flow.py::CrmLeadFlow._liwan_notify_managers': Declared(AT_CALL),
     'liwan_crm/models/followup.py::LiwanCrmFollowup._liwan_ring': Declared(
-        OPEN_S1B, 'tells the owner of an opportunity without asking whether it is support'),
+        AT_SOURCE, 'its one caller leaves out the opportunities support still holds',
+        guard='_liwan_ring_due_follow_ups', where='liwan_crm/models/followup.py'),
     'liwan_helpdesk/models/helpdesk_service.py::LiwanHelpdeskService._liwan_notify': Declared(
-        OPEN_S1B, 'tells the assignee, and the assignee check accepts any internal user of the company'),
-    'liwan_helpdesk/models/helpdesk_cron.py::LiwanHelpdeskCron._liwan_close_ticket': Declared(
-        OPEN_S1B, 'tells the assignee and the requester of a ticket without asking whether they are support'),
+        AT_SOURCE, 'tells the assignee, whom its callers take from the staff of the desk',
+        guard='_liwan_staff', where='liwan_helpdesk/models/helpdesk_service.py'),
+    'liwan_helpdesk/models/helpdesk_cron.py::LiwanHelpdeskCron._liwan_close_ticket': Declared(AT_CALL),
     'liwan_helpdesk/models/helpdesk_service.py::LiwanHelpdeskService._liwan_mail_customer': Declared(NOT_SUPPORT, CUSTOMER_ADDRESS),
     'liwan_telephony/models/telephony_report_schedule.py::LiwanOSTelephonyReportSchedule._liwan_queue_due': Declared(
-        OPEN_S1B, 'mails the named recipients, and the recipient check accepts any reader of the reports'),
+        AT_SOURCE, guard='_liwan_recipient_allowed', where='liwan_telephony/models/telephony_report_service.py'),
     # same name, other method
     'liwan_inbox/models/message_outbox.py::LiwanInboxMessageOutbox._liwan_run_outbox': Declared(
         NOT_SUPPORT, OTHER_METHOD + 'hands a customer message to its channel'),
@@ -405,10 +404,8 @@ def declaration_problem(key, item, by_key):
         return f'declared "{AT_CALL}" and no longer reads the support group'
     if item.way == AT_SOURCE:
         return source_problem(key, item, by_key)
-    if item.way in (NOT_SUPPORT, OPEN_S1B) and not item.why:
+    if item.way == NOT_SUPPORT and not item.why:
         return f'declared "{item.way}" without a reason'
-    if item.way == OPEN_S1B and any(names_support(function) for function in with_callees(key, by_key)):
-        return f'declared "{OPEN_S1B}" and reads the support group now: declare how it leaves support out'
     return None
 
 
@@ -565,16 +562,6 @@ class SupportDeliveryCensusTest(unittest.TestCase):
                 self.assertEqual(len(found), 1 if expected else 0, found)
                 if expected:
                     self.assertIn(expected, found[0])
-
-    def test_an_open_row_fails_once_its_function_reads_the_support_group(self):
-        key = 'liwan_probe/models/probe.py::Probe.ring'
-        send = "self.env['liwan.notify.service']._liwan_deliver('m', 1, 'k', user, 'b')\n"
-        still_open = f'class Probe:\n    def ring(self, user):\n        {send}'
-        closed = f'class Probe:\n    def ring(self, user):\n        if not service._liwan_is_vendor_support(user):\n            {send}'
-        declared = {key: Declared(OPEN_S1B, 'asks nobody')}
-        self.assertEqual(self.check(still_open, declared), [])
-        (problem,) = self.check(closed, declared)
-        self.assertIn('reads the support group now', problem)
 
 
 if __name__ == '__main__':
