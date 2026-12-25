@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CustomerPickListSchema, CustomerSchema } from '@liwan/contracts'
+import { CustomerListSchema, CustomerPickListSchema, CustomerSchema, TrackingHistoryPageSchema } from '@liwan/contracts'
 import { handleCustomers } from '../../../../e2e/customers-mock-routes.mjs'
 
 // The customers mock answers the pick list in the contract's shape, so the pickers cannot drift from the server.
@@ -69,5 +69,23 @@ describe('customers mock identity', () => {
     expect((await send('PATCH', '/api/v1/customers/1', { address: { country_id: 999 } })).body).toMatchObject({ field: 'address.country_id' })
     expect((await send('PATCH', '/api/v1/customers/1', { address: { floor: '2' } })).body).toMatchObject({ code: 'unknown_field' })
     expect((await send('PATCH', '/api/v1/customers/4', { tax_number: '1' })).body).toMatchObject({ code: 'invalid', field: 'tax_number' })
+  })
+})
+
+describe('customers mock responsible employee', () => {
+  it('answers a strict list and filters it by owner, including nobody', async () => {
+    const ids = async (query: string) => CustomerListSchema.parse((await send('GET', `/api/v1/customers${query}`)).body).items.map(item => item.id)
+    expect(await ids('')).toEqual([1, 2, 3])
+    expect(await ids('?owner_id=5')).toEqual([1])
+    expect(await ids('?owner_id=none')).toEqual([2])
+  })
+
+  it('changes and clears the owner, records each change newest first, and refuses an unknown user', async () => {
+    expect((await send('PATCH', '/api/v1/customers/3', { owner_id: 99 })).body).toMatchObject({ code: 'invalid', field: 'owner_id' })
+    expect(CustomerSchema.parse((await send('PATCH', '/api/v1/customers/3', { owner_id: 5 })).body).owner?.user_id).toBe(5)
+    expect(CustomerSchema.parse((await send('PATCH', '/api/v1/customers/3', { owner_id: null })).body).owner).toBeNull()
+    const page = TrackingHistoryPageSchema.parse((await send('GET', '/api/v1/customers/3/history?limit=1')).body)
+    expect(page.total).toBe(2)
+    expect(page.items[0]?.changes[0]).toMatchObject({ old: 'نورة الحربي', new: '', old_id: 5, new_id: null })
   })
 })

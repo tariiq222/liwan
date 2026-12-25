@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { Customer } from '@liwan/contracts'
-import { CUSTOMER_LIST_KEYS, CUSTOMER_PAGE_SIZE, CUSTOMERS_LIST_PATH, parseCustomerListQuery } from '@/composables/customers/customerListParams'
+import { CUSTOMER_LIST_KEYS, CUSTOMER_PAGE_SIZE, CUSTOMERS_LIST_PATH, NO_OWNER, parseCustomerListQuery } from '@/composables/customers/customerListParams'
 import { useCustomers } from '@/composables/customers/useCustomers'
 import { listLocation, safeListReturnTo, useLastPageClamp, useRouteListFilters } from '@/composables/useRouteListFilters'
 import CustomerTable from './CustomerTable.vue'
 
-// The body of the customers page: the filter bar (search and the archived switch), then the table in one card with its
+// The body of the customers page: the filter bar (search, the responsible employee and the archived switch), then the table in one card with its
 // pager. The filters live in the URL query, so a record and the browser's Back return to the same list. `background` is
 // the list behind the create panel: it reads its filters from the panel's returnTo. The page owns the SharedListPage shell.
 const props = defineProps<{ background?: boolean }>()
@@ -24,7 +24,7 @@ const kpiTotal = computed(() => (query.isPlaceholderData.value ? undefined : que
 watch(kpiTotal, value => emit('update:total', value), { immediate: true })
 const pages = computed(() => Math.max(1, Math.ceil(total.value / CUSTOMER_PAGE_SIZE)))
 useLastPageClamp({ page: () => state.value.page, total: () => query.data.value?.total, pageSize: CUSTOMER_PAGE_SIZE })
-const activeCount = computed(() => Number(Boolean(state.value.q)))
+const activeCount = computed(() => Number(Boolean(state.value.q)) + Number(state.value.owner !== null))
 const backTo = computed(() => listLocation(CUSTOMERS_LIST_PATH, CUSTOMER_LIST_KEYS, filterQuery.value, route.hash))
 const recordTo = (customer: Customer) => ({ path: `${CUSTOMERS_LIST_PATH}/${customer.id}`, query: { returnTo: backTo.value } })
 
@@ -33,7 +33,14 @@ const scopes = computed(() => [
   { value: 'archived', label: t('customers.status.archived') },
 ])
 function setScope(value: string | number) { void update({ archived: value === 'archived' ? '1' : undefined, page: undefined }) }
-function clearFilters() { search.value = ''; void update({ q: undefined, page: undefined }) }
+// One filter with two controls: an employee, or "nobody responsible"; choosing one replaces the other.
+const ownerId = computed(() => (typeof state.value.owner === 'number' ? state.value.owner : null))
+const knownOwners = computed(() => items.value.flatMap(customer => (customer.owner ? [{ id: customer.owner.user_id, name: customer.owner.name }] : [])))
+function setOwner(value: number | typeof NO_OWNER | number[] | null) {
+  const owner = typeof value === 'number' || value === NO_OWNER ? String(value) : undefined
+  void update({ owner_id: owner, page: undefined })
+}
+function clearFilters() { search.value = ''; void update({ q: undefined, owner_id: undefined, page: undefined }) }
 const emptyText = computed(() => t(activeCount.value ? 'app.noResults' : state.value.archived ? 'customers.emptyArchived' : 'customers.empty'))
 </script>
 
@@ -48,6 +55,8 @@ const emptyText = computed(() => t(activeCount.value ? 'app.noResults' : state.v
               <UInput v-model="search" class="w-full" icon="i-lucide-search" :placeholder="t('customers.search')" :aria-label="t('customers.search')" :disabled="!hydrated" data-testid="customers-search" />
             </form>
           </template>
+          <SharedPersonPicker class="w-full md:w-48" :model-value="ownerId" value-key="user_id" :known="knownOwners" :placeholder="t('customers.anyOwner')" :aria-label="t('customers.owner')" :disabled="!hydrated" data-testid="customers-owner-filter" @update:model-value="setOwner" />
+          <USwitch :model-value="state.owner === NO_OWNER" :label="t('customers.noOwner')" :disabled="!hydrated" data-testid="customers-no-owner-filter" @update:model-value="on => setOwner(on ? NO_OWNER : null)" />
           <template #view>
             <SharedSegmentedControl data-testid="customers-scope" :label="t('customers.columns.status')" :items="scopes" :model-value="state.archived ? 'archived' : 'active'" @update:model-value="setScope" />
           </template>

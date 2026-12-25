@@ -21,6 +21,9 @@
     "restoreHint": "The customer returns to the list.",
     "rowActions": "Actions for customer {name}",
     "sharedByAllBranches": "Shared by every branch",
+    "owner": "Responsible employee",
+    "noOwner": "No responsible employee",
+    "anyOwner": "Any responsible employee",
     "kpi": {
       "label": "Customer metrics",
       "total": "Total",
@@ -42,7 +45,15 @@
       "person": "Individual",
       "company": "Company"
     },
+    "history": {
+      "title": "Responsibility history",
+      "empty": "No changes yet.",
+      "change": "From {from} to {to}",
+      "unknownAuthor": "Unknown",
+      "footer": "No changes | Showing {shown} of {total} change | Showing {shown} of {total} changes"
+    },
     "record": {
+      "since": "Customer since",
       "details": "Customer details",
       "parent": "Parent company",
       "scope": "Owning branch",
@@ -52,6 +63,8 @@
       "noLogo": "No logo"
     },
     "form": {
+      "removeOwner": "Remove the responsible employee",
+      "ownerRefused": "Choose an active employee of this company",
       "identity": "Identity",
       "identityHint": "The name and contact details your team relies on.",
       "name": "Name",

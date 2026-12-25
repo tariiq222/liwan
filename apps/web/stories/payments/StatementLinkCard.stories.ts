@@ -13,7 +13,7 @@ const meta = {
   component: StatementLinkCard,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/customers/[id].vue:109', 'رابط كشف حساب العميل في سجله: إنشاء ونسخ وتغيير وإيقاف.'),
+    ...storyContext('apps/web/app/pages/customers/[id].vue:111', 'رابط كشف حساب العميل في سجله: إنشاء ونسخ وتغيير وإيقاف.'),
     ...link({ customer_id: 5, issued_at: '2026-10-31T10:15:00Z', path: '/pay/statement/3?access_token=tok-3' }),
   },
   args: { customerId: 5 },

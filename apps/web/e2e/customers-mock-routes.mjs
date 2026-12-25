@@ -9,6 +9,8 @@
 //    answers 409 `sharing_transfer_required`; removing a field, or an option of a selection or tags field, that
 //    customers hold answers 409 `custom_field_values_exist` with the counts (`fields` and `options`) until the write
 //    carries `confirm_field_removal`, which then clears the values;
+//  - `owner_id` names one of the two employees of the mock's people list (422 on `owner_id`), filters the list and the export
+//    (`none` for customers without one), and every change of it on an existing customer is kept for `GET .../history`;
 //  - `is_company=true|false` on the list is a strict filter; `parent_id` must name a company customer (422 on `parent_id`);
 //  - the settings countries (`/api/v1/customers/settings/countries`, `customers.manage` or `customers.settings.manage`) are a fixed list, and
 //    `phone_country_id: null` means the main company's country (Saudi Arabia here);
@@ -37,6 +39,9 @@ const PICK_PATH = '/api/v1/customers/pick'
 // The applications' capabilities the pick list registers, beside `customers.read`.
 const PICK_CAPABILITIES = ['customers.read', 'sales.quotations.manage']
 const EXPORT_PATH = '/api/v1/customers/export'
+// The employees a customer can be given to; they are the ones `/api/v1/people` answers in the mock stack.
+const OWNERS = [{ id: 5, name: 'نورة الحربي', user_id: 5 }, { id: 6, name: 'سارة محمد', user_id: 6 }]
+const AUTHOR = { id: 40, name: 'أحمد العتيبي' }
 const E164 = /^\+[1-9]\d{6,14}$/
 const COMPANY = { id: 1, name: 'ليوان' }
 const PRIVACY_PATH = /^\/api\/v1\/customers\/(\d+)\/privacy\/(erase-preview|erase|export)$/
@@ -66,11 +71,16 @@ const freshSettings = () => ({
   field_limits: LIMITS,
   revision: 1,
 })
+/** One history entry of a change of owner; `id` orders the entries of one customer. */
+function ownerChange(id, before, after, at) {
+  return { id, author: AUTHOR, at, changes: [{ field: 'owner_id', label: 'الموظف المسؤول', old: before?.name ?? '', new: after?.name ?? '', old_id: before?.user_id ?? null, new_id: after?.user_id ?? null }] }
+}
+
 const freshCustomers = () => [
-  { id: 1, name: 'منى العتيبي', phone: '+966500000001', email: 'mona@example.com', is_company: false, parent: null, active: true, company: COMPANY, values: { city: 'الرياض', vip: true, tier: 'gold' } },
-  { id: 2, name: 'مؤسسة النخيل', phone: '+966500000002', email: null, is_company: true, parent: null, active: true, company: null, values: { city: 'جدة' }, external_ref: 'CUS-0002', legal_name: 'مؤسسة النخيل للتجارة', tax_number: '300000000000003', commercial_registration: '1010000002', has_logo: true, address: { street: 'طريق الملك فهد', street2: null, city: 'جدة', zip: '21442', country: { id: 191, name: 'المملكة العربية السعودية' } } },
-  { id: 3, name: 'خالد الشهري', phone: '+966500000001', email: null, is_company: false, parent: null, active: true, company: COMPANY, values: {} },
-  { id: 4, name: 'سارة الحربي', phone: null, email: 'sara@example.com', is_company: false, parent: { id: 2, name: 'مؤسسة النخيل' }, active: false, company: COMPANY, values: {} },
+  { id: 1, name: 'منى العتيبي', phone: '+966500000001', email: 'mona@example.com', is_company: false, parent: null, owner: OWNERS[0], created_at: '2026-03-12T08:00:00Z', history: [ownerChange(1, null, OWNERS[0], '2026-06-15T07:45:00Z')], active: true, company: COMPANY, values: { city: 'الرياض', vip: true, tier: 'gold' } },
+  { id: 2, name: 'مؤسسة النخيل', phone: '+966500000002', email: null, is_company: true, parent: null, owner: null, created_at: '2026-04-02T08:00:00Z', history: [], active: true, company: null, values: { city: 'جدة' }, external_ref: 'CUS-0002', legal_name: 'مؤسسة النخيل للتجارة', tax_number: '300000000000003', commercial_registration: '1010000002', has_logo: true, address: { street: 'طريق الملك فهد', street2: null, city: 'جدة', zip: '21442', country: { id: 191, name: 'المملكة العربية السعودية' } } },
+  { id: 3, name: 'خالد الشهري', phone: '+966500000001', email: null, is_company: false, parent: null, owner: OWNERS[1], created_at: '2026-04-18T08:00:00Z', history: [], active: true, company: COMPANY, values: {} },
+  { id: 4, name: 'سارة الحربي', phone: null, email: 'sara@example.com', is_company: false, parent: { id: 2, name: 'مؤسسة النخيل' }, owner: null, created_at: '2026-05-20T08:00:00Z', history: [], active: false, company: COMPANY, values: {} },
 ]
 let settings = freshSettings()
 let customers = freshCustomers()
@@ -106,7 +116,7 @@ function emptyValue(type) {
 const EMPTY_ADDRESS = { street: null, street2: null, city: null, zip: null, country: null }
 
 function dump(customer) {
-  const { values, ...rest } = customer
+  const { values, history: _history, ...rest } = customer
   return {
     external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, has_logo: false,
     ...rest, address: { ...EMPTY_ADDRESS, ...rest.address }, erased: isErased(customer), properties: settings.fields.map(field => ({ ...field, value: field.key in values ? values[field.key] : emptyValue(field.type) })) }
@@ -175,7 +185,16 @@ function parseIdentity(body, current, parent) {
   return { stored }
 }
 
+/** The owner an `owner_id` names: null clears it; anyone but an employee of the list is refused on the field. */
+function resolveOwner(ownerId) {
+  if (ownerId === null) return { ref: null }
+  const owner = OWNERS.find(candidate => candidate.user_id === ownerId)
+  return owner ? { ref: owner } : { failure: refusal(422, 'invalid', 'the responsible employee is not valid', { field: 'owner_id' }) }
+}
+
 function matches(customer, url) {
+  const ownerId = url.searchParams.get('owner_id')
+  if (ownerId !== null && (ownerId === 'none' ? customer.owner !== null : customer.owner?.user_id !== Number(ownerId))) return false
   const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
   const archived = url.searchParams.get('archived') === 'true'
   if (customer.active === archived) return false
@@ -193,7 +212,7 @@ function resolveParent(parentId) {
 }
 
 function create(body) {
-  const unknown = Object.keys(body).find(key => !['name', 'phone', 'email', 'is_company', 'parent_id', 'properties', 'create_new', ...Object.keys(IDENTITY_LIMITS), 'address', 'logo'].includes(key))
+  const unknown = Object.keys(body).find(key => !['name', 'phone', 'email', 'is_company', 'parent_id', 'owner_id', 'properties', 'create_new', ...Object.keys(IDENTITY_LIMITS), 'address', 'logo'].includes(key))
   if (unknown) return refusal(422, 'unknown_field', `field ${unknown} is not writable`, { field: unknown })
   if (typeof body.name !== 'string' || !body.name.trim()) return refusal(422, 'invalid', 'a name is required', { field: 'name' })
   const isCompany = body.is_company === true
@@ -210,9 +229,11 @@ function create(body) {
   if (parent.failure) return parent.failure
   const identity = parseIdentity(body, { id: null, parent: null, address: {} }, parent.ref)
   if (identity.failure) return identity.failure
+  const owner = resolveOwner(body.owner_id ?? null)
+  if (owner.failure) return owner.failure
   const customer = {
     ...identity.stored,
-    id: nextId++, name: body.name.trim(), phone, email: body.email ?? null, is_company: isCompany, parent: parent.ref, active: true,
+    id: nextId++, name: body.name.trim(), phone, email: body.email ?? null, is_company: isCompany, parent: parent.ref, owner: owner.ref, created_at: new Date().toISOString(), history: [], active: true,
     company: settings.sharing === 'establishment' ? null : COMPANY, values: body.properties ?? {},
   }
   customers = [...customers, customer]
@@ -231,16 +252,22 @@ function patch(customer, body) {
     if (!phone) return refusal(422, 'invalid_phone', 'the phone number is not valid', { field: 'phone' })
     body = { ...body, phone }
   }
-  const { properties, parent_id: parentId, logo: _logo, address: _address, ...identity } = body
+  const { properties, parent_id: parentId, owner_id: ownerId, logo: _logo, address: _address, ...identity } = body
   const parent = parentId === undefined ? { ref: customer.parent } : resolveParent(parentId)
   if (parent.failure) return parent.failure
   const parsed = parseIdentity(body, customer, parent.ref)
   if (parsed.failure) return parsed.failure
+  const owner = ownerId === undefined ? { ref: customer.owner } : resolveOwner(ownerId)
+  if (owner.failure) return owner.failure
   for (const key of Object.keys(IDENTITY_LIMITS)) delete identity[key]
   if (parent.ref && !customer.parent && holdsIdentity({ ...customer, ...parsed.stored })) {
     return refusal(422, 'invalid', 'clear the company identity before making this customer a contact', { field: 'parent_id' })
   }
   customer.parent = parent.ref
+  if (owner.ref?.user_id !== customer.owner?.user_id) {
+    customer.history = [ownerChange(customer.history.length + 1, customer.owner, owner.ref, new Date().toISOString()), ...customer.history]
+    customer.owner = owner.ref
+  }
   Object.assign(customer, identity, parsed.stored, { values: { ...customer.values, ...(properties ?? {}) } })
   return { status: 200, body: dump(customer) }
 }
@@ -357,7 +384,7 @@ export async function handleCustomers(req, res, path, url, { json, readBody }) {
     json(res, 200, {})
     return true
   }
-  const record = path.match(/^\/api\/v1\/customers\/(\d+)(?:\/(archive|restore))?$/)
+  const record = path.match(/^\/api\/v1\/customers\/(\d+)(?:\/(archive|restore|history))?$/)
   const privacy = path.match(PRIVACY_PATH)
   if (path === PICK_PATH && req.method === 'GET') {
     const pickCaps = capabilitiesForRequest(req.headers.cookie, PICK_CAPABILITIES)
@@ -432,6 +459,15 @@ export async function handleCustomers(req, res, path, url, { json, readBody }) {
   }
   if (!record) return false
   const customer = customers.find(candidate => candidate.id === Number(record[1]))
+  if (record[2] === 'history') {
+    if (req.method !== 'GET') return false
+    if (!need('customers.read')) return true
+    const limit = Number(url.searchParams.get('limit') ?? 25)
+    const offset = Number(url.searchParams.get('offset') ?? 0)
+    if (!customer) send(refusal(404, 'not_found', 'not found'))
+    else send({ status: 200, body: { items: customer.history.slice(offset, offset + limit), total: customer.history.length } })
+    return true
+  }
   if (record[2] === 'archive' || record[2] === 'restore') {
     if (req.method !== 'POST' || !need('customers.manage')) return req.method === 'POST'
     if (!customer) send(refusal(404, 'not_found', 'not found'))

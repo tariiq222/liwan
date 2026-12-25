@@ -33,6 +33,11 @@ const name = ref('')
 const phone = ref('')
 const email = ref('')
 const isCompany = ref(false)
+// The responsible employee. It is sent only when the user changed it: the server refuses to take again one who no longer qualifies.
+const ownerId = ref<number | null>(null)
+let savedOwnerId: number | null = null
+const knownOwner = computed(() => props.customer?.owner ? [{ id: props.customer.owner.user_id, name: props.customer.owner.name }] : [])
+function chooseOwner(value: number | number[] | null) { ownerId.value = typeof value === 'number' ? value : null }
 const companySearch = ref('')
 const companyTerm = refDebounced(companySearch, 250)
 const companies = useCustomerCompanies(companyTerm)
@@ -48,7 +53,7 @@ watch(name, () => { nameError.value = undefined })
 
 const savedState = ref('')
 const logoState = (logo: CustomerIdentityDraft['logo']) => logo.kind === 'set' ? logo.image.data.length : logo.kind
-const snapshot = () => JSON.stringify([name.value, phone.value, email.value, isCompany.value, parentId.value, { ...identity.value, logo: logoState(identity.value.logo) }])
+const snapshot = () => JSON.stringify([name.value, phone.value, email.value, isCompany.value, parentId.value, ownerId.value, { ...identity.value, logo: logoState(identity.value.logo) }])
 const dirty = computed(() => savedState.value !== snapshot() || customDirty.value)
 // A refetch hands the form the same customer again: it must not wipe what the user typed, so the draft is replaced only
 // for another customer or while nothing was typed.
@@ -62,6 +67,8 @@ watch(() => props.customer, (customer, previous) => {
   syncedInitialPhone = customer ? '' : (props.initialPhone ?? '')
   email.value = customer?.email ?? ''
   parentId.value = customer?.parent?.id ?? null
+  savedOwnerId = customer?.owner?.user_id ?? null
+  ownerId.value = savedOwnerId
   isCompany.value = customer ? customer.is_company : kind.value.isCompany
   identity.value = identityDraftOf(customer)
   savedState.value = snapshot()
@@ -81,6 +88,7 @@ const conflict = ref<CustomerCandidate[] | null>(null)
 const errorMessage = computed(() => formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
 const phoneError = computed(() => (customerFormField(formError.value) === 'phone' ? t('customers.form.invalidPhone') : undefined))
 const parentError = computed(() => (customerFormField(formError.value) === 'parent_id' ? t('customers.form.parentRefused') : undefined))
+const ownerError = computed(() => (customerFormField(formError.value) === 'owner_id' ? t('customers.form.ownerRefused') : undefined))
 const kindError = computed(() => (customerFormField(formError.value) === 'is_company' ? t('customers.form.partyKindNotAllowed') : undefined))
 // A refusal that belongs to a field on the form is shown at that field; any other one stays at the top of the form.
 const alertVisible = computed(() => topAlertVisible(formError.value, { kind: kind.value.canChoose, parent: parentOffered.value, identity: identityOffered.value }, Object.keys(customErrors.value).length > 0))
@@ -113,6 +121,7 @@ const draftOf = (): CustomerDraft => ({
   isCompany: effectiveIsCompany.value,
   canChoosePartyKind: kind.value.canChoose,
   parentId: parentId.value,
+  ownerId: ownerId.value === savedOwnerId ? undefined : ownerId.value,
   changedFields: customChanged.value,
   identity: identityOffered.value ? identity.value : null,
 })
@@ -204,6 +213,12 @@ function openExisting(id: number) {
         </UFormField>
         <UFormField :label="t('customers.form.email')" name="customer-email">
           <UInput id="customer-email" v-model="email" dir="ltr" type="email" class="w-full" :disabled="disabled" data-testid="customer-email" />
+        </UFormField>
+        <UFormField :label="t('customers.owner')" name="customer-owner" :error="ownerError">
+          <div class="flex min-w-0 items-center gap-1">
+            <SharedPersonPicker id="customer-owner" :model-value="ownerId" value-key="user_id" :known="knownOwner" :placeholder="t('customers.noOwner')" :disabled="disabled" :aria-label="t('customers.owner')" data-testid="customer-owner" @update:model-value="chooseOwner" />
+            <UButton v-if="ownerId !== null" type="button" color="neutral" variant="ghost" square icon="i-lucide-x" :disabled="disabled" :aria-label="t('customers.form.removeOwner')" data-testid="customer-owner-clear" @click="chooseOwner(null)" />
+          </div>
         </UFormField>
         <UFormField v-if="parentOffered" :label="t('customers.form.parent')" name="customer-parent" :error="parentError" :help="settings.party_kinds === 'companies' && !customer ? t('customers.form.parentCompaniesHint') : t('customers.form.parentHint')">
           <USelectMenu :model-value="parentId === null ? NO_PARENT : String(parentId)" v-model:search-term="companySearch" value-key="value" :items="parentItems" ignore-filter :search-input="{ placeholder: t('customers.form.parentSearch') }" :loading="companies.isFetching.value" :aria-label="t('customers.form.parent')" class="w-full" :disabled="disabled" data-testid="customer-parent" @update:model-value="chooseParent" />

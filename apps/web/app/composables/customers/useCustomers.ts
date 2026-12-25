@@ -1,11 +1,13 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { CustomerListSchema, CustomerSchema, type Customer, type CustomerCreate, type CustomerPatch } from '@liwan/contracts'
+import { CustomerListSchema, CustomerSchema, TrackingHistoryPageSchema, type Customer, type CustomerCreate, type CustomerPatch } from '@liwan/contracts'
 import { customerKeys, isCustomerListing } from './customerKeys'
 import { CUSTOMER_PAGE_SIZE, customerApiQuery, type CustomerListState } from './customerListParams'
 
 export type { Customer }
+
+export const CUSTOMER_HISTORY_PAGE_SIZE = 10
 
 export function useCustomers(state: MaybeRefOrGetter<CustomerListState>) {
   const { $api } = useApi()
@@ -31,7 +33,20 @@ export function useCustomer(id: MaybeRefOrGetter<number | null>) {
   })
 }
 
-/** Every write answers the customer as saved: it replaces the record's cache entry and refreshes the lists and the picker. */
+/** One page of the changes of who is responsible for a customer, newest first. */
+export function useCustomerHistory(id: MaybeRefOrGetter<number>, page: MaybeRefOrGetter<number>) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => [...customerKeys.history(toValue(id)), toValue(page)]),
+    placeholderData: keepPreviousData,
+    queryFn: () => $api(`/api/v1/customers/${toValue(id)}/history`, {
+      query: { limit: CUSTOMER_HISTORY_PAGE_SIZE, offset: (toValue(page) - 1) * CUSTOMER_HISTORY_PAGE_SIZE },
+      schema: TrackingHistoryPageSchema,
+    }),
+  })
+}
+
+/** Every write answers the customer as saved: it replaces the record's cache entry and refreshes its history, the lists and the picker. */
 function useCustomerWrite<Args>(send: (api: ReturnType<typeof useApi>['$api'], args: Args) => Promise<Customer>) {
   const { $api } = useApi()
   const qc = useQueryClient()
@@ -39,7 +54,10 @@ function useCustomerWrite<Args>(send: (api: ReturnType<typeof useApi>['$api'], a
     mutationFn: (args: Args) => send($api, args),
     onSuccess: async (saved) => {
       qc.setQueryData(customerKeys.detail(saved.id), saved)
-      await qc.invalidateQueries({ queryKey: customerKeys.all, predicate: isCustomerListing })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: customerKeys.history(saved.id) }),
+        qc.invalidateQueries({ queryKey: customerKeys.all, predicate: isCustomerListing }),
+      ])
     },
   })
 }

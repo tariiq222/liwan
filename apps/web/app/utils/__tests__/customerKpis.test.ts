@@ -14,6 +14,12 @@ describe('customerKpiTiles', () => {
     ])
   })
 
+  it('keeps the responsible employee filter in the tile links', () => {
+    const tiles = customerKpiTiles({ active: 1, archived: 0 }, { owner: 'none' }, t)
+    expect(tiles[1]?.to).toBe('/customers?owner_id=none')
+    expect(tiles[2]?.to).toBe('/customers?owner_id=none&archived=1')
+  })
+
   it('leaves total null until both active and archived totals arrive', () => {
     const partial = customerKpiTiles({ active: 10 }, {}, t)
     expect(partial.map(tile => tile.value)).toEqual([null, 10, null])

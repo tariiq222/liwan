@@ -3,8 +3,8 @@ import type { Customer } from '@liwan/contracts'
 import type { ImageUpload } from '@liwan/contracts'
 import { customerCreateBody, customerHoldsIdentity, customerPatchBody, emptyIdentityDraft, identityDraftOf, type CustomerDraft } from '../customerPayload'
 
-const customer: Customer = { id: 4, name: 'منى العتيبي', erased: false, phone: '+966500000001', email: 'mona@example.com', is_company: false, parent: null, active: true, company: null, external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, address: { street: null, street2: null, city: null, zip: null, country: null }, has_logo: false, properties: [] }
-const draft: CustomerDraft = { name: customer.name, phone: customer.phone!, email: customer.email!, isCompany: false, canChoosePartyKind: false, parentId: null, changedFields: {}, identity: null }
+const customer: Customer = { id: 4, name: 'منى العتيبي', erased: false, phone: '+966500000001', email: 'mona@example.com', is_company: false, parent: null, owner: null, active: true, created_at: '2026-03-12T08:00:00Z', company: null, external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, address: { street: null, street2: null, city: null, zip: null, country: null }, has_logo: false, properties: [] }
+const draft: CustomerDraft = { name: customer.name, phone: customer.phone!, email: customer.email!, isCompany: false, canChoosePartyKind: false, parentId: null, ownerId: undefined, changedFields: {}, identity: null }
 
 describe('customerCreateBody', () => {
   it('trims the name and leaves an empty phone, email and field set out', () => {
@@ -22,6 +22,12 @@ describe('customerCreateBody', () => {
     expect(customerCreateBody(draft, false)).not.toHaveProperty('parent_id')
   })
 
+  it('carries the responsible employee only when one was chosen', () => {
+    expect(customerCreateBody({ ...draft, ownerId: 5 }, false)).toHaveProperty('owner_id', 5)
+    expect(customerCreateBody({ ...draft, ownerId: null }, false)).not.toHaveProperty('owner_id')
+    expect(customerCreateBody(draft, false)).not.toHaveProperty('owner_id')
+  })
+
   it('repeats the create with create_new only after the user chose a new customer', () => {
     expect(customerCreateBody(draft, false)).not.toHaveProperty('create_new')
     expect(customerCreateBody(draft, true)).toHaveProperty('create_new', true)
@@ -29,6 +35,13 @@ describe('customerCreateBody', () => {
 })
 
 describe('customerPatchBody', () => {
+  it('sends the responsible employee only when the user changed it, null to clear it', () => {
+    const owned: Customer = { ...customer, owner: { id: 5, name: 'نورة الحربي', user_id: 5 } }
+    expect(customerPatchBody(owned, draft)).toEqual({})
+    expect(customerPatchBody(owned, { ...draft, ownerId: 6 })).toEqual({ owner_id: 6 })
+    expect(customerPatchBody(owned, { ...draft, ownerId: null })).toEqual({ owner_id: null })
+  })
+
   it('sends nothing while the draft matches the customer', () => {
     expect(customerPatchBody(customer, draft)).toEqual({})
   })

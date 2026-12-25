@@ -1,6 +1,6 @@
 import { kpiLink } from '@liwan/ui/app/utils/kpiLink'
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
-import { CUSTOMERS_LIST_PATH } from '../composables/customers/customerListParams'
+import { CUSTOMERS_LIST_PATH, type CustomerListState } from '../composables/customers/customerListParams'
 
 export interface CustomerKpiCounts {
   active?: number
@@ -9,6 +9,7 @@ export interface CustomerKpiCounts {
 
 export interface CustomerKpiScope {
   q?: string
+  owner?: CustomerListState['owner']
 }
 
 type Translate = (key: string) => string
@@ -20,7 +21,7 @@ type Translate = (key: string) => string
  * represents, so its tile is not a link.
  */
 export function customerKpiTiles(counts: CustomerKpiCounts, scope: CustomerKpiScope, t: Translate): KpiTile[] {
-  const baseScope = { q: scope.q || undefined }
+  const baseScope = { q: scope.q || undefined, owner_id: scope.owner ?? undefined }
   const base = kpiLink(CUSTOMERS_LIST_PATH, baseScope)
   const total = counts.active !== undefined && counts.archived !== undefined ? counts.active + counts.archived : null
   return [

@@ -52,6 +52,8 @@ export interface CustomerDraft {
   canChoosePartyKind: boolean
   /** The company the customer belongs to, or null for none. */
   parentId: number | null
+  /** The responsible employee the user chose (null cleared it), or undefined while untouched: it is then never sent. */
+  ownerId: number | null | undefined
   changedFields: CustomFieldValues
   /** The identity inputs, or null while the form does not offer them (a contact, which has a parent): they are then never sent. */
   identity: CustomerIdentityDraft | null
@@ -102,6 +104,7 @@ export function customerCreateBody(draft: CustomerDraft, createNew: boolean): Cu
     ...(email ? { email } : {}),
     is_company: draft.isCompany,
     ...(draft.parentId !== null ? { parent_id: draft.parentId } : {}),
+    ...(typeof draft.ownerId === 'number' ? { owner_id: draft.ownerId } : {}),
     ...(Object.keys(draft.changedFields).length ? { properties: draft.changedFields } : {}),
     ...(draft.identity ? identityCreate(draft.identity) : {}),
     ...(createNew ? { create_new: true as const } : {}),
@@ -116,6 +119,7 @@ export function customerPatchBody(customer: Customer, draft: CustomerDraft): Cus
   if (trimmed(draft.email) !== customer.email) patch.email = trimmed(draft.email)
   if (draft.canChoosePartyKind && draft.isCompany !== customer.is_company) patch.is_company = draft.isCompany
   if (draft.parentId !== (customer.parent?.id ?? null)) patch.parent_id = draft.parentId
+  if (draft.ownerId !== undefined) patch.owner_id = draft.ownerId
   if (Object.keys(draft.changedFields).length) patch.properties = draft.changedFields
   if (draft.identity) Object.assign(patch, identityPatch(customer, draft.identity))
   return patch
