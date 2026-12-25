@@ -88,6 +88,8 @@ ARABIC_MESSAGES = {
     'home_company': 'هذه هي الشركة الأصلية للحساب، ولا تُزال عضويته فيها.',
     'self_grant_restricted': 'سياسة الشركة تمنعك من منح نفسك صلاحيات تتجاوز مسؤول النظام. اطلب من مسؤول آخر منحك إياها.',
     'url_attachment_has_content': 'مرفق الرابط لا يجوز أن يحمل محتوى ملف.',
+    'vat_is_set_on_the_root': 'الرقم الضريبي واحد للمنشأة وكل فروعها، ويُغيَّر من الشركة الرئيسية.',
+    'country_is_set_on_the_root': 'الدولة واحدة للمنشأة وكل فروعها، وتُحدَّد في الشركة الرئيسية.',
     'support_cannot_decide': 'حساب دعم المورّد لا يعتمد الطلبات ولا يرفضها. القرار لموظفي المنشأة.',
 }
 # The ``forbidden`` vendor support meets on an approval setting: unlike an ordinary one, somebody can lift it.

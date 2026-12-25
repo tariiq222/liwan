@@ -17,6 +17,7 @@ import {
   IMPORT_DELIMITERS,
   IMPORT_MAPPING_FIELDS,
   IMPORT_MAX_BYTES,
+  IMPORT_SELECT_NONE,
   applySuggestedMapping,
   closingMatches,
   csvOptionsChosen,
@@ -24,13 +25,17 @@ import {
   decodeStatementFile,
   emptyImportDraft,
   expectedClosing,
+  fromSelectValue,
   importBody,
+  importColumnOptions,
   importFileBody,
   importMapping,
   isStatementFile,
   readFoundLines,
   suggestedBalances,
+  toSelectValue,
   type BankImportDraft,
+  type ImportSelectOption,
 } from './bankImportModel'
 
 // Imports a CSV, OFX or CAMT statement in steps that write nothing until the last. The server reads the file and says
@@ -57,8 +62,8 @@ const skipped = ref<{ id: number; count: number; total: number } | null>(null)
 const journalItems = computed(() => (journals.data.value?.items ?? []).map(journal => ({ value: journal.id, label: `${journal.name} (${journal.currency})` })))
 watch(journalItems, rows => { if (draft.journalId === null && rows.length) draft.journalId = rows[0]!.value }, { immediate: true })
 const currency = computed(() => journals.data.value?.items.find(journal => journal.id === draft.journalId)?.currency)
-const columnItems = computed(() => [{ value: '', label: t('financeBank.import.notMapped') }, ...(columns.value?.columns ?? []).map((name, index) => ({ value: draft.hasHeader ? name : String(index), label: name }))])
-const delimiterItems = [{ value: '', label: t('financeBank.import.autoDelimiter') }, ...IMPORT_DELIMITERS.map(value => ({ value, label: t(`financeBank.import.delimiters.${value === '\t' ? 'tab' : value}`) }))]
+const columnItems = computed(() => importColumnOptions(columns.value?.columns ?? [], draft.hasHeader, t('financeBank.import.notMapped')))
+const delimiterItems: ImportSelectOption[] = [{ value: IMPORT_SELECT_NONE, label: t('financeBank.import.autoDelimiter') }, ...IMPORT_DELIMITERS.map(value => ({ value, label: t(`financeBank.import.delimiters.${value === '\t' ? 'tab' : value}`) }))]
 const dateItems = IMPORT_DATE_FORMATS.map(value => ({ value, label: value }))
 const decimalItems = [{ value: '.', label: '1234.56' }, { value: ',', label: '1234,56' }]
 const mappingReady = computed(() => !!importMapping(draft))
@@ -164,7 +169,7 @@ async function submit() {
         </UFormField>
         <template v-if="!statementFile">
           <UFormField :label="t('financeBank.import.delimiter')" name="finance-bank-import-delimiter">
-            <USelect id="finance-bank-import-delimiter" v-model="draft.delimiter" :items="delimiterItems" class="w-full" :disabled="!hydrated || pending" @update:model-value="reset" />
+            <USelect id="finance-bank-import-delimiter" :model-value="toSelectValue(draft.delimiter)" :items="delimiterItems" class="w-full" :disabled="!hydrated || pending" @update:model-value="value => { draft.delimiter = fromSelectValue(value); reset() }" />
           </UFormField>
           <UFormField :label="t('financeBank.import.dateFormat')" name="finance-bank-import-date-format">
             <USelect id="finance-bank-import-date-format" v-model="draft.dateFormat" :items="dateItems" class="w-full" :disabled="!hydrated || pending" @update:model-value="preview = null" />
@@ -187,7 +192,7 @@ async function submit() {
       <div class="liwan-auto-grid gap-4">
         <p class="text-sm text-muted liwan-span-full">{{ t('financeBank.import.rowCount', { count: columns.row_count }, columns.row_count) }}</p>
         <UFormField v-for="field in IMPORT_MAPPING_FIELDS" :key="field" :label="t(`financeBank.import.fields.${field}`)" :name="`finance-bank-import-map-${field}`" :required="field === 'date' || field === 'payment_ref'">
-          <USelect :id="`finance-bank-import-map-${field}`" v-model="draft.mapping[field]" :items="columnItems" class="w-full" :disabled="!hydrated || pending" @update:model-value="preview = null" />
+          <USelect :id="`finance-bank-import-map-${field}`" :model-value="toSelectValue(draft.mapping[field])" :items="columnItems" class="w-full" :disabled="!hydrated || pending" @update:model-value="value => { draft.mapping[field] = fromSelectValue(value); preview = null }" />
         </UFormField>
         <p v-if="!mappingReady" class="text-sm text-muted liwan-span-full">{{ t('financeBank.import.mappingHint') }}</p>
         <div class="liwan-span-full">

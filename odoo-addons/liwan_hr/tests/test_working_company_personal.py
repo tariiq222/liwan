@@ -16,8 +16,7 @@ class TestPersonalRoutesFollowTheHomeCompany(WorkingCompanyCase):
     def setUpClass(cls):
         super().setUpClass()
         use_hr_decision_path(cls)
-        cls.branch_a.country_id = cls.env.ref('base.sa')
-        cls.branch_b.country_id = cls.env.ref('base.be')
+        cls.root_company.country_id = cls.env.ref('base.sa')
         cls.worker = cls._member(
             'wc_hr_worker', cls.branch_a, [cls.branch_a, cls.branch_b],
             {cls.branch_a: cls.employee_role, cls.branch_b: cls.employee_role},
@@ -106,7 +105,7 @@ class TestPersonalRoutesFollowTheHomeCompany(WorkingCompanyCase):
 
     def setUp(self):
         super().setUp()
-        for feature in ('hr.enabled', 'hr.warnings', 'hr.insurance', 'hr.shifts', 'hr.assets', 'hr.payroll'):
+        for feature in ('hr.leave', 'hr.warnings', 'hr.insurance', 'hr.shifts', 'hr.assets', 'hr.payroll'):
             set_hr_feature(self, feature)
         self.sign_in('wc_hr_worker')
         self.assertEqual(self.switch(self.branch_b).status_code, 200)
@@ -138,18 +137,19 @@ class TestPersonalRoutesFollowTheHomeCompany(WorkingCompanyCase):
         self.assertEqual(own.status_code, 200, own.text)
 
     def test_a_request_that_is_not_personal_runs_in_the_working_company_after_a_personal_one(self):
-        hajj = self.env.ref('hr_holidays.l10n_sa_leave_type_hajj').id
-        maternity = self.env.ref('hr_holidays.l10n_be_leave_type_maternity').id
+        home, working_only = self.env['hr.leave.type'].create([
+            {'name': f'Leave of {branch.name}', 'company_id': branch.id} for branch in (self.branch_a, self.branch_b)
+        ]).ids
         personal = self.api('GET', '/api/v1/hr/leave/types?mine=1')
         self.assertEqual(personal.status_code, 200, personal.text)
         personal_ids = {item['id'] for item in personal.json()['items']}
-        self.assertIn(hajj, personal_ids)
-        self.assertNotIn(maternity, personal_ids)
+        self.assertIn(home, personal_ids)
+        self.assertNotIn(working_only, personal_ids)
         working = self.api('GET', '/api/v1/hr/leave/types')
         self.assertEqual(working.status_code, 200, working.text)
         working_ids = {item['id'] for item in working.json()['items']}
-        self.assertIn(maternity, working_ids)
-        self.assertNotIn(hajj, working_ids)
+        self.assertIn(working_only, working_ids)
+        self.assertNotIn(home, working_ids)
         self.assertEqual(self.me()['company']['id'], self.branch_b.id)
 
     def _own_leave(self):
@@ -329,7 +329,7 @@ class TestPersonalOnboardingStepsAndShiftSettings(WorkingCompanyCase):
 
     def setUp(self):
         super().setUp()
-        for feature in ('hr.enabled', 'hr.onboarding', 'hr.shifts'):
+        for feature in ('hr.onboarding', 'hr.shifts'):
             set_hr_feature(self, feature)
 
     def _launch_run(self):

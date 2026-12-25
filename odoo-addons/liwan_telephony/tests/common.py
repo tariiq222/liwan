@@ -51,8 +51,11 @@ def wav_content(*, seconds=1, rate=8000, channels=1):
 def set_feature(case, key, enabled=True):
     """Switch one feature, or set one limit, on the tenant profile the way the operator does."""
     profile = case.env.ref('liwan_platform.tenant_profile')
-    values = {'features': {**(profile.features or {}), key: enabled}}
+    features = {**(profile.features or {}), key: enabled}
+    values = {'features': features}
     if enabled is False:
+        registry = case.env['liwan.feature.registry']._liwan_feature_map()
+        features.update({child: False for child, item in registry.items() if item.get('parent') == key})
         values['retained_read_features'] = [
             item for item in (profile.retained_read_features or []) if item != key
         ]

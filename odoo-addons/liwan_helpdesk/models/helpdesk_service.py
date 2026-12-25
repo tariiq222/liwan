@@ -539,12 +539,33 @@ class LiwanHelpdeskService(models.AbstractModel):
         policy = self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).customer_stage_mail
         if policy == 'off' or (policy == 'closed_only' and not ticket.stage_id.closed):
             return self.env['mail.mail']
-        greet_ar, greet_en = self._liwan_greeting(ticket)
         reference = ticket.number if ticket.liwan_requester_email else f'{ticket.number}: {ticket.name}'
         company, stage = ticket.company_id.name, ticket.stage_id.name
         closed = ticket.stage_id.closed
+        kind = CLOSED_MAIL_KIND if closed else STAGE_MAIL_KIND
+        rendered = self.env['liwan.message.template.registry']._liwan_render_email(
+            kind,
+            {
+                'company': company or '',
+                'number': ticket.number or '',
+                'reference': reference or '',
+                'stage': stage or '',
+            },
+            company=ticket.company_id,
+        )
+        if rendered is not None:
+            return self._liwan_mail_customer(
+                ticket,
+                kind,
+                rendered['subject'],
+                None,
+                None,
+                body_ar_html=rendered['body_ar_html'],
+                body_en_html=rendered['body_en_html'],
+            )
+        greet_ar, greet_en = self._liwan_greeting(ticket)
         return self._liwan_mail_customer(
-            ticket, CLOSED_MAIL_KIND if closed else STAGE_MAIL_KIND,
+            ticket, kind,
             (f'تم إغلاق طلبك {ticket.number} / Your request {ticket.number} is closed' if closed
              else f'تغيّرت حالة طلبك {ticket.number} / Your request {ticket.number} changed status'),
             f'{greet_ar} أصبحت حالة طلبك {reference} لدى {company} «{stage}».',
@@ -552,7 +573,9 @@ class LiwanHelpdeskService(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_mail_customer(self, ticket, kind, subject, ar, en, content=Markup('')):
+    def _liwan_mail_customer(
+        self, ticket, kind, subject, ar, en, content=Markup(''), *, body_ar_html=None, body_en_html=None,
+    ):
         """Queue one bilingual email of ``kind`` about ``ticket`` to its customer through the tenant mail contract.
 
         ``ar`` then ``en``, each followed by ``content`` (sanitized HTML) and the customer's own page link when the page
@@ -581,9 +604,25 @@ class LiwanHelpdeskService(models.AbstractModel):
         except LiwanAccessRule:
             return none
         link_markup = Markup('<p><a href="{link}">{link}</a></p>').format(link=link) if link else Markup('')
-        body = Markup(
-            '<div dir="rtl"><p>{ar}</p>{content}{link}</div><hr/><div dir="ltr"><p>{en}</p>{content}{link}</div>',
-        ).format(ar=ar, en=en, content=content, link=link_markup)
+        if body_ar_html is not None or body_en_html is not None:
+            sections = []
+            if body_ar_html and str(body_ar_html).strip():
+                sections.append(Markup('<div dir="rtl">{body}{content}{link}</div>').format(
+                    body=body_ar_html, content=content, link=link_markup,
+                ))
+            if body_en_html and str(body_en_html).strip():
+                sections.append(Markup('<div dir="ltr">{body}{content}{link}</div>').format(
+                    body=body_en_html, content=content, link=link_markup,
+                ))
+            if not sections and (content or link_markup):
+                sections.append(Markup('<div dir="rtl">{content}{link}</div>').format(
+                    content=content, link=link_markup,
+                ))
+            body = Markup('<hr/>').join(sections)
+        else:
+            body = Markup(
+                '<div dir="rtl"><p>{ar}</p>{content}{link}</div><hr/><div dir="ltr"><p>{en}</p>{content}{link}</div>',
+            ).format(ar=ar, en=en, content=content, link=link_markup)
         try:
             return send._liwan_send(
                 ticket._name, ticket.id, kind, [address], subject, body,

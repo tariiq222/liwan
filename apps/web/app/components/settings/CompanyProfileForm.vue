@@ -33,8 +33,7 @@ const editable = computed(() => can('settings.company.manage'))
 // The server owns who may change the establishment's VAT registration: only the root company's session holding the VAT
 // right. A branch session reads the establishment's answer here and cannot change it, whatever role it holds.
 const vatEditable = computed(() => props.profile.vat_registration_editable)
-// The profile says whether this session's company is the root. A branch keeps its own VAT number; only the root's is the
-// establishment's registration number.
+// The profile says whether this session's company is the root: a branch shows the VAT number and country of its root.
 const branchSession = computed(() => !props.profile.is_root_company)
 // Why the registration switch is read-only, from the real fact: a branch changes the registration from the main company;
 // a root session without the VAT right names the missing permission; a root session that holds the right and is still
@@ -80,11 +79,10 @@ const { draft, state, save, revert, reload } = useSettingsForm<CompanyProfile, C
         throw new ApiError(422, 'invalid', t('settings.company.errors.nameRequired'), 'name')
       }
       const patch = companyPatch(props.section, sectionExtensions(latest, props.section), read(latest), values, ownedElsewhere.value)
-      // Registering for VAT needs its number on the root company: the server refuses the body anyway, the field says so
-      // first. Only a save that changes the switch or the number is held to it, and a branch's own number is not the
-      // establishment's registration number, so the rule does not reach it.
+      // Registering for VAT needs its number: the server refuses the body anyway, the field says so first. Only a save
+      // that changes the switch or the number is held to it, and a branch session changes neither.
       const registered = props.taxOwnsVat ? registrationOn.value : Boolean(values.vat_registered)
-      if (props.section === 'profile' && !branchSession.value && vatNumberMissing(patch, { ...values, vat_registered: registered })) {
+      if (props.section === 'profile' && vatNumberMissing(patch, { ...values, vat_registered: registered })) {
         throw new ApiError(422, 'invalid_vat', t('settings.company.errors.vatRequired'), 'vat')
       }
       if (!Object.keys(patch).length) return latest
@@ -106,9 +104,6 @@ const { draft, state, save, revert, reload } = useSettingsForm<CompanyProfile, C
 
 const locked = computed(() => !hydrated.value || !editable.value || state.value.saving || state.value.reloading)
 const vatLocked = computed(() => locked.value || !vatEditable.value)
-// The number is the registration number only in the root company, where the same right owns it. A branch keeps its own
-// number, and the server accepts that write there, so the branch session's read-only switch does not reach the field.
-const vatNumberLocked = computed(() => locked.value || (!vatEditable.value && !branchSession.value))
 const heading = computed(() => ({
   profile: { title: t('settings.sections.company.profile') },
   address: { title: t('settings.company.address.title'), description: t('settings.company.address.hint') },
@@ -193,7 +188,7 @@ async function onLogo(event: Event) {
         </div>
       </SharedSettingRow>
       <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-        <UFormField name="name" :label="t('settings.company.name')" required :error="fieldErrors.name">
+        <UFormField name="name" :label="t('settings.company.name')" :help="registrationOn && !branchSession ? t('settings.company.nameHint') : undefined" required :error="fieldErrors.name">
           <UInput id="company-name" required v-model="fields.name.value" class="w-full scroll-mt-24" data-testid="company-name" :disabled="locked" />
         </UFormField>
         <UFormField name="report_header" :label="t('settings.company.tagline')" :error="fieldErrors.report_header">
@@ -219,8 +214,8 @@ async function onLogo(event: Event) {
             <USwitch id="company-vat-registered" v-model="vatRegistered" :aria-label="t('settings.company.vatRegistered')" :aria-describedby="vatHelpId" data-testid="company-vat-registered" :disabled="vatLocked" />
           </div>
         </UFormField>
-        <UFormField v-if="showVatNumber" name="vat" :label="t('settings.company.vat')" :help="t('settings.company.vatHint')" :required="registrationOn" :error="fieldErrors.vat">
-          <UInput id="company-vat" v-model="fields.vat.value" class="w-full scroll-mt-24" dir="ltr" inputmode="numeric" :required="registrationOn" data-testid="company-vat" :disabled="vatNumberLocked" />
+        <UFormField v-if="showVatNumber" name="vat" :label="t('settings.company.vat')" :help="branchSession ? vatReason : t('settings.company.vatHint')" :required="registrationOn" :error="fieldErrors.vat">
+          <UInput id="company-vat" v-model="fields.vat.value" class="w-full scroll-mt-24" dir="ltr" inputmode="numeric" :required="registrationOn" data-testid="company-vat" :disabled="vatLocked" />
         </UFormField>
       </div>
     </template>

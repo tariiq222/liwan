@@ -2,6 +2,7 @@
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
+from .common import set_hr_feature
 from .leave_cancellation_case import LeaveCancellationCase
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.tests.support_settings import allow_support_approvals
@@ -25,6 +26,21 @@ class TestLeaveSettings(LeaveCancellationCase):
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.json(), {'cancellation_policy': 'direct_employee', 'approval_mode': 'manager_then_hr', 'revision': 1})
         self.assertEqual(self.api('GET', '/api/v1/hr/leave/balances').status_code, 403)
+
+    def test_a_retained_leave_module_still_reads_the_policy_and_a_cancellable_leave(self):
+        """The page of a leave its employee may cancel asks whether a cancellation waits, which is a read."""
+        self.env['liwan.hr.leave.settings'].with_user(self.manager).action_save('direct_employee', 0)
+        leave = self._approved_leave()
+        set_hr_feature(self, 'hr.leave', False, retained=True)
+        self._as_staff()
+        page = self.api('GET', f'/api/v1/hr/leave/me/{leave.id}')
+        self.assertEqual((page.status_code, page.json().get('id')), (200, leave.id), page.text)
+        self._as_manager()
+        read = self.api('GET', '/api/v1/hr/leave/settings')
+        self.assertEqual((read.status_code, read.json().get('revision')), (200, 1), read.text)
+        payload = {'cancellation_policy': 'manager_only', 'revision': 1}
+        refused = self.api('PATCH', '/api/v1/hr/leave/settings', payload)
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'feature_not_included'))
 
     def test_policy_company_and_revision_fences(self):
         model = self.env['liwan.hr.leave.settings'].with_user(self.manager)

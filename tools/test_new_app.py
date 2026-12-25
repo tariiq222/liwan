@@ -164,7 +164,10 @@ class TestNewApp(unittest.TestCase):
         self.assertEqual(json.loads(after[new_app.ARCH_LAYERS])['web_apps']['zzprobe'], {'components': ['zzprobe'], 'pages': ['zzprobe']})
         removed, added = changed_lines(self.before[new_app.current_solution(REPO)], after[new_app.current_solution(REPO)])
         self.assertFalse([line for line in removed if line.strip() not in ('}', '    }', '}', '  ]')])
-        tier = json.loads(after[new_app.current_solution(REPO)])['tiers'][-1]
+        *kept, tier = json.loads(after[new_app.current_solution(REPO)])['tiers']
+        # The other tiers keep their data, `feature_modules` included; a new application has no module features.
+        self.assertEqual(kept, json.loads(self.before[new_app.current_solution(REPO)])['tiers'])
+        self.assertNotIn('feature_modules', tier)
         self.assertEqual(tier['modules'], ['liwan_zzprobe'])
         self.assertEqual(tier['features'], ['boolean:zzprobe.enabled'])
         # The current release must state `sellable` on every non-core tier; a new application is not released yet, so it starts not for sale.

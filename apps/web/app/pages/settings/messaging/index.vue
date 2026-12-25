@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { IconTint } from '@liwan/ui/app/types/shell'
 import MailDomainCard from '@/components/settings/MailDomainCard.vue'
+import MessageTemplatesListCard from '@/components/settings/MessageTemplatesListCard.vue'
 import { visibleSettingsPages } from '@/composables/nav/shellModules'
 import { isCustomerCommercialEnabled } from '@/utils/accessPolicy'
 
@@ -124,7 +125,7 @@ const generalRows = computed<MessagingRow[]>(() => {
   return rows
 })
 
-const hasRemindersTab = computed(() => reminderRows.value.length > 0)
+const hasRemindersTab = computed(() => reminderRows.value.length > 0 || shows('templates'))
 const hasChannelsTab = computed(() => mailShown.value || shows('communications') || hasInboxChannels.value)
 const hasSettingsTab = computed(() => generalRows.value.length > 0)
 const hasAnyMessagingEntry = computed(() => hasRemindersTab.value || hasChannelsTab.value || hasSettingsTab.value)
@@ -137,7 +138,7 @@ const visibleTabIds = computed<MessagingTabId[]>(() => [
 const hashPart = computed(() => (hydrated.value ? (route.hash ?? '').replace(/^#/, '') : ''))
 const activeTab = computed<MessagingTabId | null>(() => {
   if ((hashPart.value === 'mail' || hashPart.value === 'communications') && hasChannelsTab.value) return 'channels'
-  if (hashPart.value === 'reminders' && hasRemindersTab.value) return 'reminders'
+  if ((hashPart.value === 'reminders' || hashPart.value === 'templates') && hasRemindersTab.value) return 'reminders'
   if (hashPart.value === 'messaging-general' && hasSettingsTab.value) return 'settings'
   const wanted = typeof route.query?.tab === 'string' ? (route.query.tab as MessagingTabId) : null
   if (wanted && visibleTabIds.value.includes(wanted)) return wanted
@@ -177,6 +178,7 @@ const messagingTabItems = computed(() => buildTabs([
 
       <div v-if="hasRemindersTab" v-show="activeTab === 'reminders'" class="grid gap-(--liwan-gap-section)" data-testid="messaging-tab-reminders">
         <SharedSettingsNavList
+          v-if="reminderRows.length > 0"
           id="reminders"
           :title="t('settings.domains.messaging.sections.remindersTitle')"
           :description="t('settings.domains.messaging.sections.remindersDescription')"
@@ -192,13 +194,7 @@ const messagingTabItems = computed(() => buildTabs([
             :test-id="row.testId"
           />
         </SharedSettingsNavList>
-        <UAlert
-          color="info"
-          variant="subtle"
-          icon="i-lucide-sparkles"
-          :description="t('settings.domains.messaging.sections.templatesPhase2Note')"
-          data-testid="messaging-templates-phase2-note"
-        />
+        <MessageTemplatesListCard v-if="shows('templates')" />
       </div>
 
       <div v-if="hasChannelsTab" v-show="activeTab === 'channels'" class="grid gap-(--liwan-gap-section)" data-testid="messaging-tab-channels">

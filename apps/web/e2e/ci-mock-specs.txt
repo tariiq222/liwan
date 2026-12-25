@@ -151,3 +151,4 @@ sales-reports.spec.ts
 sales-templates.spec.ts
 finance-bank-rules-mocked.spec.ts
 purchase-settings-mocked.spec.ts
+message-templates-mocked.spec.ts

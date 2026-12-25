@@ -97,11 +97,17 @@ describe('settings pages', () => {
     expect(page('messaging').to).toBe('/settings/messaging')
     expect(page('messaging').parts.map(p => [p.id, p.capability, p.saasOnly ?? false])).toEqual([
       ['reminders', 'finance.setup.read', false],
+      ['templates', 'mail.templates.manage', false],
       ['mail', 'mail.domain.manage', true],
       ['communications', 'integrations.read', false],
       ['messaging-general', 'chat.settings.manage', false],
     ])
-    expect(page('messaging').groups?.map(g => g.id)).toEqual(['reminders', 'channels', 'settings'])
+    expect(page('messaging').groups?.map(g => [g.id, g.parts])).toEqual([
+      ['reminders', ['reminders', 'templates']],
+      ['channels', ['mail', 'communications']],
+      ['settings', ['messaging-general']],
+    ])
+    expect(settingsPartPath(page('messaging'), part('messaging', 'templates'))).toBe('/settings/messaging?tab=reminders#templates')
 
     expect(page('integrations').to).toBe('/settings/integrations')
     expect(page('integrations').parts.map(p => [p.id, p.capability])).toEqual([
@@ -125,6 +131,9 @@ describe('settings pages', () => {
     expect(settingsPageForPath('/settings/integrations/communications')?.id).toBe('messaging')
     expect(settingsPageForPath('/settings/integrations/communications/senders/new')?.id).toBe('messaging')
     expect(settingsDomainForPath('/settings/integrations/communications')?.id).toBe('messaging')
+    expect(settingsPageForPath('/settings/messaging/templates')?.id).toBe('messaging')
+    expect(settingsPageForPath('/settings/messaging/templates/finance.payment_reminder')?.id).toBe('messaging')
+    expect(settingsDomainForPath('/settings/messaging/templates/finance.payment_reminder')?.id).toBe('messaging')
     expect(settingsPageForPath('/settings/integrations')?.id).toBe('integrations')
     expect(settingsPageForPath('/settings/integrations/connections/1')?.id).toBe('integrations')
     expect(settingsDomainForPath('/settings/integrations/connections/1')?.id).toBe('integrations')
@@ -148,6 +157,7 @@ describe('settings pages', () => {
     expect(canReachPath({ capabilities: ['settings.company.read'] }, '/settings/messaging')).toBe(false)
     expect(canReachPath({ capabilities: ['inbox.settings.manage'] }, '/settings/messaging')).toBe(false)
     for (const cap of [
+      'mail.templates.manage',
       'integrations.read',
       'chat.settings.manage',
       'finance.setup.read',
@@ -157,6 +167,14 @@ describe('settings pages', () => {
       'inbox.automation.manage',
     ]) {
       expect(canReachPath({ capabilities: [cap] }, '/settings/messaging'), cap).toBe(true)
+    }
+
+    // Message template routes require mail.templates.manage in both SaaS and non_saas deployments (R8).
+    for (const templatePath of ['/settings/messaging/templates', '/settings/messaging/templates/finance.payment_reminder']) {
+      expect(requiredCapabilityForPath(templatePath), templatePath).toBe('mail.templates.manage')
+      expect(canReachPath({ capabilities: ['mail.templates.manage'] }, templatePath), templatePath).toBe(true)
+      expect(canReachPath({ capabilities: ['integrations.read'] }, templatePath), templatePath).toBe(false)
+      expect(canReachPath({ capabilities: ['finance.setup.read'] }, templatePath), templatePath).toBe(false)
     }
 
     // R8: mail.domain.manage only opens /settings/messaging in SaaS builds.

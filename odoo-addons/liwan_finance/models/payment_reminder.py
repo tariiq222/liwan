@@ -9,6 +9,7 @@ step sent so a step leaves at most once per due date.
 import logging
 from datetime import timedelta
 
+from markupsafe import Markup
 from psycopg2 import IntegrityError
 from psycopg2.errors import SerializationFailure
 
@@ -30,6 +31,10 @@ DEFAULT_OFFSETS = (-3, 0, 7)
 CATCH_UP_DAYS = 3
 MAIL_KIND = 'finance.payment_reminder'
 MAIL_TEMPLATE = 'liwan_finance.payment_reminder_mail'
+PAY_BUTTON_STYLE = (
+    'display: inline-block; padding: 10px 20px; background-color: #14102a; '
+    'color: #ffffff; text-decoration: none; border-radius: 6px;'
+)
 REMINDABLE_PAYMENT_STATES = ('not_paid', 'partial')
 ENABLED_KEY = 'payment_reminders_enabled'
 OFFSETS_KEY = 'payment_reminder_offsets'
@@ -239,10 +244,24 @@ class LiwanFinancePaymentReminder(models.Model):
             return True
         log = self.create({'move_id': move.id, 'offset_days': step, 'due_date': move.invoice_date_due})
         log.flush_recordset()
+        values = {
+            'company_name': move.company_id.name or '',
+            'number': move.name or '',
+            'amount': format_amount(self.env, move.amount_residual, move.currency_id),
+            'due_date': fields.Date.to_string(move.invoice_date_due) or '',
+            'customer_name': move.partner_id.name or '',
+        }
+        rendered = self.env['liwan.message.template.registry']._liwan_render_email(
+            MAIL_KIND, values, company=move.company_id,
+        )
+        if rendered is not None:
+            subject = rendered['subject']
+            body = self._liwan_custom_body(rendered, move, pay_open)
+        else:
+            subject = f'تذكير بالدفع: {move.name} / Payment reminder: {move.name}'
+            body = self._liwan_body(move, today, pay_open)
         mail = self.env['liwan.mail.send']._liwan_send(
-            move._name, move.id, MAIL_KIND, [email],
-            f'تذكير بالدفع: {move.name} / Payment reminder: {move.name}',
-            self._liwan_body(move, today, pay_open),
+            move._name, move.id, MAIL_KIND, [email], subject, body,
         )
         if not mail:
             # The sender went away between the company check and this send: undo the log row with the savepoint.
@@ -252,16 +271,51 @@ class LiwanFinancePaymentReminder(models.Model):
         return True
 
     @api.model
+    def _liwan_pay_link(self, move, pay_open):
+        """The online pay link when the tenant takes online payments and the invoice can be paid, else None."""
+        payable = pay_open and move._liwan_pay_state() == 'payable'
+        return f'{move.get_base_url()}{move.get_portal_url()}' if payable else None
+
+    @api.model
+    def _liwan_custom_body(self, rendered, move, pay_open):
+        """Compose a customized template's HTML body, keeping only non-empty language blocks and appending the pay CTA."""
+        link = self._liwan_pay_link(move, pay_open)
+        ar_pay_link = (
+            Markup(
+                '<p><a href="{link}" style="{style}">ادفع الآن</a></p>'
+                '<p>أو افتح هذا الرابط: <a href="{link}">{link}</a></p>',
+            ).format(link=link, style=PAY_BUTTON_STYLE)
+            if link else Markup('')
+        )
+        en_pay_link = (
+            Markup(
+                '<p><a href="{link}" style="{style}">Pay now</a></p>'
+                '<p>Or open this link: <a href="{link}">{link}</a></p>',
+            ).format(link=link, style=PAY_BUTTON_STYLE)
+            if link else Markup('')
+        )
+        blocks = []
+        body_ar = rendered.get('body_ar_html')
+        if body_ar and str(body_ar).strip():
+            blocks.append(Markup('<div dir="rtl">{}{}</div>').format(body_ar, ar_pay_link))
+        body_en = rendered.get('body_en_html')
+        if body_en and str(body_en).strip():
+            blocks.append(Markup('<div dir="ltr">{}{}</div>').format(body_en, en_pay_link))
+        if not blocks and link:
+            blocks.append(Markup('<div dir="rtl">{}</div>').format(ar_pay_link))
+            blocks.append(Markup('<div dir="ltr">{}</div>').format(en_pay_link))
+        return Markup('<hr/>').join(blocks)
+
+    @api.model
     def _liwan_body(self, move, today, pay_open):
         """The bilingual body; the pay link only when the tenant takes online payments and the invoice can be paid."""
-        payable = pay_open and move._liwan_pay_state() == 'payable'
         return self.env['ir.qweb']._render(MAIL_TEMPLATE, {
             'company_name': move.company_id.name,
             'number': move.name,
             'amount': format_amount(self.env, move.amount_residual, move.currency_id),
             'due_date': fields.Date.to_string(move.invoice_date_due),
             'days_late': (today - move.invoice_date_due).days,
-            'link': f'{move.get_base_url()}{move.get_portal_url()}' if payable else None,
+            'link': self._liwan_pay_link(move, pay_open),
         })
 
 

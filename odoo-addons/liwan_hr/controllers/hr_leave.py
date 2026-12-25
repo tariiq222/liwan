@@ -210,7 +210,7 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/me/<int:leave_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @serves_own_data()
-    @requires_feature('hr.enabled', operation='read')
+    @requires_feature('hr.enabled', 'hr.leave', operation='read')
     def get_own_request(self, leave_id):
         _require('hr.leave.read')
         leave = request.env['hr.leave'].search([
@@ -225,7 +225,7 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/types', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @serves_own_data(asks_for_own_data)
-    @requires_feature('hr.enabled', operation='read')
+    @requires_feature('hr.enabled', 'hr.leave', operation='read')
     def list_leave_types(self, **_):
         _require('hr.leave.read')
         types = request.env['hr.leave.type'].search(_leave_types_domain(), order='sequence, id')
@@ -234,7 +234,7 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/balances', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @serves_own_data(_names_no_employee)
-    @requires_feature('hr.enabled', operation='read')
+    @requires_feature('hr.enabled', 'hr.leave', operation='read')
     def list_balances(self, **kwargs):
         _require('hr.leave.read')
         employee = _target_employee(_requested_employee_id(request_arguments(kwargs)))
@@ -252,7 +252,7 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/requests', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @serves_own_data(asks_for_own_data)
-    @requires_feature('hr.enabled', operation='read')
+    @requires_feature('hr.enabled', 'hr.leave', operation='read')
     def list_requests(self, **kwargs):
         _require('hr.leave.read')
         arguments = request_arguments(kwargs)
@@ -282,7 +282,7 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @serves_own_data(asks_for_own_data)
-    @requires_feature('hr.enabled', operation='read')
+    @requires_feature('hr.enabled', 'hr.leave', operation='read')
     def get_request(self, leave_id):
         _require('hr.leave.read')
         return dump_leave(_current_leave(leave_id))
@@ -290,7 +290,7 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/requests', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @serves_own_data(_names_no_employee)
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     def create_request(self, **payload):
         _require('hr.leave.request')
         vals = parse_leave_request(payload)
@@ -316,7 +316,7 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/approve', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     def approve_request(self, leave_id, expected_state=None, **payload):
         leave = _decidable_leave(leave_id)
         _require_no_fields(payload)
@@ -332,7 +332,7 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/refuse', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     def refuse_request(self, leave_id, expected_state=None, reason=None, **payload):
         leave = _decidable_leave(leave_id)
         _require_no_fields(payload)
@@ -348,7 +348,7 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/cancel', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @serves_own_data(asks_for_own_data)
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     @requires_capability('hr.leave.request', 'hr.leave.approve', match='any')
     def cancel_request(self, leave_id, **payload):
         vals = parse_cancellation_action(payload)
@@ -381,7 +381,7 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/cancellation/approve', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     @requires_capability('hr.leave.approve')
     def approve_cancellation(self, leave_id, **payload):
         vals = parse_cancellation_action(payload, decision=True)
@@ -394,7 +394,7 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/cancellation/refuse', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     @requires_capability('hr.leave.approve')
     def refuse_cancellation(self, leave_id, **payload):
         vals = parse_cancellation_action(payload, decision=True, refusal=True)
@@ -407,14 +407,14 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/settings', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('hr.enabled', operation='read')
+    @requires_feature('hr.enabled', 'hr.leave', operation='read')
     @requires_capability('hr.leave.config')
     def get_leave_settings(self, **_):
         return dump_settings(request.env['liwan.hr.leave.settings']._liwan_current())
 
     @http.route('/api/v1/hr/leave/settings', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     @requires_capability('hr.leave.config')
     def patch_leave_settings(self, **payload):
         vals = parse_settings(payload)
@@ -422,7 +422,7 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/allocations', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     def create_allocation(self, **payload):
         """Grant days to another employee; the grant is approved at once.
 
@@ -452,7 +452,7 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/allocations', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('hr.enabled', operation='read')
+    @requires_feature('hr.enabled', 'hr.leave', operation='read')
     @requires_capability('hr.leave.manage')
     def list_allocations(self, **_):
         args = request.httprequest.args
@@ -466,14 +466,14 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/allocations/<int:allocation_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('hr.enabled', operation='read')
+    @requires_feature('hr.enabled', 'hr.leave', operation='read')
     @requires_capability('hr.leave.manage')
     def get_allocation(self, allocation_id, **_):
         return dump_allocation(_current_allocation(allocation_id))
 
     @http.route('/api/v1/hr/leave/allocations/<int:allocation_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     @requires_capability('hr.leave.manage')
     def update_allocation(self, allocation_id, **payload):
         """Correct a grant's days or validity, never one's own and never a refused one.
@@ -493,7 +493,7 @@ class HrLeaveController(http.Controller):
 
     @http.route('/api/v1/hr/leave/allocations/<int:allocation_id>/revoke', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', operation='write')
+    @requires_feature('hr.enabled', 'hr.leave', operation='write')
     @requires_capability('hr.leave.manage')
     def revoke_allocation(self, allocation_id, **payload):
         """Withdraw a grant through stock hr_holidays' refusal.

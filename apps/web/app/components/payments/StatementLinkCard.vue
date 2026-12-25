@@ -5,7 +5,7 @@ import { formatPayDateTime } from '@/composables/paymentPay'
 import { ApiError } from '@/composables/useApi'
 
 // The customer's statement link on their record: issue it, copy it to send by hand, replace it or withdraw it. Replacing
-// and withdrawing stop the old address at once, so both are confirmed.
+// and withdrawing stop the old address at once, so both are confirmed. Staff who may not see the address only withdraw it.
 const props = defineProps<{ customerId: number }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
@@ -52,16 +52,17 @@ async function copy() {
     <UAlert v-else-if="query.isError.value" role="alert" color="warning" variant="subtle" icon="i-lucide-circle-alert" :title="errorText(query.error.value)" data-testid="statement-link-error" />
     <div v-else-if="link" class="grid gap-3">
       <p class="text-sm text-muted">
-        <template v-if="link.issued_at">{{ t('payments.statementLink.issuedAt', { date: formatPayDateTime(link.issued_at, locale) }) }}</template>
+        <template v-if="link.issued_at && !link.path">{{ t('payments.statementLink.addressHidden', { date: formatPayDateTime(link.issued_at, locale) }) }}</template>
+        <template v-else-if="link.issued_at">{{ t('payments.statementLink.issuedAt', { date: formatPayDateTime(link.issued_at, locale) }) }}</template>
         <template v-else>{{ t('payments.statementLink.none') }}</template>
       </p>
       <div class="flex flex-wrap gap-2">
-        <template v-if="link.path">
-          <UButton type="button" icon="i-lucide-copy" :disabled="!hydrated" :label="t('payments.statementLink.copy')" data-testid="statement-link-copy" @click="copy" />
-          <UButton v-if="writable" type="button" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :disabled="!hydrated || write.isPending.value" :label="t('payments.statementLink.rotate')" data-testid="statement-link-rotate" @click="confirming = 'rotate'" />
+        <template v-if="link.issued_at">
+          <UButton v-if="link.path" type="button" icon="i-lucide-copy" :disabled="!hydrated" :label="t('payments.statementLink.copy')" data-testid="statement-link-copy" @click="copy" />
+          <UButton v-if="link.can_issue && writable" type="button" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :disabled="!hydrated || write.isPending.value" :label="t('payments.statementLink.rotate')" data-testid="statement-link-rotate" @click="confirming = 'rotate'" />
           <UButton v-if="writable" type="button" color="neutral" variant="outline" icon="i-lucide-link-2-off" :disabled="!hydrated || write.isPending.value" :label="t('payments.statementLink.revoke')" data-testid="statement-link-revoke" @click="confirming = 'revoke'" />
         </template>
-        <UButton v-else-if="writable" type="button" icon="i-lucide-link" :loading="write.isPending.value" :disabled="!hydrated" :label="t('payments.statementLink.issue')" data-testid="statement-link-issue" @click="run('issue')" />
+        <UButton v-else-if="link.can_issue && writable" type="button" icon="i-lucide-link" :loading="write.isPending.value" :disabled="!hydrated" :label="t('payments.statementLink.issue')" data-testid="statement-link-issue" @click="run('issue')" />
       </div>
       <SharedInlineConfirm
         v-if="confirming"

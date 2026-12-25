@@ -215,6 +215,7 @@ export function requiredCapabilityForPath(path: string): string | null {
   if (normalized === '/settings/team/users/new') return 'access.users.grant'
   if (/^\/settings\/team\/users\/[^/]+\/(access|branches)$/.test(normalized)) return 'access.users.assign_roles'
   if (/^\/settings\/team\/roles\/(new|[^/]+\/edit)$/.test(normalized)) return 'access.roles.manage'
+  if (/^\/settings\/messaging\/templates(\/|$)/.test(normalized)) return 'mail.templates.manage'
   const targets = destinations()
   const exact = targets.find(([target]) => target === normalized)
   if (exact) return exact[1]

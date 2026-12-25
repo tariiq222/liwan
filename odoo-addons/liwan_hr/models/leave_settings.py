@@ -29,14 +29,14 @@ class LiwanHrLeaveSettings(models.Model):
     _revision_positive = models.Constraint('CHECK(revision > 0)', 'A saved revision must be positive.')
 
     @api.model
-    def _liwan_require_config(self):
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+    def _liwan_require_config(self, *, write=True):
+        self.env['liwan.entitlement.service']._liwan_require_leave(write=write)
         if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, 'hr.leave.config', company=self.env.company):
             raise AccessError(self.env._('Leave configuration permission is required.'))
 
     @api.model
     def _liwan_current(self):
-        self._liwan_require_config()
+        self._liwan_require_config(write=False)
         return self.search([('company_id', '=', self.env.company.id)], limit=1)
 
     @api.model

@@ -23,7 +23,7 @@ from odoo.addons.liwan_hr.serializers.leave_approval import (
     dump_approval_process,
 )
 
-FEATURES = ('hr.enabled',)
+FEATURES = ('hr.enabled', 'hr.leave')
 
 
 def _governing_process():

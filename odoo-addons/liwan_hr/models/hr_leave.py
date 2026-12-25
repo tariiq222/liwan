@@ -33,7 +33,7 @@ class HrLeave(models.Model):
     def _liwan_request_approval(self):
         """Called once after a request is created: file its approval workflow request when the company has a process."""
         self.ensure_one()
-        if self.state != 'confirm' or not self.env['liwan.entitlement.service']._liwan_feature_write('hr.enabled'):
+        if self.state != 'confirm' or not self.env['liwan.entitlement.service']._liwan_leave_writable():
             return
         processes = self.env['liwan.operation.process']
         process = processes._hr_leave_governing_process(self.company_id)

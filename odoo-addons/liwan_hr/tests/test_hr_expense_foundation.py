@@ -280,4 +280,4 @@ class TestHrExpenseFoundation(LiwanHrCase):
                 with self.subTest(key=key, route=f'{method} {path}'):
                     res = self.call(self.hr, method, path, {} if method != 'GET' else None)
                     self.assert_status(res, 403, 'feature_not_included')
-            set_hr_feature(self, key, True)
+            set_hr_feature(self, 'hr.expenses', True)

@@ -6,8 +6,10 @@ import sys
 from unittest import mock
 
 import sentry_sdk
+from psycopg2.errors import NotNullViolation
 from sentry_sdk.transport import Transport
 
+from odoo.exceptions import ValidationError
 from odoo.tests import HttpCase, TransactionCase, get_db_name, new_test_user, tagged
 
 from odoo.addons.liwan_platform.error_reporting import (
@@ -227,6 +229,29 @@ class TestErrorReportingEndToEnd(HttpCase):
         self.assertNotIn(EMAIL, '\n'.join(self.transport.payloads))
         self.assertNotIn('request', events[0])
         self.assertEqual(events[0]['tags']['runtime'], 'odoo')
+
+    def test_a_database_error_is_reported_without_the_values_of_its_statement(self):
+        """The SDK reads the exception itself, so its text and the text built from it go through the rule of the log."""
+        value = 'invented wage note'
+        try:
+            try:
+                with self.assertLogs('odoo.sql_db', 'ERROR'), self.env.cr.savepoint(flush=False):
+                    self.env.cr.execute('INSERT INTO res_lang (code, name) VALUES (NULL, %s)', (value,))
+            except NotNullViolation as error:
+                self.assertIn(value, str(error))
+                message = f'refused: {error}'
+                raise ValidationError(message) from error
+        except ValidationError:
+            with self.assertLogs('odoo.addons.liwan_platform.tests', 'ERROR'):
+                logging.getLogger('odoo.addons.liwan_platform.tests').exception('import failed')
+        payload = '\n'.join(self.transport.payloads)
+        self.assertNotIn(value, payload)
+        # One event of the statement's own log line, one of the caller's.
+        self.assertEqual(len(self.transport.events), 2)
+        values = self.transport.events[1]['exception']['values']
+        self.assertEqual([item['type'] for item in values], ['NotNullViolation', 'ValidationError'])
+        for item in values:
+            self.assertIn('SQLSTATE 23502 NotNullViolation, table res_lang', item['value'])
 
     def test_an_info_or_warning_record_makes_no_event(self):
         logger = logging.getLogger('odoo.addons.liwan_platform.tests')

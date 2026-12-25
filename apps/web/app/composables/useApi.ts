@@ -80,7 +80,10 @@ export function useApi() {
   const headers = import.meta.server ? useRequestHeaders(['cookie']) : {}
   // Never forward a cookie or private hop identity to an absolute URL, protocol-relative URL,
   // query-carrying, encoded or traversal path: parameters travel in `query`, never in the path.
-  const forwardsIdentity = (path: string) => /^\/api\/v1\/[a-zA-Z0-9_/-]+$/.test(path) && !path.includes('..')
+  const forwardsIdentity = (path: string) =>
+    /^\/api\/v1\/[a-zA-Z0-9_./-]+$/.test(path)
+    && !path.includes('//')
+    && !path.split('/').some(segment => segment === '.' || segment === '..')
   // Only middleware-validated server events may supply private hop identity.
   // This stays in the SSR closure, never in returned data or the client payload.
   const trustedHeaders = import.meta.server && (useRequestEvent()?.context.tenant || useRequestEvent()?.context.liwanRelease)

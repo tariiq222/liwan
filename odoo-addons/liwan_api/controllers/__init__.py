@@ -11,6 +11,7 @@ from . import (
     company,
     maintenance,
     me,
+    platform_features,
     setup,
     storage,
     support_access,

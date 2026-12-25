@@ -10,6 +10,7 @@ from . import (
     mail_message,
     mail_send,
     mail_thread,
+    message_template,
     notify_mail,
     notify_registry,
     notify_service,

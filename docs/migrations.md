@@ -49,6 +49,50 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
    تُرقّى بـ`-u liwan_api` (يسحب معه تابعيه المثبّتين) أو `-u all`. ترقية `liwan_crm` أو `liwan_tasks` أو `liwan_ai`
    وحدها على قاعدة كهذه تفشل لأن الـexternal id غير موجود.
 
+## فحوص قراءة قبل الإصدار
+
+ترحيل يرفض حالة غامضة يوقف الإصدار في نافذة الصيانة. شغّل فحصه على كل قاعدة عميل قبل الإصدار الذي يحمله، وعالج كل صف قبل البدء.
+
+- `liwan_core` 19.0.1.26.0: الفرع يحمل الرقم الضريبي والدولة من شركته الأم، مؤرشفًا كان أو نشطًا. يوقف `pre-branch-identity.py`
+  الترقية عند فرع يحمل غيرهما، وعند فرع بلا دولة تختلف عملته أو طريقة تسعيره عن الأم بعد تسجيل قيود، لأن Odoo لا يقبل كتابة دولته
+  ولا تعديل هذين الإعدادين. لا صفوف يعني أن الترحيل يمر.
+
+  ```sql
+  SELECT * FROM (
+    SELECT b.id, bp.name AS branch, rp.name AS root, b.active,
+           COALESCE(bp.vat, '') <> '' AND bp.vat IS DISTINCT FROM rp.vat AS other_vat,
+           bp.country_id IS NOT NULL AND bp.country_id IS DISTINCT FROM rp.country_id AS other_country,
+           bp.country_id IS NULL AND rp.country_id IS NOT NULL AND (
+             b.currency_id <> r.currency_id AND EXISTS (
+               SELECT 1 FROM account_move_line l JOIN res_company c ON c.id = l.company_id
+                WHERE c.parent_path LIKE r.parent_path || '%')
+             OR b.account_price_include IS DISTINCT FROM r.account_price_include AND EXISTS (
+               SELECT 1 FROM account_move_line l JOIN res_company c ON c.id = l.company_id
+                WHERE c.parent_path LIKE b.parent_path || '%')
+           ) AS locked_settings
+      FROM res_company b
+      JOIN res_partner bp ON bp.id = b.partner_id
+      JOIN res_company r ON r.id = split_part(b.parent_path, '/', 1)::int
+      JOIN res_partner rp ON rp.id = r.partner_id
+     WHERE b.parent_id IS NOT NULL
+  ) branches WHERE other_vat OR other_country OR locked_settings;
+  ```
+
+  يعالجها المشغّل في `odoo shell` بالإصدار الحالي، لا من الواجهة: صفحة الشركة تخفي الرقم حين لا رقم للشركة الأم، والفرع المؤرشف
+  لا جلسة له، والدولة لا تُعدَّل منها.
+
+  - `other_vat` أو `other_country`: اكتب على الفرع قيمتي الشركة الأم، أو صحّح الأم إن كان الخطأ فيها. الكيان القانوني الثاني
+    يحتاج مساحة عمل خاصة به.
+
+    ```python
+    branch = env['res.company'].browse(BRANCH_ID)
+    root = branch.root_id
+    branch.write({'vat': root.vat, 'country_id': root.country_id.id})
+    env.cr.commit()
+    ```
+
+  - `locked_settings`: قرار محاسبي قبل الترقية، لأن قيود الفرع سُجلت بإعداد غير إعداد المنشأة. لا يحلّه أمر جاهز.
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).

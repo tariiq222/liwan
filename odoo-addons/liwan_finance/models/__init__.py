@@ -39,6 +39,7 @@ from . import (
     ir_attachment,
     ir_rule_finance_approval,
     line_payload,
+    message_templates,
     mis_report,
     notification_types,
     paid_announcement,

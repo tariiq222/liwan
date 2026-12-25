@@ -1583,8 +1583,9 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   history. One definition serves every check: `account.move._build_credit_warning_message` (sales-order confirmation,
   invoice warnings) adds `account.payment._liwan_open_cheque_amount` through `credit_limit.open_cheque_exposure`.
   `GET /partners/<id>/credit-limit` returns it as `open_cheque_amount` (company currency; `null` unless the caller holds
-  `finance.payments.read` in the root company and is a member of it; `0` when no check applies: mode off, a customer with
-  no ceiling, `ignore`).
+  `finance.payments.read` in the root company and in every active branch, by the live branch policy, because a sum of some
+  companies would understate the exposure; it includes the cheques of archived branches, since the exposure is one net; `0` when no check applies: mode off, a customer with no ceiling, `ignore`). The
+  credit check itself always uses the full amount.
 
 ## Payment reminders
 

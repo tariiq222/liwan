@@ -11,7 +11,7 @@ const meta = {
   parameters: {
     layout: 'fullscreen',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/messaging/index.vue:179', 'مجموعة هادئة لصفوف التنقّل والإعدادات: عنوان اختياري بمعين السدو ووصف وإجراءات على جهة النهاية، فوق بطاقة تفصل صفوفها بخطوط دقيقة.'),
+    ...storyContext('apps/web/app/pages/settings/messaging/index.vue:180', 'مجموعة هادئة لصفوف التنقّل والإعدادات: عنوان اختياري بمعين السدو ووصف وإجراءات على جهة النهاية، فوق بطاقة تفصل صفوفها بخطوط دقيقة.'),
   },
   args: {
     id: 'organization',

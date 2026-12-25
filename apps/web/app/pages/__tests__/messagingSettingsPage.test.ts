@@ -35,11 +35,6 @@ const SharedSettingsNavRow = Vue.defineComponent({
     'data-tint': props.tint,
   }, props.label),
 })
-const UAlert = Vue.defineComponent({
-  inheritAttrs: false,
-  props: ['description', 'icon'],
-  setup: (props, { attrs }) => () => Vue.h('div', { ...attrs, 'data-icon': props.icon }, props.description),
-})
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -78,7 +73,6 @@ function renderMessaging(options: {
       SharedRouteTabs,
       SharedSettingsNavList,
       SharedSettingsNavRow,
-      UAlert,
     },
     globals: {
       useRoute: () => ({ path: '/settings/messaging', query: options.query ?? {}, hash: options.hash ?? '' }),
@@ -101,6 +95,10 @@ function renderMessaging(options: {
         __esModule: true,
         default: Vue.defineComponent({ setup: () => () => Vue.h('section', { id: 'mail', 'data-testid': 'mail-domain-card' }) }),
       },
+      '@/components/settings/MessageTemplatesListCard.vue': {
+        __esModule: true,
+        default: Vue.defineComponent({ setup: () => () => Vue.h('section', { id: 'templates', 'data-testid': 'message-templates-list-card' }) }),
+      },
       '@/composables/nav/shellModules': { visibleSettingsPages },
       '@/utils/accessPolicy': { isCustomerCommercialEnabled },
     },
@@ -116,6 +114,7 @@ const FULL_SAAS_ADMIN: AccessIdentity = {
   capabilities: [
     'settings.company.read',
     'mail.domain.manage',
+    'mail.templates.manage',
     'integrations.read',
     'finance.setup.read',
     'subscriptions.settings.manage',
@@ -132,17 +131,20 @@ const FULL_SAAS_ADMIN: AccessIdentity = {
 }
 
 describe('settings/messaging page', () => {
-  it('treats mail.* as featureless in registry.ts so mail.domain.manage works on real SaaS sessions with identity.platform', () => {
+  it('treats mail.* as featureless in registry.ts so mail.domain.manage and mail.templates.manage work on real SaaS sessions with identity.platform', () => {
     expect(featureForCapability('mail.domain.manage')).toBeNull()
+    expect(featureForCapability('mail.templates.manage')).toBeNull()
     const realSaasSession: AccessIdentity = {
-      capabilities: ['mail.domain.manage'],
+      capabilities: ['mail.domain.manage', 'mail.templates.manage'],
       platform: { readable_features: ['pmo.enabled'], writable_features: ['pmo.enabled'] },
     }
     expect(canUse(realSaasSession, 'mail.domain.manage')).toBe(true)
     expect(canReach(realSaasSession, 'mail.domain.manage')).toBe(true)
+    expect(canUse(realSaasSession, 'mail.templates.manage')).toBe(true)
+    expect(canReach(realSaasSession, 'mail.templates.manage')).toBe(true)
   })
 
-  it('renders all 3 tabs, all reminder/channel/general rows, Phase 2 notice, and MailDomainCard for a full SaaS admin', async () => {
+  it('renders all 3 tabs, all reminder/channel/general rows, MessageTemplatesListCard, and MailDomainCard for a full SaaS admin', async () => {
     const html = await renderMessaging({ identity: FULL_SAAS_ADMIN, saas: true })
     expect(html).toContain('data-title="settings.domains.messaging.title"')
     expect(html).toContain('data-icon="i-lucide-mail"')
@@ -151,13 +153,13 @@ describe('settings/messaging page', () => {
     expect(tabOrder).toEqual([...tabOrder].sort((a, b) => a - b))
     expect(html).toContain('data-testid="settings-domain-tab-reminders" data-active="true"')
 
-    // Tab 1: reminders + Phase 2 note
+    // Tab 1: reminders + MessageTemplatesListCard
     expect(html).toContain('data-testid="messaging-row-finance-reminders" data-to="/settings/apps/finance?tab=compliance#payment-reminders"')
     expect(html).toContain('data-testid="messaging-row-subscriptions-notices" data-to="/settings/apps/subscriptions#notices"')
     expect(html).toContain('data-testid="messaging-row-project-reminders" data-to="/settings/apps/projects?tab=reminders#project-reminders"')
     expect(html).toContain('data-testid="messaging-row-appointment-reminders" data-to="/settings/apps/appointments"')
     expect(html).toContain('data-testid="messaging-row-inbox-automation" data-to="/settings/apps/inbox?tab=replies#auto-messages"')
-    expect(html).toContain('data-testid="messaging-templates-phase2-note"')
+    expect(html).toContain('data-testid="message-templates-list-card"')
 
     // Tab 2: channels (MailDomainCard + communications + WhatsApp/inbox channels)
     expect(html).toContain('data-testid="mail-domain-card"')
@@ -174,6 +176,7 @@ describe('settings/messaging page', () => {
     const nonSaasAdmin = await renderMessaging({ identity: FULL_SAAS_ADMIN, saas: false })
     expect(nonSaasAdmin).not.toContain('data-testid="mail-domain-card"')
     expect(nonSaasAdmin).toContain('data-testid="messaging-row-communications"')
+    expect(nonSaasAdmin).toContain('data-testid="message-templates-list-card"')
 
     const mailOnlyIdentity: AccessIdentity = {
       capabilities: ['mail.domain.manage'],
@@ -189,9 +192,42 @@ describe('settings/messaging page', () => {
     expect(mailOnlySaas).toContain('data-testid="mail-domain-card"')
   })
 
-  it('activates channels tab on #mail and settings tab on ?tab=settings, and hides rows whose app/sub-feature is unavailable', async () => {
+  it('lands a mail.templates.manage-only user cleanly on /settings/messaging showing MessageTemplatesListCard in both non_saas and saas', async () => {
+    const templatesOnly: AccessIdentity = {
+      capabilities: ['mail.templates.manage'],
+      platform: { readable_features: ['pmo.enabled'], writable_features: ['pmo.enabled'] },
+    }
+
+    for (const saas of [false, true]) {
+      const html = await renderMessaging({ identity: templatesOnly, saas })
+      expect(html).not.toContain('data-testid="forbidden"')
+      expect(html).not.toContain('data-testid="route-tabs"')
+      expect(html).toContain('data-testid="messaging-tab-reminders"')
+      expect(html).toContain('data-testid="message-templates-list-card"')
+      expect(html).not.toContain('data-testid="mail-domain-card"')
+      expect(html).not.toContain('data-testid="messaging-tab-channels"')
+      expect(html).not.toContain('data-testid="messaging-tab-settings"')
+    }
+  })
+
+  it('shows reminder rows without MessageTemplatesListCard for a finance.setup.read user who lacks mail.templates.manage', async () => {
+    const financeOnly: AccessIdentity = {
+      capabilities: ['finance.setup.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
+    }
+    const html = await renderMessaging({ identity: financeOnly, saas: true })
+    expect(html).not.toContain('data-testid="forbidden"')
+    expect(html).toContain('data-testid="messaging-tab-reminders"')
+    expect(html).toContain('data-testid="messaging-row-finance-reminders"')
+    expect(html).not.toContain('data-testid="message-templates-list-card"')
+  })
+
+  it('activates channels tab on #mail, reminders tab on #templates, and settings tab on ?tab=settings, and hides rows whose app/sub-feature is unavailable', async () => {
     const mailHashHtml = await renderMessaging({ identity: FULL_SAAS_ADMIN, saas: true, hash: '#mail' })
     expect(mailHashHtml).toContain('data-testid="settings-domain-tab-channels" data-active="true"')
+
+    const templatesHashHtml = await renderMessaging({ identity: FULL_SAAS_ADMIN, saas: true, query: { tab: 'settings' }, hash: '#templates' })
+    expect(templatesHashHtml).toContain('data-testid="settings-domain-tab-reminders" data-active="true"')
 
     const settingsTabHtml = await renderMessaging({ identity: FULL_SAAS_ADMIN, saas: true, query: { tab: 'settings' } })
     expect(settingsTabHtml).toContain('data-testid="settings-domain-tab-settings" data-active="true"')
@@ -209,6 +245,7 @@ describe('settings/messaging page', () => {
     expect(limitedInbox).not.toContain('data-testid="messaging-row-inbox-channels"')
     expect(limitedInbox).not.toContain('data-testid="messaging-row-working-hours"')
     expect(limitedInbox).not.toContain('data-testid="messaging-row-finance-reminders"')
+    expect(limitedInbox).not.toContain('data-testid="message-templates-list-card"')
   })
 
   it('denies settings.company.read-only and lands integrations.read-only on channels and chat.settings.manage-only on settings without an empty reminders tab', async () => {

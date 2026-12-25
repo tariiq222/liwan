@@ -31,7 +31,8 @@
    "services.pgbouncer.environment.MAX_CLIENT_CONN",
    "services.pgbouncer.environment.MAX_DB_CONNECTIONS",
    "services.pgbouncer.environment.POOL_MODE",
-   "services.pgbouncer.environment.RESERVE_POOL_SIZE"
+   "services.pgbouncer.environment.RESERVE_POOL_SIZE",
+   "services.restore-db.command"
   ],
   "set": {
    "configs.pgbouncer_ini.content": "[databases]\npostgres = host=db port=5432 auth_user=odoo pool_mode=session pool_size=3\n* = host=db port=5432 auth_user=odoo\n\n[pgbouncer]\nlisten_addr = 0.0.0.0\nlisten_port = 5432\nunix_socket_dir =\nuser = postgres\nauth_file = /etc/pgbouncer/userlist.txt\nauth_type = scram-sha-256\nignore_startup_parameters = extra_float_digits\npool_mode = transaction\nmax_client_conn = 140\ndefault_pool_size = 4\nreserve_pool_size = 2\nmax_db_connections = 180\n",
@@ -51,6 +52,10 @@
    "services.db.command[2]": "max_connections=491",
    "services.db.command[6]": "shared_buffers=12GB",
    "services.db.command[8]": "effective_cache_size=24576MB",
+   "services.db.command[13]": "-c",
+   "services.db.command[14]": "log_min_error_statement=panic",
+   "services.db.command[15]": "-c",
+   "services.db.command[16]": "log_error_verbosity=terse",
    "services.db.mem_limit": "18253611008",
    "services.db.mem_reservation": "18253611008",
    "services.db.oom_score_adj": -900,
@@ -93,6 +98,11 @@
    "services.proxy.volumes[7].read_only": true,
    "services.proxy.volumes[7].target": "/srv/liwan-release-proof",
    "services.proxy.volumes[7].type": "bind",
+   "services.restore-db.command[0]": "postgres",
+   "services.restore-db.command[1]": "-c",
+   "services.restore-db.command[2]": "log_min_error_statement=panic",
+   "services.restore-db.command[3]": "-c",
+   "services.restore-db.command[4]": "log_error_verbosity=terse",
    "services.restore-db.mem_limit": "536870912",
    "services.restore-db.oom_score_adj": 800,
    "services.restore-odoo.mem_limit": "1073741824",

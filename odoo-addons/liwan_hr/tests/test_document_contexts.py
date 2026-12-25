@@ -2,8 +2,8 @@
 
 from odoo.tests import new_test_user, tagged
 
+from .common import set_hr_feature
 from odoo.addons.liwan_document_service.tests.common import DocumentHttpCase
-from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -46,8 +46,7 @@ class TestDocumentContexts(DocumentHttpCase):
         foreign = self.env['hr.department'].create({'name': 'Foreign department', 'company_id': foreign_company.id})
         self.assertEqual(self.api('POST', '/api/v1/documents', {'name': 'Foreign link',
             'context': {'kind': 'hr.department', 'id': foreign.id}}).status_code, 403)
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        profile.with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**profile.features, 'hr.enabled': False}})
+        set_hr_feature(self, 'hr.enabled', False, retained=True)
         self.assertEqual(self.api('POST', '/api/v1/documents', {'name': 'HR disabled link',
             'context': {'kind': 'hr.department', 'id': self.department.id}}).status_code, 403)
         self.assertEqual(self.api('POST', '/api/v1/documents', {'name': 'Independent create'}).status_code, 201)

@@ -4,7 +4,7 @@ import { useNav, visibleSettingsPages } from '../../../composables/nav/shellModu
 
 // D-6: the payroll settings card is opened by hr.payroll.read (editing stays hr.payroll.config, enforced by the page's
 // canEdit and by the server). Without payroll read, or with the hr.payroll sub-feature off, it stays closed.
-const FEATURES = ['hr.enabled', 'hr.payroll']
+const FEATURES = ['hr.enabled', 'hr.leave', 'hr.payroll']
 const identity = (capabilities: string[], features = FEATURES) => ({ capabilities, platform: { readable_features: features, writable_features: features } })
 const hrParts = (id: ReturnType<typeof identity>) => visibleSettingsPages(id).find(({ page }) => page.id === 'hr')?.parts.map(part => part.id) ?? []
 const navTargets = (id: ReturnType<typeof identity>) => useNav(id).map(item => item.to)

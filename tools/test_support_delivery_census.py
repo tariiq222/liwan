@@ -113,6 +113,8 @@ DECLARED = {
         NOT_SUPPORT, 'the requester holds tenant.export, which only the customer administrator role grants'),
     'liwan_notify/controllers/mail_domain.py::MailDomainController.test_send': Declared(
         NOT_SUPPORT, 'mails the caller, who holds mail.domain.manage, which the support role does not'),
+    'liwan_notify/controllers/message_templates.py::MessageTemplateController._send_email_test': Declared(
+        NOT_SUPPORT, 'mails the caller, who holds mail.templates.manage, which the support role does not'),
     # liwan_operations, on the reviewers liwan_approval_service resolves
     'liwan_operations/models/notification_types.py::LiwanOperationsNotificationDelivery._notify_current_reviewers': Declared(
         AT_SOURCE, guard='_operations_eligible_reviewers', where='liwan_approval_service/models/operation_request.py'),

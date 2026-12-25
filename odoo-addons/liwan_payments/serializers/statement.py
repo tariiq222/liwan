@@ -72,10 +72,14 @@ def dump_statement_payment(payment, own_invoices):
     }
 
 
-def dump_statement_link(customer_id, statement, path):
-    """The link of a customer as staff see it: nothing while none is issued."""
+def dump_statement_link(customer_id, statement, path, *, can_issue):
+    """The link of a customer as staff see it: nothing while none is issued, no ``path`` for who may not be told it.
+
+    ``can_issue``: whether the caller holds the right to issue and replace the link, in every active branch.
+    """
     return {
         'customer_id': customer_id,
         'issued_at': iso(statement.issued_at) if statement else None,
         'path': path,
+        'can_issue': can_issue,
     }

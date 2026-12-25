@@ -4,13 +4,12 @@ import hashlib
 import importlib.util
 import io
 import json
-import shutil
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import openpyxl
-import requests
 
 from odoo import SUPERUSER_ID, Command, fields
 from odoo.exceptions import ValidationError
@@ -23,11 +22,11 @@ from .tenant_export_support import assert_columns_pinned
 from odoo.addons.liwan_api.controllers import tenant_export as controller_module
 from odoo.addons.liwan_api.models import tenant_export as export_module
 from odoo.addons.liwan_api.models import tenant_export_archive as archive_module
+from odoo.addons.liwan_api.models import tenant_export_pack as pack_module
 from odoo.addons.liwan_api.models.tenant_export_hooks import (
     SENSITIVE_NAME,
     model_dataset,
 )
-from odoo.addons.liwan_api.models.tenant_export_stream import iter_zip
 from odoo.addons.liwan_api.serializers.tenant_export import dump_export
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
@@ -35,7 +34,7 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 PASSWORD = 'tenant_export_pass_123'
 URL = '/api/v1/admin/tenant-export'
 HOOKS = 'liwan.tenant.export.hooks'
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.11.0' / 'post-restart_running_exports.py'
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.11.1' / 'post-expire_tree_exports.py'
 
 
 class ExportFixture:
@@ -80,6 +79,10 @@ class ExportFixture:
         for _ in range(times):
             self.env['liwan.tenant.export']._liwan_cron_build()
 
+    def one_step_per_run(self):
+        """Every cron run stops after its first step, as if that step had used up the budget of the run."""
+        return patch.object(export_module, 'RUN_BUDGET', -1)
+
     def build(self, user=None, runs=60):
         job = self.exports(user)._liwan_request()
         for _ in range(runs):
@@ -89,11 +92,8 @@ class ExportFixture:
                 break
         return job
 
-    def tree(self, job):
-        return job._liwan_path()
-
     def archive(self, job):
-        return zipfile.ZipFile(io.BytesIO(b''.join(iter_zip(self.tree(job), job.size_bytes))))
+        return zipfile.ZipFile(job._liwan_zip())
 
     def age(self, job, delta):
         """Move the request of ``job`` back in time (the creation time is not writable through the ORM)."""
@@ -274,8 +274,10 @@ class TestTenantExport(ExportFixture, TransactionCase):
 
     def assert_downloadable(self, job):
         self.assertEqual(job.state, 'done')
-        path, _size, _name = self.exports()._liwan_download(job.id)
-        self.assertTrue((path / 'manifest.json').is_file())
+        self.assertEqual(self.exports()._liwan_download(job.id), job)
+        with self.archive(job) as zipped:
+            self.assertIsNone(zipped.testzip())
+            self.assertIn('manifest.json', zipped.namelist())
         self.assertTrue(dump_export(job)['downloadable'])
 
     def test_a_refused_finish_keeps_the_previous_archive_and_the_next_run_succeeds(self):
@@ -296,23 +298,42 @@ class TestTenantExport(ExportFixture, TransactionCase):
         self.assert_downloadable(first)
 
     def upgrade(self):
-        spec = importlib.util.spec_from_file_location('post_restart_running_exports', MIGRATION)
+        spec = importlib.util.spec_from_file_location('post_expire_tree_exports', MIGRATION)
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)
-        migration.migrate(self.env.cr, '19.0.1.10.0')
+        migration.migrate(self.env.cr, '19.0.1.11.0')
 
-    def test_the_upgrade_restarts_a_running_export_cleanly_and_leaves_a_finished_one(self):
+    def as_tree_only(self, job):
+        """Turn a finished export into what an earlier version left: the files in the directory and no zip."""
+        path = job._liwan_path()
+        with self.archive(job) as zipped:
+            zipped.extractall(path)
+        job._liwan_zip().unlink()
+
+    def test_the_upgrade_expires_a_finished_export_that_has_no_zip_and_offers_a_new_request(self):
+        job = self.build()
+        self.as_tree_only(job)
+        old = job._liwan_path()
+        self.assertTrue(self.exports()._liwan_listing()[2])
+        self.upgrade()
+        job.invalidate_recordset()
+        self.assertEqual((job.state, job.archive_name), ('expired', False))
+        self.assertFalse(dump_export(job)['downloadable'])
+        self.assertTrue(old.is_dir(), 'the expiry cron deletes it, not the upgrade')
+        self.env['liwan.tenant.export']._liwan_cron_expire()
+        self.assertFalse(old.exists())
+        self.assertIsNone(self.exports()._liwan_listing()[2])
+        self.assertEqual(self.build().state, 'done')
+
+    def test_the_upgrade_restarts_a_running_export_cleanly_and_leaves_a_zip(self):
         finished = self.build()
         self.age(finished, export_module.COOLDOWN * 2)
         kept = finished.read(['state', 'archive_name', 'size_bytes', 'progress', 'steps_done', 'finished_at'])
         job = self.exports()._liwan_request()
-        with patch.object(type(job), '_liwan_checkpoint', lambda _self: 0):
+        with self.one_step_per_run():
             self.run_cron()
         job.invalidate_recordset()
         old = job._liwan_path()
-        leftover = old / 'base' / 'users.xlsx.part'
-        leftover.parent.mkdir(exist_ok=True)
-        leftover.write_bytes(b'half')
         job.with_user(SUPERUSER_ID).write({'attempts': 2})
         requested_at = job.create_date
         self.upgrade()
@@ -324,16 +345,15 @@ class TestTenantExport(ExportFixture, TransactionCase):
         self.assertEqual(finished.read(list(kept[0])), kept)
         self.env['liwan.tenant.export']._liwan_cron_expire()
         self.assertFalse(old.exists())
-        self.assertTrue(finished._liwan_path().is_dir())
+        self.assert_downloadable(finished)
         self.run_cron()
         job.invalidate_recordset()
         self.assertEqual(job.state, 'done', job.failure)
-        with self.archive(job) as zipped:
-            self.assertFalse([name for name in zipped.namelist() if name.endswith('.part')])
+        self.assert_downloadable(job)
 
     def test_the_upgrade_does_not_extend_the_time_limit_of_a_restarted_export(self):
         job = self.exports()._liwan_request()
-        with patch.object(type(job), '_liwan_checkpoint', lambda _self: 0):
+        with self.one_step_per_run():
             self.run_cron()
         self.age(job, export_module.MAX_AGE * 2)
         self.upgrade()
@@ -341,9 +361,31 @@ class TestTenantExport(ExportFixture, TransactionCase):
         job.invalidate_recordset()
         self.assertEqual((job.state, job.failure), ('failed', 'timeout'))
 
+    def triggers(self):
+        return self.env['ir.cron.trigger'].search_count([('cron_id', '=', self.env.ref('liwan_api.ir_cron_tenant_export').id)])
+
+    def test_a_run_does_every_step_its_own_budget_allows_and_asks_for_the_next_run_at_once(self):
+        job = self.exports()._liwan_request()
+        before = self.triggers()
+        with self.one_step_per_run():
+            self.run_cron()
+        self.assertEqual((job.state, self.triggers()), ('running', before + 1))
+        # Odoo tells a cron that its 10 seconds are over; that is no reason to stop.
+        with patch.object(export_module, 'module', SimpleNamespace(current_test=None)), \
+                patch.object(type(self.env['ir.cron']), '_commit_progress', lambda *_args, **_kwargs: 0):
+            self.run_cron()
+        self.assertEqual((job.state, self.triggers()), ('done', before + 1))
+
+    def test_a_failed_step_waits_for_the_next_interval(self):
+        self.exports()._liwan_request()
+        before = self.triggers()
+        with patch.object(archive_module, 'run_step', side_effect=ValueError), mute_logger(export_module.__name__):
+            self.run_cron()
+        self.assertEqual(self.triggers(), before)
+
     def test_a_build_that_takes_several_runs_completes(self):
         job = self.exports()._liwan_request()
-        with patch.object(type(job), '_liwan_checkpoint', lambda _self: 0):
+        with self.one_step_per_run():
             self.run_cron()
             job.invalidate_recordset()
             self.assertEqual(job.state, 'running')
@@ -414,6 +456,106 @@ class TestTenantExport(ExportFixture, TransactionCase):
         self.assertEqual((job.state, job.failure), ('failed', 'insufficient_disk'))
         self.assertFalse(job.archive_name)
 
+    def test_a_build_reserves_the_disk_that_packing_needs(self):
+        job = self.exports()._liwan_request().with_user(SUPERUSER_ID)
+        needed = job._liwan_data_size() + pack_module.STEP_BYTES + export_module.DISK_MARGIN
+        for free, state in ((needed, 'running'), (needed - 1, 'failed')):
+            with self.subTest(state=state), patch.object(type(job), '_liwan_data_size', lambda _self: needed - pack_module.STEP_BYTES - export_module.DISK_MARGIN), \
+                    patch.object(type(job), '_liwan_free_bytes', lambda _self, _directory, free=free: free):
+                job.write({'state': 'requested'})
+                job._liwan_begin()
+                self.assertEqual(job.state, state)
+        self.assertEqual(job.failure, 'insufficient_disk')
+
+    def test_a_disk_that_fills_up_before_a_packing_step_fails_the_job(self):
+        job = self.exports()._liwan_request()
+        with patch.object(type(job), '_liwan_begin', self.begin_then(type(job)._liwan_begin, 0)):
+            self.run_cron()
+        job.invalidate_recordset()
+        self.assertEqual((job.state, job.failure, job.archive_name), ('failed', 'insufficient_disk', False))
+        self.assertFalse(any(job._liwan_dir().glob(f'{job.id}-*')))
+
+    def test_a_packing_step_counts_the_space_of_the_packed_sources_as_free(self):
+        job = self.exports()._liwan_request()
+        reserved = 10**12
+        real = pack_module.needed_bytes
+        seen = []
+
+        def free(record, _directory):
+            """A disk that holds exactly what is left to pack once the committed parts are deleted."""
+            pack = record.progress and record.progress['pack']
+            if not pack:
+                return reserved
+            tree = record._liwan_path() / pack_module.TREE
+            left = sum(size for _path, size in archive_module.exported_files(tree))
+            packed_but_kept = left - (pack['bytes'] - pack['packed_bytes'])
+            seen.append(packed_but_kept)
+            return real(pack) - packed_but_kept
+
+        with patch.object(type(job), '_liwan_free_bytes', free), patch.object(pack_module, 'STEP_FILES', 2):
+            for _ in range(60):
+                self.run_cron()
+                if job.state != 'running':
+                    break
+        self.assertEqual((job.state, job.failure), ('done', False))
+        self.assertGreater(len(seen), 2)
+        self.assertEqual(set(seen), {0})
+
+    def begin_then(self, real, free):
+        """``_liwan_begin`` that passes, after which the disk has ``free`` bytes left."""
+        def begin(record):
+            started = real(record)
+            patcher = patch.object(type(record), '_liwan_free_bytes', lambda _self, _directory: free)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            return started
+        return begin
+
+    def test_packing_resumes_over_several_runs_and_deletes_a_part_only_after_its_commit(self):
+        partner = self.env['res.partner'].create({'name': 'Export packed owner'})
+        for index in range(5):
+            self.env['ir.attachment'].create({'name': f'doc{index}.txt', 'raw': b'packed', 'res_model': 'res.partner', 'res_id': partner.id})
+        job = self.exports()._liwan_request()
+        seen = []
+
+        def checkpoint(record):
+            pack = record.progress and record.progress['pack']
+            # The commit of a finished part, not the one that only counts a failed attempt at the next part.
+            if pack and pack['part'] and record.state == 'running' and not record.attempts:
+                seen.append((pack['part'], (record._liwan_path() / pack_module.TREE / pack['cursor']).is_file()))
+
+        real = pack_module.run_step
+        failed = []
+
+        def fails_once_per_part(build, state):
+            part = state['part']
+            more = real(build, state)
+            if part not in failed:
+                failed.append(part)
+                msg = 'killed after the zip was written, before the commit'
+                raise RuntimeError(msg)
+            return more
+
+        with self.sample(partner, attachments=True), self.one_step_per_run(), patch.object(type(job), '_liwan_checkpoint', checkpoint), \
+                patch.object(pack_module, 'STEP_FILES', 2), \
+                patch.object(pack_module, 'run_step', fails_once_per_part), mute_logger(export_module.__name__):
+            for _ in range(40):
+                self.run_cron()
+                job.invalidate_recordset()
+                if job.state != 'running':
+                    break
+        self.assertEqual(job.state, 'done', job.failure)
+        parts = job.progress['pack']['steps']
+        self.assertGreater(parts, 2)
+        self.assertEqual(failed, list(range(parts)))
+        self.assertEqual({part for part, _kept in seen}, set(range(1, parts)))
+        self.assertTrue(all(kept for _part, kept in seen), 'the last committed part is still there when it is committed')
+        self.assertEqual((job.steps_done, job.steps_total), (len(job.progress['plan']) + 1 + parts,) * 2)
+        with self.archive(job) as zipped:
+            self.assertIsNone(zipped.testzip())
+            self.assertEqual(len(zipped.namelist()), job.progress['pack']['files'])
+        self.assertEqual([path.name for path in job._liwan_path().iterdir()], [pack_module.ZIP_NAME])
+
     def test_a_requester_demoted_or_deactivated_before_the_build_fails_the_job(self):
         job = self.env['liwan.tenant.export'].browse(self.exports()._liwan_request().id)
         self.access._liwan_replace_assignments(self.admin, [{'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.root.id}])
@@ -431,8 +573,7 @@ class TestTenantExport(ExportFixture, TransactionCase):
     def test_a_requester_demoted_after_the_build_cannot_download_but_another_administrator_can(self):
         job = self.build()
         self.assertEqual(job.state, 'done')
-        path, _size, _name = self.exports(user=self.other_admin)._liwan_download(job.id)
-        self.assertTrue(path.is_dir())
+        self.assertEqual(self.exports(user=self.other_admin)._liwan_download(job.id), job)
         self.access._liwan_replace_assignments(self.admin, [{'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.root.id}])
         with self.assertRaises(LiwanAccessRule) as caught:
             self.exports(user=self.admin)._liwan_download(job.id)
@@ -451,6 +592,11 @@ class TestTenantExport(ExportFixture, TransactionCase):
         path = job._liwan_path()
         leftover = self.env['liwan.tenant.export']._liwan_dir() / '999-0123456789abcdef'
         leftover.mkdir()
+        kept = path / pack_module.TREE
+        kept.mkdir(parents=True)
+        self.env['liwan.tenant.export']._liwan_cron_expire()
+        self.assertFalse((path / pack_module.WORK).exists(), 'the sources of a published zip')
+        self.assert_downloadable(job)
         job.with_user(SUPERUSER_ID).write({'expires_at': fields.Datetime.now() - datetime.timedelta(minutes=1)})
         self.env['liwan.tenant.export']._liwan_cron_expire()
         job.invalidate_recordset()
@@ -474,6 +620,29 @@ class TestTenantExport(ExportFixture, TransactionCase):
         with patch.object(type(running), 'iterdir', listed_then_committed):
             exports._liwan_cron_expire()
         self.assertTrue(running.is_dir())
+
+    def test_the_expiry_cron_lists_the_directories_between_a_commit_and_its_next_query(self):
+        exports = self.env['liwan.tenant.export']
+        exports._liwan_dir().mkdir(parents=True, exist_ok=True)
+        events = []
+        cursor = type(self.env.cr)
+        execute, iterdir = cursor.execute, Path.iterdir
+
+        def executed(cr, *args, **kwargs):
+            events.append('query')
+            return execute(cr, *args, **kwargs)
+
+        def listed(path):
+            events.append('list')
+            return iterdir(path)
+
+        with patch.object(type(exports), '_liwan_checkpoint', lambda _self: events.append('commit')), \
+                patch.object(cursor, 'execute', executed), patch.object(Path, 'iterdir', listed):
+            (exports._liwan_dir() / '999-0123456789abcdef').mkdir()
+            exports._liwan_cron_expire()
+        at = events.index('commit')
+        self.assertIn('query', events[:at], 'the run opened an older view before')
+        self.assertEqual(events[at:at + 3], ['commit', 'list', 'query'])
 
     def test_a_build_begins_by_naming_the_directory_before_creating_it(self):
         job = self.exports()._liwan_request().with_user(SUPERUSER_ID)
@@ -527,7 +696,7 @@ class TestTenantExport(ExportFixture, TransactionCase):
 
     def test_the_log_holds_ids_and_counts_only(self):
         job = self.build()
-        self.exports()._liwan_download(job.id)
+        self.exports()._liwan_download(job.id)._liwan_log_download(0)
         log = self.env['liwan.tenant.export.log'].search([('export_id', '=', job.id)], order='id')
         self.assertEqual(log.mapped('kind'), ['request', 'built', 'download'])
         self.assertEqual(log[0].actor_id, self.admin.id)
@@ -588,44 +757,50 @@ class TestTenantExport(ExportFixture, TransactionCase):
             self.env['ir.attachment'].create({'name': name or 'unnamed', 'raw': b'x', 'res_model': 'res.partner', 'res_id': partner.id})
         with self.sample(partner, attachments=True):
             job = self.build()
-        root = job._liwan_path().resolve()
-        written = [path for path in root.rglob('*') if path.is_file()]
-        self.assertTrue(all(root in path.resolve().parents for path in written))
-        names = [path.name for path in written if 'files' in path.parts]
+        self.assertEqual([path.name for path in job._liwan_path().iterdir()], [pack_module.ZIP_NAME])
+        with self.archive(job) as zipped:
+            names = [Path(name).name for name in zipped.namelist() if name.startswith('files/')]
         self.assertEqual(len(names), 6)
         self.assertTrue(all(len(name) <= 140 and '/' not in name for name in names))
         self.assertTrue(any(name.endswith('.pdf') for name in names), 'a long name keeps its extension')
         with self.archive(job) as zipped:
             self.assertFalse([name for name in zipped.namelist() if '..' in name.split('/') or name.startswith('/')])
 
-    def test_the_stream_and_the_size_hold_every_file_of_the_tree_but_a_temporary(self):
+    def test_the_size_is_the_size_of_the_zip_on_the_disk(self):
         job = self.build()
-        root = job._liwan_path()
-        expected = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob('*') if path.is_file()}
-        (root / 'base' / f'users.xlsx{archive_module.TEMPORARY_SUFFIX}').write_bytes(b'half')
-        with zipfile.ZipFile(io.BytesIO(b''.join(iter_zip(root, job.size_bytes)))) as zipped:
-            self.assertEqual({name: zipped.read(name) for name in zipped.namelist()}, expected)
-        self.assertEqual(job.size_bytes, sum(map(len, expected.values())))
-        self.assertEqual(job._liwan_archive_size(), job.size_bytes)
+        self.assertEqual(job.size_bytes, job._liwan_zip().stat().st_size)
 
-    def test_a_file_that_goes_after_the_listing_breaks_the_stream(self):
+    def test_a_zip_that_is_gone_or_cut_is_not_found(self):
         job = self.build()
-        root = job._liwan_path()
-        stream = iter_zip(root, job.size_bytes)
-        self.assertTrue(next(stream))
-        (root / 'manifest.xlsx').unlink()
-        with self.assertRaises(FileNotFoundError):
-            list(stream)
+        zipped = job._liwan_zip()
+        content = zipped.read_bytes()
+        for damage in (lambda: zipped.write_bytes(content[:-1]), zipped.unlink):
+            damage()
+            with self.assertRaises(LiwanAccessRule) as caught:
+                self.exports()._liwan_download(job.id)
+            self.assertEqual((caught.exception.code, caught.exception.status), ('not_found', 404))
 
-    def test_an_archive_that_is_partly_or_wholly_gone_raises_before_the_first_byte(self):
+    def test_a_download_from_the_middle_is_logged_when_the_account_has_no_row_yet(self):
         job = self.build()
-        root = job._liwan_path()
-        (root / 'base' / 'users.xlsx').unlink()
-        with self.assertRaises(FileNotFoundError):
-            iter_zip(root, job.size_bytes)
-        shutil.rmtree(root)
-        with self.assertRaises(FileNotFoundError):
-            iter_zip(root, job.size_bytes)
+        downloads = [('export_id', '=', job.id), ('kind', '=', 'download')]
+        log = self.env['liwan.tenant.export.log']
+        for user, start, rows in ((self.admin, 5, 1), (self.admin, 9, 1), (self.other_admin, 1, 2), (self.admin, 0, 3)):
+            self.exports(user)._liwan_download(job.id)._liwan_log_download(start)
+            self.assertEqual(log.search_count(downloads), rows, (user.login, start))
+
+    def test_a_download_from_the_middle_is_logged_again_an_hour_after_the_last_row(self):
+        job = self.build()
+        downloads = [('export_id', '=', job.id), ('kind', '=', 'download')]
+        log = self.env['liwan.tenant.export.log']
+        self.exports()._liwan_download(job.id)._liwan_log_download(0)
+        for age, rows in ((export_module.CONTINUATION - datetime.timedelta(minutes=1), 1), (datetime.timedelta(minutes=2), 2)):
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE liwan_tenant_export_log SET create_date = create_date - %s WHERE export_id = %s', [age, job.id])
+            self.env.invalidate_all()
+            self.exports()._liwan_download(job.id)._liwan_log_download(1)
+            self.assertEqual(log.search_count(downloads), rows)
+        self.exports()._liwan_download(job.id)._liwan_log_download(1)
+        self.assertEqual(log.search_count(downloads), 2, 'the new row opens the next hour')
 
     def test_zip_entries_have_a_normal_file_mode(self):
         job = self.build()
@@ -745,6 +920,8 @@ class TestTenantExportRoutes(ExportFixture, LiwanApiCase):
             self.run_cron()
             if self.env['liwan.tenant.export'].browse(body['id']).state == 'done':
                 break
+        head = self.api('HEAD', f'{URL}/{body["id"]}/download')
+        self.assertEqual((head.status_code, head.content), (200, b''))
         download = self.api('GET', f'{URL}/{body["id"]}/download')
         self.assertEqual(download.status_code, 200, download.text[:200])
         self.assertEqual(download.headers['Content-Type'], 'application/zip')
@@ -782,26 +959,126 @@ class TestTenantExportRoutes(ExportFixture, LiwanApiCase):
         self.assertEqual(self.api('POST', URL, {'user': 1}).status_code, 422)
         self.assertEqual(self.api('GET', f'{URL}/999999/download').status_code, 404)
 
-    def test_a_download_whose_archive_goes_is_an_error_before_the_first_byte_and_a_broken_transfer_after_it(self):
+    def download(self, job, method='GET', **headers):
+        names = {name.replace('_', '-'): value for name, value in headers.items()}
+        return self.url_open(f'{URL}/{job.id}/download', method=method, headers=names)
+
+    def test_a_download_has_a_length_an_etag_and_ranges_and_a_row_per_start(self):
         job = self.build()
-        url = f'{URL}/{job.id}/download'
         self.authenticate('export_admin', PASSWORD)
+        content = job._liwan_zip().read_bytes()
+        log = self.env['liwan.tenant.export.log']
 
-        def losing_a_file(root, size):
-            stream = iter_zip(root, size)
-            (root / 'manifest.xlsx').unlink()
-            return stream
+        def rows():
+            return log.search_count([('export_id', '=', job.id), ('kind', '=', 'download')])
 
-        def losing_everything(root, size):
-            shutil.rmtree(root)
-            return iter_zip(root, size)
+        head = self.download(job, 'HEAD')
+        self.assertEqual((head.status_code, head.content, rows()), (200, b'', 0))
+        whole = self.download(job)
+        self.assertEqual((whole.status_code, whole.content, rows()), (200, content, 1))
+        for answer in (head, whole):
+            self.assertEqual(answer.headers['Content-Length'], str(len(content)))
+            self.assertEqual(answer.headers['Accept-Ranges'], 'bytes')
+            self.assertEqual(answer.headers['Content-Type'], 'application/zip')
+            self.assertEqual(answer.headers['Cache-Control'], 'private, no-store')
+            self.assertEqual(answer.headers['X-Content-Type-Options'], 'nosniff')
+            self.assertRegex(answer.headers['Content-Disposition'], r'^attachment; filename="?liwan-export-\d{4}-\d\d-\d\d\.zip"?$')
+        etag = whole.headers['ETag']
+        self.assertEqual(head.headers['ETag'], etag)
+        self.assertFalse(etag.startswith('W/'), 'If-Range needs a strong ETag')
 
-        with patch.object(controller_module, 'iter_zip', losing_a_file), mute_logger('werkzeug'), \
-                self.assertRaises(requests.exceptions.ChunkedEncodingError):
-            self.api('GET', url)
-        with patch.object(controller_module, 'iter_zip', losing_everything), mute_logger('odoo.addons.liwan_api.controllers.common'):
-            refused = self.api('GET', url)
-        self.assertEqual((refused.status_code, refused.json()['code']), (500, 'internal'))
+        rest = self.download(job, Range='bytes=100-', If_Range=etag)
+        self.assertEqual((rest.status_code, rest.content, rows()), (206, content[100:], 1))
+        self.assertEqual(rest.headers['Content-Range'], f'bytes 100-{len(content) - 1}/{len(content)}')
+        self.assertEqual(rest.headers['Content-Length'], str(len(content) - 100))
+        self.assertEqual(rest.headers['Cache-Control'], 'private, no-store')
+        start = self.download(job, Range='bytes=0-9')
+        self.assertEqual((start.status_code, start.content, rows()), (206, content[:10], 2))
+        changed = self.download(job, Range='bytes=100-', If_Range='"another"')
+        self.assertEqual((changed.status_code, changed.content, rows()), (200, content, 3))
+        ranged_head = self.download(job, 'HEAD', Range='bytes=100-')
+        self.assertEqual((ranged_head.status_code, ranged_head.content, rows()), (206, b'', 3))
+        beyond = self.download(job, Range=f'bytes={len(content)}-')
+        self.assertEqual((beyond.status_code, beyond.json()['code'], rows()), (416, 'range_not_satisfiable', 3))
+        self.assertEqual(beyond.headers['Content-Range'], f'bytes */{len(content)}')
+        same = self.download(job, If_None_Match=etag)
+        self.assertEqual((same.status_code, same.content, rows()), (304, b'', 3))
+
+    def test_no_conditional_request_sends_a_byte_without_a_row(self):
+        job = self.build()
+        self.authenticate('export_admin', PASSWORD)
+        content = job._liwan_zip().read_bytes()
+        log = self.env['liwan.tenant.export.log']
+        etag = f'"{job.archive_name}"'
+        before = 'Mon, 01 Jan 2024 00:00:00 GMT'
+        after = 'Fri, 01 Jan 2100 00:00:00 GMT'
+        rest = {'Range': 'bytes=5-'}
+        cases = (
+            ({'If_Match': '"x"'}, 412, b''),
+            ({'If_Match': '"x"', **rest}, 412, b''),
+            ({'If_Match': f'W/{etag}'}, 412, b''),
+            ({'If_Match': etag}, 200, content),
+            ({'If_Match': '*'}, 200, content),
+            ({'If_Match': etag, **rest}, 206, content[5:]),
+            ({'If_None_Match': etag}, 304, b''),
+            ({'If_None_Match': '*'}, 304, b''),
+            ({'If_None_Match': '"x"'}, 200, content),
+            ({'If_None_Match': etag, **rest}, 206, content[5:]),
+            ({'If_Unmodified_Since': before}, 412, b''),
+            ({'If_Unmodified_Since': before, **rest}, 412, b''),
+            ({'If_Unmodified_Since': before, 'If_Match': etag}, 200, content),
+            ({'If_Unmodified_Since': after}, 200, content),
+            ({'If_Modified_Since': before}, 200, content),
+            ({'If_Modified_Since': after}, 304, b''),
+            ({'If_Modified_Since': after, **rest}, 206, content[5:]),
+            ({'If_Range': before, **rest}, 200, content),
+            ({'Range': 'bytes=0-1,5-9'}, 416, b''),
+            ({'Range': 'bytes=5-1'}, 416, b''),
+            ({'Range': 'items=0-5'}, 416, b''),
+            ({'Range': 'bytes=-5'}, 206, content[-5:]),
+        )
+        for headers, status, body in cases:
+            with self.subTest(headers=headers):
+                log.search([('export_id', '=', job.id), ('kind', '=', 'download')]).with_user(SUPERUSER_ID).unlink()
+                answer = self.download(job, **headers)
+                self.assertEqual(answer.status_code, status)
+                if status in (412, 416):
+                    self.assertIn(answer.json()['code'], ('precondition_failed', 'range_not_satisfiable'))
+                else:
+                    self.assertEqual(answer.content, body)
+                self.assertEqual(log.search_count([('export_id', '=', job.id), ('kind', '=', 'download')]), 1 if body else 0)
+
+    def test_a_download_pauses_after_every_mebibyte(self):
+        block = b'x' * 8192
+        with patch.object(controller_module.time, 'sleep') as pause:
+            self.assertEqual(list(controller_module.paced([block] * 300)), [block] * 300)
+        self.assertEqual(pause.call_count, 300 * len(block) // (1 << 20))
+        self.assertGreater(pause.call_args.args[0], 0, 'a zero pause may skip the event loop')
+
+    def test_a_refused_download_sends_no_file_and_no_row(self):
+        job = self.build()
+        downloads = [('export_id', '=', job.id), ('kind', '=', 'download')]
+
+        def refused(status):
+            for method in ('GET', 'HEAD'):
+                answer = self.download(job, method)
+                self.assertEqual(answer.status_code, status, (method, answer.text[:200]))
+                self.assertNotEqual(answer.headers['Content-Type'], 'application/zip')
+            self.assertFalse(self.env['liwan.tenant.export.log'].search_count(downloads))
+
+        self.authenticate('export_employee', PASSWORD)
+        refused(403)
+        self.authenticate('export_admin', PASSWORD)
+        self.assertEqual(self.api('POST', '/api/v1/me/company', {'company_id': self.branch.id}).status_code, 200)
+        refused(403)
+        self.assertEqual(self.api('POST', '/api/v1/me/company', {'company_id': self.root.id}).status_code, 200)
+        expires_at = job.expires_at
+        job.with_user(SUPERUSER_ID).write({'expires_at': fields.Datetime.now() - datetime.timedelta(minutes=1)})
+        refused(404)
+        job.with_user(SUPERUSER_ID).write({'expires_at': expires_at, 'archive_name': '../../../etc'})
+        refused(404)
+        job.with_user(SUPERUSER_ID).write({'archive_name': f'{job.id}-0123456789abcdef'})
+        refused(404)
 
     def test_the_total_is_the_real_count_and_a_failure_shows_only_a_fixed_message(self):
         self.authenticate('export_admin', PASSWORD)

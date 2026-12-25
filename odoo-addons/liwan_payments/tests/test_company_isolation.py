@@ -50,7 +50,8 @@ class TestPaymentsCompanyIsolation(CompanyIsolationCase):
             tag: cls.env['res.partner'].create({'name': f'Customer of {tag}', 'company_id': company.id})
             for tag, company in cls.roots.items()
         }
-        for company in cls.roots.values():
+        # A statement link shows every branch, so each company lets its system administrators create links.
+        for company in cls.by_tag.values():
             cls.env['liwan.payments.settings'].create({'company_id': company.id, 'system_admin_links': True})
         cls.orders = {
             tag: cls.env['sale.order'].sudo().with_company(company).create({

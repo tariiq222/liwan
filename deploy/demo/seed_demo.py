@@ -107,6 +107,7 @@ DEMO_FEATURES = {
     'projects.max_projects': 100,
     'tasks.enabled': True,
     'hr.enabled': True,
+    'hr.leave': True,
     'hr.recruitment': True,
     'hr.shifts': True,
     'hr.onboarding': True,

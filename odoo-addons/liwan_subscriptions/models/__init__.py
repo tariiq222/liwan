@@ -6,6 +6,7 @@ from . import (
     feature_registry,
     integration_registry,
     mail_message,
+    message_templates,
     notification_types,
     privacy_hooks,
     product_product,

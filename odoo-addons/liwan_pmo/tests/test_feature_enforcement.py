@@ -14,7 +14,10 @@ class TestPmoFeatureEnforcement(LiwanPmoCase):
         listed = self.api('GET', '/api/v1/projects?minimal=1')
         self.assertEqual(listed.status_code, 200)
         profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**profile.features, 'pmo.enabled': False},
+            'features': {
+                **profile.features, 'pmo.enabled': False,
+                'pmo.change_control': False, 'pmo.baselines': False, 'pmo.evm': False,
+            },
         })
         kept = self.api('GET', '/api/v1/projects?minimal=1')
         self.assertEqual(kept.status_code, 200)

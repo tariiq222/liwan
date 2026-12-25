@@ -83,6 +83,8 @@ class BundleCase(unittest.TestCase):
         self.assertEqual(services['edge']['ports'], ['127.0.0.1:23001:80'])
         self.assertEqual(services['web'].get('ports', []), [])
         self.assertEqual(services['db']['volumes'], ['db_data:/var/lib/postgresql/data'])
+        self.assertEqual({name: service['command'] for name, service in services.items() if 'command' in service}, {
+            'db': ['postgres', '-c', 'log_min_error_statement=panic', '-c', 'log_error_verbosity=terse']})
         self.assertEqual(set(services['odoo']['volumes']), {
             'odoo_data:/var/lib/odoo', './odoo.conf:/etc/odoo/odoo.conf:ro',
             './commercial.json:/etc/odoo/commercial.json:ro',

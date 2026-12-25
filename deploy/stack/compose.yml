@@ -694,6 +694,11 @@ services:
       - "work_mem=${LIWAN_PG_WORK_MEM:?}"
       - "-c"
       - "maintenance_work_mem=${LIWAN_PG_MAINTENANCE_WORK_MEM:?}"
+      # The log keeps the error line and no value of the statement (deploy/OPERATIONS.md, "What the database log keeps").
+      - "-c"
+      - "log_min_error_statement=panic"
+      - "-c"
+      - "log_error_verbosity=terse"
     mem_limit: ${LIWAN_DB_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     # The whole limit is reserved and the process is protected from the out-of-memory killer (see `odoo`).
     mem_reservation: ${LIWAN_DB_MEM_RESERVATION:?set by render.py from deploy/odoo_sizing.py}
@@ -830,6 +835,8 @@ services:
       - restore_db_data:/var/lib/postgresql/data
       - ./db/init-runtime-role.sh:/docker-entrypoint-initdb.d/10-liwan-runtime-role.sh:ro
       - ./ai/init-db.sh:/docker-entrypoint-initdb.d/20-liwan-ai.sh:ro
+    # The log keeps the error line and no value of the statement (deploy/OPERATIONS.md, "What the database log keeps").
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
     healthcheck:
       # The same real login as `db`, see there.
       test: ["CMD-SHELL", "PGPASSWORD=$${POSTGRES_PASSWORD} psql -h \"$$(hostname -i | awk '{print $$1}')\" -U postgres -d postgres -tAc 'SELECT 1' >/dev/null"]

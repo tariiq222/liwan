@@ -12,6 +12,7 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 _logger = logging.getLogger(__name__)
 
 PLAN_STATES = ('active', 'expired', 'archived')
+INSURANCE_FEATURE = 'hr.insurance'
 
 
 class LiwanHrInsurancePlan(models.Model):
@@ -144,8 +145,10 @@ class LiwanHrInsurancePlan(models.Model):
 
         Runs as the cron superuser, company by company. The bell row names the plan only (never a member), and its
         key carries the end date, so a plan alerts once per validity and again after it is renewed. A failing
-        company is rolled back and logged; the others still run.
+        company is rolled back and logged; the others still run. A tenant without the insurance module gets no alert.
         """
+        if not self.env['liwan.entitlement.service']._liwan_feature_write(INSURANCE_FEATURE):
+            return
         today = fields.Date.context_today(self)
         for company in self.env['res.company'].search([]):
             try:

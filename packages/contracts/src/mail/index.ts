@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+export * from './templates'
+
 export const MailDomainStateSchema = z.enum(['not_started', 'pending_dns', 'verified', 'failed'])
 export const MailDnsRecordKindSchema = z.enum(['dkim', 'spf', 'return_path'])
 export const MailDnsRecordTypeSchema = z.enum(['CNAME', 'TXT'])
