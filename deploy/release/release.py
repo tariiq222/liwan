@@ -2783,7 +2783,7 @@ class Releaser:
                     databases.remove_tree(left)
                 sync_path(copy.parent)
             except (ReleaseError, OSError) as error:
-                way_out = f"remove it as root: rm -rf -- '{left}'" if isinstance(error, OSError) else NOT_FOUND_WAY_OUT
+                way_out = f"remove it as root: rm -rf -- '{left}'" if os.path.lexists(left) else NOT_FOUND_WAY_OUT
                 raise self.capture_work_left(run, f'{left} was not removed ({nameless_cause(error)}) and is an unfinished copy of the files of a workspace',
                                              way_out) from error
         checkout = self.checkout(run['previous']['commit'])
