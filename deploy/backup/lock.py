@@ -212,7 +212,7 @@ def prepare_run(db: str) -> Iterator[None]:
     every tenant. A run that removes a copy frees room and is not kept out.
     """
     path = lock_directory() / PREPARE_LOCK
-    with _locked(path, fcntl.LOCK_EX, RestoreBusyError(f'another prepare is running on this host (lock {path}): one at a time')), copy_run(db):
+    with _locked(path, fcntl.LOCK_EX, RestoreBusyError(f'another prepare or upgrade is running on this host (lock {path}): one at a time')), copy_run(db):
         yield
 
 

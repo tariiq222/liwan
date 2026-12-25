@@ -47,10 +47,12 @@ if TYPE_CHECKING:
 
 STATE_SCHEMA_VERSION = 1
 # `fetching` is a run that has decrypted files and has made neither database nor filestore, `preparing` a copy that is being
-# built, `removing` one whose removal was interrupted. The next run removes each of them when its own run is gone. Only `ready`
-# is a copy to keep.
-FETCHING, PREPARING, READY, REMOVING = 'fetching', 'preparing', 'ready', 'removing'
-STATUSES = (FETCHING, PREPARING, READY, REMOVING)
+# built, `upgrading` one whose upgrade is running or did not end well, `removing` one whose removal was interrupted. The next
+# `prepare` removes each of them when its own run is gone. Only `ready` is a copy to keep.
+FETCHING, PREPARING, READY, UPGRADING, REMOVING = 'fetching', 'preparing', 'ready', 'upgrading', 'removing'
+STATUSES = (FETCHING, PREPARING, READY, UPGRADING, REMOVING)
+# A copy that was finished once: its database carries the comment.
+FINISHED_ONCE = (READY, UPGRADING)
 # What a helper container of `status` carries in its name, whichever copy it looks at: no removal matches it.
 STATUS_CONTAINER_MARK = '-restore-status-'
 RESTORE_ID_RE = re.compile(r'[0-9a-f]{32}')
@@ -130,6 +132,37 @@ def _is_moment(value: object) -> bool:
 
 
 @dataclass(frozen=True)
+class UpgradeRun:
+    """The run that has begun to upgrade a copy, and what it changes of it beside Odoo's own upgrade; written before the first change."""
+
+    id: str
+    target_commit: str
+    odoo_commit: str
+    started_at: str
+    storage_suspended: list[str]  # the storages that take no new attachment while Odoo runs
+    work: str  # the directory, beside the state file, of its compose override and logs
+
+    def __post_init__(self) -> None:
+        require(isinstance(self.id, str) and bool(RESTORE_ID_RE.fullmatch(self.id)) and _is_moment(self.started_at)
+                and all(isinstance(value, str) for value in (self.target_commit, self.odoo_commit, self.work))
+                and isinstance(self.storage_suspended, list) and all(isinstance(code, str) for code in self.storage_suspended),
+                'the upgrade of the copy is malformed')
+
+
+@dataclass(frozen=True)
+class Upgraded:
+    """The release a copy was brought to, once every check of the upgrade had passed."""
+
+    commit: str
+    odoo_commit: str
+    at: str
+
+    def __post_init__(self) -> None:
+        require(isinstance(self.commit, str) and isinstance(self.odoo_commit, str) and _is_moment(self.at),
+                'the release of the copy is malformed')
+
+
+@dataclass(frozen=True)
 class CopyState:
     """What a copy is: which run made it, from which artifact, and how far it is. The artifact names tenant and database."""
 
@@ -139,10 +172,13 @@ class CopyState:
     started_at: str
     ready_at: str | None = None
     upgrade_required: list[str] = field(default_factory=list)
+    upgrade: UpgradeRun | None = None  # there exactly while the copy is `upgrading`
+    upgraded: Upgraded | None = None
 
     def __post_init__(self) -> None:
         require(isinstance(self.restore_id, str) and bool(RESTORE_ID_RE.fullmatch(self.restore_id)), 'the restore id is malformed')
-        require(self.status in STATUSES and (self.ready_at is not None or self.status != READY), 'the copy status is malformed')
+        require(self.status in STATUSES and (self.ready_at is not None or self.status not in FINISHED_ONCE)
+                and (self.upgrade is not None) == (self.status == UPGRADING), 'the copy status is malformed')
         require(_is_moment(self.started_at) and (self.ready_at is None or _is_moment(self.ready_at)), 'the copy times are malformed')
         require(isinstance(self.upgrade_required, list) and all(isinstance(name, str) for name in self.upgrade_required),
                 'the modules to upgrade are malformed')
@@ -159,7 +195,9 @@ class CopyState:
     def from_payload(cls, payload: object) -> CopyState:
         require(isinstance(payload, dict) and payload.pop('schema_version', None) == STATE_SCHEMA_VERSION, 'the state is of another version')
         try:
-            return cls(**{**payload, 'artifact': PinnedArtifact.from_payload(payload.get('artifact'))})
+            parts = {name: kind(**payload[name]) for name, kind in (('upgrade', UpgradeRun), ('upgraded', Upgraded))
+                     if payload.get(name) is not None}
+            return cls(**{**payload, **parts, 'artifact': PinnedArtifact.from_payload(payload.get('artifact'))})
         except TypeError as error:
             message = 'the state has other fields than this command writes'
             raise BackupError(message) from error
@@ -267,13 +305,19 @@ class WorkspaceCopy:
                 raise CopyUnprovenError(f'database {self.names.database} exists and no state file says that a run made it')
             if self.stack.filestore_exists(self.names.database):
                 raise CopyUnprovenError(f'the filestore of {self.names.database} exists and no state file says that a run made it')
-        elif exists and comment != state.comment and (comment is not None or state.status == READY):
+        elif exists and comment != state.comment and (comment is not None or state.status in FINISHED_ONCE):
             raise CopyUnprovenError(f'database {self.names.database} does not carry the restore id of {self.state_path}')
 
-    def _containers(self) -> list[str]:
-        """The helper containers of this copy, in any state: a killed run leaves its container running."""
+    def containers(self) -> list[str]:
+        """The helper containers of this copy, in any state: a killed run leaves its container running.
+
+        A list without the database service, which every step works in, is not the list of the project: it proves no absence.
+        """
+        listed = self.stack.containers()
+        if DB_SERVICE not in {service for _name, service, _state in listed}:
+            raise RestoreStageError(CONTAINER_CHECK, 'incomplete_list')
         prefix = f'{self.stack.runtime.project_name}{self.names.container_mark}'
-        return [name for name, _service, _state in self.stack.containers() if name.startswith(prefix)]
+        return [name for name, _service, _state in listed if name.startswith(prefix)]
 
     def is_finished(self, state: CopyState) -> bool:
         """Whether this is a copy to keep. One without its database is not, whatever its state says: a removal that could not mark
@@ -290,7 +334,7 @@ class WorkspaceCopy:
             self.require_own(state)
             if state is not None and self.is_finished(state):
                 refusal = CopyExistsError.CODE
-            elif status == READY:
+            elif status == READY or (status == UPGRADING and not self._database_comment()[0]):
                 status = REMOVING
         except CopyUnprovenError as error:
             refusal = error.CODE
@@ -299,7 +343,7 @@ class WorkspaceCopy:
             'refusal': refusal,
             DATABASE: self._database_comment()[0],
             FILESTORE: self.stack.filestore_exists(self.names.database),
-            CONTAINERS: len(self._containers()),
+            CONTAINERS: len(self.containers()),
             WORK_DIRECTORY: len(work_directories(self.state_dir, self.names.work_prefix)),
         }
 
@@ -317,7 +361,7 @@ class WorkspaceCopy:
         if DATABASE not in spared:
             self.require_own(state)
         owned = [part for part in (DATABASE, FILESTORE) if state is not None and state.status != FETCHING and part not in spared]
-        if state is not None and state.status == READY:
+        if state is not None and state.status in FINISHED_ONCE:
             self._mark_removing(state)
         gone = set()
 
@@ -346,7 +390,7 @@ class WorkspaceCopy:
     def _mark_removing(self, state: CopyState) -> None:
         """Say that the copy is not finished any more. A disk too full for that is a reason to go on: the removal frees space."""
         try:
-            self.write_state(replace(state, status=REMOVING))
+            self.write_state(replace(state, status=REMOVING, upgrade=None))
         except OSError as error:
             if not disk_is_full(error):
                 raise
@@ -354,7 +398,7 @@ class WorkspaceCopy:
     def _may_be_there(self, part: str) -> bool:
         """Whether the part exists, or nobody can say."""
         look = {
-            CONTAINERS: self._containers,
+            CONTAINERS: self.containers,
             DATABASE: lambda: self._database_comment()[0],
             FILESTORE: lambda: self.stack.filestore_exists(self.names.database),
             WORK_DIRECTORY: lambda: work_directories(self.state_dir, self.names.work_prefix),
@@ -377,7 +421,7 @@ class WorkspaceCopy:
 
     def _remove_containers(self) -> None:
         attempts = 0
-        while names := self._containers():
+        while names := self.containers():
             if attempts == CONTAINER_REMOVAL_ATTEMPTS:
                 raise RestoreStageError(CONTAINER_CHECK, 'container_not_removed')
             if attempts:

@@ -217,7 +217,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    stock and OCA modules are raised with the LiwanOS ones (a module left behind would make the cron schema gate skip the
    tenant), and `-i` installs the release modules the tenant lacks. Every installed module is reloaded per tenant, so this
    step, and with it the maintenance window, is longer than an upgrade of the release modules alone and grows with the
-   tenant's installed set. Then `tools/upgrade_log_guard.py` on its log and `deploy/odoo/upgrade_smoke.py`; with two or
+   tenant's installed set. Then `tools/upgrade_log_guard.py` on its log and `deploy/odoo/upgrade_smoke.py`. The upgrade of one
+   tenant is `deploy/release/tenant_upgrade.py`, which `deploy.restore upgrade` shares for a restored copy
+   ([OPERATIONS.md](../OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore)). With two or
    more tenants the canary goes first and the others wait for its probe ("The canary tenant"). Then
    converge the control roles again (idempotent; a first deploy has no control database before this) and migrate the control plane as the
    owner role (a populated database must sit on a version this build knows: one that is unknown, or newer

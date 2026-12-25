@@ -1,15 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The command line that restores one workspace of a shared host: ``python3 -B -m deploy.restore <command>``.
 
-``prepare`` builds a copy beside the live database, ``status`` shows the copies of the host, ``discard --copy`` removes one. None of
-them stops, restarts or recreates a service. A command is one entry of :data:`COMMANDS`.
+``prepare`` builds a copy beside the live database, ``upgrade`` brings an older one to the release the host serves, ``status`` shows the
+copies of the host, ``discard --copy`` removes one. None of them stops, restarts or recreates a service. A command is one entry of
+:data:`COMMANDS`.
 
-Exit codes: 0 the command did what it says; 2 refused, nothing was made; 3 it failed, and the live workspace is as it was; 4 it
-is done but its record could not be written, and the JSON on stdout is the record; 75 try again later: a release or
-``restore-original`` holds the database, a release is unfinished or halted (``prepare``), another run makes or removes this copy, or
-another ``prepare`` runs on the host. The answer is JSON on stdout; a refusal
-with a stable word (``errors.NamedRefusalError``) prints it as ``reason``. What a reader has to know is one line each on stderr,
-never a traceback, a secret or the output of a command.
+Exit codes: 0 the command did what it says, or had nothing to do; 2 refused, nothing was made or changed; 3 it failed, and the
+live workspace is as it was (``upgrade``: ``copy_status`` says how the copy is); 4 it is done but its record could not be written, and
+the JSON on stdout is the record; 75 try again later: a release or ``restore-original`` holds the database, a release is unfinished
+or halted (``prepare``, ``upgrade``), another run makes, upgrades or removes this copy, or another ``prepare`` or ``upgrade`` runs on
+the host. The answer is JSON on stdout; a refusal with a stable word (``errors.NamedRefusalError``) prints it as ``reason``. What a
+reader has to know is one line each on stderr, never a traceback, a secret or the output of a command.
 """
 from __future__ import annotations
 
@@ -36,10 +37,11 @@ from deploy.backup.manifest import require_tenant
 from deploy.backup.recover import PinnedArtifact
 from deploy.backup.store import build_store
 from deploy.backup.tenant_storage import tenant_storage
-from deploy.restore import discard, prepare
+from deploy.restore import discard, prepare, upgrade
 from deploy.restore.record import json_bytes
 from deploy.restore.stack import RestoreTerminated, load_runtime_config
 from deploy.restore.status import workspace_status
+from deploy.restore.workspace_copy import UPGRADING
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -76,7 +78,7 @@ def main(argv: Sequence[str] | None = None, runner: Callable[..., object] = watc
     try:
         return COMMANDS[args.command].run(args, runner)
     except RestoreTerminated as error:
-        _say(f'{args.command} was terminated by {error.signal_name}; no copy was made or removed')
+        _say(f'{args.command} was terminated by {error.signal_name}; no copy was made, changed or removed')
         return EXIT_FAILED
     except NamedRefusalError as error:
         _answer({'status': 'refused', 'reason': error.CODE})
@@ -179,6 +181,41 @@ def _run_prepare(args: argparse.Namespace, runner: Callable[..., object]) -> int
     return _finished(record, prepare.PREPARED)
 
 
+# -- upgrade -----------------------------------------------------------------------------------------------------------------
+
+
+def _upgrade_arguments(parser: argparse.ArgumentParser) -> None:
+    _add_tenant(parser)
+    _add_audit(parser)
+
+
+def _run_upgrade(args: argparse.Namespace, runner: Callable[..., object]) -> int:
+    tenant = require_tenant(args.tenant)
+    record = upgrade.upgrade_copy(
+        upgrade.UpgradeRequest(
+            tenant=tenant,
+            runtime=load_runtime_config(args.runtime_config),
+            record_path=args.record,
+            operator=args.operator,
+            reason=args.reason,
+            dry_run=args.dry_run,
+        ),
+        read_binding=lambda: registry_binding(tenant),
+        bound_databases=_bound_databases,
+        runner=runner,
+    )
+    if record['status'] in (upgrade.CURRENT, upgrade.DRY_RUN):
+        _answer(record)
+        if record['status'] == upgrade.CURRENT:
+            _say(f'the copy of {tenant} has the running versions already; nothing was changed')
+        return EXIT_OK
+    if record['external_attachments']['removed']:
+        _say(f'the upgrade removed {record["external_attachments"]["removed"]} attachment(s) kept in object storage; see external_attachments in the record')
+    if record['copy_status'] == UPGRADING:
+        _say('the copy is half-upgraded and cannot be upgraded again: discard --copy, then prepare again')
+    return _finished(record, upgrade.UPGRADED)
+
+
 # -- status ------------------------------------------------------------------------------------------------------------------
 
 
@@ -232,6 +269,7 @@ def _run_discard(args: argparse.Namespace, runner: Callable[..., object]) -> int
 
 COMMANDS = {
     'prepare': Command('build a copy of the workspace from a backup, beside its live database', _prepare_arguments, _run_prepare),
+    'upgrade': Command('bring the copy of one workspace to the release this host serves', _upgrade_arguments, _run_upgrade),
     'status': Command('show the copies on this host, what they came from and whose they are', _status_arguments, _run_status),
     'discard': Command('remove the copy of one workspace', _discard_arguments, _run_discard),
 }

@@ -8,6 +8,7 @@ how such an orphan is shown here and found by ``discard``.
 from __future__ import annotations
 
 import subprocess
+from dataclasses import asdict
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -146,6 +147,7 @@ class _Survey:
             since = recorded.ready_at or recorded.started_at
             facts.update(source_backup=recorded.artifact.payload(), captured_at=recorded.artifact.ref.captured_at.isoformat(),
                          started_at=recorded.started_at, ready_at=recorded.ready_at, upgrade_required=recorded.upgrade_required,
+                         upgrade=recorded.upgrade and asdict(recorded.upgrade), upgraded=recorded.upgraded and asdict(recorded.upgraded),
                          age_seconds=(self.now - datetime.fromisoformat(since)).total_seconds())
         if tenant is not None:
             facts['tenant_state'] = tenant_state(published_binding(tenant, self.read_binding), live)
@@ -160,5 +162,5 @@ def _unproven(digest: str) -> dict[str, object]:
 def _entry(**facts: object) -> dict[str, object]:
     """One copy as ``status`` prints it: a fact nobody knows is null. ``orphan`` is a copy whose tenant is gone."""
     unknown = ('tenant', 'tenant_state', 'database', 'copy', 'source_backup', 'captured_at', 'started_at', 'ready_at', 'age_seconds',
-               'upgrade_required', 'parts')
+               'upgrade_required', 'upgrade', 'upgraded', 'parts')
     return {**dict.fromkeys(unknown), 'orphan': False, **facts}

@@ -18,7 +18,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy.backup.capture import RTO_SECONDS
-from deploy.backup.errors import BackupError, StorageInsufficientError, require
+from deploy.backup.errors import (
+    BackupError,
+    NamedRefusalError,
+    StorageInsufficientError,
+    require,
+)
 from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE
 
 if TYPE_CHECKING:
@@ -69,6 +74,14 @@ class RestoreStageError(BackupError):
     def __init__(self, stage: str, reason: str) -> None:
         super().__init__(f'restore stage {stage} failed: {reason}')
         self.stage, self.reason = stage, reason
+
+
+class CodedRefusalError(NamedRefusalError):
+    """A refusal whose stable word is said where it is raised: one check has many ways to refuse."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.CODE = code
 
 
 @dataclass(frozen=True)
@@ -134,10 +147,10 @@ class Stack:
         self.runtime, self.runner, self.container_mark = runtime, runner, container_mark
         self.attempt = secrets.token_hex(4)
 
-    def run(self, argv: list[str], stage: str, *, input: str | None = None, stdin=None, name: str | None = None) -> str:
+    def _finished(self, argv: list[str], stage: str, *, name: str | None, **options):
+        """The finished process of one command; its container ``name`` goes with a command that does not finish."""
         try:
-            done = self.runner(argv, input=input, stdin=stdin, capture_output=True, text=True, check=False,
-                               shell=False, timeout=STAGE_TIMEOUT_SECONDS)
+            return self.runner(argv, text=True, check=False, shell=False, timeout=STAGE_TIMEOUT_SECONDS, **options)
         except subprocess.TimeoutExpired:
             self.remove_container(name)
             raise RestoreStageError(stage, 'timeout') from None
@@ -147,10 +160,21 @@ class Stack:
             # A termination signal: the compose client dies with the run, but its named container would keep writing.
             self.remove_container(name)
             raise
+
+    def run(self, argv: list[str], stage: str, *, input: str | None = None, stdin=None, name: str | None = None) -> str:
+        done = self._finished(argv, stage, name=name, input=input, stdin=stdin, capture_output=True)
         if done.returncode != 0:
             words = [word for word in REFUSAL_WORDS if word in (getattr(done, 'stderr', '') or '')]
             raise RestoreStageError(stage, words[0] if words else f'exit_{done.returncode}')
         return done.stdout or ''
+
+    def run_logged(self, argv: list[str], stage: str, *, input: str | None = None, name: str | None = None) -> tuple[int, str]:
+        """The exit code of one command and all it said, stdout and stderr in one: Odoo writes its log to stderr."""
+        done = self._finished(argv, stage, name=name, input=input, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return done.returncode, done.stdout or ''
+
+    def container_name(self, stage: str) -> str:
+        return f'{self.runtime.project_name}{self.container_mark}{self.attempt}-{stage}'
 
     def remove_container(self, name: str | None) -> None:
         """Force-remove the named stage container; best effort, the container is usually gone already."""
@@ -163,7 +187,7 @@ class Stack:
         """One ``compose run`` container. Its name carries the caller's mark, by which other jobs and a release tell what it is:
         they wait for a container marked ``-effect-`` and for no other.
         """
-        name = f'{self.runtime.project_name}{self.container_mark}{self.attempt}-{stage}'
+        name = self.container_name(stage)
         argv = [*self.runtime.compose(), 'run', '--rm', '--no-deps', '-T', '--name', name,
                 '--entrypoint', entrypoint, service, *command]
         return self.run(argv, stage, input=input, stdin=stdin, name=name)

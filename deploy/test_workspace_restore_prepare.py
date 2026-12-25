@@ -534,6 +534,7 @@ class PrepareCase(unittest.TestCase):
     """One server with a live tenant that was captured for real; every test has a host of its own on it."""
 
     external: dict[str, bytes] = {}
+    host_class = Host
 
     @classmethod
     def setUpClass(cls):
@@ -619,7 +620,7 @@ class PrepareCase(unittest.TestCase):
         shutil.copytree(self.fixture / 'store', self.root / 'store')
         self.store = FilesystemStore(self.root / 'store')
         self.names = CopyNames(LIVE)
-        self.host = Host(self.root, self.cluster, self.listing)
+        self.host = self.host_class(self.root, self.cluster, self.listing)
         self.binding = {'database': LIVE, 'filestore': LIVE, 'retired': False}
         self.registry = lambda: self.binding  # what the published registry answers at that moment
         self.bound = [LIVE, OTHER]
@@ -1370,6 +1371,18 @@ class CommandCase(PrepareCase):
             self.assertEqual(answer, {'status': 'refused', 'reason': reason})
         return answer
 
+    def refuse_writes(self, code: int, *paths: Path, when=lambda payload: True):
+        """Every new file for one of ``paths`` fails with the OS error ``code``, once ``when`` accepts what it would hold."""
+        names = {name for path in paths for name in (path, record_files.replacement_path(path))}
+        write = record_files.write_new_file
+
+        def refuse(path, data, mode):
+            if path in names and when(json.loads(data)):
+                raise OSError(code, os.strerror(code))
+            write(path, data, mode)
+
+        return mock.patch.object(record_files, 'write_new_file', refuse)
+
 
 class TestCommands(CommandCase):
     def test_a_copy_is_prepared_shown_and_discarded_and_no_service_is_touched(self):
@@ -1383,7 +1396,7 @@ class TestCommands(CommandCase):
         self.assertEqual(copy, {
             'tenant': TENANT, 'tenant_state': 'bound', 'orphan': False, 'database': LIVE, 'copy': self.names.database, 'state': 'ready',
             'source_backup': record['artifact'], 'captured_at': CAPTURED_AT.isoformat(), 'started_at': state.started_at, 'ready_at': state.ready_at,
-            'upgrade_required': [], 'parts': {'database': True, 'filestore': True, 'containers': 0, 'work_directory': 0}})
+            'upgrade_required': [], 'upgrade': None, 'upgraded': None, 'parts': {'database': True, 'filestore': True, 'containers': 0, 'work_directory': 0}})
         self.assertEqual(record['artifact']['captured_at'], STAMP)
         self.record_path.unlink()
         code, discarded, stderr = self.run_discard()
@@ -1782,18 +1795,6 @@ class TestCommands(CommandCase):
 
     # -- a full disk ---------------------------------------------------------------------------------------------------------
 
-    def refuse_writes(self, code: int, *paths: Path, when=lambda payload: True):
-        """Every new file for one of ``paths`` fails with the OS error ``code``, once ``when`` accepts what it would hold."""
-        names = {name for path in paths for name in (path, record_files.replacement_path(path))}
-        write = record_files.write_new_file
-
-        def refuse(path, data, mode):
-            if path in names and when(json.loads(data)):
-                raise OSError(code, os.strerror(code))
-            write(path, data, mode)
-
-        return mock.patch.object(record_files, 'write_new_file', refuse)
-
     def test_a_disk_that_is_full_when_the_copy_is_marked_leaves_no_copy(self):
         for status in ('preparing', 'ready'):
             with self.subTest(status=status), self.refuse_writes(errno.ENOSPC, self.names.state_path(self.state), when=lambda payload, status=status: payload['status'] in (status, 'removing')):
@@ -1897,7 +1898,7 @@ class TestCommands(CommandCase):
         self.make_copy()
         ((code, answer, stderr), commands, state_kept, recorded), discarded = seen
         self.assertEqual((code, answer, commands, state_kept, recorded), (75, {'status': 'refused', 'reason': 'restore_in_progress'}, 0, True, False))
-        self.assertIn('another prepare is running on this host', stderr)
+        self.assertIn('another prepare or upgrade is running on this host', stderr)
         self.assertEqual(discarded, 'no_copy')
         self.host.before = {}
         self.assertEqual(self.run_prepare(*second, tenant=OTHER_TENANT)[0], 0)
@@ -1930,9 +1931,23 @@ class TestCommands(CommandCase):
         self.release_records(served=served, run=run)
         self.assertEqual(self.run_discard()[0], 0)
 
+    def test_a_release_record_that_says_nothing_is_still_a_record(self):
+        for records, name in (({'run': 'null'}, 'run'), ({'halted': '{}'}, 'halted')):
+            with self.subTest(records=records):
+                self.release_records(**records)
+                self.assert_changes_nothing(self.run_prepare, 75, 'release_in_progress', message=f'a {name} record that says nothing')
+        for name in ('run', 'halted'):
+            with self.subTest(link=name):
+                self.release_records(**{name: '{}'})
+                (path,) = self.release_paths.state_root.rglob(f'{name}.json')
+                path.unlink()
+                path.symlink_to(self.root / 'nowhere')
+                self.assert_changes_nothing(self.run_prepare, 75, 'release_in_progress')
+
     def test_a_release_whose_state_cannot_be_read_keeps_a_prepare_out(self):
-        self.release_records(run='{')
-        self.assert_changes_nothing(self.run_prepare, 2, message='cannot be read: JSONDecodeError')
+        for text in ('{', ''):
+            self.release_records(run=text)
+            self.assert_changes_nothing(self.run_prepare, 2, message='cannot be read: JSONDecodeError')
         self.release_records()
         (self.release_paths.config_root / 'staging.env').chmod(0o644)
         self.assert_changes_nothing(self.run_prepare, 2, message='cannot be read: config_not_private')
@@ -2027,7 +2042,7 @@ class TestCommands(CommandCase):
         self.assert_no_copy()
 
 
-class TestCommandsWithABucket(CommandCase):
+class BucketCommandCase(CommandCase):
     external = EXTERNAL_KEYS
 
     def environment(self) -> dict[str, str]:
@@ -2037,6 +2052,8 @@ class TestCommandsWithABucket(CommandCase):
         config.chmod(0o600)
         return {**super().environment(), tenant_storage.CONFIG_ENV: str(config)}
 
+
+class TestCommandsWithABucket(BucketCommandCase):
     def test_prepare_reads_the_bucket_of_the_trusted_binding_and_a_discard_never_touches_it(self):
         record = self.make_copy()
         self.assertEqual(record['counts']['external_objects'], 2)
