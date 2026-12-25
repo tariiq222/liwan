@@ -3,12 +3,14 @@ import contextlib
 import io
 import logging
 import time
+from collections.abc import Mapping
 from types import MappingProxyType
 
 import psycopg2
 
 from odoo import netsvc
 from odoo.exceptions import ValidationError
+from odoo.http import Session
 from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 
@@ -196,6 +198,56 @@ class TestSqlErrorLog(TransactionCase):
                 record = records(CALLER.name, logging.INFO, __file__, 1, 'failed: %(detail)s', (args,), None)
                 self.assertEqual(record.msg, 'failed: %(detail)s')
                 self.assertEqual(record.getMessage(), f'failed: {VALUES_WITHHELD}')
+
+    def test_a_mapping_that_cannot_be_walked_is_logged_as_stock_logs_it(self):
+        """``request.geoip`` answers its keys and refuses to list them."""
+        class Unlisted(Mapping):
+            def __getitem__(self, key):
+                return {'city': 'Riyadh', 'detail': detail}[key]
+
+            def __iter__(self):
+                raise NotImplementedError
+
+            def __len__(self):
+                raise NotImplementedError
+
+            def __bool__(self):
+                return True
+
+            def __str__(self):
+                return 'unlisted'
+
+        detail = ''
+        records, unlisted = logging.getLogRecordFactory(), Unlisted()
+        for message, args, line in (
+            ('%s %s', (1, unlisted), '1 unlisted'), ('%s', (unlisted,), 'unlisted'), ('at %(city)s', (unlisted,), 'at Riyadh'),
+        ):
+            record = records(CALLER.name, logging.INFO, __file__, 1, message, args, None)
+            self.assertEqual((record.msg, record.getMessage()), (message, line))
+            self.assertIs(record.args[-1] if isinstance(record.args, tuple) else record.args, unlisted)
+        # While an error is handled it is still read, and what it answers is cleaned.
+        try:
+            raise self._failure_unlogged(INSERT, (IBAN, WAGE, NOTE))
+        except psycopg2.Error as error:
+            detail = error.diag.message_detail
+            record = records(CALLER.name, logging.INFO, __file__, 1, '%(city)s %(detail)s', (unlisted,), None)
+        self.assertEqual(record.getMessage(), f'Riyadh {VALUES_WITHHELD}')
+
+    def test_a_session_is_never_printed_with_its_contents(self):
+        records = logging.getLogRecordFactory()
+        session = Session({'login': 'fixture-login'}, 'fixture-sid')
+        try:
+            raise self._failure_unlogged(INSERT, (IBAN, WAGE, NOTE))
+        except psycopg2.Error as error:
+            record = records(CALLER.name, logging.INFO, __file__, 1, 'session %s', (session,), None)
+            self.assertIs(record.args, session)
+            self.assertEqual(record.getMessage(), f'session {session}')
+            session['failure'] = error.diag.message_detail
+            record = records(CALLER.name, logging.INFO, __file__, 1, 'session %s', (session,), None)
+            self.assertEqual(record.getMessage(), f'session {session}')
+            self.assertNotIn('fixture-login', record.getMessage())
+            record = records(CALLER.name, logging.INFO, __file__, 1, 'failure %(failure).30s', (session,), None)
+            self.assertEqual(record.getMessage(), f'failure {VALUES_WITHHELD}')
 
     def test_what_replaces_one_text_is_not_searched_for_the_next(self):
         """A RAISE whose message is a word of the replacements themselves."""

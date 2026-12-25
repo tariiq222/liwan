@@ -82,6 +82,32 @@ class StatementLogFilter(logging.Filter):
         return True
 
 
+class CleanedMapping(Mapping):
+    """The mapping a line was given as its only argument, each value and its own text cleaned when the line reads them."""
+
+    def __init__(self, mapping, cleaned):
+        self.mapping, self.cleaned = mapping, cleaned
+
+    def __getitem__(self, key):
+        return self.cleaned(self.mapping[key])
+
+    def __iter__(self):
+        return iter(self.mapping)
+
+    def __len__(self):
+        return len(self.mapping)
+
+    def __bool__(self):
+        # ``request.geoip`` has a truth value and no length.
+        return bool(self.mapping)
+
+    def __str__(self):
+        return self.cleaned(str(self.mapping))
+
+    def __repr__(self):
+        return self.cleaned(repr(self.mapping))
+
+
 class SafeLogRecordFactory:
     """The log record factory in place before it, whose records carry no driver text that may hold a value."""
 
@@ -182,7 +208,8 @@ def _names_only(error):
 def _server_errors(sources):
     """Every error the database server reported among ``sources``, what they contain and the chains of their exceptions.
 
-    An error of the driver itself has no SQLSTATE: it describes a connection or a type, not a row.
+    An error of the driver itself has no SQLSTATE: it describes a connection or a type, not a row. Every line of every logger
+    comes here, so an object that cannot be read (``request.geoip`` lists no keys) is not searched and raises nothing.
     """
     errors, seen, pending = [], set(), list(sources)
     while pending:
@@ -190,15 +217,21 @@ def _server_errors(sources):
         if not isinstance(item, (BaseException, list, tuple, set, Mapping)) or id(item) in seen:
             continue
         seen.add(id(item))
-        if isinstance(item, Mapping):
-            pending.extend(item.values())
-        elif isinstance(item, BaseException):
-            if isinstance(item, psycopg2.Error) and item.pgcode:
-                errors.append(item)
-            pending.extend((item.__cause__, item.__context__, *item.args))
-        else:
-            pending.extend(item)
+        if isinstance(item, psycopg2.Error) and item.pgcode:
+            errors.append(item)
+        try:
+            pending.extend(_contents(item))
+        except Exception:  # noqa: BLE001, S112 (a line without a server error is logged as stock logs it, whatever its arguments do)
+            continue
     return errors
+
+
+def _contents(item):
+    if isinstance(item, Mapping):
+        return item.values()
+    if isinstance(item, BaseException):
+        return (item.__cause__, item.__context__, *item.args)
+    return item
 
 
 def _withhold_driver_text(record):
@@ -218,7 +251,8 @@ def _withhold_driver_text(record):
     # The template stays a template: ``error_reporting`` sends it, and never the arguments.
     record.msg = cleaned(record.msg)
     if isinstance(record.args, Mapping):
-        record.args = {key: cleaned(value) for key, value in record.args.items()}
+        if _holds_driver_text(record.args, cleaned):
+            record.args = CleanedMapping(record.args, cleaned)
     elif record.args:
         record.args = tuple(cleaned(value) for value in record.args)
     # A line that cannot be formatted raises here and is withheld: ``logging`` would print the error itself to stderr.
@@ -226,6 +260,14 @@ def _withhold_driver_text(record):
     if exc_info[1] is not None:
         # A formatter writes ``exc_text`` when it is set, and the exception is left whole for whoever reads ``exc_info``.
         record.exc_text = _traceback_text(exc_info, clean)
+
+
+def _holds_driver_text(mapping, cleaned):
+    """Whether cleaning changes the mapping's own text or a value of it; one whose values cannot be listed is taken to."""
+    try:
+        return any(cleaned(value) is not value for value in (str(mapping), *mapping.values()))
+    except Exception:  # noqa: BLE001 (the line then reads the mapping through the cleaner)
+        return True
 
 
 def _traceback_text(exc_info, clean):
