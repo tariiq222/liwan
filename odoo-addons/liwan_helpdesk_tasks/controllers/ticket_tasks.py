@@ -31,22 +31,6 @@ URL = '/api/v1/helpdesk/tickets/<int:ticket_id>/tasks'
 CREATE_FIELDS = frozenset({'name', 'description', 'date_deadline', 'priority', 'assignees'})
 
 
-def _assignees(ticket, named):
-    """Who does the task: the people the body names, else the ticket's agent, else the caller.
-
-    Vendor support does no task: naming it is 422, and a ticket that holds it counts as one with no agent. It is never the
-    caller, because it holds no tasks capability.
-    """
-    service = request.env['liwan.access.service']
-    if named is None:
-        agent = ticket.user_id.filtered(lambda user: not service._liwan_is_vendor_support(user))
-        return (agent or request.env.user).ids
-    support_ids = service._liwan_vendor_support_users().ids
-    if isinstance(named, list) and any(user_id in support_ids for user_id in named):
-        raise ApiError(422, 'invalid', 'vendor support is no assignee', field='assignees')
-    return named
-
-
 def create_values(ticket, payload):
     """The service's wire values: the payload with its assignees and a required due date."""
     if not payload.get('date_deadline'):
@@ -54,7 +38,8 @@ def create_values(ticket, payload):
     for key in payload:
         if key not in CREATE_FIELDS:
             raise ApiError(422, 'invalid', f'{key} is not supported', field=key)
-    return {**payload, 'assignees': _assignees(ticket, payload.get('assignees'))}
+    assignees = request.env['liwan.my.task.service']._liwan_follow_up_assignees(ticket.user_id, payload.get('assignees'))
+    return {**payload, 'assignees': assignees}
 
 
 class HelpdeskTicketTasksController(http.Controller):

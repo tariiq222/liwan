@@ -102,10 +102,13 @@ class LiwanSalesService(models.AbstractModel):
 
     @api.model
     def _liwan_create(self, values):
-        """A draft staff quotation of the working company from parsed ``values``."""
+        """A draft staff quotation of the working company from parsed ``values``. One vendor support writes has the salesperson
+        it names, else none: it is nobody's salesperson itself."""
         company = self.env.company
         customer = self._liwan_customer(values['customer_id'], company)
-        salesperson = self._liwan_salesperson(values.get('salesperson_id'), company, self.env.user)
+        support = self.env['liwan.access.service']._liwan_is_vendor_support(self.env.user)
+        seller = self.env['res.users'] if support else self.env.user
+        salesperson = self._liwan_salesperson(values.get('salesperson_id'), company, seller)
         settings = self.env['liwan.sales.settings']._liwan_current()
         if 'template_id' in values:
             # What the body leaves out, the template gives: its lines, its terms and its validity days.

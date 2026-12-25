@@ -5,8 +5,7 @@ The ticket is found through the desk's own visibility and the quotation is creat
 its pricing, discount limits and visibility apply unchanged. The customer of the quotation comes from the ticket's
 own customer; an agent who may not quote asks a seller instead of writing the order here. The quotation belongs to
 the ticket's company, never to the company the session works in: both routes resolve the orders in the company that
-owns the ticket, and the link field refuses a ticket of another company outright. Vendor support is no salesperson: a
-quotation it writes names the seller it chose, else nobody.
+owns the ticket, and the link field refuses a ticket of another company outright.
 """
 from odoo import http
 from odoo.http import request
@@ -65,13 +64,6 @@ class TicketQuotationsController(http.Controller):
         if ticket.stage_id.closed:
             raise ApiError(422, 'invalid', 'a closed ticket takes no new quotation', field='ticket_id')
         values = parse_order_body({**payload, 'customer_id': ticket.partner_id.id}, True)
-        me = request.env.user
-        support = request.env['liwan.access.service']._liwan_is_vendor_support(me)
-        if support and values.get('salesperson_id') == me.id:
-            raise ApiError(422, 'invalid', 'vendor support is no salesperson', field='salesperson_id')
         order = request.env['liwan.sales.service'].with_company(ticket.company_id)._liwan_create(values)
-        link = {'helpdesk_ticket_id': ticket.id}
-        if support and not values.get('salesperson_id'):
-            link['user_id'] = False
-        order.write(link)
+        order.write({'helpdesk_ticket_id': ticket.id})
         return _detail(order)

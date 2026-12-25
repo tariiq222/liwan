@@ -36,6 +36,16 @@ class TestSupportSalesperson(SalesWriteCase):
     def test_an_order_support_creates_takes_the_salesperson_of_its_customer(self):
         self.assertEqual(self.order_of(self.support, self.led_customer).user_id, self.agent2)
 
+    def test_a_quotation_support_writes_has_the_salesperson_it_names_or_none(self):
+        body = self.body()
+        written = self.post(self.support, body)
+        self.assertIsNone(written['salesperson'])
+        self.assertEqual(self.post(self.support, {**body, 'salesperson_id': self.agent.id})['salesperson']['id'], self.agent.id)
+        copied = self.act(self.support, written['id'], 'duplicate')
+        self.assertIsNone(copied['salesperson'])
+        refused = self.api_as(self.support, 'POST', '/api/v1/sales/orders', {**body, 'salesperson_id': self.support.id})
+        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'salesperson_id'), refused.text)
+
     def test_an_order_a_seller_creates_is_theirs(self):
         self.assertEqual(self.order_of(self.agent, self.customer).user_id, self.agent)
         self.assertEqual(self.order_of(self.manager, self.led_customer).user_id, self.agent2)

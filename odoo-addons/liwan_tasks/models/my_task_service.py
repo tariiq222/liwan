@@ -252,6 +252,22 @@ class LiwanMyTaskService(models.AbstractModel):
         return ids
 
     @api.model
+    def _liwan_follow_up_assignees(self, agent, named):
+        """Who does the follow-up task of a record another application holds: the people the body NAMED, else the record's
+        AGENT, else the caller.
+
+        Vendor support does no task: naming it is 422, and a record that holds it counts as one with no agent. It is never
+        the caller, because it holds no tasks capability.
+        """
+        service = self.env['liwan.access.service']
+        if named is None:
+            return (agent.filtered(lambda user: not service._liwan_is_vendor_support(user)) or self.env.user).ids
+        support_ids = service._liwan_vendor_support_users().ids
+        if isinstance(named, list) and any(user_id in support_ids for user_id in named):
+            _reject('vendor support is no assignee', 'assignees')
+        return named
+
+    @api.model
     def _check_parent(self, parent_id):
         parent = self._find_personal(parent_id)
         if not parent or parent.company_id != self.env.company:
