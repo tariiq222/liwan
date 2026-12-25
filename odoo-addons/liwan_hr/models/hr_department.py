@@ -25,10 +25,34 @@ class LiwanHrDepartment(models.Model):
 
     def _liwan_approval_changes(self, vals):
         """Stock moves a department to the company of its new parent without a write of the company."""
-        if vals and vals.get('parent_id') and 'company_id' not in vals:
-            parent = self._liwan_field_value(self._fields['parent_id'], vals['parent_id'])
-            vals = {**vals, 'company_id': (parent.company_id or self.company_id).id}
+        if vals and 'parent_id' in vals:
+            vals = {**vals, 'company_id': self._liwan_company_after(vals).id}
         return super()._liwan_approval_changes(vals)
+
+    def _liwan_company_after(self, vals):
+        """The company this department has once VALS, which name its parent or its company, are written."""
+        if 'company_id' in vals:
+            return self._liwan_field_value(self._fields['company_id'], vals['company_id'])
+        return self._liwan_field_value(self._fields['parent_id'], vals['parent_id']).company_id or self.company_id
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Writing the parent or the company of a department, even the same one, makes stock give its company to every department
+        below it: the fence is asked about each of them as if that company were written."""
+        super()._liwan_fence_approvals(vals, deleted=deleted)
+        if not vals or not vals.keys() & {'parent_id', 'company_id'}:
+            return
+        companies = {department.id: department._liwan_company_after(vals) for department in self}
+        above = self
+        while above:
+            # bypass_access: stock moves the ones support cannot find too.
+            below = self.browse(self._search(
+                [('parent_id', 'in', above.ids), ('id', 'not in', list(companies))], active_test=False, bypass_access=True,
+            ))
+            for department in below:
+                company = companies[department.parent_id.id] or department.company_id
+                companies[department.id] = company
+                super(LiwanHrDepartment, department)._liwan_fence_approvals({'company_id': company.id})
+            above = below
 
     @api.model
     def _search(

@@ -10,11 +10,14 @@ class LiwanHrJob(models.Model):
     _liwan_approval_self_open = {'interviewer_ids': 'Support administers recruitment already, so it gains nothing and replaces no interviewer.'}
 
     def _liwan_fence_approvals(self, vals=None, *, deleted=False):
-        """Stock hands a new department to the applicants of the job without a write, which may move them to another company: the
-        fence is asked about each of them as if it were written."""
+        """Writing the department or the company of a job, even the same one, makes stock give its applicants the company of the
+        job, or the caller's when it has none: the fence is asked about each of them as if that company were written."""
         super()._liwan_fence_approvals(vals, deleted=deleted)
-        if vals and 'department_id' in vals:
-            applicants = self.env['hr.applicant']
+        if not vals or not vals.keys() & {'department_id', 'company_id'}:
+            return
+        applicants = self.env['hr.applicant']
+        for job in self:
+            company = job._liwan_field_value(job._fields['company_id'], vals['company_id']) if 'company_id' in vals else job.company_id
             applicants.browse(
-                applicants._search([('job_id', 'in', self.ids)], active_test=False, bypass_access=True),
-            )._liwan_fence_approvals({'department_id': vals['department_id']})
+                applicants._search([('job_id', '=', job.id)], active_test=False, bypass_access=True),
+            )._liwan_fence_approvals({'company_id': (company or self.env.company).id})

@@ -72,6 +72,55 @@ class TestSupportMovesNothingThroughStock(SupportApprovalAsserts, LiwanHrCase):
             department, lambda: self.as_support(department).write({'parent_id': parent.id}), self.branch,
         )
 
+    def test_support_moves_no_department_below_the_one_it_edits(self):
+        """The form sends the parent back with every edit, and stock then hands the company down again."""
+        departments = self.env['hr.department']
+        parent = departments.create({'name': 'Of the branch', 'company_id': self.branch.id})
+        child = departments.create({
+            'name': 'Of the main company', 'company_id': self.home.id, 'parent_id': parent.id,
+            'manager_id': self.employee_of('Head').id,
+        })
+        grandchild = departments.create({'name': 'Below it', 'company_id': self.home.id, 'parent_id': child.id})
+        below = child | grandchild
+        self.env.flush_all()
+        self.assertEqual(below.company_id, self.home, 'precondition')
+        self.authenticate(self.support.login, f'{self.support.login}_pass_123')
+        path, form = f'{DEPARTMENTS}/{parent.id}', {'name': 'Renamed', 'parent_id': None}
+        self.assert_approval_refused(self.api('PATCH', path, form))
+        self.assert_approval_refused_in_orm(lambda: self.as_support(parent).write({'company_id': self.branch.id}))
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual((parent.name, below.company_id), ('Of the branch', self.home))
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        renamed = self.api('PATCH', path, form)
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual(below.company_id, self.branch)
+        self.assertEqual(
+            sorted((entry.after['record_id'], entry.before['values'], entry.after['values']) for entry in self.support_entries()),
+            [(row.id, {'company_id': self.home.id}, {'company_id': self.branch.id}) for row in below.sorted('id')],
+        )
+
+    def test_support_renames_a_department_that_moves_nothing_below_it(self):
+        departments = self.env['hr.department']
+        parent = departments.create({'name': 'Parent', 'company_id': self.home.id})
+        child = departments.create({
+            'name': 'Child', 'company_id': self.home.id, 'parent_id': parent.id, 'manager_id': self.employee_of('Head').id,
+        })
+        grandchild = departments.create({'name': 'Grandchild', 'company_id': self.home.id, 'parent_id': child.id})
+        self.env.flush_all()
+        self.authenticate(self.support.login, f'{self.support.login}_pass_123')
+        for department, parent_id in ((parent, None), (child, parent.id)):
+            with self.subTest(renamed=department.name):
+                name = f'{department.name} renamed'
+                renamed = self.api('PATCH', f'{DEPARTMENTS}/{department.id}', {'name': name, 'parent_id': parent_id})
+                self.assertEqual((renamed.status_code, renamed.json().get('name')), (200, name), renamed.text)
+        self.env.invalidate_all()
+        self.assertEqual((parent | child | grandchild).company_id, self.home)
+        self.assertFalse(self.support_entries())
+
     # --- recruitment ---------------------------------------------------------------------------------------
 
     def test_support_moves_no_applicant_to_a_branch_through_the_job(self):
@@ -108,6 +157,16 @@ class TestSupportMovesNothingThroughStock(SupportApprovalAsserts, LiwanHrCase):
         })
         self.assert_company_held(
             applicant, lambda: self.as_support(job).write({'department_id': department.id}), self.home,
+        )
+
+    def test_support_moves_no_applicant_through_the_company_of_the_job(self):
+        """Stock gives it to the applicants again even when the job keeps it."""
+        job = self.env['hr.job'].create({'name': 'Position', 'company_id': self.home.id})
+        applicant = self.env['hr.applicant'].create({
+            'partner_name': 'Of the branch', 'job_id': job.id, 'company_id': self.branch.id,
+        })
+        self.assert_company_held(
+            applicant, lambda: self.as_support(job).write({'company_id': self.home.id}), self.home,
         )
 
     # --- employees -----------------------------------------------------------------------------------------
