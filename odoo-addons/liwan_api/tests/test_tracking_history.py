@@ -66,13 +66,27 @@ class TestTrackingHistory(LiwanApiCase):
             'id': message.id,
             'author': {'id': self.second.partner_id.id, 'name': 'Second owner'},
             'at': iso(message.date),
-            'changes': [{'field': 'user_id', 'label': label, 'old': 'First owner', 'new': 'Second owner'}],
+            'changes': [{
+                'field': 'user_id', 'label': label, 'old': 'First owner', 'new': 'Second owner',
+                'old_id': self.first.id, 'new_id': self.second.id,
+            }],
         }])
+
+    def test_an_emptied_many2one_has_no_new_id(self):
+        self._write({'user_id': False})
+        change = self._history(['user_id'])['items'][0]['changes'][0]
+        self.assertEqual((change['old_id'], change['new_id']), (self.first.id, None))
+
+    def test_the_changes_of_a_message_carry_no_record_ids(self):
+        self._write({'user_id': self.second.id})
+        messages, _total = self.history._liwan_messages(self.partner.with_user(self.employee), ALL_CHANGES, 10, 0)
+        self.assertEqual([set(change) for change in self.history._liwan_changes(messages)], [{'field', 'label', 'old', 'new'}])
 
     def test_a_plain_field_keeps_its_old_and_new_value(self):
         self._write({'email': 'new@example.test'})
         change = self._history(['email'])['items'][0]['changes'][0]
         self.assertEqual((change['field'], change['old'], change['new']), ('email', 'old@example.test', 'new@example.test'))
+        self.assertEqual((change['old_id'], change['new_id']), (None, None))
 
     def test_only_the_asked_fields_come_back_and_count(self):
         self._write({'user_id': self.second.id, 'email': 'new@example.test'})
