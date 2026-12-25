@@ -115,14 +115,18 @@ class LiwanSubscriptionTimers(models.Model):
 
     def _liwan_state_after(self, step, today):
         """``(status, overdue)`` as ``_liwan_perform_decision`` leaves them after ``step`` (as they are now without one, or
-        when the step moves neither). A free settlement covers ``today``, so nothing is overdue after it. A pure read."""
+        when the step moves neither). A free settlement covers ``today``, so nothing is overdue after it, unless
+        ``_liwan_bills_past_period`` keeps the dates of a period that is over. A pure read."""
         self.ensure_one()
         if step in (END_SUSPENSION, END_UNRENEWED):
             return 'ended', False
         if step == SUSPEND:
             return 'suspended', False
         if step == SETTLE_FREE:
-            return 'active', False
+            _start, end, _anchor = self._liwan_covered_period(
+                self._liwan_unsettled_charge(), *self._liwan_expected_period(), today, False,
+            )
+            return 'active', end < today
         return self.status, self._liwan_is_overdue(today)
 
     def _liwan_settle_timers(self, today=None):

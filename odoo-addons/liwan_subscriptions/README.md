@@ -268,7 +268,7 @@ Every 409 of the two actions (`founding_not_ended`, `not_activatable`, `not_acti
 `period_changed`) names both periods in `details`: `requested_period_start` and `requested_period_end` as the request gave them,
 and `period_start` and `period_end`, the period a settlement would cover now. Both are null, like `settle_period`, exactly when
 both actions are refused: before the first billing day, while nothing is overdue, for a founding or active subscription whose
-due period has nothing to bill (the timer step settles it), when the subscription has ended or its end is due, and when the due charge or the paid-until day does
+due period has nothing to bill (the timer step settles it, and nothing is due after it unless the period kept its past dates), when the subscription has ended or its end is due, and when the due charge or the paid-until day does
 not fit the periods. They are never null for `period_changed`.
 
 ### What the billing bridge calls (all on `liwan.subscription`)

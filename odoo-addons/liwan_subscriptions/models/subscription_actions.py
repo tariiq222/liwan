@@ -13,8 +13,9 @@ from . import gate
 from .access_service import READ
 from .errors import conflict, invalid
 from .integration_registry import EVENT_CREATED
-from .periods import CYCLES
+from .periods import CYCLE_MONTHS, CYCLES, next_period
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
+from .subscription_timers import SETTLE_FREE
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
@@ -223,6 +224,10 @@ class LiwanSubscriptionActions(models.Model):
             return {'activate': activate, 'cover': cover}, None
         charge = self._liwan_unsettled_charge()
         expected = self._liwan_expected_period(strict=False)
+        if step == SETTLE_FREE:
+            # Overdue still, so the free period kept its past dates: the one after it is due.
+            charge = charge.browse()
+            expected = next_period(self.anchor_date or self.founding_ends_on, CYCLE_MONTHS[self.cycle], expected[1])
         if expected is None or (charge.invoice_id and (charge.period_start, charge.period_end) != expected):
             blocked = ('period_mismatch', 'the due charge is not the period after the coverage')
         elif not charge.invoice_id and not self._liwan_due_charge(today):

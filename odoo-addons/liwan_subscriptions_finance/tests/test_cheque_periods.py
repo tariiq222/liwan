@@ -10,6 +10,7 @@ from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from .test_cheque_pause import PauseCase
+from odoo.addons.liwan_subscriptions.tests.common import period_json, refusal_json
 
 FIRST, SECOND, THIRD, FOURTH = (0, 30), (31, 60), (61, 91), (92, 121)
 
@@ -500,3 +501,96 @@ class TestVoidAndReissue(PeriodCase):
         self.go_to(20)
         self.assert_suspension_ends(subscription, 49)
         self.assertTrue(self.touched(subscription))
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestNamedPeriods(PeriodCase):
+    """A manual settlement names its period, also when a cheque kept the dates of one that is over."""
+
+    def offered(self, subscription):
+        """The period the detail offers, as the page reads it."""
+        return self.call(self.manager, 'GET', f'/api/v1/subscriptions/{subscription.id}')['settle_period']
+
+    def settle(self, subscription, mode, period, expect=200):
+        path = f'/api/v1/subscriptions/{subscription.id}/{mode}'
+        answer = self.call(self.manager, 'POST', path, {'reason': 'paid otherwise', **period_json(self.days(period))}, expect)
+        self.env.invalidate_all()
+        return answer
+
+    def assert_repeat_refused(self, subscription, period, following):
+        """The settlement of ``period`` sent again covers nothing: it is told the ``following`` period, which was not named."""
+        before = (subscription.paid_until, len(subscription.charge_ids), len(subscription.log_ids))
+        refusal = self.settle(subscription, 'cover', period, expect=409)
+        self.assertEqual(refusal['details'], refusal_json('period_changed', self.days(period), self.days(following)))
+        self.assertEqual((subscription.paid_until, len(subscription.charge_ids), len(subscription.log_ids)), before)
+
+    def test_a_repeated_cover_of_a_touched_period_never_covers_the_next_one(self):
+        subscription, _invoice = self.overdue(2)
+        self.pay_on(subscription, 2)
+        self.go_to(33)
+        self.cheque_of(self.open_invoice(subscription), dated=75)
+        self.go_to(62)
+        self.assertEqual(self.offered(subscription), period_json(self.days(SECOND)))
+        self.settle(subscription, 'cover', SECOND)
+        self.assert_paid_until(subscription, SECOND[1])
+        self.assertEqual(self.offered(subscription), period_json(self.days(THIRD)))
+        self.assert_repeat_refused(subscription, SECOND, THIRD)
+        self.go_to(62)
+        self.assert_repeat_refused(subscription, SECOND, THIRD)
+        self.assertEqual(self.billed_periods(subscription), [FIRST, SECOND, THIRD])
+
+    def test_a_cover_after_the_activation_of_a_touched_period_must_name_the_period_that_starts_today(self):
+        subscription, _invoice = self.suspended_touched()
+        self.go_to(39)
+        self.today = self.on_day(40)
+        self.assertEqual(self.offered(subscription), period_json(self.days(FIRST)))
+        self.settle(subscription, 'activate', FIRST)
+        self.assert_paid_until(subscription, FIRST[1])
+        self.assert_repeat_refused(subscription, FIRST, (40, 69))
+
+    def test_the_period_offered_after_a_touched_period_turned_free_is_the_one_an_action_covers(self):
+        """The due timer step settles the free period with its past dates, so the one after it is offered already."""
+        subscription, invoice = self.overdue(4)
+        self.cheque_of(invoice, dated=25)
+        with self.finance_refuses():
+            invoice.button_cancel()
+            self.go_to(33)
+            subscription.with_user(self.manager)._liwan_set_lines([
+                {'product_id': self.crm.id, 'quantity': 5, 'unit_price': 0.0},
+            ], 'free for now')
+            self.env.invalidate_all()
+            self.assertEqual((subscription.status, self.offered(subscription)), ('founding', period_json(self.days(SECOND))))
+            self.settle(subscription, 'cover', SECOND)
+        self.assert_paid_until(subscription, SECOND[1])
+        self.assertEqual(subscription.charge_ids.sorted('sequence').mapped('settlement'), ['free', 'manual'])
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestAfterTheEnd(PeriodCase):
+
+    def team_told(self, subscription):
+        return self.env['liwan.subscription.notice'].search_count([
+            ('subscription_id', '=', subscription.id), ('audience', '=', 'team'), ('kind', '=', 'payment_on_ended'),
+        ])
+
+    def test_the_hourly_run_pauses_nothing_on_an_ended_subscription_and_marks_its_money_when_collected(self):
+        """The run also visits ended subscriptions that owe a refund: neither the cheque nor the mark starts a clock there."""
+        subscription, invoice = self.suspended_touched()
+        cheque = self.cheque_of(invoice, dated=40)
+        subscription.with_user(self.manager)._liwan_end('the customer left')
+        self.env.invalidate_all()
+        charge = subscription.charge_ids
+        clock = (charge.liwan_clock_resumes_on, charge.liwan_suspension_resumes_on)
+        self.go_to(20)
+        self.assertEqual((subscription.refund_due_at, self.team_told(subscription)), (False, 0))
+        self.collect_on(cheque, 40)
+        for offset in (40, 41):
+            self.go_to(offset)
+            self.assertEqual((subscription.status, subscription.suspension_ends_on, subscription.grace_ends_on), ('ended', False, False))
+            self.assertEqual((charge.liwan_clock_resumes_on, charge.liwan_suspension_resumes_on), clock)
+            self.assertEqual((bool(subscription.refund_due_at), self.team_told(subscription)), (True, 1))
+        # A refund cleared the mark while the money is still held: the run marks it again, and starts no clock either.
+        subscription._liwan_write({'refund_due_at': False})
+        self.go_to(42)
+        self.assertTrue(subscription.refund_due_at)
+        self.assertEqual((charge.liwan_clock_resumes_on, charge.liwan_suspension_resumes_on), clock)
