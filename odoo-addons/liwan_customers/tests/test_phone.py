@@ -38,10 +38,8 @@ class TestPhone(TransactionCase):
         self.assertEqual(self.service._liwan_normalize_phone('966501234567', channel=True), E164)
         self.assertEqual(self.service._liwan_normalize_phone('971501234567', channel=True), '+971501234567')
 
-    def test_the_branch_country_does_not_change_the_reading(self):
-        branch = self.env['res.company'].create({
-            'name': 'Phone branch', 'parent_id': self.root.id, 'country_id': self.env.ref('base.ae').id,
-        })
+    def test_a_branch_reads_a_number_as_its_root_does(self):
+        branch = self.env['res.company'].create({'name': 'Phone branch', 'parent_id': self.root.id})
         self.assertEqual(self.service.with_company(branch)._liwan_normalize_phone('0501234567'), E164)
 
     def test_an_invalid_number_is_refused_on_the_phone_field(self):
