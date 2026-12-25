@@ -93,6 +93,21 @@ class TestBranchService(TransactionCase):
         self._op()._liwan_restore_branch('op-3', 'b1')
         self.assertEqual(branch.state, 'active')
 
+    def test_a_restored_branch_carries_the_identity_its_root_took_meanwhile(self):
+        root = self.tenant_profile.root_company_id
+        saudi = self.env.ref('base.sa')
+        root.write({'country_id': saudi.id, 'vat': '300000000000003'})
+        branch = self.env['res.company'].browse(self._apply(['b1'])[0]['odoo_company_id'])
+        self.assertEqual((branch.vat, branch.country_id), (root.vat, saudi))
+        self.env.flush_all()
+        self._op()._liwan_archive_branch('op-2', 'b1')
+        self.env.flush_all()
+        root.vat = '310000000000003'
+        self._op()._liwan_restore_branch('op-3', 'b1')
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual((branch.vat, branch.partner_id.vat, branch.country_id), ('310000000000003', '310000000000003', saudi))
+
     def test_paid_restore_reserves_the_freed_seat_before_automatic_reopening(self):
         self._apply(['full', 'extra', 'archived'])
         # The restored branch was provisioned before its archive operation.

@@ -23,7 +23,7 @@ class TestOwnApprovalFollowsTheHomeCompany(WorkingCompanyCase):
         set_hr_feature(cls, 'hr.enabled')
         cls.annual = cls.env.ref('hr_holidays.leave_type_paid_time_off')
         cls.annual.leave_validation_type = 'both'
-        cls.branch_a.country_id = cls.env.ref('base.sa')
+        cls.root_company.country_id = cls.env.ref('base.sa')
         cls.branch_a._hr_leave_seed_default_process()
         cls.direct_manager = cls._member('wc_ap_manager', cls.branch_a, [cls.branch_a], {cls.branch_a: cls.employee_role})
         cls.worker = cls._staff('wc_ap_worker', cls.employee_role)
