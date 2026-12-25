@@ -160,7 +160,8 @@ def _create_cheque(parsed):
     if immediate:
         payment.action_post()
     request.env['liwan.finance.audit.event']._liwan_log('payment_created', payment, outcome=payment.state)
-    return created_response(dump_cheque, payment)
+    # The register wizard's company would close a parent journal to who reads it.
+    return created_response(dump_cheque, payment.with_env(request.env))
 
 
 def _guard_cheque_delivery(body, **payload):

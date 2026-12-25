@@ -359,7 +359,8 @@ class FinancePaymentController(http.Controller):
             wizard = _checked_register_wizard(invoices, values)
             if immediate:
                 return _created_payments(wizard.action_create_payments())
-            return wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices)
+            payment = wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices)
+            return payment.with_env(request.env)  # the wizard's company would close a parent journal to who reads it
 
         payments = attempt(
             register, day=parsed['payment_date'], journal=journal,

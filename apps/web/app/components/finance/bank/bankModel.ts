@@ -54,7 +54,7 @@ export interface AutoMatchCounts {
   failed: number
   /** Lines vendor withholding refused (a bill or a rule that would pay a non-resident vendor without one): they need a person. */
   withholding: number
-  /** Lines whose item belongs to an invoice in a journal of the parent company: its finance staff match them, no rerun does. */
+  /** Lines whose item belongs to a document in a journal of the parent company: its finance staff match them, no rerun does. */
   parentJournal: number
 }
 

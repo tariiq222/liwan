@@ -211,6 +211,10 @@ from the code.
   A draft payment staged against it can still be cancelled. An entry or a payment that is itself in a parent journal is not
   covered (only the schedule and unreconcile of such an entry are): the branch cannot read it, and the entries or payments
   list that holds it answers 403.
+
+  One exception is deliberate: recording a gateway refund that already happened still credits an online order's paid
+  invoice in a parent journal, because the money has left. The credit note needs the branch's own sales journal (422
+  `no_journal` until one exists).
 - A line of a customer invoice or credit note (`out_invoice`, `out_refund`) may name `product_id`, a product of the
   products service (`liwan_products`, plan D20) that the caller can pick. Finance registers `finance.enabled` and
   `finance.invoices.manage` with the service, so whoever writes an invoice picks its products and `/api/v1/products/pick`

@@ -31,8 +31,8 @@ msgstr "أنشئ أولًا يومية لهذا النوع من المستندا
 #. module: liwan_finance
 #. odoo-python
 #: code:addons/liwan_finance/models/account_move.py:0
-msgid "This document, or an invoice it settles or credits, is recorded in a journal of the parent company, so this cannot be done from this branch. Ask the finance staff of %(company)s."
-msgstr "هذا المستند، أو فاتورة يسددها أو يخصها إشعاره، مسجّل في يومية تتبع الشركة الأم، فلا يمكن تنفيذ هذا الإجراء من هذا الفرع. اطلبه من موظفي المالية في %(company)s."
+msgid "This document, or one it credits or is matched with, is recorded in a journal of the parent company, so this cannot be done from this branch. Ask the finance staff of %(company)s."
+msgstr "هذا المستند، أو مستند مطابَق معه أو يخصه إشعاره، مسجّل في يومية تتبع الشركة الأم، فلا يمكن تنفيذ هذا الإجراء من هذا الفرع. اطلبه من موظفي المالية في %(company)s."
 
 #. module: liwan_finance
 #. odoo-python

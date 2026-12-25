@@ -478,6 +478,24 @@ class TestBranchParentJournal(BranchJournalCase):
             self.answer('POST', f'{PAYMENTS}/{credit.id}/allocate', {'invoice_ids': move.ids})
             self.assertEqual(move.amount_residual, 0)
 
+    def test_a_manager_of_both_is_offered_the_actions_of_what_was_just_made(self):
+        """The register wizard works in the branch, which must not stay on the payment that is answered."""
+        self.authenticate('parent_staff', PASSWORD)
+        receiving = self.env['account.journal'].with_company(self.branch)._liwan_setup_cheque_journal()
+        settings = self.env['liwan.finance.settings']._liwan_ensure(self.branch) | self.env['liwan.finance.settings']._liwan_ensure(self.company)
+        with self.subTest(made='cheque'):
+            cheque = self.answer('POST', CHEQUES, {
+                **self.register_body(self.legacy(), receiving), 'cheque_number': 'IN-1', 'cheque_bank_name': 'Drawer Bank',
+            }, status=201)
+            self.assertLessEqual({'cancel', 'bounce'}, set(cheque['allowed_actions']))
+            self.assertNotIn(PARENT_JOURNAL, {item['reason'] for item in cheque['blocked_actions']})
+        settings.write({'payment_posting_mode': 'draft_then_post'})
+        with self.subTest(made='draft payment'):
+            payment = self.answer('POST', PAYMENTS, self.register_body(self.legacy(), self._journal(self.branch, 'bank')), status=201)
+            self.assertEqual(payment['state'], 'draft')
+            self.assertIn('post', payment['allowed_actions'])
+            self.assertNotIn(PARENT_JOURNAL, {item['reason'] for item in payment['blocked_actions']})
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestBranchPaymentLink(BranchJournalCase):

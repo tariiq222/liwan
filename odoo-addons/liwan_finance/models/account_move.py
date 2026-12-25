@@ -157,7 +157,7 @@ class AccountMove(models.Model):
         named only to a caller who reads it."""
         parent = branch.with_env(self.env).parent_id._filtered_access('read')
         return PostingRefused(self.env._(
-            'This document, or an invoice it settles or credits, is recorded in a journal of the parent company, so this '
+            'This document, or one it credits or is matched with, is recorded in a journal of the parent company, so this '
             'cannot be done from this branch. Ask the finance staff of %(company)s.',
             company=parent.name or self.env._('the parent company'),
         ), PARENT_JOURNAL)
