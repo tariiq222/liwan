@@ -11,6 +11,7 @@ import { Pool } from 'pg'
 import { TENANT_DELETION_HOLD_HOURS } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
 import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import { attention } from '../commercial/attention.js'
 import { withdrawDeletion, requestDeletion, markDueDeletions } from '../commercial/tenant-deletion.js'
 import { runTenantDeletions, queueLastCalls, tenantDeletionMode, type TenantDeletionDeps } from '../commercial/tenant-deletion-run.js'
@@ -21,6 +22,7 @@ import type { ArmBinding, ArmStatus, DeletionEffects } from '../commercial/tenan
 import { createDeletionEffects } from '../shared/tenant-deletion-effects-runner.js'
 import { publishRegistryMutation } from '../shared/registry-store.js'
 import { tenantDeletionActor } from '../shared/tenant-deletion-authority.js'
+import { closeMaintenance, openMaintenance } from '../shared/workspace-maintenance.js'
 import { lockTenantJobs } from '../shared/job-store.js'
 import { transaction } from '../db.js'
 import { recordStep } from '../commercial/process-log.js'
@@ -97,9 +99,15 @@ class FakeEffects implements DeletionEffects {
   }
   /** The answers `verify` gives, in order; the last one repeats. */
   verdicts: Record<string, unknown>[] = []
+  /** The databases really dropped, whichever runner's effects dropped them: `verify` finds them gone. */
+  private static dropped = new Set<string>()
+  /** The answers `verify` gives about a dropped database, in order; the last one repeats, and with none no copy is left. */
+  finalAnswers: Record<string, unknown>[] = []
   stage: DeletionEffects['stage'] = async input => {
     if (!input.dryRun) await input.assertOwned()
     await this.hit(input.dryRun ? `dry:${input.stage}` : input.stage)
+    if (input.stage === 'drop_database' && !input.dryRun) FakeEffects.dropped.add(input.plan.database)
+    if (input.stage === 'verify' && FakeEffects.dropped.has(input.plan.database)) return (this.finalAnswers.length > 1 ? this.finalAnswers.shift() : this.finalAnswers[0]) ?? { verdict: 'absent', remaining: [] }
     if (input.stage === 'verify') return (this.verdicts.length > 1 ? this.verdicts.shift() : this.verdicts[0]) ?? { verdict: 'ok', fenced: false, checks: { company: true, marker: 'match' } }
     return input.stage === 'stamp_marker' ? { state: input.dryRun ? 'would_stamp' : 'stamped', checks: { marker: 'match', company: true } } : { state: input.dryRun ? 'would' : 'done' }
   }
@@ -1034,6 +1042,54 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(await listed()).toBeUndefined()
   })
 
+  it('backs the reinstatement off while the workspace is closed for maintenance and finishes it after --off, with nothing left stuck', async () => {
+    const f = await fixture()
+    effects.holdAtCommit()
+    await run()
+    // Withdrawn before its route was stopped: the request is over, so the workspace can be closed for maintenance, and the reinstatement comes meanwhile.
+    await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'vendor', reason: 'Mistake' })
+    await pool.query('UPDATE shared_registry_bindings SET enabled=true,retired=false,registry_revision=registry_revision+1 WHERE control_tenant_id=$1', [f.tenant])
+    await pool.query("UPDATE tenants SET status='active',operations_enabled=true WHERE id=$1", [f.tenant])
+    const maintenance = { tenantId: f.tenant, operator: 'cli:alice', reason: 'Restore to yesterday', dryRun: false }
+    try {
+      expect(await openMaintenance(pool, registryPath, { ...maintenance, artifactAt: null })).toMatchObject({ result: 'closed' })
+      const closed = await binding(f)
+      for (let pass = 0; pass < 6; pass++) { await settle(); await run() }
+      expect((await steps(f)).reinstate).toMatchObject({ state: 'failed', error_code: 'workspace_maintenance_open' })
+      expect(await binding(f)).toEqual(closed)
+      expect(await closeMaintenance(pool, registryPath, { ...maintenance, outcome: 'restored' })).toEqual({ result: 'opened', trialEnd: null })
+      await settle(); await run()
+      expect((await steps(f)).reinstate).toMatchObject({ state: 'done' })
+      expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
+      expect(await req(f)).toMatchObject({ state: 'withdrawn', stuck_code: null })
+    } finally {
+      await pool.query('DELETE FROM workspace_maintenance WHERE control_tenant_id=$1', [f.tenant])
+      // A withdrawal is a fact the owner alerts of a later file would announce.
+      await removeAuditEvents(pool, 'subject=ANY($1)', [[f.customer, f.tenant]])
+    }
+  })
+
+  it('starts no other effect in the workspace once the request is withdrawn during the preflight, however short each of them is', async () => {
+    const f = await fixture()
+    effects.after = async name => { if (name === 'dry:verify') await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'customer', reason: null }) }
+    await run()
+    expect(effects.calls).toEqual(['dry:verify'])
+    expect((await req(f)).state).toBe('withdrawn')
+  })
+
+  it('defers while the workspace is closed for maintenance: nothing is stopped or deleted, and the request goes on once it is open', async () => {
+    const f = await fixture()
+    await pool.query("INSERT INTO workspace_maintenance(control_tenant_id,operator,reason) VALUES($1,'cli:alice','Restore to yesterday')", [f.tenant])
+    try {
+      await run()
+      expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'no_workspace_maintenance', failures: 0 })
+      expect(await req(f)).toMatchObject({ state: 'due', stuck_code: null })
+      expect(effects.calls).toEqual([])
+    } finally { await pool.query('DELETE FROM workspace_maintenance WHERE control_tenant_id=$1', [f.tenant]) }
+    await settle(); await run()
+    expect((await req(f)).state).toBe('deleted')
+  })
+
   it('reinstates exactly the state the tenant had: a tenant the vendor disabled, or one needing intervention, does not come back active', async () => {
     const f = await fixture()
     await pool.query("UPDATE tenants SET operations_enabled=false,status='needs_intervention' WHERE id=$1", [f.tenant])
@@ -1281,6 +1337,92 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const fresh = await fixture()
     await run()
     expect((await req(fresh)).state).toBe('deleted')
+  })
+
+  describe('the last look for copies of the workspace on the host', () => {
+    const deletedMails = async (f: Fx) => (await pool.query('SELECT count(*)::int AS n FROM commercial_outbox WHERE dedupe_key=$1', [`deleted:${f.request}`])).rows[0].n
+    const expectNotDeleted = async (f: Fx) => {
+      expect(await req(f)).toMatchObject({ state: 'deleting', deleted_at: null })
+      expect(await deletedMails(f)).toBe(0)
+      expect(await steps(f)).not.toHaveProperty('anonymise_contacts')
+    }
+    /** Runs `fn` at every `verify` made after the last destructive step, i.e. at the look `finish` makes. */
+    const atLastLook = (fn: () => Promise<void>) => { effects.after = async name => { if (name === 'dry:verify' && effects.calls.includes('remove_side_files')) await fn() } }
+
+    it('queues the final mail only after the effect reports that no copy remains', async () => {
+      const f = await fixture()
+      const asked = vi.spyOn(effects, 'stage')
+      let looks = 0
+      atLastLook(async () => { looks++; await expectNotDeleted(f) })
+      await run()
+      expect(looks).toBe(1)
+      const last = asked.mock.lastCall![0]
+      const { plan } = await req(f)
+      expect(last).toMatchObject({ stage: 'verify', dryRun: true, plan: plan.effect, planDigest: planDigestOf(plan.effect) })
+      expect(await req(f)).toMatchObject({ state: 'deleted', stuck_code: null })
+      expect((await steps(f)).finish).toMatchObject({ state: 'done', evidence: { state: 'deleted', verdict: 'absent', remaining: [] } })
+      expect(await deletedMails(f)).toBe(1)
+      await drive(2)
+      expect(looks).toBe(1) // a deleted request is not looked at again
+    })
+
+    it.each<[Record<string, unknown>, string]>([
+      [{ verdict: 'ok', fenced: false, checks: { marker: 'match' } }, 'database_still_present'],
+      [{ verdict: 'refused', code: 'database_fence_unproven', fenced: true }, 'database_still_present'],
+      [{ verdict: 'absent', remaining: ['release_snapshot'] }, 'database_still_present'],
+      [{ verdict: 'absent', remaining: ['filestore_pre', 'release_snapshot'] }, 'database_still_present'],
+      ...['filestore', 'filestore_pre', 'filestore_failed', 'restore_work', 'release_work', 'a_later_kind'].map((word): [Record<string, unknown>, string] => [{ verdict: 'absent', remaining: [word] }, 'files_still_present']),
+    ])('defers and alerts while a copy remains, sends no mail, and finishes once it is gone: %j is %s', async (answer, code) => {
+      const f = await fixture()
+      effects.finalAnswers = [answer]
+      await run()
+      for (let look = 1; look <= 3; look++) {
+        const label = `look ${look}`
+        expect((await steps(f)).finish, label).toMatchObject({ state: 'pending', error_code: code, failures: 0, attempts: look, evidence: answer })
+        expect(await req(f), label).toMatchObject({ stuck_code: `finish:${code}` })
+        await expectNotDeleted(f)
+        await settle()
+        if (look === 3) effects.finalAnswers = []
+        await run()
+      }
+      expect(await req(f)).toMatchObject({ state: 'deleted', stuck_code: null })
+      await drive(2)
+      expect(await deletedMails(f)).toBe(1)
+    })
+
+    it.each<Record<string, unknown>>([{ verdict: 'absent' }, { verdict: 'absent', remaining: null }, { verdict: 'absent', remaining: 'none' }, { verdict: 'absent', remaining: [1] }])(
+      'sends no mail when the effect answers without the list, as a tool that looks for no copy does: %j', async answer => {
+        const f = await fixture()
+        effects.finalAnswers = [answer]
+        await run()
+        expect((await steps(f)).finish).toMatchObject({ state: 'pending', error_code: 'operation_unavailable', evidence: answer })
+        expect(await req(f)).toMatchObject({ stuck_code: 'finish:operation_unavailable' })
+        await expectNotDeleted(f)
+      })
+
+    it('sends no mail when the final check cannot run', async () => {
+      const f = await fixture()
+      effects.after = async name => { if (name === 'remove_side_files') effects.failures.set('dry:verify', Array(5).fill('files_command_failed')) }
+      for (let failures = 1; failures <= 5; failures++) {
+        await settle(); await run()
+        const { finish } = await steps(f)
+        expect(finish).toMatchObject({ state: 'failed', error_code: 'files_command_failed', failures })
+        expect(finish.next_attempt_at).toBeInstanceOf(Date)
+        await expectNotDeleted(f)
+      }
+      expect((await req(f)).stuck_code).toBe('finish:files_command_failed')
+      await settle(); await run()
+      expect(await req(f)).toMatchObject({ state: 'deleted', stuck_code: null })
+      expect(await deletedMails(f)).toBe(1)
+    })
+
+    it('records nothing when the lease is lost during the look', async () => {
+      const f = await fixture()
+      atLastLook(async () => { await pool.query('UPDATE tenant_deletion_requests SET fence=fence+1 WHERE id=$1', [f.request]) })
+      await run()
+      expect((await steps(f)).finish).toMatchObject({ state: 'running' })
+      await expectNotDeleted(f)
+    })
   })
 
   describe('the off-site purge waits for the captures that began before access was stopped', () => {
@@ -1701,6 +1843,81 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([expect.objectContaining({ request_id: f.request, tenant_id: f.slug, state: 'disarmed' })])
       await run()
       expect(effects.armLog.filter(c => c.startsWith('disarm:'))).toHaveLength(1)
+    })
+
+    it('gives the seat of a request held at `finish` back and does not arm it again, so held requests never block a new deletion', async () => {
+      effects.maxArmed = 3
+      effects.finalAnswers = [{ verdict: 'absent', remaining: ['restore_work'] }]
+      const held = [await fixture(), await fixture(), await fixture()]
+      await run()
+      for (const f of held) expect(await req(f)).toMatchObject({ state: 'deleting', stuck_code: 'finish:files_still_present' })
+      expect(effects.ledger.size).toBe(3)
+      const next = await fixture({ holdEndedMinutes: -600 })
+      await run()
+      expect([...effects.ledger.keys()]).toEqual([next.slug])
+      for (const f of held) expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([expect.objectContaining({ request_id: f.request, tenant_id: f.slug, state: 'disarmed' })])
+      // Later passes, one of them after the entries' TTL, look again and arm nothing for them.
+      for (const days of [0, 30]) { effects.clock += days * 86_400; await settle(); await run() }
+      for (const f of held) {
+        expect(effects.ledger.has(f.slug)).toBe(false)
+        expect(await auditRows('tenant_deletion.armed', f.customer)).toHaveLength(1)
+        expect(await req(f)).toMatchObject({ state: 'deleting', stuck_code: 'finish:files_still_present' })
+      }
+      // Without an entry the look still runs, and the request finishes once the copy is gone, with one disarm in its trail.
+      effects.finalAnswers = []
+      await settle(); await run(); await run()
+      for (const f of held) {
+        expect((await req(f)).state).toBe('deleted')
+        expect(await auditRows('tenant_deletion.disarmed', f.customer)).toHaveLength(1)
+      }
+    })
+
+    it('gives the seat back again when a request held at `finish` was armed once more, and once per arm', async () => {
+      const f = await fixture()
+      effects.finalAnswers = [{ verdict: 'absent', remaining: ['restore_work'] }]
+      await run(); await settle(); await run()
+      expect(effects.ledger.size).toBe(0)
+      // The switch goes off for a pass, which records its dry run over the preflight; the first worker after it dies while it runs the preflight again.
+      await settle(); await run({ enabled: false })
+      expect((await steps(f)).preflight).toMatchObject({ state: 'skipped', error_code: 'kill_switch_off' })
+      await pool.query("UPDATE tenant_deletion_steps SET state='running' WHERE request_id=$1 AND step='preflight'", [f.request])
+      effects.clock += 600
+      await settle(); await run()
+      expect(effects.ledger.has(f.slug)).toBe(true) // the pass that found the preflight unfinished armed it
+      await settle(); await run()
+      expect(effects.ledger.size).toBe(0)
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toHaveLength(2)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toHaveLength(2)
+      effects.finalAnswers = []
+      for (let i = 0; i < 3; i++) { await settle(); await run() }
+      expect((await req(f)).state).toBe('deleted')
+      expect(effects.ledger.size).toBe(0)
+      expect(effects.armLog.filter(c => c.startsWith('disarm:'))).toHaveLength(2)
+    })
+
+    it.each(['drop_database', 'remove_filestore', 'purge_offsite', 'remove_side_files'])('keeps the entry of a request that waits at %s, before `finish`, and arms it again when the entry dies', async step => {
+      const f = await fixture()
+      effects.failures.set(step, Array(3).fill('crash_injected'))
+      await run(quiet); await settle(); await run(quiet)
+      expect((await steps(f))[step]).toMatchObject({ state: 'failed', error_code: 'crash_injected' })
+      expect(effects.ledger.has(f.slug)).toBe(true)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([])
+      effects.clock += 30 * 86_400
+      await settle(); await run(quiet)
+      expect(effects.ledger.get(f.slug)?.armedAt).toBe(effects.clock)
+    })
+
+    it('keeps the entry of a request that waits at `clean_registry_rows`', async () => {
+      // `clean_registry_rows` asks nothing of the gate, but it is a step before `finish`: the entry stays until it is done.
+      const f = await fixture()
+      await run()
+      expect((await req(f)).state).toBe('deleted')
+      await pool.query("UPDATE tenant_deletion_requests SET state='deleting',deleted_at=NULL WHERE id=$1", [f.request])
+      await pool.query("DELETE FROM tenant_deletion_steps WHERE request_id=$1 AND step IN ('finish','anonymise_contacts')", [f.request])
+      await pool.query("UPDATE tenant_deletion_steps SET state='pending',next_attempt_at=now() + interval '1 hour' WHERE request_id=$1 AND step='clean_registry_rows'", [f.request])
+      await run()
+      expect(effects.ledger.has(f.slug)).toBe(true)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([])
     })
 
     it('disarms in the reinstate pass: a request withdrawn after access was stopped is reinstated and its entry removed', async () => {

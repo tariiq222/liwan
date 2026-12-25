@@ -101,6 +101,12 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
   const ask = (f: Fixture) => requestDeletion(pool, { ...who, customer_id: f.customer, secret })
   const confirm = (f: Fixture, code: string, name = f.name) => confirmDeletion(pool, { ...who, customer_id: f.customer, code, company_name: name, secret })
   const send = () => sendTenantDeletionNotices(pool, { mail })
+  /** Queues the owner's alerts and delivers every one: a pass takes a limited batch, and it also queues the facts other suites left in the shared database, in no fixed order. */
+  const alertOwner = async (telegram: { send: (text: string) => Promise<void> }) => {
+    const input = { now: new Date(), env: { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }, mail: { send: async () => ({ accepted: true, provider_message_id: 'p' }) },
+      telegram, consoleOrigin: 'https://admin.example.test', log: () => {} } as never
+    while (await sendVendorAlerts(pool, input) > 0);
+  }
   /** Everything in the module runs on the database clock, so time passes by moving the recorded moments of one customer into the past. */
   const age = async (f: Fixture, ms: number) => {
     await pool.query(`UPDATE tenant_deletion_requests SET requested_at=requested_at - make_interval(secs => $2), code_expires_at=code_expires_at - make_interval(secs => $2),
@@ -341,8 +347,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     expect(confirmedMail.text).toContain('did not stop your paid subscription from renewing because an invoice is overdue')
     expect(confirmedMail.text).not.toContain('subscription_past_due')
     const alerts: string[] = []
-    await sendVendorAlerts(pool, { now: new Date(), env: { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }, mail: { send: async () => ({ accepted: true, provider_message_id: 'p' }) },
-      telegram: { send: async (t: string) => { alerts.push(t) } }, consoleOrigin: 'https://admin.example.test', log: () => {} } as never)
+    await alertOwner({ send: async t => { alerts.push(t) } })
     const alert = alerts.find(t => t.includes(blocked.name) && t.includes('أكّد حذف'))!
     expect(alert).toContain('لم يُوقف تجديد الاشتراك لأن عليك فاتورة متأخرة')
     expect(alert).not.toContain('subscription_past_due')
@@ -501,11 +506,9 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
 
   it('tells the owner about the request, the confirmation, the withdrawal and the due date once each, and the due one needs action', async () => {
     const f = await paidCustomer()
-    const channel = { mails: [] as any[], texts: [] as string[] }
-    const mailer = { send: async (m: any) => { channel.mails.push(m); return { accepted: true, provider_message_id: 'p' } } }
-    const telegram = { send: async (t: string) => { channel.texts.push(t) } }
-    const run = () => sendVendorAlerts(pool, { now: new Date(), env: { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }, mail: mailer, telegram, consoleOrigin: 'https://admin.example.test', log: () => {} } as never)
-    const alertsFor = (needle: string) => channel.texts.filter(t => t.includes(f.name) && t.includes(needle))
+    const texts: string[] = []
+    const run = () => alertOwner({ send: async t => { texts.push(t) } })
+    const alertsFor = (needle: string) => texts.filter(t => t.includes(f.name) && t.includes(needle))
     await ask(f)
     await run(); await run()
     expect(alertsFor('طلب حذف مساحته')).toHaveLength(1)

@@ -228,7 +228,7 @@ step 10 has ended `committed` and step 11 has installed the timers:
    permit commands; step 14 runs its `--post-run` command), A8.3a, A8.4, A8.4a, A8.4b, A8.7, A8.8, A4.4a and A3.4b. `--post-run` cannot be
    limited to some items, so these rows are how a failure is found before DNS moves.
 3. Backup age for every tenant id from step 7: `python3 -B -m deploy.backup age --tenant <tenant-id>` reports `stale: false`
-   (A6.4). A tenant restored from an older artifact stays stale until its next hourly capture.
+   (A6.4). A tenant restored from an older artifact stays stale until its next scheduled capture.
 4. The compose health checks (`docker ps`) show every container of the stack healthy. No tenant readiness route is
    documented (gap 3).
 
@@ -255,8 +255,8 @@ Run these in order, after step 13 and after the edge answers with its certificat
 
 ### 15. Record what was lost
 
-Data written between the last capture and the loss is gone. The target is one hour (RPO), from hourly captures at minute
-15; there is no point-in-time recovery. Write the loss for each part:
+Data written between the last capture and the loss is gone. The target is one hour (RPO), from captures every 30
+minutes (minutes 15 and 45); there is no point-in-time recovery. Write the loss for each part:
 
 - Each tenant: `data_loss_window_seconds` from its record (step 9). It is larger than one hour when that tenant's newest
   artifact was older than the last scheduled run.
