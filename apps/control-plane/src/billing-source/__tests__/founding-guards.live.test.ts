@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { url } from '../../__tests__/commercial-helpers.js'
 import type { SubscriptionSnapshot } from '../../events/catalogue.js'
+import { SourceError } from '../client.js'
 import { runPullPass } from '../pull.js'
 import { createBillingSourceRunner } from '../runner.js'
 import { foundingHarness, type FoundingHarness } from './founding-support.js'
@@ -60,6 +61,21 @@ suite('billing source: what keeps founding from a wrong workspace', () => {
       expect(await tenantOf(genuine.id)).not.toBeNull()
     })
 
+    it('that ends the subscription at the next revision is undone by the pull once the source has passed it', async () => {
+      const genuine = await h.stored()
+      await h.pool.query("UPDATE billing_source_subscriptions SET founding_mode='auto' WHERE subscription_id=$1", [genuine.id])
+      await h.apply({ ...genuine, revision: 2, status: 'ended' }, 'event', h.apiCtx)
+      await pull(genuine)
+      await h.pass()
+      expect([await tenantOf(genuine.id), await h.issues(genuine.id)]).toEqual([null, expect.objectContaining({ revision_regressed: expect.anything() })])
+      const next = { ...genuine, revision: 3 }
+      await expect(h.apply(next, 'event', h.apiCtx)).rejects.toThrow('subscription_ended')
+      expect(await pull(next)).toMatchObject({ state: 'ok', stored: 1 })
+      await h.pass()
+      expect((await h.onboarding((await tenantOf(genuine.id))!)).admin_login).toBe(genuine.admin.login)
+      expect(await h.issues(genuine.id)).not.toHaveProperty('ended_reopen_refused')
+    })
+
     it('leaves the stored body of a bound row, whose standing the pull still confirms', async () => {
       const bound = h.snapshot()
       await h.apply(bound, 'event')
@@ -109,6 +125,19 @@ suite('billing source: what keeps founding from a wrong workspace', () => {
       await h.pass()
       expect([await pause(), await tenantOf(waiting.id)]).toEqual([[], expect.any(String)])
     })
+  })
+
+  it('asks for the pause again when it reserves: a second failure during the logo fetch stops the next customer too', async () => {
+    const quarantine = () => h.pool.query("UPDATE shared_jobs SET state='needs_intervention' WHERE state='queued'")
+    await h.stored()
+    await h.pass()
+    await quarantine()
+    const logo = { company_profile: { ...h.snapshot().company_profile, logo_url: 'https://liwan.example.com/logo' } }
+    const second = await h.stored(logo), third = await h.stored()
+    // Another worker founds the second customer while this one still fetches its logo, and that build fails.
+    h.source.getLogo.mockImplementationOnce(async () => { await h.pass(); await quarantine(); throw new SourceError('http_404') })
+    await h.pass()
+    expect([await tenantOf(second.id), await tenantOf(third.id)]).toEqual([expect.any(String), null])
   })
 
   describe('a restored control plane', () => {

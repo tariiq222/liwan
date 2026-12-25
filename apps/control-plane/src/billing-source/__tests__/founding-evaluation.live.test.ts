@@ -249,6 +249,52 @@ suite('billing source: who may be founded, and what holds it', () => {
     })
   })
 
+  describe('a workspace being deleted', () => {
+    /** A founded workspace that runs, with a deletion request in this state. */
+    async function requested(request: 'requested' | 'confirmed' | 'due' | 'deleting' | 'deleted') {
+      const { snapshot, tenantId } = await active()
+      await h.evaluate(snapshot.id)
+      const customer = (await h.pool.query('SELECT id FROM customers WHERE tenant_id=$1', [tenantId])).rows[0].id
+      const past = request !== 'requested', stopped = request === 'deleting' || request === 'deleted', gone = request === 'deleted'
+      await h.pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,renewal_outcome,renewal_refusal,deleting_at,plan,plan_digest,committed_at,deleted_at)
+        VALUES($1,$2,$3,now(),'test',$4,$5,$4,$6,$6,$7,$8,$9,$10,$11,$12,$12)`, [randomUUID(), customer, request, past ? new Date() : null, past ? 'test' : null, stopped || request === 'due' ? new Date() : null,
+        past ? 'not_cancellable' : null, past ? 'no_subscription' : null, stopped ? new Date() : null, stopped ? '{}' : null, stopped ? 'a'.repeat(64) : null, gone ? new Date() : null])
+      return { snapshot, tenantId, customer }
+    }
+    const alertAfterAnHour = async (id: number) => {
+      await h.pool.query("UPDATE billing_source_subscriptions SET held_since=now()-interval '1 hour' WHERE subscription_id=$1 AND hold IS NOT NULL", [id])
+      await syncDelayedIssues(h.pool, { alertAfterMs: 60_000, now: new Date() })
+    }
+
+    it('and gone, is evaluated no more: its ended subscription leaves the pass, opens no issue and changes no status', async () => {
+      const { snapshot, tenantId } = await requested('deleted')
+      const written = await h.writeback(snapshot.id), queued = (await releases(tenantId)).length
+      await h.evaluate(snapshot.id)
+      await h.apply({ ...snapshot, revision: 2, status: 'ended' })
+      await alertAfterAnHour(snapshot.id)
+      expect([await hold(snapshot.id), await h.issues(snapshot.id), (await state(tenantId)).status]).toEqual([null, {}, 'active'])
+      expect([await h.writeback(snapshot.id), (await releases(tenantId)).length]).toEqual([written, queued])
+      const { evaluated_at } = await h.row(snapshot.id)
+      await runEvaluatePass(h.pool, { ctx: h.ctx, log: () => {} })
+      expect((await h.row(snapshot.id)).evaluated_at).toEqual(evaluated_at)
+    })
+
+    it('whose deletion is withdrawn at the last moment goes on, and ends', async () => {
+      const { snapshot, tenantId, customer } = await requested('deleting')
+      await h.apply({ ...snapshot, revision: 2, status: 'ended' })
+      expect([await hold(snapshot.id), (await state(tenantId)).status]).toEqual(['tenant_unavailable', 'active'])
+      await h.pool.query("UPDATE tenant_deletion_requests SET state='withdrawn',due_marked_at=NULL,withdrawn_at=now(),withdrawn_by='vendor',withdrawn_actor='test' WHERE customer_id=$1", [customer])
+      await runEvaluatePass(h.pool, { ctx: h.ctx, log: () => {} })
+      expect([await hold(snapshot.id), await state(tenantId)]).toEqual(['awaiting_status_push', { status: 'suspended', suspension_reason: 'non_payment' }])
+    })
+
+    it.each(['requested', 'confirmed', 'due'] as const)('only %s is evaluated like any other', async request => {
+      const { snapshot, tenantId } = await requested(request)
+      await h.apply({ ...snapshot, revision: 2, status: 'suspended' })
+      expect((await state(tenantId)).status).toBe('suspended')
+    })
+  })
+
   describe('a change in Liwan after the reservation', () => {
     it('changes neither the workspace nor its payload, and names the fields until they agree again', async () => {
       const { snapshot, tenantId } = await founded()
@@ -292,7 +338,7 @@ suite('billing source: who may be founded, and what holds it', () => {
       expect(odoo).toEqual([{ kind: 'founding_skipped', detail: { fields: 'taxNumber' }, opened_at: expect.any(Date) }])
       const told = (await h.pool.query("SELECT payload FROM commercial_outbox WHERE kind='vendor.alert' AND payload::text LIKE $1 ORDER BY created_at,id", [`%subscription:${snapshot.id}%`])).rows.map(({ payload }) => JSON.stringify(payload))
       expect(told.filter(text => text.includes('founding_skipped')).map(text => text.includes(':odoo'))).toEqual([false, true])
-      expect(told.at(-1)).toContain('إلا founding_skipped')
+      expect(told.at(-1)).toMatch(/إلا الأنواع .*founding_skipped فتبقى مفتوحة/)
       expect(await h.writeback(snapshot.id)).toEqual({ state: 'delivered', workspace_url: `https://${(await h.onboarding(tenantId)).host}` })
     })
     it('of an adopted workspace queues none', async () => {

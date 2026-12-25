@@ -73,7 +73,7 @@ These host-side commands of `apps/control-plane/src/admin.ts` talk only to the c
 
 Every `billing-source-*` command runs the same checks under `--dry-run` as the real command does (the real code runs in a transaction that is rolled back), so a dry run that succeeds predicts a real run; it writes no audit row.
 
-Founding stops by itself in two cases, and resumes when the shared worker has run once with `LIWAN_FOUNDING_ENABLED=false` (30 seconds are enough) and is then started with `true` again. A build already started finishes meanwhile.
+Founding stops by itself in two cases, and resumes when the shared worker has run once with `LIWAN_FOUNDING_ENABLED=false` (30 seconds are enough) and is then started with `true` again. A build already started finishes meanwhile. A subscription stored while founding was off stays with the team for good: after turning it on, list those with `SELECT subscription_id FROM billing_source_subscriptions WHERE control_tenant_id IS NULL AND founding_mode = 'by_hand' AND status <> 'ended';` and use `billing-source-founding <id> --confirm` for each one that should get its workspace by itself.
 
 - The two newest foundings failed one after the other: the issue `founding_failed` with the subject `founding:paused` is open, and new subscriptions wait. Find the cause first (the effect gate, usually), because a failed founding cannot be built again. Recovering one of the two with `operation-retry` also ends the pause.
 - The control-plane database was restored: follow steps 5 to 7 of [Reconcile after a restore](../../docs/operations/control-plane-backup-restore.md#reconcile-after-a-restore-up-to-one-hour-old).

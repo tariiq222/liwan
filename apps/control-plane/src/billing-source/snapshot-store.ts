@@ -64,10 +64,12 @@ async function refuseOlder(client: PoolClient, stored: Stored, snapshot: Subscri
   return 'older'
 }
 
-/** `ended` is terminal: a later snapshot with another status is refused (an event is rejected, the pull opens an issue). */
+/** `ended` is terminal: a later snapshot with another status is refused (an event is rejected, the pull opens an issue). Only the pull takes an
+ * unbound row out of it: nothing here has ended yet, and the event that said so may have been forged. */
 async function refusesReopen(client: PoolClient, stored: Stored, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<boolean> {
   if (stored.status !== 'ended' || snapshot.status === 'ended') return false
   if (origin === 'event') throw new EventRejected('subscription_ended')
+  if (!stored.control_tenant_id) return false
   await openIssue(client, { kind: 'ended_reopen_refused', subject: `subscription:${snapshot.id}`, detail: { revision: snapshot.revision } })
   return true
 }

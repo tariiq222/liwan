@@ -330,7 +330,8 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 - The hold keeps an ending subscription in the periodic pass (its index covers `hold IS NOT NULL`), so step 2 runs
   without a new event.
 - `ended` is terminal and one-way (database guard of `schema_098`). A later snapshot of that subscription with another
-  status is refused: `EventRejected('subscription_ended')` from an event, issue `ended_reopen_refused` from the pull.
+  status is refused: `EventRejected('subscription_ended')` from an event, issue `ended_reopen_refused` from the pull. On an unbound row the pull wins: nothing has ended here, and the
+  event that said so may have been forged (section 16).
 - The gate, `restrictiveConfirmed(row)`: `row.pull_seen_revision >= row.revision`. A restrictive change (suspend, end) is
   confirmed per row, only by a pull that returned that subscription at the stored revision or a later one (the pull sets
   `pull_seen_revision` when it stores the row, or when it sees the stored revision again). A pass that did not return the
@@ -468,6 +469,7 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 | Liwan unreachable for a day | no suspension and no end: the gate cannot hold. Inbound events still apply permissive changes. Issues `pull_failing` (one per failing feed: error class, since when) and `coverage_unknown` (how many subscriptions passed their `covered_until` since the last success). Write-backs wait in their rows |
 | Unmapped product code | section 4; the issue resolves once the mapping names the code and the pass re-evaluates |
 | Event for a tenant another source feeds | the snapshot is stored, `hold='other_source'`, nothing reaches the seam, no write-back, the event is handled |
+| The workspace is being deleted | once its access is stopped nothing is evaluated or written for it: `hold='tenant_unavailable'` while the deletion can still be withdrawn, none past its point of no return. A request that is only made, confirmed or due changes nothing. What the outbox still holds for Liwan is sent |
 | Another writer on a `billing_source` tenant | its release insert, authorization or status write raises `entitlement_source_refused`; `assertReleaseAuthority` refuses a job whose release source is not the tenant's |
 | Restore of such a tenant | refused: `reconcileAfterRestore` answers not ready and the restore job is quarantined (contradiction 4) |
 | Handler error that is not a refusal | thrown, 503, the sender retries; nothing was committed |

@@ -248,12 +248,22 @@ async function evaluateBuild(client: Queryable, row: SubscriptionRow, stage: Onb
   return 'founding_failed'
 }
 
+/** The deletion of this workspace has stopped its access: `final` past its point of no return, `open` while it can still be withdrawn. */
+async function retirementOf(client: Queryable, tenantId: string): Promise<'final' | 'open' | undefined> {
+  const request = (await client.query(`SELECT d.committed_at IS NOT NULL AS committed FROM tenant_deletion_requests d JOIN customers c ON c.id=d.customer_id
+    WHERE c.tenant_id=$1 AND d.state IN ('deleting','deleted')`, [tenantId])).rows[0]
+  return request && (request.committed ? 'final' : 'open')
+}
+
 async function evaluateLocked(client: PoolClient, row: SubscriptionRow, ctx: FoundingContext): Promise<Hold | null> {
   const tenantId = row.control_tenant_id
   if (!tenantId) return evaluateUnbound(client, row, ctx)
   const state = await lockTenant(client, tenantId)
   if (!state) return 'tenant_unavailable'
   if (state.source !== SOURCE) return 'other_source'
+  // Nothing is written for a workspace being deleted. While the deletion can be withdrawn the hold keeps the row in the pass, which then goes on.
+  const retirement = await retirementOf(client, tenantId)
+  if (retirement) return retirement === 'final' ? null : 'tenant_unavailable'
   const stage = await foundedStageOf(client, tenantId)
   if (stage && !(await foundingDrift(client, tenantId, row.snapshot)).length) await resolveIssue(client, 'founding_changed', subjectOf(row))
   if (stage && stage !== 'active') return evaluateBuild(client, row, stage)

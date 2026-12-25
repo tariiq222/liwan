@@ -48,7 +48,7 @@ type Reservation = { config: Config; domainSuffix: string; team: SupportAccount;
  */
 async function reserve(client: PoolClient, { config, domainSuffix, team, candidate, logo }: Reservation): Promise<boolean> {
   const { locked } = (await client.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked', [RESERVE_LOCK])).rows[0]
-  if (!locked || await foundingUnderWay(client)) return false
+  if (!locked || await foundingUnderWay(client) || await foundingPaused(client)) return false
   await lockCustomerSubscriptions(client, candidate.snapshot)
   const row = (await client.query(`SELECT subscription_id::text,revision,pull_seen_revision,founding_mode,snapshot,control_tenant_id FROM billing_source_subscriptions
     WHERE subscription_id=$1 FOR UPDATE`, [candidate.id])).rows[0]
