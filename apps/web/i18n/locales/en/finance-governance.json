@@ -361,7 +361,9 @@
         "archived": "Archived"
       },
       "outcomeShapes": {
-        "linesReconciled": "{lines} lines, {reconciled} reconciled",
+        "importedFile": "{format} file, {lines} lines",
+        "importedFileSkipped": "{format} file, {lines} lines, {skipped} locked lines skipped",
+        "linesProposed": "{lines} lines, {proposed} proposed",
         "lines": "{lines} lines",
         "entries": "{count} entries",
         "testDocuments": "Test documents: {count}",

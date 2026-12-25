@@ -78,27 +78,28 @@ const APPROVAL_ACTIONS: readonly AuditActionFilter[] = [
   'approval_submitted', 'approval_approved', 'approval_rejected', 'approval_released', 'approval_consumed',
 ]
 
-type OutcomeShape = [shape: RegExp, key: string, names: string[], actions?: readonly AuditActionFilter[]]
+type OutcomeShape = [shape: RegExp, key: string, names: string[], actions: readonly AuditActionFilter[]]
 
 const OUTCOME_SHAPES: OutcomeShape[] = [
-  [/^(\d+) lines, (\d+) reconciled$/, 'linesReconciled', ['lines', 'reconciled']],
-  [/^(\d+) lines$/, 'lines', ['lines']],
-  [/^(\d+) entries$/, 'entries', ['count']],
-  // Bare numbers and <id>:<revision> belong to their own actions so they do not collide with each other or year:state.
+  [/^(CSV|OFX|CAMT) file, (\d+) lines, (\d+) locked lines skipped$/, 'importedFileSkipped', ['format', 'lines', 'skipped'], ['bank_statement_imported']],
+  [/^(CSV|OFX|CAMT) file, (\d+) lines$/, 'importedFile', ['format', 'lines'], ['bank_statement_imported']],
+  [/^(\d+) lines, (\d+) proposed$/, 'linesProposed', ['lines', 'proposed'], ['bank_statement_auto_reconciled']],
+  [/^(\d+) lines$/, 'lines', ['lines'], ['bank_statement_created', 'bank_proposals_batch_confirmed', 'budget_lines_distributed']],
+  [/^(\d+) entries$/, 'entries', ['count'], ['asset_depreciation_computed']],
   [/^(\d+)$/, 'testDocuments', ['count'], ['zatca_test_documents_acknowledged']],
   [/^(\d+)(?::\d+)?$/, 'approvalRequest', ['id'], APPROVAL_ACTIONS],
-  [/^(add|deduct) (.+)$/, 'zakatAdjustment', ['kind', 'amount']],
-  [/^statement (\d+)$/, 'statement', ['id']],
-  [/^sold for (.+)$/, 'soldFor', ['amount']],
-  [/^base (.+)$/, 'zakatBase', ['amount']],
+  [/^(add|deduct) (.+)$/, 'zakatAdjustment', ['kind', 'amount'], ['zakat_adjustment_added', 'zakat_adjustment_removed']],
+  [/^statement (\d+)$/, 'statement', ['id'], ['bank_statement_deleted']],
+  [/^sold for (.+)$/, 'soldFor', ['amount'], ['asset_disposed']],
+  [/^base (.+)$/, 'zakatBase', ['amount'], ['zakat_reviewed']],
   [/^(\d{4}):([a-z]+)$/, 'yearClosed', ['year', 'state'], ['fiscal_year_closed']],
-  [/^(\d{4}-\d{2}-\d{2})?>(\d{4}-\d{2}-\d{2})?$/, 'lockChange', ['old', 'new']],
+  [/^(\d{4}-\d{2}-\d{2})?>(\d{4}-\d{2}-\d{2})?$/, 'lockChange', ['old', 'new'], ['lock_date_changed', 'hard_lock_set', 'recurring_redated']],
 ]
 
 /** The outcome text the server stores, as a locale key with its figures; null when the text is a plain state word or free text. */
 export function auditOutcome(outcome: string, action: AuditActionFilter): AuditOutcome | null {
   for (const [shape, key, names, actions] of OUTCOME_SHAPES) {
-    if (actions && !actions.includes(action)) continue
+    if (!actions.includes(action)) continue
     const match = shape.exec(outcome)
     if (match) return { key, params: Object.fromEntries(names.map((name, index) => [name, match[index + 1] ?? ''])) }
   }

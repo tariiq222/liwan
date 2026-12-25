@@ -262,7 +262,7 @@
         "approval_submitted": "إرسال طلب اعتماد",
         "approval_approved": "اكتمال مراجعة الاعتماد",
         "approval_rejected": "رفض طلب اعتماد",
-        "approval_released": "سحب الاعتماد",
+        "approval_released": "تحرير طلب الاعتماد",
         "approval_consumed": "ترحيل مستند معتمد",
         "payment_cancelled": "إلغاء دفعة",
         "payment_reset_to_draft": "إرجاع دفعة إلى مسودة",
@@ -361,7 +361,9 @@
         "archived": "مؤرشف"
       },
       "outcomeShapes": {
-        "linesReconciled": "{lines} سطر، {reconciled} منها مسوّاة",
+        "importedFile": "ملف {format}، {lines} سطر",
+        "importedFileSkipped": "ملف {format}، {lines} سطر، تخطّي {skipped} سطر مقفل",
+        "linesProposed": "{lines} سطر، {proposed} مقترح",
         "lines": "{lines} سطر",
         "entries": "{count} قيد",
         "testDocuments": "عدد المستندات التجريبية: {count}",
