@@ -7,8 +7,6 @@ note that cancels it) reports it voided, and a credit note paid out in money rep
 what each fact means; nothing here judges a period, a grace day or a state of the subscription. Every report is idempotent
 on the Subscriptions side.
 """
-from datetime import timedelta
-
 from odoo import Command, fields, models
 from odoo.exceptions import AccessError, UserError
 
@@ -25,10 +23,9 @@ def period_label(due):
     return f"{due['subscription'].reference} {due['period_start']}/{due['period_end']}"
 
 
-def awaited_until(cheque, clearing_days=0):
-    """The last day ``cheque`` is waited for: its maturity date, or its payment date when it has none, and the days left to
-    the bank to clear it (none)."""
-    return (cheque.liwan_cheque_maturity_date or cheque.date) + timedelta(days=clearing_days)
+def awaited_until(cheque):
+    """The last day ``cheque`` is waited for: its maturity date, or its payment date when it has none."""
+    return cheque.liwan_cheque_maturity_date or cheque.date
 
 
 class AccountMove(models.Model):

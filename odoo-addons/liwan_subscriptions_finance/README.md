@@ -102,8 +102,7 @@ The pause of the grace ends with the billed period at the latest; the pause of a
   seven days until 7 March and a cheque on 5 March: 29 March when it is dated 26 March, 3 April when it is dated 10 May). It is
   never earlier than without a cheque. When no day was left (no job ran in time) it is the last day of the pause.
 - The date is the maturity date, or the payment date of a cheque without one, in the company's timezone; the earliest
-  uncollected cheque decides (`awaited_until` in `models/account_move.py`, the one place that would grant the bank days to clear
-  it: none now). Such a cheque pauses its own day only.
+  uncollected cheque decides (`awaited_until` in `models/account_move.py`). Such a cheque pauses its own day only.
 - A cheque of less than the open amount leaves the invoice partly paid and pauses nothing: no one promised the rest. A card, a
   transfer and cash never pause.
 - **The saved card.** A renewal that a cheque covers is not charged to the customer's saved card: its automatic charge is
