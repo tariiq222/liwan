@@ -946,6 +946,10 @@
             "mailed": "إرسال عنوان المساحة بالبريد للمدير"
           }
         },
+        "workspace_maintenance": {
+          "closed": "إعادة فتح مساحة بعد الصيانة",
+          "opened": "إغلاق مساحة للصيانة"
+        },
         "workspace_backup": {
           "failed": "فشل نسخ احتياطي فوري لمساحة",
           "finished": "اكتمال نسخ احتياطي فوري لمساحة",
@@ -1905,7 +1909,8 @@
             "no_restore_pending": "لا استعادة معلّقة",
             "no_shared_job": "لا مهمة مشتركة قيد التنفيذ",
             "no_transfer_pending": "لا حوالة بنكية معلّقة",
-            "no_unfulfilled_order": "لا طلب غير منفّذ"
+            "no_unfulfilled_order": "لا طلب غير منفّذ",
+            "no_workspace_maintenance": "المساحة غير مغلقة للصيانة"
           },
           "states": {
             "pending": "ينتظر",

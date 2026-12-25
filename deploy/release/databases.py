@@ -3,15 +3,22 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import stat
 from pathlib import Path
 
-from deploy.release.common import ReleaseError, sync_path
+from deploy.release.common import GROUP_WRITE, ReleaseError, sync_path
 from deploy.release.tenant_postgres import identifier
 
 FILESTORE_SNAPSHOT_SUFFIX = '.pre'  # <filestore>.pre: the hard-linked copy taken with the snapshot database
 FILESTORE_FAILED_SUFFIX = '.failed'  # <filestore>.failed: the live files a rollback set aside, until the copy is live
+FILESTORE_DELETING = '.deleting-'  # <any of these>.deleting-<request id>: renamed by a workspace deletion (tenant_drop_files.py)
+DELETION_REQUEST_ID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')  # its UUID_NAME; a test ties the two
+# What tells an account that cannot read the release's root-only state which databases a run may hold a plain copy of. A run
+# writes `<control state dir>/release-copies/<pool>.<commit>.json` before its first capture and removes it after its work folder.
+COPIES_DIRECTORY = 'release-copies'
+COPIES_MARKER_SUFFIX = '.json'
 
 
 def literal(value: str) -> str:
@@ -20,6 +27,27 @@ def literal(value: str) -> str:
 
 def snapshot_name(database: str) -> str:
     return 'liwan_pre_' + hashlib.sha256(database.encode()).hexdigest()[:16]
+
+
+def copies_marker(state_dir: Path, pool: str, commit: str) -> Path:
+    return state_dir / COPIES_DIRECTORY / f'{pool}.{commit}{COPIES_MARKER_SUFFIX}'
+
+
+def copies_payload(names: list[str]) -> dict:
+    return {'databases': names}
+
+
+def marked_databases(payload: object) -> list[str]:
+    """The databases a marker names; ``ValueError`` for anything ``copies_payload`` does not write."""
+    if not isinstance(payload, dict) or set(payload) != {'databases'} or not isinstance(payload['databases'], list):
+        raise ValueError('copies_marker_rejected')
+    for name in payload['databases']:
+        identifier(name)
+    return payload['databases']
+
+
+def only_owner_writes(info: os.stat_result, owner: int) -> bool:
+    return info.st_uid == owner and not info.st_mode & GROUP_WRITE
 
 
 def grant_statements(database: str, grants: list[list], owner: str) -> list[str]:
@@ -93,6 +121,13 @@ def remove_tree(path: Path) -> None:
             raise error
 
     shutil.rmtree(path, onexc=accept_gone)
+
+
+def renamed_by_deletion(copy: Path) -> list[Path]:
+    """What workspace deletions renamed ``copy`` to. The Odoo user can write beside it, so any other name is not one of them: a
+    caller removes these as root and prints their paths in a command."""
+    prefix = copy.name + FILESTORE_DELETING
+    return sorted(path for path in copy.parent.glob(prefix + '*') if DELETION_REQUEST_ID.fullmatch(path.name.removeprefix(prefix)))
 
 
 def restore_filestore(live: Path, inode: int) -> None:

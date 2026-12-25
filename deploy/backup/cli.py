@@ -45,7 +45,7 @@ from deploy.backup.drill import run_drill
 from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import (
     BackupBusyError, BackupError, BackupHeldError, NamedRefusalError, ObjectStorageUnsupportedError, PurgeIncompleteError,
-    TenantRetiredError, require,
+    TenantRetiredError, TenantUnboundError, require,
 )
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import BACKUP_KINDS, CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
@@ -55,9 +55,10 @@ from deploy.backup.runs import read_runs
 from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
 from deploy.backup.tenant_storage import CONFIG_ENV as TENANT_STORAGE_CONFIG_ENV, tenant_storage
-from deploy.backup.tenant_restore import RestoreRequest, RestoreTerminated, load_runtime_config, restore_original
+from deploy.backup.tenant_restore import RestoreRequest, restore_original
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
 from deploy.release import tenant_postgres
+from deploy.restore.stack import RestoreTerminated, load_runtime_config
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -230,7 +231,7 @@ def main(
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return EXIT_TRANSIENT if args.command == 'capture' else EXIT_REFUSED
     except NamedRefusalError as error:
-        # The word is for a caller that reports it (the hourly run, the release); the line is for a reader.
+        # The word is for a caller that reports it (the scheduled run, the release); the line is for a reader.
         _write_json({'status': 'refused', 'reason': error.CODE})
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return NAMED_REFUSAL_EXITS.get(type(error), EXIT_REFUSED)
@@ -371,23 +372,35 @@ def registry_databases(registry: Path, resolver: Path = REGISTRY_RESOLVER,
 
 
 def registry_binding(tenant: str) -> dict[str, object]:
-    """The published binding of one tenant: database, filestore and whether it is retired."""
+    """The published binding of one tenant: database, filestore and whether it is retired.
+
+    A tenant that a readable registry does not bind is :class:`TenantUnboundError`; every other doubt is a plain refusal.
+    """
     registry = registry_path()
     try:
         result = subprocess.run(
             ['node', str(REGISTRY_RESOLVER), str(registry), tenant],
             check=False, capture_output=True, text=True, timeout=REGISTRY_TIMEOUT_SECONDS,
         )
-        require(result.returncode == 0, 'tenant registry is unavailable or the tenant has no published binding')
+        _require_bound(result.returncode)
+        require(result.returncode == 0, 'tenant registry is unavailable')
         binding = json.loads(result.stdout)
         database = _registry_db_name(binding['database'])
         store_name = _registry_db_name(binding['filestore'])
         retired = binding.get('retired', False)
         require(isinstance(retired, bool), 'the tenant registry binding is malformed')
+    except TenantUnboundError:
+        raise
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, BackupError) as error:
         raise BackupError('could not read a valid tenant registry binding') from error
     require(database == store_name, 'tenant registry database and filestore do not match')
     return {'database': database, 'filestore': store_name, 'retired': retired}
+
+
+def _require_bound(resolver_code: int) -> None:
+    if resolver_code == REGISTRY_UNBOUND:
+        message = 'could not read a valid tenant registry binding: the registry does not bind the tenant'
+        raise TenantUnboundError(message)
 
 
 def _registry_db_name(value: object) -> str:
@@ -562,6 +575,7 @@ def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
         ),
         store=_store(args),
         keyring=keyring_from_environment(os.environ),
+        read_binding=lambda: registry_binding(tenant),
         runner=runner,
     )
     _write_json(record)
