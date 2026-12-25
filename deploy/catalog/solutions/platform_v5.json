@@ -46,7 +46,9 @@
         "boolean:integrations.enabled"
       ],
       "feature_modules": {
-        "ai.knowledge": { "parent": "ai.enabled" }
+        "ai.knowledge": {
+          "parent": "ai.enabled"
+        }
       }
     },
     {
@@ -63,8 +65,12 @@
         "boolean:crm.export"
       ],
       "feature_modules": {
-        "crm.import": { "parent": "crm.enabled" },
-        "crm.export": { "parent": "crm.enabled" }
+        "crm.import": {
+          "parent": "crm.enabled"
+        },
+        "crm.export": {
+          "parent": "crm.enabled"
+        }
       }
     },
     {
@@ -89,13 +95,27 @@
         "limit:inbox.campaign_recipients"
       ],
       "feature_modules": {
-        "inbox.whatsapp": { "parent": "inbox.enabled" },
-        "inbox.templates": { "parent": "inbox.enabled" },
-        "inbox.automation": { "parent": "inbox.enabled" },
-        "inbox.flows": { "parent": "inbox.enabled" },
-        "inbox.reports": { "parent": "inbox.enabled" },
-        "inbox.catalog": { "parent": "inbox.enabled" },
-        "inbox.campaigns": { "parent": "inbox.enabled" }
+        "inbox.whatsapp": {
+          "parent": "inbox.enabled"
+        },
+        "inbox.templates": {
+          "parent": "inbox.enabled"
+        },
+        "inbox.automation": {
+          "parent": "inbox.enabled"
+        },
+        "inbox.flows": {
+          "parent": "inbox.enabled"
+        },
+        "inbox.reports": {
+          "parent": "inbox.enabled"
+        },
+        "inbox.catalog": {
+          "parent": "inbox.enabled"
+        },
+        "inbox.campaigns": {
+          "parent": "inbox.enabled"
+        }
       }
     },
     {
@@ -114,9 +134,15 @@
         "limit:projects.max_projects"
       ],
       "feature_modules": {
-        "pmo.change_control": { "parent": "pmo.enabled" },
-        "pmo.baselines": { "parent": "pmo.enabled" },
-        "pmo.evm": { "parent": "pmo.enabled" }
+        "pmo.change_control": {
+          "parent": "pmo.enabled"
+        },
+        "pmo.baselines": {
+          "parent": "pmo.enabled"
+        },
+        "pmo.evm": {
+          "parent": "pmo.enabled"
+        }
       }
     },
     {
@@ -142,17 +168,45 @@
         "boolean:hr.custody"
       ],
       "feature_modules": {
-        "hr.leave": { "parent": "hr.enabled" },
-        "hr.recruitment": { "parent": "hr.enabled" },
-        "hr.shifts": { "parent": "hr.enabled" },
-        "hr.onboarding": { "parent": "hr.enabled" },
-        "hr.offboarding": { "parent": "hr.enabled" },
-        "hr.assets": { "parent": "hr.enabled" },
-        "hr.warnings": { "parent": "hr.enabled" },
-        "hr.insurance": { "parent": "hr.enabled" },
-        "hr.payroll": { "parent": "hr.enabled", "requires": ["hr.leave"] },
-        "hr.expenses": { "parent": "hr.enabled" },
-        "hr.custody": { "parent": "hr.enabled", "requires": ["hr.expenses"] }
+        "hr.leave": {
+          "parent": "hr.enabled"
+        },
+        "hr.recruitment": {
+          "parent": "hr.enabled"
+        },
+        "hr.shifts": {
+          "parent": "hr.enabled"
+        },
+        "hr.onboarding": {
+          "parent": "hr.enabled"
+        },
+        "hr.offboarding": {
+          "parent": "hr.enabled"
+        },
+        "hr.assets": {
+          "parent": "hr.enabled"
+        },
+        "hr.warnings": {
+          "parent": "hr.enabled"
+        },
+        "hr.insurance": {
+          "parent": "hr.enabled"
+        },
+        "hr.payroll": {
+          "parent": "hr.enabled",
+          "requires": [
+            "hr.leave"
+          ]
+        },
+        "hr.expenses": {
+          "parent": "hr.enabled"
+        },
+        "hr.custody": {
+          "parent": "hr.enabled",
+          "requires": [
+            "hr.expenses"
+          ]
+        }
       }
     },
     {
@@ -209,10 +263,18 @@
         "boolean:helpdesk.auto_close"
       ],
       "feature_modules": {
-        "helpdesk.merge": { "parent": "helpdesk.enabled" },
-        "helpdesk.reports": { "parent": "helpdesk.enabled" },
-        "helpdesk.portal": { "parent": "helpdesk.enabled" },
-        "helpdesk.auto_close": { "parent": "helpdesk.enabled" }
+        "helpdesk.merge": {
+          "parent": "helpdesk.enabled"
+        },
+        "helpdesk.reports": {
+          "parent": "helpdesk.enabled"
+        },
+        "helpdesk.portal": {
+          "parent": "helpdesk.enabled"
+        },
+        "helpdesk.auto_close": {
+          "parent": "helpdesk.enabled"
+        }
       }
     },
     {
@@ -231,9 +293,15 @@
         "limit:telephony.extensions"
       ],
       "feature_modules": {
-        "telephony.recording": { "parent": "telephony.enabled" },
-        "telephony.queues": { "parent": "telephony.enabled" },
-        "telephony.ivr": { "parent": "telephony.enabled" }
+        "telephony.recording": {
+          "parent": "telephony.enabled"
+        },
+        "telephony.queues": {
+          "parent": "telephony.enabled"
+        },
+        "telephony.ivr": {
+          "parent": "telephony.enabled"
+        }
       }
     },
     {
