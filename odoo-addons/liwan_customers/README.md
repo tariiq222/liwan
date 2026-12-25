@@ -64,8 +64,8 @@ no application.
   row (read for internal users, read and write for `group_cap_customers_settings_manage`, no create or unlink) and one
   record rule on `base.group_user` limited to the `res.partner.properties` row, so the settings manager writes the
   definition as the caller and no other model's definition is readable or writable through those rows. The route
-  checks the capability in the working and the root company. The one `sudo()` of the addon counts and clears values
-  that the company fence hides from the root manager (`_liwan_every_party`).
+  checks the capability in the working and the root company. The `sudo()` of `_liwan_every_party` counts and
+  clears values that the company fence hides from the root manager.
 - `GET /api/v1/customers/settings/countries` lists the countries (`{id, code, name}`, by name in the session's
   language, no paging) for the phone country setting and the country of a customer's address; it needs
   `customers.manage` or `customers.settings.manage` in the working company.
@@ -114,8 +114,28 @@ contact's own values up onto a parent that lacks them. The service keeps that sy
   `contact` holds synced copies; an adopted delivery or invoice child address is its own data and is left alone.
 - The state follows its country: giving an address with a country that does not contain the stored state clears the
   state.
-- Detaching a contact (`parent_id` null) keeps the copies it holds as its own data. This is a documented rule, not a
-  bug: the values were the contact's own copy and the party now carries them as a commercial party's documents.
+- A contact that becomes a customer of its own (`parent_id` null, or `is_company` ticked) loses the tax number and the
+  commercial registration it held, because they are its former company's and its new invoices would carry them. A value
+  the same request gives wins over the clearing. The address stays as it is. The service does this in
+  `_liwan_document_values`, so every edit through `_liwan_update` follows it, the Finance partners route included; a
+  direct `res.partner` write does not.
 - Erasing a single contact clears its copies (address, tax number, commercial registration) while the company keeps
   its values. This works through the `_fields_sync` override in `models/res_partner.py`, which honours the context key
   `SKIP_UPSTREAM_SYNC`, set only by the erase in `models/privacy_hooks.py`.
+
+## When a contact leaves its customer
+
+`res.partner._liwan_contacts_left(former)` announces that contacts left their customer, so the addon that owns a
+document naming a contact can keep the document with that customer. `former` is `{contact: the res.partner that was its
+commercial partner before the write}`. This addon does nothing in it; another addon extends it through `super()`.
+
+- The `res.partner` write override calls it after `super().write()`, once per write and only when a contact left, in the
+  caller's own environment, superuser writes included.
+- A contact leaves when it gets a parent of another customer, loses its parent or becomes a company. The contacts under
+  it that follow it are in `former` too, archived ones and the ones a record rule hides from the caller included,
+  because stock moves them all. The map may hold contacts the caller cannot read, so an override reads their fields with
+  `sudo()`.
+- A rename, an archive and any other write never call it. Neither does a customer that becomes a contact, for itself or
+  for the contacts that follow it.
+- Only an ORM write reaches it. Deleting the parent (the database clears `parent_id`) and the SQL updates of the stock
+  merge wizard do not.

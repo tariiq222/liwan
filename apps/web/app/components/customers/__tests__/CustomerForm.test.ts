@@ -1,8 +1,10 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Customer } from '@liwan/contracts'
-import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
+import ar from '../../../../i18n/locales/ar/customers.json'
 import * as formFeedback from '../../../utils/formFeedback'
 import * as customerErrors from '../../../composables/customers/customerErrors'
 import * as customerFormState from '../../../composables/customers/customerFormState'
@@ -18,7 +20,7 @@ const mutation = () => ({ mutateAsync: async () => customers[0], isPending: Vue.
 const Section = Vue.defineComponent({ inheritAttrs: false, props: { title: String }, setup: (props, { slots }) => () => Vue.h('section', { 'data-title': props.title }, slots.default?.()) })
 const passthrough = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
 
-const render = (customer: Customer) => renderShared(filename, { customer, settings, backTo: '/customers' }, {}, {
+const options = {
   hydrated: true,
   globals: { useAccess: () => ({ can: () => true }) },
   modules: {
@@ -38,7 +40,9 @@ const render = (customer: Customer) => renderShared(filename, { customer, settin
     SharedFormSection: Section, SharedUnsavedChanges: nothing, SharedFormActions: passthrough, SharedCustomFieldRows: nothing,
     UForm: passthrough, UFormField: passthrough, UInput: nothing, USelectMenu: nothing, URadioGroup: nothing,
   },
-})
+}
+
+const render = (customer: Customer) => renderShared(filename, { customer, settings, backTo: '/customers' }, {}, options)
 
 describe('CustomerForm company identity section', () => {
   const holder = customers[1]!
@@ -52,5 +56,137 @@ describe('CustomerForm company identity section', () => {
 
   it('never offers it for a contact that has a parent, whatever it reads from the company', async () => {
     expect(await render(syncedContact)).not.toContain('data-title="customers.form.company"')
+  })
+})
+
+// A control that hands its `update:modelValue` to the test, as the user's choice would.
+const Control = Vue.defineComponent({
+  inheritAttrs: false,
+  emits: ['update:modelValue'],
+  setup: (_, { attrs, emit }) => () => Vue.h('control', { ...attrs, choose: (value: unknown) => emit('update:modelValue', value) }),
+})
+
+// The form element, so the test can submit it.
+const Form = Vue.defineComponent({
+  inheritAttrs: false,
+  setup: (_, { attrs, slots }) => () => Vue.h('form', attrs, slots.default?.()),
+})
+
+function mount(customer: Customer | null) {
+  const update = vi.fn(async () => customers[0]!)
+  const opts = {
+    ...options,
+    modules: {
+      ...options.modules,
+      '@/composables/customers/useCustomers': { useCreateCustomer: mutation, useUpdateCustomer: () => ({ mutateAsync: update, isPending: Vue.ref(false) }) },
+    },
+    messages: { 'customers.form.formerParentKeepsHistory': ar.customers.form.formerParentKeepsHistory },
+    stubs: { ...DEFAULT_STUBS, ...options.stubs, UForm: Form, UInput: Control, USelectMenu: Control, URadioGroup: Control },
+  }
+  const app = hostRenderer.createApp(loadShared(filename, opts), { customer, settings, backTo: '/customers' })
+  for (const [name, stub] of Object.entries(opts.stubs)) app.component(name, stub)
+  const host = createHostNode()
+  app.mount(host)
+  const byId = (id: string) => findNode(host, node => node.props['data-testid'] === id)
+  return {
+    update,
+    value: (id: string) => byId(id)!.props.modelValue,
+    async submit() {
+      await (findNode(host, node => node.type === 'form')!.props.onSubmit as () => Promise<void>)()
+    },
+    async choose(id: string, value: unknown) {
+      ;(byId(id)!.props.choose as (value: unknown) => void)(value)
+      await Vue.nextTick()
+    },
+    notice() {
+      const alert = byId('customer-former-parent-history')
+      return alert && findNode(alert, node => node.type === 'p')?.text
+    },
+  }
+}
+
+describe('CustomerForm former company notice', () => {
+  const contact = customers[2]!
+  const original = String(contact.parent!.id)
+  const message = `فواتير وطلبات البيع السابقة تبقى عند ${contact.parent!.name}.`
+
+  it('names the former company when another one is chosen, until the original is chosen again', async () => {
+    const form = mount(contact)
+    expect(form.notice()).toBeUndefined()
+    await form.choose('customer-parent', '99')
+    expect(form.notice()).toBe(message)
+    await form.choose('customer-parent', original)
+    expect(form.notice()).toBeUndefined()
+  })
+
+  it('shows it when the company is removed', async () => {
+    const form = mount(contact)
+    await form.choose('customer-parent', 'none')
+    expect(form.notice()).toBe(message)
+    await form.choose('customer-parent', original)
+    expect(form.notice()).toBeUndefined()
+  })
+
+  it('shows it when the contact is made a company, which lets go of the parent', async () => {
+    const form = mount(contact)
+    await form.choose('customer-kind', true)
+    expect(form.notice()).toBe(message)
+  })
+
+  it('stays away for other edits of a contact', async () => {
+    const form = mount(contact)
+    await form.choose('customer-name', 'سارة')
+    expect(form.notice()).toBeUndefined()
+  })
+
+  it('stays away for a new customer and for a customer that becomes a contact', async () => {
+    for (const customer of [null, customers[0]!]) {
+      const form = mount(customer)
+      await form.choose('customer-parent', original)
+      expect(form.notice()).toBeUndefined()
+    }
+  })
+})
+
+describe('CustomerForm detached contact identity', () => {
+  const holder = customers[1]!
+  const contact: Customer = { ...customers[2]!, legal_name: holder.legal_name, tax_number: holder.tax_number, commercial_registration: holder.commercial_registration }
+  const original = String(contact.parent!.id)
+
+  it('leaves the company numbers empty, keeps the rest, and sends them as cleared', async () => {
+    const form = mount(contact)
+    await form.choose('customer-parent', 'none')
+    expect(form.value('customer-tax-number')).toBe('')
+    expect(form.value('customer-commercial-registration')).toBe('')
+    expect(form.value('customer-legal-name')).toBe(contact.legal_name)
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: contact.id, patch: { parent_id: null, tax_number: null, commercial_registration: null } })
+  })
+
+  it('does the same when the contact is made a company', async () => {
+    const form = mount(contact)
+    await form.choose('customer-kind', true)
+    expect(form.value('customer-tax-number')).toBe('')
+    expect(form.value('customer-commercial-registration')).toBe('')
+  })
+
+  it('sends a number typed after detaching', async () => {
+    const form = mount(contact)
+    await form.choose('customer-parent', 'none')
+    await form.choose('customer-tax-number', '311111111111113')
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: contact.id, patch: { parent_id: null, tax_number: '311111111111113', commercial_registration: null } })
+  })
+
+  it('restores the draft with the original company, leaving nothing to save', async () => {
+    const form = mount(contact)
+    await form.choose('customer-parent', 'none')
+    await form.choose('customer-parent', original)
+    await form.submit()
+    expect(form.update).not.toHaveBeenCalled()
+    await form.choose('customer-parent', 'none')
+    await form.choose('customer-parent', '99')
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: contact.id, patch: { parent_id: 99 } })
   })
 })

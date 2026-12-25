@@ -507,7 +507,7 @@
     {
       "addon": "liwan_customers",
       "file": "odoo-addons/liwan_customers/models/res_partner.py",
-      "line": 100,
+      "line": 145,
       "class": "ResPartner",
       "model": "res.partner",
       "method": "_fields_sync",
@@ -1005,7 +1005,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/invoice_paid_event.py",
-      "line": 31,
+      "line": 28,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -1033,7 +1033,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/invoice_paid_event.py",
-      "line": 172,
+      "line": 184,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",
@@ -1052,7 +1052,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 275,
+      "line": 306,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -1080,7 +1080,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 291,
+      "line": 322,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",
@@ -1271,7 +1271,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_runtime.py",
-      "line": 56,
+      "line": 68,
       "class": "AccountEdiFormat",
       "model": "account.edi.format",
       "method": "_is_compatible_with_journal",
@@ -1299,7 +1299,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_runtime.py",
-      "line": 84,
+      "line": 101,
       "class": "AccountEdiFormat",
       "model": "account.edi.format",
       "method": "_get_move_applicability",
@@ -2533,6 +2533,25 @@
       ]
     },
     {
+      "addon": "liwan_payments_customers",
+      "file": "odoo-addons/liwan_payments_customers/models/payment_transaction.py",
+      "line": 8,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_create_payment",
+      "stock": [
+        {
+          "module": "account_payment",
+          "file": "addons/account_payment/models/payment_transaction.py",
+          "line": 133,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, **extra_create_values",
+          "body_sha256": "bf4c557aabfde16e"
+        }
+      ]
+    },
+    {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_attachment.py",
       "line": 63,
@@ -3345,7 +3364,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 77,
+      "line": 79,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_prepare_product_base_line_for_taxes_computation",
@@ -3364,7 +3383,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 124,
+      "line": 128,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -3428,7 +3447,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 149,
+      "line": 198,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -3456,7 +3475,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 177,
+      "line": 222,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",

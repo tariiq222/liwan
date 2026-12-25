@@ -2621,3 +2621,19 @@ msgstr "فواتير موردين مفتوحة تستخدم ضريبة الاس�
 #: code:addons/liwan_finance/models/account_tax.py:0
 msgid "Only the installer provisions the withholding sequences."
 msgstr "المثبِّت وحده يجهّز تسلسلات الاستقطاع."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/res_partner.py:0
+msgid ""
+"This contact has draft documents under approval: %(documents)s. Withdraw "
+"their approval or post them, then move the contact."
+msgstr ""
+"لجهة الاتصال هذه مسودات عليها طلب موافقة: %(documents)s. اسحب طلب الموافقة أو "
+"رحّل المسودات، ثم انقل جهة الاتصال."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/res_partner.py:0
+msgid "Invoices are being sent to ZATCA right now. Try again in a moment."
+msgstr "تُرسَل الآن فواتير إلى هيئة الزكاة والضريبة والجمارك. حاول مجددًا بعد لحظات."

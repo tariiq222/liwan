@@ -44136,6 +44136,9 @@
           "ref": {
             "type": "string"
           },
+          "reminder_email_missing": {
+            "type": "boolean"
+          },
           "schedule": {
             "additionalProperties": false,
             "properties": {
@@ -44493,6 +44496,7 @@
           "debit_origin",
           "credit_origin",
           "zatca",
+          "reminder_email_missing",
           "lines",
           "allowed_actions",
           "blocked_actions"
@@ -46283,6 +46287,9 @@
           "ref": {
             "type": "string"
           },
+          "reminder_email_missing": {
+            "type": "boolean"
+          },
           "schedule": {
             "additionalProperties": false,
             "properties": {
@@ -46648,6 +46655,7 @@
           "debit_origin",
           "credit_origin",
           "zatca",
+          "reminder_email_missing",
           "lines",
           "allowed_actions",
           "blocked_actions",

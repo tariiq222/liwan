@@ -59,6 +59,12 @@ const vatReturnTo = computed(() => {
   <UAlert v-if="record.creditWarning" role="status" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('financeDocuments.record.creditWarningTitle')" :description="t('financeDocuments.record.creditWarningBody')" data-testid="finance-invoice-credit-warning" />
 
   <template v-if="record.invoice && record.actions">
+    <UAlert v-if="record.invoice.reminder_email_missing && record.invoice.partner" role="status" color="warning" variant="subtle" icon="i-lucide-mail-warning" :title="t('financeDocuments.record.reminderEmailMissingTitle', { name: record.invoice.partner.name })" :description="t('financeDocuments.record.reminderEmailMissingBody')" data-testid="finance-invoice-reminder-email-missing">
+      <template v-if="can('customers.read')" #actions>
+        <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-contact" :to="`/customers/${record.invoice.partner.id}`" :label="t('financeDocuments.record.openCustomer')" data-testid="finance-invoice-reminder-customer" />
+      </template>
+    </UAlert>
+
     <UAlert v-if="record.actions.reasons.includes('has_payments')" color="info" variant="subtle" icon="i-lucide-info" :title="t('financeDocuments.record.blockedByPayments')" :description="t('financeDocuments.record.blockedByPaymentsHint')" data-testid="finance-invoice-blocked">
       <template #actions>
         <UButton v-if="record.invoice.partner && can('finance.payments.read')" color="neutral" variant="outline" size="sm" :to="{ path: '/finance/payments', query: { partner_id: String(record.invoice.partner.id) } }" :label="t('financeDocuments.record.viewPayments')" />

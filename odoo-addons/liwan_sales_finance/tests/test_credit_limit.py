@@ -575,6 +575,63 @@ class TestExemptPaidCreditLimit(GatewayBillingCase):
         o_ref_ok.invalidate_recordset()
         self.assertEqual(o_ref_ok.state, 'sale')
 
+    def _paid_then_moved(self, ref):
+        """An online order of a contact that paid 50 of 115, recorded on its customer, and then left for another one."""
+        service = self.env['liwan.customers.service']
+        old = service._liwan_create({'name': f'Former {ref}', 'is_company': True})
+        new = service._liwan_create({'name': f'Next {ref}', 'is_company': True})
+        contact = service._liwan_create({'name': f'Contact {ref}', 'parent_id': old.id})
+        old.with_company(self.fin).write({'credit_limit': 10.0})
+        order = self._online_order(contact, price=115.0)
+        first = self._done_tx(order, 50.0, ref=f'{ref}_first')
+        first._post_process()
+        self.assertEqual((order.state, first.payment_id.partner_id), ('draft', old))
+        contact.write({'parent_id': new.id})
+        self.assertEqual((order.partner_id, first.partner_id, contact.commercial_partner_id), (old, contact, new))
+        return order, first, contact
+
+    def test_a_paid_order_stays_exempt_after_its_contact_left_the_customer(self):
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        order, _first, _contact = self._paid_then_moved('moved')
+        rest = self._done_tx(order, 65.0, ref='moved_rest')
+        with patch.object(f_cl, 'credit_verdict', wraps=f_cl.credit_verdict) as spy:
+            rest._post_process()
+        spy.assert_not_called()
+        self.assertEqual(order.state, 'sale')
+
+    def test_money_not_on_the_account_of_the_customer_never_exempts(self):
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        customer, stranger = self.party('Charged customer'), self.party('Foreign payer')
+        customer.with_company(self.fin).write({'credit_limit': 10.0})
+
+        foreign = self._online_order(customer, price=115.0)
+        first = self._done_tx(foreign, 50.0, ref='foreign_first', partner=stranger)
+        first._post_process()
+        self.assertEqual(first.payment_id.partner_id, stranger)
+        self._done_tx(foreign, 65.0, ref='foreign_rest')
+
+        # Settled after the move: nothing is recorded yet, and stock would record it on the new customer.
+        unrecorded, _first, contact = self._paid_then_moved('late')
+        self._done_tx(unrecorded, 65.0, ref='late_rest', partner=contact)
+
+        cancelled, first, _contact = self._paid_then_moved('cancelled')
+        self._done_tx(cancelled, 65.0, ref='cancelled_rest')
+        self.assertTrue(cancelled._liwan_exempt_paid())
+        first.payment_id.action_cancel()
+
+        shared, first, _contact = self._paid_then_moved('shared')
+        self._done_tx(shared, 65.0, ref='shared_rest')
+        self.assertTrue(shared._liwan_exempt_paid())
+        first.sale_order_ids = shared | self._online_order(customer, price=115.0)
+
+        for name, order in {'foreign': foreign, 'unrecorded': unrecorded, 'cancelled': cancelled, 'shared': shared}.items():
+            with self.subTest(case=name):
+                self.assertGreaterEqual(order._liwan_net_received(), order.amount_total)
+                self.assertFalse(order._liwan_exempt_paid())
+                with self.assertRaises(ConfirmationHeld):
+                    order.action_confirm()
+                self.assertIn(order.state, ('draft', 'sent'))
+
     def test_paymob_auth_only_notification_does_not_exempt_until_captured(self):
         partner = self.party('Paymob AuthOnly Online')
         partner.with_company(self.fin).write({'credit_limit': 50.0})
