@@ -14,7 +14,7 @@ from __future__ import annotations
 import ast
 import tempfile
 import unittest
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
@@ -34,6 +34,11 @@ DELIVERIES = frozenset({
     ('liwan.meeting.invitation', '_liwan_send'),
     ('liwan.meeting.minute', '_liwan_notify_partners'),
 })
+# Rows a person receives without any of those methods. Only a receiver known to be the model counts: everything has a `create`.
+DIRECT_ROWS = frozenset({('mail.mail', 'create'), ('mail.notification', 'create')})
+BELL_FIELD = 'liwan_notification'
+# Methods of ours that answer another model than the one they are asked on.
+ANSWERS = {'_liwan_outbox': 'mail.mail'}
 # What reads the vendor support group: a declared exclusion must still name one of these.
 SUPPORT_READERS = frozenset({
     '_liwan_is_vendor_support', '_liwan_vendor_support_users', '_liwan_users_with_capability', '_liwan_excluded_user_ids',
@@ -42,7 +47,9 @@ SUPPORT_READERS = frozenset({
 # Calls that give back the same model as they were asked on.
 SAME_MODEL = frozenset({'with_company', 'with_context', 'with_user', 'with_env', 'sudo', 'browse', 'filtered'})
 
-AT_SOURCE = 'excluded at the source'      # `guard` names the function that picks the recipients and leaves support out
+# `guard` names the function that leaves support out. The caller or a function it calls asks it, in the same file; any other
+# shape (another file, recipients handed in as arguments) names the guard's file in `where`.
+AT_SOURCE = 'excluded at the source'
 AT_CALL = 'excluded at the call'          # the calling function itself leaves support out
 FORWARDS = 'only forwards'                # its own callers count too, and are declared
 NOT_SUPPORT = 'support cannot be there'   # `why` says what makes it impossible, or whom the customer named
@@ -53,6 +60,7 @@ class Declared(NamedTuple):
     way: str
     why: str = ''
     guard: str = ''
+    where: str = ''
     count: int = 1
 
 
@@ -60,6 +68,7 @@ CUSTOMER_ADDRESS = 'mails the address of a customer record, never an account of 
 OTHER_METHOD = 'another method of the same name, not a delivery to a person: '
 ACCOUNT_TARGET = '_liwan_locked_target'
 MEETING_FILTER = 'without_vendor_support'
+MEETING_FILE = 'liwan_meetings/models/support_recipients.py'
 
 DECLARED = {
     # liwan_core and liwan_api: links, codes and notices of an account to its own holder
@@ -84,6 +93,8 @@ DECLARED = {
     'liwan_core/models/access_service.py::LiwanAccessService._liwan_reactivate_user': Declared(AT_SOURCE, guard=ACCOUNT_TARGET),
     'liwan_core/models/access_service.py::LiwanAccessService._liwan_request_password_reset': Declared(AT_CALL),
     # liwan_notify
+    'liwan_notify/models/notify_service.py::LiwanNotifyService._liwan_deliver': Declared(FORWARDS, count=2),
+    'liwan_notify/models/mail_send.py::LiwanMailSend._liwan_send': Declared(FORWARDS),
     'liwan_notify/models/notify_mail.py::LiwanNotifyMail._liwan_send': Declared(FORWARDS),
     'liwan_notify/models/storage_limit_notification.py::LiwanNotifyStorageLimit._liwan_warn': Declared(
         AT_SOURCE, guard='_liwan_administrators', count=2),
@@ -98,7 +109,7 @@ DECLARED = {
         NOT_SUPPORT, 'mails the caller, who holds mail.domain.manage, which the support role does not'),
     # liwan_operations, on the reviewers liwan_approval_service resolves
     'liwan_operations/models/notification_types.py::LiwanOperationsNotificationDelivery._notify_current_reviewers': Declared(
-        AT_SOURCE, guard='_operations_eligible_reviewers'),
+        AT_SOURCE, guard='_operations_eligible_reviewers', where='liwan_approval_service/models/operation_request.py'),
     'liwan_operations/models/notification_types.py::LiwanOperationsNotificationDelivery._notify_requester': Declared(AT_CALL),
     # projects, tasks and meetings
     'liwan_pmo/models/task_notifications.py::ProjectTaskNotifications._liwan_create_notification': Declared(FORWARDS),
@@ -115,28 +126,28 @@ DECLARED = {
     'liwan_pmo/models/project_change_notifications.py::ProjectChangeNotifications._liwan_deliver_change': Declared(AT_CALL),
     'liwan_tasks/models/my_task_service.py::LiwanMyTaskService._notify_assigned': Declared(AT_CALL),
     'liwan_meetings/models/meeting_minute_reminders.py::LiwanMeetingMinuteReminders._liwan_notify_partners': Declared(
-        AT_SOURCE, guard=MEETING_FILTER),
+        AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE),
     'liwan_meetings/models/meeting_minute_reminders.py::LiwanMeetingMinuteReminders._liwan_run_meeting_reminders': Declared(
-        AT_SOURCE, guard=MEETING_FILTER, count=2),
-    'liwan_meetings/models/meeting_minute.py::LiwanMeetingMinute.create': Declared(AT_SOURCE, guard=MEETING_FILTER),
-    'liwan_meetings/models/meeting_minute.py::LiwanMeetingMinute._liwan_write_with_effects': Declared(AT_SOURCE, guard=MEETING_FILTER, count=3),
-    'liwan_meetings/controllers/meetings.py::MeetingController.create_resolution': Declared(AT_SOURCE, guard=MEETING_FILTER),
+        AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE, count=2),
+    'liwan_meetings/models/meeting_minute.py::LiwanMeetingMinute.create': Declared(AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE),
+    'liwan_meetings/models/meeting_minute.py::LiwanMeetingMinute._liwan_write_with_effects': Declared(AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE, count=3),
+    'liwan_meetings/controllers/meetings.py::MeetingController.create_resolution': Declared(AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE),
     'liwan_meetings/models/meeting_series.py::LiwanMeetingSeries.action_generate_occurrences': Declared(
-        AT_SOURCE, guard=MEETING_FILTER, count=2),
+        AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE, count=2),
     'liwan_meetings/models/meeting_minute_calendar.py::LiwanMeetingMinuteCalendar.action_schedule_calendar_event': Declared(
-        AT_SOURCE, guard=MEETING_FILTER),
+        AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE),
     'liwan_meetings/models/meeting_minute_calendar.py::LiwanMeetingMinuteCalendar._liwan_sync_calendar': Declared(
-        AT_SOURCE, guard=MEETING_FILTER, count=2),
-    'liwan_meetings/models/meeting_invitation.py::LiwanMeetingInvitation._liwan_send': Declared(AT_SOURCE, guard=MEETING_FILTER),
+        AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE, count=2),
+    'liwan_meetings/models/meeting_invitation.py::LiwanMeetingInvitation._liwan_send': Declared(AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE),
     'liwan_meetings_pmo/models/meeting_convert.py::LiwanMeetingResolutionConvert.action_convert_to_task': Declared(
-        AT_SOURCE, guard=MEETING_FILTER),
+        AT_SOURCE, guard=MEETING_FILTER, where=MEETING_FILE),
     # liwan_hr
     'liwan_hr/models/hr_plan_run.py::LiwanHrPlanRun._liwan_notify_step_assignees': Declared(AT_CALL),
     'liwan_hr/models/insurance_plan.py::LiwanHrInsurancePlan._liwan_alert_company': Declared(
         AT_SOURCE, guard='_liwan_alert_recipients'),
     'liwan_hr/models/hr_leave.py::HrLeave._liwan_notify_approvers': Declared(
         AT_SOURCE, 'HR approvers when there is no direct manager come from _liwan_hr_approvers, which leaves support out too',
-        guard='_liwan_direct_manager'),
+        guard='_liwan_direct_manager', where='liwan_hr/models/hr_leave.py'),
     'liwan_hr/models/hr_leave.py::HrLeave._liwan_notify_decision': Declared(
         NOT_SUPPORT, 'tells the account of an employee, and linking one to a support account is refused. The stock employee of '
                      'base.user_admin on a non-SaaS workspace is the known exception (decided to leave)'),
@@ -155,7 +166,8 @@ DECLARED = {
     'liwan_subscriptions/models/subscription_notice.py::LiwanSubscriptionNotices._liwan_notify_team': Declared(
         AT_SOURCE, 'the seller is added to the holders, and reads subscriptions, which support does not', guard='_liwan_team'),
     'liwan_subscriptions/models/subscription_notice.py::LiwanSubscriptionNotices._liwan_mail_team': Declared(
-        AT_SOURCE, 'takes the users _liwan_notify_team rang', guard='_liwan_team'),
+        AT_SOURCE, 'takes the users _liwan_notify_team rang', guard='_liwan_team',
+        where='liwan_subscriptions/models/subscription_notice.py'),
     'liwan_subscriptions/models/subscription_notice.py::LiwanSubscriptionNotices._liwan_notify_seller': Declared(
         NOT_SUPPORT, 'the seller must read subscriptions, and support holds no subscriptions permission'),
     'liwan_subscriptions/models/subscription_notice.py::LiwanSubscriptionNotices._liwan_notify_customer': Declared(
@@ -197,13 +209,6 @@ DECLARED = {
 }
 
 
-class Site(NamedTuple):
-    """One access to a watched method: the declaration key of the function it is in, and that function's model."""
-
-    key: str
-    method: str
-
-
 class Function(NamedTuple):
     key: str
     name: str
@@ -237,19 +242,32 @@ def class_model(node, known):
 
 
 def functions(tree, rel, known):
-    """Every outermost function of a module; what is nested in one belongs to it."""
+    """Every outermost function of a module; what is nested in one belongs to it.
+
+    The other statements of a class or a module (a lambda default, a table of callables, a conditional definition) are one
+    more entry, `<body>`, so nothing is out of sight.
+    """
     def walk(nodes, prefix, model):
+        rest = []
         for node in nodes:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 yield Function(f'{rel}::{prefix}{node.name}', node.name, model, node)
             elif isinstance(node, ast.ClassDef):
                 yield from walk(node.body, f'{prefix}{node.name}.', class_model(node, known))
+            else:
+                rest.append(node)
+        if rest:
+            yield Function(f'{rel}::{prefix}<body>', '<body>', model, ast.Module(body=rest, type_ignores=[]))
     return list(walk(tree.body, '', None))
 
 
-def receiver_model(node, function, known):
+def receiver_model(node, function, known, seen=()):
     """The model a method is asked on, or None when the source does not say it plainly."""
-    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in SAME_MODEL:
+    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if node.func.attr in ANSWERS:
+            return ANSWERS[node.func.attr]
+        if node.func.attr not in SAME_MODEL:
+            return None
         node = node.func.value
     if isinstance(node, ast.Subscript):
         base = node.value
@@ -257,16 +275,17 @@ def receiver_model(node, function, known):
         return text(node.slice, known) if is_env else None
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'super':
         return function.model
-    if not isinstance(node, ast.Name):
+    if not isinstance(node, ast.Name) or node.id in seen:
         return None
     if node.id in ('self', 'cls'):
         return function.model
+    if any(isinstance(item, ast.arg) and item.arg == node.id for item in ast.walk(function.node)):
+        return None
     bound = [item for item in ast.walk(function.node) if isinstance(item, ast.Name) and item.id == node.id
              and isinstance(item.ctx, ast.Store)]
     values = [item.value for item in ast.walk(function.node) if isinstance(item, ast.Assign)
               and any(isinstance(target, ast.Name) and target.id == node.id for target in item.targets)]
-    models = {receiver_model(value, function, known) for value in values
-              if not any(isinstance(part, ast.Name) and part.id == node.id for part in ast.walk(value))}
+    models = {receiver_model(value, function, known, (*seen, node.id)) for value in values}
     return models.pop() if len(models) == 1 and len(bound) == len(values) else None
 
 
@@ -280,27 +299,46 @@ def addon_modules(root):
                 yield rel.as_posix(), ast.parse(path.read_text(encoding='utf-8'))
 
 
+def writes_a_bell(node):
+    """Whether a node gives a row the bell flag: a dict entry, a keyword or an assigned key. A search domain does not."""
+    def on(value):
+        return not (isinstance(value, ast.Constant) and not value.value)
+    if isinstance(node, ast.Dict):
+        return any(isinstance(key, ast.Constant) and key.value == BELL_FIELD and on(value)
+                   for key, value in zip(node.keys, node.values))
+    if isinstance(node, ast.keyword):
+        return node.arg == BELL_FIELD and on(node.value)
+    return (
+        isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store)
+        and isinstance(node.slice, ast.Constant) and node.slice.value == BELL_FIELD
+    )
+
+
 def census(root, declared):
-    """``(sites, functions)``: the watched accesses of the addons under ROOT, and every function by its key."""
-    modules = [(tree, constants(tree), rel) for rel, tree in addon_modules(root)]
-    known_functions = {}
-    for tree, known, rel in modules:
+    """``(sites, by_key)``: how many deliveries each key holds, and the functions of the addons under ROOT by key."""
+    scanned = []
+    by_key = defaultdict(list)
+    for rel, tree in addon_modules(root):
+        known = constants(tree)
         for function in functions(tree, rel, known):
-            known_functions.setdefault(function.key, (function, known))
+            scanned.append((function, known))
+            by_key[function.key].append(function)
     watched = set(DELIVERIES)
     for key, item in declared.items():
-        if item.way == FORWARDS and key in known_functions:
-            function = known_functions[key][0]
-            watched.add((function.model, function.name))
+        if item.way == FORWARDS:
+            watched.update((function.model, function.name) for function in by_key.get(key, ()))
     names = {name for _model, name in watched}
-    sites = []
-    for key, (function, known) in known_functions.items():
+    direct = {name for _model, name in DIRECT_ROWS}
+    sites = Counter()
+    for function, known in scanned:
         for node in ast.walk(function.node):
-            if isinstance(node, ast.Attribute) and node.attr in names and isinstance(node.ctx, ast.Load):
+            sites[function.key] += writes_a_bell(node)
+            if isinstance(node, ast.Attribute) and node.attr in names | direct and isinstance(node.ctx, ast.Load):
                 model = receiver_model(node.value, function, known)
-                if model is None or (model, node.attr) in watched or (None, node.attr) in watched:
-                    sites.append(Site(key, node.attr))
-    return sites, {key: function for key, (function, _known) in known_functions.items()}
+                sites[function.key] += (model, node.attr) in DIRECT_ROWS or (
+                    node.attr in names and (model is None or bool({(model, node.attr), (None, node.attr)} & watched))
+                )
+    return +sites, by_key
 
 
 def names_support(function):
@@ -312,25 +350,61 @@ def names_support(function):
     )
 
 
+def called_names(function):
+    """Every name a function mentions: what it may call."""
+    return {node.attr for node in ast.walk(function.node) if isinstance(node, ast.Attribute)} | {
+        node.id for node in ast.walk(function.node) if isinstance(node, ast.Name)
+    }
+
+
+def in_file(file, by_key):
+    return [function for key, group in by_key.items() if key.split('::')[0] == file for function in group]
+
+
+def with_callees(key, by_key):
+    """The function of KEY and the functions of its own file that it calls."""
+    (function,) = by_key[key]
+    names = called_names(function)
+    return [function, *(other for other in in_file(key.split('::')[0], by_key) if other.name in names and other is not function)]
+
+
+def source_problem(key, item, by_key):
+    """What is wrong with an `AT_SOURCE` declaration, or None."""
+    file = item.where or key.split('::')[0]
+    if not any(function.name == item.guard and names_support(function) for function in in_file(file, by_key)):
+        return f'its source {item.guard or "(none named)"} does not read the support group in {file}'
+    if not item.where and not any(item.guard in called_names(function) for function in with_callees(key, by_key)):
+        return f'neither it nor what it calls asks {item.guard}; name the file of the guard in `where`'
+    return None
+
+
+def declaration_problem(key, item, by_key):
+    """What is wrong with the declaration of a function that does deliver, or None."""
+    if item.way == AT_CALL and not names_support(by_key[key][0]):
+        return f'declared "{AT_CALL}" and no longer reads the support group'
+    if item.way == AT_SOURCE:
+        return source_problem(key, item, by_key)
+    if item.way in (NOT_SUPPORT, OPEN_S1B) and not item.why:
+        return f'declared "{item.way}" without a reason'
+    if item.way == OPEN_S1B and any(names_support(function) for function in with_callees(key, by_key)):
+        return f'declared "{OPEN_S1B}" and reads the support group now: declare how it leaves support out'
+    return None
+
+
 def problems(root, declared):
-    sites, known_functions = census(root, declared)
-    found = Counter(site.key for site in sites)
-    excluding = {function.name for function in known_functions.values() if names_support(function)}
+    sites, by_key = census(root, declared)
     result = []
-    for key, count in sorted(found.items()):
-        if key not in declared:
+    for key, count in sorted(sites.items()):
+        if len(by_key[key]) > 1:
+            result.append(f'{key}: defined {len(by_key[key])} times, one declaration cannot speak for them all')
+        elif key not in declared:
             result.append(f'{key}: delivers to a person and does not declare how it leaves vendor support out')
         elif declared[key].count != count:
             result.append(f'{key}: {count} deliveries, {declared[key].count} declared')
-    for key, item in sorted(declared.items()):
-        if key not in found:
-            result.append(f'{key}: stale declaration, it delivers nothing now')
-        elif item.way == AT_CALL and not names_support(known_functions[key]):
-            result.append(f'{key}: declared "{AT_CALL}" and no longer reads the support group')
-        elif item.way == AT_SOURCE and item.guard not in excluding:
-            result.append(f'{key}: its source {item.guard or "(none named)"} does not read the support group')
-        elif item.way in (NOT_SUPPORT, OPEN_S1B) and not item.why:
-            result.append(f'{key}: declared "{item.way}" without a reason')
+        else:
+            problem = declaration_problem(key, declared[key], by_key)
+            result += [f'{key}: {problem}'] if problem else []
+    result += [f'{key}: stale declaration, it delivers nothing now' for key in sorted(declared) if key not in sites]
     return result
 
 
@@ -393,6 +467,84 @@ class SupportDeliveryCensusTest(unittest.TestCase):
             with self.subTest(expected=expected, way=declaration.way):
                 (problem,) = self.check(source, {key: declaration})
                 self.assertIn(expected, problem)
+
+    def test_a_row_written_without_the_senders_is_a_delivery(self):
+        spellings = {
+            'bell values': "self.env['mail.message'].create({'model': 'm', 'liwan_notification': True})",
+            'bell keyword': "self.env['mail.message'].create(dict(model='m', liwan_notification=True))",
+            'bell key': "vals = {}\n        vals['liwan_notification'] = True",
+            'inbox row': "self.env['mail.notification'].create({'res_partner_id': 1})",
+            'mail': "self.env['mail.mail'].sudo().create({'email_to': 'a'})",
+            'mail variable': "Mail = self.env['mail.mail']\n        Mail.create({'email_to': 'a'})",
+            'mail outbox': "self.env['liwan.mail.send']._liwan_outbox().create({'email_to': 'a'})",
+        }
+        for name, line in spellings.items():
+            with self.subTest(spelling=name):
+                (problem,) = self.check(f'class Probe:\n    def ring(self):\n        {line}\n', {})
+                self.assertIn('Probe.ring: delivers to a person', problem)
+        quiet = (
+            "self.env['mail.message'].search([('liwan_notification', '=', True)])",
+            "self.env['res.partner'].create({'name': 'a'})",
+        )
+        for line in quiet:
+            with self.subTest(quiet=line):
+                self.assertEqual(self.check(f'class Probe:\n    def read(self):\n        return {line}\n', {}), [])
+
+    def test_two_functions_of_one_name_do_not_hide_each_other(self):
+        ring = "class Probe:\n    def ring(self):\n        self.env['liwan.notify.service']._liwan_deliver('m', 1, 'k', p, 'b')\n"
+        quiet = 'class Probe:\n    def ring(self):\n        return None\n'
+        declared = {'liwan_probe/models/probe.py::Probe.ring': Declared(NOT_SUPPORT, 'why')}
+        for source in (quiet + ring, ring + quiet, ring + ring):
+            with self.subTest(source=source):
+                (problem,) = self.check(source, declared)
+                self.assertIn('Probe.ring: defined 2 times', problem)
+
+    def test_code_outside_a_function_is_scanned(self):
+        deliver = "env['liwan.notify.service']._liwan_deliver('m', 1, 'k', p, 'b')"
+        sources = (
+            ('::Probe.<body>', f'class Probe:\n    send = fields.Char(default=lambda self: self.{deliver})\n'),
+            ('::<body>', f'SENDERS = {{"bell": lambda env, p: {deliver}}}\n'),
+            ('::<body>', f'if True:\n    def ring(env, p):\n        {deliver}\n'),
+        )
+        for key, source in sources:
+            with self.subTest(source=source):
+                (problem,) = self.check(source, {})
+                self.assertIn(f'probe.py{key}: delivers to a person', problem)
+
+    def test_a_source_guard_is_asked_or_its_file_is_named(self):
+        key = 'liwan_probe/models/probe.py::Probe.ring'
+        here = 'liwan_probe/models/probe.py'
+        guard = "    def _team(self):\n        return service._liwan_users_with_capability(company, 'k')\n"
+        send = "self.env['liwan.notify.service']._liwan_deliver('m', 1, 'k', users, 'b')\n"
+        asks = f'class Probe:\n{guard}    def ring(self):\n        users = self._team()\n        {send}'
+        through = (
+            f'class Probe:\n{guard}    def _pick(self):\n        return self._team()\n'
+            f'    def ring(self):\n        users = self._pick()\n        {send}'
+        )
+        handed = f'class Probe:\n{guard}    def ring(self, users):\n        {send}'
+        gone = handed.replace('_liwan_users_with_capability', '_liwan_everyone')
+        cases = (
+            (asks, '', None), (through, '', None), (handed, here, None),
+            (handed, '', 'neither it nor what it calls asks _team'),
+            (gone, here, f'does not read the support group in {here}'),
+            (handed, 'liwan_probe/models/other.py', 'does not read the support group in liwan_probe/models/other.py'),
+        )
+        for source, where, expected in cases:
+            with self.subTest(expected=expected, where=where, source=source):
+                found = self.check(source, {key: Declared(AT_SOURCE, guard='_team', where=where)})
+                self.assertEqual(len(found), 1 if expected else 0, found)
+                if expected:
+                    self.assertIn(expected, found[0])
+
+    def test_an_open_row_fails_once_its_function_reads_the_support_group(self):
+        key = 'liwan_probe/models/probe.py::Probe.ring'
+        send = "self.env['liwan.notify.service']._liwan_deliver('m', 1, 'k', user, 'b')\n"
+        still_open = f'class Probe:\n    def ring(self, user):\n        {send}'
+        closed = f'class Probe:\n    def ring(self, user):\n        if not service._liwan_is_vendor_support(user):\n            {send}'
+        declared = {key: Declared(OPEN_S1B, 'asks nobody')}
+        self.assertEqual(self.check(still_open, declared), [])
+        (problem,) = self.check(closed, declared)
+        self.assertIn('reads the support group now', problem)
 
 
 if __name__ == '__main__':
