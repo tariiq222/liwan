@@ -520,6 +520,8 @@ with the recorded number has another name`, and `settle-copy` is refused `copy_s
 When the registry is missing or cannot be read the refusal stays: repair the registry first.
 
 **What the mark does not show.** A volume backup made between the mark and the copies, put back later, has the token and no copy, and reads "gone": the copies are on the volume that was taken out of use. Wipe it like any retired volume.
+The same holds for a `filestore/` copied file by file to another disk without its `.pre` folders, for example with `rsync --exclude='*.pre'` inside the grace period: the token file goes along, so the copies read "gone",
+and the real ones stay on the old disk. Wipe that disk too.
 Mount a separate disk at the data folder or at Docker's data root, not at the `filestore` folder itself: that layout is not supported.
 
 **A link inside the pool state.** `<pool state>/runs` must be a real folder: behind a link to a disk that is not mounted the work folder of a run looks removed. The next release is refused `release_state_untrusted` until it is one; a missing folder is fine.
