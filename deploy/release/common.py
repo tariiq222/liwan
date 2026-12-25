@@ -70,6 +70,14 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
+def zoned_time(value: object) -> bool:
+    """Whether ``value`` is an ISO time with a zone, as ``now`` writes it."""
+    try:
+        return isinstance(value, str) and datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
 def unquote(value: str) -> str:
     """One matching pair of surrounding quotes is syntax, as in a docker compose env file."""
     return value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'' else value

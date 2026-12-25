@@ -61,6 +61,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import stat
 import sys
@@ -70,7 +71,6 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Callable, Iterator
 from urllib.parse import urlsplit
@@ -86,11 +86,11 @@ from deploy.image_pins import VENDOR_SUFFIX  # noqa: E402 - the rule that names 
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_HOURLY  # noqa: E402
 from deploy.backup.recover import PinnedArtifact, strict_json  # noqa: E402
 from deploy.backup.reports import REPORT_DIR_ENV  # noqa: E402
-from deploy.release import databases, demo_state, demo_template, image_prune, pools, proof, rebuild_recovery, tenant_template  # noqa: E402
+from deploy.release import databases, demo_state, demo_template, image_prune, kept_copies, pools, proof, rebuild_recovery, tenant_template  # noqa: E402
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
-    sync_mkdir, sync_path, unlink_synced, unreadable_by_worker, write_atomic, write_json)
+    sync_mkdir, sync_path, unlink_synced, unreadable_by_worker, write_atomic, write_json, zoned_time)
 from deploy.release.source import (  # noqa: E402
     COMMIT, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, Credential, Source, explicit_tag,
     host_architecture)
@@ -258,8 +258,6 @@ UPSTREAM_PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY'
 # still be undone by `emergency-restore`; 0 drops them at the commit.
 GRACE_HOURS_KEY = 'LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS'
 DEFAULT_GRACE_HOURS = 24
-# The three stores that hold the copies, as the keys of the identities a run and its grace record keep (`stores`).
-FILESTORE_STORE, TENANT_STORE, CONTROL_STORE = 'filestore', 'tenants', 'control'
 MAX_GRACE_HOURS = 720  # thirty days
 
 
@@ -288,23 +286,6 @@ def snapshots_identified(snapshots: object) -> bool:
         isinstance(copy, dict) and type(copy.get('oid')) is int and copy['oid'] > 0
         and (database == CONTROL_DB or (type(copy.get('filestoreInode')) is int and copy['filestoreInode'] > 0))
         for database, copy in snapshots.items())
-
-
-def stores_identified(stores: object) -> bool:
-    """The identities ``copy_stores`` records, each only where a copy was seen: an inode number, and for either cluster its identifier
-    and the position of its write-ahead log."""
-    return isinstance(stores, dict) and all(
-        (type(value) is int and value > 0) if name == FILESTORE_STORE
-        else (name in (TENANT_STORE, CONTROL_STORE) and isinstance(value, dict) and type(value.get('wal')) is int
-              and bool(re.fullmatch(r'-?[0-9]+', str(value.get('cluster')))))
-        for name, value in stores.items())
-
-
-def zoned_time(value: object) -> bool:
-    try:
-        return isinstance(value, str) and datetime.fromisoformat(value).tzinfo is not None
-    except ValueError:
-        return False
 
 
 def kept_tenant(tenant: object) -> bool:
@@ -336,7 +317,7 @@ def grace_problems(record: object) -> list[str]:
         'access': isinstance(access, dict) and all(isinstance(access.get(name), dict) and {'owner', 'grants'} <= access[name].keys()
                                                    for name in names),
         'bound': isinstance(record.get('bound', []), list),
-        'stores': stores_identified(record.get('stores', {})),
+        'copiesToken': 'copiesToken' not in record or bool(kept_copies.TOKEN.fullmatch(str(record['copiesToken']))),
     }
     return [field for field, holds in usable.items() if not holds]
 
@@ -664,7 +645,7 @@ class Releaser:
         self.open_source(tag, credential)
         if unfinished is not None:  # an unfinished emergency restore needs its snapshots, expired or not
             return self.resume(unfinished)
-        self.drop_expired_grace()
+        self.settle_expired()
         served = read_json(self.file('served.json'))
         candidate = self.source.candidate()
         if candidate is None:
@@ -953,6 +934,7 @@ class Releaser:
     def prepare(self, run: dict) -> None:
         """Checkout with the worker's dependencies, every image by digest, and the disk checks; nothing running changes."""
         self.require_verified_image_set(run)  # the proofs of the record cover one set; no other set is pulled
+        self.require_plain_runs()  # the end of the run removes a plain dump below it
         self.require_platform()  # a resumed run skipped the gate of `run`: nothing is pulled for a disallowed platform
         self.snapshot_grace_hours()  # a malformed value is refused here, not at the cleanup after customers wrote
         self.require_secret_ring()  # a ring Odoo refuses would fail every upgrade and every rollback, after the stop
@@ -989,7 +971,7 @@ class Releaser:
             self.run_command(['docker', 'tag', image, f'{reference}:{run["commit"]}'])
             pulled += [image, f'{reference}:{run["commit"]}']
         write_json(self.file(f'releases/{run["commit"]}.json'), {'images': pulled})
-        self.drop_grace('the release being prepared replaces it')  # its snapshots would count against the disk check below
+        self.free_snapshot_names(run, target)  # what is kept would count against the disk check below
         self.check_disk(run, target)
 
     def require_verified_image_set(self, run: dict) -> None:
@@ -1159,6 +1141,24 @@ class Releaser:
             raise ReleaseError('bootstrap_with_tenants', EXIT_REFUSED)
         run['canary'] = self.resolve_canary(run['tenants'])
         self.save_run(run)
+        if run['previous'] is not None:  # nothing else makes copies; last, with the inventory final and nothing stopped but the worker
+            self.write_copies_token(run)
+
+    def write_copies_token(self, run: dict) -> None:
+        """Mark every place this run copies in, so that a later look can tell it from another disk or cluster. The token is journaled
+        first. The tokens no record names any more go: one host serves one pool, so none of them is another pool's."""
+        run.setdefault('copiesToken', secrets.token_hex(kept_copies.TOKEN_BYTES))
+        self.save_run(run)
+        named = {entry.copy.token for entry in self.unsettled()} | {(self.kept_snapshots() or {}).get('copiesToken')}
+        token, keep, items = run['copiesToken'], named - {None}, self.databases(run)
+        try:
+            for control in sorted({item['control'] for item in items}):
+                self.psql(self.pool.current.resolve(), databases.write_token_sql(token, keep), control=control)
+            for folder in sorted({Path(item['filestore']).parent for item in items if item['filestore']}):
+                kept_copies.write_token_file(folder, token, keep)
+        except (CommandFailed, OSError) as error:
+            raise ReleaseError('copies_token_not_written', detail=f'the places of the copies could not be marked ({nameless_cause(error)}); '
+                               'nothing but the worker was stopped') from error
 
     def resolve_canary(self, tenants: list[dict]) -> str | None:
         """The tenantId upgraded and probed alone before any other is touched. A host with fewer than two tenants has nothing
@@ -2525,16 +2525,15 @@ class Releaser:
         """Keep the snapshots for the grace period or drop them, then prune everything older than the previous release; the
         run is over. The choice is journaled once, so a resumed cleanup repeats it and never reverses it."""
         checkout = self.checkout(run['commit'])
-        if 'stores' not in run:
-            run['stores'] = self.copy_stores(run, checkout)
-            self.save_run(run)
         if 'keepSnapshots' not in run:
             run['keepSnapshots'] = self.snapshots_fit_the_grace(run, checkout)
             self.save_run(run)
         if run['keepSnapshots']:
             self.write_grace(run)
         else:
-            self.drop_snapshots(run, checkout)
+            self.unsettled()  # a damaged list ends this here: nothing is dropped that could not be noted
+            copies = self.copies_of(run)
+            self.note(copies, self.settle_all(copies))
         self.prune(run)
         self.record_end(run, EXIT_OK, f'committed {run["commit"]}')
         self.clear_run(run)
@@ -2566,9 +2565,9 @@ class Releaser:
         candidate opened (the time ``served.json`` records), which is when customers began to write to it."""
         committed = read_json(self.file('served.json'))['at']
         expires = (datetime.fromisoformat(committed) + timedelta(hours=self.snapshot_grace_hours())).isoformat(timespec='seconds')
-        record = {key: run[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access', 'stores')}
-        if 'bound' in run:  # a run resumed from a record without it keeps none: emergency-restore reads the registry then
-            record['bound'] = run['bound']
+        record = {key: run[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')}
+        # A run resumed from a journal without one keeps none: emergency-restore reads the registry then, and a copy that is not found stays unknown.
+        record.update({key: run[key] for key in ('bound', 'copiesToken') if key in run})
         write_json(self.pool.grace, {**record, 'committedAt': committed, 'expiresAt': expires})
         self.log(f'the snapshots of {run["previous"]["commit"]} are kept until {expires}')
 
@@ -2579,77 +2578,160 @@ class Releaser:
     def kept_snapshots(self) -> dict | None:
         return read_grace(self.pool.grace)
 
-    def drop_expired_grace(self) -> None:
+    def settle_expired(self) -> list[kept_copies.Left]:
+        """What every ``run`` and every prune does first: look again at the listed copies, then drop the kept snapshots whose period ended."""
+        left = self.settle_listed()
         record = self.kept_snapshots()
         if record is not None and self.grace_expired(record):
-            self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
+            left += self.drop_grace(record, f'its grace period ended at {record["expiresAt"]}')
+        return left
 
-    def drop_grace(self, why: str) -> None:
-        """Drop the kept snapshots and then their record: a crash in between leaves a record whose snapshots are gone, which
-        ``emergency-restore`` refuses (``grace_snapshots_missing``) and the next drop clears. Inside the period the first copy that
-        cannot be dropped stops the drop: while the rest is there, ``emergency-restore`` may still be possible."""
-        record = self.kept_snapshots()
-        if record is None:
-            return
+    def drop_grace(self, record: dict, why: str) -> list[kept_copies.Left]:
+        """Drop the kept snapshots, list what could not be settled, then remove their record; a crash in between repeats it. Inside the
+        period the first copy that is there and cannot be dropped stops it with the record kept: while the rest is there,
+        ``emergency-restore`` may still be possible."""
         self.log(f'dropping the snapshots kept for {record["commit"]}: {why}')
-        self.drop_snapshots(record, self.pool.current.resolve(), stop_at_failure=not self.grace_expired(record))
+        copies = self.copies_of(record)
+        left = self.settle_all(copies, stop_at_failure=not self.grace_expired(record))
+        self.note(copies, left)
         unlink_synced(self.pool.grace)
+        return left
 
-    def copy_stores(self, run: dict, checkout: Path) -> dict:
-        """The identity of each store that holds copies of ``run``: the inode number of the ``filestore`` folder and the identifier and
-        log position of both database clusters. Read while the copies are there, and only from a store a recorded copy is seen in, because a
-        later drop takes a copy it does not find for gone in that store alone."""
-        stores = {}
-        for item in self.databases(run):
-            if not (snapshot := run.get('snapshots', {}).get(item['database'])):
+    # --- the kept copies, one by one ------------------------------------------------------------------------
+    def copies_of(self, record: dict) -> list[kept_copies.Copy]:
+        return kept_copies.recorded(record, self.databases(record))
+
+    def unsettled(self) -> list[kept_copies.Entry]:
+        return kept_copies.read_list(self.pool.unsettled)
+
+    def note(self, copies: list[kept_copies.Copy], left: list[kept_copies.Left]) -> None:
+        """Replace what the list says of ``copies`` by the outcome of a look at them."""
+        entries = kept_copies.with_outcome(self.unsettled(), copies, [stayed.copy for stayed in left], now())
+        kept_copies.write_list(self.pool.unsettled, entries)
+
+    def claimed(self) -> frozenset:
+        """The things ``grace.json`` and ``run.json`` name. A freed inode number is given to the next folder, so an old entry of the list
+        can match a newer valid copy."""
+        records = (self.kept_snapshots(), read_json(self.file('run.json')))
+        return frozenset(copy.thing(copy.identity) for record in records if record and record.get('snapshots') for copy in self.copies_of(record))
+
+    def settle_all(self, copies: list[kept_copies.Copy], *, stop_at_failure: bool = False) -> list[kept_copies.Left]:
+        left = []
+        for copy in copies:
+            stayed = self.settle(copy)
+            if stayed is None:
                 continue
-            cluster, oid = self.look_up_copy(checkout, item)
-            if oid == snapshot['oid']:
-                stores[CONTROL_STORE if item['control'] else TENANT_STORE] = cluster
-            if item['filestore']:
-                folder = databases.store_of(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX), snapshot['filestoreInode'])
-                if folder is not None:
-                    stores[FILESTORE_STORE] = folder
-        return stores
+            left.append(stayed)
+            if stop_at_failure and stayed.state == kept_copies.OURS:
+                raise self.not_dropped(left, 'none after it was tried and the record stays, because the period has not ended')
+        return left
 
-    def look_up_copy(self, checkout: Path, item: dict) -> tuple[dict, int | None]:
-        return databases.looked_up(self.psql(checkout, databases.look_up_sql(databases.snapshot_name(item['database'])),
-                                             control=item['control']))
+    def settle_listed(self) -> list[kept_copies.Left]:
+        entries, left = self.unsettled(), []
+        claimed = self.claimed() if entries else frozenset()
+        for copy in (entry.copy for entry in entries):
+            stayed = self.settle(copy, claimed)
+            if stayed is None:
+                self.note([copy], [])
+                self.log(f'the unsettled copy {copy.id} is gone and leaves the list')
+            else:
+                left.append(stayed)
+        return left
 
-    def drop_snapshot_database(self, checkout: Path, item: dict, store: dict | None) -> None:
-        cluster, oid = self.look_up_copy(checkout, item)
-        if oid is None:
-            databases.require_same_cluster(cluster, store)
+    def settle(self, copy: kept_copies.Copy, claimed: frozenset = frozenset()) -> kept_copies.Left | None:
+        """Drop ``copy`` when it is ours. None when it is gone; else what stays and why, which is logged."""
+        settle = self.settle_database if copy.kind == kept_copies.DATABASE else kept_copies.settle_files
+        holds_name = False
+        try:
+            state, seen = settle(copy, claimed)
+        except kept_copies.NotRemoved as error:
+            state, holds_name = kept_copies.OURS, error.seen.at_name == copy.identity
+            why = f'it is there and could not be removed ({nameless_cause(error.__cause__)})'
+        except (ReleaseError, CommandFailed, OSError) as error:
+            state, why = kept_copies.UNKNOWN, f'its place could not be looked into ({nameless_cause(error)})'
+        else:
+            if state == kept_copies.GONE:
+                return None
+            why = {kept_copies.WAITING: 'a newer copy that is still recorded has its name, so it waits until that one is dropped',
+                   kept_copies.OTHER: 'something else has its name, which this command leaves alone',
+                   kept_copies.UNKNOWN: kept_copies.why_unknown(copy, seen)}[state]
+        self.log(f'unsettled copy {copy.id}, of {copy.workspace} {self.place_of(copy)}: {why}')
+        return kept_copies.Left(copy, state, holds_name)
+
+    def settle_database(self, copy: kept_copies.Copy, claimed: frozenset) -> tuple[str, kept_copies.Seen]:
+        seen = self.look_at_database(copy)
+        state = kept_copies.state(copy, seen, claimed)
+        if state != kept_copies.OURS:
+            return state, seen
+        try:
+            self.psql(self.pool.current.resolve(), databases.drop_snapshot_sql(copy.name), control=copy.control)
+        except (ReleaseError, CommandFailed, OSError) as error:
+            raise kept_copies.NotRemoved(seen) from error
+        return kept_copies.GONE, seen
+
+    def look_at_database(self, copy: kept_copies.Copy) -> kept_copies.Seen:
+        sql = databases.look_up_sql(copy.workspace, copy.identity, copy.token)
+        token, at_name, renamed = databases.looked_up(self.psql(self.pool.current.resolve(), sql, control=copy.control))
+        return kept_copies.Seen(token, at_name, renamed=renamed)
+
+    def container_of(self, copy: kept_copies.Copy) -> str:
+        return f'{CONTROL_PROJECT}-control-db-1' if copy.control else f'{self.config["LIWAN_RELEASE_PROJECT"]}-db-1'
+
+    def place_of(self, copy: kept_copies.Copy) -> str:
+        return f'in container {self.container_of(copy)}' if copy.kind == kept_copies.DATABASE else f'at {copy.path}'
+
+    @staticmethod
+    def not_dropped(left: list[kept_copies.Left], also: str = '') -> ReleaseError:
+        names = ', '.join(stayed.copy.id for stayed in left)
+        return ReleaseError('snapshot_grace_drop_failed', detail=f'snapshot copies not settled: {names}' + (f'; {also}' if also else ''))
+
+    # --- what the snapshot of the next release needs ----------------------------------------------------------
+    def require_plain_runs(self) -> None:
+        """``runs`` as a link to a disk that is not mounted would make the work folder of a run look removed."""
+        runs = self.file('runs')
+        if runs.is_symlink():
+            raise ReleaseError('release_state_untrusted', EXIT_REFUSED, f'{runs} must be a plain folder of the pool state: a run leaves '
+                               'unencrypted copies below it and removes them at its end. Put a real folder in its place')
+
+    def free_snapshot_names(self, run: dict, target: Path) -> None:
+        """Drop everything kept, before anything stops: this release takes its own snapshots under the same names. A copy that is not
+        settled refuses nothing, but one that is there and cannot be removed at a name this release needs would fail the snapshot with
+        the site stopped, and so would anything but a folder at the name of a filestore copy, recorded or not."""
+        needed = [] if run['previous'] is None else self.tenants(target)
+        for tenant in needed:
+            self.require_plain_copy(Path(tenant['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX))
+        record, entries = self.kept_snapshots(), self.unsettled()
+        for copy in [*(entry.copy for entry in entries), *(self.copies_of(record) if record else [])]:
+            if copy.kind == kept_copies.DATABASE:
+                try:
+                    self.look_at_database(copy)
+                except (ReleaseError, CommandFailed, OSError) as error:  # this release needs that service too
+                    raise ReleaseError('snapshot_grace_drop_failed', detail=f'nothing was dropped: the database service for {copy.id} '
+                                       f'{self.place_of(copy)} could not be asked ({nameless_cause(error)})') from error
+        names = {kept_copies.snapshot_place(database, control) for database, control in
+                 [(tenant['database'], False) for tenant in needed] + ([(CONTROL_DB, True)] if run['previous'] is not None else [])}
+        names |= {kept_copies.files_place(tenant['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX) for tenant in needed}
+        self.require_free(self.settle_listed(), names)
+        if record is not None:
+            self.require_free(self.drop_grace(record, 'the release being prepared replaces it'), names)
+
+    def require_free(self, left: list[kept_copies.Left], names: set) -> None:
+        stuck = [stayed for stayed in left if stayed.holds_name and stayed.copy.place in names]
+        if stuck:
+            raise self.not_dropped(stuck, 'this release needs the names, so it ends before anything stops')
+
+    @staticmethod
+    def require_plain_copy(path: Path) -> None:
+        try:
+            with databases.opened_folder(path.parent) as folder:
+                if kept_copies.number_at(folder, path.name) != kept_copies.NOT_A_FOLDER:
+                    return
+                why = 'it is not a folder, so the snapshot of this release could not replace it'
+        except FileNotFoundError:
             return
-        self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} WITH (FORCE);\n',
-                  control=item['control'])
-
-    def drop_snapshots(self, run: dict, checkout: Path, *, stop_at_failure: bool = False) -> None:
-        """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
-        after a commit, and a tenant deleted since may have no live database at all. A copy that is proven gone counts as
-        dropped; one that is only not found does not. One that cannot be dropped keeps no other, unless ``stop_at_failure``: every
-        copy is tried, and the error at the end names each that stayed."""
-        drops, stores = [], run.get('stores', {})  # a record of an earlier release has none: what it does not find is not proven gone
-        for item in self.databases(run):
-            if not run.get('snapshots', {}).get(item['database']):
-                continue
-            container = f'{CONTROL_PROJECT}-control-db-1' if item['control'] else f'{self.config["LIWAN_RELEASE_PROJECT"]}-db-1'
-            drops.append((databases.snapshot_name(item['database']), f'the copy of {item["database"]} in container {container}: ',
-                          partial(self.drop_snapshot_database, checkout, item, stores.get(CONTROL_STORE if item['control'] else TENANT_STORE))))
-            if item['filestore']:
-                drops.append((item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX, '',
-                              partial(databases.remove_filestore_copy, Path(item['filestore']), stores.get(FILESTORE_STORE))))
-        stayed = []
-        for copy, where, drop in drops:
-            try:
-                drop()
-            except (ReleaseError, CommandFailed, OSError) as error:
-                stayed.append(f'{copy} ({where}{cause_of(error)})')
-                if stop_at_failure:
-                    stayed.append('none after it was tried, because the period has not ended')
-                    break
-        if stayed:
-            raise ReleaseError('snapshot_grace_drop_failed', detail=f'snapshot copies not removed: {"; ".join(stayed)}')
+        except OSError as error:
+            why = f'its place could not be looked into ({nameless_cause(error)})'
+        raise ReleaseError('snapshot_grace_drop_failed', detail=f'{path} stands in the way of the snapshot: {why}. Find out what it is and move it away')
 
     def prune(self, run: dict) -> None:
         """Keep every commit a pool serves or is upgrading, and the previous one; remove the images, records, run folders
@@ -2707,11 +2789,10 @@ class Releaser:
         beside it stay."""
         work = self.file(f'runs/{run["commit"]}/backup')
         try:
-            if not databases.proven_absent(work, self.state, self.state.stat().st_ino):  # the journal was just read there
-                databases.remove_tree(work)
+            databases.remove_tree(work)
             if work.parent.exists():
                 sync_path(work.parent)
-        except (ReleaseError, OSError) as error:
+        except OSError as error:
             raise self.capture_work_left(run, f'{work} was not removed ({nameless_cause(error)}) and may hold an unencrypted copy of a database',
                                          f"rm -rf -- '{work}'") from error
         marker = run.get('copiesMarker')
@@ -3203,15 +3284,18 @@ class Releaser:
         if unfinished is not None:
             raise ReleaseError('run_unfinished', EXIT_REFUSED, self.unfinished_run_detail(unfinished))
         record = self.kept_snapshots()
-        if record is None and read_json(self.file('served.json')) is None:  # a host before its first release, or state that is not mounted
+        listed = len(self.unsettled())
+        if record is None and not listed and read_json(self.file('served.json')) is None:  # a host before its first release, or state that is not mounted
             return self.finish(EXIT_OK, f'nothing to do: {self.state} records no release')
-        if record is None:
-            return self.finish(EXIT_OK, 'nothing to do: no snapshots are kept')
-        if not self.grace_expired(record):
+        failed = [stayed for stayed in self.settle_expired() if stayed.state != kept_copies.WAITING]
+        if failed:
+            raise self.not_dropped(failed, 'the next hour looks at them again (deploy/release/README.md, "A copy that is not settled")')
+        if record is not None and self.grace_expired(record):
+            return self.finish(EXIT_OK, f'pruned the snapshots of {record["previous"]["commit"]}')
+        if record is not None:
             return self.finish(EXIT_OK, f'nothing to do: the snapshots of {record["previous"]["commit"]} are kept until '
                                f'{record["expiresAt"]}')
-        self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
-        return self.finish(EXIT_OK, f'pruned the snapshots of {record["previous"]["commit"]}')
+        return self.finish(EXIT_OK, 'pruned the unsettled copies of earlier releases' if listed else 'nothing to do: no snapshots are kept')
 
     def unfinished_run_detail(self, run: dict) -> str:
         """Why ``prune-snapshots`` drops nothing beside ``run``, what that keeps, and the commands that end the run from its state."""
@@ -3343,12 +3427,12 @@ class Releaser:
         for item in self.databases(record):
             database, snapshot = item['database'], record['snapshots'].get(item['database'])
             try:
-                kept = snapshot is not None and self.look_up_copy(checkout, item)[1] == snapshot['oid']
+                kept = snapshot is not None and self.database_oid(checkout, databases.snapshot_name(database), item['control']) == snapshot['oid']
                 if kept and item['filestore']:
                     kept = databases.filestore_inode(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)) == snapshot['filestoreInode']
-            except (ReleaseError, CommandFailed, OSError) as error:
+            except (ReleaseError, CommandFailed, OSError, ValueError) as error:
                 raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED,
-                                   f'the kept snapshot of {database} could not be checked ({cause_of(error)})') from error
+                                   f'the kept snapshot of {database} could not be checked ({nameless_cause(error)})') from error
             if not kept:
                 raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is not there as it was recorded')
 
@@ -3368,6 +3452,10 @@ def status_report(plan: pools.Plan, only: str | None = None) -> dict:
         else:
             entry['grace'] = grace and {'commit': grace['commit'], 'previous': grace['previous']['commit'], 'snapshots': sorted(grace['snapshots']),
                                         'committedAt': grace['committedAt'], 'expiresAt': grace['expiresAt']}
+        try:
+            entry['unsettled'] = [kept_copies.entry_payload(listed) for listed in kept_copies.read_list(pool.unsettled)]
+        except ReleaseError as error:
+            entry['unsettled'] = {'invalid': error.detail}
         if not any(entry.values()):  # before the first release, or the state is not mounted: that does not say that nothing is kept
             entry['grace'] = {'unknown': f'{pool.state} records no release'}
         report['pools'][pool.id] = entry

@@ -68,6 +68,11 @@ class PoolPaths:
         return self.state / 'grace.json'
 
     @property
+    def unsettled(self) -> Path:
+        """The kept copies that were neither dropped nor shown to be gone (``deploy/release/kept_copies.py``)."""
+        return self.state / 'unsettled-copies.json'
+
+    @property
     def maintenance(self) -> Path:
         """The directory ``LIWAN_MAINTENANCE_DIR`` of this pool's compose invocation names."""
         return self.state / 'maintenance'

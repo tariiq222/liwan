@@ -22,6 +22,10 @@ DELETION_REQUEST_ID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 # writes `<control state dir>/release-copies/<pool>.<commit>.json` before its first capture and removes it after its work folder.
 COPIES_DIRECTORY = 'release-copies'
 COPIES_MARKER_SUFFIX = '.json'
+# How a run marks each place it makes copies in, before it makes any: a file in `filestore/` and a row in the database `postgres`.
+COPIES_TOKEN_PREFIX = '.liwan-copies-'
+COPIES_TOKEN_TABLE = 'public.liwan_release_copies'
+LOOKED_UP = re.compile(r'([01])\n([0-9]*)\|(copy|live|renamed|)')
 
 
 def literal(value: str) -> str:
@@ -147,87 +151,41 @@ def remove_tree(path: Path, folder: int | None = None) -> None:
     shutil.rmtree(path, onexc=accept_gone, dir_fd=folder)
 
 
-def require_same_store(seen: int | str, recorded: int | str | None, store: Path | str) -> None:
-    """The rule for a kept copy that is not found: it is gone only when ``seen``, the identity of the store that was looked into, is
-    the one ``recorded`` while the copies were in it. Another store, or none recorded, says nothing about the copy."""
-    if seen != recorded:
-        raise ReleaseError('copy_not_proven_gone', detail=(
-            f'it was not found, but {store} is not known to be where the release put it (identity {seen}, recorded {recorded}); '
-            'deploy/release/README.md, "A copy that is not found"'))
+def write_token_sql(token: str, keep: set[str]) -> str:
+    """Make a cluster show ``token``, and take away every token that ``keep`` does not hold. Only the admin role can read the table."""
+    kept = ', '.join(literal(value) for value in sorted(keep | {token}))
+    return (f'CREATE TABLE IF NOT EXISTS {COPIES_TOKEN_TABLE} (token text PRIMARY KEY);\n'
+            f'INSERT INTO {COPIES_TOKEN_TABLE} VALUES ({literal(token)}) ON CONFLICT DO NOTHING;\n'
+            f'DELETE FROM {COPIES_TOKEN_TABLE} WHERE token NOT IN ({kept});\n')
 
 
-def require_same_cluster(seen: dict, recorded: dict | None) -> None:
-    """``require_same_store`` for a database cluster. A copy of its volume has the same identifier; one whose write-ahead log ends
-    before the recorded position is older than the copies, so it cannot say that they are gone."""
-    if recorded and seen['cluster'] == recorded['cluster'] and seen['wal'] < recorded['wal']:
-        raise ReleaseError('copy_not_proven_gone', detail=(
-            f'it was not found, but the database cluster is older than the recorded one (log position {seen["wal"]}, recorded '
-            f'{recorded["wal"]}); deploy/release/README.md, "A copy that is not found"'))
-    require_same_store(seen['cluster'], recorded and recorded['cluster'], 'the database cluster')
+def look_up_sql(database: str, oid: int, token: str | None) -> str:
+    """Two rows from one session: whether the cluster shows ``token``; then the oid of the snapshot of ``database``, and which name the
+    recorded ``oid`` has. No name of the cluster is printed. A cluster no run has written to has no table."""
+    copy = literal(snapshot_name(database))
+    return (f"SELECT to_regclass({literal(COPIES_TOKEN_TABLE)}) IS NOT NULL AS written \\gset\n"
+            '\\if :written\n'
+            f'SELECT count(*) FROM {COPIES_TOKEN_TABLE} WHERE token = {literal(token or "")};\n'
+            '\\else\n'
+            'SELECT 0;\n'
+            '\\endif\n'
+            f'SELECT (SELECT oid FROM pg_database WHERE datname = {copy}), '
+            f"(SELECT CASE datname WHEN {copy} THEN 'copy' WHEN {literal(database)} THEN 'live' ELSE 'renamed' END "
+            f'FROM pg_database WHERE oid = {oid});\n')
 
 
-def proven_absent(path: Path, store: Path, recorded: int | None) -> bool:
-    """Whether nothing is at ``path``, below the folder ``store`` whose inode number was ``recorded``. False: something is there, a
-    link included. True needs proof: the store is the recorded one, it can be read, and no folder on the way is a dangling link or a
-    link out of the store. Everything else is unknown and raises."""
-    outside = None
-    for part in (*reversed(path.relative_to(store).parents[:-1]), path.relative_to(store)):
-        entry = store / part
-        try:
-            linked = stat.S_ISLNK(entry.lstat().st_mode)
-        except FileNotFoundError:
-            os.listdir(entry.parent)
-            if outside is not None:
-                raise ReleaseError('copy_not_proven_gone', detail=(
-                    f'it was not found, but {outside} is a link out of {store}, and a disk that is not mounted there looks the same: '
-                    f"mount it, or when it is mounted make an empty folder in its place, mkdir -p -- '{path}'")) from None
-            require_same_store(store.stat().st_ino, recorded, store)
-            return True
-        if linked and entry != path:
-            entry.stat()
-            if not entry.resolve().is_relative_to(store.resolve()):
-                outside = entry
-    return False
+def looked_up(answer: str) -> tuple[bool, int | None, bool]:
+    """The answer to ``look_up_sql``: the token is shown, the oid at the name of the copy, and whether the recorded database has a name
+    that is neither the copy's nor the live one. Anything else is no answer, never a database that does not exist."""
+    rows = LOOKED_UP.fullmatch(answer)
+    if rows is None:
+        raise ReleaseError('copy_not_checked', detail='the database service gave no usable answer')
+    return rows.group(1) == '1', int(rows.group(2)) if rows.group(2) else None, rows.group(3) == 'renamed'
 
 
-def store_of(copy: Path, inode: int) -> int | None:
-    """The inode number of the folder that holds ``copy``; None when the copy with the inode number ``inode`` is not seen in it."""
-    try:
-        seen = copy.lstat().st_ino
-    except FileNotFoundError:
-        return None
-    return copy.parent.lstat().st_ino if seen == inode else None
-
-
-def look_up_sql(database: str) -> str:
-    """One row whether ``database`` exists or not: the identifier of the cluster that answers, the position up to which its write-ahead
-    log is stored (it only grows), and the oid of the database or nothing."""
-    return ("SELECT system_identifier, pg_wal_lsn_diff(pg_current_wal_flush_lsn(), '0/0'), "
-            f'(SELECT oid FROM pg_database WHERE datname = {literal(database)}) FROM pg_control_system();\n')
-
-
-def looked_up(answer: str) -> tuple[dict, int | None]:
-    """The answer to ``look_up_sql``: the identity of the cluster and the oid. No row is no answer, never a database that does not exist."""
-    row = re.fullmatch(r'(-?[0-9]+)\|([0-9]+)\|([0-9]*)', answer)
-    if row is None:
-        raise ReleaseError('copy_not_proven_gone', detail=f'the database service gave no usable answer: {answer[:200]!r}')
-    return {'cluster': row.group(1), 'wal': int(row.group(2))}, int(row.group(3)) if row.group(3) else None
-
-
-def remove_filestore_copy(filestore: Path, store: int | None) -> None:
-    """Remove ``<filestore>.pre`` where the snapshot made it; ``store`` is the recorded inode number of the folder that holds the
-    filestores. A copy that is not found is removed already only in that folder: in the mount point of a disk that is not mounted,
-    a volume the process may not see or a volume that was made anew it is unknown. The inode number is the whole proof, and a disk
-    mounted at the folder itself is not a supported layout. Neither a capture nor a restore accepts a link in place of the folder,
-    so what is behind one is not the release's. A link above it is: an operator who moves the volume to another disk leaves one."""
-    folder, copy = filestore.parent, filestore.with_name(filestore.name + FILESTORE_SNAPSHOT_SUFFIX)
-    before = folder.lstat()
-    if stat.S_ISLNK(before.st_mode):
-        raise OSError(errno.ENOTDIR, 'its folder is a symbolic link', str(folder))
-    if proven_absent(copy, folder, store):
-        return
-    remove_tree(copy)
-    require_same_store(folder.lstat().st_ino, before.st_ino, folder)  # it accepts an entry that vanishes, and so may a disk
+def drop_snapshot_sql(name: str) -> str:
+    """Without ``IF EXISTS``: an exit code of 0 proves that the copy was there."""
+    return f'DROP DATABASE {identifier(name)} WITH (FORCE);\n'
 
 
 def renamed_by_deletion(folder: int, name: str) -> list[str]:

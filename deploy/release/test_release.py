@@ -136,8 +136,7 @@ class FakePostgres:
         self.databases = {'postgres', 'tenant_one', 'tenant_two', 'liwan_control'}
         self.restored = set()  # the tenant databases a restore made: it grants the runtime role CONNECT on each (tenant_isolation_sql)
         self.closed = set()  # databases that accept no connection
-        self.identifier = 7300000000000000001  # of the cluster; both services answer from this one
-        self.wal = 1000  # how far its write-ahead log is stored
+        self.tokens = None  # the rows of the table a run marks the cluster with, or no table; both services answer from this one
         self.oids = {}
         self.next_oid = 100
         isolated = lambda: {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},  # noqa: E731
@@ -175,7 +174,17 @@ class FakePostgres:
         if not held:
             del acl[grantee]
 
+    def look_up(self, script):
+        """``look_up_sql`` is one psql script: its branch on the table cannot be split into statements."""
+        token, copy, live = (re.search(pattern, script).group(1) for pattern in (r"token = '([^']*)'", r"datname = '([^']+)'", r"THEN 'copy' WHEN '([^']+)'"))
+        oid = int(re.search(r'WHERE oid = ([0-9]+)', script).group(1))
+        name = next((name for name in self.databases if self.oid(name) == oid), None)
+        where = {None: '', copy: 'copy', live: 'live'}.get(name, 'renamed')
+        return f'{int(token in (self.tokens or ()))}\n{self.oid(copy) if copy in self.databases else ""}|{where}\n'
+
     def run(self, script, case):
+        if '\\gset' in script:
+            return 0, self.look_up(script)
         output = []
         transaction = None
         for statement in filter(None, (part.strip() for part in script.split(';\n'))):
@@ -198,7 +207,6 @@ class FakePostgres:
         return None
 
     def apply(self, statement, case, output):
-        self.wal += 1
         names = re.findall(r'"([^"]+)"', statement)
         if statement.startswith('CREATE DATABASE'):
             if case.stop_at_create:
@@ -212,9 +220,14 @@ class FakePostgres:
                 self.oid(names[0])
                 self.acls[names[0]] = None
             return error
+        if release.databases.COPIES_TOKEN_TABLE in statement:
+            tokens = re.findall(r"'([^']+)'", statement)
+            self.tokens = {'CREATE': self.tokens or set(), 'INSERT': (self.tokens or set()) | set(tokens),
+                           'DELETE': (self.tokens or set()) & set(tokens)}[statement.split()[0]]
+            return None
+        if statement.startswith('DROP DATABASE') and names[0] in case.undroppable:
+            return f'database "{names[0]}" is used by an active logical replication slot'
         if statement.startswith('DROP DATABASE IF EXISTS'):
-            if names[0] in case.undroppable:
-                return f'database "{names[0]}" is used by an active logical replication slot'
             self.databases.discard(names[0])
             return None
         if statement.startswith('DROP DATABASE'):
@@ -263,9 +276,6 @@ class FakePostgres:
                     output.append(f'{name}|{self.SIZES[name]}')
             else:
                 output.append(str(self.SIZES['liwan_control']))
-        elif statement.startswith('SELECT system_identifier'):
-            name = re.search(r"datname = '([^']+)'", statement).group(1)
-            output.append(f'{self.identifier}|{self.wal}|{self.oid(name) if name in self.databases else ""}')
         elif statement.startswith('SELECT oid FROM pg_database'):
             name = re.search(r"datname = '([^']+)'", statement).group(1)
             if name in self.databases:
@@ -5948,7 +5958,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(report['order'], ['default'])
         self.assertEqual(sorted(report['pools']), ['default'])
         entry = report['pools']['default']
-        self.assertEqual(sorted(entry), ['grace', 'halted', 'run', 'served'])
+        self.assertEqual(sorted(entry), ['grace', 'halted', 'run', 'served', 'unsettled'])
         self.assertEqual(entry['served']['commit'], OLD)
         self.assertIsNone(entry['run'])
         self.assertIsNone(entry['grace'])
@@ -6020,6 +6030,13 @@ class ReleaseTest(unittest.TestCase):
     def grace(self):
         return release.read_json(self.pool.grace)
 
+    def token_files(self):
+        return sorted(path.name.removeprefix('.liwan-copies-') for path in (self.root / 'data/filestore').glob('.liwan-copies-*'))
+
+    def unsettled(self):
+        """The listed copies by their name."""
+        return {item['name']: item for item in (release.read_json(self.pool.unsettled) or {'items': []})['items']}
+
     def kept_snapshot_databases(self):
         return sorted(name for name in self.postgres.databases if name.startswith('liwan_pre_'))
 
@@ -6038,13 +6055,11 @@ class ReleaseTest(unittest.TestCase):
         self.two_tenants()
         self.committed()
         record = self.grace()
-        self.assertEqual(sorted(record), ['access', 'bound', 'commit', 'committedAt', 'expiresAt', 'previous',
-                                          'previousReleaseEnv', 'ref', 'snapshots', 'stores', 'tenants'])
+        self.assertEqual(sorted(record), ['access', 'bound', 'commit', 'committedAt', 'copiesToken', 'expiresAt', 'previous',
+                                          'previousReleaseEnv', 'ref', 'snapshots', 'tenants'])
         self.assertEqual(record['bound'], [tenant['database'] for tenant in record['tenants']])  # what an emergency restore's role check needs, read from the registry once
-        positions = [record['stores'][name].pop('wal') for name in ('tenants', 'control')]
-        self.assertTrue(all(1000 < position <= self.postgres.wal for position in positions), positions)
-        self.assertEqual(record['stores'], {'filestore': (self.root / 'data/filestore').stat().st_ino,
-                                            'tenants': {'cluster': str(self.postgres.identifier)}, 'control': {'cluster': str(self.postgres.identifier)}})
+        self.assertRegex(record['copiesToken'], r'^[0-9a-f]{32}$')
+        self.assertEqual((self.postgres.tokens, self.token_files()), ({record['copiesToken']}, [record['copiesToken']]))
         self.assertEqual((record['commit'], record['ref']), (NEW, 'refs/tags/release/19.0.1.0.7'))
         self.assertEqual(record['previous']['commit'], OLD)
         self.assertEqual(record['previousReleaseEnv'], release.release_env_text(OLD, 'e' * 40))
@@ -6296,7 +6311,7 @@ class ReleaseTest(unittest.TestCase):
                 self.committed()
                 self.pass_hours(24)
                 answers = []
-                self.once_at(lambda _argv, stdin: stdin.startswith('DROP DATABASE IF EXISTS "liwan_pre_'),
+                self.once_at(lambda _argv, stdin: stdin.startswith('DROP DATABASE "liwan_pre_'),
                              lambda argv=argv, answers=answers: answers.append((self.main(*argv), self.result())))
                 self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
                 self.assertEqual(self.result(), f'pruned the snapshots of {OLD}')
@@ -6307,30 +6322,49 @@ class ReleaseTest(unittest.TestCase):
         """The log line before the last RESULT line."""
         return self.log_stream.getvalue().splitlines()[-2]
 
-    def test_a_copy_that_is_a_dangling_link_is_a_failed_drop_and_stays(self):
+    def test_a_copy_that_is_a_dangling_link_is_listed_and_stays(self):
         self.committed()
         self.pass_hours(24)
         copy, target = self.replace_a_copy_by_a_link()
         shutil.rmtree(target)
-        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-        self.assertIn(f'not removed: {copy} (', self.last_detail())
-        self.assertTrue(copy.is_symlink() and self.pool.grace.exists())
+        self.assert_moved_to_the_list('something else has its name', copy.name)
+        self.assertTrue(copy.is_symlink())
+
+    def assert_moved_to_the_list(self, reason, *names):
+        """The prune is red and names each copy with ``reason``, the record goes and nothing else does; a run with nothing to do stays green,
+        and every later look keeps the entries as they are."""
+        serving = self.served()
+        self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+        listed = self.unsettled()
+        self.assertEqual((sorted(listed), self.pool.grace.exists()), (sorted(names), False))
+        for command, answer in ((self.main, (release.EXIT_OK, f'nothing to do: serving {serving}')),
+                                (self.prune_snapshots, (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))):
+            before = len(self.log_stream.getvalue())
+            self.assertEqual((command(), self.result()), answer)
+            for name in names:
+                self.assertRegex(self.log_stream.getvalue()[before:], rf'unsettled copy {re.escape(listed[name]["id"])}, of .*: .*(?:{reason})')
+        self.assertEqual((self.unsettled(), self.served()), (listed, serving))
+
+    def assert_the_list_settles_itself(self):
+        self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, 'pruned the unsettled copies of earlier releases'))
+        self.assertEqual((self.kept_snapshot_databases(), sorted((self.root / 'data/filestore').glob('*.pre*'))), ([], []))
+        self.assertFalse(self.pool.unsettled.exists() or self.pool.grace.exists())
+        self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, 'nothing to do: no snapshots are kept'))
 
     def test_a_copy_whose_folder_became_a_link_is_not_removed_through_it(self):
-        self.committed()
-        self.pass_hours(24)
-        folder, moved = (self.root / 'data/filestore').resolve(), self.root.resolve() / 'moved'
-        folder.rename(moved)
-        folder.symlink_to(moved)
-        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-        self.assertIn(f'its folder is a symbolic link: {str(folder)!r}', self.last_detail())
-        self.assertTrue((moved / 'tenant_one.pre/f').exists() and self.pool.grace.exists())
-        folder.unlink()
-        moved.rename(folder)
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse((folder / 'tenant_one.pre').exists() or self.pool.grace.exists())
+        for removed in (False, True):
+            with self.subTest(removed_by_hand=removed):
+                self.setUp()
+                folder, moved = self.expired(), self.root.resolve() / 'moved'
+                folder.rename(moved)
+                folder.symlink_to(moved)
+                if removed:
+                    shutil.rmtree(moved / 'tenant_one.pre')
+                self.assert_moved_to_the_list('its folder is a symbolic link', 'tenant_one.pre')
+                self.assertEqual((moved / 'tenant_one.pre').exists(), not removed)
+                folder.unlink()
+                moved.rename(folder)
+                self.assert_the_list_settles_itself()
 
     def test_a_volume_that_was_moved_and_linked_still_loses_its_expired_copies(self):
         self.committed()
@@ -6342,49 +6376,21 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse((data.with_name('bigdisk') / 'filestore/tenant_one.pre').exists() or self.pool.grace.exists())
         self.assertTrue((data.with_name('bigdisk') / 'filestore/tenant_one/f').exists())
 
-    def test_a_copy_that_was_removed_by_hand_counts_as_dropped_once_its_folder_is_no_link(self):
-        self.committed()
-        self.pass_hours(24)
-        folder, moved = (self.root / 'data/filestore').resolve(), self.root.resolve() / 'moved'
-        folder.rename(moved)
-        folder.symlink_to(moved)
-        shutil.rmtree(moved / 'tenant_one.pre')
-        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)  # the link may lead away from the folder that holds the copy
-        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-        self.assertTrue(self.pool.grace.exists())
-        folder.unlink()
-        moved.rename(folder)
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse(self.pool.grace.exists())
-
     def test_a_copy_whose_folder_is_not_there_is_not_taken_for_a_dropped_one(self):
         """The disk is not mounted, or the volume was moved and linked to a place the unit cannot see (``ProtectHome``)."""
         for linked in (False, True):
             with self.subTest(linked=linked):
                 self.setUp()
-                self.committed()
-                self.pass_hours(24)
-                data, away = (self.root / 'data').resolve(), self.root.resolve() / 'home'
+                data, away = self.expired().parent, self.root.resolve() / 'home'
                 data.rename(away)
                 if linked:
                     data.symlink_to(self.root.resolve() / 'hidden')
-                self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-                self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-                self.assertIn(f'not removed: {data}/filestore/tenant_one.pre ([Errno {errno.ENOENT}]', self.last_detail())
-                self.assertTrue((away / 'filestore/tenant_one.pre/f').exists() and self.pool.grace.exists())
+                self.assert_moved_to_the_list('its place could not be looked into .No such file or directory', 'tenant_one.pre')
+                self.assertTrue((away / 'filestore/tenant_one.pre/f').exists())
                 if linked:
                     data.unlink()
                 away.rename(data)
-                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-                self.assertFalse((data / 'filestore/tenant_one.pre').exists() or self.pool.grace.exists())
-
-    def assert_nothing_is_forgotten(self, reason):
-        """Neither the hourly prune nor a run claims to be done, the copy is named with ``reason``, and the record stays as it was."""
-        record, serving = self.pool.grace.read_bytes(), self.served()
-        for command in (self.prune_snapshots, self.main):
-            self.assertEqual((command(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
-            self.assertRegex(self.last_detail(), rf'snapshot copies not removed: .*{reason}')
-            self.assertEqual((self.pool.grace.read_bytes(), self.served()), (record, serving))
+                self.assert_the_list_settles_itself()
 
     def expired(self):
         self.committed()
@@ -6401,12 +6407,11 @@ class ReleaseTest(unittest.TestCase):
                 folder.mkdir()
                 if written:
                     (folder / 'tenant_one').mkdir()
-                self.assert_nothing_is_forgotten(rf'{re.escape(str(folder))}/tenant_one.pre \(copy_not_proven_gone: ')
+                self.assert_moved_to_the_list('it was not found, and the place does not show the token', 'tenant_one.pre')
                 self.assertTrue((disk / 'tenant_one.pre/f').exists())
                 shutil.rmtree(folder)
                 disk.rename(folder)
-                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-                self.assertFalse((folder / 'tenant_one.pre').exists() or self.pool.grace.exists())
+                self.assert_the_list_settles_itself()
 
     def test_a_host_without_a_tenant_or_a_copy_left_drops_its_record(self):
         folder = self.expired()
@@ -6414,56 +6419,38 @@ class ReleaseTest(unittest.TestCase):
             shutil.rmtree(folder / name)
         self.postgres.databases.discard('tenant_one')
         self.tenant_names = []
-        self.undroppable = {databases.snapshot_name('liwan_control')}
-        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)  # the copy went, a database did not
-        self.assertEqual(list(folder.iterdir()), [])
-        self.undroppable = set()
         self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'pruned the snapshots of {OLD}'))
-        self.assertFalse(self.pool.grace.exists())
-
-    def test_a_record_whose_volume_is_lost_is_ended_by_either_way_out_of_the_readme(self):
-        section = self.README.split('### A copy that is not found')[1].split('\n### ')[0]
-        for way_out in ('mkdir -p', 'A damaged grace record'):
-            with self.subTest(way_out):
-                self.assertIn(way_out, section)
-                self.setUp()
-                folder = self.expired()
-                shutil.rmtree(folder)
-                (folder / 'tenant_one').mkdir(parents=True)
-                self.assert_nothing_is_forgotten('copy_not_proven_gone')
-                self.assertIsNone(self.status()['run'])
-                if way_out == 'mkdir -p':
-                    (folder / 'tenant_one.pre').mkdir(parents=True)
-                    self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'pruned the snapshots of {OLD}'))
-                else:
-                    self.drop_by_hand_as_the_readme_says()
-                    self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, 'nothing to do: no snapshots are kept'))
-                self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
-                self.assertEqual((self.main(), self.served()), (release.EXIT_OK, NEW))
+        self.assertEqual([path.name for path in folder.iterdir()], [f'.liwan-copies-{token}' for token in self.token_files()])
+        self.assertFalse(self.pool.grace.exists() or self.pool.unsettled.exists())
 
     def test_a_snapshot_database_that_another_cluster_does_not_hold_is_not_taken_for_a_dropped_one(self):
-        """The database service runs on an empty volume, or on another one, because its own is not mounted."""
-        self.expired()
-        before, self.postgres = self.postgres, FakePostgres()
-        self.postgres.identifier = before.identifier + 1
-        self.assert_nothing_is_forgotten(rf'{databases.snapshot_name("tenant_one")} \(the copy of tenant_one in container liwan-db-1: copy_not_proven_gone: ')
-        self.assertIn(f'{databases.snapshot_name("liwan_control")} (the copy of liwan_control in container {release.CONTROL_PROJECT}-control-db-1: '
-                      'copy_not_proven_gone: ', self.last_detail())
-        self.postgres = before
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
+        """The database service runs on an empty volume, on another one, or on a backup made before the run: none shows the token."""
+        for tokens in (None, set(), {'0' * 32}):
+            with self.subTest(tokens=tokens):
+                self.setUp()
+                self.expired()
+                before, self.postgres = self.postgres, FakePostgres()
+                self.postgres.tokens = tokens
+                copies = [databases.snapshot_name(name) for name in ('tenant_one', 'liwan_control')]
+                self.assert_moved_to_the_list('it was not found, and the place does not show the token|nothing shows that it is the copy', *copies)
+                for name, container in (('tenant_one', 'liwan-db-1'), ('liwan_control', f'{release.CONTROL_PROJECT}-control-db-1')):
+                    self.assertIn(f', of {name} in container {container}: ', self.log_stream.getvalue())
+                self.postgres = before
+                self.assert_the_list_settles_itself()
 
-    def test_an_older_copy_of_the_cluster_does_not_prove_that_a_snapshot_database_is_gone(self):
-        """The volume of the database service was replaced by a copy made before the release: it has the same identifier."""
-        self.expired()
-        before, self.postgres = self.postgres, FakePostgres()
-        self.assert_nothing_is_forgotten(rf'{databases.snapshot_name("tenant_one")} .*the database cluster is older than the recorded one')
-        self.postgres = before
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
+    def test_a_database_of_another_cluster_with_the_recorded_name_or_number_is_never_dropped(self):
+        for same_number in (False, True):
+            with self.subTest(same_number=same_number):
+                self.setUp()
+                self.expired()
+                copy, before = databases.snapshot_name('tenant_one'), self.postgres
+                self.postgres = FakePostgres()
+                self.postgres.databases.add(copy)
+                self.postgres.oids[copy] = before.oid(copy) + (not same_number)
+                self.assert_moved_to_the_list('does not show the token|something else has its name|has another name', copy, databases.snapshot_name('liwan_control'))
+                self.assertEqual(self.kept_snapshot_databases(), [copy])
 
     def test_a_database_service_that_refuses_or_says_nothing_forgets_no_copy(self):
-        real = self.runner.answer
         for answer in ((1, 'Error response from daemon: container is not running'), (0, ''), (0, 'warning: no answer')):
             with self.subTest(answer=answer):
                 self.setUp()
@@ -6471,38 +6458,26 @@ class ReleaseTest(unittest.TestCase):
                 self.expired()
                 kept = self.kept_snapshot_databases()
                 with mock.patch.object(self.runner, 'answer', lambda argv, stdin, answer=answer, real=real: answer if 'psql' in argv else real(argv, stdin)):
-                    self.assert_nothing_is_forgotten(databases.snapshot_name('liwan_control'))
+                    self.assert_moved_to_the_list('its place could not be looked into', *kept)
                 self.assertEqual(self.kept_snapshot_databases(), kept)
+                self.assert_the_list_settles_itself()
 
-    def test_a_copy_that_is_missing_from_a_record_without_its_stores_is_not_proven_gone(self):
-        """A record an earlier release wrote: what is found is dropped, what is not found stays named."""
-        for missing in (False, True):
-            with self.subTest(missing=missing):
-                self.setUp()
-                folder = self.expired()
-                self.damage_the_grace_record(lambda record: record.pop('stores'))
-                if missing:
-                    shutil.rmtree(folder / 'tenant_one.pre')
-                    self.assert_nothing_is_forgotten(r'tenant_one.pre \(copy_not_proven_gone: ')
-                else:
-                    self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-                    self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
-
-    def test_a_commit_that_keeps_nothing_and_does_not_find_a_copy_is_incomplete_until_the_way_out(self):
+    def test_a_commit_that_keeps_nothing_and_loses_the_disk_is_committed_with_the_copy_listed(self):
         self.append_config(f'{release.GRACE_HOURS_KEY}=0')
+        self.freeze_time()
         folder, disk = (self.root / 'data/filestore').resolve(), self.root.resolve() / 'disk'
 
         def lose_the_disk(_argv, stdin):
-            if stdin.startswith('DROP DATABASE IF EXISTS "liwan_pre_') and self.phase_record().get('phase') == 'cleanup' and not disk.exists():
+            if stdin.startswith('DROP DATABASE "liwan_pre_') and self.phase_record().get('phase') == 'cleanup' and not disk.exists():
                 folder.rename(disk)
                 folder.mkdir()
         self.on_command = lose_the_disk
-        for _attempt in range(2):
-            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, f'incomplete {NEW} snapshot_grace_drop_failed'))
-            self.assertIn('copy_not_proven_gone', self.last_detail())
-        self.on_command = None
-        (folder / 'tenant_one.pre').mkdir()
         self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
+        self.on_command = None
+        self.assertEqual((list(self.unsettled()), (self.state / 'run.json').exists()), (['tenant_one.pre'], False))
+        shutil.rmtree(folder)
+        disk.rename(folder)
+        self.assert_the_list_settles_itself()
 
     def test_a_record_file_that_cannot_be_read_never_says_that_nothing_is_kept(self):
         self.expired()
@@ -6532,7 +6507,7 @@ class ReleaseTest(unittest.TestCase):
         copy = self.filestore('tenant_one').resolve().with_name('tenant_one.pre')
         with self.failing_path(copy, errno.EIO, 'stat', 'lstat'):
             self.assertEqual((self.emergency(), self.result()), (release.EXIT_REFUSED, 'refused grace_snapshots_missing'))
-        self.assertIn('the kept snapshot of tenant_one could not be checked ([Errno 5]', self.last_detail())
+        self.assertIn('the kept snapshot of tenant_one could not be checked (Input/output error)', self.last_detail())
         self.assertTrue(self.pool.grace.exists() and self.worker_running)
 
     def test_a_kept_copy_that_gives_an_odd_answer_or_became_a_link_is_a_refusal_of_the_emergency_restore(self):
@@ -6545,7 +6520,7 @@ class ReleaseTest(unittest.TestCase):
 
         with mock.patch.object(self.runner, 'answer', odd):
             self.assert_refused_and_untouched('grace_snapshots_missing')
-        self.assertIn('the kept snapshot of tenant_one could not be checked (copy_not_proven_gone: ', self.last_detail())
+        self.assertIn('the kept snapshot of tenant_one could not be checked (', self.last_detail())
         self.replace_a_copy_by_a_link()
         self.assert_refused_and_untouched('grace_snapshots_missing')
         self.assertIn('the kept snapshot of tenant_one could not be checked (invalid_filestore)', self.last_detail())
@@ -6557,62 +6532,31 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'nothing to do: {self.state} records no release'))
         self.assertEqual((self.emergency(), self.result()), (release.EXIT_REFUSED, 'refused no_grace_record'))
         self.assertIn(f'{self.state} records no release, so whether snapshots are kept is unknown', self.last_detail())
-        self.assertEqual(self.status(), {'served': None, 'run': None, 'halted': None, 'grace': {'unknown': f'{self.state} records no release'}})
+        self.assertEqual(self.status(), {'served': None, 'run': None, 'halted': None, 'unsettled': [], 'grace': {'unknown': f'{self.state} records no release'}})
 
-    def test_a_capture_folder_behind_a_dangling_link_is_not_taken_for_a_removed_one(self):
-        self.seed_run_folder()
-        runs, away = self.state / 'runs', self.root / 'runs-disk'
-
-        def lose_the_folder(argv, _stdin):
-            if self.phase_record().get('phase') == 'cleanup' and not away.exists():
-                runs.rename(away)
-                runs.symlink_to(self.root / 'not-mounted')
-        self.on_command = lose_the_folder
-        self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, f'incomplete {NEW} capture_work_not_removed'))
-        self.on_command = None
-        self.assertTrue((self.state / 'run.json').exists())
-        runs.unlink()
-        away.rename(runs)
+    def test_a_link_in_place_of_the_run_folders_is_refused_before_anything_is_prepared(self):
+        """Behind a link to a disk that is not mounted the plain dump of a run would look removed. A missing folder is the state before the first run."""
+        runs = self.state / 'runs'
+        for name, make in (('a link', lambda: runs.symlink_to(self.root / 'data')), ('a dangling link', lambda: runs.symlink_to(self.root / 'not-mounted'))):
+            with self.subTest(name):
+                make()
+                self.assertEqual((self.main(), self.result()), (release.EXIT_REFUSED, 'refused release_state_untrusted'))
+                self.assertIn(f'{runs} must be a plain folder of the pool state', self.log_stream.getvalue())
+                self.assertEqual((self.served(), self.product_pulls(), self.compose_stops()), (OLD, [], []))
+                self.assertFalse((self.state / 'run.json').exists() or (self.state / 'failed.json').exists())
+                runs.unlink()
         self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
-        self.assertFalse((runs / NEW / 'backup').exists())
-
-    def test_a_capture_folder_behind_a_link_out_of_the_state_is_not_taken_for_a_removed_one(self):
-        """``runs`` is a link to the mount point of a disk that is not mounted when the run ends: the plain dump is on the disk."""
-        self.seed_run_folder()
-        runs, disk, point = self.state / 'runs', self.root / 'disk', self.root / 'mount-point'
-
-        def lose_the_disk(_argv, _stdin):
-            if self.phase_record().get('phase') == 'cleanup' and not disk.exists():
-                runs.rename(disk)
-                point.mkdir()
-                runs.symlink_to(point)
-        self.on_command = lose_the_disk
-        for _attempt in range(2):
-            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, f'incomplete {NEW} capture_work_not_removed'))
-            self.assertIn(f'{runs} is a link out of {self.state}', self.log_stream.getvalue())
-        self.assertTrue((self.state / 'run.json').exists() and (disk / NEW / 'backup').exists())
-        self.on_command = None
-        point.rmdir()
-        disk.rename(point)
-        self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
-        self.assertFalse((point / NEW / 'backup').exists() or (self.state / 'run.json').exists())
 
     def test_a_data_root_that_moved_without_a_link_loses_its_expired_copies_once_the_old_path_is_linked(self):
-        self.committed()
-        self.pass_hours(24)
-        old = (self.root / 'data').resolve()
+        old = self.expired().parent
         new = old.with_name('bigdisk')
         old.rename(new)
         config = self.paths.config_root / 'staging.env'
         config.write_text(re.sub(r'(?m)^LIWAN_RELEASE_ODOO_DATA_DIR=.*$', f'LIWAN_RELEASE_ODOO_DATA_DIR={new}', config.read_text()))
-        for command in (self.prune_snapshots, self.main):
-            self.assertEqual((command(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
-            self.assertIn(f'not removed: {old}/filestore/tenant_one.pre (', self.last_detail())
-        row = next(line for line in self.README.splitlines() if line.startswith('| `snapshot_grace_drop_failed` |'))
-        self.assertIn('`ln -s <new folder> <old folder>`', row)
+        self.assert_moved_to_the_list('its place could not be looked into', 'tenant_one.pre')
         old.symlink_to(new)
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse((new / 'filestore/tenant_one.pre').exists() or self.pool.grace.exists())
+        self.assertFalse((new / 'filestore/tenant_one.pre').exists() or self.pool.unsettled.exists())
         self.assertTrue((new / 'filestore/tenant_one/f').exists())
 
     @contextlib.contextmanager
@@ -6620,7 +6564,7 @@ class ReleaseTest(unittest.TestCase):
         """Each of the ``os`` ``functions`` answers the error ``number`` for the path ``failing``, and works for every other."""
         def failing_for(real):
             def patched(path, *args, **kwargs):
-                if path == failing or path == str(failing):
+                if path == failing or path == str(failing) or (kwargs.get('dir_fd') is not None and path == failing.name):
                     raise OSError(number, os.strerror(number), str(path))
                 return real(path, *args, **kwargs)
             return patched
@@ -6634,64 +6578,60 @@ class ReleaseTest(unittest.TestCase):
         for number in (errno.EIO, errno.ESTALE, errno.EACCES):
             with self.subTest(errno.errorcode[number]):
                 self.setUp()
-                self.committed()
-                self.pass_hours(24)
-                copy = self.filestore('tenant_one').resolve().with_name('tenant_one.pre')
-                with self.failing_path(copy, number, 'stat', 'lstat'):
-                    self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-                self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-                self.assertIn(f'not removed: {copy} ([Errno {number}]', self.last_detail())
-                self.assertTrue((copy / 'f').exists() and self.pool.grace.exists())
-                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-                self.assertFalse(copy.exists() or self.pool.grace.exists())
+                copy = self.expired() / 'tenant_one.pre'
+                with self.failing_path(copy, number, 'stat'):
+                    self.assert_moved_to_the_list(rf'its place could not be looked into .{os.strerror(number)}', copy.name)
+                self.assertTrue((copy / 'f').exists())
+                self.assert_the_list_settles_itself()
 
     def test_a_missing_copy_in_a_folder_that_cannot_be_read_is_not_taken_for_a_dropped_one(self):
-        self.committed()
-        self.pass_hours(24)
-        copy = self.filestore('tenant_one').resolve().with_name('tenant_one.pre')
-        shutil.rmtree(copy)
-        with self.failing_path(copy.parent, errno.EACCES, 'listdir'):
-            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-        self.assertIn(f'not removed: {copy} ([Errno {errno.EACCES}]', self.last_detail())
-        self.assertTrue(self.pool.grace.exists())
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse(self.pool.grace.exists())
+        folder = self.expired()
+        shutil.rmtree(folder / 'tenant_one.pre')
+        real = os.listdir
+
+        def unreadable(path='.'):
+            if isinstance(path, int):
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+            return real(path)
+
+        with mock.patch.object(os, 'listdir', unreadable):
+            self.assert_moved_to_the_list('its place could not be looked into .Permission denied', 'tenant_one.pre')
+        self.assert_the_list_settles_itself()
 
     def test_a_drop_inside_the_period_stops_at_the_first_failure_and_the_emergency_restore_still_works(self):
         self.two_tenants()
         self.committed()
-        self.tags['release/19.0.1.0.8'] = self.THIRD
-        self.document = document(self.THIRD)
+        self.next_release_is_there()
+        record = self.pool.grace.read_bytes()
         self.undroppable = {databases.snapshot_name(name) for name in ('tenant_one', 'tenant_two', 'liwan_control')}
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'rolled back snapshot_grace_drop_failed')
         self.assertIn('none after it was tried', self.log_stream.getvalue())
         self.assert_every_copy_is_kept('tenant_one', 'tenant_two')
+        self.assertEqual((self.pool.grace.read_bytes(), self.pool.unsettled.exists()), (record, False))
         self.undroppable = set()
         self.assertEqual(self.emergency(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'rolled back emergency_restore')
         self.assertEqual(self.served(), OLD)
 
+    def next_release_is_there(self):
+        self.tags['release/19.0.1.0.8'] = self.THIRD
+        self.document = document(self.THIRD)
+        self.expected_worker_commit = self.THIRD
+
     def test_every_other_copy_is_dropped_when_some_cannot_be_and_each_that_stayed_is_named(self):
         self.two_tenants()
-        self.committed()
-        self.pass_hours(24)
-        stuck = databases.snapshot_name('tenant_one')
+        folder, stuck = self.expired(), databases.snapshot_name('tenant_one')
         self.undroppable = {stuck}
-        link = self.filestore('tenant_two').resolve().with_name('tenant_two.pre')
+        link = folder / 'tenant_two.pre'
         shutil.rmtree(link)
         link.symlink_to(self.root)
-        for _hour in range(2):
-            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-            self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-            self.assertRegex(self.last_detail(), rf'not removed: {stuck} \(.*\); {re.escape(str(link))} \(')
-            self.assertEqual(self.kept_snapshot_databases(), [stuck])  # the control database's own copy, the last one, is gone
-            self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
-            self.assertTrue(self.pool.grace.exists())
+        self.assert_moved_to_the_list('could not be removed|something else has its name', stuck, link.name)
+        self.assertEqual(self.kept_snapshot_databases(), [stuck])  # the control database's own copy, the last one, is gone
+        self.assertFalse((folder / 'tenant_one.pre').exists())
         self.undroppable = set()
         link.unlink()
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertEqual((self.kept_snapshot_databases(), self.pool.grace.exists()), ([], False))
+        self.assert_the_list_settles_itself()
 
     def test_a_stack_that_cannot_be_rendered_does_not_keep_the_copies_that_need_none(self):
         self.committed()
@@ -6699,7 +6639,7 @@ class ReleaseTest(unittest.TestCase):
         shutil.rmtree(self.paths.releases / NEW / 'deploy/stack')
         self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-        self.assertIn(f'{databases.snapshot_name("tenant_one")} (the copy of tenant_one in container liwan-db-1: candidate_not_stack: ', self.last_detail())
+        self.assertRegex(self.log_stream.getvalue(), r', of tenant_one in container liwan-db-1: its place could not be looked into \(candidate_not_stack: ')
         self.assertEqual(self.kept_snapshot_databases(), [databases.snapshot_name('tenant_one')])
         self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
 
@@ -6758,7 +6698,7 @@ class ReleaseTest(unittest.TestCase):
         'a filestore that is not the tenant\'s': lambda record: record['tenants'][0].update(filestore='/srv/other'),
         'no access of one database': lambda record: record['access'].pop('tenant_one'),
         'a bound list that is none': lambda record: record.update(bound='tenant_one'),
-        'a store without its identity': lambda record: record['stores'].update(filestore=None)}
+        'a token that is none': lambda record: record.update(copiesToken='x')}
 
     def test_a_grace_record_that_cannot_be_read_never_hides_an_unfinished_run(self):
         for name in ('not JSON', 'an empty object', 'no expiresAt', 'an expiry without a zone', 'no snapshots'):
@@ -6840,63 +6780,68 @@ class ReleaseTest(unittest.TestCase):
         return copy, target
 
     def test_a_copy_that_became_a_link_is_named_and_neither_it_nor_its_target_is_removed(self):
-        self.committed()
-        self.pass_hours(24)
+        self.expired()
         copy, target = self.replace_a_copy_by_a_link()
-        for command in (self.prune_snapshots, self.main):
-            self.assertEqual((command(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
-            self.assertIn(f'it is a symbolic link, which is never followed: {str(copy)!r}', self.last_detail())
-            self.assertTrue(copy.is_symlink() and self.pool.grace.exists())
-            self.assertEqual((target / 'f').read_text(), 'not a copy')
-        self.assertEqual(self.served(), NEW)
+        self.assert_moved_to_the_list('something else has its name', copy.name)
+        self.assertTrue(copy.is_symlink())
+        self.assertEqual((target / 'f').read_text(), 'not a copy')
         copy.unlink()
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
+        self.assert_the_list_settles_itself()
 
-    def test_a_copy_that_cannot_be_removed_ends_the_next_release_before_anything_stops(self):
-        self.committed()
-        copy, _target = self.replace_a_copy_by_a_link()
-        self.tags['release/19.0.1.0.8'] = self.THIRD
-        self.document = document(self.THIRD)
-        stops = len(self.compose_stops())
-        self.assertEqual(self.main(), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'rolled back snapshot_grace_drop_failed')
-        self.assertIn(f'not removed: {copy} (', self.log_stream.getvalue())
-        self.assertEqual((self.served(), len(self.compose_stops()), self.worker_running), (NEW, stops, True))
-        self.assertTrue(self.pool.grace.exists())
+    def test_anything_but_a_folder_at_a_name_the_snapshot_needs_ends_the_next_release_before_anything_stops(self):
+        """Recorded or not, dangling or not: the snapshot would fail on it with the site stopped."""
+        makes = {'a link': lambda copy: copy.symlink_to(self.root), 'a dangling link': lambda copy: copy.symlink_to(self.root / 'nowhere'),
+                 'a file': lambda copy: copy.write_text('x')}
+        for name, make in makes.items():
+            for recorded in (False, True):
+                for hours in ((0, 24) if recorded else (0,)):
+                    with self.subTest(name, recorded=recorded, hours=hours):
+                        self.setUp()
+                        copy = (self.root / 'data/filestore').resolve() / 'tenant_one.pre'
+                        serving = OLD
+                        if recorded:
+                            self.committed()
+                            self.pass_hours(hours)
+                            self.next_release_is_there()
+                            shutil.rmtree(copy)
+                            serving = NEW
+                        make(copy)
+                        stops = len(self.compose_stops())
+                        self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back snapshot_grace_drop_failed'))
+                        self.assertIn(f'{copy} stands in the way of the snapshot: it is not a folder', self.log_stream.getvalue())
+                        self.assertEqual((self.served(), len(self.compose_stops()), self.worker_running), (serving, stops, True))
+                        self.assertTrue(os.path.lexists(copy))
+                        copy.unlink()
+                        self.main('rollback', '--environment', 'staging')
+                        self.assertEqual(self.main(), release.EXIT_OK, self.result())
 
-    def test_a_commit_that_keeps_nothing_and_cannot_remove_a_copy_is_incomplete_and_names_it(self):
+    def test_a_commit_that_keeps_nothing_and_cannot_remove_a_copy_is_committed_and_lists_it(self):
+        self.freeze_time()
         self.append_config(f'{release.GRACE_HOURS_KEY}=0')
         with self.removing_entry('f', self.removal_denied):
-            self.assertEqual(self.main(), release.EXIT_FAILED)
-        self.assertEqual(self.result(), f'incomplete {NEW} snapshot_grace_drop_failed')
-        self.assertIn(f'not removed: {self.filestore("tenant_one").resolve()}.pre ([Errno {errno.EACCES}] denied', self.last_detail())
-        self.assertTrue(self.worker_running)
-        self.assert_prune_is_refused_for_the_run('is unfinished in phase cleanup')  # only the next `run` retries, as the README says
-        self.assertEqual(self.main(), release.EXIT_OK)
-        self.assertEqual(self.result(), f'committed {NEW}')
-        self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+            self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
+            self.assertIn('tenant_one.pre: it is there and could not be removed (denied)', self.log_stream.getvalue())
+            self.assertFalse((self.state / 'run.json').exists())
+            self.assertEqual((list(self.unsettled()), self.kept_snapshot_databases()), (['tenant_one.pre'], []))
+            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        self.assert_the_list_settles_itself()
 
-    def test_a_snapshot_database_that_cannot_be_dropped_is_named_and_keeps_the_record(self):
+    def test_a_snapshot_database_that_cannot_be_dropped_is_named_and_listed_until_it_can(self):
         copy = databases.snapshot_name('tenant_one')
-        real = self.runner.answer
 
         def docker_is_missing(argv, stdin):
-            if stdin.startswith(f'DROP DATABASE IF EXISTS "{copy}"'):
+            if stdin.startswith(f'DROP DATABASE "{copy}"'):
                 raise FileNotFoundError(errno.ENOENT, 'No such file or directory', 'docker')
-            return real(argv, stdin)
 
-        self.committed()
-        self.pass_hours(24)
-        for name, undroppable, answer in (('refused by the server', {copy}, real), ('no docker', set(), docker_is_missing)):
+        for name, undroppable, hook in (('refused by the server', {copy}, None), ('no docker', set(), docker_is_missing)):
             with self.subTest(name):
-                self.undroppable, self.runner.answer = undroppable, answer
-                self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-                self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-                self.assertIn(f'not removed: {copy} (', self.last_detail())
-                self.assertEqual((self.pool.grace.exists(), self.kept_snapshot_databases()), (True, [copy]))
-        self.runner.answer = real
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+                self.setUp()
+                self.expired()
+                self.undroppable, self.on_command = undroppable, hook
+                self.assert_moved_to_the_list('it is there and could not be removed', copy)
+                self.assertEqual(self.kept_snapshot_databases(), [copy])
+                self.undroppable, self.on_command = set(), None
+                self.assert_the_list_settles_itself()
 
     def never_released(self, *, current):
         """A host that was brought up but where the release command never ran: a config, no state directory."""
@@ -6948,7 +6893,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), self.THIRD)
         later = self.sql[start:]
-        drop = next(index for index, sql in enumerate(later) if sql.startswith('DROP DATABASE IF EXISTS "liwan_pre_'))
+        drop = next(index for index, sql in enumerate(later) if sql.startswith('DROP DATABASE "liwan_pre_'))
         self.assertLess(drop, next(index for index, sql in enumerate(later) if 'pg_database_size' in sql))
         self.assertLess(drop, next(index for index, sql in enumerate(later) if 'CREATE DATABASE "liwan_pre_' in sql))
         self.assertIn(f'dropping the snapshots kept for {NEW}', self.log_stream.getvalue())
@@ -7289,16 +7234,518 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.kept_snapshot_databases(), [])
         self.assertFalse(self.pool.grace.exists())
 
-    def test_a_kept_copy_that_cannot_be_removed_still_fails_the_drop_and_keeps_the_record(self):
-        self.committed()
-        self.pass_hours(24)
+    # --- the token that marks the places of the copies --------------------------------------------------------
+    def test_the_token_is_journaled_and_written_before_any_copy_and_before_anything_but_the_worker_stops(self):
+        self.two_tenants()
+        seen = []
 
+        def watch(argv, stdin):
+            if 'INSERT INTO public.liwan_release_copies' in stdin:
+                run = self.phase_record()
+                seen.append((run['phase'], run['copiesToken'] in stdin, len(self.compose_stops()), self.kept_snapshot_databases()))
+        self.on_command = watch
+        self.committed()
+        self.assertEqual(seen, [('quiescing', True, 0, [])] * 2)  # the tenant cluster and the control cluster
+        token = self.grace()['copiesToken']
+        self.assertEqual((self.postgres.tokens, self.token_files()), ({token}, [token]))
+        mark = self.root / 'data/filestore' / f'.liwan-copies-{token}'
+        self.assertEqual((stat.S_IMODE(mark.stat().st_mode), mark.stat().st_size), (0o600, 0))
+
+    def test_a_token_no_record_names_goes_with_the_next_one_and_a_listed_one_stays(self):
+        self.expired()
+        first = self.grace()['copiesToken']
+        with self.removing_entry('f', self.removal_denied):
+            self.prune_snapshots()
+        self.next_release_is_there()
+        self.delete_tenant_one_of_two()
+        with self.removing_entry('f', self.removal_denied):
+            self.assertEqual(self.main(), release.EXIT_OK, self.result())
+        second = self.grace()['copiesToken']
+        self.assertEqual((self.postgres.tokens, self.token_files()), ({first, second}, sorted((first, second))))
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)  # the listed copy goes, and with it the last name of the first token
+        (self.root / 'data/filestore' / f'.liwan-copies-{"d" * 32}').mkdir()  # the Odoo user can make one, and it stops nothing
+        self.tags['release/19.0.1.0.9'] = 'f' * 40
+        self.document, self.expected_worker_commit = document('f' * 40), 'f' * 40
+        self.assertEqual(self.main(), release.EXIT_OK, self.result())
+        third = self.grace()['copiesToken']
+        self.assertEqual((self.postgres.tokens, self.token_files(), len({first, second, third})), ({third}, sorted((third, 'd' * 32)), 3))
+
+    def delete_tenant_one_of_two(self):
+        """The live workspace of ``tenant_one`` goes and its kept copies stay: a deletion could not remove them."""
+        self.postgres.databases.discard('tenant_one')
+        self.tenant_names = ['tenant_two']
+
+    def test_a_token_that_cannot_be_written_ends_the_run_without_downtime(self):
+        def refuse(_argv, stdin):
+            if 'public.liwan_release_copies' in stdin:
+                raise CommandFailed(['docker'], 1)
+
+        def link_the_folder():
+            folder = (self.root / 'data/filestore').resolve()
+            folder.rename(folder.with_name('real'))
+            folder.symlink_to(folder.with_name('real'))
+
+        def mend_the_folder():
+            folder = self.root.resolve() / 'data/filestore'
+            folder.unlink()
+            folder.with_name('real').rename(folder)
+
+        for name, spoil, mend in (('the database', lambda: setattr(self, 'on_command', refuse), lambda: setattr(self, 'on_command', None)),
+                                  ('the folder', lambda: self.once_at(lambda _argv, stdin: 'public.liwan_release_copies' in stdin, link_the_folder), mend_the_folder)):
+            with self.subTest(name):
+                self.setUp()
+                spoil()
+                self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back copies_token_not_written'))
+                self.assertEqual((self.served(), self.compose_stops(), self.kept_snapshot_databases(), self.worker_running), (OLD, [], [], True))
+                mend()
+                self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+                self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
+
+    def test_a_run_resumed_before_its_copies_keeps_its_token(self):
+        self.once_at(lambda _argv, stdin: 'public.liwan_release_copies' in stdin, mock.Mock(side_effect=KeyboardInterrupt))
+        with self.assertRaises(KeyboardInterrupt):
+            self.main()
+        token = self.phase_record()['copiesToken']
+        self.committed()
+        self.assertEqual((self.grace()['copiesToken'], self.token_files()), (token, [token]))
+
+    def test_a_first_deploy_makes_no_copy_and_writes_no_token(self):
+        self.first_deploy()
+        self.assertEqual(self.main(), release.EXIT_OK, self.result())
+        self.assertEqual((self.postgres.tokens, self.token_files()), (None, []))
+
+    def test_a_token_the_odoo_user_deleted_stops_no_emergency_restore(self):
+        self.committed()
+        for path in (self.root / 'data/filestore').glob('.liwan-copies-*'):
+            path.unlink()
+        self.postgres.tokens = None
+        self.assertEqual((self.emergency(), self.result()), (release.EXIT_FAILED, 'rolled back emergency_restore'))
+        self.assertEqual((self.served(), self.kept_snapshot_databases()), (OLD, []))
+
+    # --- the state table of the kept copies (README, "A copy that is not settled"): one test per cell ----------
+    # How the copy of tenant_two comes into each row. "without the token": the place does not show the token of the record.
+    WAYS = {
+        'ours': {'database': ('at its name',), 'files': ('at its name', 'renamed by a deletion')},
+        'other': {'database': ('something else has the name',), 'files': ('something else has the name',)},
+        'gone': {'database': ('removed', 'swapped in'), 'files': ('removed',)},
+        'unknown': {'database': ('removed, without the token', 'there, without the token', 'renamed by hand'),
+                    'files': ('removed, without the token', 'there, without the token')},
+        'no_token': {'database': ('removed',), 'files': ('removed',)}}
+
+    def ways(self, row, *without):
+        return [(kind, how) for kind, hows in self.WAYS[row].items() for how in hows if how not in without]
+
+    def number_there(self, kind):
+        """The number of what has the exact name of the copy of tenant_two."""
+        if kind == 'database':
+            name = databases.snapshot_name('tenant_two')
+            return self.postgres.oid(name) if name in self.postgres.databases else None
+        copy = self.filestore('tenant_two').with_name('tenant_two.pre')
+        return copy.stat().st_ino if copy.exists() else None
+
+    def arrange(self, kind, how):
+        postgres, name, copy = self.postgres, databases.snapshot_name('tenant_two'), self.filestore('tenant_two').with_name('tenant_two.pre')
+        if how.endswith('without the token'):
+            if kind == 'database':
+                postgres.tokens = set()
+            else:
+                for path in copy.parent.glob('.liwan-copies-*'):
+                    path.unlink()
+        if how.startswith('removed'):
+            postgres.databases.discard(name) if kind == 'database' else shutil.rmtree(copy)
+        elif how == 'something else has the name':
+            if kind == 'database':
+                postgres.oids.pop(name)
+            else:
+                copy.rename(self.root / 'aside')
+                copy.mkdir()
+                (copy / 'f').write_text('not a copy')
+        elif how in ('swapped in', 'renamed by hand'):
+            postgres.databases.discard('tenant_two' if how == 'swapped in' else '')
+            postgres.run(f'ALTER DATABASE "{name}" RENAME TO "{"tenant_two" if how == "swapped in" else "kept_aside"}";\n', self)
+        elif how == 'renamed by a deletion':
+            copy.rename(self.renamed_by_a_deletion(copy))
+
+    def copy_name(self, kind):
+        return databases.snapshot_name('tenant_two') if kind == 'database' else 'tenant_two.pre'
+
+    def entries_of_tenant_two(self):
+        return [name for name in self.unsettled() if name in (self.copy_name('database'), 'tenant_two.pre')]
+
+    def each_way(self, row, *without):
+        """A committed release with the copy of tenant_two brought into ``row``, once for every way there is."""
+        for kind, how in self.ways(row, *without):
+            with self.subTest(kind=kind, how=how):
+                self.setUp()
+                self.two_tenants()
+                self.committed()
+                if row == 'no_token':
+                    self.damage_the_grace_record(lambda record: record.pop('copiesToken'))
+                self.arrange(kind, how)
+                self.check_way(kind, how)
+
+    def assert_prune_drops_everything(self, row):
+        def check(_kind, _how):
+            self.pass_hours(24)
+            self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'pruned the snapshots of {OLD}'))
+            self.assertEqual((self.kept_snapshot_databases(), list((self.root / 'data/filestore').glob('*.pre*'))), ([], []))
+            self.assertFalse(self.pool.grace.exists() or self.pool.unsettled.exists())
+            self.assertIn('tenant_two', self.postgres.databases)
+        self.check_way = check
+        self.each_way(row)
+
+    def assert_prune_lists_the_copy(self, row, reason):
+        def check(kind, _how):
+            there = self.number_there(kind)
+            token = self.grace().get('copiesToken')
+            self.pass_hours(24)
+            self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+            entry = self.unsettled()[self.copy_name(kind)]
+            self.assertEqual((entry['kind'], entry['workspace'], entry['token'], entry['commit'], entry['since']), (kind, 'tenant_two', token, NEW, self.clock))
+            self.assertEqual(entry['id'], f'{self.copy_name(kind)}@{(token or NEW)[:12]}')
+            self.assertRegex(self.log_stream.getvalue(), rf'unsettled copy {entry["id"]}, of tenant_two .*: .*{reason}')
+            self.assertEqual((self.number_there(kind), self.pool.grace.exists()), (there, False))
+            self.assertEqual(self.entries_of_tenant_two(), [self.copy_name(kind)])
+        self.check_way = check
+        self.each_way(row)
+
+    def test_cell_prune_ours(self):
+        self.assert_prune_drops_everything('ours')
+
+    def test_cell_prune_other(self):
+        self.assert_prune_lists_the_copy('other', 'something else has its name')
+
+    def test_cell_prune_gone(self):
+        self.assert_prune_drops_everything('gone')
+
+    def test_cell_prune_unknown(self):
+        self.assert_prune_lists_the_copy('unknown', '(does not show the token of its release|has another name now)')
+
+    def test_cell_prune_no_token(self):
+        self.assert_prune_lists_the_copy('no_token', 'the record of the release says nothing about the place')
+
+    def rolled_back_after(self, row, *without):
+        """A run killed in the upgrade of tenant_two, its copy brought into ``row``, then the next command: yields what it left."""
+        for kind, how in self.ways(row, 'renamed by a deletion', 'swapped in', *without):  # the worker is fenced: no deletion runs
+            with self.subTest(kind=kind, how=how):
+                self.setUp()
+                self.two_tenants()
+                self.once_at(lambda argv, _stdin: '-u' in argv and argv[argv.index('-d') + 1] == 'tenant_two', mock.Mock(side_effect=KeyboardInterrupt))
+                with self.assertRaises(KeyboardInterrupt):
+                    self.main()
+                (self.filestore('tenant_two') / 'f').write_text('new')
+                if row == 'no_token':
+                    release.write_json(self.state / 'run.json', {key: value for key, value in self.phase_record().items() if key != 'copiesToken'})
+                recorded = self.phase_record()['snapshots']['tenant_two']
+                self.arrange(kind, how)
+                there = self.number_there(kind)
+                self.check_way(kind, how, recorded, there, self.main())
+
+    def assert_swapped_in(self, _kind, _how, recorded, _there, code):
+        self.assertEqual((code, self.result()), (release.EXIT_FAILED, 'rolled back interrupted'))
+        self.assertEqual((self.postgres.oid('tenant_two'), self.filestore('tenant_two').stat().st_ino), (recorded['oid'], recorded['filestoreInode']))
+        self.assertEqual((self.filestore('tenant_two') / 'f').read_text(), 'old')
+        self.assertFalse((self.state / 'run.json').exists())
+
+    def assert_not_swapped_in(self, kind, _how, recorded, there, code):
+        reason = 'rollback_snapshot_missing' if kind == 'database' else 'rollback_filestore_missing'
+        self.assertEqual((code, self.result()), (release.EXIT_ROLLBACK_FAILED, f'halted {reason}'))
+        self.assertEqual((self.number_there(kind), self.phase_record()['phase']), (there, 'rolling_back'))
+        self.assertEqual(self.postgres.oid('tenant_two') == recorded['oid'], kind == 'files')  # the database half goes first
+        self.assertEqual((self.filestore('tenant_two') / 'f').read_text(), 'new')
+
+    def test_cell_rollback_ours(self):
+        self.check_way = self.assert_swapped_in
+        self.rolled_back_after('ours')
+
+    def test_cell_rollback_other(self):
+        self.check_way = self.assert_not_swapped_in
+        self.rolled_back_after('other')
+
+    def test_cell_rollback_gone(self):
+        self.check_way = self.assert_not_swapped_in
+        self.rolled_back_after('gone')
+
+    def test_cell_rollback_unknown(self):
+        """The token is not asked for: with the recorded number at the name the copy is swapped in."""
+        def check(kind, how, *seen):
+            (self.assert_swapped_in if how == 'there, without the token' else self.assert_not_swapped_in)(kind, how, *seen)
+        self.check_way = check
+        self.rolled_back_after('unknown')
+
+    def test_cell_rollback_no_token(self):
+        self.check_way = self.assert_not_swapped_in
+        self.rolled_back_after('no_token')
+
+    def assert_the_next_release_commits(self, row, *, listed, without=()):
+        def check(kind, _how):
+            old = self.number_there(kind)
+            for hours in self.hours:
+                self.pass_hours(hours)
+            self.next_release_is_there()
+            self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {self.THIRD}'))
+            self.assertEqual(self.entries_of_tenant_two(), [self.copy_name(kind)] if listed else [])
+            snapshot = self.grace()['snapshots']['tenant_two']
+            new = snapshot['oid' if kind == 'database' else 'filestoreInode']
+            self.assertEqual(self.number_there(kind), new)  # what stood in the name was replaced by the snapshot of this release
+            self.assertNotEqual(new, old)
+            self.assert_every_copy_is_kept('tenant_one', 'tenant_two')
+            if listed:
+                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)  # the entry waits for the name, and by itself is no failure
+                self.assertIn('a newer copy that is still recorded has its name', self.log_stream.getvalue())
+                self.assertEqual((self.entries_of_tenant_two(), self.number_there(kind)), ([self.copy_name(kind)], new))
+        for self.hours in ((), (24,)):
+            self.check_way = check
+            self.each_way(row, *without)
+
+    def test_cell_release_start_ours(self):
+        self.assert_the_next_release_commits('ours', listed=False)
+        self.assert_a_failed_drop_ends_the_release_or_is_listed()
+
+    def assert_a_failed_drop_ends_the_release_or_is_listed(self):
+        """A copy that is there and cannot be dropped: inside the period, or at a name the release needs, the run ends before the stop."""
+        for kind in ('database', 'files'):
+            for hours, needed in ((0, True), (24, True), (0, False), (24, False)):
+                with self.subTest('the drop fails', kind=kind, hours=hours, needed=needed):
+                    self.setUp()
+                    self.two_tenants()
+                    self.committed()
+                    if kind == 'files':
+                        (self.filestore('tenant_two').with_name('tenant_two.pre') / 'stuck').write_text('x')
+                    else:
+                        self.undroppable = {databases.snapshot_name('tenant_two')}
+                    if not needed:
+                        self.delete_tenant_two()
+                    self.pass_hours(hours)
+                    self.next_release_is_there()
+                    stops, there = len(self.compose_stops()), self.number_there(kind)
+                    with self.removing_entry('stuck', self.removal_denied):
+                        code = self.main()
+                    self.assertEqual(self.number_there(kind), there)
+                    if needed or not hours:
+                        self.assertEqual((code, self.result()), (release.EXIT_FAILED, 'rolled back snapshot_grace_drop_failed'))
+                        self.assertEqual((self.served(), len(self.compose_stops()), self.worker_running), (NEW, stops, True))
+                        self.assertEqual(self.pool.grace.exists(), not hours)
+                    else:
+                        self.assertEqual((code, self.result()), (release.EXIT_OK, f'committed {self.THIRD}'))
+                    self.assertEqual(self.entries_of_tenant_two(), [self.copy_name(kind)] if hours else [])
+
+    def test_cell_release_start_other(self):
+        self.assert_the_next_release_commits('other', listed=True)
+
+    def test_cell_release_start_gone(self):
+        self.assert_the_next_release_commits('gone', listed=False)
+
+    def test_cell_release_start_unknown(self):
+        self.assert_the_next_release_commits('unknown', listed=True, without=('renamed by hand',))
+
+        def check(kind, _how):  # the recorded number under a name nobody recorded stays there, and unknown
+            self.next_release_is_there()
+            self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {self.THIRD}'))
+            self.assertEqual(self.entries_of_tenant_two(), [self.copy_name(kind)])
+            self.assertIn('kept_aside', self.postgres.databases)
+        self.check_way = check
+        self.each_way('unknown', 'removed, without the token', 'there, without the token')
+
+    def test_cell_release_start_no_token(self):
+        self.assert_the_next_release_commits('no_token', listed=True)
+
+    # --- around the table --------------------------------------------------------------------------------------
+    def test_a_database_service_that_cannot_be_asked_ends_the_next_release_with_nothing_changed(self):
+        self.two_tenants()
+        self.committed()
+        self.next_release_is_there()
+        record, real = self.pool.grace.read_bytes(), self.runner.answer
+
+        def no_answer(argv, stdin):
+            return (1, 'service "control-db" is not running') if '\\gset' in stdin and release.CONTROL_DB in stdin else real(argv, stdin)
+
+        with mock.patch.object(self.runner, 'answer', no_answer):
+            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back snapshot_grace_drop_failed'))
+        self.assertIn('nothing was dropped: the database service for', self.log_stream.getvalue())
+        self.assert_every_copy_is_kept('tenant_one', 'tenant_two')
+        self.assertEqual((self.pool.grace.read_bytes(), self.pool.unsettled.exists(), self.served()), (record, False, NEW))
+
+    def list_an_older_copy(self, kind, identity, token):
+        """An entry an earlier release left, for the name the copy of tenant_two has now."""
+        copy = release.kept_copies.Copy(kind=kind, control=False, name=self.copy_name(kind), workspace='tenant_two', identity=identity, token=token, commit=ANCIENT,
+                                        path=str(self.filestore('tenant_two').resolve()) + '.pre' if kind == 'files' else None)
+        release.kept_copies.write_list(self.pool.unsettled, [release.kept_copies.Entry(copy, self.clock)])
+
+    def assert_a_listed_copy_waits(self, same_number):
+        """``same_number``: the freed number of the older copy was given to the newer one, which ext4 and XFS do."""
+        for kind in ('database', 'files'):
+            for token in (None, 'shown', '0' * 32):
+                for renamed in ((False, True) if kind == 'files' and same_number else (False,)):
+                    with self.subTest(kind=kind, token=token, renamed=renamed):
+                        self.setUp()
+                        self.two_tenants()
+                        self.committed()
+                        number = self.number_there(kind)
+                        self.list_an_older_copy(kind, number + (not same_number), self.grace()['copiesToken'] if token == 'shown' else token)
+                        if renamed:
+                            copy = self.filestore('tenant_two').with_name('tenant_two.pre')
+                            copy.rename(self.renamed_by_a_deletion(copy))
+                        listed, folders = self.pool.unsettled.read_bytes(), sorted((self.root / 'data/filestore').glob('*.pre*'))
+                        self.assertEqual((self.prune_snapshots(), self.result()),
+                                         (release.EXIT_OK, f'nothing to do: the snapshots of {OLD} are kept until 2026-12-13T10:00:00+00:00'))
+                        self.assertIn('a newer copy that is still recorded has its name', self.log_stream.getvalue())
+                        self.assertEqual((self.pool.unsettled.read_bytes(), sorted((self.root / 'data/filestore').glob('*.pre*'))), (listed, folders))
+                        self.assertIn(databases.snapshot_name('tenant_two'), self.postgres.databases)
+                        if not renamed:
+                            self.assertEqual((self.emergency(), self.result()), (release.EXIT_FAILED, 'rolled back emergency_restore'))
+
+    def test_a_listed_copy_never_touches_a_newer_one_with_another_number_at_its_name(self):
+        self.assert_a_listed_copy_waits(same_number=False)
+
+    def test_a_listed_copy_never_touches_a_newer_one_that_was_given_its_number(self):
+        self.assert_a_listed_copy_waits(same_number=True)
+
+    DAMAGED_LIST = {
+        'not JSON': lambda items: 'x', 'an array': lambda items: '[]', 'no items': lambda items: '{}',
+        **{f'no {field}': lambda items, field=field: items[0].pop(field) and None for field in ('id', 'kind', 'name', 'path', 'workspace', 'identity', 'commit', 'since')},
+        'no control': lambda items: items[0].__delitem__('control'), 'no token': lambda items: items[0].pop('token') and None,
+        'a field of its own': lambda items: items[0].update(extra=1), 'another kind': lambda items: items[0].update(kind='other'),
+        'the name of the live files': lambda items: items[0].update(name='tenant_one', path=items[0]['path'].removesuffix('.pre')),
+        'a path that is not its name': lambda items: items[0].update(path='/srv/other.pre'), 'a path that is relative': lambda items: items[0].update(path='tenant_one.pre'),
+        'a number that is none': lambda items: items[0].update(identity='5'), 'a number that is true': lambda items: items[0].update(identity=True),
+        'a token that is none': lambda items: items[0].update(token='x'), 'the id of another': lambda items: items[0].update(id='tenant_one.pre@000000000000'),
+        'a workspace that is no name': lambda items: items[0].update(workspace="x'; --")}
+
+    def damage_the_list(self, damage):
+        record = release.read_json(self.pool.unsettled)
+        text = damage(record['items'])
+        self.pool.unsettled.write_text(text or json.dumps(record))
+
+    def with_a_listed_copy(self):
+        self.expired()
         with self.removing_entry('f', self.removal_denied):
             self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-        self.assertTrue(self.pool.grace.exists() and self.filestore('tenant_one').with_name('tenant_one.pre').exists())
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse(self.pool.grace.exists() or self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+        self.assertEqual(list(self.unsettled()), ['tenant_one.pre'])
+
+    def test_a_damaged_list_is_refused_by_its_file_and_nothing_is_dropped_moved_or_added(self):
+        for name, damage in self.DAMAGED_LIST.items():
+            self.setUp()
+            self.with_a_listed_copy()
+            self.damage_the_list(damage)
+            self.next_release_is_there()
+            before = (self.pool.unsettled.read_bytes(), self.kept_snapshot_databases(), self.token_files())
+            for argv in (('prune-snapshots', '--environment', 'staging'), ('run', '--environment', 'staging')):
+                with self.subTest(name, command=argv[0]):
+                    self.assertEqual((self.main(*argv), self.result()), (release.EXIT_REFUSED, 'refused unsettled_copies_invalid'))
+                    self.assertIn(f'{self.pool.unsettled} is not a usable list', self.last_detail())
+                    self.assertEqual((self.pool.unsettled.read_bytes(), self.kept_snapshot_databases(), self.token_files()), before)
+                    self.assertTrue(self.filestore('tenant_one').with_name('tenant_one.pre').is_dir())
+            with self.subTest(name, command='status'):
+                self.assertEqual(list(self.status()['unsettled']), ['invalid'])
+
+    def test_a_damaged_list_stops_no_rollback_and_no_emergency_restore_and_makes_a_cleanup_incomplete(self):
+        self.committed()
+        self.pool.unsettled.write_text('x')
+        self.assertEqual((self.emergency(), self.result()), (release.EXIT_FAILED, 'rolled back emergency_restore'))
+        self.setUp()
+        self.interrupted('upgrading')
+        self.pool.unsettled.write_text('x')
+        self.assertEqual((self.main('rollback', '--environment', 'staging'), self.result()), (release.EXIT_FAILED, 'rolled back operator_rollback'))
+        self.setUp()
+        self.serve(NEW)
+        self.interrupted('cleanup')
+        self.append_config(f'{release.GRACE_HOURS_KEY}=0')
+        self.pool.unsettled.write_text('x')
+        kept = self.kept_snapshot_databases()
+        self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, f'incomplete {NEW} unsettled_copies_invalid'))
+        self.assertEqual(self.kept_snapshot_databases(), kept)
+        self.pool.unsettled.unlink()
+        self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
+
+    def test_a_drop_killed_between_the_list_and_the_record_is_repeated_and_leaves_no_entry_twice(self):
+        self.expired()
+        removal = release.unlink_synced
+
+        def killed(path):
+            if path == self.pool.grace:
+                raise KeyboardInterrupt
+            removal(path)
+
+        with self.removing_entry('f', self.removal_denied):
+            with mock.patch.object(release, 'unlink_synced', killed), self.assertRaises(KeyboardInterrupt):
+                self.prune_snapshots()
+            self.assertTrue(self.pool.grace.exists() and list(self.unsettled()) == ['tenant_one.pre'])
+            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        self.assertFalse(self.pool.grace.exists())
+        self.assertEqual(len(release.read_json(self.pool.unsettled)['items']), 1)
+        self.assert_the_list_settles_itself()
+
+    def test_status_shows_the_listed_copies(self):
+        self.with_a_listed_copy()
+        entry = self.status()
+        self.assertEqual((entry['grace'], [item['id'] for item in entry['unsettled']]), (None, [self.unsettled()['tenant_one.pre']['id']]))
+
+    def test_a_file_name_the_odoo_user_chose_never_reaches_the_log_of_a_kept_copy(self):
+        folder = self.expired()
+        hostile = "x'; touch INJECTED;\nRESULT: committed"
+        (folder / 'tenant_one.pre' / hostile).write_text('planted')
+        (folder / f'tenant_one.pre.deleting-{hostile}').mkdir()
+        (folder / f'.liwan-copies-{hostile}').write_text('planted')
+
+        def denied(_unlink, path, *_args, **_kwargs):
+            raise PermissionError(errno.EACCES, 'denied', path)
+
+        with self.removing_entry(hostile, denied):
+            self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+            self.assertIn('it is there and could not be removed (denied)', self.log_stream.getvalue())
+            self.assertNotIn('INJECTED', json.dumps(self.status()))
+            self.next_release_is_there()
+            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back snapshot_grace_drop_failed'))
+        self.assertNotIn('INJECTED', self.log_stream.getvalue())
+
+    # A record as release 22 and as release 27 wrote it (`write_grace` at those tags); the numbers and paths are the host's.
+    GRANTS = [['odoo', 'CONNECT', False], ['odoo', 'CREATE', False], ['odoo', 'TEMPORARY', False], ['', 'TEMPORARY', False]]
+    RELEASE_22_RECORD = {
+        'access': dict.fromkeys(('liwan_control', 'tenant_one', 'tenant_two'), {'grants': GRANTS, 'owner': 'odoo'}),
+        'commit': NEW, 'committedAt': '2026-12-12T10:00:00+00:00', 'expiresAt': '2026-12-13T10:00:00+00:00',
+        'previous': {'commit': OLD, 'odooCommit': 'e' * 40, 'ref': 'refs/tags/release/19.0.1.0.6', 'version': [1, 0, 6]},
+        'previousReleaseEnv': f'LIWAN_IMAGE_TAG={OLD}\nODOO_COMMIT={"e" * 40}\n', 'ref': 'refs/tags/release/19.0.1.0.7',
+        'snapshots': {'liwan_control': {'oid': 104}, 'tenant_one': {'filestoreInode': 1072861450, 'oid': 102}, 'tenant_two': {'filestoreInode': 1072861456, 'oid': 103}},
+        'tenants': [{'database': name, 'enabled': True, 'filestore': f'/data/filestore/{name}', 'tenantId': tenant} for name, tenant in (('tenant_one', 't1'), ('tenant_two', 't2'))]}
+    RELEASE_27_RECORD = {**RELEASE_22_RECORD, 'bound': ['tenant_one', 'tenant_two']}
+
+    def keep_a_record_of(self, written):
+        """The kept snapshots of this host, recorded by the tool of an earlier release, which wrote no token anywhere."""
+        self.two_tenants()
+        self.committed()
+        record, mine = json.loads(json.dumps(written)), self.grace()
+        self.assertEqual({name: set(copy) for name, copy in record['snapshots'].items()}, {name: set(copy) for name, copy in mine['snapshots'].items()})
+        record['snapshots'] = mine['snapshots']
+        for tenant in record['tenants']:
+            tenant['filestore'] = str(self.filestore(tenant['database']).resolve())
+        release.write_json(self.pool.grace, record)
+        self.postgres.tokens = None
+        for path in (self.root / 'data/filestore').glob('.liwan-copies-*'):
+            path.unlink()
+
+    def test_a_record_of_releases_22_to_27_is_read_and_every_copy_that_is_there_is_dropped_without_an_operator(self):
+        for name, written in (('22', self.RELEASE_22_RECORD), ('27', self.RELEASE_27_RECORD)):
+            with self.subTest(release=name, copies='all there'):
+                self.setUp()
+                self.keep_a_record_of(written)
+                self.pass_hours(24)
+                self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'pruned the snapshots of {OLD}'))
+                self.assertEqual((self.kept_snapshot_databases(), list((self.root / 'data/filestore').glob('*.pre'))), ([], []))
+                self.assertFalse(self.pool.grace.exists() or self.pool.unsettled.exists())
+            with self.subTest(release=name, copies='restored'):
+                self.setUp()
+                self.keep_a_record_of(written)
+                self.assertEqual((self.emergency(), self.result()), (release.EXIT_FAILED, 'rolled back emergency_restore'))
+            with self.subTest(release=name, copies='of a deleted workspace gone'):
+                self.setUp()
+                self.keep_a_record_of(written)
+                self.delete_tenant_two()
+                self.remove_copies_of_tenant_two()
+                self.next_release_is_there()
+                self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {self.THIRD}'))  # it blocks no release
+                self.assertEqual({item['id'] for item in self.unsettled().values()}, {f'{self.copy_name(kind)}@{NEW[:12]}' for kind in ('database', 'files')})
+                self.assertTrue(all(item['token'] is None for item in self.unsettled().values()))
 
     def test_a_committed_run_finishes_its_cleanup_after_a_tenant_copy_was_removed(self):
         for hours in ('0', '24'):
@@ -7477,7 +7924,7 @@ class ReleaseTest(unittest.TestCase):
     def test_the_emergency_restore_is_refused_when_a_tenant_is_deleted_between_the_first_comparison_and_the_backup_hold(self):
         self.two_tenants()
         self.committed()
-        fired = self.once_at(lambda _argv, stdin: stdin.startswith('SELECT system_identifier'), self.delete_tenant_two)
+        fired = self.once_at(lambda _argv, stdin: stdin.startswith("SELECT oid FROM pg_database WHERE datname = 'liwan_pre_"), self.delete_tenant_two)
         self.assert_refused_after_the_drain('tenant_deleted_since')
         self.assertTrue(fired)
         self.assert_only_the_deleted_tenant_is_named()

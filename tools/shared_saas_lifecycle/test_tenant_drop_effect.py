@@ -19,7 +19,7 @@ import unittest
 from unittest import mock
 import uuid
 
-from deploy.release import databases as release_copies
+from deploy.release import databases as release_copies, kept_copies
 from tools.shared_saas_lifecycle import tenant_drop_effect as effect
 from tools.shared_saas_lifecycle import tenant_drop_files as files
 from tools.shared_saas_lifecycle.odoo_effect import EffectError
@@ -1071,6 +1071,101 @@ class RealDropTests(unittest.TestCase):
         shutil.rmtree(self.root / 'data')
         with self.assertRaisesRegex(EffectError, '^path_invalid$'):
             self.run_stage('verify')
+
+    # ---- what a deletion does to the copies a release recorded (deploy/release/README.md, "A copy that is not settled") ----
+    TOKEN = 'a' * 32
+
+    def recorded_copies(self, token=TOKEN):
+        """A workspace with both copies of a release, in places that show its token; the copies as the release recorded them."""
+        self.create_tenant()
+        self.create_filestore()
+        store = self.root / 'data' / 'filestore'
+        self.cluster.sql('postgres', release_copies.write_token_sql(self.TOKEN, set()))
+        self.addCleanup(self.cluster.sql, 'postgres', f'DROP TABLE IF EXISTS {release_copies.COPIES_TOKEN_TABLE}')
+        kept_copies.write_token_file(store, self.TOKEN, set())
+        snapshot, copy = self.create_snapshot(), self.create_copy_of_files('.pre')
+        oid = int(self.cluster.sql('postgres', f"SELECT oid FROM pg_database WHERE datname = '{snapshot}'"))
+        record = {'commit': 'b' * 40, 'snapshots': {self.database: {'oid': oid, 'filestoreInode': copy.stat().st_ino}}, **({'copiesToken': token} if token else {})}
+        return kept_copies.recorded(record, [{'database': self.database, 'filestore': str(store / self.database), 'control': False}])
+
+    def rows(self, copies):
+        """The state the next prune finds each copy in: the database, then the files."""
+        database, files = copies
+        answer = self.cluster.sql('postgres', release_copies.look_up_sql(database.workspace, database.identity, database.token))
+        token, at_name, renamed = release_copies.looked_up(answer)
+        return [kept_copies.state(database, kept_copies.Seen(token, at_name, renamed=renamed)), kept_copies.state(files, kept_copies.look_at_files(files))]
+
+    def remove_the_copies(self):
+        self.cluster.sql('postgres', release_copies.drop_snapshot_sql(release_copies.snapshot_name(self.database)))
+        shutil.rmtree(self.root / 'data' / 'filestore' / f'{self.database}.pre')
+
+    def lose_the_tokens(self):
+        self.cluster.sql('postgres', f'DROP TABLE {release_copies.COPIES_TOKEN_TABLE}')
+        (self.root / 'data' / 'filestore' / (release_copies.COPIES_TOKEN_PREFIX + self.TOKEN)).unlink()
+
+    def delete_the_workspace(self, state):
+        """Both stages answer ``state`` for the copy, and ``finish`` may complete: nothing remains."""
+        self.assertEqual(self.run_stage('drop_database')['copies']['release_snapshot']['state'], 'absent' if state == 'absent' else 'dropped')
+        self.assertEqual(self.run_stage('remove_filestore')['copies']['filestore_pre']['state'], state)
+        self.assertEqual(self.remaining(), [])
+
+    def test_cell_deletion_ours(self):
+        copies = self.recorded_copies()
+        self.assertEqual(self.rows(copies), [kept_copies.OURS] * 2)
+        self.delete_the_workspace('removed')
+        self.assertEqual(self.rows(copies), [kept_copies.GONE] * 2)
+
+    def test_cell_deletion_other(self):
+        for token_shown, after in ((True, kept_copies.GONE), (False, kept_copies.UNKNOWN)):
+            with self.subTest(token_shown=token_shown):
+                self.setUp()
+                copies = self.recorded_copies()
+                (self.root / 'data' / 'filestore' / f'{self.database}.pre').rename(self.root / 'aside')
+                self.create_copy_of_files('.pre')
+                self.create_snapshot()  # replaces the recorded one
+                self.assertEqual(self.rows(copies), [kept_copies.OTHER] * 2)
+                if not token_shown:
+                    self.lose_the_tokens()
+                self.delete_the_workspace('removed')  # by name: the name is this workspace's
+                self.assertEqual(self.rows(copies), [after] * 2)
+
+    def test_cell_deletion_gone(self):
+        copies = self.recorded_copies()
+        self.remove_the_copies()
+        self.assertEqual(self.rows(copies), [kept_copies.GONE] * 2)
+        self.delete_the_workspace('absent')
+        self.assertEqual(self.rows(copies), [kept_copies.GONE] * 2)
+
+    def test_cell_deletion_unknown(self):
+        with self.subTest('the copies are there'):
+            copies = self.recorded_copies()
+            self.lose_the_tokens()
+            self.assertEqual(self.rows(copies), [kept_copies.UNKNOWN] * 2)
+            self.delete_the_workspace('removed')
+            self.assertEqual(self.rows(copies), [kept_copies.UNKNOWN] * 2)
+        with self.subTest('filestore/ is missing'):
+            self.setUp()
+            self.recorded_copies()
+            self.run_stage('drop_database')
+            store = self.root / 'data' / 'filestore'
+            store.rename(self.root / 'not-mounted')
+            for stage in ('remove_filestore', 'verify'):
+                with self.assertRaisesRegex(EffectError, '^path_invalid$'):
+                    self.run_stage(stage)
+        with self.subTest('another cluster, and an empty filestore/ made anew'):
+            self.setUp()
+            copies = self.recorded_copies()
+            self.remove_the_copies()
+            self.lose_the_tokens()
+            self.delete_the_workspace('absent')  # the known limit: it cannot tell, and the release still names both copies
+            self.assertEqual(self.rows(copies), [kept_copies.UNKNOWN] * 2)
+
+    def test_cell_deletion_no_token(self):
+        copies = self.recorded_copies(token=None)
+        self.assertEqual(self.rows(copies), [kept_copies.OURS] * 2)
+        self.remove_the_copies()
+        self.delete_the_workspace('absent')
+        self.assertEqual(self.rows(copies), [kept_copies.UNKNOWN] * 2)
 
     # ---- filestore, side files, backups, restore copies ---------------------------------------------------
 
