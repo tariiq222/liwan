@@ -2044,7 +2044,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 42,
+      "line": 44,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
@@ -2470,7 +2470,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 181,
+      "line": 204,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -2507,7 +2507,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 238,
+      "line": 261,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_set_error",
