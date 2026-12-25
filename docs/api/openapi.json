@@ -76770,6 +76770,14 @@
         ],
         "type": "object"
       },
+      "HrLeaveApprovalModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "manager_then_hr",
+          "hr_only"
+        ],
+        "type": "string"
+      },
       "HrLeaveApprovalProcessSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -76979,6 +76987,24 @@
         ],
         "type": "object"
       },
+      "HrLeaveApproveSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_state": {
+            "enum": [
+              "confirm",
+              "validate1",
+              "validate"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_state"
+        ],
+        "type": "object"
+      },
       "HrLeaveBalanceListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -77089,7 +77115,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
           "hr.leave_approved",
-          "hr.leave_refused"
+          "hr.leave_refused",
+          "hr.leave_awaits_first_approval",
+          "hr.leave_awaits_final_approval"
         ],
         "type": "string"
       },
@@ -77111,7 +77139,9 @@
           "kind": {
             "enum": [
               "hr.leave_approved",
-              "hr.leave_refused"
+              "hr.leave_refused",
+              "hr.leave_awaits_first_approval",
+              "hr.leave_awaits_final_approval"
             ],
             "type": "string"
           },
@@ -77520,6 +77550,27 @@
         ],
         "type": "object"
       },
+      "HrLeaveRefuseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_state": {
+            "enum": [
+              "confirm",
+              "validate1",
+              "validate"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_state"
+        ],
+        "type": "object"
+      },
       "HrLeaveRequestCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -77781,6 +77832,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "approval_mode": {
+            "enum": [
+              "manager_then_hr",
+              "hr_only"
+            ],
+            "type": "string"
+          },
           "cancellation_policy": {
             "enum": [
               "manager_approval",
@@ -77805,6 +77863,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "approval_mode": {
+            "enum": [
+              "manager_then_hr",
+              "hr_only"
+            ],
+            "type": "string"
+          },
           "cancellation_policy": {
             "enum": [
               "manager_approval",
@@ -77821,6 +77886,7 @@
         },
         "required": [
           "cancellation_policy",
+          "approval_mode",
           "revision"
         ],
         "type": "object"

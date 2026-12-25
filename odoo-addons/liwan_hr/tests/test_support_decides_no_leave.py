@@ -51,8 +51,10 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
         self._as_manager()
         seen = self.shown(leave)
         self.assertTrue(seen['can_approve'] and seen['can_refuse'])
-        approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {})
-        self.assertEqual((approved.status_code, approved.json()['state']), (200, 'validate'), approved.text)
+        # Nobody manages the employee, so HR gives both approvals of the default mode.
+        for expected, state in (('confirm', 'validate1'), ('validate1', 'validate')):
+            approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': expected})
+            self.assertEqual((approved.status_code, approved.json().get('state')), (200, state), approved.text)
 
     def test_an_approved_leave_is_neither_refused_nor_cancelled_by_support(self):
         leave = self._approved_leave()
