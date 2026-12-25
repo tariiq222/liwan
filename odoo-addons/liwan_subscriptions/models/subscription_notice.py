@@ -90,7 +90,7 @@ TEAM_SUBJECTS = {
 # What the seller's bell can say: the customer's kinds plus the events only the seller needs.
 SELLER_EVENTS = (
     *CUSTOMER_TEXTS, *TEAM_TEXTS, 'activated', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
-    'refund_ignored', 'refund_old_period', 'charge_failed',
+    'refund_ignored', 'refund_old_period', 'charge_failed', 'owed_invoice_paid',
 )
 
 
