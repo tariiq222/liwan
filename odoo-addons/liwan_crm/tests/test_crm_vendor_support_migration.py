@@ -178,7 +178,7 @@ class TestCrmVendorSupportMigration(LiwanCrmCase):
         leads = self.env['crm.lead'].union(*(
             self.make_lead(self.support, self.other_company, contact_name=name) for name in ('First', 'Second')
         ))
-        with self.assertLogs('odoo', 'WARNING') as logs:
+        with self.assertLogs('post_vendor_support_records', 'WARNING') as logs:
             self.migrate()
         self.assertTrue(any(f'nobody can assign 2 leads vendor support held in {self.other_company.name}' in line for line in logs.output))
         self.assertFalse(leads.user_id or leads.filtered('liwan_awaiting_distribution'))

@@ -276,7 +276,7 @@ class TestOpportunityMeetings(LiwanCrmCase):
         )
         self.env.invalidate_all()
         self.env.registry.clear_cache()
-        with self.assertLogs('odoo', 'WARNING') as logs:
+        with self.assertLogs('post_vendor_support_participants', 'WARNING') as logs:
             self.assert_migrated_once(meeting, (self.rep, nobody, self.rep2 | self.manager, [self.manager.id, self.rep2.id]))
             self.assert_migrated_once(outside, (self.rep, nobody, self.manager, [self.manager.id, self.rep2.id]))
             self.assert_migrated_once(unmanaged, (self.rep, support, self.rep2 | support, [support.id, self.rep2.id]))
