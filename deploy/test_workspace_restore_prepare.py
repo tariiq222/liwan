@@ -524,7 +524,7 @@ class Host:
             for container, here in (('/var/lib/odoo', self.root / 'data'), ('/opt/odoo', self.root / 'code' / 'odoo'),
                                     ('/opt/liwan', self.root / 'code' / 'liwan')):
                 arguments = [value.replace(container, str(here)) for value in arguments]
-            environment = None
+            environment = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}  # as deploy/odoo/Dockerfile sets it
         given = {key: kwargs[key] for key in ('input', 'stdin') if kwargs.get(key) is not None} or {'stdin': subprocess.DEVNULL}
         return subprocess.run([program, *arguments], **given, capture_output=True, text=True, check=False, env=environment)
 
@@ -598,9 +598,12 @@ class PrepareCase(unittest.TestCase):
     @classmethod
     def capture(cls, store, captured_at: datetime, kind: str = 'hourly', *, tenant: str = TENANT, database: str = LIVE):
         storage = cls.storage()
+        # The clients beside the server's own initdb. A capture runs a client by its resolved path, and on Debian and Ubuntu
+        # /usr/bin/pg_dump and /usr/bin/psql link to pg_wrapper, which picks its program by the name it is called by.
+        pg_dump = Path(POSTGRES['initdb']).parent / 'pg_dump'
         source = CaptureSource(
             db_name=database, bucket=storage.capture_bucket(cls.live_files) if storage else DirectoryBucket(cls.live_files),
-            pg_dump=Path(PG_DUMP), pg_host=str(cls.cluster.socket), pg_port=cls.cluster.port, pg_user='postgres',
+            pg_dump=pg_dump, pg_host=str(cls.cluster.socket), pg_port=cls.cluster.port, pg_user='postgres',
             attachment_storage=storage and storage.source)
         return capture(store=store, tenant=tenant, source=source, kind=kind, work_root=cls.fixture / 'work', keyring=cls.keyring,
                        now=captured_at, runner=subprocess.run)
