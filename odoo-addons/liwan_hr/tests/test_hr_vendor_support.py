@@ -26,7 +26,7 @@ from odoo.addons.liwan_hr.models.hr_employee import LEAVE_MANAGER_MARKER
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SUPPORT_PASSWORD = 'hr_support_pass_123'
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.28.0' / 'post-vendor-support-groups.py'
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.29.0' / 'post-vendor-support-groups.py'
 CONTENT_ROUTES = (
     '/api/v1/hr/employees', '/api/v1/hr/departments', '/api/v1/hr/leave/settings', '/api/v1/hr/warnings',
     '/api/v1/hr/insurance/plans', '/api/v1/hr/payroll/runs', '/api/v1/hr/expenses/settings',
@@ -1078,7 +1078,7 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         spec = importlib.util.spec_from_file_location('post_vendor_support_groups', MIGRATION)
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)
-        migration.migrate(self.env.cr, '19.0.1.27.0')
+        migration.migrate(self.env.cr, '19.0.1.28.0')
         self.env.invalidate_all()
         self.assertEqual({leave_type: leave_type.responsible_ids for leave_type in types}, stored)
         self.assertEqual(self.annual.responsible_ids, officers)

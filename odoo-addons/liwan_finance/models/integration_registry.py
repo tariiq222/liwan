@@ -4,13 +4,14 @@ from odoo import api, models
 from odoo.addons.liwan_finance.models import invoice_paid_event
 from odoo.addons.liwan_finance.serializers.zatca import dump_zatca_readiness
 
+SCOPE_PAID_INVOICES_READ = 'finance.paid_invoices.read'
 ZATCA_PROVIDER = 'zatca'
 ZATCA_SETTINGS_PATH = '/settings/apps/finance#zatca'
 
 
 class LiwanFinanceIntegrationRegistry(models.AbstractModel):
-    """ZATCA in the integrations service (an external provider whose status finance derives from its journals) and the
-    event type finance emits."""
+    """ZATCA in the integrations service (an external provider whose status finance derives from its journals), the
+    event type finance emits and the key scope of its machine route."""
     _inherit = 'liwan.integration.registry'
 
     @api.model
@@ -36,6 +37,15 @@ class LiwanFinanceIntegrationRegistry(models.AbstractModel):
     def _liwan_event_type_definitions(self):
         return super()._liwan_event_type_definitions() + (
             {'type': invoice_paid_event.EVENT_TYPE, 'owner': 'liwan_finance', 'feature': 'finance.enabled'},
+        )
+
+    @api.model
+    def _liwan_key_scope_definitions(self):
+        return super()._liwan_key_scope_definitions() + (
+            {
+                'key': SCOPE_PAID_INVOICES_READ, 'owner': 'liwan_finance', 'feature': 'finance.enabled',
+                'browser_safe': False, 'binding_model': None, 'needs_customer': False,
+            },
         )
 
     @api.model

@@ -71,6 +71,23 @@ The console's build assets are the only responses its edge lets a browser store 
 immutable` for `/_nuxt/*` except `/_nuxt/builds/*`): their names carry the content hash and change with every
 release, and the document that names them stays `no-store`. Everything else the console serves is `no-store`.
 
+### Platform host
+
+The Liwan instance calls the control plane through a host of its own (`CONTROL_PLATFORM_DOMAIN`,
+`deploy/control-plane/Caddyfile.platform.snippet`), open only to the addresses in `LIWAN_PLATFORM_ALLOW`:
+
+| Zone | Paths | Events / minute | Why |
+| --- | --- | --- | --- |
+| `liwan_platform` | every request from a listed address | 1200 | signed events and platform API calls, all from one address |
+
+An unlisted address is answered 404 before this zone, so it can neither spend the budget nor learn that the host exists. The one
+listed address carries two flows, so the budget holds both. The platform center makes a few calls for each page a staff member
+opens. The events are the larger flow: the sender posts them one after another (at most 20 for each endpoint in a run, and the
+next run starts at once), so an outage of the control plane ends in a backlog sent as fast as the answers come. 1200 a minute is
+one call every 50 ms, more than that sender should reach with a new connection for each event, and the same budget as the other hook
+zones for the same reason. A refused event is not lost: 429 counts as a failed attempt and is retried after a minute, within 24
+hours. The bound still stops a runaway caller; the signature, not this limit, protects the API from a forged one.
+
 ## Authentication client identity
 
 Odoo behind the guard keeps `proxy_mode=False` and sees the guard's address: the edge and the guard answer 403 to a client

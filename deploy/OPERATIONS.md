@@ -65,7 +65,7 @@ dedicated customer is an environment (one pool, one tenant) behind the same guar
 
 - Structure is chosen by two values, exactly `true` or `false`, that `deploy/stack/render.py` reads before compose does:
   `LIWAN_STACK_COMMERCIAL_EDGE` (the public commercial host, the customer BFF and the vendor console host: the three control
-  networks, the control CA mount and the two Caddy snippets) and `LIWAN_STACK_DB_HOST_LINK` (the tenant database's loopback port
+  networks, the control CA mount and the three Caddy snippets) and `LIWAN_STACK_DB_HOST_LINK` (the tenant database's loopback port
   and `db_host` network for the release path's `pg_dump`). A missing, unknown or non-boolean toggle stops the render.
 - `LIWAN_RELEASE_TAG_POLICY` is `highest` (the environment follows the highest release tag) or `explicit` (it applies only the tag
   `release.py run --tag` gives); an environment is any `/etc/liwan-release/<name>.env`, there is no fixed list of names.
@@ -633,9 +633,12 @@ special file in a backup directory and refuses a symlinked `database.dump`.
 A run takes a non-blocking `flock` on `<db_name>.lock` and holds it until it
 exits, on every path including failure. A second run for the same database,
 whatever its store, is refused at once with `another backup of database
-<db_name> is already running (lock <path>); refusing a concurrent run` and exit
-code 2. Runs for different databases do not wait on each other. The lock is
-released if the process dies.
+<db_name> is already running (lock <path>); refusing a concurrent run`, the
+reason `backup_in_progress` in its JSON and exit code 75 (busy: try again
+later). The scheduled run reports such a database as busy: it raises no
+`backup_failed`, and a daily copy that is due stays owed for the next run. Runs
+for different databases do not wait on each other. The lock is released if the
+process dies.
 
 The lock file lives in `/run/liwan-backup-locks/` (`LIWAN_BACKUP_LOCK_DIR`
 overrides it for a caller that is not root, and an unset, unusable default is
@@ -800,7 +803,7 @@ timeouts and independent checks separate. A tenant's binding comes from the publ
 the schedule. Retirement removes it. A failed source does not prevent work on the remaining sources.
 
 Daily capture is due at 02:15 UTC (05:15 Riyadh), once per source and UTC date. A release hold defers it. A confirmed
-temporary storage failure permits one retry on a later tick that day. A permanent error, unclear interrupted attempt or
+temporary storage failure permits one retry on a later tick that day. A disk without room (`storage_insufficient`) leaves the copy owed, with an alert each time. Any other permanent error, unclear interrupted attempt or
 exhausted retry requires inspection. A missed UTC date is recorded separately. If delivery fails or is interrupted, a later run retries the dated notification. The next day's capture does not repair a missed day. Keep the state directory
 between invocations. The remote daily timestamp is checked so a second tick need not take a duplicate. A cleanup failure
 is reported separately. Freshness is measured after an attempt even when capture fails, within the service's time budget.
@@ -863,6 +866,29 @@ and its ciphertext at once. Ciphertext is uploaded in parts of up to 32 MiB (at 
 10,000 parts). A keyed HMAC binds the tenant, backup kind, timestamp, digests and
 lengths. The manifest carries this tag and is written last. Test multipart completion and its
 no-overwrite condition against the selected provider before scheduling captures.
+
+### On-demand backup of one workspace
+
+A person with the grant can ask the control plane for a backup of one workspace now. The shared worker passes the request to
+`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled hourly capture for that workspace alone
+(`tools/shared_saas_lifecycle/tenant_backup_effect.py`, behind the effect gate with `--scope backup`). It reads the environment file of the scheduled
+backup, writes to the same store as an `hourly` copy and takes the same locks. The scheduled run prunes the copy by the same 7-day rule.
+It prunes nothing, writes no run record, daily state or report, and never holds the prune key. Installation: A6.4b in
+[environment bring-up](../docs/operations/environment-bringup.md).
+
+- One capture at a time per host (`MaxConnections=1`). A database the scheduled run is copying answers `backup_in_progress`, and one a release holds
+  answers `workspace_held`; nothing waits.
+- The disk of the work root must hold two captures at once, the on-demand one beside the scheduled one. When it does not, the later one is refused with
+  `storage_insufficient`; a daily copy refused for that raises its alert and stays owed for the next run.
+- While an on-demand capture copies a database, a scheduled run reports it as busy (see "One backup per database"). `backup_stale` is still raised if the newest copy is
+  past the RPO at that moment.
+- Closing the stream (a release drains the worker, the person loses the grant, the workspace is being deleted) ends the capture, aborts its upload and removes its
+  files on the host. The job then ends as failed. One case leaves something in the bucket: a stop after the upload has finished and before the manifest is written leaves
+  one encrypted object without a manifest. It is never offered for a restore, the retention prune keeps it, and the purge of the deleted workspace removes it.
+  A release waits until the unit has ended. The staged files are in `<work root>/on-demand`, which the next on-demand run
+  empties first if a killed one left something there.
+- The answer is a time or one word, never a path, a bucket or a database name. The gate discards the detail of a `backup_failed`: run
+  `python3 -B -m deploy.backup capture` for that tenant with the same environment file, or read the alert of the next scheduled run.
 
 ### Evidence for the vendor console
 
@@ -1217,10 +1243,40 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
    provisioned right now. A database that appears in the registry later is no longer reported.
    A `liwan_demo_<12 hex>` or `liwan_demo_template_*_build` database is what a killed demo effect or template build left behind. It
    holds sample data only, and the next release drops it with its files ("24-hour demos" in the release README).
+   The old database of a workspace moved by `tenant-hosting --to dedicated` is its rollback copy: keep it until the keeping period chosen for the move ends, 30 days by default ([keeping and retiring the old copy](../docs/operations/environment-bringup.md#e6-keeping-and-retiring-the-old-copy)); revoke its `CONNECT` instead.
 3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
    (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
    release or the alert pass: it would then be served and run cron like a tenant.
 4. After a refusal, run `rollback` first: the candidate is recorded in `failed.json` and `run` does nothing for it until `rollback` clears it. Then run the release again. For the alert alone, wait for the next `liwan-host-checks.timer` run; it clears when the database is gone.
+
+## A control migration refused with `customer_hosted_with_shared_binding`
+
+Raised by `control-migrate` at version 104, which changes nothing when it refuses. In a release this is the rehearsal, so the run ends with
+`control_migration_rehearsal_failed` and the served control database is untouched. The tenants the message names are recorded as
+`customer_hosted` but have a row in `shared_registry_bindings`. That row is permanent, and this upgrade records every tenant that has one at
+that moment as `shared_managed`. This is what the upgrade does once, not a lasting rule: a workspace handed over later with
+`tenant-hosting --to dedicated` keeps its row and is correctly `dedicated_managed`; never change that by hand. A deleted `customer_hosted`
+workspace with such a row is settled by the upgrade itself and is not named. A live one, or one being deleted, needs a person:
+
+1. Run the SQL of the message on the control database (`liwan_control`). It has the ids filled in:
+
+   ```sql
+   UPDATE tenants SET hosting_model = 'shared_managed' WHERE id IN (<ids from the message>);
+   ```
+
+2. Repeat the upgrade. For a release run `rollback` first, which clears the recorded candidate, then run the release again.
+
+**This version has no supported hand-over for a workspace the customer really hosts while it holds a shared binding.** After the upgrade it is
+recorded as `shared_managed`, and nothing an operator can run takes it out of the published registry or records it as `customer_hosted` again:
+
+- No operator client sends a registry mutation: the vendor console does not forward `POST /v1/registry/mutations`, and no admin command sends one
+  for such a workspace.
+- `tenant-hosting --to dedicated` hands over only a workspace that runs here, because the workspace itself must confirm its suspension, and it
+  records `dedicated_managed`.
+- A hand edit of `hosting_model` publishes nothing, so the workspace stays in the published file, and in releases and scheduled backups, until
+  another publication; it also makes the workspace's deletion answer `tenant_hosted_elsewhere`.
+
+Leave the workspace as `shared_managed` and report it to engineering.
 
 ## Error reporting (owner decision 2026-11-18)
 

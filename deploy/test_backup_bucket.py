@@ -650,6 +650,25 @@ class TestS3BucketSourceAndVerify(BucketCase):
         self.assertEqual((refused.exception.missing, refused.exception.altered), (1, 1))
         self.assertEqual(calls, ['HEAD', 'HEAD'])
 
+    def test_each_downloaded_object_is_reported_once_and_a_failed_one_never(self):
+        remote = FakeS3Transport('tenant-src', {'ab/one': b'abc', 'ab/two': b'abc', 'cd/larger': b'longer than the row'})
+        sizes = {'ab/one': 3, 'cd/absent': 3, 'cd/larger': 3, 'ab/two': 3}
+
+        def refusing(request):
+            return (403, {}, b'') if request.method == 'GET' and request.url.endswith('ab/two') else remote(request)
+
+        for transport, downloaded in ((remote, ['one', 'two']), (refusing, ['one'])):
+            root = self.destination(f'objects-{len(downloaded)}')
+            source = S3BucketSource.from_credentials(self._credentials('tenant-src'), transport=transport)
+            with self.subTest(downloaded=downloaded), patch.object(bucket.watch, 'moved') as moved:
+                if transport is refusing:
+                    with self.assertRaises(StorageError):
+                        source.get_files(sizes, root)
+                else:
+                    self.assertEqual({'cd/larger'}, source.get_files(sizes, root))
+                self.assertEqual(downloaded, sorted(path.name for path in root.rglob('*') if path.is_file()))
+                self.assertEqual(len(downloaded), moved.call_count)
+
     def test_restore_readback_refuses_a_mismatched_head_before_get(self):
         for reported_size in (2, 4000):
             with self.subTest(reported_size=reported_size):

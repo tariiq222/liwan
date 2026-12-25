@@ -43,6 +43,9 @@ Reading this file:
   session (no explicit `is_root_company: true` on `/me`) keeps only the reads and `branches.manage`, so buying,
   paying or changing the subscription and deleting the workspace are the root company's alone (owner decision
   2026-11-29); the proxy refuses those writes from a branch with 403 `root_company_required`. See SAAS-378.
+  The vendor support account (`role: 'vendor'` on `/me`) keeps only the reads whatever else it holds: every changing
+  commercial route refuses it with 403 `support_cannot_decide`, and it may not send `app_trial`, `subscription_change`
+  or `subscription_cancel` requests.
 - Customer commercial routes are off (404) unless `customerCommercialEnabled` is true; `non_saas` builds never set it.
 
 ## Existing scenarios

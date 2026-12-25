@@ -162,6 +162,12 @@ msgstr "لكل شركة قيد إقفال سنة مالية واحد لكل سن
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/models/zatca_runtime.py:0
+msgid "A demo workspace sends nothing to ZATCA."
+msgstr "لا تُرسل مساحة التجربة شيئًا إلى زاتكا."
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/models/account_move_line.py:0
 msgid "A sales line of a company not registered for VAT has no tax."
 msgstr "سطر المبيعات في منشأة غير مسجلة في ضريبة القيمة المضافة لا يحمل ضريبة."
@@ -1844,6 +1850,12 @@ msgstr "أنشئ الدفعات كمسودات دون روابط محاسبية.
 #: code:addons/liwan_finance/models/account_payment.py:0
 msgid "Update both transfer legs together."
 msgstr "حدّث طرفي التحويل معًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "No outstanding account could be found to make the payment"
+msgstr "لم يتم العثور على أي حساب مستحق لسداد المدفوعات"
 
 #. module: liwan_finance
 #. odoo-python

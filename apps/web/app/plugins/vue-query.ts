@@ -3,7 +3,9 @@ import { createSessionQueryScope, sessionQueryScopeKey, type SessionQueryOwner }
 import { claimSessionDrafts, clearSessionDrafts } from '@/utils/sessionDrafts'
 import { companySwitching } from '@/utils/companySwitch'
 import { sessionIdentityKey, isPossibleSessionExpiry, isRequestContextChanged } from '@/utils/sessionExpiry'
-import { clearTenantSuspension, dropToastsWhileSuspended, isTenantSuspended, onTenantSuspension, SUSPENDED_LOGIN } from '@/utils/tenantSuspension'
+import { clearSessionEnd, DEMO_EXPIRED, dropToastsAfterSessionEnd, endedSessionReason, onSessionEnd, reportSessionEnd, sessionEndLocation } from '@/utils/tenantSuspension'
+import { sessionEndReasonOfError } from '@/composables/useMe'
+import { useDemoHost, useDemoSiteUrls } from '@/composables/useDemoSiteUrls'
 import { keepBuiltInsOutOfIdTree } from '@/lib/hydrationIds'
 import { restoreDehydratedErrors, serializeDehydratedErrors, settleServerQueries, retryQuery, isTransientQueryError, type SerializedDehydratedState } from '@/lib/vueQuerySsr'
 
@@ -13,6 +15,9 @@ export default defineNuxtPlugin({
   setup(nuxt) {
     const vueQueryState = useState<SerializedDehydratedState | null>('vue-query')
     const router = useRouter()
+    // Both are known to the server only: reading them on every server render carries them to pages reached later.
+    const demoSite = useDemoSiteUrls()
+    useDemoHost()
 
     // A session that expires while a tab is open used to be invisible to the
     // router: auth.global.ts only runs on navigation, so every background
@@ -43,8 +48,8 @@ export default defineNuxtPlugin({
         const current = router.currentRoute.value
         // Login (guest) and the public pages (pay page, invitation) have no session to lose.
         if (current.meta.access) return
-        // A suspension reported while `me` was re-checked owns the redirect and its reason.
-        if (isTenantSuspended()) return
+        // A session end reported while `me` was re-checked owns the redirect and its reason.
+        if (endedSessionReason()) return
         await navigateTo({ path: '/login', query: { next: current.fullPath } })
       })).finally(() => { recovering = false })
     }
@@ -97,38 +102,44 @@ export default defineNuxtPlugin({
         })
       })
     }
-    // A tenant suspended mid-session: useApi reports the first `tenant_suspended` refusal once. Drop the
-    // cached tenant data, stop the background refetches that would only fail again, and show the one
-    // suspended state on the login page (the session has ended), without the toasts the failures raised.
+    // A tenant suspended or a demo expired mid-session: the first refusal that names it is reported once. Drop
+    // the cached tenant data, stop the background refetches that would only fail again, and leave for the one
+    // state that explains it (the session has ended), without the toasts the failures raised.
     if (identity) {
-      onTenantSuspension(() => {
+      onSessionEnd((reason) => {
         const owner = queryScope.current.value
         void nuxt.runWithContext(async () => {
           clearSessionDrafts()
           await owner.client.cancelQueries()
           if (!mayFinishSignOut(owner)) return
           queryScope.current.value.client.clear()
-          await navigateTo(SUSPENDED_LOGIN, { replace: true })
+          const location = sessionEndLocation(reason, demoSite.value.expiredUrl)
+          await navigateTo(location, { external: typeof location === 'string', replace: true })
           useToast().clear()
         })
       })
       // Mutations still in flight are not cancelled: one that fails after the redirect toasts from its own
-      // onError, over the suspended login page that already states the reason.
-      dropToastsWhileSuspended(useToast().toasts)
+      // onError, over the login page that already states the reason.
+      dropToastsAfterSessionEnd(useToast().toasts)
+      // `me` is not read through useApi, so a demo that ended is reported from its refusal here. A suspension
+      // found by `me` is the route guard's redirect.
+      watch(identity.error, error => {
+        if (sessionEndReasonOfError(error) === DEMO_EXPIRED) reportSessionEnd(DEMO_EXPIRED)
+      }, { immediate: true, flush: 'sync' })
       // A session confirmed gone, or replaced by another user, takes its drafts with it, however that was learned: a
       // refused request, a navigation or a reload. An unresolved or failed identity read (`undefined`) keeps them.
       watch(identity.ownershipIdentity, me => {
         if (me === null) clearSessionDrafts()
         else if (me) claimSessionDrafts(me.id)
       }, { immediate: true, flush: 'sync' })
-      // Signing in again starts a session the old suspension no longer describes. Only a signed-out to
-      // signed-in change clears it: a late success of a request sent before the suspension does not.
+      // Signing in again starts a session the old reason no longer describes. Only a signed-out to
+      // signed-in change clears it: a late success of a request sent before the session ended does not.
       let lastResolvedOwner = identity.ownershipIdentity.value === undefined ? undefined : sessionIdentityKey(identity.ownershipIdentity.value)
       watch(identity.ownershipIdentity, me => {
         if (me === undefined) return
         const before = lastResolvedOwner
         lastResolvedOwner = sessionIdentityKey(me)
-        if (me && (before === undefined || before === 'anonymous')) clearTenantSuspension()
+        if (me && (before === undefined || before === 'anonymous')) clearSessionEnd()
       }, { flush: 'sync' })
       watch(
         () => ({

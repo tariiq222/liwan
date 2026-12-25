@@ -669,7 +669,7 @@ certificate trusted by the web container. Keep the guard and Nuxt listeners
 private. Caddy overwrites the visitor address on the routes that carry one and the guard strips browser
 identity headers before forwarding.
 
-The edge (`proxy`) reaches the same ingress, for the payment webhook route only, on a network of its own
+The edge (`proxy`) reaches the same ingress, for the payment webhook and the Liwan instance's calls only, on a network of its own
 (`LIWAN_CONTROL_EDGE_NETWORK`), so `proxy` and `web` share no network and the guard stays the only path between them.
 The overlay also serves the vendor console on `ADMIN_DOMAIN` (network `LIWAN_ADMIN_EDGE_NETWORK`), only to the client
 addresses in `LIWAN_ADMIN_ALLOW` (`client_ip` syntax); unset or empty answers 404 for everyone, like `LIWAN_RESTORE_ALLOW`.

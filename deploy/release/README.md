@@ -174,7 +174,12 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    Odoo would die after the stop). The same refusal applies to `LIWAN_VENDOR_ADMIN_ENV_FILE`, the vendor console's env file (Compose would fail on it only after the
    stop); only the path is logged, never the content. Both compose projects of the candidate are also rendered with `config --quiet` (its own image
    tag in a temporary env file, nothing activated, nothing printed), so a required key the shared env file lacks (compose names the variable) is refused as
-   `invalid_shared_env` before anything stops. The same two projects of the served release are rendered the same way with the
+   `invalid_shared_env` before anything stops. The candidate's control project is then resolved with `config --format json` (into a 0600 file that is removed at
+   once and never logged), and the values Compose passes to `control-api` are checked: with `PLATFORM_SERVICE_ISSUER` and `PLATFORM_SERVICE_KEY` set and `NODE_ENV`
+   production (the control image's value unless another is passed), a `PLATFORM_API_ALLOWED_ADDRESSES` that the control API would refuse to start with is
+   `RESULT: refused platform_allowlist_invalid` before any pull or stop (the rule mirrors `apps/control-plane/src/platform/config.ts`; the log names the control env
+   file, the key and what is wrong, never an entry or a value). The release already being served runs the release command, so the first release carrying this
+   check is not protected by it; check the list by hand for that one. The same two projects of the served release are rendered the same way with the
    release env a rollback would restore (the one recorded when the run started), and a failure is
    `RESULT: refused previous_env_unrenderable`: a rollback that cannot render its own stack halts after every database
    is already swapped back. The Odoo secret ring of the shared env file (`LIWAN_SECRET_KEYS` and `LIWAN_SECRET_KEY_ID`) is
@@ -184,7 +189,7 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    every tenant database, the control-plane database and every filestore (the snapshots all exist at once). Once `prepare`
    has succeeded the worker permit is revoked: the shared worker starts no further job, finishes the one in flight and exits.
 3. Quiesce: revoke the permit again and drain the shared worker. `systemctl stop liwan-shared-worker.service` must end with
-   the unit at `ActiveState=inactive` and `Result=success`, no `liwan-effect@*.service` or `liwan-effect-network@*.service` unit active, activating,
+   the unit at `ActiveState=inactive` and `Result=success`, no `liwan-effect@*.service`, `liwan-effect-network@*.service` or `liwan-tenant-backup-now@*.service` unit active, activating,
    deactivating, reloading or in maintenance, no `*-effect-*` container of the project and no
    `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
@@ -270,6 +275,12 @@ failed check there keeps the marker on, stops the `proxy` and leaves the worker 
 exit 5). A failure before step 5 (phases `verified`,
 `quiescing`, `captured`) changes nothing but the worker: the run is cancelled and `run.json` cleared, and when a release is
 served the permit is written back for it and the worker restarted.
+Every run that ends, committed, rolled back or cancelled, removes `runs/<commit>/backup` just before `run.json`. It is the work
+folder of the run's captures and of the migration rehearsal, and a killed one leaves a plain dump of a database there. The rest
+of `runs/<commit>/` stays. Everything else of the ending is done by then, and `run.json` says so (`ended`, with the answer the run
+owes). When the folder cannot be removed (`capture_work_not_removed`) what the run left serving keeps serving and the run stays
+unfinished; the next command that takes it up only removes the folder and `run.json` and gives that answer. It repeats nothing of the ending: no
+drain, no service, no permit, no alert, no record, no prune.
 The first deploy has no previous release, so it skips the backup, the
 stop and the snapshots, and a failure leaves the environment stopped in maintenance and halted. Every failure sends an alert
 through `deploy/alerts.py`; when it is not delivered the log line carries the reason alerts gave (for example that no channel
@@ -334,7 +345,7 @@ Where a failure leaves the host:
 
 | Failure point | Reason | Host left in |
 | --- | --- | --- |
-| key, ring, previous env check | `canary_required`, `canary_unknown`, `canary_disabled`, `secret_ring_invalid`, `previous_env_unrenderable` (`refused`, 2) | the old release serving |
+| key, ring, allowlist, previous env check | `canary_required`, `canary_unknown`, `canary_disabled`, `secret_ring_invalid`, `platform_allowlist_invalid`, `previous_env_unrenderable` (`refused`, 2) | the old release serving |
 | canary upgrade, log guard or smoke, control migration, AI control tables, catalog sync | `upgrade_failed`, `upgrade_log_rejected`, `upgrade_smoke_failed`, `control_migrate_failed`, `ai_control_initialization_failed`, `catalog_sync_failed` | rolled back; the other tenants were never upgraded |
 | private start of the candidate | `health_check_failed` | rolled back; the other tenants were never upgraded |
 | probe | `canary_probe_failed` | rolled back; the other tenants were never upgraded |
@@ -381,7 +392,9 @@ When they are dropped:
 | an emergency restore | the snapshots become the live databases and the record is deleted |
 
 Dropping touches only the snapshot databases and filestore copies, never a live database, so a tenant deleted inside the period
-does not block it: its snapshot is dropped with the rest, and with it the copy of its data. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
+does not block it: its snapshot is dropped with the rest, and with it the copy of its data. A snapshot database or a filestore
+copy that is already gone, or that goes while the drop runs, counts as dropped; any other error stops the drop and keeps the
+record. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
 `emergency-restore` refuses it (`grace_snapshots_missing`) and the next drop clears it. `status` lists the record of every pool under
 `grace` (`commit`, `previous`, `snapshots`, `committedAt`, `expiresAt`), or `null`.
 
@@ -405,7 +418,28 @@ it. The live databases are dropped by the swap and the release being left keeps 
 **It cannot be started by accident.** `--release` is required (`release_required` without it) and must be the commit or the
 tag of the release whose snapshots are kept, which is the release being left, not the one restored.
 
-**Refusals.** Each is a `RESULT: refused <reason>` (exit 2) before anything is stopped, swapped or written:
+**Refusals.** Each is a `RESULT: refused <reason>` (exit 2). None stops a service of the site or swaps or writes a tenant's data.
+The tenants of the snapshots are compared with the tenant registry twice: before the shared worker is touched, and again once the
+backup hold is taken and the worker has stopped, because a workspace deletion can finish during those two waits (up to 600 and 310
+seconds). The second comparison refuses the whole restore for the same reasons as the first. That refusal, a worker that does not
+drain and a failed database role check come after the shared worker was stopped: the command then gives it its permit back and starts
+it again. Every other refusal comes before the worker is touched. Any other failure before the rollback starts gives the permit back
+too. When the worker does not start again, the command ends with that error (`RESULT: failed worker_not_ready`, for example) and the log line
+`the emergency restore stopped before the rollback started: <reason>` holds the refusal and the tenant ids.
+
+**The worker did not come back.** The committed release keeps serving, `run.json` does not exist, and the jobs of the shared worker
+wait. What to do depends on `ls -l /var/lib/liwan-release/worker-permit`:
+
+- **The permit is there** (the worker did not start or did not stay up): read `journalctl -u liwan-shared-worker`, fix the cause, then
+  `systemctl start liwan-shared-worker` and check `systemctl is-active liwan-shared-worker`.
+- **The permit is missing** (writing it back failed, `RESULT: failed fence_persistence_failed` with the path in the log, or the
+  command was killed after it had revoked the permit): `systemctl start` starts nothing, because the unit requires the file, and still
+  exits 0. Never write the file by hand. `run` for the served release and `rollback` both answer `nothing to do` and write no permit,
+  and `emergency-restore` is refused at its first comparison, before it touches the worker, when a tenant was deleted or created
+  since. Fix the disk first when the write failed. The way back is a release with a newer tag: its run writes the permit when it
+  commits, and also when it is rolled back, or cancelled after `prepare` had finished. One that is refused earlier writes none. Preparing it drops the kept snapshots.
+  Running `emergency-restore` again also writes one, but only by restoring, with the loss described above, or by being refused after
+  the worker was stopped: use it only when you still want the restore.
 
 | Reason | Cause |
 | --- | --- |
@@ -415,14 +449,16 @@ tag of the release whose snapshots are kept, which is the release being left, no
 | `grace_expired` | `expiresAt` has passed |
 | `run_unfinished` | `run.json` exists; finish it with `run` or `rollback` first |
 | `halt_record_present` | `halted.json` exists; fix the cause and run `rollback` first |
-| `tenant_created_since` | the registry holds a tenant the snapshots lack; its database would be swapped away while its registry entry stayed. The log names the tenant ids |
-| `tenant_deleted_since` | the snapshots hold a tenant the registry no longer lists (deleted since the commit); the swap would bring it back, crons included, while the control database returned to before its deletion. The log names the tenant ids |
+| `tenant_created_since` | the registry holds a tenant the snapshots lack; its database would be swapped away while its registry entry stayed. Found by either comparison; the log names the tenant ids |
+| `tenant_deleted_since` | the snapshots hold a tenant the registry no longer lists (deleted since the commit); the swap would bring it back, crons included, while the control database returned to before its deletion. Found by either comparison, so also for a deletion that finished while the command waited; the log names the tenant ids |
+| `tenant_registry_unavailable`, `invalid_tenant_registry` | the registry could not be read (the log says so when its listing did not answer within 10 seconds), or holds an invalid entry, at either comparison: nothing proves that no tenant was deleted since. Fix the registry, then run the command again |
 | `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain` | a capture still ran after 600 seconds, or the shared worker did not drain: both waits are made before the restore starts, so the site keeps serving, the worker gets its permit back and nothing is changed. Wait for the backup or the worker, then run the command again |
 | `lock_held` | another run holds the host or the pool lock; unlike the other commands, which answer `nothing to do`, the restore is refused (exit 2) so that it never looks done |
 | `grace_snapshots_missing` | a snapshot database or filestore copy the record names is gone or is not the one it recorded |
 | `bound_databases_unreadable` | the record was written before it held the registry's bound database list (the previous tool version), and the registry cannot be read to supply it: fix the registry (`tenant_registry_unavailable`), then run the command again |
 
 **What it does.** It builds a run from the record, takes the backup hold and drains the worker (the two waits that can refuse),
+compares the tenants with the registry again,
 drops the 24-hour demos (no registry entry binds them, so a live one would fail the database role check that follows; they stay
 dropped if that check refuses, and one that cannot be dropped ends the command as `RESULT: failed demo_drop_failed`, exit 4, with
 the site serving and the permit given back), and then takes the rollback path, so everything `rollback` does applies: the
@@ -699,7 +735,7 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: committed <commit>` | 0 | the commit is served |
 | `RESULT: nothing to do ...` | 0 | already serving it, no release tag yet, or another run holds the lock |
 | `RESULT: nothing to do: <commit> failed before (...)` | 3 | that candidate failed after the stop or in the worker drain; the job stays red until a new candidate or `rollback` |
-| `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk, secret ring, previous release env, canary config, worker unit, worker drain, state directory) |
+| `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk, secret ring, platform allowlist, previous release env, canary config, worker unit, worker drain, state directory) |
 | `RESULT: refused staging_proof_missing` | 2 | no proof of the candidate could be fetched; nothing changed |
 | `RESULT: refused staging_proof_invalid` | 2 | a proof arrived but does not sign this tag, commit and document; nothing changed |
 | `RESULT: refused pool_platform_refused` | 2 | the pool's image set does not allow this host's platform (the `customer` set allows `linux/amd64` only); nothing changed |
@@ -715,7 +751,7 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: waiting <commit> restore` | 3 | the first call of `rebuild` prepared the host and waits for the operator's restores; no halt record is written |
 | `RESULT: rolled back <reason>` | 4 | the previous release is served again (`canary_probe_failed`: the canary tenant failed its probe and no other tenant was upgraded; `emergency_restore`: the kept snapshots were restored after a commit) |
 | `RESULT: pruned the snapshots of <commit>` | 0 | `prune-snapshots` dropped the kept snapshots of an ended grace period; `nothing to do: ...` when none are kept or the period is still running |
-| `RESULT: incomplete <commit> <reason>` | 4 | `opened` or later, and a last step failed (for example `worker_not_ready`, `release_proof_failed`), or a resumed run that could not prove the candidate serves (`candidate_ingress_not_ready`): the next run resumes it. Also a resumed run from `stopping`, `snapshotted` or `opening` that could not prove the worker drained: the site then stays in maintenance with no permit until the next run gets past the drain |
+| `RESULT: incomplete <commit> <reason>` | 4 | `opened` or later, and a last step failed (for example `worker_not_ready`, `release_proof_failed`, `capture_work_not_removed`), or a resumed run that could not prove the candidate serves (`candidate_ingress_not_ready`): the next run resumes it. Also a resumed run from `stopping`, `snapshotted` or `opening` that could not prove the worker drained: the site then stays in maintenance with no permit until the next run gets past the drain |
 
 The command never waits for input. One lock, `/var/lib/liwan-release/lock`, covers the whole host because the worker and its
 permit are host-wide: a second start of any environment or pool while one runs exits 0 at once; `status` takes no lock and
@@ -735,9 +771,9 @@ is started again.
 | `release_state_untrusted` | `refused`, 2 | Before anything. | `/var/lib/liwan-release` must be a directory owned by the account that runs the job and not writable by group or other. Fix its owner and mode and start again. |
 | `run_journal_unsupported` | `halted`, 3 | Before anything is pulled or stopped, in `run` and in `rollback`: the unfinished `run.json` was written by the previous driver and holds snapshot entries without the identities this driver swaps back by. A halt record is written and a `deploy_failed` alert sent (once per commit); the journal is left as it is. | Operator recovery. The supported path is the driver that wrote the journal, the served checkout's own: as root, `python3 -B /opt/liwan/releases/<commit>/deploy/release/release.py rollback --environment <env>`, where `<commit>` is the `commit` of the pool's `served.json` (its release folder under `/opt/liwan/releases/`, "Bootstrap"); a run of the previous driver that already reached `opened` is refused by its `rollback` and resumed by its `run` instead. This command can neither resume nor swap that journal, and its `rollback` answers the same refusal before it clears any record, so the halt stays until the old driver has finished the run. The `status` check of "First rollout of the fence" step 1 is the guard that finds such a run before the new driver does. |
 | `worker_drain_timed_out` | `refused`, 2 | In `quiesce`, or on a resume in `captured`, before the backup, the stop and the snapshots. The candidate is recorded in `failed.json`. | The worker did not exit within 310 seconds, usually because a backup, restore or provision was still running. Read `journalctl -u liwan-shared-worker` and wait for it to end, then run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
-| `worker_drain_uncertain` | `refused`, 2 | The same place. The candidate is recorded in `failed.json`. | The unit is not `inactive` with `Result=success`, an effect is still running, or `<LIWAN_CONTROL_STATE_DIR>/runtime-gate` exists. Only the gate's owner clears it: find out why (`journalctl -u 'liwan-effect@*' -u 'liwan-effect-network@*'`, and the interrupted-backup paragraph of the bring-up guide), let the effect finish or clear the gate, then run `rollback` and start the job again. |
+| `worker_drain_uncertain` | `refused`, 2 | The same place. The candidate is recorded in `failed.json`. | The unit is not `inactive` with `Result=success`, an effect is still running, or `<LIWAN_CONTROL_STATE_DIR>/runtime-gate` exists. Only the gate's owner clears it: find out why (`journalctl -u 'liwan-effect@*' -u 'liwan-effect-network@*' -u 'liwan-tenant-backup-now@*'`, and the interrupted-backup paragraph of the bring-up guide), let the effect finish or clear the gate, then run `rollback` and start the job again. |
 | `incomplete <commit> worker_drain_timed_out` or `... worker_drain_uncertain` | `incomplete`, 4 | A resumed run in `stopping`, `snapshotted` or `opening`. The marker stays, no permit is written and `run.json` stays at that phase. The same drain failure at a resumed rollback ending is `halted <reason>`, 5, with the marker on and the `proxy` stopped | Same cause as the two rows above. `status` names the phase; the next run repeats the drain and resumes from there, and `rollback` does so for a halted ending. |
-| `backup_in_progress` | `refused`, 2 | The start of `captured`, before its own captures and before the stop. The candidate is recorded in `failed.json`; the worker is started again. | A capture of a tenant or of `liwan_control` was still running after 600 seconds. Find it (`systemctl status liwan-tenant-backup`, or the control-plane backup's scheduler), let it end, then run `rollback` (it only clears the record) and start the job again. On a resumed run in `snapshotted` or a rollback the result is `halted backup_in_progress`, 5, with the marker on and nothing run against a database; the same recovery, then `rollback`. |
+| `backup_in_progress` | `refused`, 2 | The start of `captured`, before its own captures and before the stop. The candidate is recorded in `failed.json`; the worker is started again. | A capture of a tenant or of `liwan_control` was still running after 600 seconds. Find it (`systemctl status liwan-tenant-backup 'liwan-tenant-backup-now@*'`, or the control-plane backup's scheduler), let it end, then run `rollback` (it only clears the record) and start the job again. On a resumed run in `snapshotted` or a rollback the result is `halted backup_in_progress`, 5, with the marker on and nothing run against a database; the same recovery, then `rollback`. |
 | `backup_hold_lost` | `rolled back`, 4 (`halted`, 5, in a rollback) | Just before a statement that terminates the sessions of a database, in the snapshot or the rollback swap. | The `<db>.hold` file in the lock directory was deleted or replaced while the release held it, so a capture could be running; no session was terminated. Find who removed it (an operator clearing the directory), then run `rollback` if the run halted. |
 | `backup_lock_dir_unusable` | `refused`, 2 | The start of `captured`, before the stop. | The lock directory could not be created or used: `LIWAN_BACKUP_LOCK_DIR` is not an absolute path, or the directory (default `/run/liwan-backup-locks`) is not owned by the account that runs the job, is writable by group or other, or cannot be created. The log line says which. |
 | `demo_drop_failed` | `rolled back`, 4 (`halted`, 5, in a rollback; `failed`, 4, in `emergency-restore`) | `quiesce`, before the backup and the stop, with the candidate recorded in `failed.json`; or a database start; or the rollback, before any database is swapped. | A 24-hour demo database could not be listed or dropped, and the role check that follows would refuse it. The log names the database. Read the error of the `psql` command above it (a stopped database service, a replication slot or a prepared transaction on that database), fix it, then run `rollback` and start the job again. |
@@ -747,17 +783,19 @@ is started again.
 | `maintenance_probe_failed` | `rolled back`, 4 | `opening`. | The candidate listener did not answer the `503` with its three headers within 10 seconds. Read the proxy's log; check that the candidate's Caddyfile carries the gate and that the marker is in the directory the proxy mounts. |
 | `edge_probe_config_invalid` | `rolled back`, 4 (`halted`, 5, in a rollback) | `opening`, or the end of a rollback. | `LIWAN_PROSPECT_HOST` must be a host of `DOMAIN` or lie under a wildcard site there, and `LIWAN_EDGE_BIND`, `LIWAN_EDGE_HTTP_PORT` and `LIWAN_EDGE_HTTPS_PORT` must be valid in the shared env file. |
 | `previous_ingress_not_ready` | `halted`, 5 | The rollback, after `rolled_back` is written, on its first ending or on a resumed one: the marker is written again, the previous `proxy` is stopped and the worker is left without a permit. | The previous listener did not answer `200` at `/favicon.ico`. Read the previous release's proxy, guard and web logs, fix the cause, then run `rollback`: it repeats only this ending and never a second swap. |
-| `fence_persistence_failed` | `failed`, 4 | Wherever a journal, marker or permit write is made. | The log names the path that could not be synced. A marker that could not be removed is written back, a permit that could not be written is removed again, and a failed journal write at `committed` closes the ingress again, so no fence is left open by an unsynced write; `run.json` stays. Fix the disk or filesystem and start the job again: it resumes from the journal on disk. |
+| `fence_persistence_failed` | `failed`, 4 | Wherever a journal, marker or permit write is made. | The log names the path that could not be synced. A marker that could not be removed is written back, a permit that could not be written is removed again, and a failed journal write at `committed` closes the ingress again, so no fence is left open by an unsynced write; `run.json` stays. Fix the disk or filesystem and start the job again: it resumes from the journal on disk. An `emergency-restore` that failed this way before its rollback started has no `run.json` to resume and may have left the worker without a permit: see "The worker did not come back" in "Emergency restore of a committed release". |
 | `candidate_ingress_not_ready` | `incomplete <commit> candidate_ingress_not_ready`, 4 | A run resumed at `opened`, `committed` or `cleanup` could not prove that the candidate serves; it also covers a failed gate, binding or `503` check on such a resume while the marker was put back. Both fences are held: the marker is written again, the permit revoked and the worker stopped; `run.json` stays at that phase and nothing rolls back. | Read why the candidate listener did not answer `200` at `/favicon.ico` (the logs of its `proxy`, `guard` and `web`) and fix it. The next run proves the ingress again before it grants a permit or starts the worker. |
 | `worker_not_ready` | `incomplete <commit> worker_not_ready`, 4 | `committed`, or the end of a rollback. | The worker is not active 5 seconds after `systemctl start`. Read `journalctl -u liwan-shared-worker`: `shared_worker_release_fenced` means the permit is missing or not readable by `liwan-worker`. The next run starts the worker again. |
+| `capture_work_not_removed` | `incomplete <commit> capture_work_not_removed`, 4, after a commit; `failed`, 4, at the end of a rollback, an emergency restore, a cancelled run or a failed first deploy or rebuild | The end of a run, after everything else of it is done: whatever the run left serving keeps serving. No marker is written and nothing is stopped; `run.json` stays, and until the run is ended `emergency-restore` is refused (`run_unfinished` while snapshots are kept and their period runs, otherwise `no_grace_record` or `grace_expired`), `prune-snapshots` answers `run_unfinished`, expired snapshots stay and no newer release is applied. | `<pool state>/runs/<commit>/backup` could not be removed and may hold an unencrypted copy of a database. The log gives its full path, the error and the complete commands that end the run. Fix what the error names (a read-only or failing filesystem, a mount or an immutable file in the folder), then as root `rm -rf -- '<path>'`. Then end the run with the command the log prints, which is the tool that wrote the journal: as root, `set -a; . /etc/liwan-release/github-read; set +a; python3 -B /opt/liwan/releases/<commit>/deploy/release/release.py run --environment <env>`, with `--tag <the tag of that run>` when `LIWAN_RELEASE_TAG_POLICY` is `explicit`, or, unless the run committed, `python3 -B /opt/liwan/releases/<commit>/deploy/release/release.py rollback --environment <env> --pool <id>`. Do not use `/opt/liwan/current` or the release job for it: after an emergency restore `current` is the older release, whose tool may not know a recorded ending and would repeat it. A rebuild is ended by `rebuild --environment <env> --tag <its tag>` of the same tool instead of `run`; a failed first deploy or rebuild left a halt record, so only `rollback` ends it. A `rollback` that ends a run clears no record: a second one clears `halted.json` and `failed.json` as usual. This only ends the run and prints the result it owes, with its exit code (`rolled back <reason>` is 4 again); nothing of it is undone or repeated. |
 | `secret_ring_invalid` | `refused`, 2 | `prepare`, first of all, before anything stops. | `LIWAN_SECRET_KEYS` or `LIWAN_SECRET_KEY_ID` of the shared env file breaks the rule bring-up checks (`id:secret` pairs with unique ids matching `[a-z0-9_-]{1,32}`, URL-safe base64 secrets of at least 32 bytes, the current id in the list). The log names the rule, never a key. Fix the file and start the job again. |
+| `platform_allowlist_invalid` | `refused`, 2 | `prepare`, after the candidate is rendered, before any pull or stop. | `PLATFORM_API_ALLOWED_ADDRESSES`, as Compose passes it to `control-api`, would stop the control API from starting while `PLATFORM_SERVICE_ISSUER` and `PLATFORM_SERVICE_KEY` are set and `NODE_ENV` is production: it lists no address, holds an entry that is not an IPv4 or IPv6 address or CIDR range, or holds a `/0` range or an IPv6 range that holds all of `::ffff:0:0/96`. The check mirrors the control API's rule and reads Compose's values, so a comment that Compose keeps in a value (after a tab, or after a bare `NAME=`) counts. The log names the control env file and which of these, never an entry. Set the list in that file to the addresses the calls arrive from (the socket address: behind a proxy it is the proxy's) and start the job again. |
 | `previous_env_unrenderable` | `refused`, 2 | `prepare`, before the candidate is rendered, when a release is served. | The compose files of the served release do not render with the shared env file and the release env a rollback restores, so a rollback would halt after the swap. The real runner logs the compose error that names the variable. Fix the shared env file (the old release still needs what it names) and start the job again. |
 | `canary_required` | `refused`, 2 | `quiesce`, with two or more tenants. The candidate is recorded in `failed.json`. | `LIWAN_RELEASE_CANARY_TENANT` is unset in the release config ("The canary tenant"). Set it, run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
 | `canary_disabled` | `refused`, 2 | The same place, the same record. | The tenant the key names is suspended in the registry (a trial that ended, say). Name an enabled tenant, then `rollback` and start again. |
 | `canary_unknown` | `refused`, 2 | The same place, the same record. | The key names an id the tenant registry does not hold (the database name is not an id). Correct it, then `rollback` and start again. |
 | `invalid_snapshot_grace` | `refused`, 2 | `prepare`, first of all, in phase `verified`: nothing is recorded in `failed.json`. | `LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS` is not a whole number from 0 to 720. Fix the release config and start the job again. |
 | `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`. | A `psql` statement failed (the database container is down or restarting). The record stays; the next run retries. |
-| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, before anything is stopped. | Each cause and its remedy are in "Emergency restore of a committed release". |
+| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `tenant_registry_unavailable`, `invalid_tenant_registry`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, with every service of the site running; some come after the shared worker was stopped, which is then started again. | Each cause and its remedy are in "Emergency restore of a committed release". |
 | `canary_probe_failed` | `rolled back`, 4 | `upgrading`, after the canary was upgraded and the candidate started privately; no other tenant has been upgraded. | The sign-in page, the API read or the cron heartbeat of the canary failed ("The canary tenant"). The job log holds the `CANARY_SIGN_IN_*` or `CANARY_PROBE_*` line that names the part; read the candidate's `web` and `odoo` logs, fix it and release again. |
 
 ## State: one directory per pool
@@ -784,7 +822,7 @@ the permit without listing the state.
 | `releases/<commit>.json` | the images pulled for a release, read by the prune (which keeps the union of every pool's served and previous commit); the prune deletes it only once none of its images is left on the host |
 | `repo.git` | bare repository of the fetched `main` and release tags |
 | `docker-config/` | the private docker login |
-| `runs/<commit>/` | backup work files and upgrade logs |
+| `runs/<commit>/` | upgrade logs, the operator's restore records of a rebuild (`restore/`) and, only while the run is unfinished, the work folder of its captures (`backup/`) |
 
 Two paths belong to the whole host, beside the pool root:
 

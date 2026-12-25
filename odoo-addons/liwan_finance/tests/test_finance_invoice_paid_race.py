@@ -18,6 +18,7 @@ from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
 
+ANNOUNCEMENT = 'liwan.finance.paid.announcement'
 PUBLIC_ADDRESS = '93.184.216.34'
 COUNTER = 'SELECT last_sequence FROM liwan_integration_event_counter WHERE company_id = %s'
 
@@ -109,7 +110,8 @@ class TestFinanceInvoicePaidRace(TransactionCase):
                 )],
             })
             move.action_post()
-            # Posting announced it while nobody listened: take the claim back, then subscribe.
+            # Posting announced it while nobody listened: take the announcement and its claim back, then subscribe.
+            env[ANNOUNCEMENT].search([('move_id', '=', move.id)]).unlink()
             move.write({'liwan_paid_announced_at': False})
             endpoint_id = self.subscribed_endpoint(env, tag)
             cursor.commit()
@@ -253,10 +255,12 @@ class TestFinanceInvoicePaidRace(TransactionCase):
     def stored_events(self, env):
         return env['liwan.integration.event'].search([('company_id', '=', env.company.id), ('event_type', '=', EVENT_TYPE)])
 
-    def assertOneEvent(self):  # noqa: N802
+    def assertOneEvent(self, move_id):  # noqa: N802
+        """One event and one announcement of the invoice are committed."""
         with self.registry.cursor() as fresh:
             env = self._env(fresh)
             self.assertEqual(len(self.stored_events(env)), 1)
+            self.assertEqual(env[ANNOUNCEMENT].search_count([('move_id', '=', move_id)]), 1)
 
     def test_a_loser_with_an_older_snapshot_fails_to_serialize_and_its_retry_emits_nothing(self):
         with self.unannounced_invoice() as move_id:
@@ -269,11 +273,11 @@ class TestFinanceInvoicePaidRace(TransactionCase):
                 with mute_logger('odoo.sql_db'), self.assertRaises(SerializationFailure):
                     loser._liwan_announce_paid()
                 second.rollback()
-            self.assertOneEvent()
+            self.assertOneEvent(move_id)
             with self.registry.cursor() as retry:
                 self._env(retry)['account.move'].browse(move_id)._liwan_announce_paid()
                 retry.commit()
-            self.assertOneEvent()
+            self.assertOneEvent(move_id)
 
     def test_the_other_transaction_emits_once_when_the_first_claim_is_rolled_back(self):
         with self.unannounced_invoice() as move_id:
@@ -285,7 +289,7 @@ class TestFinanceInvoicePaidRace(TransactionCase):
                 first.rollback()
                 other._liwan_announce_paid()
                 second.commit()
-            self.assertOneEvent()
+            self.assertOneEvent(move_id)
 
     def assertRaceAnnouncedOnce(self, invoice_id, first_match, second_match):  # noqa: N802
         """Both matches start from the same snapshot, in which the other one did not happen. The first commits and
@@ -303,7 +307,7 @@ class TestFinanceInvoicePaidRace(TransactionCase):
             loser = self._env(second)['account.move.line'].browse(second_match)
             loser.reconcile()
             second.commit()
-        self.assertOneEvent()
+        self.assertOneEvent(invoice_id)
         with self.registry.cursor() as fresh:
             self.assertTrue(self._env(fresh)['account.move'].browse(invoice_id).liwan_paid_announced_at)
 

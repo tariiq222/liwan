@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { loadMigrations, migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
+import { migrateBelow } from './helpers/migrations.js'
 
 const suite = url ? describe : describe.skip
 /** The tenant status and suspension reason a subscription asked for before the seam (commercial/suspension.ts, before schema_098). */
@@ -25,20 +26,7 @@ suite('schema_098 backfills the entitlement seam from billing', () => {
     const admin = new Pool({ connectionString: withDb('postgres') })
     try { await admin.query(`CREATE DATABASE ${dbName}`); created = true } finally { await admin.end() }
     pool = new Pool({ connectionString: withDb(dbName), max: 4 })
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      await client.query('CREATE TABLE schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
-      for (const [version, body] of await loadMigrations()) {
-        if (version >= SEAM_VERSION) continue
-        // An empty database has no payment token to seal; the data-step migrations only check that the step is open.
-        await client.query("SET LOCAL liwan.seal_payment_tokens = 'on'")
-        await client.query(body)
-        await client.query("SET LOCAL liwan.seal_payment_tokens = 'off'")
-        await client.query('INSERT INTO schema_migrations(version) VALUES($1)', [version])
-      }
-      await client.query('COMMIT')
-    } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
+    await migrateBelow(pool, SEAM_VERSION)
   })
   afterAll(async () => {
     await pool?.end()

@@ -86,7 +86,7 @@ EXTRAS_SHARD=1
 if [ -z "$SHARD" ] || [ "${SHARD%/*}" = "$EXTRAS_SHARD" ]; then
   run_tests "registry-probe" "$PROBE_DB" liwan_registry_probe /liwan_registry_probe
   # liwan_platform_center is a vendor addon (vendor/odoo-addons): it never enters the release database or module list,
-  # and registers a feature, nine capabilities and a role of its own, so its tests run on a database of their own. That
+  # and registers a feature, capabilities and a role of its own, so its tests run on a database of their own. That
   # database installs every release module beside it, so its negative tests see the role grants of every application.
   run_tests "platform-center" "$CENTER_DB" "$MODULES,liwan_platform_center" /liwan_platform_center "$LIWAN_PATH,$VENDOR_ADDONS"
 fi

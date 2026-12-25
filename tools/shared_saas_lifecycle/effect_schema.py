@@ -351,6 +351,10 @@ def tenant_deletion_arm_effect(request):
     return request
 
 
+# One workspace's scheduled capture, run now. The request names the workspace and nothing else: the database, the store and every path
+# come from the published registry and the host's own backup settings.
+TENANT_BACKUP_EFFECT = shape({'schemaVersion': literal(1), 'tenantId': TENANT_ID, 'requestId': UUID})
+
 # Disposable 24h demo lifecycle, strictly regex-locked to `liwan_demo_<12hex>` and matching `demo-<12hex>.<domain>`.
 _DEMO_CLONE = shape(
     {'action': literal('clone'), 'database': DEMO_DATABASE, 'host': DEMO_HOST, 'expires_at': DEMO_EXPIRES_AT},
@@ -381,6 +385,7 @@ SCHEMAS = {
     'tenant_drop_effect': TENANT_DROP_EFFECT, 'tenant_storage_effect': TENANT_STORAGE_EFFECT,
     'tenant_telephony_effect': tenant_telephony_effect, 'tenant_offsite_purge_effect': TENANT_OFFSITE_PURGE_EFFECT,
     'tenant_deletion_arm_effect': tenant_deletion_arm_effect, 'demo_effect': demo_effect,
+    'tenant_backup_effect': TENANT_BACKUP_EFFECT,
 }
 
 

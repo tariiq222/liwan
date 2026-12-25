@@ -1,5 +1,5 @@
 import type { Pool } from 'pg'
-import type { Config } from '../config.js'
+import { requireInvoiceCutoff, type Config } from '../config.js'
 import type { ReleaseAdmission } from '../shared/release-admission.js'
 import { createSourceClient } from './client.js'
 import { syncDelayedIssues } from './delayed-issues.js'
@@ -7,7 +7,8 @@ import { recoverDeliveries } from './delivery-recovery.js'
 import { runEvaluatePass } from './evaluate-pass.js'
 import { pruneIssues } from './issues.js'
 import type { BillingSourceContext } from './mapping.js'
-import { runPullPass } from './pull.js'
+import { runInvoicesPullPass } from './paid-invoices.js'
+import { runPullPass, type PullResult } from './pull.js'
 import { reportUsages } from './usage-report.js'
 import { USAGE_REPORT_INTERVAL_MS, sendDueWritebacks } from './writeback.js'
 
@@ -62,13 +63,17 @@ export function createBillingSourceRunner(options: { pool: Pool; config: Config;
   const settings = options.config.billingSource
   if (!settings) throw new Error('billing_source_not_configured')
   if (!settings.key) throw new Error('LIWAN_BILLING_SOURCE_KEY is required by the shared worker when LIWAN_BILLING_SOURCE_MAPPING is set')
+  const invoicesFrom = requireInvoiceCutoff(settings)
   const client = createSourceClient({ sourceUrl: settings.sourceUrl, key: settings.key, signal })
   const ctx: BillingSourceContext = { mapping: settings.mapping, now: () => new Date() }
+  /** Each feed is a job of its own: a failing one backs off without delaying the other. */
+  const pullJob = (name: string, runPass: () => Promise<PullResult>): ScheduledJob => ({ name, periodMs: settings.pullIntervalMs, run: async () => {
+    const result = await runPass()
+    return result.state === 'failed' ? { nextInMs: pullBackoffMs(settings.pullIntervalMs, result.consecutiveFailures) } : undefined
+  } })
   const jobs: ScheduledJob[] = [
-    { name: 'pull', periodMs: settings.pullIntervalMs, run: async () => {
-      const result = await runPullPass(pool, { client, ctx, pullIntervalMs: settings.pullIntervalMs, signal, log })
-      return result.state === 'failed' ? { nextInMs: pullBackoffMs(settings.pullIntervalMs, result.consecutiveFailures) } : undefined
-    } },
+    pullJob('pull', () => runPullPass(pool, { client, ctx, pullIntervalMs: settings.pullIntervalMs, signal, log })),
+    pullJob('pull-invoices', () => runInvoicesPullPass(pool, { client, ctx: { ...ctx, invoicesFrom }, signal, log })),
     { name: 'evaluate-pass', periodMs: EVALUATE_EVERY_MS, run: async () => { await runEvaluatePass(pool, { ctx, signal, log }) } },
     { name: 'recover-deliveries', periodMs: RECOVER_EVERY_MS, run: () => recoverDeliveries(pool, ctx.now()) },
     { name: 'writebacks', periodMs: WRITEBACKS_EVERY_MS, run: async () => { await sendDueWritebacks(pool, { client, signal, log }) } },

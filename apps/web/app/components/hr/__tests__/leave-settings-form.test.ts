@@ -8,8 +8,8 @@ import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 
-// The leave policy is one SharedSettingsCard: its draft and revision come from useSettingsForm, and the card's `save`
-// (driven by the page's one save bar) runs the form's submit. A save after someone else's answers 409, keeps the draft
+// Each leave policy is one SharedSettingsCard: its draft and revision come from useSettingsForm, and the card's `save`
+// (driven by the page's one save bar) runs that card's submit. A save after someone else's answers 409, keeps the draft
 // and locks the card until the current policy is reloaded explicitly.
 const filename = resolve(import.meta.dirname, '../LeaveSettingsForm.vue')
 const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
@@ -19,14 +19,17 @@ const code = ts.transpileModule(
 ).outputText
 
 type Policy = 'manager_approval' | 'direct_employee' | 'manager_only'
-const settings = (over: { cancellation_policy?: Policy; revision?: number } = {}) => ({
+type Mode = 'manager_then_hr' | 'hr_only'
+type Settings = { cancellation_policy: Policy; approval_mode: Mode; revision: number }
+const settings = (over: Partial<Settings> = {}) => ({
   cancellation_policy: 'manager_approval' as Policy,
+  approval_mode: 'manager_then_hr' as Mode,
   revision: 0,
   ...over,
 })
 
 function load({
-  save = vi.fn(async (body: { cancellation_policy: Policy; revision: number }) => settings({ cancellation_policy: body.cancellation_policy, revision: body.revision + 1 })),
+  save = vi.fn(async (body: Settings) => settings({ ...body, revision: body.revision + 1 })),
   initial = settings(),
   reloadSettings = vi.fn(),
   supportLocked = false,
@@ -64,8 +67,23 @@ describe('leave policy draft', () => {
     form.draft.value.cancellation_policy = 'manager_only'
     expect(form.state.value.dirty).toBe(true)
     await form.submit()
-    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'manager_only', revision: 0 })
+    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'manager_only', approval_mode: 'manager_then_hr', revision: 0 })
     expect(form.state.value.dirty).toBe(false)
+  })
+
+  it('shows the current approval mode and saves a change with the cancellation policy it leaves untouched', async () => {
+    const { form, save } = load({ initial: settings({ cancellation_policy: 'manager_only', approval_mode: 'hr_only', revision: 2 }) })
+    expect(form.approvalDraft.value).toEqual({ approval_mode: 'hr_only' })
+    expect(form.approvalOptions.value).toEqual([
+      { value: 'manager_then_hr', label: 'hr.leaveSettings.managerThenHr', description: 'hr.leaveSettings.managerThenHrHint' },
+      { value: 'hr_only', label: 'hr.leaveSettings.hrOnly', description: 'hr.leaveSettings.hrOnlyHint' },
+    ])
+    form.approvalDraft.value.approval_mode = 'manager_then_hr'
+    expect(form.approvalState.value.dirty).toBe(true)
+    expect(form.state.value.dirty).toBe(false)
+    await form.submitApproval()
+    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'manager_only', approval_mode: 'manager_then_hr', revision: 2 })
+    expect(form.approvalState.value.dirty).toBe(false)
   })
 
   it('renders the policies as a radio group inside SharedOptionCards instead of a select with bare paragraphs', async () => {
@@ -97,6 +115,8 @@ describe('leave policy draft', () => {
     expect(html).toContain('hr.leaveSettings.managerApprovalHint')
     expect(html).toContain('hr.leaveSettings.directEmployeeHint')
     expect(html).toContain('hr.leaveSettings.managerOnlyHint')
+    expect(html).toContain('hr.leaveSettings.managerThenHrHint')
+    expect(html).toContain('hr.leaveSettings.hrOnlyHint')
     expect(html).not.toContain('<select')
   })
 
@@ -127,7 +147,7 @@ describe('leave policy draft', () => {
     expect(form.state.value.conflict).toBe(false)
     expect(form.draft.value.cancellation_policy).toBe('direct_employee')
     await form.submit()
-    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'direct_employee', revision: 5 })
+    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'direct_employee', approval_mode: 'manager_then_hr', revision: 5 })
   })
 
   it('locks a dirty card when a refetch changed the policy it owns, instead of overwriting the draft', async () => {

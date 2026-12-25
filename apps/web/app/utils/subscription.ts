@@ -61,6 +61,7 @@ export function refusalKey(code: unknown): string | null {
   if (code === 'storage_step_invalid') return 'subscription.change.storageStepInvalid'
   if (code === 'usage_unavailable') return 'subscription.change.usageUnavailable'
   if (code === 'root_company_required') return 'subscription.change.rootCompanyRequired'
+  if (code === 'support_cannot_decide') return 'subscription.support.title'
   if (code === 'downgrade_below_usage') return 'subscription.change.downgradeBelowUsage'
   if (code === 'value_date_in_future' || code === 'value_date_before_invoice' || code === 'invalid_value_date' || code === 'invalid_sender_reference' || code === 'invoice_not_payable')
     return `subscription.bankTransfer.claim.${code}`

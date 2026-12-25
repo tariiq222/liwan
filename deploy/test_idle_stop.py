@@ -173,6 +173,15 @@ class Activity(unittest.TestCase):
         self.assertEqual(run.stopped, [])
         self.assertIn('liwan-effect@7.service', run.out)
 
+    def test_every_effect_gate_instance_is_asked_for_an_on_demand_backup_included(self):
+        with mock.patch.object(idle_stop, 'run_command', return_value='') as systemctl:
+            idle_stop.read_effect_units()
+        (command,) = systemctl.call_args.args
+        for unit in ('liwan-effect@7.service', 'liwan-effect-network@7.service', 'liwan-tenant-backup-now@7.service'):
+            with self.subTest(unit=unit):
+                self.assertTrue(any(fnmatch(unit, pattern) for pattern in command))
+        self.assertFalse(any(fnmatch('liwan-tenant-backup.service', pattern) for pattern in command))  # it postpones the stop instead
+
     def test_release_process_counts_but_status_does_not(self):
         release = ['python3', '-B', '/opt/liwan/current/deploy/release/release.py', 'run', '--environment', 'staging']
         self.assertEqual(self.active(quiet_probes(processes=lambda: [release])).stopped, [])
