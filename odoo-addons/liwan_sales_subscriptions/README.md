@@ -122,7 +122,7 @@ subscription with it.
 A customer may finish a checkout that was opened before staff confirmed the order by hand, once the subscription has ended. The
 payment is handed over like any other, also when the order was cancelled in between, and all of it is due at once, whether a
 delivery failed or not: in the same transaction `refund_due_at` is set (kept when it was set already) and the team is told
-`payment_on_ended` (a bell each and one mail). While `subscriptions.enabled` is closed the mark is made and nobody is told; the
+`payment_on_ended` (a bell each and one mail). While `subscriptions.enabled` is closed the mark is made and the team is not told; the
 first hourly run after it opens sends one notice, for the last arrival, unless the money was given back by then.
 
 - An invoice of the subscription that is still open takes the late payment first. The money is due all the same: what the invoice
@@ -131,7 +131,7 @@ first hourly run after it opens sends one notice, for the last arrival, unless t
 - Every arrival is told once, to the whole team, the seller included; the arrivals of a time when `subscriptions.enabled` was closed
   are told together, by one notice. A payment that pays the invoice is one arrival. When a receipt or a credit in Finance completes the
   invoice, it marks and tells unless a mark stands and money due was held already, on that invoice or beside it: then the team knows
-  and only the seller is rung. The same goes for a payment from the invoice's own pay link.
+  and only the seller is rung, also while `subscriptions.enabled` is closed. The same goes for a payment from the invoice's own pay link.
   After an accountant returned that money by hand the mark is only left over, and the receipt or the credit is told.
 - The 72-hour clock of a failed delivery stops, unless money is held for a period that was settled before the end: the failed
   delivery owes that one too. The clock then goes on and `refund_due` is sent when it is over, unless that period was refunded before. The mark stays until the late money
@@ -198,6 +198,13 @@ quotations.
   `refund_due_at` stays, while a refund is refused from then on (`_liwan_refund_allowed()` answers no after the first billing
   day). Handing a due refund to Finance is part P4e of the plan, and clearing the mark belongs there. An outbound payment that is
   not allocated to the prepayment leaves the money open, so it still counts as due, and Sales still offers it for refund.
+- **One notice too many after a payout by hand.** The delivery failed, the period was settled by hand with prepaid money on its invoice,
+  and late money arrived after the end. When an accountant then takes the prepaid part off the invoice and pays it out by hand within the
+  72 hours, the clock does not see it and goes on: while the late money is still held, one `refund_due` is sent for it, although the team
+  was told of it by `payment_on_ended`.
+- **A payment from the pay link of an invoice that is already paid is told to nobody.** It stays as open credit of the customer in Finance:
+  it is not handed to the subscription and settles no invoice, so nothing is marked. An automatic charge captured then rings the seller
+  (`double_payment`).
 - **Money that opens again** (a payout unallocated or cancelled, a payment posted again). While the mark stands it is due again at
   once, without a second notice. When a refund had cleared the mark, the next hourly run marks it again and tells the team. That holds for
   all open money of an ended subscription that a payment reached after its end, whenever the money that opens again was received: a

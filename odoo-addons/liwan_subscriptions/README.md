@@ -201,7 +201,8 @@ mark; it does not refund (the billing bridge reads the mark).
   payment over (`_liwan_receive_payment()`, under the lock), which lets the open invoice take it first and is then one arrival with
   it. An invoice completed otherwise (its own pay link, a receipt, a credit) while a mark stands and unearned money, or prepaid money on
   that very invoice, was held before it rings only the seller (`payment_on_ended`): the team knows already. A mark that is only left over (an accountant gave the money back by
-  hand) silences nothing. While the feature is closed the mark is made and nobody is told; when it opens the hourly
+  hand) silences nothing. While the feature is closed the mark is made and the team is not told; the seller's bell for an invoice completed
+  while a mark stands does not ask whether the feature is open, so it can still ring then. When the feature opens the hourly
   run sends one notice, for the last arrival, however many there were, if money is still owed (`_liwan_refund_owed_now()`, below).
 - **An invoice of a period settled by hand** that is paid after the end is settled money, not late money: no mark, no team notice,
   only the seller's `double_payment`. When the delivery had failed (`_liwan_delivery_had_failed()`) the period was not delivered, so
@@ -209,12 +210,15 @@ mark; it does not refund (the billing bridge reads the mark).
 - An automatic charge captured after the end is late money too, with one exception: when its invoice was already paid another way, the
   charge stays as open credit of the customer in Finance, nothing is marked and only the seller is told (`double_payment`). Once the bridge has cancelled the invoice of the ended subscription
   Finance records no such payment, so nothing is marked: the team is told `charge_unknown` and the seller `unknown_payment`.
+- A payment from the pay link of an invoice that is already paid stays as open credit of the customer in Finance too, and nobody is
+  told: it settles nothing, so nothing is reported here, and only the automatic charge checks for money beyond the invoice.
 - **What is owed back** has one definition in two parts. `_liwan_holds_unearned_money()`: prepaid money that is open or on the
   invoice of an unsettled charge, and an invoice paid after the end that is not refunded. `_liwan_holds_settled_money()`: a charge
   paid before the end and not refunded, and prepaid money on the invoice of a period settled by hand. After an end the first part is
   always owed, the second only when the delivery had failed (`_liwan_delivery_had_failed()`), also once its clock stopped, because
   those periods were delivered otherwise. Late money therefore stops that clock unless the second part is held; then the clock goes on until that part is refunded, and `refund_due` is sent
-  when the 72 hours are over although the mark exists already. `_liwan_refund_owed_now()` is what the notice of late money and the
+  when the 72 hours are over although the mark exists already. An accountant who returns that part by hand does not stop the clock:
+  `refund_due` is then still sent, once, for the late money the team knows of. `_liwan_refund_owed_now()` is what the notice of late money and the
   mark that comes back ask: all that is owed, without the second part while that clock runs, which announces it itself.
 - The hourly run never drops a mark: what an accountant does by hand may be undone. A refund that was recorded
   (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left.
