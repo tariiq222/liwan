@@ -135,6 +135,32 @@ class TestInvoiceMail(InvoiceMailCase):
         self.assertEqual(self.assert_mailed(invoice), mail)
         self.assertEqual(self.rendered, [(INVOICE_REPORT, invoice.id, invoice.company_id)])
 
+    def name_files_as_zatca(self):
+        """Both stock names of a Saudi invoice as l10n_sa_edi, which this bridge does not depend on, builds them."""
+        move = type(self.env['account.move'])
+        self.patch(move, '_get_report_base_filename', lambda invoice: f'{invoice.company_id.vat}_20261225T235747_INV')
+        self.patch(move, '_get_invoice_report_filename', lambda invoice, extension='pdf', report=None: (
+            f'{invoice.company_id.vat}_20261225T235747_INV.{extension}'
+        ))
+
+    def test_a_company_without_a_vat_number_mails_a_readable_file_name(self):
+        self.name_files_as_zatca()
+        invoice = self.paid_invoice()
+        invoice.company_id.vat = False
+        self.run_cron()
+        name = self.assert_mailed(invoice).attachment_ids.name
+        self.assertIn(invoice.name.replace('/', '_'), name)
+        self.assertTrue(name.endswith('.pdf'))
+        for unwanted in ('False', '/', '\\'):
+            self.assertNotIn(unwanted, name)
+
+    def test_a_company_with_a_vat_number_keeps_the_zatca_file_name(self):
+        self.name_files_as_zatca()
+        invoice = self.paid_invoice()
+        invoice.company_id.vat = '300000000000003'
+        self.run_cron()
+        self.assertEqual(self.assert_mailed(invoice).attachment_ids.name, '300000000000003_20261225T235747_INV.pdf')
+
     def test_the_mail_needs_no_finance_feature(self):
         if 'liwan.finance.settings' in self.env:  # the bridge alone has no Finance at all
             set_probe_feature(self, key='finance.enabled', enabled=False)

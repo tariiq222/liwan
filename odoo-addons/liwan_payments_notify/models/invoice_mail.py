@@ -14,6 +14,7 @@ import random
 
 from odoo import fields, models
 from odoo.tools import format_amount
+from odoo.tools.osutil import clean_filename
 
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 from odoo.addons.liwan_notify.models.mail_send import document_mail_address
@@ -128,9 +129,17 @@ class AccountMove(models.Model):
             'recipients': [invoice._liwan_mail_address()],
             'subject': f'فاتورة {invoice.name} / Invoice {invoice.name}',
             'body': invoice._liwan_invoice_mail_body(),
-            'attachments': [(invoice._get_invoice_report_filename(report=report), pdf)],
+            'attachments': [(invoice._liwan_mail_filename(report), pdf)],
             'download_link': f'{invoice.get_base_url()}{invoice.get_portal_url()}',
         }
+
+    def _liwan_mail_filename(self, report):
+        """Stock's name, which ZATCA defines for a Saudi invoice from the seller's VAT number. Without that number, the
+        display name: ``_get_report_base_filename`` of l10n_sa_edi would start with ``False`` too."""
+        self.ensure_one()
+        if self.company_id.vat:
+            return self._get_invoice_report_filename(report=report)
+        return f'{clean_filename(self._get_move_display_name(), "_")}.pdf'
 
     def _liwan_queue_mail(self, mail):
         """Queue the prepared ``mail`` of this locked invoice, mark the invoice sent with it, and return its row."""

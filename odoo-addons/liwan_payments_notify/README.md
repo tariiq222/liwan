@@ -9,8 +9,9 @@ invoice issued for an online payment and defines no model, route, capability or 
   of a payment, which wakes stock's cron, and that cron, `_cron_send_invoice`.
 - Only the invoices of a transaction of a confirmed order are mailed, whoever calls. The payment of a statement, of a
   subscription or of an invoice link carries invoices too, and none of them is mailed here.
-- An invoice staff issued earlier, which the customer now pays online for its order, is mailed too, once: the payment of
-  the order carries the invoice it settles.
+- An invoice staff issued earlier is mailed too, once, when the online payment carries it. That holds for a staff
+  quotation only, and only when the checkout was opened before the confirmation: afterwards the order's pay link answers
+  409 `not_payable`. An online order's payment carries no staff invoice.
 - An invoice is mailed when it is a posted customer invoice, was not mailed and `_is_ready_to_be_sent()` says so. That
   is false while an electronic document waits, so a ZATCA invoice leaves only once ZATCA accepted it. That acceptance
   does not wake the cron: stock (`account.edi.document._process_job`) looks whether the invoice became ready before it
@@ -18,6 +19,8 @@ invoice issued for an online payment and defines no model, route, capability or 
 - One row of `liwan.mail.send` (kind `payments.invoice`) per invoice, to the invoice contact's address, else that
   of the customer it is booked on (`document_mail_address` of `liwan_notify`, which the payment reminders use too). It
   carries the stock report `account.account_invoices` with the ZATCA XML embedded, and an Arabic then English body.
+- The attachment keeps stock's file name, the one ZATCA defines, when the company has a VAT number. Without one it is
+  named after the invoice's display name.
 - A PDF over the mail limit is replaced by the invoice's pay page link. That page says the invoice is paid and starts no
   payment; it does not offer the PDF.
 
