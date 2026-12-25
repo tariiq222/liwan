@@ -162,12 +162,12 @@ The pause of the grace ends with the billed period at the latest; the pause of a
   even one past its date: the suspension days and their notices run on, the end alone waits. A cheque collected meanwhile
   settles as in its row; when it is gone after the last day, the next run ends the subscription. The end also waits while the
   invoice of a touched `P` is still to come (voided and not reissued yet), because an ended subscription is never invoiced; the seller
-  gets the `await_invoice` alert each day of that wait. With nothing to bill, or without Finance, none comes and the end does not
+  gets the `await_invoice` alert each day of that wait. With nothing to bill, or while Finance is off (retained for reading included), none comes and the end does not
   wait. After the reissue, when the suspension days are over, the next run ends the
   subscription and keeps the invoice, unless a cheque covers it. The seller's own end and a refund end it at once. Ending keeps
   the open invoice of a touched `P` as a receivable: `P` was served on the cheque, so money that settles it after the end is settled
   money. The charge is `paid`, nothing is due for refund and the seller is told (`owed_invoice_paid`). Money beyond that invoice (the open
-  rest of the payment that settled it counts, `liwan_paid_beyond`), the money of an untouched `P`, and any after a failed delivery (`P` was not served then) are late money: due for refund, and the team is
+  rest of a payment that settled it after the end counts, `liwan_paid_beyond`), the money of an untouched `P`, and any after a failed delivery (`P` was not served then) are late money: due for refund, and the team is
   told. A mark goes when the money it stands for settles `P`, and comes back in the next hourly run when an accountant takes late money
   off `P` again. Ending also keeps the open invoice of an untouched `P` while an uncollected cheque covers it; the run cancels that one once the
   cheque is gone.
@@ -185,6 +185,8 @@ Accepted limits, not fixed:
   RESTART gives those days away too. It does not add up from period to period.
 - Every reissue after the period's end while live gives a new full grace, and no clock runs between the void and the reissue;
   those days can be free. The seller is alerted daily until the reissue.
+- Allocate all the invoices of one receipt in one call: when `P` is settled first, its open rest is marked and told as due for refund,
+  and a rest that is allocated or paid out later leaves the refund mark until P4e.
 - Late money that an accountant allocates to a part of the invoice of a touched `P` leaves its mark until the rest is paid: a partial
   payment is not reported.
 - After a failed delivery the open invoice of a touched `P` is kept all the same, although money that pays it is then due for refund.

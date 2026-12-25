@@ -4,6 +4,7 @@
 Day 0 is 10 March 2025 and the cycle is monthly: the periods are days 0 to 30, 31 to 60, 61 to 91 and 92 to 121. Without a
 cheque the grace of the first one ends on day 6, the suspension starts on day 7 and lasts until day 36.
 """
+from datetime import timedelta
 from unittest.mock import patch
 
 from odoo.exceptions import UserError
@@ -430,15 +431,15 @@ class TestEnding(PeriodCase):
                 self.assertEqual(self.seller_alerts(subscription), [47, 48])
 
     def test_a_touched_period_no_invoice_can_come_for_ends_with_its_days(self):
-        for why in ('nothing to bill', 'finance off'):
+        for why in ('nothing to bill', 'finance off', 'finance retained'):
             with self.subTest(why=why):
                 self.today = self.START
                 set_probe_feature(self, key='finance.enabled', enabled=True)
                 subscription, invoice = self.suspended_touched()
                 with self.finance_refuses():
                     invoice.button_cancel()
-                    if why == 'finance off':
-                        set_probe_feature(self, key='finance.enabled', enabled=False)
+                    if why != 'nothing to bill':
+                        set_probe_feature(self, key='finance.enabled', enabled=False, retained=why == 'finance retained')
                     else:
                         with gate.opened('liwan.subscription.line'):
                             subscription.line_ids.write({'unit_price': 0.0})
@@ -653,6 +654,39 @@ class TestAfterTheEnd(PeriodCase):
                 self.assertEqual(subscription._liwan_refund_allowed()['allowed'], late)
                 # The manager reads no accounting: the answer is the same and nobody is refused.
                 self.assertEqual(subscription.with_user(self.manager)._liwan_refund_allowed()['allowed'], late)
+
+    def first_period_paid_with_a_rest(self):
+        """A live subscription whose touched first period a cheque paid, with 500 more that are still open."""
+        subscription, invoice = self.overdue(2)
+        self.collect(self.record_cheque(invoice, invoice.amount_total + 500.0, day=self.today))
+        self.assert_paid_until(subscription, FIRST[1])
+        self.assertTrue(self.touched(subscription))
+        return subscription, invoice
+
+    def test_the_rest_of_a_payment_made_while_live_is_not_due_when_a_later_period_is_paid_after_the_end(self):
+        subscription, _first = self.first_period_paid_with_a_rest()
+        self.go_to(31)
+        invoice = self.open_invoice(subscription)
+        self.unallocate(self.cheque_of(invoice, dated=40))
+        subscription.with_user(self.manager)._liwan_end('the customer left')
+        self.env.invalidate_all()
+        self.today = self.on_day(33)
+        self.register_payment(invoice)
+        self.go_to(33)
+        self.assertEqual(subscription.charge_ids.mapped('settlement'), ['paid', 'paid'])
+        self.assertEqual((subscription.refund_due_at, self.told_of_payment(subscription)), (False, (0, 1)))
+
+    def test_the_rest_of_a_payment_made_while_live_does_not_hold_the_mark_of_a_failed_delivery(self):
+        subscription, invoice = self.first_period_paid_with_a_rest()
+        self.today = self.on_day(3)
+        subscription._liwan_apply_delivery('failed', self.moment)
+        subscription.with_user(self.manager)._liwan_end('the workspace never came')
+        self.env.invalidate_all()
+        self.moment += timedelta(hours=73)
+        self.go_to(6)
+        self.assertTrue(subscription.refund_due_at)
+        self.register_payment(self.credit_note(invoice))
+        self.assertEqual((subscription.charge_ids.refunded_on, subscription.refund_due_at), (self.today, False))
 
     def test_a_replaced_cheque_paid_back_later_leaves_no_mark(self):
         subscription, invoice, cheque = self.ended_with_cheque()

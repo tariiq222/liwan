@@ -11,6 +11,7 @@ from datetime import timedelta
 from odoo import fields, models
 
 from .account_move import TIMERS_CRON, awaited_until
+from .subscription import FINANCE_FEATURE
 from odoo.addons.liwan_subscriptions.models import gate
 from odoo.addons.liwan_subscriptions.models.gated import GatedMixin
 from odoo.addons.liwan_subscriptions.models.subscription_charge import DUE, SKIPPED
@@ -42,14 +43,17 @@ class LiwanSubscriptionCharge(GatedMixin, models.Model):
 class LiwanSubscription(models.Model):
     _inherit = 'liwan.subscription'
 
-    # Whether what paid a period a cheque had paused brought more than its invoice asked, and the rest is still open. Computed
+    # Whether what paid a period a cheque had paused after the end brought more than its invoice asked, and the rest is still
+    # open. The rest of a payment made while the subscription was live is the customer's credit in Finance, as ever. Computed
     # elevated: a seller who reads no accounting is told that something is owed, nothing more.
     liwan_paid_beyond = fields.Boolean(compute='_compute_liwan_paid_beyond', compute_sudo=True)
 
     def _compute_liwan_paid_beyond(self):
         for subscription in self:
+            ended_on = subscription.ended_on
             touched = subscription.charge_ids.filtered(
-                lambda charge: charge.liwan_clock_resumes_on and charge.settlement == 'paid' and not charge.paid_on_ended,
+                lambda charge: charge.liwan_clock_resumes_on and charge.settlement == 'paid' and not charge.paid_on_ended
+                and ended_on and charge.settled_on >= ended_on,
             )
             invoices = self.env['account.move'].browse(touched.mapped('invoice_id')).exists()
             subscription.liwan_paid_beyond = any(invoice._liwan_paid_beyond() for invoice in invoices)
@@ -136,9 +140,10 @@ class LiwanSubscription(models.Model):
         return None if cheques is None or cheques else decision
 
     def _liwan_invoice_to_come(self, today):
-        """Whether the hourly run can still invoice the due period: Finance is linked and there is something to bill."""
+        """Whether the hourly run can still invoice the due period: Finance is writable (a retained one is only read) and there
+        is something to bill."""
         due = self._liwan_expected_period(strict=False) and self._liwan_due_charge(today)
-        return bool(due) and due['amount'] > 0 and self._liwan_invoicing_linked()
+        return bool(due) and due['amount'] > 0 and self.env['liwan.entitlement.service']._liwan_feature_write(FINANCE_FEATURE)
 
     def _liwan_bills_past_period(self, charge):
         """A touched period is billed as itself however late it is settled."""
