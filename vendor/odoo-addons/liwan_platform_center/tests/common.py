@@ -11,8 +11,9 @@ HOLDER_PASSWORD = 'platform_center_holder_pass_123'
 # The Platform API's capability names, in its order: PLATFORM_CAPABILITIES in
 # packages/commercial-contracts/src/platform/index.ts (branch control-platform-api). A change there is a change here.
 PLATFORM_API_CAPABILITIES = (
-    'workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'operations.manage', 'releases.read',
-    'backups.read', 'health.read', 'ai_provider.manage', 'audit.read',
+    'workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'workspaces.admin_contact.manage',
+    'operations.manage', 'releases.read', 'backups.read', 'backups.start',
+    'health.read', 'ai_provider.manage', 'audit.read',
 )
 ADMIN_ROLE_XMLID = 'liwan_platform_center.role_platform_center_admin'
 

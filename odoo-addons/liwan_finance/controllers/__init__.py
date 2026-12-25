@@ -39,4 +39,5 @@ from . import (
     finance_taxes,
     finance_zakat,
     finance_zatca,
+    integration,
 )

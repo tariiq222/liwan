@@ -11,10 +11,14 @@ import { UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 // authenticates and authorizes every forwarded operation, including cached IDs.
 const verified = new Map<string, number>()
 const pending = new Map<string, { check: Promise<void>, consumers: number }>()
+// Odoo refuses the session of a suspended tenant and of an expired demo with one of these codes and ends that session;
+// the browser must see the reason, not the generic session_required that every later probe returns.
+const NAMED_REFUSALS = { tenant_suspended: 'This tenant is suspended.', demo_expired: 'This demo workspace has expired.' } as const
+type NamedRefusal = keyof typeof NAMED_REFUSALS
 // Sessions the upstream definitively rejected. A forged-cookie flood costs one probe per
-// key per window instead of one per request. Unavailable outcomes are never recorded. A suspension
-// keeps its reason for the window, so requests racing the first refusal still name it.
-const rejected = new Map<string, { until: number, suspended: boolean }>()
+// key per window instead of one per request. Unavailable outcomes are never recorded. A named refusal
+// is kept for the window, so requests racing the first refusal still name it.
+const rejected = new Map<string, { until: number, code?: NamedRefusal }>()
 // The cache only spares a probe: it stores no identity and grants nothing, because every admitted request
 // is forwarded with the caller's own cookie and Odoo authenticates it again. Its size and lifetime, and the
 // number of probes at once, are sized per deployment; unset variables keep these defaults.
@@ -42,9 +46,7 @@ let checking = 0
 const laneQueue: Array<() => void> = []
 const unavailable = () => createError({ statusCode: 503, data: { code: 'session_validation_unavailable', message: 'Session validation is temporarily unavailable.' } })
 const required = () => createError({ statusCode: 401, data: { code: 'session_required', message: 'A valid session is required.' } })
-// Odoo answers a suspended tenant's session with this code and ends that session; the browser
-// must see the reason, not the generic session_required that every later probe returns.
-const suspended = () => createError({ statusCode: 403, data: { code: 'tenant_suspended', message: 'This tenant is suspended.' } })
+const refused = (code: NamedRefusal) => createError({ statusCode: 403, data: { code, message: NAMED_REFUSALS[code] } })
 const busy = () => createError({ statusCode: 429, data: { code: 'session_admission_busy', message: 'Session validation is busy. Try again shortly.' } })
 
 function remember<T>(cache: Map<string, T>, max: number, key: string, value: T) {
@@ -71,8 +73,8 @@ function releaseLane(): void {
   if (next) next(); else checking--
 }
 
-// Reads a 403 body (bounded) and reports whether Odoo refused the session because the tenant is suspended.
-function readSuspension(response: http.IncomingMessage): Promise<boolean> {
+// Reads a 403 body (bounded) and reports the named refusal it carries, or false for any other.
+function readRefusal(response: http.IncomingMessage): Promise<NamedRefusal | false> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = []
     let bytes = 0
@@ -82,7 +84,10 @@ function readSuspension(response: http.IncomingMessage): Promise<boolean> {
     })
     response.on('error', () => resolve(false))
     response.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString())?.code === 'tenant_suspended') } catch { resolve(false) }
+      try {
+        const code = JSON.parse(Buffer.concat(chunks).toString())?.code
+        resolve(Object.hasOwn(NAMED_REFUSALS, code) ? code as NamedRefusal : false)
+      } catch { resolve(false) }
     })
   })
 }
@@ -98,7 +103,7 @@ export async function requireApiSession(event: H3Event, upstream: string, bindin
   if ((verified.get(key) ?? 0) > Date.now()) return
   verified.delete(key)
   const refusal = rejected.get(key)
-  if (refusal && refusal.until > Date.now()) throw refusal.suspended ? suspended() : required()
+  if (refusal && refusal.until > Date.now()) throw refusal.code ? refused(refusal.code) : required()
   rejected.delete(key)
   const existing = pending.get(key)
   if (existing) {
@@ -116,9 +121,9 @@ export async function requireApiSession(event: H3Event, upstream: string, bindin
       if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw required()
       // A coalesced probe has its own short deadline, independent of whichever
       // browser request arrived first. Canceling one consumer must not fail others.
-      const probe = () => new Promise<boolean | 'unavailable' | 'timeout' | 'suspended'>((resolve) => {
+      const probe = () => new Promise<boolean | 'unavailable' | 'timeout' | NamedRefusal>((resolve) => {
         let settled = false
-        const finish = (value: boolean | 'unavailable' | 'timeout' | 'suspended') => {
+        const finish = (value: boolean | 'unavailable' | 'timeout' | NamedRefusal) => {
           if (settled) return
           settled = true
           clearTimeout(timer)
@@ -128,7 +133,7 @@ export async function requireApiSession(event: H3Event, upstream: string, bindin
           method: 'GET', agent: false,
           headers: { ...identityHeaders, ...binding, cookie: identityHeaders?.cookie ?? `session_id=${encodeURIComponent(session)}`, accept: 'application/json', 'accept-encoding': 'identity', connection: 'close' },
         }, response => {
-          if (response.statusCode === 403) { readSuspension(response).then(isSuspended => finish(isSuspended ? 'suspended' : false)); return }
+          if (response.statusCode === 403) { readRefusal(response).then(finish); return }
           if (response.statusCode !== 200) { response.destroy(); finish(response.statusCode === 401 ? false : 'unavailable'); return }
           let bytes = 0
           const chunks: Buffer[] = []
@@ -169,8 +174,9 @@ export async function requireApiSession(event: H3Event, upstream: string, bindin
         throw unavailable()
       }
       if (valid !== true) {
-        remember(rejected, MAX_REJECTED, key, { until: Date.now() + REJECTED_TTL_MS, suspended: valid === 'suspended' })
-        throw valid === 'suspended' ? suspended() : required()
+        const code = valid || undefined
+        remember(rejected, MAX_REJECTED, key, { until: Date.now() + REJECTED_TTL_MS, code })
+        throw code ? refused(code) : required()
       }
       remember(verified, MAX_VERIFIED, key, Date.now() + TTL_MS)
     } finally { releaseLane() }

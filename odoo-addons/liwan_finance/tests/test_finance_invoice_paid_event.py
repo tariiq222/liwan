@@ -50,7 +50,8 @@ class TestFinanceInvoicePaidEvent(PaidEventMixin, LiwanFinanceWriteCase):
         })
         self.assertTrue(move.liwan_paid_announced_at)
         # Stock's payment registration marks the invoice itself, so the claim is checked on its own.
-        move.write({'liwan_paid_announced_at': False, 'is_manually_modified': False})
+        self.unannounce(move)
+        move.is_manually_modified = False
         move._liwan_announce_paid()
         self.assertTrue(move.liwan_paid_announced_at)
         self.assertFalse(move.is_manually_modified)
@@ -125,6 +126,8 @@ class TestFinanceInvoicePaidEvent(PaidEventMixin, LiwanFinanceWriteCase):
             'invoice_id': move.id, 'customer_external_ref': CUSTOMER_REF,
             'lines': [{'product_code': 'APP-CRM', 'quantity': 5}],
         })
+        self.assertEqual(self.announcements(move).company_id, branch)
+        self.assertEqual(self.announcements(move).line_ids.company_id, branch)
         self.assertFalse(self.events(self.company))
         self.assertEqual(move.write_uid, self.manager)
 

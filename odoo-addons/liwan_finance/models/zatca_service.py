@@ -82,6 +82,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         acknowledgement of responsibility, which the audit trail records with the switch.
         """
         self.env['liwan.access.service']._liwan_require_capability(ZATCA_ENVIRONMENT_PERMISSION)
+        self.env['liwan.entitlement.service']._liwan_require_external_comms()
         company = self.env.company
         if (company.account_fiscal_country_id or company.country_id).code != SAUDI_COUNTRY_CODE:
             raise ApiError(422, 'zatca_not_applicable', 'ZATCA applies only to a Saudi company')
@@ -225,6 +226,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         rolls the whole request back and keeps a previously working onboarding intact.
         """
         self.env['liwan.access.service']._liwan_require_capability('finance.zatca.manage')
+        self.env['liwan.entitlement.service']._liwan_require_external_comms()
         journal = self._liwan_find('account.journal', journal_id, [('type', '=', 'sale')])
         self._liwan_lock_environment(self.env.company)
         self._liwan_require_company_profile(journal.company_id)
@@ -282,6 +284,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         commit even when ZATCA said no.
         """
         self.env['liwan.access.service']._liwan_require_capability('finance.zatca.submit')
+        self.env['liwan.entitlement.service']._liwan_require_external_comms()
         move = self._liwan_find('account.move', move_id, [('move_type', 'in', INVOICE_MOVE_TYPES)])
         attempt(move._liwan_require_open_journal)
         if move.move_type not in SALE_MOVE_TYPES:

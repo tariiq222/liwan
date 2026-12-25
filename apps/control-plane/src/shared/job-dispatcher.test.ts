@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import { dispatchSharedOnce } from './job-dispatcher.js'
-import { expireSharedLeases, runSharedJob } from './job-worker.js'
+import { expireSharedLeases, runSharedJob, type CaptureSlot } from './job-worker.js'
 vi.mock('./job-worker.js', () => ({ expireSharedLeases: vi.fn(), runSharedJob: vi.fn() }))
 beforeEach(() => { vi.resetAllMocks(); vi.mocked(expireSharedLeases).mockResolvedValue(0) })
 it.each(['shared_job_not_claimable','shared_reconciliation_required'])('treats %s as candidate contention, not permission to retry an effect', async message => {
@@ -50,8 +50,22 @@ it('expires leases before selecting eligible work and delegates trusted adapter'
     return {rows:[{id:'job-id'}]}
   })
   const pool={query} as unknown as Pool
-  expect(await dispatchSharedOnce(pool,adapter)).toEqual({state:'needs_intervention'})
-  expect(runSharedJob).toHaveBeenCalledWith(pool,'job-id',adapter)
+  const captures={free:()=>true} as CaptureSlot
+  expect(await dispatchSharedOnce(pool,adapter,captures)).toEqual({state:'needs_intervention'})
+  expect(runSharedJob).toHaveBeenCalledWith(pool,'job-id',adapter,captures)
+})
+it('picks a queued backup only while the worker has a place for it, and every other kind always', async () => {
+  const query=vi.fn(async(_sql:string)=>({rows:[]}))
+  const adapter={observe:vi.fn(),applyFenced:vi.fn()}
+  for(const captures of [{free:()=>true} as CaptureSlot,{free:()=>false} as CaptureSlot,undefined])await dispatchSharedOnce({query} as unknown as Pool,adapter,captures)
+  const picks=query.mock.calls.map(([sql])=>sql)
+  expect(picks.map(sql=>sql.includes('shared_jobs capturing'))).toEqual([true,false,false])
+  for(const sql of picks)expect(sql).toContain("queued.payload->>'operation' IN ('provision','backup','restore')")
+})
+it('hands the loop a job closed as failed as nothing to wait for, not as a result it does not know', async () => {
+  vi.mocked(runSharedJob).mockResolvedValue({state:'failed',reason:'workspace_held'})
+  const pool={query:async()=>({rows:[{id:'job-id'}]})} as unknown as Pool
+  expect(await dispatchSharedOnce(pool,{observe:vi.fn(),applyFenced:vi.fn()})).toEqual({state:'contended',reason:'workspace_held'})
 })
 it('returns idle when no eligible job exists', async () => {
   vi.mocked(runSharedJob).mockClear()
