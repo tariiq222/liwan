@@ -948,7 +948,8 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
         expect(await reopen(cancelled.id)).toEqual({ result: 'opened', trialEnd: 'sent' })
         expect(await deadlines(cancelled)).toEqual([await endOf(cancelled)])
         const { order } = await renewalOf(later, 'not_started')
-        expect(await reopen(later.id)).toEqual({ result: 'opened', trialEnd: 'with_order' })
+        // The operator is told what to do about a later cancellation, which nothing else sends the deadline for.
+        expect(await command([later.id, '--off', ...cliWho])).toMatchObject({ code: 0, stderr: '', stdout: `tenant ${later.id} is open again (reopened)\nits trial deadline, kept back while it was closed, goes out with the order being delivered; if that order is cancelled, run --off again to send it, unless the workspace is closed for another maintenance by then: the --off that ends that one sends it\n` })
         await cancel(order)
         expect(await reopen(later.id)).toEqual({ result: 'unchanged', trialEnd: 'sent' })
         expect(await deadlines(later)).toEqual([await endOf(later)])

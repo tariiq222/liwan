@@ -8,7 +8,7 @@ const REASON_SHOWN = 1000
 /** What `--off` did about a trial deadline that could not be sent while the workspace was closed. */
 const TRIAL_END: Record<MissedTrialEnd, string> = {
   sent: 'its trial deadline, kept back while it was closed, was sent now',
-  with_order: 'its trial deadline, kept back while it was closed, goes out with the order being delivered',
+  with_order: 'its trial deadline, kept back while it was closed, goes out with the order being delivered; if that order is cancelled, run --off again to send it, unless the workspace is closed for another maintenance by then: the --off that ends that one sends it',
   failed: 'its trial deadline, kept back while it was closed, could still not be sent (see trial.expiry_push_failed in the audit log): run the same command again',
   closed_again: 'its trial deadline, kept back while it was closed, was not sent: the workspace is closed for another maintenance by now, and the --off that ends it sends the deadline',
 }
