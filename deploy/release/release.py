@@ -67,6 +67,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Callable, Iterator
 from urllib.parse import urlsplit
@@ -82,7 +83,7 @@ from deploy.image_pins import VENDOR_SUFFIX  # noqa: E402 - the rule that names 
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_HOURLY  # noqa: E402
 from deploy.backup.recover import PinnedArtifact, strict_json  # noqa: E402
 from deploy.backup.reports import REPORT_DIR_ENV  # noqa: E402
-from deploy.release import databases, demo_state, demo_template, image_prune, pools, proof, rebuild_recovery, tenant_template  # noqa: E402
+from deploy.release import databases, demo_state, demo_template, image_prune, pools, proof, rebuild_recovery, tenant_template, tenant_upgrade  # noqa: E402
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
@@ -154,9 +155,6 @@ PRE_SNAPSHOT_PHASES = ('verified', 'restoring', 'quiescing', 'captured')
 # From `opened` on, customers can write to the new release: a failure never rolls back, the next run resumes.
 POST_OPEN_PHASES = ('opened', 'committed', 'cleanup')
 ROLLBACK_PHASES = ('upgrading', 'starting', 'rolling_back')
-CLASSIFICATION_DIR = '/run/liwan-runtime/classifications'
-SMOKE_MARKER = 'UPGRADE_SMOKE_OK'
-UPGRADE_ALL_MODULES = 'base'  # Odoo's own "every installed module" (-u base): stock and OCA modules are raised with the LiwanOS ones
 # A rebuild brings a host that was lost and rebuilt, whose restored control plane lists tenants, back to serving (README, "Rebuild").
 # Its run record says so, and its first call ends in the phase where the operator restores the control plane and every tenant.
 REBUILD_MODE = 'rebuild'
@@ -2029,37 +2027,15 @@ class Releaser:
             raise ReleaseError('ai_control_initialization_failed') from None
 
     def odoo_command(self, checkout: Path, database: str, args: list[str]) -> list[str]:
-        return self.compose(checkout) + [
-            'run', '--rm', '--no-deps', '--pull', 'never', '-T', '-e', f'LIWAN_COMMERCIAL_CONFIG={CLASSIFICATION_DIR}/{database}.json',
-            '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo', *args]
+        return self.compose(checkout) + tenant_upgrade.odoo_run_argv(database, args)
 
     def odoo_run(self, checkout: Path, database: str, args: list[str], stdin: str | None = None) -> str:
         return self.run_command(self.odoo_command(checkout, database, args), stdin=stdin, env=self.child_env)[1]
 
-    @staticmethod
-    def odoo_shell_args(database: str) -> list[str]:
-        """The arguments of an Odoo shell on ``database``, which reads its script from standard input."""
-        return ['shell', '-c', '/etc/odoo/odoo.conf', '-d', database, '--no-http']
-
     def upgrade_tenant(self, run: dict, checkout: Path, database: str, modules: str) -> None:
         log = self.file(f'runs/{run["commit"]}/upgrade-{database}.log')
-        try:
-            output = self.odoo_run(checkout, database, ['-c', '/etc/odoo/odoo.conf', '-d', database, '-u',
-                                                        UPGRADE_ALL_MODULES, '-i', modules, '--stop-after-init', '--no-http'])
-        except CommandFailed:
-            raise ReleaseError('upgrade_failed') from None
-        write_atomic(log, output)
-        code, _ = self.run_command(['python3', '-B', str(checkout / 'tools/upgrade_log_guard.py'), str(log)],
-                                   check=False)
-        if code != 0:
-            raise ReleaseError('upgrade_log_rejected')
-        smoke = (checkout / 'deploy/odoo/upgrade_smoke.py').read_text(encoding='utf-8')
-        try:
-            output = self.odoo_run(checkout, database, self.odoo_shell_args(database), stdin=smoke)
-        except CommandFailed:
-            raise ReleaseError('upgrade_smoke_failed') from None
-        if SMOKE_MARKER not in output:
-            raise ReleaseError('upgrade_smoke_failed')
+        tenant_upgrade.upgrade(partial(self.odoo_run, checkout, database),
+                               lambda argv: self.run_command(argv, check=False)[0], checkout, database, modules, log)
 
     def probe_canary(self, run: dict, checkout: Path, canary: dict) -> None:
         """Start the candidate privately (no proxy: no customer reaches it) and prove it serves the canary tenant: its sign-in
@@ -2087,7 +2063,7 @@ class Releaser:
         that wait itself). It prints markers and the names of what failed, never a value."""
         script = (checkout / CANARY_PROBE_SCRIPT).read_text(encoding='utf-8')
         database = tenant['database']
-        command = self.odoo_command(checkout, database, self.odoo_shell_args(database))
+        command = self.odoo_command(checkout, database, tenant_upgrade.shell_args(database))
         self.require_probe_marker(command, script, CANARY_MARKER, CANARY_PROBE_TIMEOUT_SECONDS,
                                   f'API and cron probe of tenant {tenant["tenantId"]}')
 
@@ -2910,7 +2886,7 @@ class Releaser:
         and prints its marker, and the lines it refuses with name modules and versions, never a value."""
         script = (checkout / RESTORED_VERSION_SCRIPT).read_text(encoding='utf-8')
         database = tenant['database']
-        code, output = self.run_command(self.odoo_command(checkout, database, self.odoo_shell_args(database)), stdin=script,
+        code, output = self.run_command(self.odoo_command(checkout, database, tenant_upgrade.shell_args(database)), stdin=script,
                                         env=self.child_env, check=False, timeout=RESTORED_VERSION_TIMEOUT_SECONDS)
         lines = [line.strip() for line in output.splitlines()]
         refused = [line for line in lines if line.startswith(RESTORED_VERSION_REFUSAL)]

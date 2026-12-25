@@ -23,7 +23,7 @@ from unittest import mock
 
 from deploy.backup import lock as backup_lock
 from deploy.backup.errors import BackupHeldError
-from deploy.release import databases, demo_state, demo_template, pools, proof, release
+from deploy.release import databases, demo_state, demo_template, pools, proof, release, tenant_upgrade
 from deploy.stack import render as stack_render
 from deploy.release.common import CommandFailed, Runner, make_log, read_env_file, sensitive_values, unsafe_shared_file
 from deploy.release.test_image_prune import FakeDocker, image_id
@@ -916,7 +916,7 @@ class ReleaseTest(unittest.TestCase):
     @staticmethod
     def assert_upgrades_every_installed_module(call):
         """``-u base`` raises every installed module (stock and OCA included); ``-i`` carries the release's module list."""
-        assert call[call.index('-u') + 1] == release.UPGRADE_ALL_MODULES == 'base', call
+        assert call[call.index('-u') + 1] == tenant_upgrade.UPGRADE_ALL_MODULES == 'base', call
         assert call[call.index('-i') + 1] == 'liwan_core,liwan_api', call
 
     # --- a clean run -----------------------------------------------------------------------------------
@@ -934,6 +934,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(self.control_migrations()), 1)
         self.assertNotIn('-e', self.control_migrations()[0])  # a served host never declares its database fresh
         self.assertEqual(len(self.commands('capture')), 2)
+
+    def test_the_upgrade_of_a_tenant_runs_exactly_these_commands(self):
+        """Written out in full, never built from the code under test: the upgrade, the guard on its log, then the smoke."""
+        self.assertEqual(self.main(), release.EXIT_OK)
+        checkout, state = f'{self.root}/releases/{NEW}', f'{self.root}/state/staging/pools/default/state'
+        compose_run = [
+            'docker', 'compose', '--project-directory', f'{checkout}/deploy', '-p', 'liwan',
+            '-f', f'{state}/stack/{NEW}/compose.yml', '--env-file', f'{state}/stack/{NEW}/sizing.env',
+            '--env-file', f'{self.root}/shared.env', '--env-file', f'{state}/release.env',
+            'run', '--rm', '--no-deps', '--pull', 'never', '-T',
+            '-e', 'LIWAN_COMMERCIAL_CONFIG=/run/liwan-runtime/classifications/tenant_one.json',
+            '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo']
+        first = next(index for index, call in enumerate(self.runner.calls) if '-u' in call)
+        self.assertEqual(self.runner.calls[first:first + 3], [
+            [*compose_run, '-c', '/etc/odoo/odoo.conf', '-d', 'tenant_one', '-u', 'base', '-i', 'liwan_core,liwan_api',
+             '--stop-after-init', '--no-http'],
+            ['python3', '-B', f'{checkout}/tools/upgrade_log_guard.py', f'{state}/runs/{NEW}/upgrade-tenant_one.log'],
+            [*compose_run, 'shell', '-c', '/etc/odoo/odoo.conf', '-d', 'tenant_one', '--no-http']])
+        self.assertEqual(self.runner.stdins[first:first + 3], [None, None, "print('UPGRADE_SMOKE_OK')\n"])
 
     def test_candidate_comes_from_github_and_the_document_from_ghcr(self):
         self.assertEqual(self.main(), release.EXIT_OK)
