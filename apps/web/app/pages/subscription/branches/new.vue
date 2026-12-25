@@ -2,7 +2,7 @@
 import { payPath } from '@/utils/cardPayment'
 import { QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t } = useI18n(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t } = useI18n(); const api = useSubscriptionApi(); const { can, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('branches.manage'))
 // The quote is free, but placing the order is a purchase: only the root company buys (owner decision 2026-11-29).
 const canPurchase = computed(() => can('subscription.manage'))
@@ -34,8 +34,9 @@ async function accept() {
 definePageMeta({ middleware: 'customer-commercial' })
 </script>
 <template>
-  <SharedCreatePanel :title="t('subscription.branches.newTitle')" :description="t('subscription.branches.newDescription')" back-to="/subscription/branches">
-    <SharedForbiddenState v-if="!allowed" :description="t('subscription.branches.readOnly')" />
+  <SharedCreatePanel :title="t('subscription.branches.newTitle')" :description="vendorSupport ? undefined : t('subscription.branches.newDescription')" back-to="/subscription/branches">
+    <SubscriptionSupportNotice v-if="vendorSupport" />
+    <SharedForbiddenState v-else-if="!allowed" :description="t('subscription.branches.readOnly')" />
     <SharedPageState v-else :loading="pending" :error="error" @retry="refresh">
       <form class="liwan-form" @submit.prevent="review">
         <UAlert v-if="!canPurchase" color="warning" variant="subtle" role="status" :title="t('subscription.change.rootCompanyRequired')" />

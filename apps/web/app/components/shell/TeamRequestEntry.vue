@@ -2,7 +2,7 @@
 import { HelpdeskRequestSchema, type RequestTypeCode } from '@liwan/contracts'
 import { matchedRouteKey } from 'vue-router'
 import { useHelpdeskRequest } from '@/composables/useHelpdeskRequest'
-import { useCustomerCapabilities } from '@/composables/useSubscription'
+import { maySendTeamRequest } from '@/utils/customerCapabilities'
 import FeedbackReceipt from '@/components/account/FeedbackReceipt.vue'
 
 // A request to the Liwan team from the place that raises it (a locked application, the subscription page): one button
@@ -25,7 +25,6 @@ const route = useRoute()
 const router = useRouter()
 const hydrated = useHydrated()
 const { me } = useMe()
-const { can } = useCustomerCapabilities()
 const request = useHelpdeskRequest()
 // The error page renders outside RouterView, where `SharedUnsavedChanges` cannot register a leave guard; the draft is
 // protected here instead.
@@ -34,8 +33,7 @@ const guardable = Boolean(inject(matchedRouteKey, null)?.value)
 const eligible = computed(() => {
   const user = me.value
   if (!user || user.platform?.is_demo || !request.configured.value) return []
-  // The server's own rule (`assertMayRequest`): a trial for an account that takes writes, a plan change for its manager.
-  return props.kinds.filter(value => value === 'app_trial' ? !user.read_only : can('subscription.manage'))
+  return props.kinds.filter(value => maySendTeamRequest(value, user))
 })
 
 const open = ref(false)

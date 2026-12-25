@@ -52,14 +52,15 @@ class ProjectProject(models.Model):
     def _liwan_create_vals(self, name, user_id=None, date_end=None):
         stages = self.env['liwan.pmo.settings']._default_stage_vals()
         settings = self.env['liwan.pmo.settings'].get()
-        manager_id = self.env.uid if user_id is None else user_id
+        mode = settings['default_completion_approval']
+        manager_id = self._liwan_default_manager(mode).id if user_id is None else user_id
         vals = {
             'name': name,
             'user_id': manager_id or False,
             'company_id': self.env.company.id,
             'privacy_visibility': 'employees',
             'allow_milestones': True,
-            'liwan_completion_approval': settings['default_completion_approval'],
+            'liwan_completion_approval': mode,
             'type_ids': [(0, 0, s) for s in stages],
             'liwan_code': self._liwan_next_code(),
         }
@@ -77,7 +78,8 @@ class ProjectProject(models.Model):
         dependency setting. Dates move by ``start_date`` minus the source
         start; ``end_date`` sets the copy's end instead of the shifted one, and is
         required (422 on ``end_date``) when the company requires an end date and the
-        source has none to shift. Assignees, followers, chatter, state, governance and finance
+        source has none to shift. ``_liwan_copy_manager`` names the copy's manager.
+        Assignees, followers, chatter, state, governance and finance
         are not copied. The source is read with the caller's own access.
 
         serialize is supplied only by the private Python caller, never accepted
@@ -95,9 +97,27 @@ class ProjectProject(models.Model):
         extra = self._liwan_copy_extra(source, start, end, stages)
         with source.env.cr.savepoint():
             project = source.env['project.project']._liwan_create_from_policy(
-                project_name, extra=extra, user_id=source.env.uid, date_end=end or None,
+                project_name, extra=extra, user_id=source._liwan_copy_manager().id, date_end=end or None,
             )
             return self._liwan_copy_populate(source, project, tasks, milestones, stages, delta, serialize)
+
+    def _liwan_copy_manager(self):
+        """The copy's manager: the caller, or this project's own when the caller may not be it.
+
+        This project's own one is kept only while they can still see it and may decide.
+        """
+        mode = self.env['liwan.pmo.settings']._core_values()['default_completion_approval']
+        manager = self._liwan_default_manager(mode)
+        if manager:
+            return manager
+        own = self.user_id
+        if not self._liwan_eligible_user(own) or self.env['liwan.access.service']._liwan_is_vendor_support(own):
+            return self.env['res.users']
+        try:
+            self.with_user(own).with_company(self.env.company)._liwan_check_visible_current()
+        except AccessError:
+            return self.env['res.users']
+        return own
 
     def _liwan_copy_end(self, source, start, end_date, delta):
         end = end_date or self._liwan_copy_shift(source.date, delta, source.env)

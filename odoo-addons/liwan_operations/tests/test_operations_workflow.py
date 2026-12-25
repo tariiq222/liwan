@@ -143,14 +143,12 @@ class TestOperationsWorkflow(LiwanApiCase):
         result = self.api('GET', f'{path}/{personal.id}')
         self.assertEqual((result.status_code, result.json()['code']), (404, 'not_found'))
 
-    def test_system_admin_and_vendor_support_gain_no_implicit_operation_capabilities(self):
+    def test_system_admin_gains_no_implicit_operation_capabilities(self):
         admin = new_test_user(self.env, login='ops_system_admin', groups='liwan_core.group_employee')
         self.service._liwan_replace_assignments(admin, [{'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.env.company.id}])
-        support = new_test_user(self.env, login='ops_vendor_support', groups='liwan_core.group_vendor_support')
-        for user in [admin, support]:
-            keys = self.service._liwan_capability_keys(user)
-            self.assertNotIn('operations.requests.review', keys)
-            self.assertNotIn('operations.processes.manage', keys)
+        keys = self.service._liwan_capability_keys(admin)
+        self.assertNotIn('operations.requests.review', keys)
+        self.assertNotIn('operations.processes.manage', keys)
 
     def test_two_stages_execute_once_after_final_approval(self):
         record = self._pending()

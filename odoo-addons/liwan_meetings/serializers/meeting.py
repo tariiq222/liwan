@@ -234,6 +234,7 @@ def dump_meeting(meeting, *, detail=False, counts=None):
             'meeting_url': meeting.meeting_url or '',
             'can_edit': bool(meeting.can_edit),
             'can_manage': bool(meeting.can_manage),
+            'can_confirm': meeting._liwan_can_confirm(),
             'secretary': ref(meeting.secretary_id),
             'attendees': [ref(user) for user in meeting.attendee_ids],
             'resolutions': [

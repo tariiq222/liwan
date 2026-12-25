@@ -16,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
     transition_forbidden_error,
 )
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_pmo.models.project_task import _validate_task_deliverables
 from odoo.addons.liwan_pmo.serializers.dates import parse_date
 from odoo.addons.liwan_pmo.serializers.task import (
@@ -314,6 +315,8 @@ class TaskController(http.Controller):
         task = get_visible_record('project.task', task_id)
         try:
             task._liwan_transition(API_TO_STATE[state])
+        except LiwanAccessRule:
+            raise
         except AccessError as e:
             raise transition_forbidden_error(e) from e
         return dump_task_detail(task)
@@ -352,6 +355,8 @@ class TaskController(http.Controller):
         task = get_visible_record('project.task', task_id)
         try:
             task._liwan_accept_completion(revision)
+        except LiwanAccessRule:
+            raise
         except AccessError as e:
             raise transition_forbidden_error(e) from e
         except UserError as e:
@@ -368,6 +373,8 @@ class TaskController(http.Controller):
         task = get_visible_record('project.task', task_id)
         try:
             task._liwan_return_completion(revision, note)
+        except LiwanAccessRule:
+            raise
         except AccessError as e:
             raise transition_forbidden_error(e) from e
         except UserError as e:

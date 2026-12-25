@@ -54,7 +54,7 @@ async function mountPage(options: Options = {}) {
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
     useRoute: () => ({ params: { order: 'order-1' }, path: '/subscription/pay/order-1' }),
     useSubscriptionApi: () => api,
-    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), rootCompany: Vue.ref(options.rootCompany ?? true) }),
+    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), rootCompany: Vue.ref(options.rootCompany ?? true), vendorSupport: Vue.ref(false) }),
     useHydrated: () => Vue.ref(options.hydrated ?? true),
     useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => {
       const data = Vue.ref<unknown>(null); const error = Vue.ref<unknown>(null); const pending = Vue.ref(false)

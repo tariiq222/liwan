@@ -31,7 +31,7 @@ HR_PERMISSIONS = frozenset(
     },
 )
 # Disciplinary warnings and employee-private insurance data (member numbers, dependents' identity numbers) sit behind
-# their own keys, like payroll: vendor support and the legacy stock HR group never hold them. Only the HR manager role
+# their own keys, like payroll: the legacy stock HR group never holds them. Only the HR manager role, vendor support
 # and custom roles an administrator builds do.
 PRIVATE_HR_PERMISSIONS = frozenset(
     {
@@ -41,8 +41,8 @@ PRIVATE_HR_PERMISSIONS = frozenset(
         'hr.insurance.manage',
     },
 )
-# Payroll is a section of this addon behind its own keys: no HR capability, role or
-# group implies them, and they imply no HR write (they build only on employee read).
+# Payroll is a section of this addon behind its own keys: no other HR capability, the HR manager
+# role included, implies them, and they imply no HR write (they build only on employee read).
 PAYROLL_PERMISSIONS = frozenset(
     {
         'hr.payroll.read',
@@ -78,6 +78,11 @@ EXPENSE_PERMISSIONS = frozenset(
 )
 HR_MANAGER_EXPENSE_PERMISSIONS = frozenset({'hr.expenses.approve', 'hr.expenses.config'})
 EXPENSE_OFFICER_PERMISSIONS = frozenset({'hr.employees.read', 'hr.expenses.post', 'hr.custody.manage'})
+# Vendor support administers HR. Payroll is its own explicit grant (owner decision N5), and it never claims
+# expenses: a claim belongs to an employee.
+VENDOR_SUPPORT_PERMISSIONS = (
+    HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS | PAYROLL_PERMISSIONS | (EXPENSE_PERMISSIONS - {EXPENSE_SUBMIT})
+)
 EMPLOYEE_HR_PERMISSIONS = frozenset(
     {
         'hr.employees.read',
@@ -255,7 +260,7 @@ class LiwanHrAccessService(models.AbstractModel):
             ('liwan_hr.role_hr_manager', HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS | HR_MANAGER_EXPENSE_PERMISSIONS),
             ('liwan_hr.role_expense_officer', EXPENSE_OFFICER_PERMISSIONS),
             ('liwan_core.role_employee', EMPLOYEE_HR_PERMISSIONS | {EXPENSE_SUBMIT}),
-            ('liwan_core.role_vendor_support', {'hr.leave.config'}),
+            ('liwan_core.role_vendor_support', VENDOR_SUPPORT_PERMISSIONS),
             ('liwan_hr.role_payroll_manager', PAYROLL_PERMISSIONS),
             ('liwan_hr.role_payroll_offboarding_officer', PAYROLL_OFFBOARDING_PERMISSIONS),
         ):

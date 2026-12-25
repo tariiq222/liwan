@@ -27,6 +27,9 @@ EXTENSION_BLOCKED_FIELDS = frozenset({'user_ids'})
 
 class LiwanResPartner(models.Model):
     _inherit = 'res.partner'
+    # Stock changes a contact's email through sudo() (from a job applicant, from an employee), and an account's sign-in
+    # code goes to that address.
+    _liwan_account_fields = frozenset({'email', 'user_ids'})
 
     def check_access(self, operation):
         if operation == 'create' and self.env.uid in self.env.cr.precommit.data.get(PARTNER_CREATE_MARKER, set()):
@@ -68,6 +71,10 @@ class LiwanResPartner(models.Model):
         users = self.env['res.users'].sudo().with_context(active_test=False)
         return bool(users.search_count([('partner_id', 'in', self.ids)], limit=1))
 
+    def _liwan_concerns_other_account(self, changes):
+        user = self.env.user
+        return bool(changes.get('user_ids', user) - user) or (self - user.partner_id)._liwan_has_account()
+
     def write(self, vals):
         if self.env.is_superuser() or self.env.user.has_group('base.group_system'):
             return super().write(vals)
@@ -105,3 +112,20 @@ class LiwanResPartner(models.Model):
                 msg = f'use_protected_liwan_access_operation:res_partner_write:{fields}'
                 raise AccessError(msg)
         return super().write(vals)
+
+
+class LiwanPartnerMerge(models.TransientModel):
+    _inherit = 'base.partner.merge.automatic.wizard'
+
+    def _merge(self, partner_ids, dst_partner=None, extra_checks=True):
+        """R9 override of a private stock method: the merge repoints ``res.users.partner_id`` with raw SQL.
+
+        That gives an account another sign-in email where the account fence cannot see it, and the merge has no public
+        hook before the write.
+        """
+        partners = self.env['res.partner'].browse(partner_ids)
+        if dst_partner:
+            partners |= dst_partner
+        if partners._liwan_has_account():
+            self.env['liwan.access.service']._liwan_require_account_administrator()
+        return super()._merge(partner_ids, dst_partner=dst_partner, extra_checks=extra_checks)

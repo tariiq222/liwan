@@ -3,7 +3,7 @@ import { errorCode } from '~/components/auth/loginFlow'
 import { DEMO_EXPIRED, reportSessionEnd } from '~/utils/tenantSuspension'
 
 // A demo visitor asks the Liwan team for a quote, with an optional message. The server knows who is asking from the
-// demo session, so the form holds no identity.
+// demo session, so the form holds no identity. Vendor support reads why it asks for nothing here.
 definePageMeta({ middleware: 'demo' })
 
 const MESSAGE_MAX = 2000
@@ -19,6 +19,7 @@ const REFUSAL_KEYS: Record<string, string> = {
 
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { vendorSupport } = useCustomerCapabilities()
 const message = ref('')
 const pending = ref(false)
 const received = ref(false)
@@ -51,8 +52,9 @@ async function submit() {
 
 <template>
   <SharedPageContainer>
-    <SharedPageHeader :title="t('demo.quote.title')" :description="t('demo.quote.description')" icon="i-lucide-receipt-text" />
-    <UAlert v-if="received" role="status" color="success" variant="subtle" icon="i-lucide-mail-check" :title="t('demo.quote.received')" />
+    <SharedPageHeader :title="t('demo.quote.title')" :description="vendorSupport ? undefined : t('demo.quote.description')" icon="i-lucide-receipt-text" />
+    <UAlert v-if="vendorSupport" color="info" variant="subtle" icon="i-lucide-eye" role="status" :title="t('demo.quote.support.title')" :description="t('demo.quote.support.description')" />
+    <UAlert v-else-if="received" role="status" color="success" variant="subtle" icon="i-lucide-mail-check" :title="t('demo.quote.received')" />
     <form v-else class="liwan-form" novalidate @submit.prevent="submit">
       <SharedUnsavedChanges :dirty="dirty" />
       <UAlert v-if="errorKey" role="alert" color="error" variant="subtle" :title="t(errorKey)" />

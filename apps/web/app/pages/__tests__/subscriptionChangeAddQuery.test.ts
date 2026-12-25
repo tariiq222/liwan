@@ -103,7 +103,7 @@ async function mountChangePage(options: { sub: Record<string, unknown> | null; a
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('ar') }),
     useHydrated: () => Vue.ref(true),
     useSubscriptionApi: () => api,
-    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), readOnly: Vue.ref(false), rootCompany: Vue.ref(options.rootCompany ?? true) }),
+    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), readOnly: Vue.ref(false), rootCompany: Vue.ref(options.rootCompany ?? true), vendorSupport: Vue.ref(false) }),
     useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => {
       const data = Vue.ref<unknown>(null)
       const error = Vue.ref<unknown>(null)

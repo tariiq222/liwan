@@ -54,7 +54,7 @@
          holds its own ACL rows in ir.model.access.csv. -->
     <record id="group_cap_hr_insurance_read" model="res.groups"><field name="name">Capability: read insurance</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/><field name="implied_ids" eval="[Command.clear()]"/></record>
     <record id="group_cap_hr_insurance_manage" model="res.groups"><field name="name">Capability: manage insurance</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/><field name="implied_ids" eval="[Command.clear()]"/></record>
-    <!-- Payroll capabilities imply nothing: no stock HR or OCA payroll group, and group_hr_manager does not imply them. -->
+    <!-- Payroll capabilities imply nothing: no stock HR or OCA payroll group, and group_hr_manager does not imply them. Vendor support is given each of them explicitly below. -->
     <record id="group_cap_hr_payroll_read" model="res.groups"><field name="name">Capability: read payroll</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/><field name="implied_ids" eval="[Command.clear()]"/></record>
     <record id="group_cap_hr_payroll_manage" model="res.groups"><field name="name">Capability: manage payroll</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/><field name="implied_ids" eval="[Command.clear()]"/></record>
     <record id="group_cap_hr_payroll_approve" model="res.groups"><field name="name">Capability: approve payroll runs</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/><field name="implied_ids" eval="[Command.clear()]"/></record>
@@ -67,15 +67,11 @@
         <field name="implied_ids" eval="[Command.set([ref('liwan_core.group_employee'),ref('group_cap_hr_employees_read'),ref('group_cap_hr_employees_manage'),ref('group_cap_hr_employees_archive'),ref('group_cap_hr_employees_access_status_read'),ref('group_cap_hr_departments_read'),ref('group_cap_hr_departments_manage'),ref('group_cap_hr_leave_read'),ref('group_cap_hr_leave_request'),ref('group_cap_hr_leave_approve'),ref('group_cap_hr_leave_manage'),ref('group_cap_hr_recruitment_read'),ref('group_cap_hr_recruitment_manage'),ref('group_cap_hr_shifts_read'),ref('group_cap_hr_shifts_manage'),ref('group_cap_hr_onboarding_read'),ref('group_cap_hr_onboarding_manage'),ref('group_cap_hr_offboarding_read'),ref('group_cap_hr_offboarding_manage'),ref('group_cap_hr_assets_read'),ref('group_cap_hr_assets_manage')])]"/>
     </record>
 
-    <!-- liwan_core's support group reaches HR only through the leave settings capability; its user-directory rule through archive. -->
-    <record id="liwan_core.group_vendor_support" model="res.groups">
-        <field name="implied_ids" eval="[Command.link(ref('group_cap_hr_leave_config'))]"/>
-    </record>
     <record id="liwan_core.rule_access_users_company" model="ir.rule">
         <field name="groups" eval="[Command.link(ref('group_cap_hr_employees_archive'))]"/>
     </record>
 
-    <!-- Stock data adds base.user_admin (the vendor support account) to these manager groups. System administration does not imply HR content access, so the link is removed; only the superuser keeps it. Customer admins get the stock groups through the capability groups above. -->
+    <!-- Stock data adds base.user_admin (the vendor support account) to these manager groups. Vendor support works through the capability groups below, never as a direct member of a stock group, so the link is removed; only the superuser keeps it. Customer admins get the stock groups through the capability groups above. -->
     <record id="hr.group_hr_manager" model="res.groups">
         <field name="user_ids" eval="[Command.unlink(ref('base.user_admin'))]"/>
     </record>
@@ -99,4 +95,47 @@
     <record id="group_cap_hr_expenses_post" model="res.groups"><field name="name">Capability: post expense claims</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/><field name="implied_ids" eval="[Command.clear()]"/></record>
     <record id="group_cap_hr_expenses_config" model="res.groups"><field name="name">Capability: configure expenses</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/><field name="implied_ids" eval="[Command.clear()]"/></record>
     <record id="group_cap_hr_custody_manage" model="res.groups"><field name="name">Capability: manage custody</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/><field name="implied_ids" eval="[Command.clear()]"/></record>
+    <!-- Vendor support administers HR while the tenant keeps support access enabled: every capability group but claiming
+         expenses for oneself. The six payroll groups are named one by one on purpose (owner decision N5): no other
+         HR group implies them. The operations read opens the leave workflow, as it does for the HR manager role. -->
+    <record id="liwan_core.group_vendor_support" model="res.groups">
+        <field name="implied_ids" eval="[
+            Command.link(ref('group_cap_hr_employees_read')),
+            Command.link(ref('group_cap_hr_employees_manage')),
+            Command.link(ref('group_cap_hr_employees_archive')),
+            Command.link(ref('group_cap_hr_employees_access_status_read')),
+            Command.link(ref('group_cap_hr_departments_read')),
+            Command.link(ref('group_cap_hr_departments_manage')),
+            Command.link(ref('group_cap_hr_leave_read')),
+            Command.link(ref('group_cap_hr_leave_request')),
+            Command.link(ref('group_cap_hr_leave_approve')),
+            Command.link(ref('group_cap_hr_leave_manage')),
+            Command.link(ref('group_cap_hr_leave_config')),
+            Command.link(ref('group_cap_hr_recruitment_read')),
+            Command.link(ref('group_cap_hr_recruitment_manage')),
+            Command.link(ref('group_cap_hr_shifts_read')),
+            Command.link(ref('group_cap_hr_shifts_manage')),
+            Command.link(ref('group_cap_hr_onboarding_read')),
+            Command.link(ref('group_cap_hr_onboarding_manage')),
+            Command.link(ref('group_cap_hr_offboarding_read')),
+            Command.link(ref('group_cap_hr_offboarding_manage')),
+            Command.link(ref('group_cap_hr_assets_read')),
+            Command.link(ref('group_cap_hr_assets_manage')),
+            Command.link(ref('group_cap_hr_warnings_read')),
+            Command.link(ref('group_cap_hr_warnings_manage')),
+            Command.link(ref('group_cap_hr_insurance_read')),
+            Command.link(ref('group_cap_hr_insurance_manage')),
+            Command.link(ref('group_cap_hr_payroll_read')),
+            Command.link(ref('group_cap_hr_payroll_manage')),
+            Command.link(ref('group_cap_hr_payroll_approve')),
+            Command.link(ref('group_cap_hr_payroll_config')),
+            Command.link(ref('group_cap_hr_payroll_audit_read')),
+            Command.link(ref('group_cap_hr_payroll_finance_manage')),
+            Command.link(ref('group_cap_hr_expenses_approve')),
+            Command.link(ref('group_cap_hr_expenses_post')),
+            Command.link(ref('group_cap_hr_expenses_config')),
+            Command.link(ref('group_cap_hr_custody_manage')),
+            Command.link(ref('liwan_approval_service.group_cap_operations_requests_read')),
+        ]"/>
+    </record>
 </odoo>
