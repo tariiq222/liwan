@@ -10,7 +10,7 @@ class LiwanPaymentsStatement(models.Model):
 
     A row is the link: issuing creates it, rotating replaces its token and revoking deletes it. The token is stored
     encrypted, because staff copy the link again later; ``liwan.payments.service`` reads and compares it. Whoever holds the
-    link sees the invoices, payments and saved cards of ``partner_id`` in the company and its branches, nothing else.
+    link sees the invoices, payments and saved cards of ``partner_id`` in the company and its active branches, nothing else.
     """
 
     _name = 'liwan.payments.statement'

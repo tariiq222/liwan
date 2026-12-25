@@ -12,7 +12,7 @@ class HrOperationsProcess(models.Model):
     @api.model
     def _operations_feature(self, execution_kind):
         if execution_kind == KIND:
-            return 'hr.enabled'
+            return 'hr.leave'
         return super()._operations_feature(execution_kind)
 
     @api.model
@@ -26,8 +26,7 @@ class HrOperationsProcess(models.Model):
     @api.model
     def _operations_execution_kinds(self):
         kinds = super()._operations_execution_kinds()
-        service = self.env['liwan.entitlement.service']
-        if service._liwan_feature_write('hr.enabled'):
+        if self.env['liwan.entitlement.service']._liwan_leave_writable():
             return (*kinds, {'key': KIND, 'label': self.env._('Leave request')})
         return kinds
 

@@ -17,6 +17,7 @@ from . import (
     helpdesk_ticket,
     key_scopes,
     mail_message,
+    message_templates,
     notification_types,
     res_users,
     tenant_export,

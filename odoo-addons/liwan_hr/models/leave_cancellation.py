@@ -72,7 +72,8 @@ class LiwanHrLeaveCancellation(models.Model):
     def _liwan_has_pending_owner_cancellation(self, leave):
         leave.ensure_one()
         leave = leave.with_env(self.env)
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+        # Only answers whether a request waits, for the leave pages too: a retained module still reads them.
+        self.env['liwan.entitlement.service']._liwan_require_leave(write=False)
         if (self.env.is_superuser() or not self.env.user.active or leave.company_id != self.env.company
                 or leave.employee_id.user_id != self.env.user or not self._liwan_can('hr.leave.request')):
             raise AccessError(self.env._('Only the current ordinary employee may check pending cancellation.'))
@@ -118,7 +119,7 @@ class LiwanHrLeaveCancellation(models.Model):
 
     @api.model
     def _liwan_leave(self, leave_id):
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+        self.env['liwan.entitlement.service']._liwan_require_leave()
         companies = self.env['liwan.access.service']._liwan_scoped_company_ids()
         leave = self.env['hr.leave'].search([('id', '=', leave_id), ('company_id', 'in', companies)], limit=1)
         if not leave:
@@ -200,7 +201,7 @@ class LiwanHrLeaveCancellation(models.Model):
 
     def _liwan_require_actor(self, manager=False, allow_owner_change=False):
         self.ensure_one()
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+        self.env['liwan.entitlement.service']._liwan_require_leave()
         self.check_access('read')
         leave = self._liwan_leave(self.leave_id.id)
         if self.company_id != leave.company_id or (

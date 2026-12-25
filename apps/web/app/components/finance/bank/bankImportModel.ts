@@ -8,6 +8,27 @@ export const IMPORT_DATE_FORMATS = ['YYYY-MM-DD', 'DD/MM/YYYY', 'DD-MM-YYYY', 'M
 export const IMPORT_MAPPING_FIELDS = ['date', 'payment_ref', 'amount', 'debit', 'credit'] as const
 export type ImportMappingField = typeof IMPORT_MAPPING_FIELDS[number]
 
+/** Reka UI rejects an empty string as a SelectItem value; the draft still uses '' for "automatic" / "not mapped". */
+export const IMPORT_SELECT_NONE = '__none'
+
+export interface ImportSelectOption {
+  value: string
+  label: string
+}
+
+export const toSelectValue = (value: string): string => (value === '' ? IMPORT_SELECT_NONE : value)
+export const fromSelectValue = (value: unknown): string => (typeof value === 'string' && value !== IMPORT_SELECT_NONE ? value : '')
+
+/** Column options for a CSV mapping select: blank headers are omitted (they cannot be named), while headerless files keep every original position. */
+export function importColumnOptions(columns: readonly string[], hasHeader: boolean, notMappedLabel: string): ImportSelectOption[] {
+  const options: ImportSelectOption[] = [{ value: IMPORT_SELECT_NONE, label: notMappedLabel }]
+  columns.forEach((name, index) => {
+    if (hasHeader && name.trim() === '') return
+    options.push({ value: hasHeader ? name : String(index), label: name.trim() ? name : String(index) })
+  })
+  return options
+}
+
 const SNIFFED_BYTES = 1024
 const BYTE_ORDER_MARKS = [
   { bytes: [0xEF, 0xBB, 0xBF], label: 'utf-8' },

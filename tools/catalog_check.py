@@ -198,6 +198,15 @@ def _literal(node):
         return None
 
 
+def _outer_dicts(node):
+    """The dict literals under `node` that are not nested inside another one: the definitions themselves."""
+    if isinstance(node, ast.Dict):
+        yield node
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _outer_dicts(child)
+
+
 def read_registry(root):
     """Feature and module keys as declared in source, the vendor layer's addons included.
 
@@ -217,9 +226,7 @@ def read_registry(root):
                 continue
             if node.name not in {'_liwan_feature_definitions', '_liwan_module_definitions'}:
                 continue
-            for entry in ast.walk(node):
-                if not isinstance(entry, ast.Dict):
-                    continue
+            for entry in _outer_dicts(node):
                 data = {}
                 for key_node, value_node in zip(entry.keys, entry.values):
                     name = _literal(key_node)
@@ -327,6 +334,30 @@ def _check_features(entries, where, installed, subject, registry, limit_keys, er
                 f'which {subject} does not install',
             )
     return declared_limits
+
+
+def _check_feature_modules(tier, where, registry, errors):
+    """A tier's `feature_modules` mirrors the registry: the parent and requires of every module key it lists."""
+    listed = {
+        key for _kind, _, key in (entry.partition(':') for entry in tier.get('features') or [] if isinstance(entry, str))
+    }
+    declared = tier.get('feature_modules') or {}
+    expected = {key: registry[key] for key in listed if 'parent' in registry.get(key, {})}
+    for key in sorted(set(declared) - set(expected)):
+        errors.append(f'{where}.feature_modules: {key!r} is not a module feature this tier lists')
+    for key, definition in sorted(expected.items()):
+        entry = declared.get(key)
+        if entry is None:
+            errors.append(f'{where}.feature_modules: module feature {key!r} is missing')
+            continue
+        if entry.get('parent') != definition['parent']:
+            errors.append(f'{where}.feature_modules[{key}]: parent must be {definition["parent"]!r} as in the registry')
+        requires = sorted(definition.get('requires', ()))
+        if sorted(entry.get('requires', ())) != requires:
+            errors.append(f'{where}.feature_modules[{key}]: requires must be {requires!r} as in the registry')
+        for needed in (definition['parent'], *requires):
+            if needed not in listed:
+                errors.append(f'{where}.feature_modules[{key}]: {needed!r} must be listed by the same tier')
 
 
 def _liwan_owned(name, manifests, registry_modules):
@@ -670,6 +701,7 @@ def check_catalog(root, catalog_dir=CATALOG_DIR):
                 if module in TEST_ONLY_MODULES:
                     errors.append(f'{tier_where}: {module!r} is test-only and cannot be sold')
 
+            _check_feature_modules(tier, tier_where, registry, errors)
             declared_limits = _check_features(
                 tier.get('features') or [], tier_where, installed, 'this tier',
                 registry, limit_keys, errors,

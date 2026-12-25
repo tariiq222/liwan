@@ -233,6 +233,17 @@ class LiwanHrEmployee(models.Model):
             return _liwan_payroll_field_allowed(self.env)
         return super()._has_field_access(field, operation)
 
+    def _compute_leave_status(self):
+        """An absence and its return date stay empty for a tenant that may not read the leave module.
+
+        R9: the stock method reads ``hr.leave`` elevated. The public employee, the user, the partner and the presence
+        state derive theirs from it, and stock sends the return date with the author of every chat message.
+        """
+        if self.env['liwan.entitlement.service']._liwan_leave_readable():
+            super()._compute_leave_status()
+            return
+        self.update({'leave_date_from': False, 'leave_date_to': False, 'current_leave_state': False, 'is_absent': False})
+
     def _liwan_has_capability(self, capability):
         service = self.env['liwan.access.service']
         return service._liwan_has_capability(
