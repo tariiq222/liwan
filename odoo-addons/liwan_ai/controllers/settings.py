@@ -6,7 +6,9 @@ from odoo.addons.liwan_ai.models.access_service import AI_SETTINGS_MANAGE
 from odoo.addons.liwan_ai.models.consent_text import CONSENT_TEXT_HASH, CONSENT_VERSION
 from odoo.addons.liwan_ai.serializers.monitoring import dump_monitoring
 from odoo.addons.liwan_ai.serializers.settings import (
+    CONFIG_KEY,
     dump_settings,
+    parse_config_part,
     parse_consent,
     parse_settings_patch,
 )
@@ -108,9 +110,13 @@ class AiSettingsController(http.Controller):
     @api_handler
     @requires_feature(AI_SERVICE_FEATURE, operation='write')
     @requires_capability(AI_SETTINGS_MANAGE)
-    def authorize_config_write(self, **_):
-        """Answers whether the caller may change the tenant's AI configuration in the AI service (its own key and the
-        retention): the Nuxt server asks before it forwards such a change, so a read-only or expired tenant cannot make it."""
+    def authorize_config_write(self, **payload):
+        """Answers whether the caller may change a ``part`` of the tenant's AI configuration in the AI service (its own key or the
+        retention): the Nuxt server asks before it forwards such a change, so a read-only or expired tenant cannot make it. The
+        server names the part from the route it serves, never from the browser's request. The provider, its key and its address are
+        the tenant's choice, so vendor support is refused that part."""
+        if parse_config_part(payload) == CONFIG_KEY:
+            request.env['liwan.access.service']._liwan_require_decider()
         require_tenant_manager()
         request.env['liwan.entitlement.service']._liwan_require_external_comms()
         return {'ok': True}

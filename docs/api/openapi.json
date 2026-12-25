@@ -172891,7 +172891,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Answers whether the caller may change the tenant's AI configuration in the AI service (its own key and the",
+        "summary": "Answers whether the caller may change a ``part`` of the tenant's AI configuration in the AI service (its own key or the",
         "tags": [
           "liwan_ai"
         ],

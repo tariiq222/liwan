@@ -62,10 +62,9 @@ class TestHelpdeskVendorSupport(LiwanHelpdeskCase):
         current = self.api('GET', SETTINGS).json()
         saved = self.api('PATCH', SETTINGS, {'revision': current['revision'], 'reopen_days': 9})
         self.assertEqual((saved.status_code, saved.json()['reopen_days']), (200, 9), saved.text)
-        team = self.api('POST', TEAMS, {
-            'name': 'Second line', 'member_ids': [self.agent.id, self.agent2.id], 'leader_id': self.agent.id,
-        })
-        self.assertEqual((team.status_code, team.json()['leader_id']), (200, self.agent.id), team.text)
+        # Who works in a team and leads it is the tenant's; the rest of the team is administration.
+        team = self.api('POST', TEAMS, {'name': 'Second line', 'sequence': 20})
+        self.assertEqual((team.status_code, team.json()['sequence']), (200, 20), team.text)
 
     def test_the_ticket_sequence_rule_narrows_no_other_sequence(self):
         Sequence = self.env['ir.sequence']

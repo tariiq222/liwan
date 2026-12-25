@@ -3,7 +3,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 from odoo import Command
-from odoo.exceptions import AccessDenied
+from odoo.exceptions import AccessDenied, AccessError
 from odoo.tests import new_test_user, tagged
 
 from .common import (
@@ -108,32 +108,46 @@ class TestTelephonyVendorSupport(LiwanTelephonyCase):
         self.assertFalse(self.env['liwan.telephony.extension'].search([('user_id', '=', self.support.id)]))
 
     def test_support_is_no_report_recipient(self):
-        for user, password in ((self.manager, MANAGER_PASSWORD), (self.support, SUPPORT_PASSWORD)):
-            with self.subTest(user=user.login):
-                self.sign_in(user, password)
-                offered = [item['id'] for item in self.api('GET', f'{SCHEDULES}/recipients').json()['items']]
-                self.assertIn(self.manager.id, offered)
-                self.assertNotIn(self.support.id, offered)
-                self.refused(self.api('POST', SCHEDULES, self.schedule_body(self.manager | self.support)), 'recipientIds')
+        self.sign_in(self.manager, MANAGER_PASSWORD)
+        offered = [item['id'] for item in self.api('GET', f'{SCHEDULES}/recipients').json()['items']]
+        self.assertIn(self.manager.id, offered)
+        self.assertNotIn(self.support.id, offered)
+        self.refused(self.api('POST', SCHEDULES, self.schedule_body(self.manager | self.support)), 'recipientIds')
         self.assertFalse(self.env['liwan.telephony.report.schedule'].search([]))
 
-    def test_a_schedule_support_keeps_still_delivers_to_the_customers_people(self):
+    def test_support_keeps_no_report_schedule(self):
+        Schedule = self.env['liwan.telephony.report.schedule']
+        self.as_support()
+        refused = self.api('POST', SCHEDULES, self.schedule_body(self.manager))
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
+        with self.assertRaises(AccessError), self.cr.savepoint():
+            Schedule.with_user(self.support).sudo().create({
+                'name': 'Daily', 'queue_id': self.queue.id, 'recipient_ids': [Command.set(self.manager.ids)],
+            })
+        self.assertFalse(Schedule.search([]))
+        self.sign_in(self.manager, MANAGER_PASSWORD)
+        self.assertEqual(self.api('POST', SCHEDULES, self.schedule_body(self.manager)).status_code, 200)
+
+    def test_a_stored_schedule_that_names_support_mails_nobody_for_it(self):
         self.startPatcher(patch.object(type(self.env['mail.mail']), 'send_after_commit', autospec=True))
         self.startPatcher(patch.object(type(self.env['liwan.mail.send']), '_liwan_sender', return_value='reports@liwanos.example'))
         self.startPatcher(patch.object(type(self.env['liwan.mail.domain']), '_liwan_provider_configured', return_value=False))
-        self.as_support()
-        created = self.api('POST', SCHEDULES, self.schedule_body(self.manager))
-        self.assertEqual(created.status_code, 200, created.text)
-        edited = self.api('PATCH', f"{SCHEDULES}/{created.json()['id']}", {**self.schedule_body(self.manager), 'name': 'Edited'})
-        self.assertEqual((edited.status_code, edited.json()['name']), (200, 'Edited'), edited.text)
-        schedule = self.env['liwan.telephony.report.schedule'].browse(created.json()['id'])
-        self.assertEqual(schedule.owner_id, self.support)
+        Schedule = self.env['liwan.telephony.report.schedule']
         due = datetime(2026, 11, 26, 5)
-        schedule.write({'next_run_at': due})
-        self.env['liwan.telephony.report.schedule']._liwan_process_due(now=due)
-        attempt = self.env['liwan.telephony.report.attempt'].search([('schedule_id', '=', schedule.id)])
-        self.assertEqual((attempt.recipient_id, schedule.last_status), (self.manager, 'queued'))
-        self.assertTrue(attempt.mail_id._liwan_prepare_report())
+        owned, received = (Schedule.with_user(self.manager).create({
+            'name': name, 'queue_id': self.queue.id, 'recipient_ids': [Command.set(self.manager.ids)], 'active': True,
+        }) for name in ('Owned by support', 'Received by support'))
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE liwan_telephony_report_schedule SET owner_id = %s WHERE id = %s', [self.support.id, owned.id])
+        self.env.cr.execute(
+            'INSERT INTO liwan_telephony_report_schedule_user_rel (schedule_id, user_id) VALUES (%s, %s)', [received.id, self.support.id],
+        )
+        self.env.cr.execute('UPDATE liwan_telephony_report_schedule SET next_run_at = %s', [due])
+        self.env.invalidate_all()
+        Schedule._liwan_process_due(now=due)
+        attempts = self.env['liwan.telephony.report.attempt'].search([])
+        self.assertEqual((attempts.schedule_id, attempts.recipient_id), (received.with_env(self.env), self.manager))
+        self.assertEqual(owned.with_env(self.env).last_status, 'skipped')
 
     def test_support_creates_a_branch_and_the_events_account_joins_it(self):
         set_feature(self, 'branches.extra_limit', 1)
@@ -156,6 +170,7 @@ class TestTelephonyVendorSupport(LiwanTelephonyCase):
             self.as_support()
 
     def test_every_approval_field_is_a_field(self):
-        model = self.env['liwan.telephony.settings']
-        self.assertTrue(model._liwan_approval_fields)
-        self.assertLessEqual(model._liwan_approval_fields, set(model._fields))
+        for name in ('liwan.telephony.settings', 'liwan.telephony.queue'):
+            model = self.env[name]
+            self.assertTrue(model._liwan_approval_fields, name)
+            self.assertLessEqual(model._liwan_approval_fields, set(model._fields), name)

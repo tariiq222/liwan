@@ -1,21 +1,22 @@
 import { readFileSync } from 'node:fs'
 import { compileScript, parse } from '@vue/compiler-sfc'
-import type { AiCompanyNote, AiSettings } from '@liwan/contracts'
+import type { AiCompanyNote, AiSettings, AiTenantConfig } from '@liwan/contracts'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { describe, expect, it } from 'vitest'
 
 /*
- * What the two cards of the AI settings that carry a decision of the customer offer: the real <script setup> and template of
+ * What the cards of the AI settings that carry a decision of the customer offer: the real <script setup> and template of
  * each, with the shared pieces as stand-ins, for the customer's manager and for the vendor support account.
  */
 const t = (key: string) => key
 const labelled = (name: string) => Vue.defineComponent({
   inheritAttrs: false,
-  setup: (_props, { attrs, slots }) => () => Vue.h('div', { 'data-tag': name }, [String(attrs.label ?? attrs['aria-label'] ?? ''), slots.actions?.(), slots.default?.()]),
+  setup: (_props, { attrs, slots }) => () => Vue.h('div', { 'data-tag': name, 'data-edit': attrs['can-edit'] ?? attrs.canEdit, 'data-disabled': attrs.disabled }, [String(attrs.label ?? attrs['aria-label'] ?? ''), slots.actions?.(), slots.default?.()]),
 })
-const TAGS = ['SharedRecordSection', 'SharedSubCard', 'SharedFormActions', 'SharedInlineConfirm', 'SharedPageState', 'UAlert', 'UBadge', 'UButton', 'UCheckbox']
+const TAGS = ['SharedRecordSection', 'SharedSubCard', 'SharedFormActions', 'SharedInlineConfirm', 'SharedPageState', 'UAlert', 'UBadge', 'UButton', 'UCheckbox',
+  'SharedSettingsCard', 'UFormField', 'UInput', 'USelect']
 
 function load(file: string, mayDecide: boolean, notes: AiCompanyNote[]): Vue.Component {
   const filename = new URL(`../${file}`, import.meta.url).pathname
@@ -28,13 +29,19 @@ function load(file: string, mayDecide: boolean, notes: AiCompanyNote[]): Vue.Com
     '@liwan/ui/app/utils/formatDate': { formatDate: (value: string) => value },
     '@/composables/useApi': { ApiError: class extends Error {} },
     '@/utils/formFeedback': { saveErrorMessage: () => '' },
+    '@/composables/settings/useSettingsForm': {
+      useSettingsForm: ({ source, read }: { source: () => unknown; read: (value: unknown) => object }) => ({
+        draft: Vue.ref(read(source())), state: Vue.ref({ saving: false, reloading: false }), save: () => undefined, revert: () => undefined, reload: () => undefined,
+      }),
+    },
     '@/composables/ai/useAiSettings': {
+      useSaveAiSettings: mutation, useSaveAiKey: mutation, useRemoveAiKey: mutation,
       useSignAiConsent: mutation, useRevokeAiConsent: mutation, useDecideAiCompanyNote: mutation,
       useAiCompanyMemory: () => ({ data: Vue.ref({ items: notes, total: notes.length }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: () => undefined }),
     },
   }
   const globals = {
-    ref: Vue.ref, computed: Vue.computed, useI18n: () => ({ t, locale: Vue.ref('en') }), useHydrated: () => Vue.ref(true),
+    ref: Vue.ref, computed: Vue.computed, useI18n: () => ({ t, te: () => true, locale: Vue.ref('en') }), useHydrated: () => Vue.ref(true),
     useToast: () => ({ add: () => undefined }), useAccess: () => ({ mayDecide: Vue.ref(mayDecide) }),
   }
   const exports: { default?: Vue.Component } = {}
@@ -80,5 +87,31 @@ describe('the company notes', () => {
     const support = await render('AiCompanyMemoryCard.vue', false, {}, notes)
     for (const note of notes) expect(support).toContain(note.content)
     expect(support).not.toContain('data-tag="UButton"')
+  })
+})
+
+describe('the provider and its key', () => {
+  const config = {
+    key: { configured: true, provider: 'anthropic', model: 'claude-test', last4: 'abcd', updated_at: null, base_url: null },
+    providers: [{ name: 'anthropic', needs_api_key: true, needs_base_url: false }],
+  } as unknown as AiTenantConfig
+
+  it('are chosen by the customer and seen read-only by vendor support', async () => {
+    const props = { settings: { provider_mode: 'platform' }, reloadSettings: async () => undefined }
+    const manager = await render('AiProviderCard.vue', true, props)
+    expect(manager).toContain('data-edit="true"')
+    expect(manager).not.toContain('data-disabled="true"')
+    const support = await render('AiProviderCard.vue', false, props)
+    expect(support).toContain('data-edit="false"')
+    expect(support).toContain('data-disabled="true"')
+  })
+
+  it('offers the key form to the customer alone', async () => {
+    const manager = await render('AiKeyCard.vue', true, { config })
+    for (const action of ['save', 'remove']) expect(manager).toContain(`>ai.settings.key.${action}<`)
+    const support = await render('AiKeyCard.vue', false, { config })
+    expect(support).toContain('ai.settings.key.configured')
+    expect(support).toContain('ai.settings.key.customerOnly')
+    for (const tag of ['UButton', 'UInput', 'USelect']) expect(support).not.toContain(`data-tag="${tag}"`)
   })
 })

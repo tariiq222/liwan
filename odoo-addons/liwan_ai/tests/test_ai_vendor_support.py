@@ -17,6 +17,8 @@ SUPPORT_CODE = 'support_cannot_decide'
 SIGNATURE = {'text_version': consent_text.CONSENT_VERSION, 'text_hash': consent_text.CONSENT_TEXT_HASH}
 CONSENT = '/api/v1/ai/consent'
 REVOKE = '/api/v1/ai/consent/revoke'
+SETTINGS = '/api/v1/ai/settings'
+AUTHORIZE = '/api/v1/ai/config/authorize'
 COMPANY_MEMORY = '/api/v1/ai/company-memory/authorize'
 
 
@@ -75,8 +77,8 @@ class TestAiVendorSupport(LiwanApiCase):
 
     def test_support_changes_the_settings_and_an_agent(self):
         self.as_support()
-        current = self.api('GET', '/api/v1/ai/settings').json()
-        saved = self.api('PATCH', '/api/v1/ai/settings', {'input_tokens_per_run': 50_000, 'revision': current['revision']})
+        current = self.api('GET', SETTINGS).json()
+        saved = self.api('PATCH', SETTINGS, {'input_tokens_per_run': 50_000, 'revision': current['revision']})
         self.assertEqual((saved.status_code, saved.json()['input_tokens_per_run']), (200, 50_000), saved.text)
         for path in ('/api/v1/ai/monitoring', '/api/v1/ai/agents', COMPANY_MEMORY):
             self.assertEqual(self.api('GET', path).status_code, 200, path)
@@ -112,6 +114,35 @@ class TestAiVendorSupport(LiwanApiCase):
         self.assertEqual(withdrawn.status_code, 200, withdrawn.text)
         consent.invalidate_recordset()
         self.assertEqual(consent.revoked_by_id, self.admin)
+
+    def test_support_does_not_choose_the_provider(self):
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        self.assertEqual(settings.provider_mode, 'platform')
+        for current, other in (('platform', 'tenant_key'), ('tenant_key', 'platform')):
+            with self.subTest(current=current):
+                settings.provider_mode = current
+                self.as_support()
+                revision = settings.revision
+                self.refused('PATCH', SETTINGS, {'provider_mode': other, 'input_tokens_per_run': 60_000, 'revision': revision})
+                self.refused_in_sudo(lambda other=other: settings.with_user(self.support).sudo().write({'provider_mode': other}))
+                settings.invalidate_recordset()
+                self.assertEqual((settings.provider_mode, settings.revision), (current, revision))
+                self.assertNotEqual(settings.input_tokens_per_run, 60_000)
+                # A form that sends the provider back as it read it changes nothing about it.
+                resent = self.api('PATCH', SETTINGS, {'provider_mode': current, 'input_tokens_per_run': 50_000, 'revision': revision})
+                self.assertEqual((resent.status_code, resent.json()['input_tokens_per_run']), (200, 50_000), resent.text)
+                self.as_admin()
+                chosen = self.api('PATCH', SETTINGS, {'provider_mode': other, 'revision': revision + 1})
+                self.assertEqual((chosen.status_code, chosen.json()['provider_mode']), (200, other), chosen.text)
+                settings.invalidate_recordset()
+
+    def test_support_changes_the_retention_and_never_the_provider_key(self):
+        self.as_support()
+        self.refused('POST', AUTHORIZE, {'part': 'key'})
+        self.assertEqual(self.api('POST', AUTHORIZE, {'part': 'retention'}).json(), {'ok': True})
+        self.as_admin()
+        for part in ('key', 'retention'):
+            self.assertEqual(self.api('POST', AUTHORIZE, {'part': part}).json(), {'ok': True}, part)
 
     def test_support_reads_the_company_notes_and_decides_none(self):
         self.as_support()

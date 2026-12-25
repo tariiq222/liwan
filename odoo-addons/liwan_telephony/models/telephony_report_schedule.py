@@ -89,7 +89,7 @@ class LiwanOSTelephonyReportSchedule(models.Model):
     def _liwan_validate(self):
         service = self.env['liwan.telephony.report.service']
         for row in self:
-            if not service._liwan_reader_allowed(row.owner_id, row.company_id):
+            if not service._liwan_recipient_allowed(row.owner_id, row.company_id, require_email=False):
                 raise AccessError(self.env._('Queue supervision is required in the current company.'))
             if not row._liwan_queue_visible(row.owner_id):
                 raise ApiError(422, 'invalid', self.env._('Choose a queue in the current company.'), field='queueId')
@@ -196,7 +196,7 @@ class LiwanOSTelephonyReportSchedule(models.Model):
         due = self.next_run_at
         self._liwan_set_next(now)
         service = self.env['liwan.telephony.report.service']
-        if not service._liwan_reader_allowed(self.owner_id, self.company_id) or not self._liwan_queue_visible(self.owner_id):
+        if not service._liwan_recipient_allowed(self.owner_id, self.company_id, require_email=False) or not self._liwan_queue_visible(self.owner_id):
             super().write({'last_run_at': now, 'last_status': 'skipped'})
             return
         start, end = report_period(self.frequency, due, self.timezone)
