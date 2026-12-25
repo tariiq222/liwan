@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
+from odoo.fields import Domain
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.serializers.zatca import ZATCA_FORMAT_CODE
@@ -32,6 +33,22 @@ class ResPartner(models.Model):
     @api.model
     def _liwan_marked_write_fields(self):
         return {**super()._liwan_marked_write_fields(), FINANCE_PARTNER_MARKER: FINANCE_PARTNER_FIELDS}
+
+    def _liwan_owns_documents(self):
+        """Any journal item that names the customer or a contact under it is the customer's: a document, a payment, a manual
+        entry or a bank statement line. So are an invoice, bill, credit note or receipt whose header names it and a payment
+        made with it, whoever their items name. Elevated: only whether one exists leaves this method."""
+        if super()._liwan_owns_documents():
+            return True
+        env = self.sudo().env
+        own = Domain('partner_id.commercial_partner_id', 'in', self.ids)
+        return bool(
+            env['account.move.line'].search_count(own & Domain('parent_state', '!=', 'cancel'), limit=1)
+            or env['account.move'].search_count(
+                Domain('move_type', 'in', env['account.move'].get_invoice_types(include_receipts=True))
+                & Domain('state', '!=', 'cancel') & Domain('commercial_partner_id', 'in', self.ids), limit=1,
+            ) or env['account.payment'].search_count(own & Domain('state', 'not in', ('canceled', 'rejected')), limit=1),
+        )
 
     @api.model
     def _liwan_contacts_left(self, former):

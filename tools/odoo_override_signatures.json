@@ -507,7 +507,7 @@
     {
       "addon": "liwan_customers",
       "file": "odoo-addons/liwan_customers/models/res_partner.py",
-      "line": 145,
+      "line": 169,
       "class": "ResPartner",
       "model": "res.partner",
       "method": "_fields_sync",

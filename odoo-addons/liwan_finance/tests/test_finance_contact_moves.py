@@ -12,7 +12,7 @@ from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 
 from .common import MANAGER_LOGIN, MANAGER_PASSWORD
-from .write_common import INVOICES, PASSWORD
+from .write_common import INVOICES, PARTNERS, PASSWORD
 from .zatca_common import BUYER_VAT, LiwanZatcaCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
@@ -262,6 +262,11 @@ class TestFinanceContactMoves(LiwanZatcaCase):
         self.assertMoved(self.new_customer)
         self.assertEqual((invoice.partner_id, invoice.partner_shipping_id), (self.customer, site))
 
+    def join_before_the_refusal(self, customer, company):
+        """``customer`` becomes a contact of ``company`` with its documents, as data written before the refusal may hold it."""
+        with patch.object(type(customer), '_liwan_owns_documents', lambda _self: False):
+            customer.write({'is_company': False, 'parent_id': company.id})
+
     def join_group(self, moves):
         """The customer becomes a contact of a new company: stock re-books the items of ``moves``, documents of its contact,
         on that company, and not their header."""
@@ -269,7 +274,7 @@ class TestFinanceContactMoves(LiwanZatcaCase):
             'name': 'ZetaCo', 'company_type': 'company', 'liwan_party': True, 'country_id': self.customer.country_id.id,
         })
         (self.customer | self.new_customer).vat = False  # stock joins only parties of one VAT number
-        self.customer.write({'is_company': False, 'parent_id': group.id})
+        self.join_before_the_refusal(self.customer, group)
         self.assertEqual(self.contact.commercial_partner_id, group)
         self.assertEqual((moves.commercial_partner_id, moves.line_ids.partner_id), (self.customer, group))
         return group
@@ -335,15 +340,125 @@ class TestFinanceContactMoves(LiwanZatcaCase):
         self.assertLessEqual(changed.pop(('account_move', entry.id), set()), ADDRESS_COLUMNS - {'partner_id'})
         self.assertLessEqual(set().union(*changed.values()), {'write_uid', 'write_date'})
 
-    def test_a_customer_that_becomes_a_contact_keeps_its_documents(self):
-        person = self.env['res.partner'].create({'name': 'Erin', 'company_type': 'person', 'liwan_party': True})
-        # Stock refuses it between parties of different VAT numbers.
-        company = self.env['res.partner'].create({'name': 'GammaCo', 'company_type': 'company', 'liwan_party': True})
-        draft = self.document(partner=person, post=False)
-        result = self.move_contact(company, person)
-        self.assertEqual(result.status_code, 200, result.text)
-        self.assertEqual(person.commercial_partner_id, company)
-        self.assertEqual(draft.partner_id, person)
+    # --- a customer that would become a contact -----------------------------------------------------------
+
+    def party(self, name, **values):
+        """A party without a VAT number: stock joins only parties of one VAT number."""
+        return self.env['res.partner'].create({'name': name, 'company_type': 'person', 'liwan_party': True, **values})
+
+    def payment(self, partner, post=True):
+        payment = self.env['account.payment'].create({
+            'payment_type': 'inbound', 'partner_type': 'customer', 'partner_id': partner.id, 'amount': 40.0,
+            'journal_id': self.bank.id,
+        })
+        if post:
+            payment.action_post()
+        return payment
+
+    def entry(self, partner, cancel=False):
+        """A posted opening balance of 1,000 that ``partner`` owes, or a cancelled one."""
+        receivable = partner.with_company(self.company).property_account_receivable_id
+        entry = self.env['account.move'].create({
+            'move_type': 'entry', 'journal_id': self._journal(self.company, 'general').id, 'line_ids': [
+                Command.create({'account_id': receivable.id, 'partner_id': partner.id, 'debit': 1000.0}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'credit': 1000.0}),
+            ],
+        })
+        entry.action_post()
+        if cancel:
+            entry.button_draft()
+            entry.button_cancel()
+        return entry
+
+    def statement_line(self, partner):
+        return self.env['account.bank.statement.line'].create({
+            'journal_id': self.bank.id, 'date': '2026-11-01', 'payment_ref': 'Transfer', 'amount': 40.0, 'partner_id': partner.id,
+        })
+
+    def test_a_customer_with_documents_never_becomes_a_contact(self):
+        mover = self.env['res.users'].search([('login', '=', MOVER)])
+        self.assertNotIn(self.other_company, mover.company_ids)
+        self.assertFalse(mover.has_group('account.group_account_readonly'))
+        company = self.new_customer  # it has a VAT number, over which stock would refuse with a message of its own
+        kinds = {
+            'draft invoice': lambda partner: self.document(partner=partner, post=False),
+            'posted invoice': lambda partner: self.document(partner=partner),
+            'draft credit note': lambda partner: self.document('out_refund', partner=partner, post=False),
+            'vendor bill': lambda partner: self.document('in_invoice', partner=partner, ref='JOIN-1'),
+            'vendor credit note': lambda partner: self.document('in_refund', partner=partner, ref='JOIN-2'),
+            'receipt': lambda partner: self.document('out_receipt', partner=partner),
+            'draft payment': lambda partner: self.payment(partner, post=False),
+            'posted payment': self.payment,
+            'invoice of its contact': lambda partner: self.document(partner=self.party('Below', parent_id=partner.id)),
+            'payment of its archived contact': lambda partner: self.payment(self.party('Gone', parent_id=partner.id, active=False)),
+            'journal entry': self.entry,
+            'journal entry of its contact': lambda partner: self.entry(self.party('Below', parent_id=partner.id)),
+            'bank statement line': self.statement_line,
+            'invoice of another company': lambda partner: self.document(partner=partner, company=self.other_company),
+        }
+        for kind, make in kinds.items():
+            with self.subTest(kind=kind):
+                person = self.party('Erin')
+                make(person)
+                before = self.rows()
+                refused = self.move_contact(company, person)
+                self.assertRefused(refused, 422, 'customer_has_documents')
+                self.assertEqual(set(refused.json()), {'code', 'message'})
+                self.assertEqual((person.commercial_partner_id, self.changed_columns(before)), (person, {}))
+
+    def test_a_customer_without_documents_becomes_a_contact(self):
+        company = self.party('GammaCo', company_type='company')
+        kinds = {
+            'none': lambda partner: None,
+            'cancelled invoice': lambda partner: self.document(partner=partner).button_cancel(),
+            'cancelled draft': lambda partner: self.document(partner=partner, post=False).button_cancel(),
+            'cancelled payment': lambda partner: self.payment(partner).action_cancel(),
+            'cancelled journal entry': lambda partner: self.entry(partner, cancel=True),
+            'a delivery of another customer': lambda partner: self.document(
+                partner=self.customer, partner_shipping_id=partner.id, post=False,
+            ),
+        }
+        for kind, make in kinds.items():
+            with self.subTest(kind=kind):
+                person = self.party('Erin')
+                make(person)
+                joined = self.move_contact(company, person)
+                self.assertEqual((joined.status_code, person.commercial_partner_id), (200, company), joined.text)
+
+    def test_a_company_with_documents_under_a_parent_stays_a_company(self):
+        parent = self.party('GammaCo', company_type='company')
+        division, empty = (self.party(name, company_type='company', parent_id=parent.id) for name in ('Division', 'Empty division'))
+        self.document('in_invoice', partner=division, ref='JOIN-3')
+        for route in (PARTNERS, CUSTOMERS):
+            with self.subTest(route=route):
+                self.authenticate(MANAGER_LOGIN if route == PARTNERS else MOVER, MANAGER_PASSWORD if route == PARTNERS else PASSWORD)
+                refused = self.api('PATCH', f'{route}/{division.id}', json={'is_company': False})
+                self.assertRefused(refused, 422, 'customer_has_documents')
+                self.env.invalidate_all()
+                self.assertEqual((division.is_company, division.commercial_partner_id), (True, division))
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        accepted = self.api('PATCH', f'{PARTNERS}/{empty.id}', json={'is_company': False})
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.env.invalidate_all()
+        self.assertEqual(empty.commercial_partner_id, parent)
+
+    def test_the_company_that_holds_the_documents_of_a_former_contact_owns_them(self):
+        """Joined before the refusal and detached: the header or the payer still names the customer, the items the company."""
+        parent = self.party('GammaCo', company_type='company')
+        for kind, make in (('invoice', self.document), ('payment', self.payment)):
+            with self.subTest(kind=kind):
+                holder, person = self.party('ZetaCo', company_type='company'), self.party('Erin')
+                payer = self.party('Below', parent_id=person.id) if kind == 'invoice' else person
+                made = make(partner=payer)
+                self.join_before_the_refusal(person, holder)
+                if kind == 'payment':
+                    person.parent_id = False
+                    self.assertEqual((made.partner_id, made.move_id.line_ids.partner_id), (person, holder))
+                else:
+                    self.assertEqual((made.commercial_partner_id, made.line_ids.partner_id), (person, holder))
+                with self.assertRaises(LiwanAccessRule) as refused:
+                    holder.write({'is_company': False, 'parent_id': parent.id})
+                self.assertEqual(refused.exception.code, 'customer_has_documents')
 
     # --- drafts ----------------------------------------------------------------------------------------
 

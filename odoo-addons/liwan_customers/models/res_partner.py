@@ -97,12 +97,36 @@ class ResPartner(models.Model):
                 _refuse('write', vals)
             if not all(self.mapped('liwan_party')) and self._liwan_party_writer_only('write'):
                 _refuse('write', vals)
-        links = self._liwan_contact_links() if CONTACT_LINK_FIELDS.intersection(vals) else {}
+        links = {}
+        if CONTACT_LINK_FIELDS.intersection(vals):
+            self._liwan_refuse_join_with_documents(vals)
+            links = self._liwan_contact_links()
         result = super().write(vals)
         former = self._liwan_former_customers(links)
         if former:
             self._liwan_contacts_left(former)
         return result
+
+    def _liwan_refuse_join_with_documents(self, vals):
+        """422 ``customer_has_documents`` when writing ``vals`` makes a customer of ``self`` that owns financial documents a
+        contact of a company: its first parent, or a company under a parent that stops being one. Stock would re-book the
+        documents on the company. The message names no document: the caller may not be allowed to see any."""
+        joining = self.filtered(
+            lambda partner: partner.commercial_partner_id == partner
+            and vals.get('parent_id', partner.parent_id.id) and not vals.get('is_company', partner.is_company),
+        )
+        if joining and joining._liwan_owns_documents():
+            code = 'customer_has_documents'
+            raise LiwanAccessRule(code, self.env._(
+                'This customer has financial documents of its own, so it cannot become a contact of a company. Create a new '
+                'contact under the company instead.',
+            ))
+
+    def _liwan_owns_documents(self):
+        """Whether a customer of ``self`` (each its own commercial partner) has a financial document of its own, one made
+        with a contact under it included. A cancelled document does not count; one in a company the caller cannot read does.
+        False here: the owner of a kind of document extends it through ``super()``."""
+        return False
 
     def _liwan_contact_links(self):
         """``{contact: (its parent, its customer)}`` of the contacts in ``self``; a customer is its own commercial partner

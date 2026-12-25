@@ -98,7 +98,8 @@ class TestMovedSignatures(MovedPrivacyCase):
     def test_a_second_move_keeps_the_first_signer(self):
         order = self.sent_order(SIGNER)
         self.leave()
-        self.old.write({'is_company': False, 'parent_id': self.elsewhere.id})
+        with self.join_before_the_refusal():
+            self.old.write({'is_company': False, 'parent_id': self.elsewhere.id})
         self.old.write({'parent_id': False})
         self.assertEqual((order.partner_id, order.liwan_signer_id), (self.elsewhere, self.contact))
         self.erase()

@@ -277,8 +277,8 @@ left `commercial_partner_id` as it was; that field is then written too, also on 
 customer or of its other contacts that only delivers to the contact keeps its `partner_id` and gets the customer as delivery
 address. Amounts, journal items, due dates, terms, fiscal position and matching do not change. The ZATCA document, the PDF
 and the payment reminders then name that customer, no longer the contact. Only a person who picks another customer on a draft
-changes its customer. Other documents of the customer and of its other contacts, those of another customer that deliver to
-the contact, and those of a customer that becomes a contact, are not touched.
+changes its customer. Other documents of the customer and of its other contacts, and those of another customer that
+deliver to the contact, are not touched.
 
 The save of the contact is refused, and nothing is written, with:
 
@@ -286,19 +286,15 @@ The save of the contact is refused, and nothing is written, with:
   kind and number only (`#<id>` while it has none), never its reference, because the caller may hold no finance right;
 - 409 `zatca_environment_busy` when one of the documents is a ZATCA one and a ZATCA operation runs for its company: retry.
 
-Known limit: a customer attached to a company by mistake. The documents it had before joining stay with that company after it
-is detached (`liwan_payments_customers/tests/test_mistaken_company.py`). At the join stock re-books the journal items of all
-its entries, the payments' included, on the company. At the detachment its invoices, quotations, orders and deliveries are
-addressed to the company too, and the reminders of its unpaid invoices go to the company's e-mail. A payment still names the
-customer, while its items stay on the company. Correct them by hand:
-
-- a draft invoice, a quotation: change the customer (reopen a sent quotation first; one that holds a payment refuses it);
-- an issued invoice: a credit note and a new invoice;
-- a confirmed order: cancel and reopen it, then change the customer; its posted invoice is credited first;
-- a payment recorded by hand: cancel it and record it again for the customer. No route changes the customer of a payment;
-- a delivery: no route changes its recipient. An open one is cancelled with its order; a done one keeps the company.
-
 This works around stock Odoo; the removal rule is in `docs/odoo-update-assessment.md`, section 9.
+
+A customer with documents of its own is never attached to a company: 422 `customer_has_documents`
+(`res.partner._liwan_owns_documents` of `liwan_customers`, extended in `models/res_partner.py`). Every
+uncancelled journal item that names it or a contact under it counts, in every company: an invoice, bill, credit note,
+receipt or payment, and a manual entry (an opening balance) or a bank statement line too. What the refusal does not cover is
+in [liwan_customers](../liwan_customers/README.md#when-a-customer-becomes-a-contact). A customer that was
+attached before this refusal existed keeps the old result: stock re-booked its journal items on the company then, and its
+documents stay with that company when it is detached.
 
 ## Deliberate ORM grant
 

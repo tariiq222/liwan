@@ -1,12 +1,43 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import api, models
+from odoo import api, fields, models
 from odoo.fields import Domain
+
+from .privacy_hooks import of_other_customer_domain
+from odoo.addons.liwan_payments.models.payer_service import (
+    OPEN_CHECKOUT,
+    UNRESOLVED_CHARGE,
+    awaiting_gateway,
+    charge_unresolved,
+    checkout_open,
+    payment_on_its_way,
+)
 
 ORDER_ADDRESS_FIELDS = ('partner_id', 'partner_invoice_id', 'partner_shipping_id')
 
 
 class ResPartner(models.Model):
     _inherit = 'res.partner'
+
+    def _liwan_owns_documents(self):
+        """A quotation or an order made with the customer or a contact under it, or an online transaction one of them started,
+        unless it paid for a document of another customer. A received or authorized transaction always counts, one without
+        an outcome only while it may still be paid (the windows of ``liwan_payments``). Elevated: only whether one exists
+        leaves this method."""
+        if super()._liwan_owns_documents():
+            return True
+        env = self.sudo().env
+        own = Domain('partner_id.commercial_partner_id', 'in', self.ids)
+        if env['sale.order'].search_count(own & Domain('state', '!=', 'cancel'), limit=1):
+            return True
+        transactions = env['payment.transaction'].search(
+            own & Domain('state', 'not in', ('cancel', 'error')) & ~of_other_customer_domain(self),
+        )
+        now = fields.Datetime.now()
+        return (
+            any(transaction.state in ('done', 'authorized') for transaction in transactions)
+            or payment_on_its_way(transactions, now) or checkout_open(transactions, now - OPEN_CHECKOUT)
+            or awaiting_gateway(transactions, now) or charge_unresolved(transactions, now - UNRESOLVED_CHARGE)
+        )
 
     @api.model
     def _liwan_contacts_left(self, former):

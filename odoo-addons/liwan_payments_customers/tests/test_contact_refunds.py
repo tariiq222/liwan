@@ -63,11 +63,12 @@ class TestContactRefunds(ContactOrdersCase, LiwanRefundCase):
 
     def test_a_refund_follows_the_receivable_of_a_payer_that_joined_a_company(self):
         """The payer paid as a customer of its own; stock moved the items of its payment to the company it joined, not the
-        payment. Leaving that company again moves neither."""
+        payment. Leaving that company again moves neither. Only data written before the refusal holds it."""
         for detached in (False, True):
             with self.subTest(detached=detached), self.env.cr.savepoint() as savepoint:
                 self.leave(parent_id=False)
-                order, payment, reference = self.refund_after_move(f'JOINED-R-{detached}')
+                with self.join_before_the_refusal():
+                    order, payment, reference = self.refund_after_move(f'JOINED-R-{detached}')
                 paid = payment.payment_id
                 self.assertEqual((paid.partner_id, paid.move_id.line_ids.partner_id), (self.contact, self.new))
                 if detached:
@@ -82,7 +83,8 @@ class TestContactRefunds(ContactOrdersCase, LiwanRefundCase):
 
     def test_a_refund_of_a_payment_without_an_entry_is_booked_on_the_company_of_its_customer(self):
         self.leave(parent_id=False)
-        order, payment, reference = self.refund_after_move('JOINED-R-NO-ENTRY')
+        with self.join_before_the_refusal():
+            order, payment, reference = self.refund_after_move('JOINED-R-NO-ENTRY')
         # Community posts an entry with every payment, and the ORM refuses to unlink it from one.
         self.env.cr.execute('UPDATE account_payment SET move_id = NULL WHERE id = %s', [payment.payment_id.id])
         self.env.invalidate_all()

@@ -395,6 +395,8 @@ class LiwanCustomersService(models.AbstractModel):
         vals.update(self._liwan_document_values(values, company, customer))
         if customer and vals.get('parent_id'):
             if not customer.parent_id:
+                # First: clearing the identity would not help a customer that owns documents.
+                customer._liwan_refuse_join_with_documents(vals)
                 self._liwan_check_becomes_contact(customer, vals)
             elif vals['parent_id'] != customer.parent_id.id:
                 # The copies of the old company would otherwise be pushed up onto the new parent by stock.
