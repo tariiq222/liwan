@@ -24,6 +24,15 @@ class LiwanAppointmentReason(models.Model):
     active = fields.Boolean(default=True)
 
     @api.model
+    def _liwan_cancel_reason_required(self, company, settings):
+        """Whether a cancel in ``company`` must name a reason: only while the setting is on and an active cancel reason exists."""
+        if not settings['cancel_reason_required']:
+            return False
+        return bool(self.search_count([
+            ('company_id', '=', company.id), ('kind', '=', 'cancel'), ('active', '=', True),
+        ]))
+
+    @api.model
     def _liwan_seed_preset(self, preset, company):
         """Add the preset's visit reasons that ``company`` does not have yet, archived ones included. Never deletes."""
         english = self.with_context(lang='en_US', active_test=False)

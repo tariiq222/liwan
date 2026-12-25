@@ -8,6 +8,8 @@ The export is built by the Odoo cron `Build the tenant data export` (every 2 min
 - **Disk:** before a build starts it needs free space for every stored file of the tenant plus half the database size plus
   1 GiB. Below that the job fails with `insufficient_disk` and the requester gets a bell notice. Size the filestore volume for
   one finished export plus one running build. Only the latest finished export is kept; it is deleted 7 days after it finished.
+  A new export deletes the previous archive only after its own result is committed, so a build that fails to finish leaves the
+  previous archive downloadable.
 - **Time limits:** each cron run does steps of at most 20,000 rows or 100 records' files, commits after every step and stops
   about 60 seconds in (or when `ir.cron` reports under 25 seconds left). The next run continues from the committed progress,
   so the default `limit_time_real_cron` is enough and no limit has to be raised. A step that raises is retried on the next

@@ -40,8 +40,8 @@ class TenantExportController(http.Controller):
     @api_handler
     @requires_capability(TENANT_EXPORT)
     def download_export(self, export_id):
-        path, filename = request.env[MODEL]._liwan_download(export_id)
-        return request.make_response(iter_zip(path), headers=[
+        path, size, filename = request.env[MODEL]._liwan_download(export_id)
+        return request.make_response(iter_zip(path, size), headers=[
             ('Content-Type', ZIP_TYPE),
             ('Content-Disposition', content_disposition(filename)),
             ('Cache-Control', 'private, no-store'),

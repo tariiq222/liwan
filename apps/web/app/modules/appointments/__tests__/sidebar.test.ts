@@ -52,6 +52,13 @@ describe('the appointments sidebar menu', () => {
 
   it('uses appointments.title in Settings and gates edit/types/resources create routes with manage capability', () => {
     expect(manifest.settings?.labelKey).toBe('appointments.title')
+    expect(manifest.settings?.parts.map(part => [part.id, part.labelKey, part.capability])).toEqual([
+      ['preset', 'appointments.settings.preset.title', 'appointments.bookings.manage'],
+      ['booking', 'appointments.settings.booking.title', 'appointments.bookings.manage'],
+      ['requester', 'appointments.settings.requester.title', 'appointments.bookings.manage'],
+      ['cancellation', 'appointments.settings.cancellation.title', 'appointments.bookings.manage'],
+      ['cancel-reasons', 'appointments.settings.cancelReasons.title', 'appointments.bookings.manage'],
+    ])
     const capFor = (path: string) => manifest.routeCapabilities?.find(rule => rule.pattern.test(path))?.capability
     expect(capFor('/appointments/new')).toBe('appointments.bookings.manage')
     expect(capFor('/appointments/12/edit')).toBe('appointments.bookings.manage')
