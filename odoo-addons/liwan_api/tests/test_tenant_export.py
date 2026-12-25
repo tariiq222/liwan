@@ -7,10 +7,12 @@ import zipfile
 from unittest.mock import patch
 
 import openpyxl
+from psycopg2.errors import NumericValueOutOfRange
 
 from odoo import SUPERUSER_ID, Command, fields
 from odoo.exceptions import ValidationError
 from odoo.tests import TransactionCase, new_test_user, tagged
+from odoo.tools import mute_logger
 
 from .common import LiwanApiCase, exempt_isolation_route
 from .tenant_export_columns import COLUMNS
@@ -228,12 +230,48 @@ class TestTenantExport(ExportFixture, TransactionCase):
         first = self.build()
         first_path = first._liwan_path()
         self.age(first, export_module.COOLDOWN * 2)
-        second = self.build()
+        committed = []
+        real = type(first)._liwan_checkpoint
+
+        def checkpoint(record):
+            committed.append((record.state, first.state, first_path.is_dir()))
+            return real(record)
+
+        with patch.object(type(first), '_liwan_checkpoint', checkpoint):
+            second = self.build()
         self.assertEqual(second.state, 'done')
+        self.assertEqual(committed[-1], ('done', 'expired', True), 'the files outlive the commit of both rows')
         first.invalidate_recordset()
-        self.assertEqual(first.state, 'expired')
+        self.assertEqual((first.state, first.archive_name), ('expired', False))
         self.assertFalse(first_path.exists())
         self.assertTrue(second._liwan_path().is_dir())
+
+    def test_an_archive_above_two_gibibytes_finishes_with_its_exact_size(self):
+        size = 2**31 + 5
+        with patch.object(type(self.env['liwan.tenant.export']), '_liwan_archive_size', lambda _self: size):
+            job = self.build()
+        job.invalidate_recordset()
+        self.assertEqual((job.state, job.size_bytes), ('done', size))
+        self.assertEqual(dump_export(job)['size_bytes'], size)
+
+    def test_a_finish_the_database_refuses_keeps_the_previous_archive_and_succeeds_on_the_next_run(self):
+        first = self.build()
+        first_path = first._liwan_path()
+        self.age(first, export_module.COOLDOWN * 2)
+        second = self.exports()._liwan_request()
+        too_large = patch.object(type(second), '_liwan_archive_size', lambda _self: 2**63)
+        # The savepoint stands for the rollback of the cron's transaction.
+        with too_large, mute_logger('odoo.sql_db'), self.assertRaises(NumericValueOutOfRange), self.env.cr.savepoint():
+            self.run_cron()
+        (first + second).invalidate_recordset()
+        self.assertNotEqual(second.state, 'done')
+        self.assertEqual(self.exports()._liwan_download(first.id)[0], first_path)
+        self.assertTrue((first_path / 'manifest.json').is_file())
+        self.assertTrue(dump_export(first)['downloadable'])
+        self.run_cron()
+        (first + second).invalidate_recordset()
+        self.assertEqual((first.state, second.state), ('expired', 'done'))
+        self.assertFalse(first_path.exists())
 
     def test_a_build_that_takes_several_runs_completes(self):
         job = self.exports()._liwan_request()

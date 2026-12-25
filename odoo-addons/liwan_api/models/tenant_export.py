@@ -15,6 +15,7 @@ from . import tenant_export_archive as archive
 from .tenant_export_access import TENANT_EXPORT
 from .tenant_export_log import KIND_BUILT, KIND_DOWNLOAD, KIND_REQUEST
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_platform.models.bigint import BigInteger
 
 _logger = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ class LiwanTenantExport(models.Model):
     expires_at = fields.Datetime(readonly=True)
     failure = fields.Char(readonly=True, help='A fixed failure code; the exception text is only in the server log.')
     archive_name = fields.Char(readonly=True)
-    size_bytes = fields.Integer(readonly=True)
+    size_bytes = BigInteger(readonly=True)
     counts = fields.Json(readonly=True)
     progress = fields.Json(readonly=True)
     steps_done = fields.Integer(readonly=True)
@@ -294,11 +295,15 @@ class LiwanTenantExport(models.Model):
             return float('inf')
         return self.env['ir.cron']._commit_progress(1)
 
+    def _liwan_archive_size(self):
+        """The bytes of every file of this export's directory."""
+        return sum(item.stat().st_size for item in self._liwan_path().rglob('*') if item.is_file())
+
     def _liwan_finish(self, progress):
+        """Publish this export and expire the previous one, whose files go only once both rows are committed."""
         finished = fields.Datetime.now()
-        path = self._liwan_path()
         previous = self.search([('state', '=', STATE_DONE), ('id', '!=', self.id)])
-        previous._liwan_delete_files()
+        replaced = [path for export in previous if (path := export._liwan_path())]
         previous.write({'state': STATE_EXPIRED, 'archive_name': False})
         counts = {
             'rows': dict(progress['rows']), 'files': sum(progress['files'].values()),
@@ -306,11 +311,16 @@ class LiwanTenantExport(models.Model):
         }
         self.write({
             'state': STATE_DONE, 'finished_at': finished, 'expires_at': finished + RETENTION,
-            'size_bytes': sum(item.stat().st_size for item in path.rglob('*') if item.is_file()), 'counts': counts,
+            'size_bytes': self._liwan_archive_size(), 'counts': counts,
         })
         self._liwan_log(self, KIND_BUILT, counts)
+        # A refused write must raise here: the notification logs any error raised inside it and goes on.
+        self.env.flush_all()
         self._liwan_notify_safely()
         self._liwan_checkpoint()
+        # A directory that survives this (a crash, a failed delete) has no row naming it, so the expiry cron removes it.
+        for path in replaced:
+            shutil.rmtree(path, ignore_errors=True)
 
     def _liwan_fail(self, code):
         """End the job with a fixed failure code, delete what it wrote and tell the requester."""
