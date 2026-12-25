@@ -2342,7 +2342,7 @@ class TestCommands(CommandCase):
                 (path,) = self.release_paths.state_root.rglob(f'{name}.json')
                 path.unlink()
                 path.symlink_to(self.root / 'nowhere')
-                self.assert_changes_nothing(self.run_prepare, 75, 'release_in_progress')
+                self.assert_changes_nothing(self.run_prepare, 2, message='cannot be read: state_file_unreadable')
 
     def test_a_release_whose_state_cannot_be_read_keeps_a_prepare_out(self):
         for text in ('{', ''):

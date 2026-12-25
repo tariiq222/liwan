@@ -13,6 +13,14 @@ def _is_text(value):
     return isinstance(value, str) and bool(value)
 
 
+def _is_template(personal):
+    """``personal`` is a nested dict whose leaves are the replacement values: a text or None. A nested dict is never empty."""
+    return isinstance(personal, dict) and all(
+        _is_text(key) and (value is None or isinstance(value, str) or (bool(value) and _is_template(value)))
+        for key, value in personal.items()
+    )
+
+
 class LiwanIntegrationEventRegistry(models.AbstractModel):
     """The event types an application may emit and an endpoint may subscribe to, registered by the owning application.
 
@@ -25,10 +33,17 @@ class LiwanIntegrationEventRegistry(models.AbstractModel):
     def _liwan_event_type_definitions(self):
         """Pure descriptors, added by the owning application through ``super()``::
 
-            {'type': 'finance.invoice.paid', 'owner': 'liwan_finance', 'feature': 'finance.enabled'}
+            {
+                'type': 'finance.invoice.paid', 'owner': 'liwan_finance', 'feature': 'finance.enabled',
+                'personal': {'customer_external_ref': None},
+            }
 
         ``feature`` is the owning application's feature key: while it is closed for the tenant, the application's
         events are not emitted and the type is not offered to an endpoint.
+
+        ``personal`` is required: a nested dict that names every personal value of the event's ``data`` and gives what
+        replaces it (a text or None) when the customer it is about is erased. The replaced body must still be valid
+        for the type's contract. ``{}`` states that the data carries nothing personal.
         """
         return ()
 
@@ -48,6 +63,10 @@ class LiwanIntegrationEventRegistry(models.AbstractModel):
             if item.get('feature') not in features:
                 raise ValidationError(self.env._(
                     'liwan_integrations: event type %(type)s names an unregistered feature', type=name,
+                ))
+            if not _is_template(item.get('personal')):
+                raise ValidationError(self.env._(
+                    'liwan_integrations: event type %(type)s does not declare its personal data', type=name,
                 ))
             types[name] = item
         return types

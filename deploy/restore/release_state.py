@@ -112,7 +112,8 @@ class ServedStack:
 def require_no_unfinished_release() -> None:
     """Refuse while a pool of any environment of this host has a run or a halt record, or when that cannot be read.
 
-    An empty record and a link to nothing are records: only a name that is not there says that no release is unfinished.
+    An empty record is a record, and a link to nothing is one nobody can read: only a name that is not there says that no release is
+    unfinished.
     """
     paths = Paths()
     try:
@@ -255,7 +256,7 @@ def _environments(paths: Paths) -> list[str]:
 def _unfinished(paths: Paths, environment: str) -> list[str]:
     """The pools of ``environment`` with a halt or a run record, each with what the record says."""
     plan = pools.plan(load_config(paths, environment), environment, paths.state_root)
-    entries, found = status_report(plan)['pools'], []
+    entries, found = status_report(environment, plan)['pools'], []
     for pool in plan.ordered_paths():
         records = [name for name in ('halted', 'run') if _is_there(pool.state / f'{name}.json')]
         if records:

@@ -69,11 +69,13 @@ RESTORE_ID_RE = re.compile(r'[0-9a-f]{32}')
 # What the names of a copy begin with, each followed by the digest of the live database's name.
 DATABASE_PREFIX, STATE_FILE_PREFIX, WORK_DIRECTORY_PREFIX = 'liwan_copy_', 'restore-copy-', '.restore-copy-'
 DIGEST_CHARACTERS = 16
+DIGEST = rf'[0-9a-f]{{{DIGEST_CHARACTERS}}}'
 # A helper container of a copy, after the project's name. The stack's own `restore-db` and `restore-odoo` services are not one.
-COPY_CONTAINER_RE = re.compile(rf'{RESTORE_CONTAINER_MARK}([0-9a-f]{{{DIGEST_CHARACTERS}}})-')
+COPY_CONTAINER_RE = re.compile(rf'{RESTORE_CONTAINER_MARK}({DIGEST})-')
+DATABASE_NAME = rf'{DATABASE_PREFIX}{DIGEST}'  # the pattern of every such database, and of nothing else
 # A database, a state file or a work directory of a copy; not the file a state is written to before it takes its name.
 COPY_NAME_RE = re.compile(rf'(?:{DATABASE_PREFIX}(?=\w+$)|{STATE_FILE_PREFIX}(?=\w+\.json$)|{re.escape(WORK_DIRECTORY_PREFIX)}(?=\w+-))'
-                          rf'([0-9a-f]{{{DIGEST_CHARACTERS}}})(?!\w)')
+                          rf'({DIGEST})(?!\w)')
 # The parts of a copy a run may find or leave behind, as records and reports name them.
 DATABASE, FILESTORE, CONTAINERS, WORK_DIRECTORY = 'database', 'filestore', 'containers', 'work_directory'
 STATE_FILE = 'state_file'
@@ -83,7 +85,7 @@ LOOKUP, CONTAINER_CHECK, WRITER_CHECK = 'exists-copy', 'container-check', 'write
 WRITERS_SQL = f"""SELECT coalesce(json_agg(DISTINCT found.copy), '[]') FROM (
 SELECT datname AS copy FROM pg_stat_activity WHERE backend_type = 'client backend' AND starts_with(datname, '{DATABASE_PREFIX}')
 AND (state IS NULL OR state NOT LIKE 'idle%')
-UNION SELECT (regexp_match(query, '^CREATE DATABASE "({DATABASE_PREFIX}[0-9a-f]+)"'))[1] FROM pg_stat_activity WHERE state = 'active'
+UNION SELECT (regexp_match(query, '^CREATE DATABASE "({DATABASE_NAME})"'))[1] FROM pg_stat_activity WHERE state = 'active'
 ) found WHERE found.copy IS NOT NULL"""
 # Docker can still be removing a container somebody else asked it to remove.
 CONTAINER_REMOVAL_ATTEMPTS = 5

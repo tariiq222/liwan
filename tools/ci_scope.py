@@ -99,7 +99,7 @@ RULES = (
     ('deploy/ci/static.sh', ()),             # only the static job runs it (and the light profile below)
     ('deploy/ci/lib/docs-static.sh', ()),
     ('deploy/alerts.py', ()),                # the alert sender: read by deploy/test_alerts.py and OPERATIONS.md, no image, stage or app
-    ('deploy/test_*.py', ()),                # top-level deploy tests, run only by `unittest deploy/test_*.py` in the static job
+    ('deploy/test_*.py', ()),                # top-level deploy tests, run only by the deploy* parts of the static job
     # The telephony package (apps/pbx-agent, deploy/telephony) and its tenant effect: `static` is the stage that runs
     # the Python unit tests (the `policies` part of deploy/ci/static.sh, and `npm test` in its `tests` part). Nothing here builds a telephony image,
     # starts Odoo, builds the web app or drives a browser.

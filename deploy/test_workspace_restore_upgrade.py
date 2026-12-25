@@ -585,7 +585,7 @@ class TestUpgrade(UpgradeCase):
             (another_checkout, 'served_release_inconsistent'), (a_folder, 'served_release_inconsistent'),
             (rewrite(state / 'release.env', COMMIT, 'e' * 40), 'served_release_inconsistent'), (rewrite(state / 'release.env', ODOO_COMMIT, 'e' * 40), 'served_release_inconsistent'),
             ((state / 'release.env').unlink, 'served_release_unreadable'), (rewrite(served, '"odooCommit"', '"odoo"'), 'served_release_unreadable'),
-            (lambda: served.write_text('[]', encoding='utf-8'), 'served_release_unreadable'), (a_link_to_nothing(served), 'served_release_unreadable'),
+            (lambda: served.write_text('[]', encoding='utf-8'), 'served_release_unreadable'),
             (a_link_to_nothing(self.pool / 'current'), 'served_release_unreadable'), (second_environment, 'served_release_unknown'))
         for number, (change, reason) in enumerate(cases):
             with self.subTest(case=number, reason=reason):
@@ -616,9 +616,15 @@ class TestUpgrade(UpgradeCase):
                 self.serve()
                 (self.pool / 'state' / f'{name}.json').write_text(text, encoding='utf-8')
                 self.assert_refused('release_in_progress', 75)
-        self.serve()
-        (self.pool / 'state' / 'run.json').symlink_to(self.root / 'nowhere')
-        self.assert_refused('release_in_progress', 75)
+        for name in ('run', 'halted', 'served'):
+            with self.subTest(link=name):
+                self.serve()
+                path = self.pool / 'state' / f'{name}.json'
+                path.unlink(missing_ok=True)
+                path.symlink_to(self.root / 'nowhere')
+                for extra in ((), ('--dry-run',)):
+                    self.assert_changes_nothing(lambda extra=extra: self.upgrade(*extra), 2, message='cannot be read: state_file_unreadable')
+        self.assert_untouched()
 
     @unittest.skipIf(os.geteuid() == 0, 'root reads every file')
     def test_a_release_record_nobody_may_read_is_a_refusal(self):
@@ -627,7 +633,7 @@ class TestUpgrade(UpgradeCase):
         before = self.names.state_path(self.state).read_bytes()
         code, answer, stderr = self.upgrade()
         self.assertEqual((code, answer, self.names.state_path(self.state).read_bytes()), (2, None, before))
-        self.assertIn('cannot be read: PermissionError', stderr)
+        self.assertIn('cannot be read: state_file_unreadable', stderr)
         with self.assertRaises(release_state.CodedRefusalError) as raised:
             release_state.served_release(PROJECT)
         self.assertEqual(raised.exception.CODE, 'served_release_unreadable')

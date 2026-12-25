@@ -167,7 +167,12 @@ and `contract-fixtures` (downloads the four recordings, merges and compares them
 `main` and on manual dispatch with `full: true`, independently of scope selection. On both events `ci-result`
 requires successful recording and comparison, including when the comparison was skipped after a failed shard.
 
-The `static` stage is one job with two matrix parts, `policies` and `tests` (the web type check runs in `policies`).
+The `static` stage is one job with five matrix parts: `policies` (the policy scripts, the Node tests, the remaining Python unit
+tests and the web type check), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
+`deploy-restore` and `deploy-slow` (the `deploy/test_*.py` files that take minutes) and `tests` (`npm test`). `deploy/ci/static.sh`
+lists the two groups in `DEPLOY_RESTORE_TESTS` (`deploy/test_workspace_restore_*.py` included, so a new restore test joins it) and
+`DEPLOY_SLOW_TESTS`; `deploy` runs every other file of the glob, so a new file needs no entry, and all three parts fail when a listed
+file is gone or a listed glob matches nothing.
 Two serial lanes limit concurrency while other jobs, including the four contract recordings, compete for runners: `ai-service`, then `vendor-admin`,
 then `control-plane`; and `upgrade`, then `restore-drill`, then `image`. A chained job runs when its predecessor
 failed or was skipped (`!cancelled()`), but not when `scope` itself did not succeed.
@@ -347,8 +352,8 @@ manual runs and merge groups always use the full static profile.
 ### CI job pass cache
 
 In a pull request or merge-queue entry, an individual job that already passed on exactly the same inputs
-is omitted from the next run. `static` always runs with two parallel parts
-(`deploy/ci/static.sh policies|tests`; without an argument the script runs both in order).
+is omitted from the next run. `static` always runs with five parallel parts
+(`deploy/ci/static.sh policies|deploy|deploy-restore|deploy-slow|tests`; without an argument the script runs them all in order).
 Every other stage job ends with `.github/actions/stage-pass`, which saves a key from
 `python3 -B tools/ci_stage_cache.py key`: a hash of the tracked files the stage reads (the `RULES` of
 `tools/ci_scope.py`) and its matrix entry. The `scope` job trusts keys from the same ref only.
@@ -736,8 +741,9 @@ Local evidence only; it does not establish deployment readiness.
 ## Continuous release verification
 
 The thirteen-stage pipeline remains unchanged in scope; the `ci` workflow selects from it as described under "Change-scoped stages". The static stage
-runs the release command's unit discovery (`deploy/release`) after dependency installation and the shared/dedicated guard regressions
-(`deploy/shared/*.test.mjs`, which include `deploy/shared/dedicated_guard.test.mjs` and `deploy/shared/release-assets.test.mjs`). Root deployment
+runs the release command's unit discovery (`deploy/release`, in its `deploy` part) and the shared/dedicated guard regressions
+(`deploy/shared/*.test.mjs`, in its `policies` part after dependency installation, which include
+`deploy/shared/dedicated_guard.test.mjs` and `deploy/shared/release-assets.test.mjs`). Root deployment
 tests run separately with `PYTHONPATH=deploy` for their existing top-level helper imports. No default unit test may connect to PostgreSQL or start
 Docker/Odoo. Focused checks from the selected worktree:
 
@@ -757,11 +763,11 @@ The release fence (the maintenance 503 at the edge, the old proxy stopped before
 service, the worker permit) is covered in three places, none of which needs a Linux host with
 systemd:
 
-- `deploy/release/test_*.py` (the `policies` part of `static`) drives the release command through a fake
+- `deploy/release/test_*.py` (the `deploy` part of `static`) drives the release command through a fake
   docker, git, psql, systemctl, busctl and curl runner: the marker before the stop, the proxy stop
   before any candidate service, the `opening` probe, the worker drain, the permit, a reboot inside
   the run and a failed disk sync.
-- `deploy/test_commercial_edge.py` (`CaddyMaintenance`, same part) runs the real Caddyfile in the
+- `deploy/test_commercial_edge.py` (`CaddyMaintenance`, the `deploy-slow` part) runs the real Caddyfile in the
   pinned proxy image against recording upstreams: every site answers 503 with its headers and no
   upstream is reached while the marker exists. It skips when docker is unavailable.
 - `apps/control-plane/src/__tests__/release-admission.test.ts` (the `control-plane` stage) covers
