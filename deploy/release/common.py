@@ -135,7 +135,21 @@ def write_json(path: Path, value: dict, *, mode: int = 0o600) -> None:
 
 
 def read_json(path: Path) -> dict | None:
-    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+    """None only when nothing is at ``path``. A dangling link there, or a file that cannot be read, hides a record and is refused."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise unreadable_state(path, error) from error
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except OSError as error:
+        raise unreadable_state(path, error) from error
+
+
+def unreadable_state(path: Path, error: OSError) -> ReleaseError:
+    return ReleaseError('state_file_unreadable', detail=f'{path} cannot be read, so what it records is unknown: {error}')
 
 
 def free_bytes(path: str) -> int:

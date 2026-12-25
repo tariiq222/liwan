@@ -4,6 +4,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import re
 import shutil
 import stat
 from pathlib import Path
@@ -99,20 +100,69 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path, onexc=accept_gone)
 
 
-def remove_filestore_copy(filestore: Path) -> None:
-    """Remove ``<filestore>.pre`` where the snapshot made it. One that is not there is removed already, but only while the folder
-    that holds the filestores is there and can be read: a disk that is not mounted, a volume the process may not see and a disk
-    error all hide a copy that still exists. Neither a capture nor a restore accepts a link in place of that folder, so what is
-    behind one is not the release's. A link above it is: an operator who moves the volume to another disk leaves one."""
-    folder, copy = filestore.parent, filestore.with_name(filestore.name + FILESTORE_SNAPSHOT_SUFFIX)
-    if stat.S_ISLNK(folder.lstat().st_mode):
-        raise OSError(errno.ENOTDIR, 'its folder is a symbolic link', str(folder))
+def require_same_store(seen: int | str, recorded: int | str | None, store: Path | str) -> None:
+    """The rule for a kept copy that is not found: it is gone only when ``seen``, the identity of the store that was looked into, is
+    the one ``recorded`` while the copies were in it. Another store, or none recorded, says nothing about the copy."""
+    if seen != recorded:
+        raise ReleaseError('copy_not_proven_gone', detail=(
+            f'it was not found, but {store} is not known to be where the release put it (identity {seen}, recorded {recorded}); '
+            'deploy/release/README.md, "A copy that is not found"'))
+
+
+def proven_absent(path: Path, store: Path, recorded: int | None) -> bool:
+    """Whether nothing is at ``path``, below the folder ``store`` whose inode number was ``recorded``. False: something is there, a
+    link included. True needs proof: the store is the recorded one, it can be read, and no folder on the way is a dangling link.
+    Everything else is unknown and raises."""
+    for part in (*reversed(path.relative_to(store).parents[:-1]), path.relative_to(store)):
+        entry = store / part
+        try:
+            linked = stat.S_ISLNK(entry.lstat().st_mode)
+        except FileNotFoundError:
+            os.listdir(entry.parent)
+            require_same_store(store.stat().st_ino, recorded, store)
+            return True
+        if linked and entry != path:
+            entry.stat()
+    return False
+
+
+def store_of(copy: Path, inode: int) -> int | None:
+    """The inode number of the folder that holds ``copy``; None when the copy with the inode number ``inode`` is not seen in it."""
     try:
-        copy.lstat()
+        seen = copy.lstat().st_ino
     except FileNotFoundError:
-        os.listdir(folder)  # raises unless the folder is there and readable
+        return None
+    return copy.parent.lstat().st_ino if seen == inode else None
+
+
+def look_up_sql(database: str) -> str:
+    """One row whether ``database`` exists or not: the identifier of the cluster that answers, and the oid of the database or nothing."""
+    return (f'SELECT system_identifier, (SELECT oid FROM pg_database WHERE datname = {literal(database)}) '
+            'FROM pg_control_system();\n')
+
+
+def looked_up(answer: str) -> tuple[str, int | None]:
+    """The answer to ``look_up_sql``. No row is no answer, never a database that does not exist."""
+    row = re.fullmatch(r'(-?[0-9]+)\|([0-9]*)', answer)
+    if row is None:
+        raise ReleaseError('copy_not_proven_gone', detail=f'the database service gave no usable answer: {answer[:200]!r}')
+    return row.group(1), int(row.group(2)) if row.group(2) else None
+
+
+def remove_filestore_copy(filestore: Path, store: int | None) -> None:
+    """Remove ``<filestore>.pre`` where the snapshot made it; ``store`` is the recorded inode number of the folder that holds the
+    filestores. A copy that is not found is removed already only in that folder: in the mount point of a disk that is not mounted,
+    a volume the process may not see or a volume that was made anew it is unknown. The inode number is the whole proof, and a disk
+    mounted at the folder itself is not a supported layout. Neither a capture nor a restore accepts a link in place of the folder,
+    so what is behind one is not the release's. A link above it is: an operator who moves the volume to another disk leaves one."""
+    folder, copy = filestore.parent, filestore.with_name(filestore.name + FILESTORE_SNAPSHOT_SUFFIX)
+    before = folder.lstat()
+    if stat.S_ISLNK(before.st_mode):
+        raise OSError(errno.ENOTDIR, 'its folder is a symbolic link', str(folder))
+    if proven_absent(copy, folder, store):
         return
     remove_tree(copy)
+    require_same_store(folder.lstat().st_ino, before.st_ino, folder)  # it accepts an entry that vanishes, and so may a disk
 
 
 def restore_filestore(live: Path, inode: int) -> None:

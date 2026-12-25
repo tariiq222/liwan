@@ -376,7 +376,8 @@ LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS=24
 What is kept: every `liwan_pre_*` snapshot database of the run (each tenant and `liwan_control`), every `<filestore>.pre` copy, and
 the previous release's checkout, images and env. `cleanup` writes `<pool state>/grace.json` (atomic) with the commit and ref
 that was applied, the `previous` record, `previousReleaseEnv`, `tenants`, `snapshots` (database oid and filestore inode),
-`access` (owner and grants), `committedAt` and `expiresAt`. The snapshots are kept only when the free space on
+`access` (owner and grants), `stores` (the identity of each place that holds copies: the inode number of the `filestore` folder and
+the system identifier of both database clusters), `committedAt` and `expiresAt`. The snapshots are kept only when the free space on
 `LIWAN_RELEASE_DISK_PATH`, with them kept, still covers the disk requirement of the next release (the check of `prepare`:
 1.5 times the snapshots plus the capture of the largest database); otherwise they are dropped at the commit and the log says
 `the snapshots are dropped at the commit: <free> bytes are free with them kept, the next release needs <required>`. The
@@ -394,8 +395,8 @@ When they are dropped:
 
 Dropping touches only the snapshot databases and filestore copies, never a live database, so a tenant deleted inside the period
 does not block it: its snapshot is dropped with the rest, and with it the copy of its data. A snapshot database or a filestore
-copy that is already gone, or that goes while the drop runs, counts as dropped; a filestore copy does so only while the `filestore`
-folder it belongs in is there, is no link and can be read. After any other error that copy and the record
+copy that is proven gone, or that goes while the drop runs, counts as dropped; one that is only not found does not ("A copy that is
+not found"). After any other error that copy and the record
 stay. Once the period has ended every other copy is still dropped; inside it (a new release is prepared) the drop stops there, so that
 an emergency restore stays possible while nothing was dropped. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
 `emergency-restore` refuses it (`grace_snapshots_missing`) and the next drop clears it. `status` lists the record of every pool under
@@ -415,7 +416,8 @@ a release that contains these files is served. The units read the release config
 | Outcome of the unit | Exit | `RESULT:` line |
 | --- | --- | --- |
 | the period ended and every copy is dropped | 0 | `pruned the snapshots of <commit>` |
-| nothing is kept (also on a host where no release ever ran), or the period still runs | 0 | `nothing to do: no snapshots are kept`, `nothing to do: the snapshots of <commit> are kept until <time>` |
+| no release is recorded: none ever ran, or the pool state is not there (its disk is not mounted); nothing was looked for | 0 | `nothing to do: <pool state> records no release` |
+| nothing is kept, or the period still runs | 0 | `nothing to do: no snapshots are kept`, `nothing to do: the snapshots of <commit> are kept until <time>` |
 | a release, a rebuild or another prune holds the lock | 0 | `nothing to do: another run holds the lock` |
 | a run is unfinished; the unit shows failed every hour until it ends | 2 | `refused run_unfinished` |
 | the unfinished `run.json` was written by the previous driver ("Refusals of the fence") | 3 | `halted run_journal_unsupported` |
@@ -440,6 +442,23 @@ running release does nothing.
 jumps forward past `expiresAt` ends the period early: the next prune drops the copies for good, and `emergency-restore` is no longer
 possible. One that jumps back keeps them longer by the size of the jump.
 
+### A copy that is not found
+
+"Not found" is not "gone": a disk that is not mounted, a link that leads elsewhere or a database service on an empty volume shows
+nothing either. A copy that is not found counts as dropped only in the place the release recorded while the copy was there (`stores` in
+`grace.json`): the `filestore` folder has the same inode number, is no link and can be read, or the database cluster has the same
+system identifier. Everything else keeps the record and ends as `snapshot_grace_drop_failed`; the log names the copy and says
+`copy_not_proven_gone` or the error. The inode number is all the proof there is for a folder. Mount a separate disk at the data folder or
+at Docker's data root, not at the `filestore` folder itself: that layout is not supported.
+
+First bring the place back: mount the disk, repair the link, start the right database service. The next prune or run then finishes.
+Absence cannot be proven at all when the volume or the cluster is lost or was made anew, when its files were copied to another disk
+(the folder there is another one), or when the record comes from a release that kept no `stores`. When you know that the copy is gone for good, use one of these as root:
+
+- Put an empty one in its place, and the next prune or run removes it and finishes: `mkdir -p '<the .pre path the log names>'`, or
+  `CREATE DATABASE "<the liwan_pre_ name the log names>"` through `docker exec ... psql` as in the next section. After `incomplete` this is the only way, because `run.json` is never deleted by hand.
+- Otherwise drop what is left and remove the record by hand: steps 1 to 4 of "A damaged grace record".
+
 ### A damaged grace record
 
 `refused grace_record_invalid` means that `<pool state>/grace.json` is not JSON, or that one of its fields is missing or is not what the
@@ -449,7 +468,8 @@ repaired or removed nothing is dropped or restored and no newer release is appli
 **Repair it** when the damage is known: put the lost value back. `expiresAt` is `committedAt` plus the configured hours, both with a time
 zone, such as `2026-12-13T10:00:00+00:00`.
 
-**When it cannot be repaired**, drop the copies by hand and then remove the file. `emergency-restore` is not possible any more after that, so be
+**When it cannot be repaired**, first make sure that the disks are mounted and the database services are the right ones, because the
+lists below cannot tell a copy that is gone from one they do not see. Then drop the copies by hand and then remove the file. `emergency-restore` is not possible any more after that, so be
 sure that the served release stays. As root:
 
 1. `status` must show `run` as `null`: the copies of an unfinished run are what its rollback needs.
@@ -523,7 +543,7 @@ wait. What to do depends on `ls -l /var/lib/liwan-release/worker-permit`:
 | `tenant_registry_unavailable`, `invalid_tenant_registry` | the registry could not be read (the log says so when its listing did not answer within 10 seconds), or holds an invalid entry, at either comparison: nothing proves that no tenant was deleted since. Fix the registry, then run the command again |
 | `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain` | a capture still ran after 600 seconds, or the shared worker did not drain: both waits are made before the restore starts, so the site keeps serving, the worker gets its permit back and nothing is changed. Wait for the backup or the worker, then run the command again |
 | `lock_held` | another run holds the host or the pool lock; unlike the other commands, which answer `nothing to do`, the restore is refused (exit 2) so that it never looks done |
-| `grace_snapshots_missing` | a snapshot database or filestore copy the record names is gone or is not the one it recorded |
+| `grace_snapshots_missing` | a snapshot database or filestore copy the record names is not there as it was recorded, or could not be checked; the log says which |
 | `bound_databases_unreadable` | the record was written before it held the registry's bound database list (the previous tool version), and the registry cannot be read to supply it: fix the registry (`tenant_registry_unavailable`), then run the command again |
 
 **What it does.** It builds a run from the record, takes the backup hold and drains the worker (the two waits that can refuse),
@@ -865,7 +885,8 @@ is started again.
 | `invalid_snapshot_grace` | `refused`, 2 | `prepare`, first of all, in phase `verified`: nothing is recorded in `failed.json`. | `LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS` is not a whole number from 0 to 720. Fix the release config and start the job again. |
 | `tenant_registry_unavailable` | `rolled back`, 4 | `run`, in `verified` or `quiescing`; in `cleanup` it is `incomplete <commit> tenant_registry_unavailable`, 4. (`emergency-restore` and the second call of `rebuild`, from pinned approvals too: `refused`, 2, in their own sections.) | `backup-binding.mjs` of the candidate's checkout, which lists the tenants or the bound databases of the registry, failed or did not answer within 10 seconds; the log says which. In `verified` nothing was stopped and the next run tries the candidate again. In `quiescing` the worker had been stopped and gets its permit back, and the candidate is recorded in `failed.json`: fix the registry, run `rollback` (it only clears the record) and start the job again. In `cleanup` the release is committed and serves, with its worker; the disk check that decides whether the snapshots are kept needs the list. Fix the registry; the next `run` finishes the cleanup and ends `committed`, and until then `prune-snapshots` and `emergency-restore` answer `run_unfinished` or `no_grace_record`. |
 | `bound_databases_unreadable` | `refused`, 2 | `run` and `rollback`, only with an unfinished `run.json` written before it held the registry's bound database list (the previous tool version). | The registry could not be read to supply the list; the log gives the cause, a listing that did not answer within 10 seconds included. At `captured` the run ends: the worker gets its permit back and the candidate is recorded in `failed.json`. From `stopping` to `opening`, and in an interrupted or halted rollback, nothing is changed, a halt record included: the site stays in maintenance and the worker without a permit, as the interrupted run left them, because its databases may be half swapped. Fix the registry and run the same command again. The same cause after `opened` ends as `incomplete <commit> candidate_ingress_not_ready`, and in a first deploy or a rebuild as `halted bound_databases_unreadable`. |
-| `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`; `incomplete`, 4, in `cleanup`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`; or dropping the run's own in `cleanup` when nothing is kept. | The log names every copy that stayed and its error; the others were dropped, except in `prepare` inside the period, where the first failure stops the drop. A database: a `psql` statement failed (the database container is down or restarting). A `<filestore>.pre` folder: it could not be removed, for example because it, or the `filestore` folder it is in, was replaced by a link, which is never followed (captures and restores refuse a linked `filestore` folder too; a link above that folder, as a moved Docker data root leaves, is followed); or it could not be looked at: a disk error, or a `filestore` folder that is missing or unreadable, for example because its disk is not mounted. Look at what the path is now and put it right, the `filestore` folder first. A copy removed by hand counts as dropped once that folder is there again and is no link. When only the hourly unit fails and the same command by hand works, the volume lies under `/home`, `/root` or `/run/user`, which the unit cannot see (`ProtectHome`): move it elsewhere. When the volume is lost for good its copies went with it: drop the snapshot databases and the record by hand ("A damaged grace record"). The record and the copies left stay. The next run retries, and so does the next hourly prune, except after `incomplete`: that run is unfinished, so the prune answers `refused run_unfinished` and only the next `run` retries. |
+| `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`; `incomplete`, 4, in `cleanup`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`; or dropping the run's own in `cleanup` when nothing is kept. | The log names every copy that stayed and its error; the others were dropped, except in `prepare` inside the period, where the first failure stops the drop. A database: a `psql` statement failed (the database container is down or restarting). A `<filestore>.pre` folder: it could not be removed, for example because it, or the `filestore` folder it is in, was replaced by a link, which is never followed (captures and restores refuse a linked `filestore` folder too; a link above that folder, as a moved Docker data root leaves, is followed); or it could not be looked at (a disk error, a `filestore` folder that is missing or unreadable), or it was not found in a place that is not proven to be the right one (`copy_not_proven_gone`, "A copy that is not found"). Look at what the path is now and put it right, the `filestore` folder first. A copy removed by hand counts as dropped once that folder is there again and is no link. When Docker's data root or the volume was moved and `LIWAN_RELEASE_ODOO_DATA_DIR` now names the new place, the record still names the old one, and removing the copy at the new place does not help: link the old path to the new one (`ln -s <new folder> <old folder>`) until the prune has succeeded, or take the by-hand way ("A damaged grace record"). When only the hourly unit fails and the same command by hand works, the volume lies under `/home`, `/root` or `/run/user`, which the unit cannot see (`ProtectHome`): move it elsewhere. The record and the copies left stay. The next run retries, and so does the next hourly prune, except after `incomplete`: that run is unfinished, so the prune answers `refused run_unfinished` and only the next `run` retries. |
+| `state_file_unreadable` | `failed`, 4 (`incomplete`, 4, in `cleanup`) | Any command that reads a file of the pool state (`run.json`, `grace.json`, `served.json`, ...). | The file is a dangling link or cannot be read, so what it records is unknown; it is never taken for a missing one, and nothing is dropped. The log names the file and the error. Mount the disk or repair the path, then start the same command again. |
 | `grace_record_invalid` | `refused`, 2 | Reading the record of the kept snapshots: at the start of `run`, in `prepare` of a resumed run (which ends it), in `prune-snapshots` and in `emergency-restore`. | `<pool state>/grace.json` is damaged. Nothing was dropped, restored or stopped. Repair it, or drop the copies by hand: "A damaged grace record". Beside an unfinished run the prune answers `run_unfinished`, which has to end first. |
 | `check_script_timed_out` | `refused`, 2, in `prepare`, in the second call of `rebuild` and in a run resumed at `quiescing` or `captured`; `rolled back`, 4, after the stop; `halted`, 5, in a rollback, its resumed ending included; `incomplete`, 4, in `cleanup` | Wherever a script of a checkout is run that only reads a few files or renders them: the image pins, the Odoo config validator, the upgrade log check, the stack renderer. | The script did not end within 60 seconds and was killed; the log names it. The host is overloaded or its disk hangs. A run resumed at `quiescing` or `captured` ends: the candidate is recorded in `failed.json` and the worker is started again. Fix the host, then go on as after any other result of that kind (`rollback` clears a halt or a failed record). The list of modules for the templates has the same ceiling, but costs only the templates. |
 | `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `tenant_registry_unavailable`, `invalid_tenant_registry`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, with every service of the site running; some come after the shared worker was stopped, which is then started again. | Each cause and its remedy are in "Emergency restore of a committed release". |

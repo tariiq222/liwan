@@ -728,7 +728,7 @@ class RebuildTest(unittest.TestCase):
             self.setUp()
             for _hour in range(prunes):
                 self.assertEqual(self.case.prune_snapshots(), release.EXIT_OK)
-                self.assertEqual(self.case.result(), 'nothing to do: no snapshots are kept')
+                self.assertEqual(self.case.result(), f'nothing to do: {self.case.state} records no release')
             self.waiting()
             journals.append({key: value for key, value in self.case.phase_record().items() if not key.endswith('At')})
             self.committed()

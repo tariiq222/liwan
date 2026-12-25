@@ -257,6 +257,8 @@ UPSTREAM_PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY'
 # still be undone by `emergency-restore`; 0 drops them at the commit.
 GRACE_HOURS_KEY = 'LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS'
 DEFAULT_GRACE_HOURS = 24
+# The three stores that hold the copies, as the keys of the identities a run and its grace record keep (`stores`).
+FILESTORE_STORE, TENANT_STORE, CONTROL_STORE = 'filestore', 'tenants', 'control'
 MAX_GRACE_HOURS = 720  # thirty days
 
 
@@ -285,6 +287,14 @@ def snapshots_identified(snapshots: object) -> bool:
         isinstance(copy, dict) and type(copy.get('oid')) is int and copy['oid'] > 0
         and (database == CONTROL_DB or (type(copy.get('filestoreInode')) is int and copy['filestoreInode'] > 0))
         for database, copy in snapshots.items())
+
+
+def stores_identified(stores: object) -> bool:
+    """The identities ``copy_stores`` records, each only where a copy was seen: an inode number and two cluster identifiers."""
+    return isinstance(stores, dict) and all(
+        (type(value) is int and value > 0) if name == FILESTORE_STORE
+        else name in (TENANT_STORE, CONTROL_STORE) and isinstance(value, str) and bool(re.fullmatch(r'-?[0-9]+', value))
+        for name, value in stores.items())
 
 
 def zoned_time(value: object) -> bool:
@@ -323,6 +333,7 @@ def grace_problems(record: object) -> list[str]:
         'access': isinstance(access, dict) and all(isinstance(access.get(name), dict) and {'owner', 'grants'} <= access[name].keys()
                                                    for name in names),
         'bound': isinstance(record.get('bound', []), list),
+        'stores': stores_identified(record.get('stores', {})),
     }
     return [field for field, holds in usable.items() if not holds]
 
@@ -583,7 +594,7 @@ class Releaser:
                 write_json(self.worker_permit, {'commit': commit, 'state': state, 'at': now()}, mode=0o644)
             else:
                 sync_path(self.worker_permit.parent)
-        except OSError as error:
+        except (ReleaseError, OSError) as error:  # a permit that cannot be read is one of them
             self.fence_worker()
             raise FencePersistenceError(self.worker_permit) from error
         self.start_worker()
@@ -2483,6 +2494,9 @@ class Releaser:
         """Keep the snapshots for the grace period or drop them, then prune everything older than the previous release; the
         run is over. The choice is journaled once, so a resumed cleanup repeats it and never reverses it."""
         checkout = self.checkout(run['commit'])
+        if 'stores' not in run:
+            run['stores'] = self.copy_stores(run, checkout)
+            self.save_run(run)
         if 'keepSnapshots' not in run:
             run['keepSnapshots'] = self.snapshots_fit_the_grace(run, checkout)
             self.save_run(run)
@@ -2521,7 +2535,7 @@ class Releaser:
         candidate opened (the time ``served.json`` records), which is when customers began to write to it."""
         committed = read_json(self.file('served.json'))['at']
         expires = (datetime.fromisoformat(committed) + timedelta(hours=self.snapshot_grace_hours())).isoformat(timespec='seconds')
-        record = {key: run[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')}
+        record = {key: run[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access', 'stores')}
         if 'bound' in run:  # a run resumed from a record without it keeps none: emergency-restore reads the registry then
             record['bound'] = run['bound']
         write_json(self.pool.grace, {**record, 'committedAt': committed, 'expiresAt': expires})
@@ -2550,21 +2564,49 @@ class Releaser:
         self.drop_snapshots(record, self.pool.current.resolve(), stop_at_failure=not self.grace_expired(record))
         unlink_synced(self.pool.grace)
 
+    def copy_stores(self, run: dict, checkout: Path) -> dict:
+        """The identity of each store that holds copies of ``run``: the inode number of the ``filestore`` folder and the identifier
+        of both database clusters. Read while the copies are there, and only from a store a recorded copy is seen in, because a
+        later drop takes a copy it does not find for gone in that store alone."""
+        stores = {}
+        for item in self.databases(run):
+            if not (snapshot := run.get('snapshots', {}).get(item['database'])):
+                continue
+            cluster, oid = self.look_up_copy(checkout, item)
+            if oid == snapshot['oid']:
+                stores[CONTROL_STORE if item['control'] else TENANT_STORE] = cluster
+            if item['filestore']:
+                folder = databases.store_of(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX), snapshot['filestoreInode'])
+                if folder is not None:
+                    stores[FILESTORE_STORE] = folder
+        return stores
+
+    def look_up_copy(self, checkout: Path, item: dict) -> tuple[str, int | None]:
+        return databases.looked_up(self.psql(checkout, databases.look_up_sql(databases.snapshot_name(item['database'])),
+                                             control=item['control']))
+
+    def drop_snapshot_database(self, checkout: Path, item: dict, store: str | None) -> None:
+        cluster, oid = self.look_up_copy(checkout, item)
+        if oid is None:
+            databases.require_same_store(cluster, store, 'the database cluster')
+            return
+        self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} WITH (FORCE);\n',
+                  control=item['control'])
+
     def drop_snapshots(self, run: dict, checkout: Path, *, stop_at_failure: bool = False) -> None:
         """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
-        after a commit, and a tenant deleted since may have no live database at all. A copy that is already gone counts as
-        dropped. One that cannot be dropped keeps no other, unless ``stop_at_failure``: every copy is tried, and the error at the end
-        names each that stayed."""
-        drops = []
+        after a commit, and a tenant deleted since may have no live database at all. A copy that is proven gone counts as
+        dropped; one that is only not found does not. One that cannot be dropped keeps no other, unless ``stop_at_failure``: every
+        copy is tried, and the error at the end names each that stayed."""
+        drops, stores = [], run.get('stores', {})  # a record of an earlier release has none: what it does not find is not proven gone
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
-            copy = databases.snapshot_name(item['database'])
-            drops.append((copy, partial(self.psql, checkout, f'DROP DATABASE IF EXISTS {identifier(copy)} WITH (FORCE);\n',
-                                        control=item['control'])))
+            drops.append((databases.snapshot_name(item['database']),
+                          partial(self.drop_snapshot_database, checkout, item, stores.get(CONTROL_STORE if item['control'] else TENANT_STORE))))
             if item['filestore']:
                 drops.append((item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX,
-                              partial(databases.remove_filestore_copy, Path(item['filestore']))))
+                              partial(databases.remove_filestore_copy, Path(item['filestore']), stores.get(FILESTORE_STORE))))
         stayed = []
         for copy, drop in drops:
             try:
@@ -2621,7 +2663,7 @@ class Releaser:
                 keep.add(unfinished['commit'])
                 if unfinished.get('previous'):
                     keep.add(unfinished['previous']['commit'])
-            grace = read_json(pool.grace)
+            grace = read_grace(pool.grace)
             if grace:  # the release an emergency restore starts: its checkout, images and env stay while the snapshots do
                 keep.add(grace['previous']['commit'])
         return keep
@@ -2632,12 +2674,13 @@ class Releaser:
         reads it once the run is over; the logs and restore records beside it stay."""
         work = self.file(f'runs/{run["commit"]}/backup')
         try:
-            databases.remove_tree(work)
+            if not databases.proven_absent(work, self.state, self.state.stat().st_ino):  # the journal was just read there
+                databases.remove_tree(work)
             if work.parent.exists():
                 sync_path(work.parent)
-        except OSError as error:
+        except (ReleaseError, OSError) as error:
             raise ReleaseError('capture_work_not_removed', detail=(
-                f'{work} was not removed ({error}) and may hold an unencrypted copy of a database. Fix what the error names and '
+                f'{work} was not removed ({cause_of(error)}) and may hold an unencrypted copy of a database. Fix what the error names and '
                 f"remove it as root: rm -rf -- '{work}'. Then end the run with {self.ending_commands(run)}: that only ends this run, "
                 'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
                 'expired snapshots stay and no newer release is applied')) from error
@@ -2966,7 +3009,7 @@ class Releaser:
         path = self.file(f'runs/{run["commit"]}/restore/{name}')
         try:
             record = read_json(path)
-        except (OSError, ValueError):
+        except (ReleaseError, ValueError):
             raise ReleaseError('restore_record_unreadable', EXIT_REFUSED, f'{path} is not a readable JSON record') from None
         if record is not None and not isinstance(record, dict):
             raise ReleaseError('restore_record_unreadable', EXIT_REFUSED, f'{path} is not a JSON object')
@@ -3083,6 +3126,8 @@ class Releaser:
         if unfinished is not None:
             raise ReleaseError('run_unfinished', EXIT_REFUSED, self.unfinished_run_detail(unfinished))
         record = self.kept_snapshots()
+        if record is None and read_json(self.file('served.json')) is None:  # a host before its first release, or state that is not mounted
+            return self.finish(EXIT_OK, f'nothing to do: {self.state} records no release')
         if record is None:
             return self.finish(EXIT_OK, 'nothing to do: no snapshots are kept')
         if not self.grace_expired(record):
@@ -3215,12 +3260,16 @@ class Releaser:
         checkout = self.pool.current.resolve()
         for item in self.databases(record):
             database, snapshot = item['database'], record['snapshots'].get(item['database'])
-            kept = snapshot is not None and self.database_oid(
-                checkout, databases.snapshot_name(database), item['control']) == snapshot['oid']
-            if kept and item['filestore']:
-                kept = databases.filestore_inode(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)) == snapshot['filestoreInode']
+            try:
+                kept = snapshot is not None and self.database_oid(
+                    checkout, databases.snapshot_name(database), item['control']) == snapshot['oid']
+                if kept and item['filestore']:
+                    kept = databases.filestore_inode(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)) == snapshot['filestoreInode']
+            except (CommandFailed, OSError) as error:
+                raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED,
+                                   f'the kept snapshot of {database} could not be checked ({error})') from error
             if not kept:
-                raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is gone')
+                raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is not there as it was recorded')
 
 
 def status_report(plan: pools.Plan, only: str | None = None) -> dict:

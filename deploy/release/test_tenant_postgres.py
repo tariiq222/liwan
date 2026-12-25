@@ -10,7 +10,8 @@ sys.path.insert(0, str(REPO))
 from deploy.shared.test_dbselect import load_module  # noqa: E402 - the module of the Odoo listing, loaded by path, as its own test does
 from tools.shared_saas_lifecycle.test_tenant_drop_effect import POSTGRES_AVAILABLE, PostgresCluster  # noqa: E402 - path set above
 
-from deploy.release.databases import snapshot_name, snapshot_sql
+from deploy.release.common import ReleaseError
+from deploy.release.databases import look_up_sql, looked_up, snapshot_name, snapshot_sql
 from deploy.release.tenant_postgres import (tenant_create_database_sql, tenant_isolation_sql, tenant_isolation_statements,
                                             POSTGRES_ADMIN_ROLE, ODOO_RUNTIME_ROLE, RUNTIME_ROLE_RULES,
                                             runtime_role_assertion_sql, tenant_bootstrap_sql, session_role, cluster_connect_grant_sql,
@@ -194,6 +195,13 @@ class RuntimeRoleOnAClusterTests(unittest.TestCase):
         for name in copies:
             self.cluster.sql('postgres', drop.replace('<name>', name))
         self.assertEqual(before, self.cluster.sql('postgres', 'SELECT datname FROM pg_database ORDER BY 1'))
+
+    def test_the_look_up_of_a_copy_always_names_its_cluster_and_tells_an_absent_database_from_no_answer(self):
+        cluster, oid = looked_up(self.cluster.sql('postgres', look_up_sql('bound_a').strip()))
+        self.assertEqual(oid, int(self.cluster.sql('postgres', "SELECT oid FROM pg_database WHERE datname = 'bound_a'")))
+        self.assertEqual((cluster, None), looked_up(self.cluster.sql('postgres', look_up_sql('not_there').strip())))
+        with self.assertRaises(ReleaseError):
+            looked_up('')
 
     def test_the_rule_flags_what_the_odoo_listing_shows_the_role_minus_the_bound_list(self):
         listed = self.cluster.sql('postgres', self.listing, role='odoo').splitlines()

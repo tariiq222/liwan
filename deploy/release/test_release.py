@@ -135,6 +135,7 @@ class FakePostgres:
         self.databases = {'postgres', 'tenant_one', 'tenant_two', 'liwan_control'}
         self.restored = set()  # the tenant databases a restore made: it grants the runtime role CONNECT on each (tenant_isolation_sql)
         self.closed = set()  # databases that accept no connection
+        self.identifier = 7300000000000000001  # of the cluster; both services answer from this one
         self.oids = {}
         self.next_oid = 100
         isolated = lambda: {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},  # noqa: E731
@@ -259,6 +260,9 @@ class FakePostgres:
                     output.append(f'{name}|{self.SIZES[name]}')
             else:
                 output.append(str(self.SIZES['liwan_control']))
+        elif statement.startswith('SELECT system_identifier'):
+            name = re.search(r"datname = '([^']+)'", statement).group(1)
+            output.append(f'{self.identifier}|{self.oid(name) if name in self.databases else ""}')
         elif statement.startswith('SELECT oid FROM pg_database'):
             name = re.search(r"datname = '([^']+)'", statement).group(1)
             if name in self.databases:
@@ -5844,8 +5848,10 @@ class ReleaseTest(unittest.TestCase):
         self.committed()
         record = self.grace()
         self.assertEqual(sorted(record), ['access', 'bound', 'commit', 'committedAt', 'expiresAt', 'previous',
-                                          'previousReleaseEnv', 'ref', 'snapshots', 'tenants'])
+                                          'previousReleaseEnv', 'ref', 'snapshots', 'stores', 'tenants'])
         self.assertEqual(record['bound'], [tenant['database'] for tenant in record['tenants']])  # what an emergency restore's role check needs, read from the registry once
+        self.assertEqual(record['stores'], {'filestore': (self.root / 'data/filestore').stat().st_ino,
+                                            'tenants': str(self.postgres.identifier), 'control': str(self.postgres.identifier)})
         self.assertEqual((record['commit'], record['ref']), (NEW, 'refs/tags/release/19.0.1.0.7'))
         self.assertEqual(record['previous']['commit'], OLD)
         self.assertEqual(record['previousReleaseEnv'], release.release_env_text(OLD, 'e' * 40))
@@ -6179,6 +6185,192 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
                 self.assertFalse((data / 'filestore/tenant_one.pre').exists() or self.pool.grace.exists())
 
+    def assert_nothing_is_forgotten(self, reason):
+        """Neither the hourly prune nor a run claims to be done, the copy is named with ``reason``, and the record stays as it was."""
+        record, serving = self.pool.grace.read_bytes(), self.served()
+        for command in (self.prune_snapshots, self.main):
+            self.assertEqual((command(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+            self.assertRegex(self.last_detail(), rf'snapshot copies not removed: .*{reason}')
+            self.assertEqual((self.pool.grace.read_bytes(), self.served()), (record, serving))
+
+    def expired(self):
+        self.committed()
+        self.pass_hours(24)
+        return (self.root / 'data/filestore').resolve()
+
+    def test_a_missing_copy_in_the_mount_point_of_a_disk_is_not_taken_for_a_dropped_one(self):
+        """The disk of the ``filestore`` folder is not mounted; Odoo may have written into the empty mount point since."""
+        for written in (False, True):
+            with self.subTest(written=written):
+                self.setUp()
+                folder, disk = self.expired(), self.root.resolve() / 'disk'
+                folder.rename(disk)
+                folder.mkdir()
+                if written:
+                    (folder / 'tenant_one').mkdir()
+                self.assert_nothing_is_forgotten(rf'{re.escape(str(folder))}/tenant_one.pre \(copy_not_proven_gone: ')
+                self.assertTrue((disk / 'tenant_one.pre/f').exists())
+                shutil.rmtree(folder)
+                disk.rename(folder)
+                self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+                self.assertFalse((folder / 'tenant_one.pre').exists() or self.pool.grace.exists())
+
+    def test_a_host_without_a_tenant_or_a_copy_left_drops_its_record(self):
+        folder = self.expired()
+        for name in ('tenant_one', 'tenant_two'):
+            shutil.rmtree(folder / name)
+        self.postgres.databases.discard('tenant_one')
+        self.tenant_names = []
+        self.undroppable = {databases.snapshot_name('liwan_control')}
+        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)  # the copy went, a database did not
+        self.assertEqual(list(folder.iterdir()), [])
+        self.undroppable = set()
+        self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'pruned the snapshots of {OLD}'))
+        self.assertFalse(self.pool.grace.exists())
+
+    def test_a_record_whose_volume_is_lost_is_ended_by_either_way_out_of_the_readme(self):
+        section = self.README.split('### A copy that is not found')[1].split('\n### ')[0]
+        for way_out in ('mkdir -p', 'A damaged grace record'):
+            with self.subTest(way_out):
+                self.assertIn(way_out, section)
+                self.setUp()
+                folder = self.expired()
+                shutil.rmtree(folder)
+                (folder / 'tenant_one').mkdir(parents=True)
+                self.assert_nothing_is_forgotten('copy_not_proven_gone')
+                self.assertIsNone(self.status()['run'])
+                if way_out == 'mkdir -p':
+                    (folder / 'tenant_one.pre').mkdir(parents=True)
+                    self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'pruned the snapshots of {OLD}'))
+                else:
+                    self.drop_by_hand_as_the_readme_says()
+                    self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, 'nothing to do: no snapshots are kept'))
+                self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
+                self.assertEqual((self.main(), self.served()), (release.EXIT_OK, NEW))
+
+    def test_a_snapshot_database_that_another_cluster_does_not_hold_is_not_taken_for_a_dropped_one(self):
+        """The database service runs on an empty volume, or on another one, because its own is not mounted."""
+        self.expired()
+        before, self.postgres = self.postgres, FakePostgres()
+        self.postgres.identifier = before.identifier + 1
+        self.assert_nothing_is_forgotten(rf'{databases.snapshot_name("tenant_one")} \(copy_not_proven_gone: ')
+        self.assertIn(f'{databases.snapshot_name("liwan_control")} (copy_not_proven_gone: ', self.last_detail())
+        self.postgres = before
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
+
+    def test_a_database_service_that_refuses_or_says_nothing_forgets_no_copy(self):
+        real = self.runner.answer
+        for answer in ((1, 'Error response from daemon: container is not running'), (0, ''), (0, 'warning: no answer')):
+            with self.subTest(answer=answer):
+                self.setUp()
+                real = self.runner.answer
+                self.expired()
+                kept = self.kept_snapshot_databases()
+                with mock.patch.object(self.runner, 'answer', lambda argv, stdin, answer=answer, real=real: answer if 'psql' in argv else real(argv, stdin)):
+                    self.assert_nothing_is_forgotten(databases.snapshot_name('liwan_control'))
+                self.assertEqual(self.kept_snapshot_databases(), kept)
+
+    def test_a_copy_that_is_missing_from_a_record_without_its_stores_is_not_proven_gone(self):
+        """A record an earlier release wrote: what is found is dropped, what is not found stays named."""
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                self.setUp()
+                folder = self.expired()
+                self.damage_the_grace_record(lambda record: record.pop('stores'))
+                if missing:
+                    shutil.rmtree(folder / 'tenant_one.pre')
+                    self.assert_nothing_is_forgotten(r'tenant_one.pre \(copy_not_proven_gone: ')
+                else:
+                    self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+                    self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
+
+    def test_a_commit_that_keeps_nothing_and_does_not_find_a_copy_is_incomplete_until_the_way_out(self):
+        self.append_config(f'{release.GRACE_HOURS_KEY}=0')
+        folder, disk = (self.root / 'data/filestore').resolve(), self.root.resolve() / 'disk'
+
+        def lose_the_disk(_argv, stdin):
+            if stdin.startswith('DROP DATABASE IF EXISTS "liwan_pre_') and self.phase_record().get('phase') == 'cleanup' and not disk.exists():
+                folder.rename(disk)
+                folder.mkdir()
+        self.on_command = lose_the_disk
+        for _attempt in range(2):
+            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, f'incomplete {NEW} snapshot_grace_drop_failed'))
+            self.assertIn('copy_not_proven_gone', self.last_detail())
+        self.on_command = None
+        (folder / 'tenant_one.pre').mkdir()
+        self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
+
+    def test_a_record_file_that_cannot_be_read_never_says_that_nothing_is_kept(self):
+        self.expired()
+        for name in ('grace.json', 'run.json'):
+            path, away = self.state / name, self.state / f'{name}.away'
+            for unknown in ('a dangling link', errno.EIO, errno.EACCES):
+                with self.subTest(name, unknown=unknown):
+                    self.addCleanup(away.unlink, missing_ok=True)
+                    present = path.exists()
+                    if unknown == 'a dangling link':
+                        if present:
+                            path.rename(away)
+                        path.symlink_to(self.root / 'not-mounted')
+                        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+                        path.unlink()
+                        if present:
+                            away.rename(path)
+                    else:
+                        with self.failing_path(path, unknown, 'stat', 'lstat'):
+                            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+                    self.assertEqual(self.result(), 'failed state_file_unreadable')
+                    self.assertIn(f'{path} cannot be read', self.last_detail())
+                    self.assertTrue(self.pool.grace.exists() and self.kept_snapshot_databases())
+
+    def test_an_emergency_restore_that_cannot_check_a_copy_is_refused_and_does_not_call_it_gone(self):
+        self.committed()
+        copy = self.filestore('tenant_one').resolve().with_name('tenant_one.pre')
+        with self.failing_path(copy, errno.EIO, 'stat', 'lstat'):
+            self.assertEqual((self.emergency(), self.result()), (release.EXIT_REFUSED, 'refused grace_snapshots_missing'))
+        self.assertIn('the kept snapshot of tenant_one could not be checked ([Errno 5]', self.last_detail())
+        self.assertTrue(self.pool.grace.exists() and self.worker_running)
+
+    def test_a_host_whose_state_records_no_release_does_not_claim_that_nothing_is_kept(self):
+        (self.state / 'served.json').unlink()
+        self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'nothing to do: {self.state} records no release'))
+
+    def test_a_capture_folder_behind_a_dangling_link_is_not_taken_for_a_removed_one(self):
+        self.seed_run_folder()
+        runs, away = self.state / 'runs', self.root / 'runs-disk'
+
+        def lose_the_folder(argv, _stdin):
+            if self.phase_record().get('phase') == 'cleanup' and not away.exists():
+                runs.rename(away)
+                runs.symlink_to(self.root / 'not-mounted')
+        self.on_command = lose_the_folder
+        self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, f'incomplete {NEW} capture_work_not_removed'))
+        self.on_command = None
+        self.assertTrue((self.state / 'run.json').exists())
+        runs.unlink()
+        away.rename(runs)
+        self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
+        self.assertFalse((runs / NEW / 'backup').exists())
+
+    def test_a_data_root_that_moved_without_a_link_loses_its_expired_copies_once_the_old_path_is_linked(self):
+        self.committed()
+        self.pass_hours(24)
+        old = (self.root / 'data').resolve()
+        new = old.with_name('bigdisk')
+        old.rename(new)
+        config = self.paths.config_root / 'staging.env'
+        config.write_text(re.sub(r'(?m)^LIWAN_RELEASE_ODOO_DATA_DIR=.*$', f'LIWAN_RELEASE_ODOO_DATA_DIR={new}', config.read_text()))
+        for command in (self.prune_snapshots, self.main):
+            self.assertEqual((command(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+            self.assertIn(f'not removed: {old}/filestore/tenant_one.pre (', self.last_detail())
+        row = next(line for line in self.README.splitlines() if line.startswith('| `snapshot_grace_drop_failed` |'))
+        self.assertIn('`ln -s <new folder> <old folder>`', row)
+        old.symlink_to(new)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse((new / 'filestore/tenant_one.pre').exists() or self.pool.grace.exists())
+        self.assertTrue((new / 'filestore/tenant_one/f').exists())
+
     @contextlib.contextmanager
     def failing_path(self, failing, number, *functions):
         """Each of the ``os`` ``functions`` answers the error ``number`` for the path ``failing``, and works for every other."""
@@ -6269,9 +6461,23 @@ class ReleaseTest(unittest.TestCase):
 
     README = (REPOSITORY / 'deploy/release/README.md').read_text(encoding='utf-8')
 
-    def test_the_readme_names_the_copies_of_a_lost_record_as_the_release_does(self):
+    def damaged_grace_section(self):
+        """The README's by-hand procedure and the pattern it lists the snapshot databases with."""
         section = self.README.split('### A damaged grace record')[1].split('\n## ')[0]
-        pattern = re.search(r"datname ~ '([^']+)'", section).group(1)
+        return section, re.search(r"datname ~ '([^']+)'", section).group(1)
+
+    def drop_by_hand_as_the_readme_says(self):
+        section, pattern = self.damaged_grace_section()
+        for name in [name for name in self.postgres.databases if re.search(pattern, name)]:
+            sql = re.search(r'DROP DATABASE .*? WITH \(FORCE\)', section).group(0).replace('\\"', '"').replace('<name>', name)
+            self.assertEqual(self.postgres.run(sql + ';\n', self), (0, ''))
+        for copy in (self.root / 'data').glob('filestore/*.pre'):
+            shutil.rmtree(copy)
+        self.pool.grace.unlink()
+        self.assertEqual(self.kept_snapshot_databases(), [])
+
+    def test_the_readme_names_the_copies_of_a_lost_record_as_the_release_does(self):
+        section, pattern = self.damaged_grace_section()
         for name in ('tenant_one', 'liwan_control'):
             self.assertRegex(databases.snapshot_name(name), pattern)
             self.assertNotRegex(name, pattern)
@@ -6280,13 +6486,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(f'-db-1 psql -U {release.POSTGRES_ADMIN_ROLE} -d postgres', section)
         self.committed()
         self.pool.grace.write_text('x')
-        for name in [name for name in self.postgres.databases if re.search(pattern, name)]:
-            sql = re.search(r'DROP DATABASE .*? WITH \(FORCE\)', section).group(0).replace('\\"', '"').replace('<name>', name)
-            self.assertEqual(self.postgres.run(sql + ';\n', self), (0, ''))
-        for copy in (self.root / 'data').glob('filestore/*.pre'):
-            shutil.rmtree(copy)
-        self.pool.grace.unlink()
-        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.drop_by_hand_as_the_readme_says()
         self.assertLessEqual({'tenant_one', 'liwan_control'}, self.postgres.databases)
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
         self.assertEqual(self.result(), 'nothing to do: no snapshots are kept')
@@ -6313,7 +6513,8 @@ class ReleaseTest(unittest.TestCase):
         'a tenant without its database': lambda record: record['tenants'][0].pop('database'),
         'a filestore that is not the tenant\'s': lambda record: record['tenants'][0].update(filestore='/srv/other'),
         'no access of one database': lambda record: record['access'].pop('tenant_one'),
-        'a bound list that is none': lambda record: record.update(bound='tenant_one')}
+        'a bound list that is none': lambda record: record.update(bound='tenant_one'),
+        'a store without its identity': lambda record: record['stores'].update(filestore=None)}
 
     def test_a_grace_record_that_cannot_be_read_never_hides_an_unfinished_run(self):
         for name in ('not JSON', 'an empty object', 'no expiresAt', 'an expiry without a zone', 'no snapshots'):
@@ -6480,7 +6681,7 @@ class ReleaseTest(unittest.TestCase):
                 self.never_released(current=current)
                 for _hour in range(2):
                     self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-                    self.assertEqual(self.result(), 'nothing to do: no snapshots are kept')
+                    self.assertEqual(self.result(), f'nothing to do: {self.state} records no release')
                 self.assertEqual(self.runner.calls, [])
                 self.assertFalse((self.state / 'served.json').exists() or (self.state / 'run.json').exists())
                 self.assertEqual(self.first_run(), expected)
@@ -6520,15 +6721,17 @@ class ReleaseTest(unittest.TestCase):
             'committedAt': '2026-12-12T10:00:00+00:00', 'expiresAt': '2026-12-13T10:00:00+00:00'})
 
     def test_the_prune_and_the_kept_commits_keep_the_release_an_emergency_restore_would_start(self):
+        self.committed()
+        record = self.grace()
+        self.pool.grace.unlink()
         releaser = release.Releaser('staging', release.load_config(self.paths, 'staging'), self.paths, self.runner,
                                     make_log([USER, TOKEN], self.log_stream), self.environ, self.machine,
                                     plan=self.plan, pool=self.pool)
-        for name in (NEW, ANCIENT):
-            (self.paths.releases / name).mkdir()
-            release.write_json(self.state / f'releases/{name}.json', {'images': []})
+        (self.paths.releases / ANCIENT).mkdir()
+        release.write_json(self.state / f'releases/{ANCIENT}.json', {'images': []})
         run = {'commit': NEW, 'previous': {'commit': OLD}}
         self.assertNotIn(ANCIENT, releaser.kept_commits(run))
-        release.write_json(self.pool.grace, {'commit': NEW, 'previous': {'commit': ANCIENT}})
+        release.write_json(self.pool.grace, {**record, 'previous': {**record['previous'], 'commit': ANCIENT}})
         self.assertIn(ANCIENT, releaser.kept_commits(run))
         releaser.prune(run)
         self.assertTrue((self.paths.releases / ANCIENT).exists() and (self.state / f'releases/{ANCIENT}.json').exists())
