@@ -56,6 +56,7 @@ const invoiceDetail = FinanceInvoiceDetailSchema.parse({
   fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
+  reminder_email_missing: false,
   zatca: null,
   lines: [],
   schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },

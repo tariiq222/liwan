@@ -4,13 +4,15 @@ import type { AppManifest } from '../types'
  * The telephony application's web surface. Everything here is data: the shell discovers this file, so no navigation
  * or `nuxt.config.ts` change is needed (web-rules). `telephony.use` gates the call log; every part of the settings page
  * needs `telephony.manage`, and the queue parts and pages also need the `telephony.queues` feature. The agents page is
- * the supervisor's: `telephony.supervise` and the queues feature.
+ * the supervisor's: `telephony.supervise` and the queues feature. A tenant that may only read telephony opens the pages
+ * and changes nothing (`opensReadOnly`); the call chip needs the feature writable.
  */
 const QUEUES_FEATURE = 'telephony.queues'
 
 const manifest: AppManifest = {
   id: 'telephony',
   feature: 'telephony.enabled',
+  opensReadOnly: true,
   routePrefixes: ['/calls'],
   rail: [{ id: 'telephony', labelKey: 'telephony.title', icon: 'i-lucide-phone', to: '/calls', order: 110 }],
   nav: [

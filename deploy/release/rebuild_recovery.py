@@ -21,7 +21,7 @@ from deploy.backup.keyring import KEY_ID_ENVIRONMENT_VARIABLE, KEYRING_ENVIRONME
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE
 from deploy.backup.recover import PinnedArtifact, require_pinned, strict_json
 from deploy.backup.store import build_store
-from deploy.backup.tenant_restore import load_runtime_config
+from deploy.restore.stack import load_runtime_config
 from deploy.release import databases
 from deploy.release.common import EXIT_HALTED, EXIT_REFUSED, CommandFailed, ReleaseError, read_env_file, sync_mkdir
 
@@ -254,7 +254,10 @@ class Recovery:
             r.save_run(self.run)
         if self.registry_digest() != self.journal['registry_sha256']:
             refuse('rebuild_registry_changed', 'the recovered registry changed since publication')
-        tenants = r.tenants(self.checkout)
+        try:
+            tenants = r.tenants(self.checkout)
+        except ReleaseError as error:  # nothing was changed by the read: the same call can be repeated
+            refuse(error.reason, error.detail)
         actual = {item['tenantId']: item for item in tenants}
         if set(actual) != set(self.targets) - {CONTROL_PLANE_SOURCE} or len(actual) != len(tenants):
             refuse('rebuild_tenant_approvals_mismatch', 'the registry tenant set does not equal the approved restore set')

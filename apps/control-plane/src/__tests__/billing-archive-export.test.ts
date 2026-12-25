@@ -172,7 +172,7 @@ suite('billing archive export', () => {
       { kind: 'null', state: 'unmapped', count: 1, amount: '0' }, { kind: 'storage', state: 'credited', count: 1, amount: '10240' }])
     expect((await lines(dir, 'billing_source_issues')).map(r => r.detail)).toEqual([{ code: 'tenant_unreachable' }, { from: '206', to: '208' }])
     const audit = new Map((await lines(dir, 'audit_events')).map(r => [r.id, r]))
-    expect(audit.get(ID.auditGrant)!.metadata).toEqual({ apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true })
+    expect(audit.get(ID.auditGrant)!.metadata).toEqual({ apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true, ended_trial_ends_at: '2026-12-30T09:00:00.000Z' })
     expect(audit.get(ID.auditAdopted)!.metadata).toEqual({ subscription_id: '41', from_source: 'manual' })
     expect(audit.get(ID.auditSuspended)!.metadata).toEqual({ source: 'billing_source' })
     expect(audit.get(ID.auditActivated)!.metadata).toEqual({ valid_until: '2026-12-31' })

@@ -6,6 +6,7 @@ from . import project_child_visibility
 
 from . import (
     access_service,
+    account_analytic_account,
     ai_agent,
     ai_readiness,
     directory,
@@ -36,6 +37,7 @@ from . import (
     project_task,
     project_tools,
     res_company,
+    res_partner,
     task_attachments,
     task_completion,
     task_notifications,

@@ -1,6 +1,7 @@
 import {
   decodePayReturn,
   encodePayReturn,
+  payReturnPath,
   PayableInvoiceSchema,
   PayableOrderSchema,
   PaymentLinkSchema,
@@ -101,12 +102,15 @@ describe('PaymentLinkSchema', () => {
 
 describe('PaymentSettingsSchema', () => {
   it('bounds the expiry and accepts partial changes on a revision', () => {
-    const settings = { unpaid_order_expiry_minutes: 60, invoice_when_paid: true, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, revision: 0 }
+    const settings = { unpaid_order_expiry_minutes: 60, invoice_when_paid: true, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, statement_portal: true, statement_cards: false, revision: 0 }
     expect(PaymentSettingsSchema.parse(settings)).toEqual(settings)
     expect(() => PaymentSettingsSchema.parse({ ...settings, unpaid_order_expiry_minutes: 4 })).toThrow()
     expect(() => PaymentSettingsSchema.parse({ ...settings, refund_policy: 'notice' })).toThrow()
     expect(PaymentSettingsUpdateSchema.parse({ revision: 1, refund_amounts: 'any' })).toEqual({ revision: 1, refund_amounts: 'any' })
     expect(PaymentSettingsUpdateSchema.parse({ revision: 1, invoice_when_paid: false })).toEqual({ revision: 1, invoice_when_paid: false })
+    expect(PaymentSettingsUpdateSchema.parse({ revision: 1, statement_cards: true })).toEqual({ revision: 1, statement_cards: true })
+    const { statement_portal: _portal, ...withoutPortal } = settings
+    expect(() => PaymentSettingsSchema.parse(withoutPortal)).toThrow()
     // The tax mode is one establishment-wide stock setting now, not a payments field.
     expect(() => PaymentSettingsSchema.parse({ ...settings, tax_mode: 'included' })).toThrow()
     expect(() => PaymentSettingsUpdateSchema.parse({ revision: 1, tax_mode: 'added' })).toThrow()
@@ -123,5 +127,21 @@ describe('pay return cookie', () => {
     for (const value of [undefined, '', '11.tok', 'invoice.11', 'invoice.11.', 'refund.11.tok', 'invoice.x.tok', 'order.11.tok;evil', 'order.11.tok/../', `order.11.${'a'.repeat(129)}`]) {
       expect(decodePayReturn(value)).toBeNull()
     }
+  })
+
+  it('round-trips an invoice of a statement and refuses a malformed one', () => {
+    const back = { kind: 'statement', id: 7, accessToken: 'ab-12_C', invoiceId: 11 } as const
+    expect(encodePayReturn(back)).toBe('statement.7.ab-12_C.11')
+    expect(decodePayReturn('statement.7.ab-12_C.11')).toEqual(back)
+    for (const value of ['statement.7.tok', 'statement.7.tok.', 'statement.7.tok.x', 'statement.7..11', 'statement.x.tok.11', 'statement.7.tok.11.12', 'invoice.7.tok.11', `statement.7.${'a'.repeat(129)}.11`]) {
+      expect(decodePayReturn(value)).toBeNull()
+    }
+  })
+
+  it('names the page to return to', () => {
+    expect(payReturnPath({ kind: 'invoice', id: 11, accessToken: 'ab-12' })).toBe('/pay/invoice/11/status?access_token=ab-12')
+    expect(payReturnPath({ kind: 'order', id: 12, accessToken: 'cd' })).toBe('/pay/order/12/status?access_token=cd')
+    expect(payReturnPath({ kind: 'statement', id: 7, accessToken: 'ef', invoiceId: 11 }))
+      .toBe('/pay/statement/7/invoices/11?access_token=ef&returned=1')
   })
 })

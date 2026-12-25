@@ -68,6 +68,7 @@ class LiwanApiLoginThrottle(models.Model):
     _description = 'Sign-in failure counter'
     # A counter of one login's failures before any session exists, not company data.
     _liwan_scope = 'global'
+    _liwan_account_exempt = 'Hashed counters of failed sign-ins, written before any session; they name no account.'
 
     key = fields.Char(required=True)
     origin = fields.Char(required=True)
@@ -230,7 +231,8 @@ class LiwanApiLoginThrottle(models.Model):
         account matches.
 
         The counter key ignores case and padding, so the account is found the same way; a login that matches no
-        account or several never gets a notice, rather than a wrong person.
+        account or several never gets a notice, rather than a wrong person. A vendor support account is audited and not
+        mailed: it has no password to protect.
         """
         env = self._liwan_elevated(cr)
         users = env['res.users']
@@ -238,7 +240,8 @@ class LiwanApiLoginThrottle(models.Model):
         if len(user) != 1:
             return
         env['liwan.access.audit']._liwan_log(AUDIT_ACTION, user, after=audit, actor=users)
-        env['liwan.account.mail']._liwan_send_notice(user.login, user.name, NOTICE_PURPOSE)
+        if not env['liwan.access.service']._liwan_is_vendor_support(user):
+            env['liwan.account.mail']._liwan_send_notice(user.login, user.name, NOTICE_PURPOSE)
 
     @api.model
     def _liwan_clear(self, key, origins=None):

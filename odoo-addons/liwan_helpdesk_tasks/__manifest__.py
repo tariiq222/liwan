@@ -2,7 +2,7 @@
 {
     'name': 'liwan Helpdesk and Tasks',
     'summary': 'liwan platform: follow-up tasks on a support ticket — /api/v1/helpdesk/tickets/<id>/tasks',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.0.1',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',

@@ -12,11 +12,15 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from deploy.stack import render as stack_render
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deploy.release import demo_template  # noqa: E402 (the path is set just above)
+from deploy.stack import render as stack_render  # noqa: E402 (the path is set just above)
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash  # noqa: E402 (the path is set just above)
 
 DEPLOY = Path(__file__).resolve().parent
 INIT_HOST = DEPLOY / 'control-plane' / 'init-host.sh'
@@ -179,6 +183,25 @@ class InitHost(unittest.TestCase):
                 self.assertEqual(2, done.returncode)
                 self.assertIn('LIWAN_AI_PLATFORM_DIR', done.stderr)
                 self.assertFalse(self.ai_platform.exists())
+
+    @needs_widening_bash
+    def test_a_utf8_locale_does_not_widen_the_absolute_path_check(self):
+        done = self.run_script(check=False, env={**UTF8_ENV, 'LIWAN_DOCKER_CONFIG_DIR': '/srv/caf\u00e9/x'})
+        self.assertEqual(2, done.returncode)
+        self.assertIn('LIWAN_DOCKER_CONFIG_DIR must be an absolute path', done.stderr)
+
+    @needs_widening_bash
+    def test_a_utf8_locale_does_not_widen_the_project_name_check(self):
+        done = self.run_script(str(self.env_file), 'liwan-shared-caf\u00e9', check=False, env=UTF8_ENV)
+        self.assertEqual(2, done.returncode)
+        self.assertIn('The project name must look like', done.stderr)
+
+    @needs_widening_bash
+    def test_a_utf8_locale_does_not_widen_the_domain_suffix_check(self):
+        self.env_file.write_text(self.env_file.read_text().replace(RESTORE_DOMAIN, 'ex\u00e4mple.com'))
+        done = self.run_script(check=False, env=UTF8_ENV)
+        self.assertEqual(2, done.returncode)
+        self.assertIn('LIWAN_RESTORE_DOMAIN is not a domain suffix', done.stderr)
 
     def test_registry_directory_is_readable_by_the_other_container_users(self):
         self.run_script()
@@ -358,6 +381,46 @@ class InitHost(unittest.TestCase):
         self.assertIn(f'kept    {self.state / "backups"}', done.stdout)
         self.assertIn(f'kept    {docker_dir / "config.json"}', done.stdout)
 
+    def test_as_root_the_demo_template_build_lock_is_made_for_the_effect_account_and_the_worker_group_only(self):
+        done, chowns, _ = self.run_as_stubbed_root()
+        lock = self.state / demo_template.TEMPLATE_LOCK_FILE
+        group = subprocess.run([shutil.which('id'), '-gn'], capture_output=True, text=True, check=True).stdout.strip()
+        account = pwd.getpwuid(os.getuid()).pw_name
+        info = lock.lstat()
+        self.assertTrue(stat.S_ISREG(info.st_mode))
+        self.assertEqual((0o640, 0), (stat.S_IMODE(info.st_mode), info.st_size))  # closed to other: only the group can open and hold it
+        self.assertIn(f'created {lock}', done.stdout)
+        self.assertTrue(any(re.fullmatch(rf'-h {account}:{group} {re.escape(str(self.state))}/\.init\.[0-9a-f]{{16}}', line)
+                            for line in chowns), chowns)
+        with demo_template.build_lock(self.state / 'classifications'):  # the builder takes the file this script made
+            pass
+        second, _, _ = self.run_as_stubbed_root()
+        self.assertIn(f'kept    {lock}', second.stdout)
+        self.assertEqual(info.st_ino, lock.lstat().st_ino)
+
+    def test_as_root_a_demo_template_build_lock_that_others_can_open_or_that_is_no_regular_file_is_refused(self):
+        self.run_as_stubbed_root()
+        lock = self.state / demo_template.TEMPLATE_LOCK_FILE
+        for mode in (0o644, 0o660):
+            with self.subTest(mode=oct(mode)):
+                lock.chmod(mode)
+                self.refused_as_root(f'{lock} must be owned by')
+                self.assertEqual(mode, stat.S_IMODE(lock.stat().st_mode))  # never blessed as it stands
+        lock.unlink()
+        victim = Path(self.tmp.name) / 'victim-lock'
+        for present in (False, True):  # a dangling link must not be written through either
+            with self.subTest(link_target_present=present):
+                if present:
+                    victim.write_text('x')
+                    victim.chmod(0o600)
+                lock.symlink_to(victim)
+                self.refused_as_root(f'{lock} is a symbolic link')
+                self.assertEqual(present, victim.exists())
+                lock.unlink()
+        self.assertEqual(('x', 0o600), (victim.read_text(), stat.S_IMODE(victim.stat().st_mode)))
+        lock.mkdir()
+        self.refused_as_root(f'{lock} is not a regular file')
+
     def refused_as_root(self, fragment: str) -> subprocess.CompletedProcess:
         done, _, _ = self.run_as_stubbed_root(check=False)
         self.assertEqual(2, done.returncode, done.stdout + done.stderr)
@@ -467,7 +530,7 @@ class InitHost(unittest.TestCase):
 
     def test_as_the_worker_itself_no_effect_directory_is_made(self):
         self.run_script()
-        for name in ('reservations', 'credentials', 'classifications', 'backups'):
+        for name in ('reservations', 'credentials', 'classifications', 'backups', demo_template.TEMPLATE_LOCK_FILE):
             self.assertFalse((self.state / name).exists())
         self.assertEqual(0o750, stat.S_IMODE(self.state.stat().st_mode))
         self.assertEqual(0o640, stat.S_IMODE((self.config / 'shared-runtime.json').stat().st_mode))

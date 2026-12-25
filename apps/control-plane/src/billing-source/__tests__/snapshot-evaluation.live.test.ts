@@ -42,10 +42,10 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   /** A pass that returned every stored row at its revision, and started after all of them were stored. */
   const confirmRows = () => pool.query('UPDATE billing_source_subscriptions SET pull_seen_revision=revision')
   const watermarkAfterStored = async () => {
-    await pool.query("UPDATE billing_source_pull_state SET last_success_started_at=clock_timestamp()+interval '10 days'")
+    await pool.query("UPDATE billing_source_pull_state SET last_success_started_at=clock_timestamp()+interval '10 days' WHERE feed='subscriptions'")
     await confirmRows()
   }
-  const watermark = (sql: string) => pool.query(`UPDATE billing_source_pull_state SET last_success_started_at=${sql}`)
+  const watermark = (sql: string) => pool.query(`UPDATE billing_source_pull_state SET last_success_started_at=${sql} WHERE feed='subscriptions'`)
 
   /** A bound tenant with a first active snapshot applied and delivered to the queue. */
   async function active(over: Partial<SubscriptionSnapshot> = {}) {

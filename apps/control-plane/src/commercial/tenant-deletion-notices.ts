@@ -1,4 +1,5 @@
 import type { Pool } from 'pg'
+import { billingFedSql } from '../entitlements/billing-fed.js'
 import type { MailAdapter } from './mail-adapter.js'
 import { englishWorkspaceName, sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow } from './outbox.js'
@@ -9,7 +10,7 @@ import { BUSINESS_TIME_ZONE, TENANT_DELETION_HOLD_HOURS, TENANT_DELETION_LAST_CA
 import { DELETION_CODE_TTL_MINUTES, TENANT_DELETION_NOTICE_KIND, type DeletionNoticePayload } from './tenant-deletion.js'
 
 type Language = 'ar' | 'en'
-export type DeletionNoticeContext = { name: string; origin?: string | null; tenantHost?: boolean; due_on: string | null; final_at: string | null; cards_unremoved?: number; relay_skipped?: boolean; renewal_outcome: string | null; renewal_refusal: string | null }
+export type DeletionNoticeContext = { name: string; origin?: string | null; tenantHost?: boolean; due_on: string | null; final_at: string | null; cards_unremoved?: number; relay_skipped?: boolean; team_managed?: boolean; renewal_outcome: string | null; renewal_refusal: string | null }
 
 /** Why the paid renewal could not be stopped, in words, for the customer and the owner. */
 const REFUSAL_WORDS: Record<string, Record<Language, string>> = {
@@ -35,9 +36,16 @@ const block = (line: Bi): MailBlock => ({ type: 'p', ...line })
 const noteBlock = (line: Bi): MailBlock => ({ type: 'note', ...line })
 
 const WHAT_IS_DELETED: Bi = {
-  ar: 'عند بدء الحذف نحذف بيانات المساحة وملفاتها ونسخها الاحتياطية، ولا يمكن استرجاعها. نحتفظ بالفواتير وسجلات الدفع للمحاسبة.',
-  en: 'When the deletion starts we delete the workspace data, files and backups, and they cannot be recovered. We keep invoices and payment records for accounting.',
+  ar: 'عند بدء الحذف نحذف بيانات المساحة وملفاتها، ثم نسخها الاحتياطية، وقد يستغرق ذلك وقتًا أطول وتصلك رسالة الاكتمال بعده. لا يمكن استرجاعها. نحتفظ بالفواتير وسجلات الدفع للمحاسبة.',
+  en: 'When the deletion starts we delete the workspace data and files, and then its backups, which can take longer; the completion mail follows. They cannot be recovered. We keep invoices and payment records for accounting.',
 }
+/** Said together wherever backups are claimed deleted: what happens to an update's temporary snapshot, and that the control plane's own database backups outlive the deletion. */
+const WHAT_REMAINS: Bi[] = [
+  { ar: 'عند تحديث النظام قد تُؤخذ نسخة كاملة مؤقتة من مساحة العمل وتبقى فترة بعد التحديث. إن حُذفت المساحة والنسخة قائمة، نحذف النسخة معها، ونرسل رسالة الاكتمال بعد أن نتحقق من زوالها.',
+    en: 'When we update the system, a temporary full copy of the workspace may be made and kept for a while after the update. If the workspace is deleted while that copy exists, we delete the copy as well, and we send the completion mail after we have checked that the copy is gone.' },
+  { ar: 'أما سجلات حسابك في نظامنا فقد تبقى في نسخه الاحتياطية الداخلية بعد إزالتها منه، إلى أن تنتهي صلاحية تلك النسخ وفق جدول الاحتفاظ لدينا، وقد تبقى كذلك في نسخة التحديث المؤقتة حتى التحديث التالي أو التنظيف. ونسخ سجلات الحساب هذه ليس فيها شيء من محتوى مساحة العمل.',
+    en: 'Our system\'s internal backups may still hold your account records after we remove them from it, until those backups expire under our retention schedule; a temporary update copy may also hold them until the next update or clean-up. The copies of these account records hold none of your workspace content.' },
+]
 /** Until when the request can still be withdrawn: the end of the final hold (Riyadh time). */
 const howToWithdraw = (until: string): Bi => ({
   ar: `يمكنك سحب الطلب حتى ${until} بتوقيت الرياض من صفحة الاشتراك (قسم حذف مساحة العمل) أو بمراسلتنا. مساحتك تعمل حتى ذلك الوقت.`,
@@ -72,6 +80,11 @@ function renewalSentence(context: DeletionNoticeContext): Bi {
   const { renewal_outcome: outcome, renewal_refusal: refusal } = context
   if (outcome === 'cancelled') return { ar: 'ألغينا تجديد اشتراكك المدفوع حتى لا تُفوتَر مرة أخرى. لا نرد مبالغ مدفوعة بسبب الحذف.', en: 'We cancelled the renewal of your paid subscription so you are not billed again. A deletion does not refund what you already paid.' }
   if (outcome === 'already_cancelled') return { ar: 'تجديد اشتراكك ملغى أصلًا.', en: 'Your subscription renewal was already cancelled.' }
+  // A tenant another source feeds has its renewal parked: nothing to cancel there is not the free base.
+  if (context.team_managed && outcome === 'not_cancellable' && refusal === 'nothing_to_cancel') return {
+    ar: 'اشتراكك يديره فريق ليوان، فلا يوقفه طلب الحذف تلقائيًا. راسلنا إن أردت إيقافه أو كان لديك سؤال.',
+    en: 'The LiwanOS team manages your subscription, so this request does not stop it by itself. Write to us to have it stopped or with any question.',
+  }
   if (!renewalMayStillBill(outcome, refusal)) return { ar: 'مساحتك على القاعدة المجانية، فلا يوجد اشتراك مدفوع يتجدد.', en: 'Your workspace is on the free base, so there is no paid renewal.' }
   return {
     ar: `لم نوقف تجديد اشتراكك المدفوع لأن ${refusalWords(refusal, 'ar')}. لن نفتح فترة مدفوعة جديدة، لكن ما أُصدر من فواتير يبقى مستحقًا. راسلنا إن أردت إيقاف الاشتراك.`,
@@ -97,10 +110,10 @@ export function tenantDeletionNotice(payload: DeletionNoticePayload, context: De
     confirmed: { title: { ar: 'جدولنا حذف مساحة العمل', en: 'Workspace deletion is scheduled' }, blocks: [
       { type: 'p', ar: `جدولنا حذف مساحة عمل ${name}. تنتهي مهلة السحب في ${on} وتتبعها مهلة أخيرة مدتها ${hold} ساعة. لم يُحذف شيء حتى الآن.`,
         en: `The workspace ${en} is scheduled for deletion. The withdrawal window ends on ${on}, followed by a final hold of ${hold} hours. Nothing has been deleted yet.` },
-      block(WHAT_IS_DELETED), block(renewalSentence(context)), block(AUTO_RENEW), block(withdraw)] },
+      block(WHAT_IS_DELETED), ...WHAT_REMAINS.map(block), block(renewalSentence(context)), block(AUTO_RENEW), block(withdraw)] },
     reminder: { title: { ar: 'تذكير: حذف مساحة العمل يقترب', en: 'Reminder: workspace deletion is near' }, blocks: [
       { type: 'p', ar: `تبقى ${days.ar} على نهاية مهلة سحب حذف مساحة عمل ${name}، وهي ${on}.`, en: `${days.en} left until the withdrawal window for deleting the workspace ${en} ends, on ${on}.` },
-      block(WHAT_IS_DELETED), block(withdraw)] },
+      block(WHAT_IS_DELETED), ...WHAT_REMAINS.map(block), block(withdraw)] },
     withdrawn: { title: { ar: 'سُحب طلب حذف مساحة العمل', en: 'Workspace deletion withdrawn' }, blocks: [
       { type: 'p', ar: `سُحب طلب حذف مساحة عمل ${name} ولن تُحذف.`, en: `The deletion of the workspace ${en} was withdrawn and it will not be deleted.` },
       ...(context.renewal_outcome === 'cancelled' ? [{ type: 'p', ar: 'لم نستأنف اشتراكك تلقائيًا: تجديده ما زال ملغى، فاستأنفه من صفحة الاشتراك إن أردت أن يتجدد.', en: 'We did not resume your subscription automatically: its renewal is still cancelled, so resume it from Subscription if you want it to renew.' } as const] : []),
@@ -109,7 +122,7 @@ export function tenantDeletionNotice(payload: DeletionNoticePayload, context: De
       { type: 'p', ar: `انتهت مهلة سحب حذف مساحة عمل ${name} وبدأت مهلة أخيرة مدتها ${hold} ساعة تنتهي ${until} بتوقيت الرياض. مساحتك ما زالت تعمل ويمكنك سحب الطلب حتى ذلك الوقت.`,
         en: `The window for withdrawing the deletion of the workspace ${en} has ended and a final hold of ${hold} hours started; it ends ${until} Riyadh time. Your workspace still works and you can withdraw the request until then.` },
       { type: 'p', ar: 'بعد ذلك يبدأ الحذف وتتوقف مساحتك ولا يمكن سحب الطلب.', en: 'After that the deletion starts, your workspace stops and the request can no longer be withdrawn.' },
-      block(WHAT_IS_DELETED), block(withdraw), ...(payload.reason === 'restore' ? [block(RESTORE_REASON)] : [])] },
+      block(WHAT_IS_DELETED), ...WHAT_REMAINS.map(block), block(withdraw), ...(payload.reason === 'restore' ? [block(RESTORE_REASON)] : [])] },
     last_call: { title: { ar: 'آخر فرصة لسحب حذف مساحة العمل', en: 'Last chance to withdraw the deletion' }, blocks: [
       { type: 'p', ar: `تبقت ${lastCall} ساعة على نهاية المهلة الأخيرة لحذف مساحة عمل ${name}، وهي ${until} بتوقيت الرياض. إن أردت الاحتفاظ بمساحتك فاسحب الطلب الآن.`,
         en: `${lastCall} hours are left in the final hold for deleting the workspace ${en}; it ends ${until} Riyadh time. If you want to keep your workspace, withdraw the request now.` },
@@ -122,7 +135,8 @@ export function tenantDeletionNotice(payload: DeletionNoticePayload, context: De
       { type: 'p', ar: `بدأ حذف مساحة عمل ${name} وأوقفنا الوصول إليها. لم يعد بإمكانك سحب الطلب بنفسك.`, en: `The deletion of the workspace ${en} has started and access is stopped. You can no longer withdraw the request yourself.` },
       { type: 'p', ar: 'إن كان الحذف خطأً فراسلنا فورًا، فلا يمكننا التراجع بعد نقطة اللاعودة. سنرسل لك تأكيدًا عند الاكتمال.', en: 'If this is a mistake, write to us at once; we cannot undo it after the point of no return. We will send a confirmation when it is complete.' }] },
     deleted: { title: { ar: 'اكتمل حذف مساحة العمل', en: 'Workspace deletion is complete' }, blocks: [
-      { type: 'p', ar: `اكتمل حذف مساحة عمل ${name}: حُذفت قاعدة البيانات والملفات والنسخ الاحتياطية.`, en: `The deletion of the workspace ${en} is complete: the database, files and backups were deleted.` },
+      { type: 'p', ar: `حذفنا مساحة عمل ${name}: قاعدة البيانات والملفات والنسخ الاحتياطية الخاصة بها. ما يبقى بعد ذلك موضّح أدناه.`, en: `We have deleted the workspace ${en}: its database, its files and its backups. What remains after that is explained below.` },
+      ...WHAT_REMAINS.map(block),
       block(cardsSentence(context.cards_unremoved ?? 0)), ...relaySentence(context.relay_skipped ?? false).map(block),
       { type: 'p', ar: 'نحتفظ بالفواتير وسجلات الدفع، وبسجل يثبت أن الحذف تم، وبسجل التجربة المجانية.', en: 'We keep invoices and payment records, the record that the deletion happened, and the free-trial record.' },
       block(CUSTOMER_OWNED), noteBlock({ ar: 'إن أردت العودة فراسلنا.', en: 'If you want to come back, write to us.' })] },
@@ -151,6 +165,7 @@ async function queueReminders(pool: Pool): Promise<void> {
 /** The recipient and wording context when the request is still in the state the notice is about; undefined when it moved on and the notice is stale. */
 async function liveContext(pool: Pool, payload: DeletionNoticePayload): Promise<(DeletionNoticeContext & { customer_id: string; admin_login: string | null; days_left: number }) | undefined> {
   const row = (await pool.query(`SELECT r.state,r.code_seq,(r.code_expires_at > now()) AS code_live,r.renewal_outcome,r.renewal_refusal,c.name,c.id AS customer_id,c.admin_login,
+      NOT ${billingFedSql('c')} AS team_managed,
       (r.due_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date::text AS due_on,
       COALESCE((SELECT (s.evidence->>'unremoved')::int FROM tenant_deletion_steps s WHERE s.request_id=r.id AND s.step='delete_cards'),0) AS cards_unremoved,
       EXISTS (SELECT 1 FROM tenant_deletion_steps s WHERE s.request_id=r.id AND s.step='unbind_relay' AND s.state='skipped') AS relay_skipped,
@@ -168,7 +183,7 @@ async function liveContext(pool: Pool, payload: DeletionNoticePayload): Promise<
     deleting: row.state === 'deleting',
     deleted: row.state === 'deleted',
   }[payload.type]
-  return live ? { name: row.name, customer_id: row.customer_id, admin_login: row.admin_login, due_on: row.due_on, final_at: row.final_at, cards_unremoved: row.cards_unremoved, relay_skipped: row.relay_skipped, days_left: row.days_left, renewal_outcome: row.renewal_outcome, renewal_refusal: row.renewal_refusal } : undefined
+  return live ? { name: row.name, customer_id: row.customer_id, admin_login: row.admin_login, due_on: row.due_on, final_at: row.final_at, cards_unremoved: row.cards_unremoved, relay_skipped: row.relay_skipped, team_managed: row.team_managed, days_left: row.days_left, renewal_outcome: row.renewal_outcome, renewal_refusal: row.renewal_refusal } : undefined
 }
 
 /**

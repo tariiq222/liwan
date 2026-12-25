@@ -45,7 +45,8 @@ REQUIRED_VALUES = (f'LIWAN_SECRET_KEYS={SECRET_RING}\nLIWAN_SECRET_KEY_ID=k1\nOD
                    'ODOO_MAIL_RESERVED_DOMAINS=example.test\nODOO_MAIL_UPSTREAM_HOST=smtp.example.test\n'
                    f'ODOO_MAIL_UPSTREAM_USER=relay-user\nODOO_MAIL_UPSTREAM_PASSWORD={SECRET}relay\n'
                    f'LIWAN_AUTHENTICA_API_KEY={SECRET}sms\nLIWAN_AUTHENTICA_TEMPLATE_ID=501234\n'
-                   f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry\nAI_TOKEN_KEY={SECRET}ai\n')
+                   f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry\n'
+                   f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry\nAI_TOKEN_KEY={SECRET}ai\n')
 SHARED_TEXT = (f'LIWAN_CONTROL_CONFIG_DIR={SRV}/control/config\nLIWAN_CONTROL_PRIVATE_DIR={SRV}/control/private\n'
                f'LIWAN_CONTROL_STATE_DIR={SRV}/control/state\n'
                f'LIWAN_TENANT_REGISTRY_DIR={SRV}/state/registry\nLIWAN_AI_PLATFORM_DIR={SRV}/control/state/ai-platform\n'
@@ -71,11 +72,19 @@ POOL_ROOT, POOL_STATE = f'{STATE}/pools', f'{STATE}/pools/default/state'
 EFFECT_EXEC = ('{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate '
                '--scope local ; ignore_errors=no ; start_time=[n/a] }')
 RECORD = str(bringup.RECOVERY_RECORD)
-READINESS_UNITS = {*bringup.READINESS_TIMERS, bringup.EFFECT_NETWORK_SOCKET}
+SOCKET_GATES = {bringup.EFFECT_NETWORK_SOCKET: 'effect-network-socket', bringup.TENANT_BACKUP_NOW_SOCKET: 'tenant-backup-now'}
+READINESS_UNITS = {*bringup.READINESS_TIMERS, *SOCKET_GATES}
+PRUNE_TIMER = 'liwan-snapshot-prune@staging.timer'
 CONTROL_PLANE = HERE.parent / 'control-plane'
+CADENCE_GATES = {bringup.TENANT_BACKUP_TIMER: 'tenant-backup-cadence', bringup.CONTROL_BACKUP_TIMER: 'control-backup-cadence'}
 CONTROL_BACKUP_ENV = str(bringup.CONTROL_BACKUP_ENV_FILE)
+PGPASS = '/etc/liwan/control-backup-pgpass'
+PGPASS_PASSWORD = 'PGPASS-PASSWORD-VALUE-0123456789'
 CONTROL_BACKUP_ENV_TEXT = ('LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-control-backup/work\n'
-                           'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/lib/liwan-control-backup/work.state\n')
+                           'LIWAN_CONTROL_BACKUP_DB_NAME=control_db\n'
+                           'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/lib/liwan-control-backup/work.state\n'
+                           'LIWAN_CONTROL_BACKUP_PG_HOST=127.0.0.1\nLIWAN_CONTROL_BACKUP_PG_PORT=5432\n'
+                           f'LIWAN_CONTROL_BACKUP_PG_USER=liwan_control_backup\nPGPASSFILE={PGPASS}\n')
 # The fingerprints the recovery check compares: what the fake host "holds now" and what the record of the last export says.
 FINGERPRINTS = {'LIWAN_SECRET_KEYS': '0123456789abcdef', 'backup-key:k1': 'fedcba9876543210'}
 RECORD_SALT = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
@@ -288,6 +297,8 @@ class FakeHost:
             return 0, f'{self.pids[argv[-1]]}\n'
         elif command == 'sh':
             return self.firewall_script(argv)
+        elif command == 'node' and '--list' in argv:
+            return 0, '[]'
         elif command.endswith('init-host.sh'):
             self.init_host(argv)
         elif command == 'openssl':
@@ -387,6 +398,30 @@ class FakeHost:
             Path(path).write_text(text, encoding='utf-8')
 
 
+# `systemctl show --property=TimersCalendar` lines captured verbatim on the staging host (systemd 255).
+CAPTURED_TENANT = 'TimersCalendar={ OnCalendar=*-*-* *:15:00 UTC ; next_elapse=Thu 2026-12-24 10:15:00 UTC }'
+CAPTURED_CONTROL = 'TimersCalendar={ OnCalendar=*-*-* *:00,30:00 ; next_elapse=Thu 2026-12-24 10:00:00 UTC }'
+CAPTURED_DAILY = 'TimersCalendar={ OnCalendar=*-*-* 02:15:00 UTC ; next_elapse=Fri 2026-12-25 02:15:00 UTC }'
+# The same host under the stopgap drop-in `30min.conf`: the reset leaves one line.
+CAPTURED_TENANT_DROP_IN = 'TimersCalendar={ OnCalendar=*-*-* *:15,45:00 UTC ; next_elapse=Thu 2026-12-24 12:15:00 UTC }'
+DAILY_TIMER = 'liwan-control-backup-daily.timer'
+
+
+def captured(line: str) -> dict[str, str]:
+    return {'TimersCalendar': line.removeprefix('TimersCalendar=')}
+
+
+def timer_properties(*calendars: str) -> dict[str, str]:
+    """``TimersCalendar`` as `systemctl show` prints it: one line per entry, the key repeated."""
+    entries = [f'{{ OnCalendar={calendar} ; next_elapse=Thu 2026-12-24 10:15:00 UTC }}' for calendar in calendars]
+    return {'TimersCalendar': '\nTimersCalendar='.join(entries)}
+
+
+def shipped_timer(unit: str) -> dict[str, str]:
+    text = (CONTROL_PLANE / unit).read_text(encoding='utf-8')
+    return timer_properties(*re.findall(r'(?m)^OnCalendar=(.+)$', text))
+
+
 def seeded_host(euid: int = 0) -> FakeHost:
     """A host that a human prepared up to the hand-written files; everything the tool may create is still missing."""
     host = FakeHost(euid)
@@ -405,8 +440,12 @@ def seeded_host(euid: int = 0) -> FakeHost:
     host.active |= READINESS_UNITS  # enabled with --now: the gates want these running
     host.loaded_units = {bringup.EFFECT_UNIT: {'ExecStart': EFFECT_EXEC},
                          bringup.TENANT_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME),
-                         bringup.CONTROL_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME)}
+                         bringup.TENANT_BACKUP_NOW_UNIT: {**bringup.BACKUP_LOCK_RUNTIME,
+                                                          'ExecStart': EFFECT_EXEC.replace('--scope local', '--scope backup')},
+                         bringup.CONTROL_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME),
+                         **{timer: shipped_timer(timer) for timer in CADENCE_GATES}}
     host.files[CONTROL_BACKUP_ENV] = regular(0o600, text=CONTROL_BACKUP_ENV_TEXT)
+    host.files[PGPASS] = regular(0o600, text=f'127.0.0.1:5432:*:liwan_control_backup:{PGPASS_PASSWORD}\n')
     host.files[RECORD] = regular(0o600, text=RECORD_TEXT)
     host.fingerprints = dict(FINGERPRINTS)
     host.database_containers = {'db': ['dbid'], 'control-db': ['cpid']}
@@ -825,7 +864,7 @@ class SafetyTest(unittest.TestCase):
         self.assertTrue(line_of(lines, 'firewall-unit').startswith('MISSING'))
         self.assertNotIn('systemctl enable liwan-firewall.service', host.mutations)
         self.assertNotIn(f'write_new {SYSTEMD}/liwan-firewall.service', host.mutations)
-        self.assertEqual(1, host.mutations.count('systemctl daemon-reload'))  # the worker unit's own
+        self.assertEqual(2, host.mutations.count('systemctl daemon-reload'))  # the worker unit's and the snapshot prune's own
         self.assertEqual('old', host.files[f'{SYSTEMD}/liwan-firewall.service'].text)
 
     def worker_check(self, host, *args):
@@ -887,13 +926,13 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual([], host.mutations)
         self.assertEqual(old, host.files[WORKER_UNIT_PATH].text)
 
-    def test_only_the_firewall_unit_is_started_on_apply(self):
+    def test_only_the_firewall_unit_and_the_snapshot_prune_timer_are_started_on_apply(self):
         host = seeded_host()
         run(host, '--apply')
         self.assertIn('systemctl enable --now liwan-firewall.service', host.mutations)
         self.assertIn('systemctl enable --no-reload liwan-shared-worker.service', host.mutations)
         self.assertNotIn('systemctl enable --now liwan-shared-worker.service', host.mutations)
-        self.assertEqual({'liwan-firewall.service'}, host.active - READINESS_UNITS)  # the seeded host already runs the readiness units
+        self.assertEqual({'liwan-firewall.service', PRUNE_TIMER}, host.active - READINESS_UNITS)  # the seeded host already runs the readiness units
 
     def test_an_enabled_but_inactive_firewall_unit_is_missing_then_started_by_apply(self):
         host = seeded_host()
@@ -1550,6 +1589,27 @@ class PostRunTest(unittest.TestCase):
         sql = next(call for call in host.calls if call[:2] == ['docker', 'exec'] and '-c' in call)[-1]
         self.assertIn("ARRAY['tenant_a', 'tenant_b']", sql)
 
+    def test_runtime_role_counts_a_published_demo_as_bound_and_an_untrusted_demo_registry_as_none(self):
+        with tempfile.TemporaryDirectory() as raw:
+            registry = Path(raw) / 'registry.json'
+
+            def bound() -> str:
+                host = self.post_host()
+                host.files[f'{SRV}/shared.env'].text = host.files[f'{SRV}/shared.env'].text.replace(
+                    f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry', f'LIWAN_DEMO_REGISTRY_DIR={raw}')
+                host.overrides = [(lambda argv: argv[0] == 'node', (0, 'tenant_a\n'))]
+                self.assertEqual('ok', self.post(host, 'post-run-runtime-role'))
+                sql = next(call for call in host.calls if call[:2] == ['docker', 'exec'] and '-c' in call)[-1]
+                return re.search(r'ARRAY\[(.*?)\]', sql).group(1)
+
+            self.assertEqual("'tenant_a'", bound())  # nothing was ever published
+            target = {'host': 'demo-0123456789ab.example.test', 'tenantId': 'demo_0123456789ab', 'database': 'liwan_demo_0123456789ab',
+                      'filestore': 'liwan_demo_0123456789ab', 'enabled': True, 'registryRevision': 1}
+            registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [target]}))
+            self.assertEqual("'tenant_a', 'liwan_demo_0123456789ab'", bound())
+            registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [{**target, 'database': 'stray_db'}]}))
+            self.assertEqual("'tenant_a'", bound())
+
     def test_runtime_role_row_names_an_unbound_granted_database(self):
         host = self.post_host()
         host.overrides = [(lambda argv: argv[0] == 'node', (0, 'tenant_a\n')),
@@ -1607,7 +1667,12 @@ class PostRunTest(unittest.TestCase):
                  'MISSING'),
                 ('restore registry outside the state dir', 'LIWAN_RESTORE_REGISTRY_DIR',
                  SHARED_TEXT.replace(f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry',
-                                     f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/data/restore-registry'), 'MISSING')):
+                                     f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/data/restore-registry'), 'MISSING'),
+                ('absent demo registry', 'LIWAN_DEMO_REGISTRY_DIR',
+                 SHARED_TEXT.replace(f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry\n', ''), 'MISSING'),
+                ('demo registry is the restore registry', 'LIWAN_DEMO_REGISTRY_DIR',
+                 SHARED_TEXT.replace(f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/demo-registry',
+                                     f'LIWAN_DEMO_REGISTRY_DIR={SRV}/control/state/restore-registry'), 'MISSING')):
             with self.subTest(name):
                 host = seeded_host()
                 host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)
@@ -2191,7 +2256,7 @@ class ReadinessGatesTest(unittest.TestCase):
     def test_every_gate_is_in_the_registry_and_passes_on_the_prepared_host(self):
         gates = ['alert-channel', 'effect-gate-scope', 'effect-network-socket', 'timer-control-backup',
                  'timer-control-backup-daily', 'timer-tenant-backup', 'timer-host-checks', 'timer-host-watch',
-                 'tenant-backup-unit', 'control-backup-unit']
+                 'tenant-backup-unit', 'tenant-backup-now', 'control-backup-unit', *CADENCE_GATES.values()]
         post = ['post-run-recovery-record', 'post-run-database-oom']
         by_name = {item.name: item for item in bringup.REGISTRY}
         self.assertTrue(all(not by_name[name].post_run for name in gates))
@@ -2232,10 +2297,97 @@ class ReadinessGatesTest(unittest.TestCase):
                 self.assertIn(f'{unit} is not enabled', self.line(host, name))
         self.assertNotIn('liwan-control-backup-check.timer', bringup.READINESS_TIMERS)
 
+    def prune_item(self, host, *args, environment='staging'):
+        """The one line of the snapshot prune item, run alone."""
+        out = io.StringIO()
+        item = next(item for item in bringup.REGISTRY if item.name == 'snapshot-prune-timer')
+        bringup.main(['--environment', environment, *args], out=out, host=host, registry=[item])
+        return out.getvalue().splitlines()[0]
+
+    def installed_prune_host(self):
+        host = seeded_host()
+        self.assertEqual('created snapshot-prune-timer', self.prune_item(host, '--apply'))
+        return host
+
+    def test_the_snapshot_prune_timer_is_required(self):
+        self.assertFalse(next(item for item in bringup.REGISTRY if item.name == 'snapshot-prune-timer').post_run)
+        host = seeded_host()
+        line = self.prune_item(host)
+        self.assertTrue(line.startswith('MISSING snapshot-prune-timer:'), line)
+        self.assertIn(f'{SYSTEMD}/liwan-snapshot-prune@.service is not installed', line)
+        self.assertEqual([], host.mutations)
+        host = self.installed_prune_host()
+        self.assertEqual([*(f'write_new {SYSTEMD}/{name}' for name in bringup.SNAPSHOT_PRUNE_UNITS),
+                          'systemctl daemon-reload', f'systemctl enable --now {PRUNE_TIMER}'], host.mutations)
+        for name in bringup.SNAPSHOT_PRUNE_UNITS:
+            installed = host.files[f'{SYSTEMD}/{name}']
+            self.assertEqual((CONTROL_PLANE / name).read_text(encoding='utf-8'), installed.text)
+            self.assertEqual(0o644, stat.S_IMODE(installed.st_mode))
+        self.assertEqual('ok snapshot-prune-timer', self.prune_item(host))
+        for units, problem in ((host.enabled, 'is not enabled'), (host.active, 'is not active')):
+            units.discard(PRUNE_TIMER)
+            self.assertIn(f'{PRUNE_TIMER} {problem}', self.prune_item(host))
+            self.assertEqual('created snapshot-prune-timer', self.prune_item(host, '--apply'))
+
+    def test_a_missing_prune_unit_file_is_written_beside_the_installed_one(self):
+        for name in bringup.SNAPSHOT_PRUNE_UNITS:
+            with self.subTest(name):
+                host = self.installed_prune_host()
+                del host.files[f'{SYSTEMD}/{name}']
+                host.mutations.clear()
+                self.assertIn(f'{SYSTEMD}/{name} is not installed', self.prune_item(host))
+                self.assertEqual('created snapshot-prune-timer', self.prune_item(host, '--apply'))
+                self.assertEqual([f'write_new {SYSTEMD}/{name}', 'systemctl daemon-reload', f'systemctl enable --now {PRUNE_TIMER}'],
+                                 host.mutations)
+
+    def test_a_differing_prune_unit_file_is_left_for_the_operator(self):
+        for name in bringup.SNAPSHOT_PRUNE_UNITS:
+            with self.subTest(name):
+                host = seeded_host()
+                host.files[f'{SYSTEMD}/{name}'] = regular(0o644, text='old')
+                line = self.prune_item(host, '--apply')
+                self.assertTrue(line.startswith('MISSING snapshot-prune-timer:'), line)
+                self.assertEqual('old', host.files[f'{SYSTEMD}/{name}'].text)
+                self.assertEqual([], host.mutations)  # nor is the other file written, or the timer enabled
+        host = self.installed_prune_host()
+        host.files[f'{SYSTEMD}/{name}'].text += '# edited\n'
+        self.assertIn(f'{SYSTEMD}/{name} differs from {CONTROL_PLANE / name}', self.prune_item(host))
+
+    def test_every_problem_of_the_prune_units_is_named_at_once(self):
+        service, timer = (f'{SYSTEMD}/{name}' for name in bringup.SNAPSHOT_PRUNE_UNITS)
+        host = self.installed_prune_host()
+        del host.files[service]
+        host.files[timer].text += '# edited\n'
+        host.active.discard(PRUNE_TIMER)
+        host.mutations.clear()
+        for args in ((), ('--apply',)):
+            line = self.prune_item(host, *args)
+            for problem in (f'{service} is not installed', f'{timer} differs from ', f'{PRUNE_TIMER} is not active'):
+                self.assertIn(problem, line)
+            self.assertEqual([], host.mutations)
+
+    def test_the_prune_timer_of_another_environment_does_not_count(self):
+        host = self.installed_prune_host()
+        host.files['/etc/liwan-release/production.env'] = regular(0o600, text=CONFIG_TEXT)
+        self.assertIn('liwan-snapshot-prune@production.timer is not enabled', self.prune_item(host, environment='production'))
+
+    def test_the_prune_timer_waits_for_the_release_config(self):
+        host = seeded_host()
+        del host.files[CONFIG]
+        self.assertIn(bringup.NEEDS_CONFIG.detail, self.prune_item(host, '--apply'))
+        self.assertEqual([], host.mutations)
+
+    def test_the_directories_of_the_state_are_made_before_the_prune_timer_starts(self):
+        """The command makes missing state directories itself, 0700, which the ``directories`` item would then refuse."""
+        host = seeded_host()
+        run(host, '--apply')
+        self.assertLess(host.mutations.index(f'make_dir {POOL_STATE}'), host.mutations.index(f'systemctl enable --now {PRUNE_TIMER}'))
+
     def test_the_gate_with_docker_must_run_with_the_local_scope(self):
         for name, exec_start in (('network scope', EFFECT_EXEC.replace('--scope local', '--scope network')),
                                  ('no scope', EFFECT_EXEC.replace(' --scope local', '')),
                                  ('scope not last', EFFECT_EXEC.replace('--scope local', '--scope local --extra')),
+                                 ('a second command', f'{EFFECT_EXEC}\nExecStart={EFFECT_EXEC}'),
                                  ('no argv', '{ path=/usr/bin/python3 }'), ('nothing', '')):
             with self.subTest(name):
                 host = seeded_host()
@@ -2272,7 +2424,8 @@ class ReadinessGatesTest(unittest.TestCase):
         self.assertIn('liwan-effect-network.socket is not enabled', self.line(host, 'effect-network-socket'))
 
     def test_the_loaded_backup_units_carry_the_three_runtime_directory_lines(self):
-        for item, unit in (('tenant-backup-unit', bringup.TENANT_BACKUP_UNIT), ('control-backup-unit', bringup.CONTROL_BACKUP_UNIT)):
+        for item, unit in (('tenant-backup-unit', bringup.TENANT_BACKUP_UNIT), ('tenant-backup-now', bringup.TENANT_BACKUP_NOW_UNIT),
+                           ('control-backup-unit', bringup.CONTROL_BACKUP_UNIT)):
             for key, wrong in (('RuntimeDirectory', ''), ('RuntimeDirectoryMode', '0755'), ('RuntimeDirectoryPreserve', 'no')):
                 with self.subTest(unit=unit, key=key):
                     host = seeded_host()
@@ -2284,6 +2437,101 @@ class ReadinessGatesTest(unittest.TestCase):
                 host = seeded_host()
                 del host.loaded_units[unit]
                 self.assertIn(f'systemd has not loaded {unit}', self.line(host, item))
+
+    def cadence_line(self, timer, *calendars):
+        host = seeded_host()
+        host.loaded_units[timer] = timer_properties(*calendars)
+        return self.line(host, CADENCE_GATES[timer])
+
+    def test_the_shipped_tenant_cadence_passes(self):
+        self.assertEqual('ok tenant-backup-cadence', self.line(seeded_host(), 'tenant-backup-cadence'))
+
+    def test_the_shipped_control_cadence_passes(self):
+        self.assertEqual('ok control-backup-cadence', self.line(seeded_host(), 'control-backup-cadence'))
+
+    def assert_hourly_drop_in_reported(self, timer):
+        name = CADENCE_GATES[timer]
+        line = self.cadence_line(timer, '*-*-* *:15:00 UTC')
+        self.assertTrue(line.startswith(f'MISSING {name}:'), line)
+        self.assertIn(f'loaded {timer}: 3600 s pass between two starts', line)
+        self.assertIn('the RPO of 3600 s', line)
+        self.assertIn('drop-in', line)
+
+    def test_an_hourly_drop_in_is_reported_against_the_rpo(self):
+        self.assert_hourly_drop_in_reported(bringup.TENANT_BACKUP_TIMER)
+
+    def test_an_hourly_control_drop_in_is_reported_against_the_rpo(self):
+        self.assert_hourly_drop_in_reported(bringup.CONTROL_BACKUP_TIMER)
+
+    def test_the_captured_hourly_tenant_timer_is_reported_with_what_to_do(self):
+        host = seeded_host()
+        host.loaded_units[bringup.TENANT_BACKUP_TIMER] = captured(CAPTURED_TENANT)
+        line = self.line(host, 'tenant-backup-cadence')
+        self.assertTrue(line.startswith('MISSING tenant-backup-cadence:'), line)
+        for part in ('reinstall liwan-tenant-backup.timer from deploy/control-plane/', 'daemon-reload', 'restart the timer',
+                     'reset-failed liwan-tenant-backup.service', '3600 s pass between two starts'):
+            self.assertIn(part, line)
+
+    def test_the_captured_tenant_timer_with_the_stopgap_drop_in_passes(self):
+        host = seeded_host()
+        host.loaded_units[bringup.TENANT_BACKUP_TIMER] = captured(CAPTURED_TENANT_DROP_IN)
+        self.assertEqual('ok tenant-backup-cadence', self.line(host, 'tenant-backup-cadence'))
+
+    def test_the_captured_control_timer_without_a_zone_passes(self):
+        host = seeded_host()
+        host.loaded_units[bringup.CONTROL_BACKUP_TIMER] = captured(CAPTURED_CONTROL)
+        host.loaded_units[DAILY_TIMER] = captured(CAPTURED_DAILY)
+        self.assertEqual('ok control-backup-cadence', self.line(host, 'control-backup-cadence'))
+
+    def test_the_daily_control_timer_alone_does_not_keep_the_rpo(self):
+        host = seeded_host()
+        del host.loaded_units[bringup.CONTROL_BACKUP_TIMER]
+        host.loaded_units[DAILY_TIMER] = captured(CAPTURED_DAILY)
+        line = self.line(host, 'control-backup-cadence')
+        self.assertTrue(line.startswith('MISSING control-backup-cadence:'), line)
+        self.assertIn('systemd has not loaded liwan-control-backup.timer', line)
+
+    def test_each_cadence_item_shows_one_shipped_timer_per_call(self):
+        # Several units in one call print blocks split by an empty line; one call each keeps them apart.
+        host = seeded_host()
+        run(host)
+        shows = [call for call in host.calls if call[:2] == ['systemctl', 'show'] and 'TimersCalendar' in call[2]]
+        self.assertEqual([[timer] for timer in CADENCE_GATES], [call[3:] for call in shows])
+        for timer in CADENCE_GATES:
+            self.assertTrue((CONTROL_PLANE / timer).is_file(), timer)
+
+    def test_every_calendar_entry_of_a_timer_counts(self):
+        # Built from systemd's documented form (one line per entry); no captured host has a timer with two entries.
+        line = self.cadence_line(bringup.TENANT_BACKUP_TIMER, '*-*-* *:15:00 UTC', '*-*-* *:45:00 UTC')
+        self.assertEqual('ok tenant-backup-cadence', line)
+
+    def test_an_unreadable_calendar_is_reported(self):
+        for timer, name in CADENCE_GATES.items():
+            with self.subTest(timer):
+                line = self.cadence_line(timer, '*-*-* *:00/30:00', '*-*-* *:15,45:00 UTC')
+                self.assertTrue(line.startswith(f'MISSING {name}:'), line)
+                self.assertIn('cannot read the calendar *-*-* *:00/30:00', line)
+                self.assertIn('*-*-* *:15,45:00 UTC', line)
+                self.assertIn('no OnCalendar= entry', self.cadence_line(timer))
+
+    def test_a_timer_that_is_not_loaded_is_missing(self):
+        for timer, name in CADENCE_GATES.items():
+            with self.subTest(timer):
+                host = seeded_host()
+                del host.loaded_units[timer]
+                line = self.line(host, name)
+                self.assertTrue(line.startswith(f'MISSING {name}:'), line)
+                self.assertIn(f'systemd has not loaded {timer}', line)
+
+    def test_the_on_demand_backup_needs_its_socket_and_the_backup_scope(self):
+        host = seeded_host()
+        self.assertEqual('ok tenant-backup-now', self.line(host, 'tenant-backup-now'))
+        host.enabled.discard(bringup.TENANT_BACKUP_NOW_SOCKET)
+        self.assertIn('liwan-tenant-backup-now.socket is not enabled', self.line(host, 'tenant-backup-now'))
+        host = seeded_host()
+        host.loaded_units[bringup.TENANT_BACKUP_NOW_UNIT]['ExecStart'] = EFFECT_EXEC
+        self.assertIn('the loaded liwan-tenant-backup-now@.service does not run the gate with --scope backup',
+                      self.line(host, 'tenant-backup-now'))
 
     def test_the_control_backup_marker_directory_stays_inside_the_unit_state_directory(self):
         work = 'LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-control-backup/work\n'
@@ -2310,7 +2558,7 @@ class ReadinessGatesTest(unittest.TestCase):
                 host = seeded_host()
                 host.active.discard(unit)
                 found = statuses(run(host)[1])
-                name = 'effect-network-socket' if unit.endswith('.socket') else f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}'
+                name = SOCKET_GATES.get(unit, f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}')
                 self.assertEqual('MISSING', found[name])
                 self.assertIn(f'{unit} is not active', self.line(host, name))
 
@@ -2340,13 +2588,16 @@ class ReadinessGatesTest(unittest.TestCase):
             return parser['Service']
 
         for unit, file in ((bringup.TENANT_BACKUP_UNIT, 'liwan-tenant-backup.service'),
+                           (bringup.TENANT_BACKUP_NOW_UNIT, 'liwan-tenant-backup-now@.service'),
                            (bringup.CONTROL_BACKUP_UNIT, 'liwan-control-backup@.service')):
-            self.assertEqual(file, unit.replace('@hourly', '@'))
+            self.assertEqual(file, unit.replace('@hourly', '@').replace(bringup.BRINGUP_INSTANCE, '@'))
             self.assertEqual(bringup.BACKUP_LOCK_RUNTIME, {key: service(file)[key] for key in bringup.BACKUP_LOCK_RUNTIME})
         self.assertEqual(bringup.CONTROL_BACKUP_STATE_ROOT, Path('/var/lib') / service('liwan-control-backup@.service')['StateDirectory'])
         self.assertTrue(bringup.EFFECT_UNIT.startswith('liwan-effect@'))
         self.assertTrue(service('liwan-effect@.service')['ExecStart'].endswith(' '.join(bringup.EFFECT_LOCAL_SCOPE_ARGS)))
-        self.assertTrue((CONTROL_PLANE / bringup.EFFECT_NETWORK_SOCKET).is_file())
+        self.assertTrue(service('liwan-tenant-backup-now@.service')['ExecStart'].endswith(' '.join(bringup.BACKUP_SCOPE_ARGS)))
+        for socket in SOCKET_GATES:
+            self.assertTrue((CONTROL_PLANE / socket).is_file())
         self.assertIn(f'  {bringup.TENANT_DATABASE_SERVICE}:\n', REAL_STACK_COMPOSE)
         control = (CONTROL_PLANE / 'compose.production.yml').read_text(encoding='utf-8')
         self.assertIn(f'  {bringup.CONTROL_DATABASE_SERVICE}:\n', control)
@@ -2427,6 +2678,224 @@ class ReadinessGatesTest(unittest.TestCase):
                        'label=com.docker.compose.project=liwan-shared-staging'], ps)
         self.assertIn(['docker', 'ps', '--quiet', '--filter', 'label=com.docker.compose.service=control-db'], ps)
         self.assertIn(['docker', 'inspect', '--format', '{{.State.Pid}}', 'dbid'], host.calls)
+
+
+class TenantBackupStorageTest(unittest.TestCase):
+    """A tenant that keeps files on object storage needs a binding in both places a capture reads it from."""
+    REGISTRY = f'{SRV}/state/registry/registry.json'
+    TENANT_ENV = str(bringup.TENANT_BACKUP_ENV_FILE)
+    KEY = 'BUCKET-SECRET-KEY-VALUE-0123456789'
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name).resolve()
+
+    def location(self, bucket):
+        return {'endpoint': 'https://ns.compat.objectstorage.me-jeddah-1.oraclecloud.com', 'bucket': bucket,
+                'access_key': self.KEY, 'secret_key': self.KEY}
+
+    def config_file(self, tenants) -> str:
+        path = self.directory / 'storage.json'
+        path.write_text(json.dumps({'schema_version': 1, 'tenants': tenants}), encoding='utf-8')
+        path.chmod(0o600)
+        return str(path)
+
+    def complete(self) -> str:
+        return self.config_file({'acme': {'database': 'tenant_acme', 'source': self.location('acme-live'),
+                                          'original': self.location('acme-original')}})
+
+    def host(self, release=None, scheduled=None, record='f', external='t', table='t', database='tenant_acme'):
+        """One tenant; ``release`` and ``scheduled`` are the storage file each env file names, None for unset."""
+        host = seeded_host()
+        line = 'LIWAN_TENANT_BACKUP_STORAGE_CONFIG={}\n'
+        host.files[CONFIG] = regular(0o600, text=CONFIG_TEXT + (line.format(release) if release else ''))
+        host.files[self.TENANT_ENV] = regular(0o600, text=line.format(scheduled) if scheduled else '')
+        host.files[self.REGISTRY] = regular(0o640)
+        answers = {bringup.STORAGE_TABLE_SQL: table, bringup.STORAGE_RECORD_SQL: record,
+                   bringup.EXTERNAL_ATTACHMENT_SQL: external}
+        tenants = json.dumps([{'tenantId': 'acme', 'database': database}])
+        host.overrides = [(lambda argv: argv[0] == 'node', (0, tenants))] + [
+            (lambda argv, sql=sql: argv[-1].endswith(sql) and 'tenant_acme' in argv, (0, f'{answer}\n'))
+            for sql, answer in answers.items()]
+        return host
+
+    def line(self, host):
+        lines = run(host)[1]
+        self.assertNotIn(self.KEY, '\n'.join(lines))
+        self.assertEqual([], host.mutations)
+        return line_of(lines, 'tenant-backup-storage')
+
+    def assert_missing(self, line, reason):
+        self.assertTrue(line.startswith('MISSING tenant-backup-storage: '), line)
+        self.assertIn('tenant acme', line)
+        self.assertIn(reason, line)
+
+    def test_an_unset_variable_is_reported_for_each_env_file_that_lacks_it(self):
+        line = self.line(self.host())
+        for path in (CONFIG, self.TENANT_ENV):
+            self.assert_missing(line, f'{path}: LIWAN_TENANT_BACKUP_STORAGE_CONFIG is not set')
+        complete = self.complete()
+        line = self.line(self.host(release=complete))
+        self.assert_missing(line, f'{self.TENANT_ENV}: LIWAN_TENANT_BACKUP_STORAGE_CONFIG is not set')
+        self.assertNotIn(f'{CONFIG}: ', line)
+
+    def test_an_unreadable_file_is_reported(self):
+        absent = str(self.directory / 'absent.json')
+        self.assert_missing(self.line(self.host(release=absent, scheduled=absent)), 'unreadable or malformed')
+
+    def test_nothing_read_from_a_malformed_storage_file_is_printed(self):
+        marker = 'Planted KEY TEXT'
+        path = self.config_file({marker: {'database': 'tenant_acme', 'source': self.location('acme-live')}})
+        line = self.line(self.host(release=path, scheduled=path))
+        self.assert_missing(line, 'the storage config is unreadable or malformed')
+        self.assertNotIn(marker, line)
+
+    def test_an_absent_scheduled_backup_env_file_is_reported(self):
+        path = self.complete()
+        host = self.host(release=path, scheduled=path)
+        del host.files[self.TENANT_ENV]
+        self.assertIn(f'{self.TENANT_ENV} does not exist', self.line(host))
+
+    def test_without_the_storage_table_only_the_attachments_decide(self):
+        host = self.host(table='f', record='t', external='f')
+        self.assertIn('no tenant keeps files', self.line(host))
+        self.assertNotIn(bringup.STORAGE_RECORD_SQL, ' '.join(argv[-1] for argv in host.calls))
+        self.assert_missing(self.line(self.host(table='f', external='t')), 'is not set')
+
+    def test_a_database_name_the_tenant_may_not_have_fails_the_item(self):
+        for database in ('Tenant-Acme', 'postgres'):
+            with self.subTest(database):
+                host = self.host(database=database)
+                line = self.line(host)
+                self.assertTrue(line.startswith('FAILED tenant-backup-storage: cannot read the tenants of '), line)
+                self.assertEqual([], [argv for argv in host.calls if database in argv])
+
+    def test_a_file_without_a_binding_for_the_tenant_is_reported(self):
+        path = self.config_file({})
+        self.assert_missing(self.line(self.host(release=path, scheduled=path)), 'no binding for the tenant')
+
+    def test_source_without_original_is_reported(self):
+        path = self.config_file({'acme': {'database': 'tenant_acme', 'source': self.location('acme-live')}})
+        self.assert_missing(self.line(self.host(release=path, scheduled=path)), 'source but no original')
+
+    def test_a_complete_binding_passes_for_a_storage_record_or_an_external_attachment(self):
+        path = self.complete()
+        for record, external in (('t', 'f'), ('f', 't')):
+            with self.subTest(record=record, external=external):
+                host = self.host(release=path, scheduled=path, record=record, external=external)
+                self.assertEqual('ok tenant-backup-storage', self.line(host))
+
+    def test_a_tenant_without_external_storage_needs_no_binding(self):
+        self.assertEqual('ok tenant-backup-storage: no tenant keeps files on object storage',
+                         self.line(self.host(external='f')))
+
+    def test_a_tenant_database_is_read_as_the_runtime_role_with_qualified_statements(self):
+        host = self.host(record='f')
+        self.line(host)
+        calls = [argv for argv in host.calls if 'tenant_acme' in argv]
+        for argv in calls:
+            self.assertEqual('odoo', argv[argv.index('-U') + 1])
+            self.assertIn('-X', argv)
+        self.assertEqual(["SET search_path = pg_catalog; select to_regclass('public.fs_storage') is not null",
+                          "SET search_path = pg_catalog; select exists(select 1 from public.fs_storage where code='tenant_files')",
+                          "SET search_path = pg_catalog; select exists(select 1 from public.ir_attachment "
+                          "where store_fname like '%://%')"], [argv[-1] for argv in calls])
+
+    def test_a_database_or_registry_that_cannot_be_read_is_not_ok(self):
+        host = self.host()
+        host.overrides = [(lambda argv: argv[0] == 'node', host.overrides[0][1]),
+                          (lambda argv: 'tenant_acme' in argv, (2, f'psql: error {SECRET}'))]
+        line = self.line(host)
+        self.assertEqual('FAILED tenant-backup-storage: cannot read the tenant database tenant_acme', line)
+        host.overrides = [(lambda argv: argv[0] == 'node', (2, SECRET))]
+        line = self.line(host)
+        self.assertTrue(line.startswith('FAILED tenant-backup-storage: cannot read the tenants of '), line)
+        self.assertNotIn(SECRET, line)
+
+
+class ControlBackupPgpassTest(unittest.TestCase):
+    """The private pgpass file of the control backup has a line for the maintenance and for the control database."""
+    MAINTENANCE = f'127.0.0.1:5432:postgres:liwan_control_backup:{PGPASS_PASSWORD}\n'
+    CONTROL = f'127.0.0.1:5432:control_db:liwan_control_backup:{PGPASS_PASSWORD}\n'
+
+    def line(self, pgpass, env=CONTROL_BACKUP_ENV_TEXT, mode=0o600, uid=0):
+        host = seeded_host()
+        host.files[CONTROL_BACKUP_ENV] = regular(0o600, text=env)
+        if pgpass is None:
+            del host.files[PGPASS]
+        else:
+            host.files[PGPASS] = regular(mode, uid, text=pgpass)
+        lines = run(host)[1]
+        self.assertNotIn(PGPASS_PASSWORD, '\n'.join(lines))
+        self.assertEqual([], host.mutations)
+        return line_of(lines, 'control-backup-pgpass')
+
+    def assert_missing(self, line, reason):
+        self.assertTrue(line.startswith('MISSING control-backup-pgpass: '), line)
+        self.assertIn(reason, line)
+
+    def test_a_line_for_each_database_passes(self):
+        for name, text in (('one each', self.MAINTENANCE + self.CONTROL),
+                           ('any database', f'127.0.0.1:5432:*:liwan_control_backup:{PGPASS_PASSWORD}\n'),
+                           ('all wildcards', f'# comment\n*:*:*:*:{PGPASS_PASSWORD}\n')):
+            with self.subTest(name):
+                self.assertEqual('ok control-backup-pgpass', self.line(text))
+
+    def test_the_database_without_a_line_is_named(self):
+        maintenance, control = 'the maintenance database postgres', 'the control database control_db'
+        line = self.line(self.MAINTENANCE)
+        self.assert_missing(line, f'no line for {control} with')
+        self.assertNotIn(maintenance, line)
+        line = self.line(self.CONTROL)
+        self.assert_missing(line, f'no line for {maintenance} with')
+        self.assertNotIn(control, line)
+        self.assert_missing(self.line(''), f'no line for {maintenance} and {control} with')
+
+    def test_a_line_that_does_not_match_the_connection_does_not_count(self):
+        for name, text in (('another port', self.MAINTENANCE.replace(':5432:', ':15433:')),
+                           ('another user', self.MAINTENANCE.replace('liwan_control_backup', 'postgres')),
+                           ('commented out', f'#{self.MAINTENANCE}'),
+                           ('no password field', '127.0.0.1:5432:postgres:liwan_control_backup\n')):
+            with self.subTest(name):
+                self.assert_missing(self.line(text + self.CONTROL), 'the maintenance database postgres')
+
+    def test_fields_are_unescaped_and_only_a_raw_star_is_a_wildcard(self):
+        line = '{}:5432:{}:liwan_control_backup:' + PGPASS_PASSWORD + '\n'
+        for name, field, host in (('escaped colon', r'h\:x', 'h:x'), ('escaped backslash', r'a\\b', r'a\b')):
+            with self.subTest(name):
+                env = CONTROL_BACKUP_ENV_TEXT.replace('PG_HOST=127.0.0.1', f'PG_HOST={host}')
+                self.assertEqual('ok control-backup-pgpass', self.line(line.format(field, '*'), env))
+        with self.subTest('escaped star'):
+            self.assert_missing(self.line(line.format('127.0.0.1', r'\*')), 'no line for the maintenance database postgres and')
+        with self.subTest('CRLF'):
+            self.assertEqual('ok control-backup-pgpass', self.line((self.MAINTENANCE + self.CONTROL).replace('\n', '\r\n')))
+
+    def test_the_connection_is_read_in_the_order_the_clients_use(self):
+        libpq = 'PGHOST=db.internal\nPGPORT=6000\nPGUSER=backup\n'
+        line = '{}:{}:*:{}:' + PGPASS_PASSWORD + '\n'
+        base = f'PGPASSFILE={PGPASS}\nLIWAN_CONTROL_BACKUP_DB_NAME=control_db\n'
+        self.assertEqual('ok control-backup-pgpass', self.line(line.format('db.internal', 6000, 'backup'), base + libpq))
+        self.assertEqual('ok control-backup-pgpass', self.line(line.format('127.0.0.1', 5432, 'liwan_control_backup'),
+                                                               CONTROL_BACKUP_ENV_TEXT + libpq))
+        self.assert_missing(self.line(line.format('db.internal', 6000, 'backup'), CONTROL_BACKUP_ENV_TEXT + libpq), 'no line for')
+
+    def test_a_file_libpq_or_the_unit_would_not_trust_is_missing(self):
+        text = self.MAINTENANCE + self.CONTROL
+        for mode in (0o640, 0o604):
+            with self.subTest(mode=oct(mode)):
+                self.assert_missing(self.line(text, mode=mode), 'permissions allow group or others')
+        self.assert_missing(self.line(text, uid=1000), 'is not owned by root')
+
+    def test_unset_connection_values_are_the_libpq_defaults_of_the_unit(self):
+        env = f'PGPASSFILE={PGPASS}\nLIWAN_CONTROL_BACKUP_DB_NAME=control_db\n'
+        self.assertEqual('ok control-backup-pgpass', self.line(f'localhost:5432:*:root:{PGPASS_PASSWORD}\n', env))
+
+    def test_an_absent_file_or_setting_is_missing(self):
+        self.assert_missing(self.line(None), f'{PGPASS} does not exist')
+        for key in ('PGPASSFILE', 'LIWAN_CONTROL_BACKUP_DB_NAME'):
+            with self.subTest(key):
+                self.assert_missing(self.line('', CONTROL_BACKUP_ENV_TEXT.replace(f'{key}=', 'X=')), f'names no {key}')
 
 
 class RealHostTest(unittest.TestCase):

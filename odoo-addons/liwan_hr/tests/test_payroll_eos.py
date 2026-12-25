@@ -29,7 +29,7 @@ ESTIMATE_KEYS = {
 }
 SETTLEMENT_KEYS = {
     'id', 'employee', 'state', 'departure_date', 'departure_mismatch', 'case', 'service_years', 'eos_wage', 'award',
-    'leave_days', 'leave_amount', 'open_deductions', 'total', 'currency',
+    'leave_days', 'leave_amount', 'open_deductions', 'total', 'currency', 'can_confirm',
 }
 CASE_KEYS = {'departure_reason', 'case', 'revision'}
 EOS = '/api/v1/hr/payroll/eos'
@@ -159,9 +159,12 @@ class TestPayrollEos(PayrollCase):
         self.assertEqual((draft['state'], draft['case'], draft['departure_date']), ('draft', 'resignation', '2026-11-30'))
         self.assertEqual((draft['award'], draft['leave_amount'], draft['open_deductions'], draft['total']), (5250, 4375, 300, 9325))
         self.assertFalse(draft['departure_mismatch'])
+        self.assertFalse(draft['can_confirm'], 'the officer prepares the settlement and does not confirm it')
+        self._login(self.approver)
+        self.assertTrue(self.api('GET', f'{EOS}/{self.leaver.id}/settlement').json()['can_confirm'])
 
         confirmed = self._confirm(self.approver, self.leaver).json()
-        self.assertEqual(confirmed['state'], 'confirmed')
+        self.assertEqual((confirmed['state'], confirmed['can_confirm']), ('confirmed', False))
         self.assertEqual(confirmed['total'], 9325)
         res = self._put_settlement(self.officer, self.leaver, {'case': 'termination', 'open_deductions': 0})
         self.assertEqual((res.status_code, res.json()['code']), (403, 'transition_forbidden'))

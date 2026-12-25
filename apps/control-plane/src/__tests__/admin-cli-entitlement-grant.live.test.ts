@@ -96,7 +96,7 @@ suite('admin CLI entitlement-grant (requires CONTROL_TEST_DATABASE_URL)', () => 
     const tenant = await seedTenant(pool, 'billing_source')
     const dry = await grant(tenant, '--apps', 'all', '--replaces', 'billing_source', '--dry-run')
     expect(dry.code).toBe(0)
-    expect(dry.stdout).toMatch(new RegExp(`^dry run: would grant tenant ${tenant} 8 applications, no end date \\(digest [0-9a-f]{12}\\), replacing billing_source\\n$`))
+    expect(dry.stdout).toMatch(new RegExp(`^dry run: would grant tenant ${tenant} 8 applications, no end date \\(digest [0-9a-f]{12}\\), replacing billing_source\\ndry run: applications: appointments, crm, finance, inbox, integrations, payments, people, projects\\n$`))
     expect(await count(tenant)).toEqual({ releases: 0, jobs: 0, audits: 0, switches: 0 })
     expect((await pool.query('SELECT source FROM entitlement_state WHERE control_tenant_id=$1', [tenant])).rows[0].source).toBe('billing_source')
     const missingWord = await grant(tenant, '--apps', 'all', '--dry-run')

@@ -51,10 +51,9 @@ class TestFinanceWithholdingResidency(VendorWithholdingCase):
             'name': 'Overseas consultant', 'supplier_rank': 1, 'liwan_party': True, 'liwan_non_resident': True,
             'country_id': self.env.ref('base.uk').id,
         })
-        bill = self.bill(self.service_line(), partner=person)
         person.parent_id = self.resident_foreign
         self.assertEqual(person.commercial_partner_id, self.resident_foreign)
-        self.assert_settlement_refused(bill)
+        self.assert_settlement_refused(self.bill(self.service_line(), partner=person))
         advance = self.api('POST', f'{PAYMENTS}/standalone', json={
             'payment_type': 'outbound', 'partner_id': person.id, 'amount': 100, 'payment_date': '2026-10-10',
             'journal_id': self.bank.id,

@@ -8,7 +8,7 @@ export const PEOPLE_ENDPOINT = '/api/v1/people'
 
 /** The cache key and request query of one person search; two endpoints never share cached results. */
 export function peopleSearch(endpoint: string, q: string) {
-  return { key: ['people', endpoint, q] as const, query: { q: q || undefined, limit: 50 } }
+  return { key: ['people', endpoint, q], query: { q: q || undefined, limit: 50 } }
 }
 
 // `endpoint` is another route answering the same person list (for example the people one application accepts for a role).

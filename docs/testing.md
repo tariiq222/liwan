@@ -148,8 +148,9 @@ before merge, but does not prove a full run or owner authorization.
 preparation. A draft runs no stage; its aggregate is named `ci-draft`, ends green with a notice that no stage ran and never reports `ci-result`. Draft events use a separate
 concurrency group so a delayed draft event cannot cancel a ready run or replace its required `ci-result`. Marking it
 ready starts the run on the actual candidate and requests review. A newer push to the same PR cancels its older
-run. On `main` a running run always finishes; GitHub keeps only the newest pending `main` run, whose
-commit contains every earlier merge. A manual `workflow_dispatch` run is never cancelled by a push. The required
+run, and a newer push to `main` cancels the older `main` run: only the newest commit gets the full run. What that
+covers is in [GitHub protection policy](agents/integration-rules.md#github-protection-policy-and-live-settings). A manual `workflow_dispatch` run is never cancelled by a push; of several manual runs on
+`main` one runs and one waits, and a third replaces the waiting one. The required
 status-check policy is current-head `ci-result` only. It fails if a selected stage
 was skipped or missing, or any stage failed/cancelled. Only unselected stages may
 be skipped. The branch need not be up to date with `main` (merge `main` in only on a
@@ -166,7 +167,14 @@ and `contract-fixtures` (downloads the four recordings, merges and compares them
 `main` and on manual dispatch with `full: true`, independently of scope selection. On both events `ci-result`
 requires successful recording and comparison, including when the comparison was skipped after a failed shard.
 
-The `static` stage is one job with two matrix parts, `policies` and `tests` (the web type check runs in `policies`).
+The `static` stage is one job with six matrix parts: `policies` (the policy scripts, the Node tests, the remaining Python unit
+tests and the web type check), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
+`deploy-restore`, `deploy-restore-upgrade` and `deploy-slow` (the `deploy/test_*.py` files that take minutes) and `tests` (`npm test`).
+`deploy/ci/static.sh` lists the groups in `DEPLOY_RESTORE_TESTS` (a glob, so a new `deploy/test_workspace_restore_*.py` joins it unless its
+next letter is `u`), `DEPLOY_RESTORE_UPGRADE_TESTS` (the copy upgrade file alone) and `DEPLOY_SLOW_TESTS`; `deploy` runs every other file of
+`deploy/test_*.py`, so a new file needs no entry, and all the deploy parts fail when a listed file is gone or listed twice, or a listed glob
+matches nothing. The workspace restore tests need PostgreSQL 16 programs and Node, the upgrade file also pgvector and the docker CLI:
+without one of them they fail on CI and skip elsewhere.
 Two serial lanes limit concurrency while other jobs, including the four contract recordings, compete for runners: `ai-service`, then `vendor-admin`,
 then `control-plane`; and `upgrade`, then `restore-drill`, then `image`. A chained job runs when its predecessor
 failed or was skipped (`!cancelled()`), but not when `scope` itself did not succeed.
@@ -254,16 +262,16 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   `packages/contracts/`, `package.json`, an unmapped file) affects all modules. `ci_scope.py --pull-request
   --modules` prints the list (empty means all).
 - `odoo` still installs the whole release but runs only the affected modules' tests, split by test weight over
-  as few shards as the weight and planning units need: one shard per sixth of the release's total test weight, up to 6,
-  dividing any module heavier than the mean shard by test file, except those in `WHOLE_MODULES`
+  as few shards as the weight and planning units need: one shard per twelfth of the release's total test weight, up to 12,
+  dividing any module heavier than the mean shard by test file
   (`shard_count_for` and `shard_numbers` in `tools/odoo_shards.py`). The scope job passes the list to the shards as `ODOO_TEST_MODULES`
   (`ODOO_TEST_MODULES=a,b deploy/ci/odoo.sh --shard k/N`).
 - `odoo-app-standalone` and `odoo-bridge` run only the applications and bridges among the affected modules
-  (a bridge is affected through either side); with none, the stage is not selected, and `ci-result` does not
-  expect it.
+  (a bridge is affected through either side), and the applications get their share of the five jobs by weight. With none,
+  the stage is not selected, and `ci-result` does not expect it.
 
 Every push to `main` and every `workflow_dispatch` with `full: true` run all thirteen stages with all
-six shards and every isolation group, so a cross-module regression the narrowed pull request could not see is
+twelve shards and every isolation group, so a cross-module regression the narrowed pull request could not see is
 caught on `main`. Both also check the recorded API contracts. Every
 run of the static policies part, pull requests included, also runs
 `python3 -B tools/api_surface.py --check`: the branch that changes a route regenerates `docs/api` itself.
@@ -279,7 +287,7 @@ counted on their own.
 | Merge-queue entry (`merge_group`) | the same selection, from the queue base | the affected release modules; passed jobs omitted | skipped | skipped |
 | Push to `main` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | runs |
 | `workflow_dispatch`, `full: false` (the default) | what the diff from `origin/main` to the dispatched commit selects, without the pull-request narrowing; a commit equal to `origin/main` selects `static` alone | every module; nothing omitted | skipped | skipped |
-| `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | skipped |
+| `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`); on `main` the static policies compare with the commit's first parent, as on a push | every module, every shard and group; nothing omitted | runs | skipped |
 
 A documentation-only pull request runs only the `policies` part of `static`. In every row `ci-result` runs last of
 the stage jobs and fails when a selected stage is missing, skipped or red. Skipping the two contract jobs is
@@ -287,13 +295,13 @@ allowed only in the rows marked skipped. `main-alert` runs after `ci-result` and
 
 #### The release-tag rule and the run it reads
 
-Follow [Release numbers](agents/integration-rules.md#release-numbers). Inspect the latest push
+Follow [Release numbers](agents/integration-rules.md#release-numbers), which also says how to get a complete run
+of the release commit when a newer merge cancelled its push run. Inspect the newest push or manual run on `main`
 for the exact SHA, including queued and running attempts. Check all expected jobs against the
 full matrix for that checkout. A rerun can include earlier jobs with new IDs and a new attempt
-number. Compare job start times with the attempt start as well. The manual full run remains
-available for diagnosis.
+number. Compare job start times with the attempt start as well.
 
-Before tagging, use a clean checkout of the exact target, fetch `origin/main` and
+Before tagging, use a clean checkout of the exact target, fetch `origin/main` with every release tag and
 supply a read-only Actions credential through the operator environment. Run
 `GITHUB_REPOSITORY=tariiq222/liwan deploy/ci/publish.sh verify-ci "$(git rev-parse HEAD)"`
 with `GITHUB_TOKEN` already set. This command only checks evidence. A nonzero
@@ -346,13 +354,13 @@ manual runs and merge groups always use the full static profile.
 ### CI job pass cache
 
 In a pull request or merge-queue entry, an individual job that already passed on exactly the same inputs
-is omitted from the next run. `static` always runs with two parallel parts
-(`deploy/ci/static.sh policies|tests`; without an argument the script runs both in order).
+is omitted from the next run. `static` always runs with six parallel parts
+(`deploy/ci/static.sh policies|deploy|deploy-restore|deploy-restore-upgrade|deploy-slow|tests`; without an argument the script runs them all in order).
 Every other stage job ends with `.github/actions/stage-pass`, which saves a key from
 `python3 -B tools/ci_stage_cache.py key`: a hash of the tracked files the stage reads (the `RULES` of
 `tools/ci_scope.py`) and its matrix entry. The `scope` job trusts keys from the same ref only.
 It logs the reused jobs and sends GitHub the remaining matrix entries. A shard retains its original
-number and total: if only shard 4 of 6 is still required, it runs as `4/6`. A shared input change invalidates
+number and total: if only shard 4 of 12 is still required, it runs as `4/12`. A shared input change invalidates
 the keys of every job that reads it. When every job of a stage is reused, the stage is omitted.
 A failed cache lookup reuses nothing. Pushes to `main` and manual runs execute every selected job.
 
@@ -361,7 +369,8 @@ A failed cache lookup reuses nothing. Pushes to `main` and manual runs execute e
 On a push to `main`, the `main-alert` job (`deploy/ci/main-alert.sh ci`) reads `ci-result`. A red
 result opens one issue titled `CI is red on main` (label `ci-red`) or, when one is open, comments the run URL and the
 failed jobs; a green result comments the green run URL on the open issue and closes it. `ci-result` does not depend on
-it, and a failing issue call fails the job so a broken alert is seen.
+it, and a failing issue call fails the job so a broken alert is seen. A superseded run raises no alert, so while
+merges land faster than a full run the alert waits for the first complete run of a head commit.
 
 The daily `image-scan` workflow raises the same kind of alert on `main` through its `scan-alert` job
 (`deploy/ci/main-alert.sh image-scan`): one issue titled `Image scan is red on main` (label `image-scan-red`) with the
@@ -375,7 +384,7 @@ Removing the merged task's worktree, branch and scratch database is `python3 -B 
 
 ### Stage notes
 
-The `odoo` stage covers the release modules and is a matrix of six shards (a job still named `odoo` to
+The `odoo` stage covers the release modules and is a matrix of twelve shards (a job still named `odoo` to
 `ci-result`, so it stays one of the thirteen stages). Besides the release modules it tests `TESTED_DEPENDENCIES` in
 `tools/odoo_shards.py` (the vendored `base_tier_validation`, whose security tests are ours), which the release installs as
 a dependency. The lightest shard of the plan (shard 1 of a single-shard run; `tools/odoo_shards.py extras-shard N [--modules a,b]`) also tests `liwan_registry_probe` on a database of its own (it adds a capability and a feature to the
@@ -384,22 +393,24 @@ its own Postgres service, runs only its share of the tests (`--test-tags`) so cr
 each, and prints Odoo's per-module test statistics (`odoo.tests.stats` lines) to the job log after each test run.
 `tools/odoo_shards.py` weights modules and test files by their static `test_` method counts (each subclass's own
 `test_` methods, plus methods inherited from resolved same-addon base classes only when the class sets, or inherits
-from them, `allow_inherited_tests_method = True`) times `COST_FACTOR` (measured seconds per static test
-relative to the median module across CI `odoo.tests.stats`, fitted 2026-12-23 for modules with at least 20 static tests
-that differ from 1 by more than 1.4x; the comment in `tools/odoo_shards.py` records the run and method; refit the
-factors when the shard times drift apart), planning each unit as
+from them, `allow_inherited_tests_method = True`, plus the suites of other modules that a file of `RERUN_SUITES` generates
+again at import) times `COST_FACTOR` (measured seconds per static test
+relative to the median module, from the `odoo.tests.stats` of seven full CI runs, fitted 2026-12-25 for modules with at least
+20 static tests that differ from 1 by more than 1.4x; the comment in `tools/odoo_shards.py` records the runs and method; refit
+the factors when the shard times drift apart, over several runs, because nearly the same tests took from 238 to 341 minutes in total
+depending on the runners), planning each unit as
 either a whole module or a test file (`<module>/tests/test_*.py`) of a split module. Any module heavier than the mean
 shard weight (total weight divided by the shard count) with at least two test files is cut automatically into the
-fewest balanced groups of whole test files that fit that mean (today dividing `liwan_finance` across two of the six
-`odoo` shards, while a single-shard run splits nothing), except the modules in `WHOLE_MODULES`, whose file weights do not
-show where their time goes, and those groups and remaining whole modules are assigned
+fewest balanced groups of whole test files that fit that mean (today `liwan_finance` and `liwan_inventory_sales`, whose
+three delivery modes have a test file each; a single-shard run splits nothing), and those groups and remaining whole modules are assigned
 greedily, heaviest first, to the lightest shard; `python3 -B tools/odoo_shards.py plan` shows the split and its
 weights. A split module must collect its tests through `import_all_tests(__name__)` in `tests/__init__.py` with no
 tests outside `tests/test_*.py`, or `tools/odoo_shards.py` refuses with an error naming the module. Run one shard
-with `deploy/ci/odoo.sh --shard k/N`, all shards in parallel locally with `python3 -B tools/odoo_shards.py run`
-(same environment as `deploy/ci/odoo.sh`; shard k uses `ODOO_PORT + k - 1` and its own scratch database), and the
+with `deploy/ci/odoo.sh --shard k/N`, all N shards in parallel locally with `python3 -B tools/odoo_shards.py run [N]`
+(same environment as `deploy/ci/odoo.sh`; N is 6 by default, shard k uses `ODOO_PORT + k - 1` and its own scratch database), and the
 unsharded full run with plain `deploy/ci/odoo.sh`. A template database does not help the shards: Odoo
-runs the module tests during `-i`, so each shard has to install anyway (the install is about 17 s). The
+runs the module tests during `-i`, so each shard has to install anyway. That install takes two to three minutes and the job
+setup one more, which every shard repeats; shard 1 adds about half a minute and the extra runs about two and a half. The
 shard count is `SHARD_COUNT` in `tools/odoo_shards.py`; a changed count changes the matrix and the
 `--shard k/N` argument together.
 
@@ -409,9 +420,12 @@ another; a side is a ranked LiwanOS module or, for a bridge such as `liwan_api_a
 module its `auto_install` names, owner decision D19 of 2026-11-13). Both are matrices built by
 `tools/app_isolation.py` from the ranks in `tools/arch_layers.json`: the foundation, every rank-4
 application and every rank-5 bridge, so a newly registered application or bridge joins them without a
-workflow edit. `matrix` packs them into `GROUP_COUNT` jobs per stage (3 for applications, 2 for bridges,
+workflow edit. `matrix` packs them into `GROUP_COUNT` jobs per stage (5 for applications, 3 for bridges,
 split by test weight like the `odoo` shards); `deploy/ci/lib/isolation-group.sh` runs each module of its
-job in turn and fails at the end naming every module that did not pass. Each run installs only its part on
+job in turn and fails at the end naming every module that did not pass. An application heavier than the mean job (today
+`liwan_finance`, in two parts) runs as parts `<module>:k/N` in different jobs: each installs the application alone, runs its share
+of the test files and makes the same isolation check and route probe. The parts together run every file once, a new file
+included. Each run installs only its part on
 a disposable PostgreSQL database:
 
 - `deploy/ci/odoo-app-standalone.sh liwan_api` installs the foundation alone (ranks 0-2, no shared service,
@@ -436,8 +450,9 @@ refusing with 403 `module_disabled`. An answering module's routes must return 2x
 the probe does not invent) and it must serve at least one such route; the routes of a switched-off side must
 refuse with 403 `feature_not_included`, and a module asked to answer needs at least one 2xx; a bridge's routes with one side off, and a shared service's routes
 (gated by the keys applications register, so closed with the application side) may refuse but never fail
-with a 5xx. It checks the route surface, not bridge-specific fields inside a side's responses: those stay with
-the bridge's own tests. Run one locally with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`, for example
+with a 5xx. A route with `auth='integration_key'` is for a key and never for a session: it must answer the probe user
+404 in every case and does not count as an answer. It checks the route surface, not bridge-specific fields inside a side's
+responses: those stay with the bridge's own tests. Run one locally with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`, for example
 `deploy/ci/odoo-app-standalone.sh liwan_hr` or `deploy/ci/odoo-bridge.sh liwan_tasks_pmo`. The
 control-plane PostgreSQL suites run serially because they share their isolated scratch databases. The stage also runs
 a Mailpit service (`LIWAN_MAILPIT_SMTP_PORT`, `LIWAN_MAILPIT_API_PORT`; locally
@@ -733,8 +748,9 @@ Local evidence only; it does not establish deployment readiness.
 ## Continuous release verification
 
 The thirteen-stage pipeline remains unchanged in scope; the `ci` workflow selects from it as described under "Change-scoped stages". The static stage
-runs the release command's unit discovery (`deploy/release`) after dependency installation and the shared/dedicated guard regressions
-(`deploy/shared/*.test.mjs`, which include `deploy/shared/dedicated_guard.test.mjs` and `deploy/shared/release-assets.test.mjs`). Root deployment
+runs the release command's unit discovery (`deploy/release`, in its `deploy` part) and the shared/dedicated guard regressions
+(`deploy/shared/*.test.mjs`, in its `policies` part after dependency installation, which include
+`deploy/shared/dedicated_guard.test.mjs` and `deploy/shared/release-assets.test.mjs`). Root deployment
 tests run separately with `PYTHONPATH=deploy` for their existing top-level helper imports. No default unit test may connect to PostgreSQL or start
 Docker/Odoo. Focused checks from the selected worktree:
 
@@ -754,11 +770,11 @@ The release fence (the maintenance 503 at the edge, the old proxy stopped before
 service, the worker permit) is covered in three places, none of which needs a Linux host with
 systemd:
 
-- `deploy/release/test_*.py` (the `policies` part of `static`) drives the release command through a fake
+- `deploy/release/test_*.py` (the `deploy` part of `static`) drives the release command through a fake
   docker, git, psql, systemctl, busctl and curl runner: the marker before the stop, the proxy stop
   before any candidate service, the `opening` probe, the worker drain, the permit, a reboot inside
   the run and a failed disk sync.
-- `deploy/test_commercial_edge.py` (`CaddyMaintenance`, same part) runs the real Caddyfile in the
+- `deploy/test_commercial_edge.py` (`CaddyMaintenance`, the `deploy-slow` part) runs the real Caddyfile in the
   pinned proxy image against recording upstreams: every site answers 503 with its headers and no
   upstream is reached while the marker exists. It skips when docker is unavailable.
 - `apps/control-plane/src/__tests__/release-admission.test.ts` (the `control-plane` stage) covers

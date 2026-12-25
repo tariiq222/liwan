@@ -81,7 +81,6 @@ async function mountChangePage(options: { sub: Record<string, unknown> | null; a
     preview: vi.fn(async () => null),
     quote: vi.fn(async () => null),
     accept: vi.fn(async () => null),
-    startTrial: vi.fn(async () => null),
     done: vi.fn(),
   }
   const bindings = {
@@ -104,7 +103,7 @@ async function mountChangePage(options: { sub: Record<string, unknown> | null; a
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('ar') }),
     useHydrated: () => Vue.ref(true),
     useSubscriptionApi: () => api,
-    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), readOnly: Vue.ref(false), rootCompany: Vue.ref(options.rootCompany ?? true) }),
+    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), readOnly: Vue.ref(false), rootCompany: Vue.ref(options.rootCompany ?? true), vendorSupport: Vue.ref(false) }),
     useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => {
       const data = Vue.ref<unknown>(null)
       const error = Vue.ref<unknown>(null)
@@ -162,6 +161,12 @@ describe('/subscription/change ?add= pre-selection', () => {
     expect(res.body).toMatchObject({ kind: 'new', plan_revision_id: 'plan-1', bundle_revision_ids: ['b-hr'], cadence: M })
     expect(res.html).toContain('data-component="SharedUnsavedChanges" data-dirty="false"')
     expect(res.html).toMatch(/data-component="UCheckbox" data-label="HR[^"]*" data-checked="true"/)
+  })
+
+  it('offers no trial start to a workspace without a subscription', async () => {
+    const res = await mountChangePage({ sub: null })
+    expect(res.html).toContain('subscription.change.continue')
+    expect(res.html).not.toContain('subscription.trial.')
   })
 
   it('sends a branch session to the root company instead of a generic refusal', async () => {

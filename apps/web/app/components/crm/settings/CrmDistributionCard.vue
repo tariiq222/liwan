@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import type { CrmSettings } from '@liwan/contracts'
 import { useCrmSettingsCard } from '@/composables/crm/useCrmSettingsCard'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { useCrmStages } from '@/composables/crm/useCrmLists'
 
 const props = defineProps<{ settings: CrmSettings; canEdit: boolean; reloadSettings: () => Promise<CrmSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { draft, state, save, revert, reload } = useCrmSettingsCard({
   settings: () => props.settings,
   read: ({ distribution_mode, distribution_user_ids, start_stage_mode, start_stage_id }) => (
     { distribution_mode, distribution_user_ids, start_stage_mode, start_stage_id }
   ),
-  toPatch: values => ({ values }),
+  // A locked save leaves the pool out: the server judges every name again and refuses a member archived since.
+  toPatch: ({ distribution_user_ids, ...values }) => ({ values: supportLocked.value ? values : { ...values, distribution_user_ids } }),
   reload: () => props.reloadSettings(),
 })
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)
@@ -48,8 +51,8 @@ const stageItems = computed(() => (stages.data.value?.items ?? [])
       <UFormField :label="t('crm.settings.distribution.mode')" name="distribution-mode" :help="modeHint">
         <USelect id="distribution-mode" v-model="draft.distribution_mode" class="w-full" :items="modeItems" :disabled="locked" />
       </UFormField>
-      <UFormField :label="t('crm.settings.distribution.members')" name="distribution-members" :help="t('crm.settings.distribution.membersHint')">
-        <SharedPersonPicker id="distribution-members" v-model="members" multiple value-key="user_id" :known="props.settings.distribution_users" :disabled="locked" />
+      <UFormField :label="t('crm.settings.distribution.members')" name="distribution-members" :help="supportReason ?? t('crm.settings.distribution.membersHint')">
+        <SharedPersonPicker id="distribution-members" v-model="members" multiple value-key="user_id" :known="props.settings.distribution_users" :disabled="locked || supportLocked" />
       </UFormField>
       <UFormField :label="t('crm.settings.distribution.startStage')" name="start-stage-mode" :help="t('crm.settings.distribution.startStageHint')">
         <USelect id="start-stage-mode" :model-value="draft.start_stage_mode" class="w-full" :items="startModeItems" :disabled="locked" @update:model-value="value => { draft.start_stage_mode = value as 'auto' | 'stage'; if (value === 'auto') draft.start_stage_id = null }" />

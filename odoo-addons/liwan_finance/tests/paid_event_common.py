@@ -14,12 +14,19 @@ from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
 
 SENDER = 'no-reply@liwanos.example'
 PUBLIC_ADDRESS = '93.184.216.34'
+BACKFILL = '19.0.1.26.0/post-invoice-paid-announced.py'
+UNMARK = '19.0.1.27.0/post-unmark-cheque-pending-invoices.py'
 ENDPOINT_URL = 'https://hooks.example.com/in'
 CUSTOMER_REF = 'CUST-0318'
+ANNOUNCEMENT = 'liwan.finance.paid.announcement'
+PULL = '/api/v1/integration/finance/paid-invoices'
+PULL_SCOPE = 'finance.paid_invoices.read'
+EPOCH = '2000-01-01T00:00:00Z'
 
 
 class PaidEventMixin:
-    """Subscribed endpoints, invoices of coded products and the stored ``finance.invoice.paid`` events."""
+    """Subscribed endpoints, invoices of coded products, the stored ``finance.invoice.paid`` events, the announcements they
+    are built from and the pull that serves them."""
 
     @classmethod
     def setUpClass(cls):
@@ -103,11 +110,62 @@ class PaidEventMixin:
             note.action_post()
         return note
 
-    def run_backfill(self, version='19.0.1.25.0'):
-        script, = (Path(__file__).parents[1] / 'migrations').glob('19.0.1.26.0/post-invoice-paid-announced.py')
-        spec = importlib.util.spec_from_file_location('post_invoice_paid_announced', script)
+    def settle_together(self, moves):
+        """One payment of all ``moves``, so they are announced at the same instant."""
+        self.env['account.payment.register'].with_company(moves.company_id).with_context(
+            active_model='account.move', active_ids=moves.ids,
+        ).create({
+            'payment_date': '2026-11-01', 'journal_id': self._journal(moves.company_id, 'bank').id, 'group_payment': True,
+        }).action_create_payments()
+
+    def announcements(self, moves):
+        return self.env[ANNOUNCEMENT].search([('move_id', 'in', moves.ids)], order='id')
+
+    def unannounce(self, moves):
+        """Take back the announcement of ``moves`` with its claim, as if they had never been announced."""
+        self.announcements(moves).unlink()
+        moves.write({'liwan_paid_announced_at': False})
+
+    def pull_key(self, company=None, scopes=(PULL_SCOPE,)):
+        """``(key, value)`` of a secret key of ``company`` holding ``scopes``."""
+        return self.env['liwan.integration.key'].with_company(company or self.company)._liwan_create_key({
+            'name': 'Billing bridge', 'kind': 'secret', 'scopes': list(scopes),
+        })
+
+    def pull(self, value, **query):
+        headers = {'Authorization': f'Bearer {value}'} if value else {}
+        text = '&'.join(f'{name}={item}' for name, item in {'updated_since': EPOCH, **query}.items())
+        return self.url_open(f'{PULL}?{text}', headers=headers)
+
+    def pull_page(self, value, **query):
+        response = self.pull(value, **query)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def walk(self, value, limit):
+        """``(items, totals)`` of every page from the epoch on, each continued from the last row of the one before."""
+        items, totals, since, after = [], [], EPOCH, 0
+        for _page in range(50):
+            page = self.pull_page(value, updated_since=since, after_id=after, limit=limit)
+            items += page['items']
+            totals.append(page['total'])
+            if len(page['items']) < limit:
+                break
+            since, after = items[-1]['announced_at'], items[-1]['data']['invoice_id']
+        else:
+            self.fail('the pull does not end')
+        return items, totals
+
+    def run_migration(self, script, version='19.0.1.25.0'):
+        path = Path(__file__).parents[1] / 'migrations' / script
+        spec = importlib.util.spec_from_file_location(path.stem.replace('-', '_'), path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         self.env.flush_all()
         module.migrate(self.env.cr, version)
         self.env.invalidate_all()
+
+    def run_backfill(self, version='19.0.1.25.0'):
+        """The upgrade's two scripts of the announcement mark, in version order."""
+        for script in (BACKFILL, UNMARK):
+            self.run_migration(script, version)

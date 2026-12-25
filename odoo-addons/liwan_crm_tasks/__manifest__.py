@@ -2,7 +2,7 @@
 {
     'name': 'liwan CRM and Tasks',
     'summary': 'liwan platform: follow-up tasks on a CRM opportunity — /api/v1/crm/opportunities/<id>/tasks',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.0.1',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',

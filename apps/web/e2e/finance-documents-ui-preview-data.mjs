@@ -70,6 +70,7 @@ function document(id, moveType, state, paymentState, partner, lines, extra = {})
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
     zatca: sale ? { qr_code: posted ? 'AQ==' : null, confirmation_datetime: posted ? '2026-09-15T07:00:00Z' : null, submission: submission(posted ? 'pending' : 'not_applicable') } : null,
     schedule: NO_SCHEDULE,
     approval: APPROVAL_SUMMARY,
@@ -107,7 +108,7 @@ Object.assign(financeDocuments[10].lines[0], { asset_profile: { id: 1, name: 'أ
 
 financeDocuments.push(document(18, 'in_invoice', 'cancel', 'not_paid', PRINT, [line(19, 'فاتورة موردة ملغاة', 1, 600)]))
 
-const summary = ({ lines: _lines, ref: _ref, fiscal_position: _fiscalPosition, debit_origin: _origin, credit_origin: _creditOrigin, zatca: _zatca, allowed_actions: _allowed, blocked_actions: _blocked, ...rest }) => rest
+const summary = ({ lines: _lines, ref: _ref, fiscal_position: _fiscalPosition, debit_origin: _origin, credit_origin: _creditOrigin, reminder_email_missing: _reminder, zatca: _zatca, allowed_actions: _allowed, blocked_actions: _blocked, ...rest }) => rest
 
 const PAID_STATES = ['in_payment', 'paid', 'partial']
 const RESEND_STATES = ['retry', 'rejected', 'blocked', 'unauthorized']

@@ -1,4 +1,4 @@
-"""Release HTTP unit tests need installed jiti and canonical package imports."""
+"""The release tests run under their canonical package name, and the guard regressions after the npm install."""
 import unittest
 
 from deploy.test_ci_stages import commands
@@ -9,7 +9,9 @@ class ReleasePipelineTests(unittest.TestCase):
         script = commands('static')
         release = "python3 -B -m unittest discover -s deploy/release -t . -p 'test_*.py'"
         self.assertIn(release, script)
-        self.assertIn('PYTHONPATH=deploy python3 -B -m unittest deploy/test_*.py', script)
+        self.assertIn('DEPLOY_TESTS=(deploy/test_*.py)', script)
+        for files in ('DEPLOY_TESTS', 'DEPLOY_RESTORE_TESTS', 'DEPLOY_RESTORE_UPGRADE_TESTS', 'DEPLOY_SLOW_TESTS'):
+            self.assertIn(f'PYTHONPATH=deploy python3 -B -m unittest "${{{files}[@]}}"', script)
         self.assertLess(script.index('npm ci --ignore-scripts'), script.index('deploy/shared/*.test.mjs'))
         self.assertNotIn("discover -s deploy -p 'test_*.py'", script)
 

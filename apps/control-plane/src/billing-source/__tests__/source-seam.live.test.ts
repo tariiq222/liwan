@@ -106,6 +106,14 @@ suite('entitlement source guards (schema_100)', () => {
       await expect(switchTo(tenant, 'manual')).rejects.toThrow('entitlement_source_switch_refused')
     })
 
+    it.each(['dedicated_managed', 'customer_hosted'])('refuses a %s tenant and changes nothing', async hosting => {
+      const tenant = await seedTenant(pool, 'manual')
+      await pool.query('UPDATE tenants SET hosting_model=$2 WHERE id=$1', [tenant, hosting])
+      await expect(switchTo(tenant, 'billing_source')).rejects.toThrow('tenant_hosted_elsewhere')
+      expect(await sourceOf(pool, tenant)).toBe('manual')
+      expect((await pool.query('SELECT 1 FROM entitlement_source_switches WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(0)
+    })
+
     it('never returns to billing, and changes the source only under the writer switch', async () => {
       const tenant = await seedTenant(pool, 'manual')
       await expect(pool.query("UPDATE entitlement_state SET source='billing_source' WHERE control_tenant_id=$1", [tenant])).rejects.toThrow('entitlement_source_switch_refused')
@@ -117,7 +125,7 @@ suite('entitlement source guards (schema_100)', () => {
     it('waits for a tenant with a delivery job in flight, but not for an AI push', async () => {
       const tenant = await seedTenant(pool, 'billing_source')
       const job = (state: string, authority: object) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
-        VALUES($1,$2,$5,$3,repeat('a',64),'test',1,'seam test',$4)`, [randomUUID(), tenant, { operation: 'reconfigure', authority }, state, randomUUID()])
+        VALUES($1,$2,$5,$3,repeat('a',64),'test',1,'seam test',$4)`, [randomUUID(), tenant, { operation: 'reconfigure', requestId: randomUUID(), authority }, state, randomUUID()])
       await job('needs_intervention', { ai_push: true })
       await job('verified', {})
       await switchTo(tenant, 'manual')
@@ -125,6 +133,26 @@ suite('entitlement source guards (schema_100)', () => {
       await job('queued', {})
       await expect(switchTo(tenant, 'manual')).rejects.toThrow('entitlement_source_switch_busy')
       expect(await sourceOf(pool, tenant)).toBe('billing_source')
+    })
+
+    it('goes on beside an on-demand backup, and is refused beside any other open job', async () => {
+      const add = (tenant: string, operation: string, state: string) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
+        VALUES($1::uuid,$2,$1::text,$3,repeat('a',64),'test',1,'beside a backup',$4)`, [randomUUID(), tenant, { operation, requestId: randomUUID() }, state])
+      for (const state of ['queued', 'running']) {
+        const tenant = await seedTenant(pool, 'billing_source')
+        await add(tenant, 'capture', state)
+        await switchTo(tenant, 'manual')
+        expect(await sourceOf(pool, tenant)).toBe('manual')
+        for (const operation of ['provision', 'backup', 'restore', 'reconfigure']) {
+          const other = await seedTenant(pool, 'billing_source')
+          await add(other, 'capture', state)
+          await add(other, operation, state)
+          await expect(switchTo(other, 'manual'), `${operation} ${state}`).rejects.toThrow('entitlement_source_switch_busy')
+          expect(await sourceOf(pool, other)).toBe('billing_source')
+        }
+      }
+      // Nothing is left open for the suites that share this database.
+      await pool.query("UPDATE shared_jobs SET state='failed' WHERE reason='beside a backup'")
     })
 
     it('revokes the old source\'s unapplied releases and keeps the applied one', async () => {
@@ -206,7 +234,7 @@ suite('entitlement source guards (schema_100)', () => {
     it('does not close the jobs of another source\'s release as stale, and still closes billing\'s own', async () => {
       const own = await handedOver('billing_source')
       const queue = (tenant: string, orderId: string, revision: string) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason)
-        VALUES($1,$2,$4,$3,repeat('a',64),'test',1,'sweep test')`, [randomUUID(), tenant, { operation: 'reconfigure', authority: { order_id: orderId, target_revision_id: revision } }, randomUUID()])
+        VALUES($1,$2,$4,$3,repeat('a',64),'test',1,'sweep test')`, [randomUUID(), tenant, { operation: 'reconfigure', requestId: randomUUID(), authority: { order_id: orderId, target_revision_id: revision } }, randomUUID()])
       await pool.query("INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$2,$2,true,1)", [own.tenant, `s${own.tenant.replaceAll('-', '').slice(0, 20)}`, `${own.tenant}.example.test`])
       await queue(own.tenant, own.release.id, own.release.revisionId)
       await queue(own.tenant, randomUUID(), randomUUID())

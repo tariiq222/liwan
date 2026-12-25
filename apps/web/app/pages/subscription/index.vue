@@ -7,7 +7,7 @@ import { deletionErrorKey, formatSubscriptionMoney, hasTrialPreview, orderOutcom
 import { entitledFeaturePrefixes } from '@liwan/commercial-ui/app/utils/entitlementApps'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t, te, locale } = useI18n(); const api = useSubscriptionApi(); const { can, readOnly, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t, te, locale } = useI18n(); const api = useSubscriptionApi(); const { can, readOnly, rootCompany, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 const { can: canAccess } = useAccess()
 const isMissing = (cause: any) => (cause?.statusCode ?? cause?.status ?? cause?.response?.status) === 404
@@ -38,6 +38,13 @@ const display = computed(() => {
 // An unpaid trial that lapsed leaves the workspace on the free base: nothing renews and the one next step is to subscribe.
 const onFreeBase = computed(() => data.value?.sub?.on_free_base === true && display.value === 'active')
 const stateBadge = computed(() => (display.value ? (onFreeBase.value ? FREE_BASE_BADGE : subscriptionStateBadge(display.value)) : null))
+// Cancellation can be asked for only while there is an applied subscription still running: a first order that was never
+// paid has none.
+const requestKinds = computed(() => {
+  const sub = data.value?.sub
+  const cancellable = sub?.applied && !sub.cancellation && sub.state !== 'cancelled' && !sub.on_free_base
+  return cancellable ? ['subscription_change', 'subscription_cancel'] as const : ['subscription_change'] as const
+})
 const needsAction = computed(() => display.value === 'awaiting_payment' || display.value === 'failed')
 const entitlement = computed(() => data.value?.sub?.applied?.entitlement ?? null)
 const trialEndsAt = computed(() => data.value?.sub?.trial_ends_at ?? null)
@@ -116,15 +123,16 @@ definePageMeta({ middleware: 'customer-commercial' })
       <template #actions><UButton v-if="can('subscription.manage') && !trialActions.blocked && !data?.sub?.cancellation" to="/subscription/change" icon="i-lucide-repeat" :disabled="!hydrated" :data-testid="onFreeBase ? 'subscribe-now' : 'change-subscription'">{{ t(onFreeBase ? 'subscription.summary.subscribeNow' : 'subscription.summary.change') }}</UButton></template>
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" />
-    <SharedPageState v-else :loading="pending" :error="error" @retry="refresh">
+    <SharedPageState v-else :loading="pending && !data" :error="error" @retry="refresh">
+      <SubscriptionSupportNotice v-if="vendorSupport" class="mb-(--liwan-gap-card)" />
       <div v-if="data && !data.sub" class="grid gap-(--liwan-gap-card)">
         <SharedRecordSection variant="panel" :title="t('subscription.summary.plan')">
           <p class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>
-          <UButton v-if="can('subscription.manage')" class="mt-3" to="/subscription/change" :disabled="!hydrated">{{ t('subscription.trial.startSetup') }}</UButton>
+          <ShellTeamRequestEntry class="mt-3" :kinds="['app_trial']" />
         </SharedRecordSection>
       </div>
       <div v-else-if="data && data.sub" class="grid gap-(--liwan-gap-card)">
-        <UAlert v-if="readOnly" color="info" variant="subtle" :title="t('subscription.trialEnd.accountReadOnly')" />
+        <UAlert v-if="readOnly && !vendorSupport" color="info" variant="subtle" :title="t('subscription.trialEnd.accountReadOnly')" />
         <SubscriptionTrialEndPanel
           v-if="data.trial"
           :preview="data.trial"
@@ -184,12 +192,13 @@ definePageMeta({ middleware: 'customer-commercial' })
         </SharedRecordSection>
         <UAlert v-if="data.sub.cancellation" data-testid="cancelled-banner" color="warning" variant="subtle" icon="i-lucide-calendar-x" :title="t('subscription.cancel.endsTitle', { lastDay: formatDate(dayBefore(data.sub.cancellation.effective_on), 'Asia/Riyadh') })" :description="t('subscription.cancel.endsBody')" />
         <SharedRecordSection v-if="data.sub.cancellation || data.sub.cancellable" variant="panel" :title="t('subscription.cancel.title')">
-          <SubscriptionCancelPanel :cancellation="data.sub.cancellation ?? null" :cancellable="data.sub.cancellable ?? false" :renewal-on="data.sub.renewal_at" :can-manage="can('subscription.manage')"
+          <SubscriptionCancelPanel :cancellation="data.sub.cancellation ?? null" :cancellable="data.sub.cancellable ?? false" :renewal-on="data.sub.renewal_at" :can-manage="can('subscription.manage')" :vendor-support="vendorSupport"
             :pending="cancelBusy" :hydrated="hydrated" :error="cancelError" @cancel="changeCancellation('cancel', $event)" @resume="changeCancellation('resume')" />
         </SharedRecordSection>
+        <ShellTeamRequestEntry :kinds="requestKinds" />
         <SharedRecordSection variant="panel" :title="t('subscription.paymentMethod.title')" data-testid="payment-method">
           <SubscriptionPaymentMethodPanel :card="data.sub.auto_renew.payment_method" :auto-renew="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :pending="removeBusy" :hydrated="hydrated" :remove-failure="removeFailure" @remove="removeCard">
-            <SubscriptionAutoRenewControl :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
+            <SubscriptionAutoRenewControl :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :vendor-support="vendorSupport" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
             <UAlert v-if="arError" color="error" variant="subtle" :title="t('errors.generic')" />
           </SubscriptionPaymentMethodPanel>
         </SharedRecordSection>

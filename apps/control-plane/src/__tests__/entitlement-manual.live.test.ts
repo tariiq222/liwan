@@ -15,6 +15,7 @@ import { runSubscriptionReconfigure } from '../shared/subscription-reconfigure.j
 import type { Config } from '../config.js'
 import { createCommercialScheduler } from '../commercial/scheduler.js'
 import { generateRenewals } from '../commercial/renewals.js'
+import { expireTrials } from '../commercial/trial-expiry.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { acceptQuote } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
@@ -152,7 +153,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
   it('refuses a busy billing tenant with the switch error unchanged and keeps billing\'s renewal', async () => {
     const t = await billingTenant()
     await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
-      VALUES($1,$2,$3,$4,repeat('a',64),'test',1,'busy','queued')`, [randomUUID(), t.tenantId, randomUUID(), { operation: 'reconfigure', authority: {} }])
+      VALUES($1,$2,$3,$4,repeat('a',64),'test',1,'busy','queued')`, [randomUUID(), t.tenantId, randomUUID(), { operation: 'reconfigure', requestId: randomUUID(), authority: {} }])
     await expect(grant(t.tenantId, { replaces: 'billing' })).rejects.toThrow('entitlement_source_switch_busy')
     await expect(grant(t.tenantId, { replaces: 'billing', dryRun: true })).rejects.toThrow('entitlement_source_switch_busy')
     expect((await source(t.tenantId)).source).toBe('billing')
@@ -221,6 +222,48 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     expect((await source(tenant)).applied_release_id).toBe(rows[1].id)
   })
 
+  describe('a grant repeated on another catalog release', () => {
+    const newestSolution = async () => (await pool.query('SELECT e.solution FROM catalog_releases r JOIN catalog_entries e ON e.version=r.catalog_version ORDER BY r.created_at DESC,r.id LIMIT 1')).rows[0].solution
+    /** Publishes the solution as a release of its own, with a version and an id of its own: the newest one from now on. */
+    async function publishRelease(solution: unknown) {
+      const version = `manual-${randomUUID()}`
+      await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)", [randomUUID(), version, solution, randomUUID().replaceAll('-', '').repeat(2)])
+      expect((await client(pool)('POST', '/catalog/releases', { catalog_version: version, reason: 'Another release' })).status).toBe(201)
+    }
+
+    it('is already queued, then already granted, when only the id of the release and so the digest differ', async () => {
+      const tenant = await seedTenant(pool, 'manual')
+      const first = await grant(tenant, { apps: ['crm'] })
+      await publishRelease(await newestSolution())
+      expect((await grant(await seedTenant(pool, 'manual'), { apps: ['crm'], dryRun: true })).digest).not.toBe(first.digest)
+      expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'already_queued', digest: first.digest })
+      expect(await deliver(tenant)).toMatchObject({ state: 'verified' })
+      expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'already_granted', digest: first.digest })
+      expect(await releases(tenant)).toHaveLength(1)
+      expect(await jobs(tenant)).toHaveLength(1)
+      expect(await audits(tenant)).toHaveLength(1)
+      expect(await grant(tenant, { apps: ['crm', 'people'] })).toMatchObject({ outcome: 'granted' })
+    })
+
+    it.each<[string, (solution: any) => void]>([
+      ['feature', solution => { solution.tiers.find((tier: any) => tier.id === 'crm').features.push('boolean:crm.fixture_extra') }],
+      ['limit', solution => { solution.tiers.find((tier: any) => tier.id === 'crm').features.push('limit:crm.fixture_limit:7') }],
+      ['module', solution => { solution.base_modules.push('liwan_fixture_extra') }],
+    ])('is another grant, queued or applied, when the release has one more %s', async (_name, edit) => {
+      const tenant = await seedTenant(pool, 'manual')
+      await grant(tenant, { apps: ['crm'] })
+      const solution = await newestSolution(), edited = structuredClone(solution)
+      edit(edited)
+      await publishRelease(edited)
+      try {
+        await expect(grant(tenant, { apps: ['crm'] })).rejects.toThrow('a delivery to this tenant is queued')
+        expect(await deliver(tenant)).toMatchObject({ state: 'verified' })
+        expect(await grant(tenant, { apps: ['crm'] })).toMatchObject({ outcome: 'granted' })
+        expect(await releases(tenant)).toHaveLength(2)
+      } finally { await publishRelease(solution) }
+    })
+  })
+
   it('refuses a changed grant while the previous delivery is in flight', async () => {
     const tenant = await seedTenant(pool, 'manual')
     await grant(tenant, { apps: ['crm'] })
@@ -244,7 +287,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     await deliver(tenant)
     await grant(tenant, { apps: ['crm', 'people'] })
     await pool.query("UPDATE shared_jobs SET state='failed' WHERE id=$1", [(await jobs(tenant)).at(-1)!.id])
-    expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'granted', digest: first.digest, apps: ['crm'], replaced: null })
+    expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'granted', digest: first.digest, apps: ['crm'], replaced: null, endedTrial: null, stoppedRenewal: false, stoppedAutoRenew: false, liftedNonPayment: false })
     const rows = await releases(tenant)
     expect(rows.map(r => r.authorized)).toEqual([true, false, true])
     expect(rows[2].applied_at).toBeNull()
@@ -344,11 +387,13 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       (await pool.query('SELECT id,source,authorized,applied_at FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows,
       (await pool.query('SELECT id,state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows,
       (await pool.query('SELECT count(*)::int AS n FROM entitlement_source_switches WHERE control_tenant_id=$1', [tenantId])).rows,
-      (await pool.query(`SELECT s.state,s.revision,s.renewal_at,s.trial_ends_at,
+      (await pool.query(`SELECT s.state,s.revision,s.renewal_at,s.trial_ends_at,s.renewal_failure,s.billing_blocked_at,
           (SELECT count(*)::int FROM orders o WHERE o.subscription_id=s.id) AS orders,
           (SELECT count(*)::int FROM invoices i WHERE i.subscription_id=s.id) AS invoices,
           (SELECT string_agg(l.state||':'||l.attempts,',') FROM free_base_locks l WHERE l.subscription_id=s.id) AS locks
         FROM subscriptions s WHERE s.tenant_id=$1`, [tenantId])).rows,
+      (await pool.query('SELECT action,subject FROM audit_events WHERE subject IN (SELECT id::text FROM subscriptions WHERE tenant_id=$1) ORDER BY created_at,id', [tenantId])).rows,
+      (await pool.query('SELECT kind,status,attempts FROM commercial_outbox WHERE aggregate_id IN (SELECT id::text FROM subscriptions WHERE tenant_id=$1) ORDER BY created_at,id', [tenantId])).rows,
     ])
 
     async function sweepEverything(failures: string[]) {
@@ -427,8 +472,12 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       const before = await Promise.all(tenants.map(entitlementOf))
       const failures: string[] = []
       await sweepEverything(failures)
+      // The trial job's failure names no subscription, so this one is also asked for alone: it throws for its own row.
+      expect(await expireTrials(pool, { now: later, subscription_id: trialing.subscription })).toEqual({ lapsed: [], deferred: [] })
       expect(await Promise.all(tenants.map(entitlementOf))).toEqual(before)
-      expect(failures.filter(failure => !failure.startsWith('vendor alert'))).toEqual([])
+      // The sweep covers the whole database, so only failures naming these workspaces count: other rows may fail their own jobs.
+      const own = [...tenants, renewing.subscription, locked.subscription, trialing.subscription]
+      expect(failures.filter(failure => !failure.startsWith('vendor alert') && own.some(id => failure.includes(id)))).toEqual([])
       expect((await pool.query("SELECT count(*)::int AS n FROM shared_jobs WHERE control_tenant_id=ANY($1::uuid[]) AND payload->'authority'->>'commercial_valid_until' IS NOT NULL", [tenants])).rows[0].n).toBe(0)
       for (const tenant of tenants) expect(JSON.parse(await entitlementOf(tenant))[0][0]).toMatchObject({ source: 'manual', status: 'active' })
     }, 120_000)

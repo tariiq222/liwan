@@ -16,6 +16,7 @@ import { SHORTCUT_AUDIT_TONE } from '@/composables/inbox/inboxTikTokShortcuts'
 import {
   useDeleteInboxChannel, useInboxChannel, useInboxChannelAccounts, useInboxDepartments, usePatchInboxChannel, useSyncInboxTemplates, useTestInboxChannel,
 } from '@/composables/inbox/useInboxSettings'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // Channel status and settings. The sending account stays fixed, and a Twilio channel can link a Meta management account.
 const route = useRoute()
@@ -23,7 +24,7 @@ const { t, locale } = useI18n()
 const { providerText } = useInboxProviderError()
 const hydrated = useHydrated()
 const toast = useToast()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -31,11 +32,15 @@ const id = computed(() => {
 const backTo = '/settings/apps/inbox#channels'
 const query = useInboxChannel(id)
 const channel = query.data
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
+// Support may name a channel's first department, but neither change one it has nor delete that channel.
+const departmentLocked = computed(() => supportLocked.value && !!channel.value?.department)
 const departments = useInboxDepartments()
 const { mutate: patch, isPending: patching } = usePatchInboxChannel(() => id.value ?? 0)
 const { mutate: test, isPending: testing } = useTestInboxChannel(() => id.value ?? 0)
 const { mutate: sync, isPending: syncing } = useSyncInboxTemplates(() => id.value ?? 0)
 const { mutate: remove, isPending: removing } = useDeleteInboxChannel()
+const readable = computed(() => canView('inbox.channels.manage'))
 const manage = computed(() => can('inbox.channels.manage'))
 const catalogOn = useInboxCatalogEnabled()
 const templatesOn = useInboxTemplatesEnabled()
@@ -85,7 +90,7 @@ const metaDirty = computed(() => isTwilio.value && (metaConnection.value !== sav
 const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || department.value !== String(channel.value.department?.id ?? NONE)))
 const details = computed(() => InboxChannelPatchSchema.safeParse({
   name: name.value.trim(),
-  department_id: department.value === NONE ? null : Number(department.value),
+  ...(departmentLocked.value ? {} : { department_id: department.value === NONE ? null : Number(department.value) }),
   ...(metaDirty.value ? {
     meta_connection_id: metaConnection.value === NONE ? null : Number(metaConnection.value),
     meta_phone_number_id: metaConnection.value === NONE ? null : metaPhone.value.trim(),
@@ -157,17 +162,17 @@ function confirmDelete() {
     :error="id === null ? { status: 404 } : query.error.value"
     @retry="hydrated && query.refetch()"
   >
-    <template v-if="channel && manage" #actions>
-      <UButton color="neutral" variant="outline" icon="i-lucide-plug-zap" :loading="testing" :disabled="busy" :label="t('inbox.settings.channels.test')" data-testid="inbox-channel-test" @click="runTest" />
+    <template v-if="channel && readable" #actions>
+      <UButton v-if="manage" color="neutral" variant="outline" icon="i-lucide-plug-zap" :loading="testing" :disabled="busy" :label="t('inbox.settings.channels.test')" data-testid="inbox-channel-test" @click="runTest" />
       <UButton v-if="!isTikTok && templatesOn" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.templates.title')" data-testid="inbox-channel-templates" />
       <UButton v-if="canManageMeta && flowsOn" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.flows.title')" data-testid="inbox-channel-flows" />
-      <UButton v-if="!isTikTok && can('inbox.automation.manage')" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel?.id}`" :disabled="busy" :label="t('inbox.automation.messages.title')" data-testid="inbox-channel-automation" />
+      <UButton v-if="!isTikTok && canView('inbox.automation.manage')" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel?.id}`" :disabled="busy" :label="t('inbox.automation.messages.title')" data-testid="inbox-channel-automation" />
       <UButton v-if="!isTikTok && manageTemplates" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="busy" :label="t('inbox.settings.channels.syncTemplates')" data-testid="inbox-channel-sync" @click="runSync" />
     </template>
 
     <template v-if="channel">
-      <InboxChannelTabs v-if="manage" :channel-id="channel.id" :kind="channel.kind" />
-      <InboxChannelFailedDeliveries v-if="manage && isTikTok" :channel-id="channel.id" />
+      <InboxChannelTabs v-if="readable" :channel-id="channel.id" :kind="channel.kind" />
+      <InboxChannelFailedDeliveries v-if="readable && isTikTok" :channel-id="channel.id" :readonly="!manage" />
       <UAlert v-if="channel.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.settings.channels.lastError')" :description="channelError" data-testid="inbox-channel-error" />
 
       <UAlert
@@ -201,8 +206,8 @@ function confirmDelete() {
             <UFormField :label="t('inbox.settings.name')" required>
               <UInput v-model="name" class="w-full" maxlength="128" :disabled="busy" data-testid="inbox-channel-edit-name" />
             </UFormField>
-            <UFormField :label="t('inbox.settings.channels.department')" :description="t('inbox.settings.channels.departmentHint')">
-              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy" />
+            <UFormField :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
+              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy || departmentLocked" data-testid="inbox-channel-edit-department" />
             </UFormField>
             <template v-if="isTwilio">
               <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
@@ -218,8 +223,8 @@ function confirmDelete() {
         </SharedRecordSection>
       </form>
 
-      <InboxTwilioWebhook v-if="manage && isTwilio" :url="channel.twilio_webhook_url ?? null" />
-      <InboxChannelCommerceSection v-if="canManageMeta && catalogOn && manage" :channel-id="channel.id" :manage="can('inbox.catalog.manage')" />
+      <InboxTwilioWebhook v-if="readable && isTwilio" :url="channel.twilio_webhook_url ?? null" />
+      <InboxChannelCommerceSection v-if="canManageMeta && catalogOn && readable" :channel-id="channel.id" :manage="can('inbox.catalog.manage')" />
 
       <InboxChannelOpportunityMode v-if="manage" :channel-id="channel.id" />
 
@@ -230,8 +235,8 @@ function confirmDelete() {
             <UButton type="button" color="neutral" variant="outline" :disabled="busy" :label="channel.state === 'disabled' ? t('inbox.settings.channels.enable') : t('inbox.settings.channels.disable')" data-testid="inbox-channel-toggle" @click="toggleEnabled" />
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <p class="min-w-0 flex-1 text-sm text-muted">{{ t('inbox.settings.channels.deleteHint') }}</p>
-            <UButton type="button" color="error" variant="outline" :disabled="busy || confirmingDelete" :label="t('inbox.settings.channels.delete')" data-testid="inbox-channel-delete" @click="confirmingDelete = true" />
+            <p class="min-w-0 flex-1 text-sm text-muted">{{ departmentLocked ? supportReason : t('inbox.settings.channels.deleteHint') }}</p>
+            <UButton type="button" color="error" variant="outline" :disabled="busy || confirmingDelete || departmentLocked" :label="t('inbox.settings.channels.delete')" data-testid="inbox-channel-delete" @click="confirmingDelete = true" />
           </div>
           <SharedInlineConfirm
             v-if="confirmingDelete"

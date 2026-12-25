@@ -1,8 +1,8 @@
 # Edge block for the payment provider webhook. The stack (deploy/stack/compose.yml, `LIWAN_STACK_COMMERCIAL_EDGE=true`) mounts this file into the proxy and
 # deploy/stack/Caddyfile imports it, so there is one copy. The same toggle joins the edge to the control API's own edge network
-# (LIWAN_CONTROL_EDGE_NETWORK, which the web tier is not on) and mounts the CA. The edge forwards EXACTLY ONE route of the control plane
-# to the internet: the Moyasar event. Everything else on this host answers 404, so the API is not public. The web tier and the
-# vendor console reach the API on their own internal networks, not through this host.
+# (LIWAN_CONTROL_EDGE_NETWORK, which the web tier is not on) and mounts the CA. This host forwards EXACTLY ONE route of the control plane
+# to the internet: the Moyasar event. Everything else on it answers 404, so the API is not public. The Liwan instance's calls have a host
+# of their own (Caddyfile.platform.snippet); the web tier and the vendor console reach the API on their own internal networks.
 # The event carries its own proof (MOYASAR_WEBHOOK_SECRET, checked by the adapter, then the payment is re-read from Moyasar).
 # Put the full URL https://{$CONTROL_WEBHOOK_DOMAIN}/v1/commercial/payment-events/moyasar in the Moyasar dashboard.
 # The scheme prefix and the reserved default follow the other optional sites of the shared Caddyfile: an unset

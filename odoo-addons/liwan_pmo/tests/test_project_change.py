@@ -213,6 +213,22 @@ class TestProjectChange(LiwanPmoCase):
         self.project.liwan_sponsor_id = self.admin
         self.assertEqual(self._act(change_id, 'approve', login='api_chg_admin').status_code, 200)
 
+    def test_vendor_support_as_the_sponsor_decides_no_change(self):
+        waiting = self._in_state('submitted')
+        change = self._create()
+        support = new_test_user(
+            self.env, login='api_chg_support', password='api_chg_support_pass_123', groups='liwan_core.group_vendor_support',
+        )
+        self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(support, 'pmo.projects.read'))
+        self.project.liwan_sponsor_id = support
+        self.assertEqual(self._act(change['id'], 'submit').status_code, 422)
+        for action in ('approve', 'reject'):
+            response = self._act(waiting, action, login='api_chg_support', body={'note': 'x'})
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'support_cannot_decide'), f'{action}: {response.text}')
+        shown = self._call('api_chg_support', 'GET', f'{self.base}/{waiting}').json()
+        self.assertFalse(shown['can_decide'])
+        self.assertEqual(self.env['liwan.project.change'].browse(waiting).state, 'submitted')
+
     def test_manager_who_is_the_sponsor_decides_on_submit(self):
         self.project.liwan_sponsor_id = self.manager
         created = self._call('api_mgr', 'POST', self.base, {'title': 'My own call'}).json()
@@ -424,6 +440,18 @@ class TestProjectChange(LiwanPmoCase):
         created = self._call('api_mgr', 'POST', self.base, {'title': 'Self'}).json()
         self._act(created['id'], 'submit', login='api_mgr')
         self.assertEqual(self._bell('api_mgr'), [])
+
+    def test_vendor_support_gets_neither_the_review_nor_the_decision_bell(self):
+        support = new_test_user(self.env, login='change_bell_support', groups='liwan_core.group_vendor_support')
+        change = self.env['liwan.project.change'].with_user(support).create({'title': 'By support', 'project_id': self.project.id})
+        change._liwan_submit()
+        self.assertEqual([row['kind'] for row in self._bell('api_chg_sponsor')], ['change_review'])
+        change.with_user(self.sponsor)._liwan_approve()
+        self.assertEqual(change.state, 'approved')
+        change.with_user(self.manager)._liwan_deliver_change('change_review', 'change_review', support.with_user(self.manager), 'Body')
+        self.assertFalse(self.env['mail.notification'].search_count([
+            ('res_partner_id', '=', support.partner_id.id), ('mail_message_id.liwan_notification', '=', True),
+        ]))
 
     # --- categories --------------------------------------------------------------------------
     def test_every_company_has_the_five_seeded_categories(self):

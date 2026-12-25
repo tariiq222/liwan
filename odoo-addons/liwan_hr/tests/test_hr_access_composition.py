@@ -108,14 +108,34 @@ class TestHrAccessComposition(TransactionCase):
         self.assertFalse(self.env.ref('liwan_core.group_hr_manager', raise_if_not_found=False))
         self.assertEqual(self._keys('liwan_hr.role_hr_manager') & set(HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS), set(HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS))
         self.assertTrue(self._keys('liwan_core.role_employee') >= EMPLOYEE_HR_PERMISSIONS)
-        self.assertEqual(self._keys('liwan_core.role_vendor_support') & HR_PERMISSIONS, {'hr.leave.config'})
 
-    def test_hr_area_capabilities_reach_only_the_hr_manager(self):
+    def test_hr_area_capabilities_reach_the_hr_manager_and_not_the_employee(self):
         self.assertEqual(self._keys('liwan_hr.role_hr_manager') & HR_AREA_PERMISSIONS, HR_AREA_PERMISSIONS)
-        # Vendor support holds no area capability and none of the private ones (warnings, insurance).
-        self.assertFalse(self._keys('liwan_core.role_vendor_support') & HR_AREA_PERMISSIONS)
-        self.assertFalse(self._keys('liwan_core.role_vendor_support') & PRIVATE_HR_PERMISSIONS)
         self.assertFalse(self._keys('liwan_core.role_employee') & HR_AREA_PERMISSIONS)
+
+    def test_vendor_support_holds_every_hr_capability_but_claiming_expenses(self):
+        owned = {key for key, item in self.service._liwan_capability_map().items() if item['owner'] == 'liwan_hr'}
+        expected = owned - {'hr.expenses.submit'}
+        self.assertLessEqual(PAYROLL_PERMISSIONS | PRIVATE_HR_PERMISSIONS, expected)
+        grants = self.service._liwan_builtin_role_grants()['liwan_core.role_vendor_support']
+        self.assertEqual(grants & owned, expected)
+        self.assertIn('operations.requests.read', grants)
+        self.assertEqual(self._keys('liwan_core.role_vendor_support') & owned, expected)
+        vendor = self.env.ref('liwan_core.group_vendor_support')
+        implied = {
+            permission.key for permission in self.Permission.search([('key', 'in', sorted(owned))])
+            if self.env.ref(permission.group_xmlid) in vendor.implied_ids
+        }
+        self.assertEqual(implied, expected)
+
+    def test_vendor_support_reaches_no_manager_group_and_no_payroll_engine_group(self):
+        implied = self.env.ref('liwan_core.group_vendor_support').all_implied_ids
+        for xmlid in (
+            'liwan_core.group_employee', 'liwan_hr.group_hr_manager', 'hr.group_hr_manager',
+            'hr_holidays.group_hr_holidays_manager', 'hr_recruitment.group_hr_recruitment_manager',
+            'payroll.group_payroll_user', 'payroll.group_payroll_manager',
+        ):
+            self.assertNotIn(self.env.ref(xmlid), implied, xmlid)
 
     def test_payroll_offboarding_officer_settles_a_leaver_and_nothing_wider(self):
         role = self.env.ref('liwan_hr.role_payroll_offboarding_officer')
@@ -177,9 +197,6 @@ class TestHrAccessComposition(TransactionCase):
             self.assertEqual(features[key]['module'], 'liwan_hr')
 
     def test_hr_links_reach_core_groups_and_rules(self):
-        vendor = self.env.ref('liwan_core.group_vendor_support')
-        self.assertNotIn(self.env.ref('liwan_hr.group_hr_manager'), vendor.all_implied_ids)
-        self.assertIn(self.env.ref('liwan_hr.group_cap_hr_leave_config'), vendor.all_implied_ids)
         rule = self.env.ref('liwan_core.rule_access_users_company')
         self.assertIn(self.env.ref('liwan_hr.group_cap_hr_employees_archive'), rule.groups)
         self.assertIn(

@@ -22,13 +22,16 @@ permissions:
   contents: read
 
 # Draft events have their own group: a late draft event must not cancel a ready run.
-# A newer push to a ready PR cancels its older ready run. On main a running run always finishes (cancelling it left
-# main with no completed run while merges kept coming); GitHub keeps only the newest pending main run, and
-# that commit contains every earlier merge. A manual run has its own group. Each merge-queue entry
-# has its own gh-readonly-queue ref, so its run is never cancelled by another entry.
+# A newer push to a ready PR cancels its older ready run, and a newer push to main cancels the older main run. A
+# stretch of quick merges can therefore leave main with no completed push run; that is accepted to free runners:
+# the newest commit contains every earlier merge, so its run checks the whole tree, though not what a cancelled run
+# would have compared with its base (docs/agents/integration-rules.md, "GitHub protection policy"). A superseded main run still runs ci-result (`if: always()`),
+# which fails; main-alert ignores it, because its commit is no longer the head of main. A manual run has its own
+# group, so no push cancels it. Each merge-queue entry has its own gh-readonly-queue ref, so its run is never
+# cancelled by another entry.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # The Postgres service container is ephemeral and reachable only from its own job, so these are throwaway values.
 env:
@@ -73,6 +76,12 @@ jobs:
           base="${PULL_REQUEST_BASE:-${MERGE_GROUP_BASE:-$PUSH_BEFORE}}"
           if [ -z "$base" ] || [ -z "${base//0/}" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             base=origin/main
+          fi
+          # A manual full run of main is release evidence like a push run, so its policy checks compare with the
+          # previous head of main (the first parent of the merge commit); origin/main would be the commit itself.
+          # The ref name is what the release gate reads (head_branch), so a tag named main is covered too.
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL" = true ] && [ "$GITHUB_REF_NAME" = main ]; then
+            base="$(git rev-parse --verify 'HEAD^1')"
           fi
           # A pull request or merge-queue entry skips the slow stages and tests only the Odoo modules the
           # change affects; every other event (push to main, dispatch) keeps the whole matrix.
@@ -126,7 +135,7 @@ jobs:
 
   # One job, one stage: the parts of deploy/ci/static.sh run in parallel as the matrix, and the job (so ci-result)
   # passes only when every part passes; fail-fast is off so a red run reports every failing part. A documentation-only
-  # pull request runs its light checks in the policies part and nothing in the other.
+  # pull request runs its light checks in the policies part and nothing in the others.
   static:
     name: static (${{ matrix.part }})
     needs: scope
@@ -136,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [policies, tests]
+        part: [policies, deploy, deploy-restore, deploy-restore-upgrade, deploy-slow, tests]
     env:
       CI_BASE_REF: ${{ needs.scope.outputs.base }}
     steps:
@@ -156,9 +165,12 @@ jobs:
         if: steps.profile.outputs.mode == 'docs' && matrix.part == 'policies'
         run: bash deploy/ci/lib/docs-static.sh
       # Only the tests part drives Chromium (two web tests in npm test); the policies part also runs the web type check.
+      # The deploy parts run Python tests that start plain Node scripts, so they need Node but no npm package.
       - uses: ./.github/actions/setup
         if: steps.profile.outputs.mode != 'docs'
         with:
+          npm-ci: ${{ startsWith(matrix.part, 'deploy') && 'false' || 'true' }}
+          npm-cache: ${{ startsWith(matrix.part, 'deploy') && 'false' || 'true' }}
           playwright: ${{ matrix.part == 'tests' && 'true' || 'false' }}
           python: 'true'
       - name: Python tools
@@ -171,10 +183,11 @@ jobs:
         with:
           path: ~/.cache/liwan-semgrep-rules
           key: semgrep-rules-${{ hashFiles('tools/semgrep_rules.lock.json') }}
-      # The policies tests build a cluster from deploy/ai/tenant_schema.sql, which creates the vector
-      # extension; the runner's PostgreSQL 16 packages do not carry its control file.
+      # The tools/shared_saas_lifecycle tests (policies part) and the copy upgrade tests (deploy-restore-upgrade part) build a cluster
+      # from deploy/ai/tenant_schema.sql, which creates the vector extension; the runner's PostgreSQL 16 packages do not carry its
+      # control file.
       - name: Postgres extensions
-        if: matrix.part == 'policies' && !(steps.profile.outputs.mode == 'docs')
+        if: (matrix.part == 'policies' || matrix.part == 'deploy-restore-upgrade') && !(steps.profile.outputs.mode == 'docs')
         run: |
           sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
           sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
@@ -281,7 +294,7 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo')
     runs-on: ubuntu-24.04
-    # A heavy module is divided by test file; the limit is kept until the new shard times are measured.
+    # A heavy module is divided by test file; the limit is kept until the times of the twelve shards are measured.
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -315,7 +328,8 @@ jobs:
           extra: ${{ matrix.shard }}/${{ matrix.total }}|${{ needs.scope.outputs.odoo-modules }}
 
   # The rank-4 applications and rank-5 bridges of tools/arch_layers.json, packed into a few jobs by
-  # tools/app_isolation.py matrix: each run installs only its part of the product on a fresh scratch database.
+  # tools/app_isolation.py matrix: each run installs only its part of the product on a fresh scratch database. An
+  # application too heavy for one job runs as parts (module:k/N): each installs it alone and runs its share of the files.
   # A job runs every module of its group and fails at the end, so a red run reports every module that does
   # not stand on its own; fail-fast is off for the same reason.
   odoo-app-standalone:
@@ -324,7 +338,8 @@ jobs:
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo-app-standalone')
     runs-on: ubuntu-24.04
     # A group of five apps installs and tests five modules in one job, and overran thirty minutes on a slower runner.
-    # liwan_finance alone passed 60 minutes with vendor withholding (run 50193793196).
+    # liwan_finance alone passed 60 minutes with vendor withholding (run 50193793196); it is two parts now, and the limit
+    # is kept until their times are measured.
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -360,7 +375,7 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo-bridge')
     runs-on: ubuntu-24.04
-    # A group of five apps installs and tests five modules in one job, and overran thirty minutes on a slower runner.
+    # A job installs and tests every bridge of its group in turn; one group of 25 bridges took 58 to 59 minutes.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -452,6 +467,7 @@ jobs:
         with:
           node: 'true'
           npm-ci: 'false'
+          npm-cache: 'false'
           odoo: 'true'
       - name: Run the atomic restore drill
         run: |

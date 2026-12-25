@@ -13,6 +13,7 @@ from . import test_cheque_race
 from .test_cheque_pause import PauseCase
 from .test_cheque_periods import FIRST, PeriodCase
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+from odoo.addons.liwan_subscriptions.tests.common import billing_period
 
 SUSPENDED_END = 36
 
@@ -604,7 +605,7 @@ class TestIndependentBilledPeriod(PeriodCase):
 
     def test_a_seller_without_finance_rights_is_not_refused_on_an_overdue_suspension(self):
         actions = {
-            'activate': (lambda record: record._liwan_manual_settle('paid otherwise', 'activate'), 'active'),
+            'activate': (lambda record: record._liwan_manual_settle('paid otherwise', 'activate', *billing_period(self.today)), 'active'),
             'end': (lambda record: record._liwan_end('the customer left'), 'ended'),
             'edit': (lambda record: record._liwan_edit({'admin_name': 'Noura'}, 'new administrator'), 'suspended'),
         }

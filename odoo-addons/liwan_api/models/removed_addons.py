@@ -3,18 +3,31 @@
 
 The AI bridges ``liwan_<app>_ai`` are folded into their applications once the AI registries live in liwan_api, and the
 HR, documents, customer messages, appointments and sales bridges into their applications. A database installed before keeps the removed addon's module row (left ``to upgrade`` by ``-u``, which Odoo reports as an inconsistent
-state) and its ``ir.model.data`` rows. A later removal adds its name here and calls ``forget_removed_addons`` from the end
-migration of its version. A removed addon that owned data records (an ACL, a group) first hands their xml ids to the new
+state) and its ``ir.model.data`` rows. A later removal adds its name here with the liwan_api version whose end migration calls
+``forget_removed_addons`` for it: a database already at that version never runs the migration again. A removed addon that owned data records (an ACL, a group) first hands their xml ids to the new
 owner with ``hand_over_xml_ids``.
 """
 from odoo.exceptions import UserError
 
-REMOVED_ADDONS = (
-    'liwan_sales_ai', 'liwan_hr_ai', 'liwan_finance_ai', 'liwan_operations_ai', 'liwan_pmo_ai',
-    'liwan_crm_ai', 'liwan_tasks_ai', 'liwan_meetings_ai',
-    'liwan_access_hr', 'liwan_documents_hr', 'liwan_hr_operations', 'liwan_documents_pmo',
-    'liwan_inbox_payments', 'liwan_appointments_payments', 'liwan_sales_payments',
-)
+# {removed addon: the liwan_api version whose end migration forgets it}. The restore of a backup reads it without Odoo, as a plain dict
+# (deploy/restore/release_state.py).
+REMOVED_ADDONS = {
+    'liwan_sales_ai': '19.0.1.5.0',
+    'liwan_hr_ai': '19.0.1.5.0',
+    'liwan_finance_ai': '19.0.1.5.0',
+    'liwan_operations_ai': '19.0.1.5.0',
+    'liwan_pmo_ai': '19.0.1.5.0',
+    'liwan_crm_ai': '19.0.1.5.0',
+    'liwan_tasks_ai': '19.0.1.5.0',
+    'liwan_meetings_ai': '19.0.1.5.0',
+    'liwan_access_hr': '19.0.1.7.0',
+    'liwan_documents_hr': '19.0.1.7.0',
+    'liwan_hr_operations': '19.0.1.7.0',
+    'liwan_documents_pmo': '19.0.1.7.0',
+    'liwan_inbox_payments': '19.0.1.7.0',
+    'liwan_appointments_payments': '19.0.1.7.0',
+    'liwan_sales_payments': '19.0.1.8.0',
+}
 
 # The rows Odoo itself writes for an addon that only extends models (`_inherit`) and ships no data file.
 BOOKKEEPING_MODELS = (

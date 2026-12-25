@@ -91,7 +91,15 @@ async function withDeadline<T>(work: (signal: AbortSignal) => Promise<T>, ms: nu
   try { return await Promise.race([work(controller.signal), timeout, stopped]) } finally { clearTimeout(timer); stop?.removeEventListener('abort', onStop) }
 }
 
-async function recordLifecycle(pool: Pool, target: { tenant_id: string; database_name: string; registry_revision: string }, observed: NonNullable<UsageObservation['lifecycle']>, now: Date) {
+type BoundTarget = { tenant_id: string; database_name: string; registry_revision: string }
+/** Whether the workspace is still served by the binding it was selected with. */
+async function stillBound(pool: Pool, target: BoundTarget): Promise<boolean> {
+  const bound = await pool.query('SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true AND database_name=$2 AND registry_revision=$3',
+    [target.tenant_id, target.database_name, target.registry_revision])
+  return Boolean(bound.rowCount)
+}
+
+async function recordLifecycle(pool: Pool, target: BoundTarget, observed: NonNullable<UsageObservation['lifecycle']>, now: Date) {
   await transaction(pool, async client => {
     const subscription = (await client.query('SELECT * FROM subscriptions WHERE tenant_id=$1 FOR UPDATE', [target.tenant_id])).rows[0]
     const bound = await client.query(`SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled
@@ -134,7 +142,9 @@ async function recordLifecycle(pool: Pool, target: { tenant_id: string; database
  * collects at a time across workers (advisory lock; a second caller returns { locked: true }).
  * Nothing is recorded unless the observation names the bound database, is fresh, complete, and the
  * binding is unchanged after the observation. A manually suspended trial missing capabilities is only probed to seed its
- * fallback and records no usage. A rejected sample leaves the previous snapshot untouched. */
+ * fallback and records no usage. A rejected sample leaves the previous snapshot untouched.
+ * A workspace is found through its customer (customers.tenant_id). One whose customer has no billing subscription for it
+ * (`ai_only`) is observed for its AI balance alone: the sample and the lifecycle belong to billing, so neither is recorded. */
 export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunner; now?: () => Date; clock?: () => number; log?: (message: string) => void; limit?: number; timeout_ms?: number; budget_ms?: number; signal?: AbortSignal; busy?: (tenantId: string) => Promise<boolean> }) {
   const now = input.now ?? (() => new Date())
   const clock = input.clock ?? Date.now
@@ -146,18 +156,19 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
   try {
     if (!(await lock.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [USAGE_LOCK_CLASS, USAGE_LOCK_OBJECT])).rows[0].ok) return { ...result, locked: true }
     try {
-      const targets = (await pool.query(`SELECT x.tenant_id, x.database_name, x.registry_revision, x.capability_only FROM (
-          SELECT DISTINCT ON (b.control_tenant_id) s.tenant_id, b.database_name, b.registry_revision, st.status='suspended' AS capability_only
-          FROM subscriptions s
-          JOIN entitlement_state st ON st.control_tenant_id=s.tenant_id
-          JOIN tenants t ON t.id=s.tenant_id AND t.operations_enabled=true AND t.status NOT IN ('deleting','deleted')
-          JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
-          WHERE s.applied_revision_id IS NOT NULL AND (st.status='active'
-            OR (s.suspended_from='trialing' AND s.trial_ends_at IS NOT NULL AND s.target_revision_id IS NULL
-              AND (t.post_trial_supported IS NOT TRUE OR t.excess_supported IS NOT TRUE)))
-          ORDER BY b.control_tenant_id, s.id) x
+      const targets = (await pool.query(`SELECT x.tenant_id, x.database_name, x.registry_revision, x.capability_only, x.ai_only FROM (
+          SELECT c.tenant_id, b.database_name, b.registry_revision, st.status='suspended' AS capability_only, s.id IS NULL AS ai_only
+          FROM customers c
+          JOIN entitlement_state st ON st.control_tenant_id=c.tenant_id
+          JOIN tenants t ON t.id=c.tenant_id AND t.operations_enabled=true AND t.status NOT IN ('deleting','deleted')
+          JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND b.enabled=true AND NOT b.retired
+          LEFT JOIN subscriptions s ON s.customer_id=c.id AND s.tenant_id=c.tenant_id
+          WHERE (s.id IS NULL AND st.applied_release_id IS NOT NULL AND st.status='active')
+            OR (s.applied_revision_id IS NOT NULL AND (st.status='active'
+              OR (s.suspended_from='trialing' AND s.trial_ends_at IS NOT NULL AND s.target_revision_id IS NULL
+                AND (t.post_trial_supported IS NOT TRUE OR t.excess_supported IS NOT TRUE))))) x
         LEFT JOIN usage_collection_attempts a ON a.tenant_id=x.tenant_id
-        ORDER BY a.attempted_at ASC NULLS FIRST, x.tenant_id LIMIT $1`, [input.limit ?? DEFAULT_LIMIT])).rows as Array<{ tenant_id: string; database_name: string; registry_revision: string; capability_only: boolean }>
+        ORDER BY a.attempted_at ASC NULLS FIRST, x.tenant_id LIMIT $1`, [input.limit ?? DEFAULT_LIMIT])).rows as Array<{ tenant_id: string; database_name: string; registry_revision: string; capability_only: boolean; ai_only: boolean }>
       const deadline = clock() + (input.budget_ms ?? BUDGET_MS)
       for (const target of targets) {
         if (clock() >= deadline || input.signal?.aborted) break
@@ -168,26 +179,29 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
         try {
           // The attempt is recorded before observing, so a hang or failure still moves the tenant to the back.
           await pool.query('INSERT INTO usage_collection_attempts(tenant_id,attempted_at) VALUES($1,clock_timestamp()) ON CONFLICT (tenant_id) DO UPDATE SET attempted_at=excluded.attempted_at', [target.tenant_id])
+          // The list may be older than a route closed since: nothing is started in a workspace that is no longer served.
+          if (!await stillBound(pool, target)) { result.skipped++; continue }
           const raw = await withDeadline(signal => input.runner({ tenant_id: target.tenant_id, database: target.database_name, signal }),
             Math.max(1, Math.min(input.timeout_ms ?? PER_TENANT_MS, deadline - clock())), input.signal)
           const observed = acceptObservation(raw, target.database_name, now())
           if (!observed) { result.skipped++; continue }
-          const still = await pool.query('SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true AND database_name=$2 AND registry_revision=$3',
-            [target.tenant_id, target.database_name, target.registry_revision])
-          if (!still.rowCount) { result.skipped++; continue }
+          if (!await stillBound(pool, target)) { result.skipped++; continue }
           if (target.capability_only) {
             if (observed.lifecycle) await recordLifecycle(pool, target, observed.lifecycle, now())
             continue
           }
-          await recordUsage(pool, { tenant_id: target.tenant_id, observed_at: new Date(observed.observed_at), metrics: observed.usage, limit_gates: observed.limit_gates, excess: observed.lifecycle?.excess, source: 'odoo.observe' })
-          result.recorded++
-          if (observed.lifecycle) await recordLifecycle(pool, target, observed.lifecycle, now()).catch(error =>
-            log(`tenant ${target.tenant_id}: trial capability: ${error instanceof Error ? error.message : 'observation_failed'}`))
+          if (!target.ai_only) {
+            await recordUsage(pool, { tenant_id: target.tenant_id, observed_at: new Date(observed.observed_at), metrics: observed.usage, limit_gates: observed.limit_gates, excess: observed.lifecycle?.excess, source: 'odoo.observe' })
+            result.recorded++
+            if (observed.lifecycle) await recordLifecycle(pool, target, observed.lifecycle, now()).catch(error =>
+              log(`tenant ${target.tenant_id}: trial capability: ${error instanceof Error ? error.message : 'observation_failed'}`))
+          }
           // The level-triggered check: what the tenant holds against the ledger. A failure here must not lose the sample.
           if (observed.ai) await sweepAi(pool, target, observed.ai, log).catch(error => log(`tenant ${target.tenant_id}: ai sweep: ${error instanceof Error ? error.message : 'sweep_failed'}`))
         } catch (error) {
           result.skipped++
-          log(`tenant ${target.tenant_id}: ${error instanceof Error ? error.message : 'observe_failed'}`)
+          // A workspace closed or moved after the targets were read was not there to observe: that is no failure of it. A check that cannot be made hides nothing.
+          if (await stillBound(pool, target).catch(() => true)) log(`tenant ${target.tenant_id}: ${error instanceof Error ? error.message : 'observe_failed'}`)
         }
       }
       return result

@@ -2,7 +2,7 @@
 {
     'name': 'liwan Purchasing',
     'summary': 'liwan platform: the Purchasing application — /api/v1/purchase orders, receiving and settings',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',

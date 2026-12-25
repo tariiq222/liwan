@@ -29,6 +29,7 @@ class LiwanChatService(models.AbstractModel):
 
     @api.model
     def _liwan_is_internal_chat_user(self, user):
+        """Whether USER chats in this company. Vendor support does not: it administers the chat settings only."""
         if (
             not user
             or not user.active
@@ -37,9 +38,11 @@ class LiwanChatService(models.AbstractModel):
             or self.env.company not in user.company_ids
         ):
             return False
+        access_service = self.env['liwan.access.service']
+        if access_service._liwan_is_vendor_support(user):
+            return False
         if user.has_group('liwan_core.group_employee'):
             return True
-        access_service = self.env['liwan.access.service']
         keys = access_service._liwan_capability_keys(user, company=self.env.company)
         if keys:
             return True
@@ -71,11 +74,9 @@ class LiwanChatService(models.AbstractModel):
             '%s IN (SELECT user_id FROM liwan_access_assignment WHERE company_id = %s)',
             SQL.identifier(alias, 'id'), company_id,
         ))
-        granted = assigned | Domain('all_group_ids', 'in', [
-            self.env.ref('liwan_core.group_employee').id,
-            self.env.ref('liwan_core.group_vendor_support').id,
-        ])
-        eligible = Domain(self._liwan_eligible_user_domain())
+        granted = assigned | Domain('all_group_ids', 'in', self.env.ref('liwan_core.group_employee').ids)
+        support = self.env['liwan.access.service']._liwan_vendor_support_users()
+        eligible = Domain(self._liwan_eligible_user_domain()) & Domain('id', 'not in', support.ids)
         # An account that roles do not manage holds keys through legacy groups that each application reads in
         # Python, and only in its home company. Just those left over are asked one by one.
         legacy = self._liwan_internal_users(self.env['res.users'].search(
@@ -158,15 +159,18 @@ class LiwanChatService(models.AbstractModel):
 
     @api.model
     def _liwan_last_comments(self, channels):
-        if not channels:
-            return {}
-        messages = self.env['mail.message'].search(
-            self._liwan_comment_domain(channels.ids),
-            order='id desc',
-        )
+        """Return ``{channel_id: newest_comment}`` for ``channels``, omitting channels with no comment."""
+        # mail.message._search (used by _read_group too) scans every matching row for access checks; limit=1 per channel bounds SQL.
+        Message = self.env['mail.message']
         last = {}
-        for message in messages:
-            last.setdefault(message.res_id, message)
+        for channel in channels:
+            message = Message.search(
+                self._liwan_comment_domain([channel.id]),
+                order='id desc',
+                limit=1,
+            )
+            if message:
+                last[channel.id] = message
         return last
 
     @api.model

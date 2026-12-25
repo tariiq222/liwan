@@ -19,6 +19,10 @@ class PeriodCase(PauseCase):
     def offset(self, day):
         return (day - self.START).days
 
+    def days(self, period):
+        """The first and the last day of ``period``, given as offsets."""
+        return tuple(map(self.on_day, period))
+
     def billed_periods(self, subscription):
         """The periods billed so far in order, as days, each checked to have one invoice of its own."""
         charges = subscription.charge_ids.sorted('sequence')
@@ -190,7 +194,7 @@ class TestLiveRows(PeriodCase):
                     if way == 'card':
                         self.pay_on(subscription, 33)
                     else:
-                        subscription.with_user(self.manager)._liwan_manual_settle('agreed', 'activate')
+                        subscription.with_user(self.manager)._liwan_manual_settle('agreed', 'activate', *self.days(FIRST))
                         self.env.invalidate_all()
                 self.assert_paid_until(subscription, 30)
                 self.assertFalse(subscription.anchor_date)
@@ -266,7 +270,7 @@ class TestSuspendedRows(PeriodCase):
                     self.pay_on(subscription, 40)
                 else:
                     self.today = self.on_day(40)
-                    subscription.with_user(self.manager)._liwan_manual_settle('agreed', 'activate')
+                    subscription.with_user(self.manager)._liwan_manual_settle('agreed', 'activate', *self.days(FIRST))
                     self.env.invalidate_all()
                 self.assert_paid_until(subscription, 30)
                 self.assertEqual((subscription.renewal_date, subscription.anchor_date), (self.today, self.today))

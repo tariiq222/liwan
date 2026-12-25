@@ -403,11 +403,14 @@ describe('admin input schemas and fail-closed security fields', () => {
       'company.branding_changed',
       'company.vat_registration_changed',
       'employee.archived_access_disabled',
+      'employee.archived_access_kept',
       'role.created',
       'role.updated',
       'role.disabled',
       'role.enabled',
       'role.deleted',
+      'support.approval_settings_changed',
+      'support.line_credentials_issued',
       'migration.legacy_admin_preserved',
     ])
     expect(AuditActionSchema.parse('user.password_reset')).toBe('user.password_reset')

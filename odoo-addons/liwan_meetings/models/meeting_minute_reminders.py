@@ -4,6 +4,8 @@ from datetime import timedelta
 
 from odoo import api, fields, models
 
+from .support_recipients import without_vendor_support
+
 
 class LiwanMeetingMinuteReminders(models.Model):
     _inherit = 'liwan.meeting.minute'
@@ -11,7 +13,7 @@ class LiwanMeetingMinuteReminders(models.Model):
     def _liwan_notify_partners(self, partners, kind, body, key=None):
         self.ensure_one()
         service = self.env['liwan.notify.service']
-        for partner in partners:
+        for partner in without_vendor_support(partners):
             # The per-recipient suffix keeps the pre-split key format, so a
             # producer that runs again after an upgrade delivers nothing new.
             service._liwan_deliver(

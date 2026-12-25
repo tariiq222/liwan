@@ -138,8 +138,9 @@ The pause of the grace ends with the billed period at the latest; the pause of a
   be lifted there.
 - `P` is **touched** once a cheque paused its grace, even for part of a day. The mark is on the charge and stays. A pause of the
   suspension does not touch, nor does a cheque recorded after `E` or past its date: it pauses no grace.
-- **FULL**: the payment pays for `P` with its own dates, however late. **RESTART**: the paid period starts on `T` and `N` follows
-  it, as without a cheque.
+- **FULL**: the payment pays for `P` with its own dates, however late. By hand the request names those dates (`settle_period` of the
+  detail shows them), so the same request sent again is refused (409 `period_changed`) and never covers `N`.
+  **RESTART**: the paid period starts on `T` and `N` follows it, as without a cheque.
 - Two dates on the charge: `liwan_clock_resumes_on` (grace; set means touched) and `liwan_suspension_resumes_on` (suspension; the
   days it already paused, which Finance forgets when a cheque bounces). Neither replaces the other.
 
@@ -177,7 +178,9 @@ Accepted limits, not fixed:
   RESTART gives those days away too. It does not add up from period to period.
 - Every reissue after the period's end while live gives a new full grace, and no clock runs between the void and the reissue;
   those days can be free. The seller is alerted daily until the reissue.
-- Money that arrives after the end is stamped and told to the seller, who decides on a refund, as today, for a touched `P` too.
+- Money that arrives after the end is late money for a touched `P` too: `refund_due_at` is set and the team is told
+  `payment_on_ended`, "payment due for refund", although the period was served on the cheque. Nothing is refunded by itself: a person
+  decides.
 - The kept unpaid invoice of a touched `P` of an ended subscription that a user resets to draft leaves the unpaid charge; posting it
   again is refused (nothing is due once ended) and the next hourly run cancels the draft, so that receivable is lost.
 

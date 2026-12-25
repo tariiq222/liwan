@@ -9,6 +9,7 @@ class LiwanHrShiftSettings(models.Model):
     _name = 'liwan.hr.shift.settings'
     _description = 'LiwanOS HR shift settings'
     _liwan_scope = 'company'
+    _liwan_approval_exempt = 'Whose clock names the day of a shift: it decides nothing for anyone.'
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     day_reference = fields.Selection(

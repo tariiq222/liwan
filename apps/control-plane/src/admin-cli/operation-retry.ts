@@ -1,9 +1,9 @@
 import { isRecoverableOperation, requestSharedJobRecovery, UnsupportedRecoveryOperation } from '../shared/job-recovery.js'
 import { requireJobRequestAuthority } from '../shared/job-store.js'
+import { findOperation } from '../shared/operation-target.js'
 import { hostOperatorActor } from '../shared/registry-store.js'
 import { transaction } from '../db.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
-import { findOperation } from './operation-support.js'
 
 /**
  * `operation-retry <operation-id> --reason ...`: asks for a stuck shared job to be reconciled by observation

@@ -36,13 +36,15 @@ export function crmListErrorMessage(error: unknown, t: Translate): string {
 /**
  * What a refused CRM write says, in the user's words. The server answers 409 for a closed or changed opportunity,
  * 403 `feature_not_included` when the plan has no Sales (the quotation routes), 404 for an opportunity that is gone or hidden, 409 with
- * `details.reason` `crm_win_by_order` for a package win while an order wins, 422 on `phone` or `email` with a `details.reason` code (invalid or duplicate phone, invalid email), on `stage_id` for the sold stage and on `discount_percent` for a discount that is not allowed, and 403 for a
- * discount above the ceiling when `sale` is set (every other 403 is a missing capability).
+ * `details.reason` `crm_win_by_order` for a package win while an order wins, 422 on `phone` or `email` with a `details.reason` code (invalid or duplicate phone, invalid email), on `stage_id` for the sold stage, on `discount_percent` for a discount that is not allowed, on `assignees` for someone who takes no task and on `organizer_id` for a meeting nobody can organize, and 403 for a
+ * discount above the ceiling when `sale` is set (every other 403 is a missing capability), or 403 `support_cannot_decide` when the
+ * vendor support account asks for a price only the customer decides.
  */
 export function crmErrorMessage(error: unknown, t: Translate, options: { sale?: boolean } = {}): string {
   const { status, code, field, details } = (error ?? {}) as { status?: number; code?: string; field?: string; details?: Record<string, unknown> }
   if (status === 409 && details?.reason === 'crm_win_by_order') return t('crm.opportunities.errors.winByOrder')
   if (status === 403 && code === 'feature_not_included') return t('crm.opportunities.errors.noSales')
+  if (status === 403 && code === 'support_cannot_decide') return t('errors.codes.support_cannot_decide')
   if (status === 404) return t('crm.opportunities.errors.notFound')
   if (status === 409 && code === 'already_linked') return t('crm.opportunities.errors.alreadyLinked')
   if (status === 409) return t('crm.opportunities.errors.conflict')
@@ -52,6 +54,8 @@ export function crmErrorMessage(error: unknown, t: Translate, options: { sale?: 
   if (orderReason) return t(`crm.opportunities.errors.${orderReason}`)
   if (status === 422 && field === 'stage_id') return t('crm.opportunities.errors.stage')
   if (status === 422 && field === 'discount_percent') return t('crm.opportunities.errors.discount')
+  if (status === 422 && field === 'assignees') return t('crm.opportunities.errors.assignees')
+  if (status === 422 && field === 'organizer_id') return t('crm.opportunities.errors.organizer')
   if (status === 403) return t(options.sale ? 'crm.opportunities.errors.discountApproval' : 'crm.opportunities.errors.forbidden')
   return saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain'))
 }

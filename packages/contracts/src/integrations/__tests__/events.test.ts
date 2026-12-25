@@ -53,7 +53,7 @@ const LINE_KEYS = ['free_until', 'product_code', 'quantity']
 
 describe('event fixtures', () => {
   it('has one fixture per catalogue v1 type, and each parses with EventV1Schema', () => {
-    expect(TYPES).toEqual(['subscription.created', 'subscription.updated', 'subscription.ended', 'finance.invoice.paid', 'crm.lead.created'])
+    expect(TYPES).toEqual(['subscription.created', 'subscription.updated', 'subscription.ended', 'finance.invoice.paid'])
     for (const type of TYPES) {
       const { event, signed } = fixtures[type]!
       expect(event.type).toBe(type)
@@ -79,6 +79,25 @@ describe('event fixtures', () => {
     expect(EventV1Schema.safeParse({ ...event, occurred_at: '2027-03-02T15:30:00+03:00' }).success).toBe(false)
     expect(EventV1Schema.safeParse({ ...event, type: 'finance.invoice.unknown' }).success).toBe(false)
   })
+})
+
+describe('redacted events', () => {
+  const PERSONAL = ['CUST-0318', 'شركة الرواد', '300000000000003', '1010000000', 'طريق الملك فهد', 'الرياض', '12211', '+966500000001',
+    'rowad', 'سارة', 'tok_fixture_only']
+
+  for (const type of TYPES) {
+    it(`${type}: parses with EventV1Schema, keeps the envelope and carries no personal value`, () => {
+      const text = readFileSync(join(eventsDir, 'redacted', `${type}.json`), 'utf8')
+      const { event } = JSON.parse(text) as Pick<Fixture, 'event'>
+      expect(EventV1Schema.safeParse(event).error?.issues ?? []).toEqual([])
+      const { data, ...envelope } = event
+      const { data: original, ...originalEnvelope } = fixtures[type]!.event
+      expect(envelope).toEqual(originalEnvelope)
+      expect(Object.keys(data)).toEqual(Object.keys(original))
+      expect(PERSONAL.filter(value => JSON.stringify(original).includes(value)).length).toBeGreaterThan(0)
+      expect(PERSONAL.filter(value => text.includes(value))).toEqual([])
+    })
+  }
 })
 
 describe('signature', () => {
@@ -115,7 +134,7 @@ describe('signature', () => {
   })
 
   it('accepts a rotation header where only the second v1 matches', () => {
-    const { secret, t, body, header } = fixtures['crm.lead.created']!.signed
+    const { secret, t, body, header } = fixtures['finance.invoice.paid']!.signed
     const v1 = header.split('v1=')[1]!
     expect(verify(secret, Buffer.from(body, 'utf8'), `t=${t},v1=${'0'.repeat(64)},v1=${v1}`, t)).toBe(true)
   })
@@ -174,7 +193,7 @@ describe('integration keys', () => {
   it('lists exactly the v1 scopes of the spec and one browser-safe scope', () => {
     expect(IntegrationKeyScopeSchema.options).toEqual([
       'crm.leads.create', 'helpdesk.tickets.create', 'subscriptions.read', 'subscriptions.delivery.write',
-      'subscriptions.usage.write', 'crm.leads.reference.write',
+      'subscriptions.usage.write', 'crm.leads.reference.write', 'finance.paid_invoices.read',
     ])
     expect(BROWSER_SAFE_SCOPES).toEqual(['crm.leads.create'])
   })

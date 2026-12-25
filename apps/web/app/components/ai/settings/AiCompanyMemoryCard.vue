@@ -5,7 +5,9 @@ import { useAiCompanyMemory, useDecideAiCompanyNote } from '@/composables/ai/use
 
 // The company's identity and tone as the assistant learns them (spec 2026-11-04 §6.4): agents propose short notes, and
 // a note reaches the assistant only after a settings manager of this company approves it. Approved notes can be removed.
+// The vendor support account reads the notes and decides none.
 const { t } = useI18n()
+const { mayDecide } = useAccess()
 const hydrated = useHydrated()
 const toast = useToast()
 const notes = useAiCompanyMemory()
@@ -37,7 +39,7 @@ async function act(note: AiCompanyNote, approve: boolean) {
         <SharedSubCard v-for="note in proposed" :key="note.id">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <p class="min-w-0 break-words text-sm">{{ note.content }}</p>
-            <div class="flex gap-2">
+            <div v-if="mayDecide" class="flex gap-2">
               <UButton type="button" color="neutral" variant="outline" size="sm" :label="t('ai.settings.companyMemory.reject')" :disabled="!hydrated || isPending" @click="act(note, false)" />
               <UButton type="button" size="sm" :label="t('ai.settings.companyMemory.approve')" :disabled="!hydrated || isPending" @click="act(note, true)" />
             </div>
@@ -55,7 +57,7 @@ async function act(note: AiCompanyNote, approve: boolean) {
           <SharedSubCard v-else>
             <div class="flex flex-wrap items-center justify-between gap-3">
               <p class="min-w-0 break-words text-sm">{{ note.content }}</p>
-              <UButton type="button" color="error" variant="ghost" size="sm" icon="i-lucide-trash-2" :aria-label="t('ai.settings.companyMemory.remove')" :disabled="!hydrated || isPending" @click="removing = note.id" />
+              <UButton v-if="mayDecide" type="button" color="error" variant="ghost" size="sm" icon="i-lucide-trash-2" :aria-label="t('ai.settings.companyMemory.remove')" :disabled="!hydrated || isPending" @click="removing = note.id" />
             </div>
           </SharedSubCard>
         </template>

@@ -126,6 +126,50 @@ class SaleOrder(models.Model):
     # How the customer made the signature of an accepted, signed quotation.
     liwan_signature_method = fields.Selection([(mode, mode) for mode in SIGNATURE_METHODS], readonly=True, copy=False)
     liwan_decline_reason = fields.Text(readonly=True, copy=False)
+    # Whether another application bills this order, so Sales has nothing to invoice on it. Not stored: the fact belongs to the
+    # bridge that overrides the compute, and a column here would be a second copy of it that outlives the bridge.
+    liwan_billed_elsewhere = fields.Boolean(compute='_compute_liwan_billed_elsewhere')
+
+    def _compute_user_id(self):
+        """Vendor support is nobody's salesperson.
+
+        Stock (``sale``) depends on ``partner_id`` and runs again at every write of it: an order that is new or has no
+        salesperson takes the customer's, else the current user. A company change alone does not run it. Whatever runs it,
+        support is taken out of the result here; every other salesperson stays.
+        """
+        super()._compute_user_id()
+        service = self.env['liwan.access.service']
+        self.filtered(lambda order: order.user_id and service._liwan_is_vendor_support(order.user_id)).user_id = False
+
+    def _compute_liwan_billed_elsewhere(self):
+        """No in Sales itself. A bridge sets it on its orders after ``super()``, under an ``@api.depends`` of its own."""
+        self.liwan_billed_elsewhere = False
+
+    def _liwan_withheld_from(self, user):
+        """Whether ``user`` is the vendor support account and another application bills this order: confirming it opens
+        a commitment there, so support prepares it and only the customer's own staff share, send, confirm, cancel or, once
+        sent, reopen it."""
+        self.ensure_one()
+        return self.liwan_billed_elsewhere and self.env['liwan.access.service']._liwan_is_vendor_support(user)
+
+    def _liwan_require_committer(self):
+        """403 ``support_cannot_decide`` when the caller may not commit the customer to one of these orders."""
+        if any(order._liwan_withheld_from(self.env.user) for order in self):
+            self.env['liwan.access.service']._liwan_require_decider()
+
+    def action_confirm(self):
+        """Every confirmation ends here (staff, the customer's acceptance, a payment), in the environment of whoever
+        started it and before a bridge opens anything in another name."""
+        self._liwan_require_committer()
+        return super().action_confirm()
+
+    def _liwan_renew_link(self):
+        """Drop the access token of a quotation that another application bills while its customer page is not open yet,
+        before a send or a share opens it: a link support took while it was an ordinary quotation must not answer it now.
+        ``sent`` does not mean open: a pending payment moves a draft there by itself. A confirmed order keeps the link its
+        confirmation mail carries."""
+        if self.liwan_billed_elsewhere and self.state in QUOTATION_STATES and not self.liwan_answer_mode:
+            self.access_token = False
 
     def _liwan_lines(self):
         """The lines Sales shows and edits: the section and the lines that stock adds for a down payment (``is_downpayment``)
@@ -171,11 +215,14 @@ class SaleOrder(models.Model):
 
     def _liwan_send_open(self, user):
         """Whether ``user`` could send this order but for the tenant's resend setting: a staff document they own or may
-        assign, they hold the quotations capability, and it is an unexpired quotation."""
+        assign, not withheld from them, they hold the quotations capability, and it is an unexpired quotation."""
         self.ensure_one()
         keys = self.env['liwan.sales.visibility']._liwan_keys(user, self.company_id)
         mine = self.liwan_staff_document and (self.user_id == user or DOCUMENTS_ASSIGN in keys)
-        return bool(mine and QUOTATIONS_MANAGE in keys and self.state in QUOTATION_STATES and not self.is_expired)
+        return bool(
+            mine and QUOTATIONS_MANAGE in keys and self.state in QUOTATION_STATES and not self.is_expired
+            and not self._liwan_withheld_from(user),
+        )
 
     def _liwan_resend_blocked(self, user):
         """Whether the resend setting is the only reason send is not offered to ``user``."""
@@ -197,15 +244,16 @@ class SaleOrder(models.Model):
         confirm = ORDERS_CONFIRM in keys
         assign = DOCUMENTS_ASSIGN in keys
         mine = self.liwan_staff_document and (self.user_id == user or assign)
+        commits = mine and not self._liwan_withheld_from(user)
         quotation = self.state in QUOTATION_STATES
         open_quotation = quotation and not self.is_expired
         confirmed = self.state == 'sale'
         return {
             'edit': bool(mine and manage and self.state == 'draft'),
             'send': self._liwan_send_open(user) and not self._liwan_resend_refused(),
-            'confirm': bool(mine and confirm and open_quotation),
-            'cancel': bool(mine and ((quotation and manage) or (confirmed and not self.locked and confirm))),
-            'reopen': bool(mine and confirm and self.state in ('cancel', 'sent')),
+            'confirm': bool(commits and confirm and open_quotation),
+            'cancel': bool(commits and ((quotation and manage) or (confirmed and not self.locked and confirm))),
+            'reopen': bool(confirm and ((mine and self.state == 'cancel') or (commits and self.state == 'sent'))),
             'lock': bool(mine and confirm and confirmed and not self.locked),
             'unlock': bool(mine and confirm and confirmed and self.locked),
             'duplicate': manage,
@@ -317,14 +365,16 @@ class SaleOrder(models.Model):
         return 'awaiting_signature' if self._liwan_awaiting_signature() else 'unavailable'
 
     def _liwan_held_reason(self):
-        """Why money on this quotation does not confirm it, or None. ``expired``, ``reopened`` (a draft again) or
+        """Why money on this quotation does not confirm it, or None. ``expired``, ``reopened`` (a draft again, also when a
+        pending payment moved it to ``sent`` and staff have not sent it: the customer never saw its lines) or
         ``cancelled`` (declined included): it holds money, any amount, that is due back. ``awaiting_signature``: it received
         what it asks and the customer has not signed yet."""
         self.ensure_one()
         if self.state == 'sale' or not self._liwan_asks_payment():
             return None
-        if self.state != 'sent' or self.is_expired:
-            reason = {'draft': 'reopened', 'cancel': 'cancelled'}.get(self.state, 'expired')
+        unsent = self.state == 'draft' or (self.state == 'sent' and not self.liwan_answer_mode)
+        if unsent or self.state == 'cancel' or self.is_expired:
+            reason = 'reopened' if unsent else 'cancelled' if self.state == 'cancel' else 'expired'
             return reason if self._liwan_holds_money() else None
         return 'awaiting_signature' if self._liwan_reached() and self._has_to_be_signed() else None
 

@@ -19,6 +19,7 @@ class LiwanHrInsuranceSettings(models.Model):
     _name = 'liwan.hr.insurance.settings'
     _description = 'LiwanOS HR insurance settings'
     _liwan_scope = 'company'
+    _liwan_approval_exempt = 'What an employee sees of their own insurance, and when an ending plan is announced: nobody approves through it.'
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     insurance_visibility = fields.Selection(

@@ -11,6 +11,7 @@ from . import test_cheques
 from .cheque_common import ChequeCase
 from .common import FINANCE_ACCOUNTANT
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+from odoo.addons.liwan_subscriptions.tests.common import billing_period
 
 CHEQUES = '/api/v1/finance/cheques'
 PAYMENTS_CLERK = ['finance.invoices.read', 'finance.payments.read', 'finance.payments.manage', 'finance.payments.post']
@@ -426,7 +427,7 @@ class TestWhoPauses(PauseCase):
         which the clerk of the branch may not read."""
         branch, subscription, older = self.branch_billed()
         self.go_to(0, billing=False)
-        subscription._liwan_manual_settle('agreed', 'activate')
+        subscription._liwan_manual_settle('agreed', 'activate', *billing_period(subscription.founding_ends_on))
         self.go_to(31)
         invoice = self.invoices_of(subscription) - older
         self.cheque_of(invoice, dated=50)

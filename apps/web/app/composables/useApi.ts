@@ -3,7 +3,7 @@ import type { ZodType } from 'zod'
 import { saveErrorMessage } from '../utils/formFeedback'
 import { ApiErrorSchema, type Me } from '@liwan/contracts'
 import { contentDispositionFilename } from '../utils/contentDisposition'
-import { isTenantSuspended, reportTenantSuspension, TENANT_SUSPENDED } from '../utils/tenantSuspension'
+import { endedSessionReason, reportSessionEnd, sessionEndReason } from '../utils/tenantSuspension'
 
 /** The fiscal setup sends its own value under this same key, so it replaces the one here instead of doubling it. */
 export const EXPECTED_COMPANY_HEADER = 'X-Liwan-Expected-Company-Id'
@@ -133,10 +133,11 @@ export function useApi() {
     const status: number = e?.statusCode ?? e?.response?.status ?? 0
     const parsed = structuredError(await errorBody(e?.data))
     const sessionRefusal = status === 401 || status === 403
-    if ((status === 403 && parsed.data?.code === TENANT_SUSPENDED) || (sessionRefusal && isTenantSuspended())) {
-      // The suspension ended the session: every session refusal that follows it reads as the suspension itself.
-      if (requestOwnerIsCurrent?.() !== false) reportTenantSuspension()
-      return new ApiError(403, TENANT_SUSPENDED, t(`errors.codes.${TENANT_SUSPENDED}`))
+    // The API ended the session and named why: every session refusal that follows reads as that same reason.
+    const ended = sessionRefusal ? endedSessionReason() ?? (status === 403 ? sessionEndReason(parsed.data?.code) : null) : null
+    if (ended) {
+      if (requestOwnerIsCurrent?.() !== false) reportSessionEnd(ended)
+      return new ApiError(403, ended, t(`errors.codes.${ended}`))
     }
     if (parsed.success) {
       const { code, field, details, message } = parsed.data

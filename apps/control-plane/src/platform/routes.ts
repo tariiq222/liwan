@@ -4,7 +4,14 @@ import { platformDeletionWithdrawInputSchema, type PlatformCapability } from '@l
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { latestTenantDeletionRequest } from '../commercial/tenant-deletion-read.js'
+import { ADMIN_CONTACT_ROUTES } from './admin-contact.js'
+import { AI_PROVIDER_ROUTES } from './ai-provider.js'
+import { DELETION_STATE_ROUTES } from './deletion-state.js'
+import { OPERATION_ACTION_ROUTES } from './operation-actions.js'
+import { OPERATIONS_SWITCH_ROUTES } from './operations-switch.js'
 import { READ_ROUTES } from './read/index.js'
+import { WORKSPACE_BACKUP_ROUTES } from './workspace-backup.js'
+import { WORKSPACE_SUSPENSION_ROUTES } from './workspace-suspension.js'
 
 export type PlatformRouteContext<I> = { pool: Pool; actor_user_id: number; match: RegExpExecArray; input: I }
 
@@ -39,4 +46,6 @@ const withdrawDeletionRoute: PlatformRoute<z.infer<typeof platformDeletionWithdr
 }
 
 /** The one place platform routes are mounted. */
-export const PLATFORM_ROUTES: readonly PlatformRoute[] = [withdrawDeletionRoute, ...READ_ROUTES]
+export const PLATFORM_ROUTES: readonly PlatformRoute[] = [
+  withdrawDeletionRoute, ...DELETION_STATE_ROUTES, ...OPERATION_ACTION_ROUTES, ...OPERATIONS_SWITCH_ROUTES, ...WORKSPACE_SUSPENSION_ROUTES, ...WORKSPACE_BACKUP_ROUTES, ...ADMIN_CONTACT_ROUTES, ...AI_PROVIDER_ROUTES, ...READ_ROUTES,
+]

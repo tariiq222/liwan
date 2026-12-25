@@ -6,6 +6,7 @@ const manifest: AppManifest = {
   id: 'chat',
   feature: 'chat.enabled',
   routePrefixes: ['/chat'],
+  membersOnly: true,
   coreCount: chatCoreCount,
   appCard: chatAppCard,
   // The application's settings are one page under Settings > Applications; what deleting a message does is its first card.

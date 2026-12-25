@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from odoo.tests import tagged
 
@@ -9,6 +9,8 @@ from .common import (
     MANAGE,
     SUBSCRIPTIONS,
     LiwanSubscriptionsCase,
+    billing_period,
+    period_json,
 )
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 
@@ -18,7 +20,8 @@ SUMMARY_KEYS = {
 }
 DETAIL_KEYS = SUMMARY_KEYS | {
     'today', 'seller', 'admin', 'paid_until', 'anchor_date', 'grace_ends_on', 'suspension_ends_on', 'ended_on', 'delivery_state',
-    'delivery_reason', 'workspace_url', 'lines', 'charges', 'refund', 'created_at',
+    'delivery_reason', 'workspace_url', 'usage_reported_at', 'delivery_failed_at', 'refund_due_at', 'lines', 'charges', 'refund',
+    'settle_period', 'created_at',
 }
 
 
@@ -62,10 +65,32 @@ class TestSubscriptionReads(LiwanSubscriptionsCase):
         self.assertEqual(set(body), DETAIL_KEYS)
         self.assertEqual(body['admin'], {'name': 'Sara', 'login': 'sara@rowad.example.sa'})
         self.assertEqual(sorted(line['product_code'] for line in body['lines']), ['APP-CRM', 'APP-HELPDESK'])
-        self.assertEqual(set(body['lines'][0]), {'id', 'product_id', 'product_code', 'product_name', 'quantity', 'unit_price', 'free_until'})
+        self.assertEqual(set(body['lines'][0]), {
+            'id', 'product_id', 'product_code', 'product_name', 'quantity', 'unit_price', 'free_until', 'usage_used', 'usage_limit',
+        })
         self.assertEqual((body['charges'][0]['invoice_id'], body['charges'][0]['settlement']), (8001, None))
         self.assertEqual(body['refund'], {'allowed': False, 'reason': 'after_founding'})
         self.assertEqual(body['revision'], self.subscription.revision)
+
+    def test_the_detail_carries_the_usage_and_the_clocks_of_a_failed_delivery(self):
+        url = f'{SUBSCRIPTIONS}/{self.subscription.id}'
+        before = self.call(self.reader, 'GET', url)
+        self.assertEqual((before['usage_reported_at'], before['delivery_failed_at'], before['refund_due_at']), (None, None, None))
+        self.today = self.subscription.founding_ends_on
+        self.assertEqual(self.pay(self.subscription), 'applied')
+        self.moment = self.MOMENT
+        reported = self.MOMENT.replace(tzinfo=timezone.utc)
+        self.subscription._liwan_apply_delivery('failed', reported, reason='no capacity')
+        self.subscription._liwan_apply_usage([{'product_code': 'APP-CRM', 'used': 3, 'limit': 5}], reported)
+        self.moment = self.MOMENT + timedelta(hours=72)
+        self.subscription._liwan_settle_delivery_clock()
+        body = self.call(self.reader, 'GET', url)
+        self.assertEqual(
+            (body['usage_reported_at'], body['delivery_failed_at'], body['refund_due_at']),
+            ('2027-01-10T09:00:00Z', '2027-01-10T09:00:00Z', '2027-01-13T09:00:00Z'),
+        )
+        usage = {line['product_code']: (line['usage_used'], line['usage_limit']) for line in body['lines']}
+        self.assertEqual(usage, {'APP-CRM': (3.0, 5.0), 'APP-HELPDESK': (0.0, 0.0)})
 
     def test_the_log_is_newest_first_in_an_envelope(self):
         self.subscription._liwan_end('over')
@@ -114,6 +139,9 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
             'lines': [{'product_id': self.crm.id, 'quantity': 3}, {'product_id': self.desk.id, 'quantity': 3, 'unit_price': 35.5}],
             'admin_name': 'Mona', 'admin_login': 'Mona@Rowad.example.sa', 'founding_ends_on': self.day(20).isoformat(), **extra,
         }
+
+    def settle_body(self):
+        return {'reason': 'r', **period_json(billing_period(self.subscription.founding_ends_on))}
 
     def test_create_returns_the_detail_with_the_defaults_the_settings_state(self):
         body = self.call(self.manager, 'POST', SUBSCRIPTIONS, self.create_body())
@@ -164,10 +192,14 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         resumed = self.call(self.manager, 'POST', f'{self.base}/renewal/resume', {'reason': 'x'})
         self.assertFalse(resumed['renewal_stopped'])
         self.today = self.subscription.founding_ends_on
-        activated = self.call(self.manager, 'POST', f'{self.base}/activate', {'reason': 'paid by cheque'})
+        activated = self.call(self.manager, 'POST', f'{self.base}/activate', {
+            'reason': 'paid by cheque', **period_json(billing_period(self.today, months=12)),
+        })
         self.assertEqual(activated['status'], 'active')
         self.today = self.subscription.renewal_date
-        covered = self.call(self.manager, 'POST', f'{self.base}/cover', {'reason': 'second cheque'})
+        covered = self.call(self.manager, 'POST', f'{self.base}/cover', {
+            'reason': 'second cheque', **period_json(billing_period(self.subscription.founding_ends_on, 1, months=12)),
+        })
         self.assertEqual(covered['status'], 'active')
         ended = self.call(self.manager, 'POST', f'{self.base}/end', {'reason': 'left'})
         self.assertEqual((ended['status'], ended['ended_on']), ('ended', self.today.isoformat()))
@@ -175,7 +207,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         self.assertEqual(log['items'][0]['reason'], 'left')
 
     def test_a_state_conflict_is_409_with_its_reason_and_a_bad_body_is_422(self):
-        body = self.call(self.manager, 'POST', f'{self.base}/activate', {'reason': 'x'}, expect=409)
+        body = self.call(self.manager, 'POST', f'{self.base}/activate', self.settle_body(), expect=409)
         self.assertEqual((body['code'], body['details']['reason']), ('conflict', 'founding_not_ended'))
         for path, payload in (
             (f'{self.base}/end', {}), (f'{self.base}/end', {'reason': 'x', 'extra': 1}), (f'{self.base}/founding-end', {'reason': 'x', 'founding_ends_on': 'x'}),
@@ -195,8 +227,8 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
             ('POST', f'{self.base}/founding-end', {'reason': 'r', 'founding_ends_on': self.day(30).isoformat()}, MANAGE),
             ('POST', f'{self.base}/renewal/stop', {'reason': 'r'}, MANAGE),
             ('POST', f'{self.base}/renewal/resume', {'reason': 'r'}, MANAGE),
-            ('POST', f'{self.base}/activate', {'reason': 'r'}, ACTIVATE),
-            ('POST', f'{self.base}/cover', {'reason': 'r'}, ACTIVATE),
+            ('POST', f'{self.base}/activate', self.settle_body(), ACTIVATE),
+            ('POST', f'{self.base}/cover', self.settle_body(), ACTIVATE),
             ('POST', f'{self.base}/end', {'reason': 'r'}, END),
         )
         holders = {MANAGE: self.manage_only, ACTIVATE: self.activate_only, END: self.end_only}
@@ -210,7 +242,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
 
     def test_the_failed_request_changes_nothing(self):
         before = (self.subscription.revision, len(self.subscription.log_ids))
-        self.call(self.manager, 'POST', f'{self.base}/activate', {'reason': 'x'}, expect=409)
+        self.call(self.manager, 'POST', f'{self.base}/activate', self.settle_body(), expect=409)
         self.subscription.invalidate_recordset()
         self.assertEqual((self.subscription.revision, len(self.subscription.log_ids)), before)
 

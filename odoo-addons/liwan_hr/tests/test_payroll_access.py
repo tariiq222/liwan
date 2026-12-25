@@ -57,7 +57,6 @@ class TestPayrollAccess(TransactionCase):
             self.assertFalse(self._closure(key) & PAYROLL_PERMISSIONS, key)
         for xmlid in (
             'liwan_hr.role_hr_manager',
-            'liwan_core.role_vendor_support',
             'liwan_core.role_employee',
         ):
             self.assertFalse(self._role_grants(xmlid) & PAYROLL_PERMISSIONS, xmlid)

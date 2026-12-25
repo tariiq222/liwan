@@ -49,6 +49,8 @@ class LiwanHelpdeskRequestType(models.Model):
     _description = 'Support Desk request type'
     _liwan_scope = 'company'
     _order = 'id'
+    # The tickets of this kind go to the team: under the team visibility it decides who reads them.
+    _liwan_approval_fields = frozenset({'team_id'})
 
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company, index=True, ondelete='cascade',
@@ -70,6 +72,11 @@ class LiwanHelpdeskRequestType(models.Model):
         f'CHECK(next_step_en IS NULL OR char_length(next_step_en) BETWEEN 1 AND {NEXT_STEP_MAX})',
         f'the English next step is 1 to {NEXT_STEP_MAX} characters',
     )
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Only a request type that already has a team is fenced: naming its first one stays part of the setup."""
+        held = self.browse() if vals is None and not deleted else self.filtered('team_id')
+        super(LiwanHelpdeskRequestType, held)._liwan_fence_approvals(vals, deleted=deleted)
 
     @api.model
     def _liwan_for(self, company, code):

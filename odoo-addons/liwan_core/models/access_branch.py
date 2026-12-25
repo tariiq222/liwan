@@ -8,6 +8,7 @@ from odoo.fields import Command
 from odoo.tools import SQL
 
 from .access_service import LiwanAccessRule
+from .account_fence import ALL_FIELDS
 from .protected_write import marked
 
 BRANCH_POLICY_MARKER = 'liwan_core.branch_policy'
@@ -53,6 +54,7 @@ class LiwanAccessBranchRule(models.Model):
     _description = 'LiwanOS Branch Inheritance Rule'
     _liwan_scope = 'company'
     _check_company_auto = True
+    _liwan_account_fields = ALL_FIELDS
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     branch_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
@@ -95,6 +97,7 @@ class LiwanAccessBranchStrict(models.Model):
     _name = 'liwan.access.branch.strict'
     _description = 'LiwanOS Stricter Branch Scope'
     _liwan_scope = 'company'
+    _liwan_account_fields = ALL_FIELDS
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     scope = fields.Char(required=True)
@@ -343,7 +346,7 @@ class LiwanBranchAccessService(models.AbstractModel):
                 msg = 'concurrent self-grant policy change; retry transaction'
                 raise ConcurrencyError(msg) from error
             tenant_root.invalidate_recordset(['liwan_self_grant_policy', 'liwan_access_policy_version'])
-        if self._liwan_policy_values(company)[0] == 'allowed':
+        if self._liwan_policy_values(company).self_grant == 'allowed':
             return
 
         actor = self.env.user

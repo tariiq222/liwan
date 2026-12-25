@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The hourly tenant backup run: which tenants, which kinds, what alerts, and its systemd units.
+"""The scheduled tenant backup run: which tenants, which kinds, what alerts, and its systemd units.
 
 Nothing here opens a socket or starts a database: the backup commands and the alert sender are
 replaced by recorders, and the registry list is read by the real resolver from a temporary file.
@@ -25,7 +25,7 @@ from unittest import mock
 
 from deploy import alerts
 from deploy.backup import cli, reports, schedule
-from deploy.backup.errors import BackupError
+from deploy.backup.errors import BackupBusyError, BackupError
 from deploy.backup.lock import DEFAULT_LOCK_DIR, LOCK_DIR_ENV, LOCK_DIR_NAME
 
 HERE = Path(__file__).resolve().parent / 'control-plane'
@@ -36,6 +36,7 @@ CONFIG = schedule.ScheduleConfig(
     work_root=Path('/work'), data_dir=Path('/data'), pg_dump=Path('/usr/bin/pg_dump'), pg_user='postgres',
 )
 STALE_REPORT = json.dumps({'age_seconds': 4000.4, 'stale': True})
+BUSY = (cli.EXIT_HELD, json.dumps({'status': 'refused', 'reason': BackupBusyError.CODE}))
 
 
 def ok_reply(argv, at=DAILY_HOUR, **sizes):
@@ -701,6 +702,34 @@ class TestRun(unittest.TestCase):
                 self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
             self.assertEqual(schedule.daily.read(config.daily_path('a')).state, 'owed')
 
+    def test_a_busy_database_is_named_so_and_its_daily_stays_owed_without_an_alert(self):
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stderr(io.StringIO()) as stderr:
+            config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            alert_calls: list[list[str]] = []
+            code = schedule.run(config, now=DAILY_HOUR, tenants=lambda: ['a'], alert=lambda argv: alert_calls.append(argv) or 0,
+                                invoke=Recorder({('capture', 'a', 'hourly'): BUSY, ('capture', 'a', 'daily'): BUSY}))
+            self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
+            self.assertEqual(schedule.daily.read(config.daily_path('a')).state, 'owed')
+            self.assertEqual(outcome_of(work, 'a'), 'held')
+            self.assertIn('a: hourly busy: another backup of it is running\n', stderr.getvalue())
+            self.assertNotIn('held by a release', stderr.getvalue())
+            later = Recorder()
+            self.run_schedule(['a'], later, now=NOON, config=config)
+            self.assertEqual([call[call.index('--kind') + 1] for call in later.calls if call[0] == 'capture'], ['hourly', 'daily'])
+
+    def test_a_daily_without_disk_room_alerts_and_stays_owed_while_another_refusal_ends_it(self):
+        for word, state, later_kinds in (('storage_insufficient', 'owed', ['hourly', 'daily']), ('artifact_limit', 'failed', ['hourly'])):
+            with self.subTest(word=word), tempfile.TemporaryDirectory() as work:
+                config = dataclasses.replace(CONFIG, work_root=Path(work))
+                refused = Recorder({('capture', 'a', 'daily'): (cli.EXIT_REFUSED, json.dumps({'status': 'refused', 'reason': word}))})
+                code, alert_calls = self.run_schedule(['a'], refused, now=DAILY_HOUR, config=config)
+                self.assertEqual(code, schedule.EXIT_FAILED)
+                self.assertEqual(alert_calls, [['backup_failed', '--database', 'a', '--reason', f'daily capture failed: {word}']])
+                self.assertEqual(schedule.daily.read(config.daily_path('a')).state, state)
+                later = Recorder()
+                self.run_schedule(['a'], later, now=NOON, config=config)
+                self.assertEqual([call[call.index('--kind') + 1] for call in later.calls if call[0] == 'capture'], later_kinds)
+
     def test_a_tenant_held_past_the_rpo_is_still_reported_stale(self):
         invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, ''),
                            ('age', 'a'): (cli.EXIT_NOT_VERIFIED, STALE_REPORT)})
@@ -827,8 +856,8 @@ class TestUnits(unittest.TestCase):
         self.assertRegex(self.EXAMPLE, rf'(?m)^# {LOCK_DIR_ENV}=')
         self.assertNotRegex(self.EXAMPLE, rf'(?m)^{LOCK_DIR_ENV}=')
 
-    def test_the_timer_fires_every_hour_and_starts_that_service(self):
-        self.assertRegex(self.TIMER, r'OnCalendar=\*-\*-\* \*:15:00')
+    def test_the_timer_fires_every_thirty_minutes_and_starts_that_service(self):
+        self.assertRegex(self.TIMER, r'OnCalendar=\*-\*-\* \*:15,45:00 UTC')
         self.assertIn('Persistent=true', self.TIMER)
         self.assertIn('Unit=liwan-tenant-backup.service', self.TIMER)
         self.assertIn('WantedBy=timers.target', self.TIMER)

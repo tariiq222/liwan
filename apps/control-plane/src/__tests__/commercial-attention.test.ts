@@ -141,7 +141,7 @@ suite('vendor attention list on PostgreSQL', () => {
         const jobId = randomUUID(); ids.push(jobId)
         await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,created_at)
           VALUES($1::uuid,$2,$1::text,$3,$4,'attention-test',7,'fixture',$5,now() - make_interval(mins => $6::int))`,
-        [jobId, tenantId, { operation, ...(authority ? { authority } : {}) }, 'a'.repeat(64), state, 60 - index])
+        [jobId, tenantId, { operation, requestId: randomUUID(), ...(authority ? { authority } : {}) }, 'a'.repeat(64), state, 60 - index])
       }
       return { tenantId, ids }
     }
@@ -149,9 +149,14 @@ suite('vendor attention list on PostgreSQL', () => {
     const abandoned = await shared('abandoned', [['restore', 'failed']])
     const resolved = await shared('resolved', [['provision', 'needs_intervention'], ['provision', 'verified']])
     const aiPush = await shared('aipush', [['reconfigure', 'failed', { ai_push: 'true' }]])
+    // An on-demand backup neither raises the item when it fails, nor hides or clears the one of a job that failed before it.
+    const capture = await shared('capture', [['capture', 'failed']])
+    const uncleared = await shared('uncleared', [['reconfigure', 'failed'], ['capture', 'failed'], ['capture', 'verified']])
     const { items } = await get(['vendor.read'])
     const listed = mine(items).filter(i => i.kind === 'shared_operation_failed')
-    expect(listed.map(i => i.name.slice(tag.length + 1)).sort()).toEqual(['shared abandoned', 'shared stuck'])
+    expect(listed.some(i => i.tenant_id === capture.tenantId)).toBe(false)
+    expect(listed.find(i => i.tenant_id === uncleared.tenantId)).toMatchObject({ operation_id: uncleared.ids[0], detail: 'reconfigure' })
+    expect(listed.map(i => i.name.slice(tag.length + 1)).sort()).toEqual(['shared abandoned', 'shared stuck', 'shared uncleared'])
     expect(listed.find(i => i.tenant_id === stuck.tenantId)).toMatchObject({ operation_id: stuck.ids[0], detail: 'backup', customer_id: null })
     expect(listed.find(i => i.tenant_id === abandoned.tenantId)).toMatchObject({ operation_id: abandoned.ids[0], detail: 'restore' })
     expect(listed.some(i => i.tenant_id === resolved.tenantId || i.tenant_id === aiPush.tenantId)).toBe(false)
@@ -181,7 +186,9 @@ suite('vendor attention list on PostgreSQL', () => {
     await pool.query("INSERT INTO customers(id,name,commercial_setup_required) SELECT gen_random_uuid(), $1 || ' bulk ' || n, true FROM generate_series(1,25) n", [tag])
     const r = await get(BILLING)
     expect(r.items).toHaveLength(20)
-    expect(r.total).toBe(10 + 2 + 25)
+    // The first test's list, the shared jobs of the second (abandoned, stuck and uncleared; its failed on-demand backup adds none) and the bulk rows.
+    const listedFirst = 10, sharedJobs = 3, bulk = 25
+    expect(r.total).toBe(listedFirst + sharedJobs + bulk)
     expect(r.items.slice(0, 5).map(i => i.kind)).toEqual(['past_due', 'refund_rejected', 'billing_blocked', 'stalled_activation', 'invitation_failed'])
     expect(r.counts.past_due).toBe(1)
     expect(r.counts.stalled).toBeGreaterThanOrEqual(1)
@@ -333,7 +340,7 @@ suite('vendor attention list on PostgreSQL', () => {
       await subscription(customer, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10), tenantId)
       await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,false,1)', [tenantId, slug, `${slug}.h.test`, `liwan_scratch_${hex}`])
       const jobId = randomUUID(), digest = 'a'.repeat(64)
-      await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'provision',$3,$4,'attention-test',7,'fixture',$5)", [jobId, tenantId, { operation: 'provision' }, digest, jobState])
+      await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'provision',$3,$4,'attention-test',7,'fixture',$5)", [jobId, tenantId, { operation: 'provision', requestId: randomUUID() }, digest, jobState])
       await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,job_digest,stage,error_code)
         VALUES($1,$1,'attention-test',7,$2,'A','a@b.test',$3,$4,$5,$6,$7,$8,$9)`, [tenantId, digest, `${slug}.h.test`, slug, `liwan_scratch_${hex}`, jobId, digest, stage, error])
       return { customer, tenantId, name }

@@ -2,7 +2,7 @@ import { computed, watch, type ComputedRef } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { SETUP_STEP_KEYS, type SetupProgress, type SetupStepKey } from '@liwan/contracts'
 import { firstOpenStep, handledSteps, setupIsOpen } from './setupSteps'
-import { sessionCustomerCapabilities } from '../../utils/customerCapabilities'
+import { isVendorSupportSession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
 import { useSubscriptionApi } from '../useSubscription'
 
 export type SetupWizardView = 'welcome' | 'step' | 'complete'
@@ -26,7 +26,6 @@ export interface SetupCatalogPrice {
 export interface SetupCatalogPlan {
   id: string
   name: string
-  trial_days?: number
   included_users?: number
   included_storage_mb?: number
   storage_step_mb?: number
@@ -75,12 +74,9 @@ export interface SetupWizardState {
   open: boolean
   view: SetupWizardView
   activeStep: SetupStepKey
-  selectedBundleIds: string[]
   requestedUsers: number | null
   requestedStorageMb: number | null
   requestedExtraBranches: number | null
-  billingCadence: 'month' | 'year'
-  trialStarted: boolean
   autoOpenedKey: string | null
 }
 
@@ -106,12 +102,9 @@ export function freshSetupWizardState(ownerKey: string | null): SetupWizardState
     open: false,
     view: 'welcome',
     activeStep: SETUP_STEP_KEYS[0],
-    selectedBundleIds: [],
     requestedUsers: null,
     requestedStorageMb: null,
     requestedExtraBranches: null,
-    billingCadence: 'month',
-    trialStarted: false,
     autoOpenedKey: null,
   }
 }
@@ -160,11 +153,11 @@ export function useSetupCatalog(): {
   isSaas: ComputedRef<boolean>
   canRead: ComputedRef<boolean>
   canManage: ComputedRef<boolean>
+  vendorSupport: ComputedRef<boolean>
   catalog: ComputedRef<SetupCatalogPayload | null>
   subscription: ComputedRef<SetupSubscriptionSummary | null>
   plan: ComputedRef<SetupCatalogPlan | null>
   hasAppliedSubscription: ComputedRef<boolean>
-  trialDays: ComputedRef<number>
   loading: ComputedRef<boolean>
   failed: ComputedRef<boolean>
   refetch: () => Promise<unknown>
@@ -178,6 +171,7 @@ export function useSetupCatalog(): {
   const canCommercial = (cap: string) => (capabilities.value as readonly string[]).includes(cap)
   const canRead = computed(() => isSaas.value && canCommercial('subscription.read'))
   const canManage = computed(() => isSaas.value && canCommercial('subscription.manage'))
+  const vendorSupport = computed(() => isVendorSupportSession(me.value))
 
   const query = useQuery({
     queryKey: computed(() => ['setup', 'commercial-catalog', me.value?.company.id ?? null, me.value?.id ?? null]),
@@ -205,7 +199,6 @@ export function useSetupCatalog(): {
     return (appliedPlanId ? plans.find(p => p.id === appliedPlanId) : undefined) ?? plans[0] ?? null
   })
   const hasAppliedSubscription = computed(() => Boolean(subscription.value?.applied))
-  const trialDays = computed(() => Number(plan.value?.trial_days ?? 0))
   const loading = computed(() => hydrated.value && canRead.value && query.isPending.value)
   const failed = computed(() => hydrated.value && canRead.value && query.isError.value)
   const refetch = () => (hydrated.value && canRead.value ? query.refetch() : Promise.resolve())
@@ -214,11 +207,11 @@ export function useSetupCatalog(): {
     isSaas,
     canRead,
     canManage,
+    vendorSupport,
     catalog,
     subscription,
     plan,
     hasAppliedSubscription,
-    trialDays,
     loading,
     failed,
     refetch,
@@ -256,10 +249,6 @@ export function useSetupWizard() {
     get: () => state.value.activeStep,
     set: (value: SetupStepKey) => { state.value = { ...state.value, activeStep: value } },
   })
-  const selectedBundleIds = computed({
-    get: () => state.value.selectedBundleIds,
-    set: (value: string[]) => { state.value = { ...state.value, selectedBundleIds: value } },
-  })
   const requestedUsers = computed({
     get: () => state.value.requestedUsers,
     set: (value: number | null) => { state.value = { ...state.value, requestedUsers: value } },
@@ -272,15 +261,6 @@ export function useSetupWizard() {
     get: () => state.value.requestedExtraBranches,
     set: (value: number | null) => { state.value = { ...state.value, requestedExtraBranches: value } },
   })
-  const billingCadence = computed({
-    get: () => state.value.billingCadence,
-    set: (value: 'month' | 'year') => { state.value = { ...state.value, billingCadence: value } },
-  })
-  const trialStarted = computed({
-    get: () => state.value.trialStarted,
-    set: (value: boolean) => { state.value = { ...state.value, trialStarted: value } },
-  })
-
   function openWizard(options?: { step?: SetupStepKey; view?: SetupWizardView; progress?: SetupProgress }) {
     if (options?.view) {
       state.value = {
@@ -333,12 +313,6 @@ export function useSetupWizard() {
     else state.value = { ...state.value, view: 'welcome' }
   }
 
-  function toggleBundle(bundleId: string) {
-    const current = state.value.selectedBundleIds
-    const next = current.includes(bundleId) ? current.filter(id => id !== bundleId) : [...current, bundleId]
-    state.value = { ...state.value, selectedBundleIds: next }
-  }
-
   function maybeAutoOpen(
     progress: SetupProgress | undefined,
     companyId: number | undefined,
@@ -368,12 +342,9 @@ export function useSetupWizard() {
     open,
     view,
     activeStep,
-    selectedBundleIds,
     requestedUsers,
     requestedStorageMb,
     requestedExtraBranches,
-    billingCadence,
-    trialStarted,
     syncOwner,
     openWizard,
     closeWizard,
@@ -381,7 +352,6 @@ export function useSetupWizard() {
     goToStep,
     goNext,
     goPrev,
-    toggleBundle,
     maybeAutoOpen,
   }
 }

@@ -330,7 +330,10 @@
         "inbox": "Customer inbox",
         "appointments": "Appointments",
         "sales": "Sales",
-        "helpdesk": "Helpdesk"
+        "helpdesk": "Helpdesk",
+        "telephony": "Telephony",
+        "inventory": "Inventory",
+        "subscriptions": "Subscriptions"
       },
       "tabs": "Liwan applications sections",
       "applications": "Applications",
@@ -632,6 +635,7 @@
         },
         "health": "Health check",
         "backup": "Create backup",
+        "capture": "Back up workspace now",
         "upgrade": "Upgrade installation",
         "restore": "Restore backup",
         "provision": "Set up customer workspace",
@@ -647,7 +651,8 @@
         "shared_execution_pending": "The operation is queued or running.",
         "shared_execution_verified": "The operation execution was verified.",
         "shared_execution_needs_attention": "An operator must review this operation before continuing changes.",
-        "shared_execution_abandoned": "The operation was abandoned by an operator and closed as failed."
+        "shared_execution_abandoned": "The operation was abandoned by an operator and closed as failed.",
+        "shared_execution_failed": "The operation did not complete and was closed as failed."
       },
       "abandon": {
         "title": "Abandon this operation",
@@ -769,6 +774,10 @@
         "customer_terms": {
           "created": "Customer terms saved"
         },
+        "demo": {
+          "dropped": "Temporary demo ended",
+          "extended": "Temporary demo extended"
+        },
         "entitlement": {
           "manual_granted": "Permanent entitlement granted by hand"
         },
@@ -889,7 +898,9 @@
           "suspended": "Subscription suspended"
         },
         "tenant": {
+          "adopted": "Installation adopted from another control plane",
           "billing_source_adopted": "Installation linked to the billing source (Liwan)",
+          "hosting_changed": "Installation hosting changed",
           "operations": {
             "disabled": "Installation operations disabled",
             "enabled": "Installation operations enabled"
@@ -937,6 +948,16 @@
           "lookup": {
             "mailed": "Workspace address mailed to the manager"
           }
+        },
+        "workspace_maintenance": {
+          "closed": "Workspace opened again after maintenance",
+          "opened": "Workspace closed for maintenance"
+        },
+        "workspace_backup": {
+          "failed": "On-demand workspace backup failed",
+          "finished": "On-demand workspace backup finished",
+          "requested": "On-demand workspace backup requested",
+          "started": "On-demand workspace backup started"
         },
         "lead": {
           "updated": "Lead status or assignee changed"
@@ -987,6 +1008,7 @@
         "plan": "Plan",
         "bundle": "Add-on",
         "catalog": "Applications release",
+        "demo": "Temporary demo",
         "other": "Record",
         "lead": "Lead"
       },
@@ -1324,7 +1346,7 @@
         "vendor_unavailable": "Vendor service is temporarily unavailable. Try later.",
         "method_not_allowed": "Method not allowed.",
         "tenant_upgrade_required": "This tenant has not been upgraded and cannot store the commercial expiry. Upgrade the Odoo image, then repeat the action.",
-        "tenant_binding_unavailable": "No enabled tenant binding exists for this subscription, so the trial date cannot be pushed. Fix the binding and repeat.",
+        "tenant_binding_unavailable": "This workspace has no active route on this system, so this action is not available. Enable the route, then try again.",
         "trial_not_reopenable": "This trial cannot reopen while a change is pending or after a paid conversion or renewal.",
         "trial_not_applied": "This trial's workspace is not active yet, so there is nothing to move to the free base. Wait for activation, then repeat.",
         "subscription_not_suspendable": "This subscription cannot be suspended in its current state.",
@@ -1347,6 +1369,8 @@
         "admin_login_required": "The customer has no administrator who has signed in yet, so provisioning would fail. Have the customer administrator sign in, then place the order.",
         "tenant_retiring": "This customer's workspace is being deleted or is already deleted, so this action is not available.",
         "invitation_accepted": "The customer administrator has already accepted the invitation, so a new one cannot be sent to the same address.",
+        "tenant_hosted_elsewhere": "This customer's workspace runs on its own host, so this action is not available here.",
+        "not_ready": "This workspace is not ready for this action: its setup on this system is not complete.",
         "invalid_value_date": "Enter the value date from the bank statement: a real calendar date, today or earlier.",
         "value_date_in_future": "A transfer cannot have arrived after today. Enter the value date from the bank statement, today or earlier.",
         "value_date_before_invoice": "The value date is before this invoice was issued, so the money cannot be for it. Check the invoice date and the statement line.",
@@ -1833,6 +1857,7 @@
             "deletion_worker_stopping": "The deletion runner is stopping",
             "deletion_authority_lost": "The authority to run the deletion was lost",
             "authority_lost": "The authority to run the deletion was lost",
+            "captures_draining": "Waiting for running backups to end before the off-site copies are purged",
             "offsite_not_empty": "Off-site backups remain after the purge",
             "effect_timeout": "The step timed out",
             "script_failed": "The execution script failed",
@@ -1887,7 +1912,8 @@
             "no_restore_pending": "No restore is pending",
             "no_shared_job": "No shared job is running",
             "no_transfer_pending": "No bank transfer is pending",
-            "no_unfulfilled_order": "No order is unfulfilled"
+            "no_unfulfilled_order": "No order is unfulfilled",
+            "no_workspace_maintenance": "The workspace is not closed for maintenance"
           },
           "states": {
             "pending": "Pending",

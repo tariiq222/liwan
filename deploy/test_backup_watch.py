@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from deploy.alerts import DEFAULT_DISK_USAGE_PERCENT
 from deploy.backup import watch
 from deploy.backup.disk_space import STORAGE_RESERVE_BYTES, WAL_BYTES, Disk, require_restore_storage, space_for
 from deploy.backup.errors import BackupError, StageCeilingError, StageStalledError, StorageInsufficientError
@@ -110,6 +111,14 @@ class TestCeiling(unittest.TestCase):
             time.sleep(0.65)
         self.assertEqual(watch.ceiling_seconds(10 * GIB), 1.6)
 
+    def test_no_size_carries_a_job_past_the_maximum(self):
+        started = time.monotonic()
+        with mock.patch.object(watch, 'MAXIMUM_JOB_SECONDS', 0.9), \
+                self.assertRaisesRegex(StageCeilingError, '^stage_ceiling$'), watch.ceiling():
+            watch.cover(1000 * GIB)  # its size alone would allow 100 seconds
+            time.sleep(30)
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_only_bytes_moved_count_as_progress(self):
         until = time.process_time() + 0.3
         while time.process_time() < until:
@@ -122,6 +131,21 @@ class TestCeiling(unittest.TestCase):
         self.assertIn('2 MiB', (Path(__file__).resolve().parent / 'OPERATIONS.md').read_text(encoding='utf-8'))
 
 
+class TestMaximum(unittest.TestCase):
+    """The real figures: the deletion of a workspace relies on no job living longer than a day."""
+
+    def test_no_size_is_allowed_more_than_a_day(self):
+        self.assertEqual(watch.MAXIMUM_JOB_SECONDS, 24 * 3600)
+        for size in (0, GIB, 161 * GIB, 162 * GIB, 1024 * GIB, 10 ** 18):
+            with self.subTest(size=size):
+                self.assertLessEqual(watch.ceiling_seconds(size), 24 * 3600)
+        self.assertEqual(watch.ceiling_seconds(162 * GIB), 24 * 3600)
+
+    def test_a_size_below_the_maximum_keeps_its_own_ceiling(self):
+        self.assertEqual(watch.ceiling_seconds(0), 3600)
+        self.assertEqual(watch.ceiling_seconds(12 * GIB), 3600 + 6144)  # 2 hours and 42 minutes
+
+
 class TestRestoreRoom(unittest.TestCase):
     """A workspace of 10 GiB of files and a 2 GiB database: what each disk must hold at its fullest."""
 
@@ -129,11 +153,11 @@ class TestRestoreRoom(unittest.TestCase):
     ARTIFACT, FILES = space_for(11 * GIB, 100), space_for(10 * GIB, 100)
     TARGET = 2 * GIB + WAL_BYTES + FILES
 
-    def fits(self, work_free: int, docker_free: int, *, shared: bool, fetched: bool = False) -> bool:
+    def fits(self, work_free: int, docker_free: int, *, shared: bool, fetched: bool = False, kept: bool = False) -> bool:
         work = Disk(1, 1000 * GIB, work_free)
         docker = Disk(1 if shared else 2, 1000 * GIB if shared else 500 * GIB, docker_free)
         try:
-            require_restore_storage(work, docker, self.MANIFEST, fetched=fetched)
+            require_restore_storage(work, docker, self.MANIFEST, fetched=fetched, kept=kept)
         except StorageInsufficientError:
             return False
         return True
@@ -152,6 +176,21 @@ class TestRestoreRoom(unittest.TestCase):
     def test_after_the_fetch_the_opened_artifact_is_not_asked_for_again(self):
         self.assert_exact(self.FILES + self.TARGET, lambda free: self.fits(free, free, shared=True, fetched=True))
         self.assert_exact(self.FILES, lambda free: self.fits(free, 1000 * GIB, shared=False, fetched=True))
+
+    def test_a_kept_copy_leaves_the_docker_disk_below_its_alert_level(self):
+        def level(total: int) -> int:
+            return total * (100 - DEFAULT_DISK_USAGE_PERCENT) // 100 + self.TARGET
+
+        for shared, fetched, free in ((False, False, level(500 * GIB)), (False, True, level(500 * GIB)), (True, False, level(1000 * GIB)),
+                                      (True, True, level(1000 * GIB) - self.ARTIFACT)):  # the opened artifact is removed at the end
+            with self.subTest(shared=shared, fetched=fetched):
+                work_free = free if shared else 1000 * GIB
+                self.assertFalse(self.fits(work_free, free, shared=shared, fetched=fetched, kept=True))
+                self.assertTrue(self.fits(work_free + 1, free + 1, shared=shared, fetched=fetched, kept=True))
+                self.assertTrue(self.fits(work_free, free, shared=shared, fetched=fetched))
+
+    def test_a_kept_copy_needs_the_room_of_any_restore_as_well(self):
+        self.assertFalse(self.fits(2 * self.ARTIFACT, 500 * GIB, shared=False, kept=True))
 
     def test_a_volume_with_a_device_of_its_own_on_the_same_file_system_is_the_same_disk(self):
         self.assertTrue(Disk(1, 1000 * GIB, 5).shared_with(Disk(9, 1000 * GIB, 5)))

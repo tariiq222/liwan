@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { activeManifests } from '../../modules/manifests'
-import { appRootFallback, canReach, canReachPath, hasCapability, firstAllowedPath, isNavPathActive, requiredCapabilityForPath, requiredFeatureForPath, postLoginPath, planDenialCode } from '../accessPolicy'
+import { appRootFallback, canReach, canReachPath, hasCapability, firstAllowedPath, isNavPathActive, mayDecide, requiredCapabilityForPath, requiredFeatureForPath, postLoginPath, planDenialCode } from '../accessPolicy'
 
 describe('access policy navigation', () => {
   it('fails closed for legacy role names without server capabilities', () => {
     expect(hasCapability({ role: 'admin' }, 'access.users.read')).toBe(false)
     expect(hasCapability(null, 'hr.employees.read')).toBe(false)
+  })
+  it('lets everyone but the vendor support account decide', () => {
+    expect(mayDecide({ role: 'vendor', capabilities: ['hr.leave.manage'] })).toBe(false)
+    expect(mayDecide({ role: 'admin' })).toBe(true)
+    expect(mayDecide({ role: 'employee' })).toBe(true)
   })
   it('opens the bell for a project reader without tasks.read (charter rows are delivered on projects.read)', () => {
     expect(hasCapability({ capabilities: ['pmo.projects.read'] }, 'liwan.notifications')).toBe(true)
@@ -141,6 +146,16 @@ describe('access policy navigation', () => {
     expect(postLoginPath({ role: 'portal' }, '/chat')).toBe('/account')
     expect(postLoginPath({ capabilities: [] }, '/chat')).toBe('/chat')
     expect(isNavPathActive('/chat/42/info', '/chat')).toBe(true)
+  })
+  it('closes the chat routes, and only them, to the vendor support account', () => {
+    const vendor = { role: 'vendor', capabilities: ['chat.settings.manage'] }
+    for (const path of ['/chat', '/chat/new', '/chat/42', '/chat/42/info']) {
+      expect(canReachPath(vendor, path), path).toBe(false)
+      expect(canReachPath({ ...vendor, role: 'employee' }, path), path).toBe(true)
+    }
+    expect(postLoginPath(vendor, '/chat/42')).toBe('/')
+    expect(canReachPath(vendor, '/settings/apps/chat')).toBe(true)
+    expect(canReachPath(vendor, '/')).toBe(true)
   })
   it("reaches a newer application's capability through its own feature, without navigation", () => {
     const unregistered = (readable: string[], writable: string[]) => ({

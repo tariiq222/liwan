@@ -394,6 +394,7 @@ describe('end of service contracts', () => {
     total: 9325,
     currency: 'SAR',
     state: 'draft',
+    can_confirm: true,
   }
 
   it('knows the six award cases', () => {

@@ -49,6 +49,8 @@ export interface AppContextLink {
   exact?: boolean
   /** Path prefix that marks the link active, when it is not the link's own target (a top link that stays lit across its section's sub-list). */
   within?: string
+  /** The link opens a decision of the customer's own people, so the vendor support account does not see it. */
+  decision?: true
 }
 /**
  * One card on a settings page. The sidebar sub-list scrolls to the card (its id is the DOM id and the URL hash), or
@@ -439,10 +441,20 @@ export interface AppManifest {
   landing?: AppLandingEntry[]                                     // firstAllowedPath order within the app
   capabilityAliases?: Record<string, string>                      // chat: { 'liwan.internal': 'chat.enabled' }
   /**
+   * The application's own pages (`routePrefixes`) are for the customer's own people: the vendor support account is offered
+   * none of them and the server answers it 403. Its settings page follows its own capability.
+   */
+  membersOnly?: true
+  /**
    * Capabilities the server serves at read level although their action is not named `read` or `export`: they open the
    * application while its feature is only readable (a read-only tenant), and the server refuses each write made with them.
    */
   readCapabilities?: string[]
+  /**
+   * The application's pages and settings page open while its feature is only readable (a demo, or an application that
+   * left the subscription), and offer no change. Its `new`/`edit` pages stay write pages.
+   */
+  opensReadOnly?: true
   /**
    * Capability prefix → feature key for an application whose areas are features of their
    * own, e.g. hr's `{ 'hr.recruitment.': 'hr.recruitment' }`. A capability that matches a

@@ -31,11 +31,16 @@ CONCURRENCY_ERRORS = (*PG_CONCURRENCY_EXCEPTIONS_TO_RETRY, ConcurrencyError)
 class CrmLead(models.Model):
     _inherit = 'crm.lead'
 
-    # Set by the lead intake route on a NEW lead only and cleared by the scheduled action in the transaction that
-    # assigns the lead: a lead created in the product is never flagged. Not a customer-facing fact: no serializer reads it.
+    # Set by the lead intake route on a NEW lead, and by an upgrade on an open lead it takes from an account that works no
+    # customer; cleared by the scheduled action in the transaction that assigns the lead. A lead created in the product is
+    # never flagged. Not a customer-facing fact: no serializer reads it.
     liwan_awaiting_distribution = fields.Boolean(copy=False)
     # The intake whose route made the lead, for its fixed agent; the intake may go away before the lead is assigned.
     liwan_intake_id = fields.Many2one('crm.lead.intake', index='btree_not_null', ondelete='set null', copy=False)
+    # The other intakes whose later submission matched this lead; the one that created it stays in ``liwan_intake_id``.
+    liwan_matched_intake_ids = fields.Many2many(
+        'crm.lead.intake', 'crm_lead_matched_intake_rel', 'lead_id', 'intake_id', copy=False,
+    )
     # The SHA-256 of the text of the last submission the lead took, so a repeat of the very same text adds no second note
     # (``crm.lead.intake._liwan_merge``). A digest, not the text: the visitor's text lives in the lead and its notes only.
     liwan_intake_digest = fields.Char(copy=False)

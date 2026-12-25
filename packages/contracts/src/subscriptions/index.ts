@@ -58,8 +58,8 @@ export const SubscriptionSnapshotSchema = z.object({
   renewal_date: IsoDay.nullable(),
   covered_until: IsoDay.nullable(),
   delivery_state: SubscriptionDeliveryStateSchema,
-  /** An https URL that carries the customer's portal token. */
-  customer_portal_url: HttpsUrl,
+  /** An https URL that carries the customer's portal token; null means there is no portal yet. */
+  customer_portal_url: HttpsUrl.nullable(),
   updated_at: UtcTimestamp,
 }).strict()
 
@@ -81,7 +81,7 @@ export const SubscriptionUsageWriteSchema = z.object({
   reported_at: UtcTimestamp,
 }).strict()
 
-/** `applied: false` means the write was older than or equal to the stored one and was ignored. */
+/** `applied: false` means the write was older than or equal to the stored one and was ignored. A delivery write on an ended subscription is answered `applied: true` and is not stored. */
 export const SubscriptionWriteAnswerSchema = z.union([
   z.object({ applied: z.literal(true), revision: z.number().int().min(1) }).strict(),
   z.object({ applied: z.literal(false) }).strict(),
@@ -111,6 +111,8 @@ export const SubscriptionLineSchema = z.object({
   quantity: z.number().int().min(1),
   unit_price: Money,
   free_until: IsoDay.nullable(),
+  usage_used: z.number().min(0),
+  usage_limit: z.number().min(0),
 }).strict()
 
 export const SubscriptionChargeSchema = z.object({
@@ -151,8 +153,11 @@ export const SubscriptionSummarySchema = z.object({
 
 export const SubscriptionRefundSchema = z.object({
   allowed: z.boolean(),
-  reason: z.enum(['payment_on_ended', 'within_founding', 'after_founding']),
+  reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding']),
 }).strict()
+
+/** The period the manual activation or cover the server would accept now covers (from today when the subscription is suspended or the due period is over); the request names both days. */
+export const SubscriptionSettlePeriodSchema = z.object({ period_start: IsoDay, period_end: IsoDay }).strict()
 
 export const SubscriptionSchema = SubscriptionSummarySchema.extend({
   /** The company's day as the server judges every date by it. */
@@ -167,8 +172,13 @@ export const SubscriptionSchema = SubscriptionSummarySchema.extend({
   delivery_state: SubscriptionDeliveryStateSchema,
   delivery_reason: z.string().nullable(),
   workspace_url: z.string().nullable(),
+  usage_reported_at: UtcTimestamp.nullable(),
+  delivery_failed_at: UtcTimestamp.nullable(),
+  refund_due_at: UtcTimestamp.nullable(),
   lines: z.array(SubscriptionLineSchema),
   charges: z.array(SubscriptionChargeSchema),
+  /** Null exactly when both activate and cover would be refused: nothing is due yet, a founding or active subscription whose due period has nothing to bill, the subscription has ended or its end is due, or the charge does not fit the periods. */
+  settle_period: SubscriptionSettlePeriodSchema.nullable(),
   refund: SubscriptionRefundSchema,
   created_at: UtcTimestamp.nullable(),
 }).strict()
@@ -179,12 +189,12 @@ export const SubscriptionListSchema = z.object({ items: z.array(SubscriptionSumm
 export const SubscriptionNoticeEventSchema = z.enum([
   'founding_ending', 'payment_overdue', 'suspended', 'suspension_ending', 'ended', 'activated', 'payment_on_ended',
   'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment', 'refund_ignored',
-  'refund_old_period',
+  'refund_old_period', 'delivery_failed', 'refund_due', 'delivery_unpaid', 'charge_failed', 'charge_unknown',
 ])
 
 export const SubscriptionLogKindSchema = z.enum([
   'created', 'status', 'founding_end', 'renewal', 'cycle', 'line', 'edit', 'grace', 'payment', 'manual_cover',
-  'void', 'refund', 'invoice', 'alert',
+  'void', 'refund', 'invoice', 'alert', 'refund_due',
 ])
 
 export const SubscriptionLogRowSchema = z.object({
@@ -264,8 +274,28 @@ export const SubscriptionCycleChangeSchema = z.object({
 
 export const SubscriptionFoundingEndSchema = z.object({ reason: Reason, founding_ends_on: IsoDay }).strict()
 
-/** Body of renewal stop/resume, activate, cover and end. */
+/** Body of renewal stop/resume and end. */
 export const SubscriptionReasonBodySchema = z.object({ reason: Reason }).strict()
+
+/** Body of activate and cover: the first and last day of the period the user saw (`settle_period`). */
+export const SubscriptionSettleBodySchema = SubscriptionSettlePeriodSchema.extend({ reason: Reason }).strict()
+
+const SettleRefusalReasonSchema = z.enum(['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed'])
+const SettleRefusalSchema = z.object({
+  reason: SettleRefusalReasonSchema,
+  requested_period_start: IsoDay,
+  requested_period_end: IsoDay,
+  period_start: IsoDay,
+  period_end: IsoDay,
+}).strict()
+
+/** `details` of every 409 `conflict` of activate and cover: why, the period the body named, and the one a settlement would cover now (as `settle_period`; both days null when both actions are refused, so never for `period_changed`). Nothing was written. */
+export const SubscriptionSettleRefusalDetailsSchema = z.union([
+  SettleRefusalSchema,
+  SettleRefusalSchema.extend({
+    reason: SettleRefusalReasonSchema.exclude(['period_changed']), period_start: z.null(), period_end: z.null(),
+  }).strict(),
+])
 
 // ---- Settings (`/api/v1/subscriptions/settings`) ----
 
@@ -335,5 +365,7 @@ export type SubscriptionSetLines = z.infer<typeof SubscriptionSetLinesSchema>
 export type SubscriptionCycleChange = z.infer<typeof SubscriptionCycleChangeSchema>
 export type SubscriptionFoundingEnd = z.infer<typeof SubscriptionFoundingEndSchema>
 export type SubscriptionReasonBody = z.infer<typeof SubscriptionReasonBodySchema>
+export type SubscriptionSettlePeriod = z.infer<typeof SubscriptionSettlePeriodSchema>
+export type SubscriptionSettleBody = z.infer<typeof SubscriptionSettleBodySchema>
 export type SubscriptionsSettings = z.infer<typeof SubscriptionsSettingsSchema>
 export type SubscriptionsSettingsUpdate = z.infer<typeof SubscriptionsSettingsUpdateSchema>

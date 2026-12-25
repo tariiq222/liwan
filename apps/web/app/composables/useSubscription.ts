@@ -1,5 +1,5 @@
 import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type Branch, type Order, type BankTransferClaim, type BankTransferInstructions, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
-import { isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
+import { isRootCompanySession, isVendorSupportSession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, sanitizeBody } from '@/utils/subscription'
 
@@ -69,7 +69,6 @@ export function useSubscriptionApi() {
     preview: (body: unknown) => request<Quote>('preview', { method: 'POST', body }),
     trialEndPreview: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/end-preview')),
     retryTrialEnd: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/retry', { method: 'POST', body: {} })),
-    startTrial: (body: unknown) => request<{ order: NonNullable<SubscriptionView['pending_order']>; subscription: SubscriptionView }>('trial', { method: 'POST', body }),
     convertTrial: () => request<{ order: NonNullable<SubscriptionView['pending_order']> | null; pending: boolean }>('trial/convert', { method: 'POST', body: {} }),
     branchQuote: (body: unknown) => request<Quote & { branches?: Branch[] }>('branch-quotes', { method: 'POST', body }),
     /** Accepting reuses the stored key for `action` until `done()` so refresh/retry cannot create a second order. */
@@ -99,6 +98,8 @@ export function useCustomerCapabilities() {
   const { me } = useMe()
   const readOnly = computed(() => me.value?.read_only === true)
   const rootCompany = computed(() => isRootCompanySession(me.value))
+  /** Vendor support reads the subscription and changes nothing: a page says so in place of its actions. */
+  const vendorSupport = computed(() => isVendorSupportSession(me.value))
   const caps = computed(() => sessionCustomerCapabilities(me.value))
-  return { caps, readOnly, rootCompany, can: (c: string) => (caps.value as string[]).includes(c) }
+  return { caps, readOnly, rootCompany, vendorSupport, can: (c: string) => (caps.value as string[]).includes(c) }
 }

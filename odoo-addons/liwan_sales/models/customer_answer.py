@@ -97,8 +97,9 @@ class LiwanSalesAnswer(models.AbstractModel):
     @api.model
     def _liwan_notify_salesperson(self, order, answer):
         """Put the customer's ``answer`` in the bell of the order's salesperson; an order with none, or whose salesperson
-        is archived, notifies nobody. Only the order's number travels, never the customer's name, reason or signature."""
-        if not order.user_id.active:
+        is archived or vendor support, notifies nobody. Only the order's number travels, never the customer's name, reason or
+        signature."""
+        if not order.user_id.active or self.env['liwan.access.service']._liwan_is_vendor_support(order.user_id):
             return
         # The key holds the number of earlier answers of this order, so two deliveries of one answer collapse into one
         # row while a quotation reopened, sent again and answered again rings again.

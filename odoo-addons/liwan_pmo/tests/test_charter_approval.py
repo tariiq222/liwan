@@ -3,6 +3,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanPmoCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_pmo.models.project_project import LiwanCharterState
 
 
@@ -63,6 +64,28 @@ class TestCharterApproval(LiwanPmoCase):
         self.project.liwan_sponsor_id = outsider
         with self.assertRaises(ValidationError):
             self._as(self.manager)._liwan_charter_submit()
+
+    def test_vendor_support_as_the_sponsor_decides_no_charter(self):
+        self._policy(True)
+        support = new_test_user(self.env, login='api_charter_support', groups='liwan_core.group_vendor_support')
+        self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(support, 'pmo.projects.read'))
+        self.project.liwan_sponsor_id = support
+        # Neither the project manager's submission nor its own reaches a decision by the support account.
+        for user in (self.manager, support):
+            with self.assertRaises(ValidationError):
+                self._as(user)._liwan_charter_submit()
+            self.assertEqual(self.project.liwan_charter_state, 'draft')
+        self.project.liwan_sponsor_id = self.sponsor
+        self._as(self.manager)._liwan_charter_submit()
+        # A waiting charter refuses a new sponsor, so the row is set as if it had been submitted before this rule.
+        self.project.flush_recordset()
+        self.env.cr.execute('UPDATE project_project SET liwan_sponsor_id = %s WHERE id = %s', [support.id, self.project.id])
+        self.project.invalidate_recordset()
+        self.assertFalse(self._as(support)._liwan_can_review_charter())
+        for decide in (self._as(support)._liwan_charter_approve, lambda: self._as(support)._liwan_charter_return('Again')):
+            with self.assertRaises(LiwanAccessRule) as caught:
+                decide()
+            self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_decide', 403))
 
     def test_submit_subscribes_sponsor_on_private_project(self):
         self._policy(True)

@@ -53,9 +53,16 @@ through it) and `liwan_integrations_sa` (the integration keys; see "Product inta
 
 The three roles are `liwan_helpdesk.role_helpdesk_agent` (`helpdesk_agent`), `role_helpdesk_supervisor`
 (`helpdesk_supervisor`) and `role_helpdesk_manager` (`helpdesk_manager`). The self-service half is granted to
-the built-in `liwan_core.role_employee`: every employee reads and answers the requests they opened. The
-vendor support identity (`liwan_core.group_vendor_support`) never reaches a tenant's tickets:
-this application grants it no key.
+the built-in `liwan_core.role_employee`: every employee reads and answers the requests they opened.
+
+The vendor support account (`liwan_core.group_vendor_support`) holds every key while the tenant keeps support access
+on: it changes the settings and reads and corrects the tickets. The visibility policy, the members, leader and
+archiving of a team, and another default team, intake team or request type team wait for the tenant's switch
+(`_liwan_approval_fields`, the approval fence of `liwan_core`); naming the first of those teams is setup. It never gets the
+customer's link of a ticket (`portal_link` is null), and it is never one of the desk's people
+(`liwan.helpdesk.service._liwan_staff`): naming it as an assignee, a team member or a leader answers 422, a ticket it
+opens waits unassigned, and it receives no notice. Its reply is not the ticket's first response.
+The upgrade to `19.0.1.5.0` takes it out of the teams, tickets and followers that already name it.
 
 Dependencies between keys follow what the operation needs: a write reads first, close and merge need read
 and write, `helpdesk.requests.create` needs `helpdesk.requests.read`, and settings manage needs settings
@@ -328,11 +335,14 @@ with the explicit field list of `models/tenant_export.py` and `helpdesk_settings
 `liwan.helpdesk.settings`. Neither filters rows; the chatter is not exported.
 
 `liwan.customers.privacy.hooks` gains `helpdesk_tickets`: it declares the coverage (`helpdesk.ticket`,
-`partner_id in partners`), and both the subject export and the erase read the tickets only through a helper that
-answers an empty recordset unless the caller holds `helpdesk.tickets.read` (archived tickets included). The erase
-preview counts them with `ACTION_ERASE`, and the erase clears only the contact copies the engine keeps on the
-ticket (`partner_name`, `partner_email`) with tracking disabled, so it leaves the service record — number, team,
-stages, SLA answers and dates — intact.
+`partner_id in partners`), and both the subject export and the erase read the tickets through a helper that
+searches as the caller (archived tickets included): the ACL and the record rules decide what is reached, in every
+company of the session, and a caller with no read ACL reaches none. The erase preview counts them with
+`ACTION_ERASE`. The erase is refused (409 `erase_incomplete`, before any hook writes) when the caller reaches a
+ticket they may not change: without write access to it, or without `helpdesk.tickets.write` in its company. It
+clears only the copies of the person the ticket keeps (`partner_name`, `partner_email` and the
+`liwan_requester_name`, `liwan_requester_email`, `liwan_requester_login` and `liwan_request_page` an integration key
+sent) with tracking disabled, so it leaves the service record — number, team, stages, SLA answers and dates — intact.
 
 ## Installation
 

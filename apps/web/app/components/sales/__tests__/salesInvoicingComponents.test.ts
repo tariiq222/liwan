@@ -13,7 +13,7 @@ const link = Vue.defineComponent({ inheritAttrs: false, props: ['to'], setup: (p
 const badge = Vue.defineComponent({ inheritAttrs: false, props: ['label', 'tone'], setup: props => () => Vue.h('span', { 'data-badge': props.label, 'data-tone': props.tone }) })
 const section = Vue.defineComponent({ props: ['title'], setup: (props, { slots }) => () => Vue.h('section', [Vue.h('h2', props.title), slots.default?.()]) })
 const card = Vue.defineComponent({ props: ['title'], setup: (props, { slots }) => () => Vue.h('section', [props.title, slots.default?.()]) })
-const field = Vue.defineComponent({ props: ['label'], setup: (props, { slots }) => () => Vue.h('div', [props.label, slots.default?.()]) })
+const field = Vue.defineComponent({ props: ['label', 'help'], setup: (props, { slots }) => () => Vue.h('div', [props.label, props.help, slots.default?.()]) })
 const option = Vue.defineComponent({
   props: ['options', 'disabled', 'modelValue'],
   setup: (props, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'], 'data-disabled': String(props.disabled) }, (props.options as { value: string; label: string }[]).map(item => Vue.h('i', { 'data-option': item.value }, item.label))),
@@ -74,11 +74,11 @@ describe('SalesOrderInvoicing', () => {
   })
 })
 
-const renderCard = (props: Record<string, unknown>) => renderShared(resolve(import.meta.dirname, '../settings/SalesInvoicingCard.vue'), props, {}, {
+const renderCard = (props: Record<string, unknown>, locked = false) => renderShared(resolve(import.meta.dirname, '../settings/SalesInvoicingCard.vue'), props, {}, {
   hydrated: true,
   messages: Object.fromEntries(['allow', 'refuse', 'owner', 'any_biller'].flatMap(value => [[`sales.settings.invoicing.${value}`, `l-${value}`], [`sales.settings.invoicing.${value}Hint`, `h-${value}`]])),
   stubs: { SharedSettingsCard: card, UFormField: field, SharedOptionCards: option },
-  modules: { '@/composables/sales/useSalesSettingsCard': { useSalesSettingsCard: () => ({ draft: Vue.ref({ invoice_down_payment: 'allow', invoice_actor: 'owner' }), state: Vue.ref({ saving: false, reloading: false }), save: () => {}, revert: () => {}, reload: () => {} }) } },
+  modules: { '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(locked ? 'LOCKED' : undefined) }) }, '@/composables/sales/useSalesSettingsCard': { useSalesSettingsCard: () => ({ draft: Vue.ref({ invoice_down_payment: 'allow', invoice_actor: 'owner' }), state: Vue.ref({ saving: false, reloading: false }), save: () => {}, revert: () => {}, reload: () => {} }) } },
 })
 const settings = { invoice_down_payment: 'allow', invoice_actor: 'owner', revision: 1, can_manage: true }
 
@@ -91,6 +91,13 @@ describe('SalesInvoicingCard', () => {
     const readOnly = await renderCard({ settings, canEdit: false, reloadSettings: async () => settings })
     expect(readOnly).toContain('data-testid="sales-invoicing-down-payment" data-disabled="true"')
     expect(readOnly).toContain('data-testid="sales-invoicing-actor" data-disabled="true"')
+  })
+
+  it('keeps only who may invoice from a locked support account, and says why', async () => {
+    const html = await renderCard({ settings, canEdit: true, reloadSettings: async () => settings }, true)
+    expect(html).toContain('data-testid="sales-invoicing-down-payment" data-disabled="false"')
+    expect(html).toContain('data-testid="sales-invoicing-actor" data-disabled="true"')
+    expect(html).toContain('LOCKED')
   })
 })
 

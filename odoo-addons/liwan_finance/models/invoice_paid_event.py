@@ -1,16 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from collections import defaultdict
 
-from odoo import fields, models
-from odoo.tools import float_round
+from odoo import Command, fields, models
+from odoo.tools import clean_context, float_round
+
+from odoo.addons.liwan_finance.serializers.paid_invoice import dump_paid_invoice_data
 
 EVENT_TYPE = 'finance.invoice.paid'
-
-
-def plain_number(value):
-    """``value`` as a JSON number: an integer when it is whole, else the float itself."""
-    number = float(value)
-    return int(number) if number.is_integer() else number
 
 
 class AccountMove(models.Model):
@@ -19,7 +15,8 @@ class AccountMove(models.Model):
     The announcement is a fact stored on the invoice (``liwan_paid_announced_at``): it is decided the first time Odoo
     reports the invoice as paid with every cheque that settles it collected, and is never decided again. It is set also
     when nobody listens or the feature is off, so an endpoint created later never receives the history. A copy, a
-    duplicate or a reversal does not inherit it.
+    duplicate or a reversal does not inherit it. What was announced is stored with it
+    (``liwan.finance.paid.announcement``) and serves the event and the pull alike.
 
     An invoice that is unreconciled after the announcement keeps it: the event is not retracted and a second payment
     emits nothing. A credit note posted after the announcement sends nothing and corrects nothing.
@@ -55,27 +52,28 @@ class AccountMove(models.Model):
         bounce reopens the invoice instead. The cheques section of the settings is not asked: closing it does not
         collect the cheques already recorded.
         """
-        return self._get_reconciled_payments()._liwan_customer_cheques().filtered(
-            lambda cheque: cheque._liwan_cheque_status() != 'cleared',
-        )
+        return self._get_reconciled_payments()._liwan_uncollected()
 
     def _liwan_announce_paid(self):
-        """Claim the paid invoices of ``self`` and emit one event for each, in id order, in this transaction.
+        """Claim the paid invoices of ``self``, store what each announces and emit its event, in id order, in this transaction.
 
         An invoice that waits for a cheque is left unclaimed; ``account.move.line._reconcile_post_hook`` asks again when
         the cheque clears.
 
-        The claim is a plain write flushed before anything is emitted. Odoo runs under REPEATABLE READ, so a
+        The claim is a plain write flushed before anything is stored or emitted. Odoo runs under REPEATABLE READ, so a
         concurrent transaction that claimed the same invoice makes this write fail with a serialization error, and a
-        rollback undoes both the claim and the event. A request is retried and then finds the claim; a cron (autopost
-        posting a zero-total invoice) rolls back and the next run does it, so nothing is lost or doubled. Each event
-        belongs to the invoice's own company, not to the company of the user.
+        rollback undoes the claim, the announcement and the event. A request is retried and then finds the claim; a cron
+        (autopost posting a zero-total invoice) rolls back and the next run does it, so nothing is lost or doubled. The
+        announcement and the event belong to the invoice's own company, not to the company of the user.
 
         Elevated on purpose (one documented case in tools/arch_documented_sudo.json): stock's ``account.move.write``
-        reads the journal, and the event reads the products and the customer. A branch invoice may use those of its
-        parent company, which a payer scoped to the branch cannot read, and a cheque or payment of one of them may settle
-        an invoice of the other, whose company the payer cannot even select; the announcement must neither refuse the
-        payment nor depend on who paid.
+        reads the journal, the announcement reads the products and the customer, and no ACL row grants its create. A branch
+        invoice may use those of its parent company, which a payer scoped to the branch cannot read, and a cheque or
+        payment of one of them may settle an invoice of the other, whose company the payer cannot even select; the
+        announcement must neither refuse the payment nor depend on who paid.
+
+        The announcement refers to the customer whose reference it copies. An erase holds that customer's row, so the
+        insert waits for it and then fails with a serialization error, and the replay copies nothing (``privacy_hooks.py``).
         """
         paid = self.sudo().filtered(lambda move: move._liwan_paid_announceable()).sorted('id')
         uncollected = paid._liwan_uncollected_cheques()
@@ -87,9 +85,11 @@ class AccountMove(models.Model):
         claimed.with_context(skip_invoice_sync=True, skip_is_manually_modified=True).write(
             {'liwan_paid_announced_at': fields.Datetime.now()})
         claimed.flush_recordset(['liwan_paid_announced_at'])
-        for move in claimed:
-            events = move.env['liwan.integration.event'].with_company(move.company_id)
-            events._liwan_emit(EVENT_TYPE, move._liwan_paid_event_data())
+        # The caller's defaults (a wizard's ``default_company_id``) are not values of an announcement.
+        announcements = claimed.env['liwan.finance.paid.announcement'].with_context(clean_context(self.env.context))
+        for announcement in announcements.create([move._liwan_paid_announcement_values() for move in claimed]):
+            events = announcement.env['liwan.integration.event'].with_company(announcement.company_id)
+            events._liwan_emit(EVENT_TYPE, dump_paid_invoice_data(announcement), announcement.commercial_partner_id)
 
     def _liwan_billed_lines(self):
         """The product lines with a quantity above zero, in document order."""
@@ -129,16 +129,26 @@ class AccountMove(models.Model):
         return net
 
     def _liwan_paid_event_data(self):
-        """The ``data`` of the event, exactly the contract: the invoice id, the customer's external reference
-        (``res.partner.ref`` of the commercial party) and one entry per product line with a net quantity above zero."""
+        """What the invoice announces as it is now, with the keys of the event's ``data``: the invoice id, the customer's
+        external reference (``res.partner.ref`` of the commercial party) and one entry per product line with a net quantity
+        above zero. The announcement stores it, and the event and the pull are read from the announcement."""
         self.ensure_one()
         return {
             'invoice_id': self.id,
             'customer_external_ref': self.commercial_partner_id.ref or None,
             'lines': [
-                {'product_code': line.product_id.default_code or None, 'quantity': plain_number(quantity)}
+                {'product_code': line.product_id.default_code or None, 'quantity': quantity}
                 for line, quantity in self._liwan_net_quantities()
             ],
+        }
+
+    def _liwan_paid_announcement_values(self):
+        data = self._liwan_paid_event_data()
+        return {
+            'move_id': data['invoice_id'],
+            'commercial_partner_id': self.commercial_partner_id.id,
+            'customer_external_ref': data['customer_external_ref'],
+            'line_ids': [Command.create({'position': position, **line}) for position, line in enumerate(data['lines'])],
         }
 
 
@@ -147,6 +157,10 @@ class AccountPayment(models.Model):
 
     def _liwan_customer_cheques(self):
         return self.filtered(lambda payment: payment.liwan_is_cheque and payment.payment_type == 'inbound')
+
+    def _liwan_uncollected(self):
+        """The customer cheques among these payments whose money the bank has not collected: any status but cleared."""
+        return self._liwan_customer_cheques().filtered(lambda cheque: cheque._liwan_cheque_status() != 'cleared')
 
     def _liwan_serialize_collection(self):
         """Make the transactions that decide on the collection of these cheques conflict on their rows.

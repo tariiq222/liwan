@@ -3,9 +3,12 @@ import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from markupsafe import escape
+
 from odoo import models
 from odoo.exceptions import UserError
 
+from odoo.addons.liwan_api.serializers.user import DEFAULT_LANG
 from odoo.addons.liwan_finance.serializers.zatca import (
     ZATCA_FORMAT_CODE,
     is_sendable_document,
@@ -13,6 +16,8 @@ from odoo.addons.liwan_finance.serializers.zatca import (
 )
 
 STOCK_JOURNAL_LOGGER = 'odoo.addons.l10n_sa_edi.models.account_journal'
+# Both customer names of a refusal and its advice fit the text the API returns (``serializers/zatca.py``, ``MAX_LOCAL_TEXT``).
+MAX_BUYER_NAME = 36
 _REDACT_GATEWAY_PAYLOAD = ContextVar('liwan_finance.zatca.redact_gateway_payload', default=False)
 _COMPLIANCE_LOG_FORMATS = {
     'ZATCA_ERROR: Compliance API returned an error for journal=%s (id=%s, company_id=%s, file=%s, error=%s)':
@@ -41,6 +46,13 @@ class _GatewayPayloadFilter(logging.Filter):
 logging.getLogger(STOCK_JOURNAL_LOGGER).addFilter(_GatewayPayloadFilter())
 
 
+def _buyer_name(partner):
+    """The name of ``partner`` for a stored refusal: escaped, because stock keeps the error as HTML, and without braces,
+    because the serializer hides a text that has them as a dumped response."""
+    name = ' '.join((partner.display_name or '').split()).replace('{', '(').replace('}', ')')
+    return escape(name if len(name) <= MAX_BUYER_NAME else f'{name[:MAX_BUYER_NAME - 1]}…')
+
+
 @contextmanager
 def _omit_gateway_log_payloads():
     token = _REDACT_GATEWAY_PAYLOAD.set(True)
@@ -61,11 +73,14 @@ class AccountEdiFormat(models.Model):
         not registered carries the format on its sale journals and ``_check_move_configuration`` refuses each of its
         invoices and credit notes. ``account.journal`` recomputes the link when the registration changes. A journal
         that issued ZATCA documents keeps the format after its establishment leaves the registration: a credit note
-        of one of those invoices is still sent (``_liwan_zatca_covers``).
+        of one of those invoices is still sent (``_liwan_zatca_covers``). A demo workspace sends nothing outward, so
+        there no journal takes the format.
         """
         compatible = super()._is_compatible_with_journal(journal)
         if self.code != ZATCA_FORMAT_CODE or not compatible:
             return compatible
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return False
         if journal.company_id and journal.company_id._liwan_vat_registered():
             return True
         return bool(self.env['account.edi.document'].search_count([
@@ -76,7 +91,9 @@ class AccountEdiFormat(models.Model):
         """Whether ZATCA handles ``move``: its establishment is registered for VAT, the move already has a ZATCA
         document (issued while it was registered), which keeps its submission and its content, or it is the credit
         note of an invoice that has one (``account.move._liwan_credited_invoice``), which stays a VAT document
-        whatever the registration says today."""
+        whatever the registration says today. In a demo workspace, which sends nothing outward, it handles none."""
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return False
         return move.company_id._liwan_vat_registered() or any(
             document.edi_format_id == self for document in (move + move._liwan_credited_invoice()).edi_document_ids
         )
@@ -84,6 +101,10 @@ class AccountEdiFormat(models.Model):
     def _get_move_applicability(self, move):
         # Odoo's EDI format extension point (account_edi/models/account_edi_format.py:55).
         # Wrap only Saudi posting. The stock cron and immediate processing use this callback.
+        if self.code == ZATCA_FORMAT_CODE and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            # A move of a demo workspace gets no document. One that already waits keeps a callback that only refuses it,
+            # because stock marks a job that has no callback as sent (``account_edi/models/account_edi_document.py:186-189``).
+            return {'post': self._liwan_refuse_demo_post} if zatca_document(move).state == 'to_send' else None
         if self.code == ZATCA_FORMAT_CODE and not self._liwan_zatca_covers(move):
             # A journal that issued ZATCA documents keeps the format; a new move of an establishment that is no
             # longer registered is neither checked nor sent.
@@ -113,10 +134,61 @@ class AccountEdiFormat(models.Model):
                 else:
                     error = self.env._('The document belongs to another ZATCA environment and is never sent to this one.')
                 return {invoice: {'error': error, 'blocking_level': 'error'}}
+            if buyer_error := self._liwan_buyer_error(invoice):
+                return {invoice: {'error': buyer_error, 'blocking_level': 'error'}}
             with _omit_gateway_log_payloads():
                 return post(invoice)
 
         return {**callbacks, 'post': guarded_post}
+
+    # Local workaround over Odoo: the ZATCA buyer gate (listed in docs/odoo-update-assessment.md).
+    # Works around: ``_add_invoice_config_vals`` in account_edi_ubl_cii/models/account_edi_xml_ubl_20.py, which names the
+    # contact's present customer (``partner_id``) as the buyer of a document booked on ``commercial_partner_id``, and the
+    # stock credit and debit note wizards, which book a note on the contact's present customer.
+    # Removal rule: when stock names the booked customer in the XML, remove the check of the present customer; when stock
+    # books a note on the customer of the document it corrects, remove the check of the original. Then follow Odoo.
+    def _liwan_buyer_error(self, invoice):
+        """Why ZATCA would get the wrong buyer for ``invoice``, with what the user can do about it, or None.
+
+        A note goes to the customer that the items of the document it corrects name: the header of a document whose customer
+        joined a company may still name the customer that joined. That is checked first: undoing the change of the contact
+        does not book a note again. A note with a chain index is not compared: ZATCA may already have it, so it is sent
+        again as it was, even if its original was booked again since.
+
+        The text is stored once and read by every user, while a manual send runs in English and the cron in no language,
+        so it is in Arabic, the language of the UI unless a user picks another one, wherever Arabic is installed. A draft
+        cannot always be had (a payment, a locked period, a chain index as in ``zatca_content_final``), so undoing the
+        change comes first; the draft form keeps the contact selected, so the text names the customer to choose.
+        """
+        env = self.with_context(lang=self.env['res.lang']._get_code(DEFAULT_LANG) or 'en_US').env
+        booked = invoice.commercial_partner_id
+        present = invoice.partner_id.commercial_partner_id
+        Partner = env['res.partner']
+        corrected = Partner.union(*(
+            Partner._liwan_booked_customer(move).commercial_partner_id for move in invoice.reversed_entry_id | invoice.debit_origin_id
+        ))
+        original = (corrected - booked)[:1]
+        if original and not invoice.l10n_sa_chain_index:
+            return env._(
+                'Booked for %(booked)s, not the customer of the invoice it corrects. '
+                'Reset it to draft (cancel any payment first), choose %(original)s, save and post.',
+                booked=_buyer_name(booked), original=_buyer_name(original),
+            )
+        if booked == present:
+            return None
+        names = {'booked': _buyer_name(booked), 'present': _buyer_name(present)}
+        if invoice.l10n_sa_chain_index:
+            return env._(
+                'Booked for %(booked)s but its contact is now under %(present)s. '
+                'It cannot return to draft: undo the change of the contact, then send again.', **names,
+            )
+        return env._(
+            'Its contact is now under %(present)s. Undo that change and send again, or, '
+            'if it can return to draft, choose %(booked)s as booked, save and post.', **names,
+        )
+
+    def _liwan_refuse_demo_post(self, invoice):
+        return {invoice: {'error': self.env._('A demo workspace sends nothing to ZATCA.'), 'blocking_level': 'error'}}
 
 
 class ZatcaOtpWizard(models.TransientModel):
@@ -124,6 +196,8 @@ class ZatcaOtpWizard(models.TransientModel):
 
     def validate(self):
         self.ensure_one()
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            raise UserError(self.env._('A demo workspace sends nothing to ZATCA.'))
         company = self.journal_id.company_id
         if company != self.env.company:
             raise UserError(self.env._('The ZATCA journal belongs to a different company.'))

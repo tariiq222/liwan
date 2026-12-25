@@ -384,7 +384,9 @@ class ProjectTask(models.Model):
         if self.env.cr.precommit.data.get(PROJECT_COPY_MARKER) != scope:
             raise AccessError(self.env._("Project copy scope is required."))
         project._liwan_check_visible_current()
-        if project.user_id != self.env.user or not project._liwan_can_create():
+        # A support caller may not be the manager who decides completion, so its copy is managed by someone else or nobody.
+        may_populate = project.user_id == self.env.user or not self.env['liwan.access.service']._liwan_may_decide()
+        if not may_populate or not project._liwan_can_create():
             raise AccessError(self.env._("You are not allowed to copy this project."))
         if values.get('project_id') != project.id:
             raise AccessError(self.env._("Copied task must belong to the new project."))
@@ -398,6 +400,8 @@ class ProjectTask(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         vals_list = [self._liwan_vals_with_defaults(vals) for vals in vals_list]
+        if any(vals.get('state') in MANAGER_STATES for vals in vals_list):
+            self.env['liwan.access.service']._liwan_require_decider()
         trusted = (
             self.env.is_superuser()
             or self.env.user.has_group('base.group_system')
@@ -509,6 +513,8 @@ class ProjectTask(models.Model):
         return True
 
     def write(self, vals):
+        if vals.get('state') in MANAGER_STATES:
+            self.env['liwan.access.service']._liwan_require_decider()
         if not self.env.su and {'milestone_id', 'liwan_planned_start', 'depend_on_ids'}.intersection(vals):
             for task in self:
                 if task.project_id:

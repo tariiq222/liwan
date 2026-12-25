@@ -65,7 +65,7 @@ dedicated customer is an environment (one pool, one tenant) behind the same guar
 
 - Structure is chosen by two values, exactly `true` or `false`, that `deploy/stack/render.py` reads before compose does:
   `LIWAN_STACK_COMMERCIAL_EDGE` (the public commercial host, the customer BFF and the vendor console host: the three control
-  networks, the control CA mount and the two Caddy snippets) and `LIWAN_STACK_DB_HOST_LINK` (the tenant database's loopback port
+  networks, the control CA mount and the three Caddy snippets) and `LIWAN_STACK_DB_HOST_LINK` (the tenant database's loopback port
   and `db_host` network for the release path's `pg_dump`). A missing, unknown or non-boolean toggle stops the render.
 - `LIWAN_RELEASE_TAG_POLICY` is `highest` (the environment follows the highest release tag) or `explicit` (it applies only the tag
   `release.py run --tag` gives); an environment is any `/etc/liwan-release/<name>.env`, there is no fixed list of names.
@@ -126,6 +126,43 @@ To back up a Compose customer, the operator must supply **host paths** for
 mounting the volume themselves. This tool does not `docker exec`, `docker cp`,
 `docker compose stop`, or read secrets from `deploy/.env`.
 
+### First administrator of a non-SaaS workspace
+
+A customer-hosted (`commercial_mode` = `non_saas`) install starts with one account, `base.user_admin`, which is vendor support and
+can invite nobody. `deploy/seed_first_admin.py` sends the customer's first administrator the ordinary invitation, with the system
+administrator role. Shared SaaS and managed dedicated workspaces (`saas`) get theirs from provisioning: there the step changes
+nothing and needs no variable. Run it from the checkout after `deploy/seed_legacy_policy.py` and
+`deploy/seed_branding.py`, with the deployment's own Compose file and env file options and `db` set to its database:
+
+```sh
+FIRST_ADMIN_NAME='<full name>' FIRST_ADMIN_EMAIL='<mailbox>' \
+  docker compose run --rm --no-deps --pull never -T -e FIRST_ADMIN_NAME -e FIRST_ADMIN_EMAIL \
+  --entrypoint /usr/local/bin/liwan-odoo odoo shell -c /etc/odoo/odoo.conf -d "$db" --no-http < deploy/seed_first_admin.py
+```
+
+| Variable | Value |
+| --- | --- |
+| `FIRST_ADMIN_NAME` | Full name of the customer's first administrator |
+| `FIRST_ADMIN_EMAIL` | The administrator's mailbox, which receives the invitation and becomes the login |
+
+Outgoing mail comes first: a sender (`mail.default.from`, or `email_from` in the Odoo configuration), an outgoing server
+(`ir.mail_server`, or `smtp_server` in the Odoo configuration) and the public address in `web.base.url`, which the link in the email
+starts from. Pin that address in an Odoo shell on the same database:
+
+```python
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+env['liwan.tenant.profile'].search([]).with_context(**{OPERATOR_CONTEXT: True})._liwan_set_public_origin('<public host>')
+env.cr.commit()
+```
+
+The step exits with an error that names what is missing and creates nothing. It waits up to two minutes for the email to leave; if it
+does not, the invitation is cancelled and the step can run again. Interrupting it cancels the invitation too. Another run cancels an invitation that expired unaccepted (72 hours),
+whose email failed, or whose email was still pending ten minutes after it was issued (the run that issued it was killed), and sends
+a new one, to a corrected mailbox if the variable changed. A mailbox of the vendor support account, or one that already belongs to
+an account, is refused. While an invitation can still be accepted it
+invites nobody and says when that one expires; once a customer account administers the workspace it invites nobody and says so. The link
+is only in the email, never in the output or the log.
+
 ## Rotate Odoo stored-secret keys
 
 The `LIWAN_SECRET_KEYS` ring is deployment-wide, not per tenant.
@@ -181,8 +218,10 @@ service as soon as it is recreated, before reopening writes.
    expected to be empty, and stop on any nonzero exit.
 4. Take a fresh [encrypted backup](#automated-encrypted-backups-owner-decisions-2026-11-06)
    of each tenant database. Older database backups may still need the retired
-   key; protect it off-host for those backups. After restoring one, re-add its
-   key and re-seal before serving the restored database.
+   key; protect it off-host for those backups. To bring one back with
+   [`deploy.restore`](#restore-one-workspace-on-a-shared-host-deployrestore), re-add its key first: `prepare` and
+   `upgrade` refuse the backup without it (`sealed_key_missing`). After any other restore, re-add it then. Re-seal before
+   serving the restored database.
 5. Remove the retired entry, refresh the worker copy, and recreate all readers
    together again. Verify the retired id is absent in all effective rings. Run
    the check and release smoke again per database, using the smoke's nonempty
@@ -376,8 +415,8 @@ python3 deploy/check_isolated.py odoo \
   --scratch-lifecycle CREATE_NEW_SCRATCH \
   --http-port 8169 \
   --with-oca \
-  --modules liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_notify,liwan_integrations_payments,liwan_orders,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_payments_customers,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_purchase,liwan_api_account,liwan_hr_expense_finance,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony,liwan_inventory,liwan_api_stock,liwan_inventory_finance,liwan_inventory_sales,liwan_subscriptions,liwan_subscriptions_finance \
-  --test-tags /liwan_core,/liwan_platform,/liwan_api,/liwan_document_service,/liwan_directory,/liwan_documents,/liwan_approval_service,/liwan_notify,/liwan_operations,/liwan_ai,/liwan_chat,/liwan_integrations_sa,/liwan_meetings,/liwan_payments,/liwan_tasks,/liwan_ai_notify,/liwan_integrations_notify,/liwan_integrations_payments,/liwan_orders,/liwan_customers,/liwan_products,/liwan_crm,/liwan_crm_meetings,/liwan_crm_tasks,/liwan_payments_customers,/liwan_inbox,/liwan_crm_inbox,/liwan_pmo,/liwan_meetings_pmo,/liwan_operations_pmo,/liwan_tasks_pmo,/liwan_hr,/liwan_finance,/liwan_purchase,/liwan_api_account,/liwan_hr_expense_finance,/liwan_hr_finance,/liwan_pmo_finance,/liwan_products_account,/liwan_appointments,/liwan_sales,/liwan_sales_crm,/liwan_sales_finance,/liwan_helpdesk,/liwan_helpdesk_crm,/liwan_helpdesk_documents,/liwan_helpdesk_inbox,/liwan_helpdesk_sales,/liwan_helpdesk_tasks,/liwan_telephony,/liwan_inventory,/liwan_api_stock,/liwan_inventory_finance,/liwan_inventory_sales,/liwan_subscriptions,/liwan_subscriptions_finance
+  --modules liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_notify,liwan_integrations_payments,liwan_orders,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_integrations_customers,liwan_payments_customers,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_purchase,liwan_api_account,liwan_hr_expense_finance,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony,liwan_inventory,liwan_api_stock,liwan_inventory_finance,liwan_inventory_sales,liwan_subscriptions,liwan_sales_subscriptions,liwan_subscriptions_finance \
+  --test-tags /liwan_core,/liwan_platform,/liwan_api,/liwan_document_service,/liwan_directory,/liwan_documents,/liwan_approval_service,/liwan_notify,/liwan_operations,/liwan_ai,/liwan_chat,/liwan_integrations_sa,/liwan_meetings,/liwan_payments,/liwan_tasks,/liwan_ai_notify,/liwan_integrations_notify,/liwan_integrations_payments,/liwan_orders,/liwan_customers,/liwan_products,/liwan_crm,/liwan_crm_meetings,/liwan_crm_tasks,/liwan_integrations_customers,/liwan_payments_customers,/liwan_inbox,/liwan_crm_inbox,/liwan_pmo,/liwan_meetings_pmo,/liwan_operations_pmo,/liwan_tasks_pmo,/liwan_hr,/liwan_finance,/liwan_purchase,/liwan_api_account,/liwan_hr_expense_finance,/liwan_hr_finance,/liwan_pmo_finance,/liwan_products_account,/liwan_appointments,/liwan_sales,/liwan_sales_crm,/liwan_sales_finance,/liwan_helpdesk,/liwan_helpdesk_crm,/liwan_helpdesk_documents,/liwan_helpdesk_inbox,/liwan_helpdesk_sales,/liwan_helpdesk_tasks,/liwan_telephony,/liwan_inventory,/liwan_api_stock,/liwan_inventory_finance,/liwan_inventory_sales,/liwan_subscriptions,/liwan_sales_subscriptions,/liwan_subscriptions_finance
 
 python3 deploy/check_isolated.py e2e \
   --worktree /absolute/worktree \
@@ -427,7 +466,9 @@ under `--work-root`, encrypts the archive with the current backup key, uploads i
 store, and writes the manifest last; `fetch` brings it back as `database.dump`,
 `objects.index`, `objects/` and `manifest.json`. The snapshot manifest carries
 `consistency: "SNAPSHOT"` and `recovery_ready: false`, or the capture fails
-without a success manifest.
+without a success manifest. A copy into the bucket (no `--store-root`) needs
+`LIWAN_TENANT_REGISTRY_PATH` to name a readable tenant registry, and the command
+refuses without it. `status: skipped` means that no copy was made: the tenant was deleted.
 
 ### How a capture copies a running tenant
 
@@ -482,6 +523,7 @@ No constant limits the size of a workspace. The bounds come from the workspace:
   moves too slowly to finish is ended too (`stage_ceiling`): a capture or a console restore may take one hour, plus one
   second for each 2 MiB of its workspace (`SLOWEST_BYTES_PER_SECOND` and `CEILING_FLOOR_SECONDS` in `deploy/backup/watch.py`).
   For 10 GiB of files and a 2 GiB database that is 2 hours 42 minutes; the job, its database calls and its uploads included.
+  It is never more than 24 hours, whatever the size, for a capture and for a console restore (`MAXIMUM_JOB_SECONDS`, same file).
   Only bytes moved count as progress, never time spent working. The worker ends an effect that reports nothing for 30 minutes (`shared_effect_timeout`), and the
   gate does the same after 45 minutes if the worker does not. A stage of `restore-original` is the one exception:
   it may take the whole four hours of the RTO.
@@ -593,9 +635,12 @@ special file in a backup directory and refuses a symlinked `database.dump`.
 A run takes a non-blocking `flock` on `<db_name>.lock` and holds it until it
 exits, on every path including failure. A second run for the same database,
 whatever its store, is refused at once with `another backup of database
-<db_name> is already running (lock <path>); refusing a concurrent run` and exit
-code 2. Runs for different databases do not wait on each other. The lock is
-released if the process dies.
+<db_name> is already running (lock <path>); refusing a concurrent run`, the
+reason `backup_in_progress` in its JSON and exit code 75 (busy: try again
+later). The scheduled run reports such a database as busy: it raises no
+`backup_failed`, and a daily copy that is due stays owed for the next run. Runs
+for different databases do not wait on each other. The lock is released if the
+process dies.
 
 The lock file lives in `/run/liwan-backup-locks/` (`LIWAN_BACKUP_LOCK_DIR`
 overrides it for a caller that is not root, and an unset, unusable default is
@@ -661,7 +706,7 @@ OCA_PATH=$(cd "$WORKTREE" && python3 -B tools/oca_addons.py path --check)
   --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$PGUSER" \
   -d liwan_drill_src_scratch --db-filter='^liwan_drill_src_scratch$' \
   --data-dir="$WORK/data" --without-demo=all \
-  -i liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_notify,liwan_integrations_payments,liwan_orders,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_payments_customers,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_purchase,liwan_api_account,liwan_hr_expense_finance,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony,liwan_inventory,liwan_api_stock,liwan_inventory_finance,liwan_inventory_sales,liwan_subscriptions,liwan_subscriptions_finance \
+  -i liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_notify,liwan_integrations_payments,liwan_orders,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_integrations_customers,liwan_payments_customers,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_purchase,liwan_api_account,liwan_hr_expense_finance,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony,liwan_inventory,liwan_api_stock,liwan_inventory_finance,liwan_inventory_sales,liwan_subscriptions,liwan_sales_subscriptions,liwan_subscriptions_finance \
   --http-port=8169 --http-interface=127.0.0.1 --workers=0 --max-cron-threads=0 --stop-after-init
 export LIWAN_BACKUP_KEYRING_DIR="$WORK/backup-keyring" LIWAN_BACKUP_KEY_ID=k1
 (umask 077 && mkdir "$LIWAN_BACKUP_KEYRING_DIR" && openssl rand -hex 32 > "$LIWAN_BACKUP_KEYRING_DIR/$LIWAN_BACKUP_KEY_ID")
@@ -753,35 +798,52 @@ LIWAN_TENANT_REGISTRY_PATH # absolute path to the trusted shared tenant registry
 
 ### Scheduled tenant backups
 
-The default `liwan-tenant-backup.timer` starts a run at minute 15 of every UTC hour. The same
+The default `liwan-tenant-backup.timer` starts a run at minutes 15 and 45 of every UTC hour. The same
 `python3 -B -m deploy.backup.schedule` module serves control captures and checks
 ([control runbook](../docs/operations/control-plane-backup-restore.md)). Keep their service accounts, environment files,
 timeouts and independent checks separate. A tenant's binding comes from the published registry. Suspension keeps it in
 the schedule. Retirement removes it. A failed source does not prevent work on the remaining sources.
 
 Daily capture is due at 02:15 UTC (05:15 Riyadh), once per source and UTC date. A release hold defers it. A confirmed
-temporary storage failure permits one retry on a later tick that day. A permanent error, unclear interrupted attempt or
+temporary storage failure permits one retry on a later tick that day. A disk without room (`storage_insufficient`) leaves the copy owed, with an alert each time. Any other permanent error, unclear interrupted attempt or
 exhausted retry requires inspection. A missed UTC date is recorded separately. If delivery fails or is interrupted, a later run retries the dated notification. The next day's capture does not repair a missed day. Keep the state directory
 between invocations. The remote daily timestamp is checked so a second tick need not take a duplicate. A cleanup failure
 is reported separately. Freshness is measured after an attempt even when capture fails, within the service's time budget.
 
 **One hour is a target.** The prior copy must cover the interval until a new upload completes. The scheduler measures
 that gap, including time spent waiting behind other tenants, and reports a breach even if the new copy is fresh by then.
-It cannot claim a measured gap without the previous observation. An hourly timer can exceed 3600 seconds by the duration
-of a capture. There is no continuous WAL archive or point-in-time recovery. Keep checking independent observations after
+It cannot claim a measured gap without the previous observation. An hourly timer exceeds 3600 seconds by the duration
+of a capture, so the timer starts every 30 minutes. There is no continuous WAL archive or point-in-time recovery. Keep checking independent observations after
 a missed cycle. A short drill on a single tenant cannot establish whole-host RTO.
 
-For a shorter cadence after checking capacity, set a timer drop-in for `liwan-tenant-backup.timer`:
+**The cadence rule.** Twice the largest interval between two timer starts must fit in the RPO of 3600 seconds
+(`deploy/backup/cadence.py`), so the calendar may not pass 30 minutes between starts. Bring-up reads the loaded timers,
+drop-ins included: `tenant-backup-cadence` and `control-backup-cadence`. A drop-in may shorten the cadence; write its
+calendar as a minute list (`*-*-* *:15,45:00 UTC`), because bring-up refuses a form it cannot read. A tick during an active
+service does not start a parallel run and is lost, so a whole run over all tenants must end within 30 minutes. Size the
+host for that: add up `duration_seconds` in `<work-root>/tenant-runs/<tenant>.json`. Keep the size-based service limits.
+For the control database the rule judges `liwan-control-backup.timer` alone, the one that keeps the RPO; the daily timer
+neither fails nor satisfies it. The two items parse `systemctl show --property=TimersCalendar`, one
+`{ OnCalendar=... ; next_elapse=... }` line per entry, as captured on staging (systemd 255). No captured host has a timer with
+several entries; that case follows systemd's documented form.
 
-```ini
-[Timer]
-OnCalendar=
-OnCalendar=*-*-* *:15,45:00 UTC
-```
+**Storage cost.** Every copy is full and the 7-day and 30-day windows do not thin it, so copies kept per tenant rise from
+198 (168 of the `hourly` kind and 30 daily) to 366 (336 and 30), and upload traffic doubles. This stays so until a
+thinning follow-up exists.
 
-Reload systemd and restart the timer after changing its drop-in. Keep the size-based service limits.
-A tick during an active service does not start a parallel run. Inspect the effective service, next two trigger times and elapsed time through upload.
-To return to the hourly default, remove just these overrides and reload. Budget the additional uploads and storage first.
+**A host that already runs the hourly timer.** No `init-host.sh` run and no env file change is needed.
+
+1. Check that the capture durations in `<work-root>/tenant-runs/*.json` sum well under 30 minutes. If they do not, stop:
+   the host cannot meet the RPO with any calendar.
+2. Reinstall the timer:
+   `install -m 0644 /opt/liwan/current/deploy/control-plane/liwan-tenant-backup.timer /etc/systemd/system/`.
+3. Look for an old drop-in with `systemctl cat liwan-tenant-backup.timer` and remove it. This includes the stopgap
+   `liwan-tenant-backup.timer.d/30min.conf`: it is harmless if left, but it would hide a later change of the shipped cadence.
+4. `systemctl daemon-reload && systemctl restart liwan-tenant-backup.timer && systemctl reset-failed liwan-tenant-backup.service`.
+   The restart itself starts a capture (the timer is `Persistent=true`), so do not start a second one by hand.
+5. `systemctl list-timers liwan-tenant-backup.timer` shows the next start at minute 15 or 45. The first run may still
+   report `backup_stale` once, because the previous copy can be up to an hour old. After two starts the service exits 0.
+
 The 7-day periodic and 30-day daily windows remain unchanged. A single complete inventory feeds each prune. With the
 separate prune identity, only the expired, recognized members are eligible. The newest complete copy of each kind is
 retained. Before the first deletion, authenticate each affected survivor and verify the listing, size and
@@ -801,7 +863,7 @@ Each run writes the tenant's duration, `database_bytes` (the encrypted database 
 run) and `object_bytes` (the total size of all the tenant's objects at the last capture, not what the run copied) to
 `<work-root>/tenant-runs/<tenant>.json` (the latest run only; records of tenants no longer in the registry are removed);
 `python3 -B -m deploy.backup status --record <drill record> --work-root <work root>` lists them under `tenant_runs`, so a growing capture time
-shows before it fills the hour between two runs.
+shows before a whole run outgrows the 30 minutes between two starts.
 
 Run capture from this checkout with the repository's Node version on PATH. The CLI
 uses the tenant's published registry binding to derive the database and filestore.
@@ -823,6 +885,29 @@ and its ciphertext at once. Ciphertext is uploaded in parts of up to 32 MiB (at 
 10,000 parts). A keyed HMAC binds the tenant, backup kind, timestamp, digests and
 lengths. The manifest carries this tag and is written last. Test multipart completion and its
 no-overwrite condition against the selected provider before scheduling captures.
+
+### On-demand backup of one workspace
+
+A person with the grant can ask the control plane for a backup of one workspace now. The shared worker passes the request to
+`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled capture for that workspace alone
+(`tools/shared_saas_lifecycle/tenant_backup_effect.py`, behind the effect gate with `--scope backup`). It reads the environment file of the scheduled
+backup, writes to the same store as an `hourly` copy and takes the same locks. The scheduled run prunes the copy by the same 7-day rule.
+It prunes nothing, writes no run record, daily state or report, and never holds the prune key. Installation: A6.4b in
+[environment bring-up](../docs/operations/environment-bringup.md).
+
+- One capture at a time per host (`MaxConnections=1`). A database the scheduled run is copying answers `backup_in_progress`, and one a release holds
+  answers `workspace_held`; nothing waits.
+- The disk of the work root must hold two captures at once, the on-demand one beside the scheduled one. When it does not, the later one is refused with
+  `storage_insufficient`; a daily copy refused for that raises its alert and stays owed for the next run.
+- While an on-demand capture copies a database, a scheduled run reports it as busy (see "One backup per database"). `backup_stale` is still raised if the newest copy is
+  past the RPO at that moment.
+- Closing the stream (a release drains the worker, the person loses the grant, the workspace is being deleted) ends the capture, aborts its upload and removes its
+  files on the host. The job then ends as failed. One case leaves something in the bucket: a stop after the upload has finished and before the manifest is written leaves
+  one encrypted object without a manifest. It is never offered for a restore, the retention prune keeps it, and the purge of the deleted workspace removes it.
+  A release waits until the unit has ended. The staged files are in `<work root>/on-demand`, which the next on-demand run
+  empties first if a killed one left something there.
+- The answer is a time or one word, never a path, a bucket or a database name. The gate discards the detail of a `backup_failed`: run
+  `python3 -B -m deploy.backup capture` for that tenant with the same environment file, or read the alert of the next scheduled run.
 
 ### Evidence for the vendor console
 
@@ -909,9 +994,11 @@ tracing. Fail closed when the network boundary cannot be enforced. A new one-run
 streamed attachment checks and the shell result are required before `odoo_bucket_verified` can be true.
 The restored scratch database closes to connections after verification. Never boot that scratch copy against a live storage configuration.
 An original-name restore must verify the runtime binding and credentials before activation. When a bucket already
-contains data, stop and reconcile. A failed restore can leave unconfirmed objects for manual inspection. Do not delete
-or overwrite them on retry. A local manual console job has no network credentials and must refuse unsupported external
-attachments. Its local candidate does not cover a lost host.
+contains data, stop and reconcile. The one exception is the move of a workspace to another host, which keeps its live
+bucket with [`--keep-bucket`](#moving-a-workspace-with-its-bucket---keep-bucket). A failed restore that was filling an empty
+bucket can leave unconfirmed objects for manual inspection. Do not delete or overwrite them on retry. A local manual
+console job has no network credentials and must refuse unsupported external attachments. Its local candidate does not
+cover a lost host.
 
 ## Restore drill
 
@@ -953,7 +1040,8 @@ takes before relying on it for an incident.
 ```sh
 python3 -B -m deploy.backup restore-original --tenant <tenant-id> \
   --runtime-config <config dir>/shared-runtime.json --record /absolute/new/path/restore-<tenant-id>.json \
-  --reason "<why, one line>" [--captured-at <YYYY-MM-DDTHHMMSSZ>] [--store-root <dir>]
+  --reason "<why, one line>" [--captured-at <YYYY-MM-DDTHHMMSSZ> | --artifact-ref '<JSON from pin>'] \
+  [--keep-bucket] [--store-root <dir>]   # --keep-bucket needs --artifact-ref
 ```
 
 Run it as root, with `LIWAN_TENANT_REGISTRY_PATH`, `LIWAN_BACKUP_KEYRING_DIR`, `LIWAN_BACKUP_KEY_ID` and the
@@ -979,6 +1067,10 @@ It refuses, with exit 2 and nothing created, written or removed, unless every on
    `db_name` equals the binding's database and its digests match. A work directory
    `.restore-original-<database>-*` left by a killed run is removed first when it is a real directory owned by the user
    running the command with mode 0700, and refused by name otherwise; the work directory of another database is never touched.
+8. The storage record in the dump equals the `original` bucket, endpoint and runtime keys of the
+   [trusted binding](#registry-bound-external-attachments), or neither exists. The bucket is empty. With `--keep-bucket` it
+   need not be empty: it must already hold every external object of the artifact. That flag also needs a configured
+   `original` bucket and `--artifact-ref`, both checked at the start of the run, and a storage record in the dump.
 
 Pass the exact JSON from `python3 -B -m deploy.backup pin --tenant <id> --kind hourly` to `--artifact-ref` to
 prevent a newer capture from superseding a selected restore point. Use it instead of `--captured-at`. A timestamp
@@ -992,7 +1084,8 @@ schema, unpacks the files into the filestore with the same member checks as the 
 every module of the current release installed and none stuck, every referenced attachment present with its size and SHA-1,
 no digest mismatch. Once the artifact is fetched, which can take a long time, it repeats checks 4 and 5 (no `odoo`, `proxy`
 or `-effect-` container that can run, and no database or filestore of that name) immediately before the database is
-created, and that both disks still have room, because the hold keeps out releases and captures only, not a provisioning effect for the same name. It checks
+created, and that both disks still have room, because the hold keeps out releases and captures only, not a provisioning effect for the same name.
+Last before the create it reads the registry again: a tenant that was retired, unbound or bound to another database meanwhile is refused. It checks
 the `odoo` and `proxy` containers once more before the classification file is written. A refusal at either point removes
 what the run created and ends with exit 3. Only then is the
 classification file written, last. For external attachments, configure the [trusted binding](#registry-bound-external-attachments) first.
@@ -1018,13 +1111,249 @@ its own database's stale work directory, but never the database or the files.
 
 The record (`--record`, a new file, no secret in it) and the same JSON on stdout hold the tenant, database, artifact key and
 capture time, the operator (`SUDO_USER`, else `LOGNAME`), the reason, the host, start and end times, the elapsed seconds,
-the data-loss window (run start minus capture time), the checks and `restore_verified`. The HTTP readiness probe stays a
+the data-loss window (run start minus capture time), the checks and `restore_verified`. `bucket_mode` names the rule the
+run applied to the attachment bucket, in the reserved record and in the final one: `empty` (the default) or `keep`
+(`--keep-bucket`). `bucket_objects_verified` counts the external objects read back from the bucket and found equal to the
+artifact, and a verified restore has as many as `bucket_references`. The HTTP readiness probe stays a
 runbook step after the stack is started.
 
 Known gap: the read-back requires every module of the release the host runs now (`tools/catalog_check.py
 --release-modules`). An artifact captured before a release that added a `liwan_` module is therefore restored, found
 short of that module, removed again and reported with exit 3, so the host must run the release that took the artifact.
 Restoring onto a newer release needs a step that upgrades the restored database first; this command has none yet.
+
+### Moving a workspace with its bucket (`--keep-bucket`)
+
+Use `--keep-bucket` only to move one workspace to another host while it keeps its bucket and its bucket-scoped key, with the
+old copy locked. Never use it for disaster recovery, and never to get past a bucket that is not empty: that refusal means
+stop and reconcile.
+
+The order is fixed:
+
+1. Lock the old copy: revoke `CONNECT` on its database from the Odoo runtime role (`odoo`) and, where the AI role
+   `liwan_ai` exists, from it too, and end the sessions both still hold. The capture connects as another role, which must
+   keep its access.
+2. Capture the tenant on the old host, as in [Scheduled tenant backups](#scheduled-tenant-backups). Take a
+   `daily` or an `hourly` artifact, because `pin` refuses a `candidate`; a daily one is kept 30 days, an hourly one 7.
+3. Pin that capture. `<stamp>` is the `captured_at` inside the `artifact_ref` that the capture printed, so a later scheduled
+   capture cannot take its place. The JSON that `pin` prints is the same reference.
+4. Restore on the new host with that JSON.
+
+```sh
+python3 -B -m deploy.backup capture --tenant <tenant-id> --kind daily \
+  --work-root /path/to/private/capture-volume --data-dir /path/to/odoo-data \
+  --pg-dump /path/to/pg_dump --pg-host <host> --pg-user <role>
+python3 -B -m deploy.backup pin --tenant <tenant-id> --kind daily --captured-at <stamp>
+python3 -B -m deploy.backup restore-original --tenant <tenant-id> \
+  --runtime-config <config dir>/shared-runtime.json --record /absolute/new/path/restore-<tenant-id>.json \
+  --reason "<why, one line>" --keep-bucket --artifact-ref '<JSON from pin>'
+```
+
+`--keep-bucket` without `--artifact-ref` is refused, with `--captured-at` too: the newest artifact may predate the lock, and
+every row written between that capture and the lock would be lost while the restore still verifies. The command cannot check
+that the pinned capture came after the lock. The operator does: compare the time the lock was complete with the
+`captured_at` in the pin.
+
+Before the record is reserved and the database is created, the command reads every external object of the artifact in full
+from the bucket and compares its size and SHA-256 with the artifact, so allow time for downloading all of them. Other
+objects in the bucket do not matter. One object that is missing, altered or unreadable refuses the run with exit 2, nothing
+created, written or removed, and the reason `kept_bucket_unproven`; the message gives counts, never an object key. HTTP
+429, 502, 503 or 504 from the provider, or a timeout, stops the run at once, also with exit 2 but without that reason: run
+the command again. Every other failed read (HTTP 403, 408 or 500, a refused or reset connection, a truncated body) is
+counted as `of another size or unreadable` under `kept_bucket_unproven`. That count may therefore be a passing provider
+fault: run the command again before treating the bucket as damaged.
+
+In this mode the command never writes to the bucket and never deletes from it, also when the restore fails and is rolled
+back. The objects are not read again after the database is created.
+
+Two hard rules hold for the old copy, and the command checks neither:
+
+- `CONNECT` on its database stays revoked from `odoo` and `liwan_ai`. An old copy that runs again writes to, and deletes
+  from, the bucket the new host serves.
+- Retiring it never touches the bucket: the bucket belongs to the new host. Never retire the old copy with a tenant
+  deletion. Its `remove_storage` step empties and deletes the bucket, then deletes the keys and the IAM user named after the
+  tenant id, and the move keeps that id
+  ([Tenant object storage](../docs/operations/tenant-deletion-effects.md#tenant-object-storage)). Drop the old database and
+  filestore by hand.
+
+Once the new host is live, its own cleanup may delete objects the old copy still references. From then on the old copy is
+not a complete way back; the final artifact, captured after the old copy was locked, is what holds every byte.
+
+## Restore one workspace on a shared host (`deploy.restore`)
+
+`python3 -B -m deploy.restore` works on one tenant while every other one, and the tenant itself, goes on: no command stops,
+restarts or recreates a service. Today it builds, upgrades, shows and removes a restored copy beside the live database. Putting the
+copy in the place of the live workspace is not built yet: never swap the databases by hand. What can still work in a workspace that is
+closed for maintenance is in [Before the database is switched](control-plane/OPERATIONS.md#before-the-database-is-switched).
+`deploy.restore` is **not yet drilled on a host**. Never use `restore-original` for a workspace that still exists.
+
+```sh
+python3 -B -m deploy.restore prepare --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
+  (--captured-at <YYYY-MM-DDTHHMMSSZ> | --artifact-ref '<JSON from pin>') \
+  --record /absolute/new/path/prepare-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
+python3 -B -m deploy.restore upgrade --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
+  --record /absolute/new/path/upgrade-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
+python3 -B -m deploy.restore status --runtime-config <config dir>/shared-runtime.json [--tenant <tenant-id>]
+python3 -B -m deploy.restore discard --copy --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
+  --record /absolute/new/path/discard-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
+```
+
+Run it as root with the variables `restore-original` needs; `upgrade`, `status` and `discard` need only `LIWAN_TENANT_REGISTRY_PATH`.
+Run `prepare` and `upgrade` from the served checkout (`/opt/liwan/current`): the release's own records must name that checkout
+(`not_served_checkout` otherwise).
+
+- **`prepare`** restores the named backup into the database and filestore `liwan_copy_<digest>`; the digest is the first 16 digits of
+  the SHA-256 of the live database's name. The database is a template from its first moment, so neither the web hosts nor the cron of
+  the shared Odoo see it. Captures go on meanwhile, and no release starts on this host, whichever tenant the run is for; the same holds
+  for `discard`. One `prepare` or `upgrade` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. What a
+  killed run left behind counts as one too: while a process, a container or a database session of another tenant's copy may still be
+  writing, both commands are refused (`restore_in_progress`, exit 75) and name that copy, `liwan_copy_<digest>`. Wait for it to end, or
+  find its tenant with `status` and run `discard --copy` for it; neither command touches it, and `status` and `discard` are never kept out. A
+  process that a killed run of the same tenant left keeps both commands out too, because it may still start a container: wait for it to end,
+  or run `discard --copy`, which removes the container it works in. The `restore-db` and `restore-odoo` services count as nothing here. `prepare` is
+  refused (`storage_insufficient`, also with `--dry-run`) when the finished copy would bring the Docker disk to the default level of
+  the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. No
+  timer measures the disk, so watch it yourself (`df -h`) for as long as a copy is kept. A dry run names a finished copy before it
+  asks about the disk; beside the remains of a killed run it reports a full disk in `storage` and exits 0, because the run removes
+  them first and asks again. `prepare` is also refused while a release of this host is unfinished or halted (`release.py status`
+  shows a `run` or `halted` record): end that first, with `release.py run` or `release.py rollback`. A bucket object the backup names and the bucket
+  lacks is put back; none is overwritten. The record holds the capture time, the data-loss window and `report`: the rows of every
+  table that has any, live and in the copy, and how many of the live ones were created since the capture (null for a relation
+  table, which carries no time). A live database that cannot be read leaves its numbers null, named in `report.unavailable`, and
+  the copy stays. `prepare` decides about the modules, the AI state and the secret keys of the backup exactly as `upgrade` will about the
+  copy, before a database exists, so `upgrade` refuses none of them later from the same release and with the same Odoo key ring. How the copy
+  routes its attachments (`storage_unknown`, `storage_routed`) only `upgrade` asks. `upgrade_required` holds the plan.
+- **`upgrade`** brings the copy to the release this host serves. Run it after every `prepare` and after a release the copy has lived
+  through. A copy is upgraded once by the served release before it can be used, also when every module already has the running version:
+  access rules, views and scheduled jobs change without a version, and a backup does not say which release it came from. Only a copy
+  whose state says that this release upgraded it answers `current` and is not touched. `--dry-run` shows the `plan` and changes nothing:
+  `older` modules to raise, `missing` ones to install (what the catalog of the release installs in every workspace, never a test-only
+  addon), `forgotten` ones the product removed, `reload`, and `ai`. It takes the release's own steps (`deploy/release/tenant_upgrade.py`:
+  `-u base -i <modules>`, the log guard, the smoke script) in one-off containers that join the `database` network alone, without proxy, mail
+  server or AI provider; `docker compose config` proves that first (`isolation_unproven` otherwise, also on a Compose too old for
+  `!override`). While Odoo runs, the copy's object storage takes no new file, so nothing in the live
+  workspace's bucket is written; new files stay in the copy's own filestore. An attachment that was in the bucket keeps its bytes or fails the upgrade
+  (`external_attachments_changed`); one the upgrade removed is counted in `external_attachments.removed` of the record: look at that
+  number before the copy is used. It is refused with `storage_insufficient` unless the Docker disk has room for the database once more
+  under the 85% level.
+- **`status`** changes nothing. It shows the state of each copy (`preparing`, `ready`, `upgrading`, `removing`, `unproven`, `none`), its source backup
+  and capture time, and `age_seconds` since it was ready. `preparing` is a run that is still working or one that was killed.
+  `upgrading` is the same for an upgrade, or one that failed, with its target and start in `upgrade`. `upgrade_required` is what
+  `prepare` found the upgrade has to do, null once it is done, and `upgraded` names the release a `ready` copy was brought to.
+- **`discard --copy`** removes the copy, its files, its helper containers and any decrypted work directory of that tenant, and
+  nothing else. With no copy it says so and exits 0.
+
+**An older backup is inspected before any switch.** CI proves the upgrade from the last release tag only. A backup does not record its
+release, so an older copy may have gone through a chain of migrations nobody has proven together. The upgrade runs on the copy only,
+and neither command switches anything; when migrations ran, the command says this on stderr and in `notice` of the record. Look
+through the copy (the smoke script, the row counts of the `prepare` record, the customer's own checks) before it is used.
+
+**AI state.** On a host that serves AI, `upgrade` first runs the AI service's own `--initialize-tenant` on the copy, before Odoo changes
+anything: `plan.ai` is `upgrade` (an older schema), `create` (the backup has none) or `none`. When that step fails and the AI state is
+proven to be what it was, the upgrade is refused (`ai_upgrade_failed`, exit 2, with a record) and the copy is `ready`, as before.
+When it cannot be proven, the copy stays `upgrading`. On a host without AI (no `ai` service, or an empty `AI_DATABASE_URL`) the AI
+state of the copy is left as it is, and the record says `ai: not_served`.
+
+What `prepare` and `upgrade` refuse for a difference to the release, always before any write; the code starts with `artifact_` for a
+backup and with `copy_` for a copy where the table shows `*_`:
+
+| Code | What it found | What to do |
+| --- | --- | --- |
+| `*_newer` | A module is newer than the running code; Odoo never downgrades. The host was rolled back, or runs an older release than the backup | Release the host forward, then run it again |
+| `*_module_unknown` | An installed module the running code does not have or can no longer install, and the product does not list as removed | Find out whose it is; nothing upgrades it. Restore on a host whose release has it |
+| `*_removed_not_forgettable` | A module the product removed, in a database already past the migration that forgets it | Report it: a new `liwan_api` migration has to forget it (`docs/migrations.md`) |
+| `*_unsettled` | A module is half changed | Copy: `discard --copy`, then `prepare`. Backup: choose another restore point |
+| `*_state_unknown`, `*_version_unreadable` | A module state or version nobody knows, or an AI state nobody read | Choose another restore point; report it |
+| `*_not_a_workspace` | `base` or `liwan_platform` is not installed | Check the backup and the tenant; choose another restore point |
+| `*_no_tenant_profile` | The tenant profile is missing, and an upgrade cannot make one | Choose another restore point |
+| `release_modules_inconsistent` | The release contradicts itself: it requires or removed something it does not ship, or still ships | A fault of the release, not of the backup: report it and restore after the next release |
+| `ai_state_partial` | Some of the AI tables, their version or their checkpoints are missing | Choose another restore point |
+| `ai_state_newer` | The AI state is newer than the AI service of this host | Release the host forward, then run it again |
+| `ai_state_unsupported` | The AI checkpoints or the state format are older than the service, and nothing brings those forward | Report it: the AI service needs an upgrade path first |
+| `ai_upgrade_failed` (`upgrade` only) | The AI service refused or did not finish. With exit 2 the copy is as it was | Check the AI service of the host and run `upgrade` again; when it repeats, report it. With exit 3: `discard --copy`, then `prepare` |
+
+The other refusals, also before any write:
+
+| Code | What it found | What to do |
+| --- | --- | --- |
+| `sealed_key_missing` | Stored secrets are sealed under an Odoo key that has left `LIWAN_SECRET_KEYS`; the message names the key ids, and `k1` also stands for secrets from before they named their key | Put the retired key back first: add its `id:secret` pair to the ring and keep the current key id, as steps 1 and 2 of [the rotation](#rotate-odoo-stored-secret-keys) do. Then run it again. `discard` and a new `prepare` do not help |
+| `no_served_release` | The release command on this host has served no release yet, or its record names no commit | Run a release (`release.py run`), then run it again |
+| `served_release_unreadable` | The configuration or the records of the release command cannot be read | Run it as root; check `release.py status` and repair what it names |
+| `served_release_unknown` | No environment, or more than one, of the release command runs the compose project of `--runtime-config` | Give the `shared-runtime.json` of the stack; give each environment its own project |
+| `served_release_inconsistent` | The served record, the `current` link and the release environment file name different releases | End or repeat the release (`release.py status`), then run it again |
+| `not_served_checkout` | The command runs from another checkout than the one the host serves | Run it from `/opt/liwan/current` |
+| `stack_not_served_release` | The compose file of the stack runs another `odoo` or `ai` image than the served release | Bring the stack in line with a release, then run it again |
+| `tenant_retiring` | The registry marks the tenant `retired` | Nothing is restored for it; `discard --copy` removes what is left |
+| `release_in_progress` | A release of this host is unfinished or halted | End it with `release.py run` or `release.py rollback`, then run it again |
+| `restore_in_progress` | Another run, or a helper a killed one left, may still write | Wait for it to end; `status` finds its tenant, and `discard --copy` removes its remains |
+| `storage_insufficient` | The disk has no room for the copy or for its upgrade | Free disk space (`df -h`), discard copies no longer needed, then run it again |
+| `artifact_stalled` | A stage of `prepare` moved nothing for too long | Check the disk and the store, then run it again |
+| `backup_format_retired` | The backup has a manifest format this release does not read | Choose a newer restore point, or restore with the release that wrote it |
+| `object_storage_unsupported` | The workspace keeps files in a bucket this run has no usable access to | Resolve its storage binding and variables, then run it again |
+| `bucket_objects_altered` | Objects of the bucket differ from what the backup names, or could not be confirmed | Nothing is overwritten: check the bucket, or choose another restore point |
+| `copy_exists` | The tenant already has a finished copy | Use it, or `discard --copy`, then `prepare` |
+| `copy_unproven` | Something has the name of a copy and nothing proves who made it | See **Unproven copy** below |
+| `copy_of_another_tenant` | The copy of this database was made for another tenant | See **Copy of another tenant** below |
+| `no_copy` (`upgrade`) | The tenant has no copy on this host | `prepare` first |
+| `copy_unfinished` (`upgrade`) | The copy was never finished, or is being removed | `discard --copy`, then `prepare` |
+| `copy_half_upgraded` (`upgrade`) | An earlier upgrade did not end well | `discard --copy`, then `prepare` |
+| `copy_in_use` (`upgrade`) | A container of an earlier run of this copy is still there | Wait for it to end and run it again, or `discard --copy` |
+| `isolation_unproven` (`upgrade`) | `docker compose config` does not show that the containers would reach the database alone | Check the compose file and the Compose version (`!override`), then run it again |
+| `storage_unknown` (`upgrade`) | The object storage settings of the copy cannot be read | Check the database server; when it repeats, `discard --copy`, `prepare` again and report it |
+| `storage_routed` (`upgrade`) | The copy sends the attachments of a model, a field or a setting to an object storage by name, which the upgrade cannot hold back | This copy cannot be upgraded here: report it |
+
+A stage named in a refusal without a code (`copy-ai failed`) could not be read: nothing was assumed and nothing changed.
+
+A killed `prepare` or `discard` is finished by running `discard --copy` again, also when the tenant is gone by then; the next
+`prepare` cleans up as well. Each run needs a new `--record` path, outside the state directory and the lock directory: the
+record of a killed run still says `started`. A full disk does not stop `discard`. When the database cannot be dropped, its
+filestore stays with it.
+
+**Half-upgraded copy.** An `upgrade` that failed, was stopped or was killed after it began leaves the copy `upgrading`. It is never
+upgraded again (`copy_half_upgraded`): run `discard --copy`, then `prepare` again. A new `prepare` alone removes it too. When the new copy
+fails in the same way, a third one will as well: the cause is in the backup or the release, so read the log and report it. The live
+workspace is not involved. The record names the `stage` and `reason`; Odoo's output is in the private directory
+`<state dir>/.restore-copy-<digest>-*` until the discard, and it holds customer values: read it on the host and do not copy it out.
+
+**Workspace that is being deleted.** `prepare` and `upgrade` are refused (`tenant_retiring`, exit 2, also with `--dry-run`) once the published
+registry marks the tenant `retired`. They read it at the start, and again before `prepare` makes a database and before `upgrade` changes the
+copy; a registry that cannot be read refuses too. What the deletion's `stop_access` step changes for a run before, during and after it, and
+the two checks for a copy, are in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish).
+
+**Workspace that is closed for maintenance.** `workspace-maintenance --on` disables the workspace's route and leaves its database
+where it is. No command here reads that state: `prepare`, `upgrade`, `status` and `discard` work the same with the workspace open or closed, and
+`upgrade` changes the copy alone, so it needs no maintenance. Let a running one end before the database is switched.
+
+**Orphan copy.** Deleting a workspace does not remove what a `prepare` or an `upgrade` left, finished, failed or killed, and does not wait for
+it: the customer's data stays in it until `discard --copy` is run by hand. So look for a copy before the deletion completes; when and why is
+in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish). `status` shows an orphan
+with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or `bound_to_another_database`, and
+`discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion too.
+
+**Unproven copy.** Something with a copy's name that no readable state file and no matching database comment prove is
+refused (`copy_unproven`) and left alone, by both commands. Find out who made it before removing it by hand. While a
+state file nobody can read, or a work directory `<state dir>/.restore-copy-<digest>-*` without a state file, is on the host, a tenant
+without a copy of its own gets this refusal in place of "no copy": the remains may be its own.
+
+**Copy of another version of these commands.** When the message says `the state is of another version`, another release made the copy and
+no command of this one touches it: `status` shows it as `unproven`, and the others answer `copy_unproven`. Remove it with the commands of the
+release that made it: `discard --copy` runs from any checkout, so run it from `/opt/liwan/releases/<commit>`, then `prepare` again from the
+served one. When that checkout is gone, remove the copy by hand, as root and with no `restore` container of that digest left: the
+database `liwan_copy_<digest>` (`ALTER DATABASE ... IS_TEMPLATE false`, then `DROP DATABASE ... WITH (FORCE)`), the filestore of that name, the
+directories `<state dir>/.restore-copy-<digest>-*`, and last the state file `<state dir>/restore-copy-<digest>.json`.
+
+**Copy of another tenant.** When a database name was bound to another tenant after the copy was made, `prepare` and `discard` for the
+new one are refused (`copy_of_another_tenant`). Run `discard --copy` for the tenant `status` names.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done, or nothing to do (`upgrade`: also `current`, and a dry run that would pass) |
+| 2 | Refused: nothing was made, and at most the remains of a killed run were removed; also a dry run that finds the run would be refused. `upgrade`: also `ai_upgrade_failed` with the copy as it was, the one refusal that has a record |
+| 3 | Failed; the live workspace is as it was. `rollback_incomplete` (`prepare`) and `not_removed` (`discard`) name what is still there. `upgrade`: `copy_status` says `upgrading` (half-upgraded: `discard --copy`, then `prepare` again) or `ready`. A `ready` copy whose record has every entry of `checks` true was upgraded, and only its last write to disk is unsure; with any entry false it was not touched. Either way run `upgrade` again: it answers `current` or upgrades |
+| 4 | Done, but the record could not be written: the JSON on stdout is the record |
+| 75 | Try again later: a release or `restore-original` holds the database; another `prepare`, `upgrade` or `discard` of this tenant, or a `prepare` or `upgrade` of any tenant while this is one of them, runs, or a killed one left a helper that may still write (`restore_in_progress`); a release of this host is unfinished or halted (`release_in_progress`, `prepare` and `upgrade` only) |
+
+Exit 6 (halted between two steps) is kept for the switch and is not used yet.
 
 ## Alerts (owner decisions 2026-11-06)
 
@@ -1036,7 +1365,8 @@ recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections 
 stuck queues, stuck crons, gateway (Paymob or Moyasar) checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
-values the owner provides.
+values the owner provides. A release or the hourly prune sends one `check_failed` (`kept_copies`) when a copy a release kept can neither be dropped nor
+shown to be gone; [A copy that is not settled](release/README.md#a-copy-that-is-not-settled) says who acts.
 
 The measuring checks (`tls_expiring`, `inodes_high`, `db_connections_high`, and `queue_stuck`,
 `cron_stuck`, `checkout_unresolved` per tenant, and `database_unbound` once) are run together by
@@ -1060,9 +1390,13 @@ applies, `database_owner_rejected` and `unbound_database_granted` in `deploy/rel
 every database the registry binds, retired tenants included (`node deploy/shared/backup-binding.mjs --databases "$registry"`).
 It names a database only once it was first seen longer ago than its worst case, because provisioning clones and grants a tenant database before
 the registry is published: `PROVISIONING_WORST_CASE_SECONDS` (`deploy/host_checks.py`, 1005 seconds, about 17 minutes: the clone, two Odoo shells, the password check and the AI setup, each at its timeout) for any database, and for a template build (`liwan_template_*_build`) the build's worst case (`BUILD_WORST_CASE_SECONDS`,
-about 45 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
+about 45 minutes). The build of a golden demo template (`liwan_demo_template_*_build`) has `DEMO_BUILD_WORST_CASE_SECONDS` (`deploy/release/demo_template.py`, about 85 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
 so an older one is a stray like any other. It clears when the databases are gone. A registry or a query that cannot be read is `check_failed` (`bound_databases` or `unbound_databases`) and
-fails the run, never a clean result. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
+fails the run, never a clean result. A live 24-hour demo (`liwan_demo_<12 hex>`) is bound by the demo registry, which the checks read when
+`LIWAN_DEMO_REGISTRY_PATH` is set in `host-checks.env`: it raises no alert, an orphan demo database does, and no other check looks at a demo.
+An orphan is found by its name too, so one whose drop stopped halfway (closed, its grants revoked) is still reported.
+The example file sets the variable; add it to an older `host-checks.env` before demos are turned on, or every live demo is reported. A demo registry that is there and cannot be trusted
+is `check_failed` (`demo_registry`); it binds nothing and stops no other check. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
 
 The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
 service. `python3 -B -m deploy.host_checks watch`, started by `liwan-host-watch.timer` on the OTHER host,
@@ -1104,10 +1438,42 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
    shows `postgres` and the databases of every tenant; those are expected.
 2. Confirm it is not a tenant: no tenant in the registry names it, and it is not the database of a tenant that is being
    provisioned right now. A database that appears in the registry later is no longer reported.
+   A `liwan_demo_<12 hex>` or `liwan_demo_template_*_build` database is what a killed demo effect or template build left behind. It
+   holds sample data only, and the next release drops it with its files ("24-hour demos" in the release README).
+   The old database of a workspace moved by `tenant-hosting --to dedicated` is its rollback copy: keep it until the keeping period chosen for the move ends, 30 days by default ([keeping and retiring the old copy](../docs/operations/environment-bringup.md#e6-keeping-and-retiring-the-old-copy)); revoke its `CONNECT` instead.
 3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
    (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
    release or the alert pass: it would then be served and run cron like a tenant.
 4. After a refusal, run `rollback` first: the candidate is recorded in `failed.json` and `run` does nothing for it until `rollback` clears it. Then run the release again. For the alert alone, wait for the next `liwan-host-checks.timer` run; it clears when the database is gone.
+
+## A control migration refused with `customer_hosted_with_shared_binding`
+
+Raised by `control-migrate` at version 104, which changes nothing when it refuses. In a release this is the rehearsal, so the run ends with
+`control_migration_rehearsal_failed` and the served control database is untouched. The tenants the message names are recorded as
+`customer_hosted` but have a row in `shared_registry_bindings`. That row is permanent, and this upgrade records every tenant that has one at
+that moment as `shared_managed`. This is what the upgrade does once, not a lasting rule: a workspace handed over later with
+`tenant-hosting --to dedicated` keeps its row and is correctly `dedicated_managed`; never change that by hand. A deleted `customer_hosted`
+workspace with such a row is settled by the upgrade itself and is not named. A live one, or one being deleted, needs a person:
+
+1. Run the SQL of the message on the control database (`liwan_control`). It has the ids filled in:
+
+   ```sql
+   UPDATE tenants SET hosting_model = 'shared_managed' WHERE id IN (<ids from the message>);
+   ```
+
+2. Repeat the upgrade. For a release run `rollback` first, which clears the recorded candidate, then run the release again.
+
+**This version has no supported hand-over for a workspace the customer really hosts while it holds a shared binding.** After the upgrade it is
+recorded as `shared_managed`, and nothing an operator can run takes it out of the published registry or records it as `customer_hosted` again:
+
+- No operator client sends a registry mutation: the vendor console does not forward `POST /v1/registry/mutations`, and no admin command sends one
+  for such a workspace.
+- `tenant-hosting --to dedicated` hands over only a workspace that runs here, because the workspace itself must confirm its suspension, and it
+  records `dedicated_managed`.
+- A hand edit of `hosting_model` publishes nothing, so the workspace stays in the published file, and in releases and scheduled backups, until
+  another publication; it also makes the workspace's deletion answer `tenant_hosted_elsewhere`.
+
+Leave the workspace as `shared_managed` and report it to engineering.
 
 ## Error reporting (owner decision 2026-11-18)
 
@@ -1203,7 +1569,7 @@ back, not refunded automatically.
 | RPO | Decided: 1 hour. Proven by a drill only when the drill record exists. |
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |
 | Compose volume export procedure | Not implemented; operator must present host paths. |
-| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). Hourly full snapshots can exceed the one-hour target during upload. Monitor measured gaps. |
+| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). Full snapshots start every 30 minutes; a run that takes longer than that loses the next start and can exceed the one-hour target. Monitor measured gaps. |
 | Routing of the gateway reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Gateway checkout reconciliation](#gateway-checkout-reconciliation). |
 
 ## Verification of these files

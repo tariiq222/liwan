@@ -1,7 +1,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 // Relative imports: the `@/` alias does not resolve for value imports under a
 // plain `vitest run`, and this module is unit-tested directly.
-import { canReach, canReachPath, SETTINGS_ENTRY_PATH, type AccessIdentity } from '../../utils/accessPolicy'
+import { canReach, canReachPath, mayDecide, SETTINGS_ENTRY_PATH, type AccessIdentity } from '../../utils/accessPolicy'
 import { hasFeature, sectionOpen } from '../../modules/registry'
 import { activeManifests } from '../../modules/manifests'
 import { normalizedPath } from '../../utils/routePath'
@@ -93,6 +93,7 @@ export function useNav(identity: AccessIdentity): NavItem[] {
   const internalAccess = (item: NavItem) => {
     const feature = featureForRailModule(item.module)
     return Array.isArray(identity?.capabilities) && feature !== undefined && hasFeature(identity, feature)
+      && canReachPath(identity, item.to)
   }
   return allNavItems().filter((item) => {
     if (item.rootOnly && !isRootCompanySession(identity)) return false
@@ -150,6 +151,7 @@ export interface ShellContextLink {
   to: RouteLocationRaw
   capability: string
   anyCapabilities?: string[]
+  decision?: true
   feature?: string
   active?: boolean
   pinned?: boolean
@@ -254,6 +256,7 @@ export function moduleContextLinks(module: ShellModule, path?: string): ShellCon
 
 export function contextLinksForModule(module: ShellModule, identity: AccessIdentity, path?: string): ShellContextLink[] {
   return resolveContextLinks(module, path, identity).filter((link) => {
+    if (link.decision && !mayDecide(identity)) return false
     const linkPath = typeof link.to === 'string' ? link.to : link.to.path
     return [link.capability, ...(link.anyCapabilities ?? [])].some(capability => navAllowed(identity, capability, linkPath, link.feature))
   })

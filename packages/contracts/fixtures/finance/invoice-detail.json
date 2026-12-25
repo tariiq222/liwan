@@ -21,7 +21,7 @@
         "actor": {
           "id": 4,
           "name": "ivf_owner",
-          "user_id": 577
+          "user_id": 44
         },
         "comment": "",
         "created_at": "2026-01-01T00:00:00Z",
@@ -33,7 +33,7 @@
         "actor": {
           "id": 2,
           "name": "ivf_reviewer",
-          "user_id": 582
+          "user_id": 49
         },
         "comment": "",
         "created_at": "2026-01-01T00:00:00Z",
@@ -45,7 +45,7 @@
         "actor": {
           "id": 2,
           "name": "ivf_reviewer",
-          "user_id": 582
+          "user_id": 49
         },
         "comment": "",
         "created_at": "2026-01-01T00:00:00Z",
@@ -56,7 +56,7 @@
     ],
     "frozen": false,
     "process_revision": 1,
-    "request_id": 91,
+    "request_id": 1,
     "required": true,
     "revision": 2,
     "status": "approved",
@@ -69,12 +69,12 @@
           {
             "id": 1,
             "name": "ivf_finance_only",
-            "user_id": 579
+            "user_id": 46
           },
           {
             "id": 2,
             "name": "ivf_reviewer",
-            "user_id": 582
+            "user_id": 49
           }
         ],
         "sequence": 1,
@@ -85,27 +85,27 @@
   "blocked_actions": [],
   "credit_origin": null,
   "currency": "SAR",
-  "date": "2026-12-21",
+  "date": "2026-12-24",
   "debit_origin": null,
   "fiscal_position": null,
   "id": 7,
-  "invoice_date": "2026-12-21",
-  "invoice_date_due": "2026-12-21",
+  "invoice_date": "2026-12-24",
+  "invoice_date_due": "2026-12-24",
   "journal": {
-    "id": 9,
+    "id": 3,
     "name": "Sales"
   },
   "lines": [
     {
       "account": {
-        "id": 11,
+        "id": 10,
         "name": "500001 Sales Account"
       },
       "analytic_distribution": [],
       "asset": null,
       "asset_profile": null,
       "discount": 0.0,
-      "id": 10,
+      "id": 9,
       "name": "Cogs goods",
       "price_subtotal": 260.87,
       "price_total": 300.0,
@@ -115,7 +115,7 @@
       "quantity": 3.0,
       "taxes": [
         {
-          "id": 9,
+          "id": 3,
           "name": "15%",
           "withholding": null
         }
@@ -130,7 +130,8 @@
   },
   "payment_state": "not_paid",
   "payment_term": null,
-  "ref": "S00011",
+  "ref": "S00001",
+  "reminder_email_missing": false,
   "schedule": {
     "author": null,
     "auto_post": "no",
@@ -142,7 +143,7 @@
   "state": "posted",
   "zatca": {
     "confirmation_datetime": "2026-01-01T00:00:00Z",
-    "qr_code": "AQpNeSBDb21wYW55Ag8zMDAwMDAwMDAwMDAwMDMDEzIwMjYtMTItMjFUMTA6MDk6NDAEBjMwMC4wMAUFMzkuMTM=",
+    "qr_code": "AQpNeSBDb21wYW55Ag8zMDAwMDAwMDAwMDAwMDMDEzIwMjYtMTItMjRUMTc6NDA6NTgEBjMwMC4wMAUFMzkuMTM=",
     "submission": {
       "environment": null,
       "errors": [],

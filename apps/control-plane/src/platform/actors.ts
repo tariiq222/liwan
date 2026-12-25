@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { platformActorIdSchema, platformCapabilitySchema, type PlatformActorGrant, type PlatformCapability } from '@liwan/commercial-contracts/platform'
 import { transaction } from '../db.js'
+import type { RegistryActor } from '../shared/registry-store.js'
 
 /**
  * Grants are keyed by the Liwan user id alone, and user ids are reused: replacing or restoring the Liwan instance database requires
@@ -58,7 +59,19 @@ export async function listPlatformActors(pool: Pool, filter: { user_id?: number 
   return rows.map(grantOf)
 }
 
-/** Whether the user holds the capability now. A user never granted and a user whose grant was revoked give the same answer. */
-export async function actorHasCapability(db: Pool | PoolClient, userId: number, capability: PlatformCapability): Promise<boolean> {
-  return (await db.query('SELECT 1 FROM platform_actors WHERE user_id=$1 AND capability=$2 AND revoked_at IS NULL', [userId, capability])).rowCount === 1
+/**
+ * Whether the user holds the capability now. A user never granted and a user whose grant was revoked give the same answer.
+ * `lock` pins the grant until commit: a revocation waits for the transaction, and one that came first makes the answer false.
+ */
+export async function actorHasCapability(db: Pool | PoolClient, userId: number, capability: PlatformCapability, lock = false): Promise<boolean> {
+  return (await db.query(`SELECT 1 FROM platform_actors WHERE user_id=$1 AND capability=$2 AND revoked_at IS NULL${lock ? ' FOR SHARE' : ''}`, [userId, capability])).rowCount === 1
 }
+
+const JOB_ISSUER = 'platform'
+/**
+ * The actor a Liwan user is on a shared job: on a recovery or abandonment request (`requireJobRequestAuthority`) and on an on-demand
+ * workspace backup (`requireCaptureGrant`). No other gate accepts it.
+ */
+export const platformJobActor = (userId: number): RegistryActor => ({ issuer: JOB_ISSUER, actorUid: userId })
+/** No vendor, enrollment or host actor carries this issuer: theirs end in a suffix of their own or are `operator`. */
+export const isPlatformJobActor = (actor: RegistryActor): boolean => actor.issuer === JOB_ISSUER

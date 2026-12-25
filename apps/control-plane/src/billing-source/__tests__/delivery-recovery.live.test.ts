@@ -37,7 +37,7 @@ suite('billing source: delivery retries and the release sink', () => {
     const id = randomUUID()
     await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,journal)
       VALUES($1,$2,$5,$3,repeat('a',64),'test',1,'recovery test','needs_intervention',$4)`,
-    [id, w.tenant, { operation: 'reconfigure', authority: { order_id: w.release.id, target_revision_id: w.release.revisionId } }, journal, `recovery-${id}`])
+    [id, w.tenant, { operation: 'reconfigure', requestId: randomUUID(), authority: { order_id: w.release.id, target_revision_id: w.release.revisionId } }, journal, `recovery-${id}`])
     return id
   }
   const job = async (id: string) => (await pool.query('SELECT state,recovery_attempts,recovery_at FROM shared_jobs WHERE id=$1', [id])).rows[0]

@@ -12,7 +12,8 @@ The edge keys all zones on `{client_ip}` (the socket peer unless a trusted outer
 behind an outer edge") and uses a one-minute sliding window. It does not trust browser `Forwarded` or
 `X-Forwarded-For`, nor trust every private network as an upstream proxy. IPv6
 clients are grouped by `/64` so one prefix cannot evade the limit by rotating
-addresses. A request matches exactly one zone.
+addresses. A request matches exactly one zone, except the calls of `liwan_public_site` and `liwan_demo`, which also
+count in `liwan_web`.
 
 | Zone | Paths | Events / minute | Why |
 | --- | --- | --- | --- |
@@ -23,6 +24,8 @@ addresses. A request matches exactly one zone.
 | `liwan_api` | other `/api/v1/*` except `/api/v1/public/account/*`, `/api/v1/public/appointments/*`, `/api/v1/inbox/hooks/*` and `/api/v1/integration/*` | 300 | authenticated product API |
 | `liwan_public_appointments_ip` | `/api/v1/public/appointments/*` | 60 | an invited requester's token routes (no session) |
 | `liwan_odoo` | other Odoo paths except `/web/health`, including `/web/session/get_session_info` | 600 | Odoo web client, assets, reports |
+| `liwan_public_site` | `/api/commercial/public/*` (the site's contact form, the widget settings) | 30 | anonymous forms on the common host |
+| `liwan_demo` | `/api/commercial/demo/*` | 30 | the site's demo form and its waiting page, and the entry and quote request inside a demo; see below |
 | `liwan_websocket` | `/websocket` | 120 | bus upgrades and reconnects; the guard admits only a signed-in session's `GET` upgrade |
 | `liwan_web` | Nuxt responses | 600 | customer UI |
 
@@ -39,6 +42,11 @@ CORS header on this path. The guard passes only a single well-formed bearer (a m
 header is dropped) and never a cookie, and Odoo's `Access-Control-*`, `Vary` and `Retry-After` reply headers pass through
 it. The edge also answers 403 to a `Connection` header that nominates an `X-Liwan-*` name, because the proxy would drop the
 address the edge sets, and the guard refuses a namespace request that reaches it from a browser without that address.
+
+The 30 of `liwan_demo` assumes the site polls `status` at most once every 5 seconds (12 a minute per visitor), so two
+visitors behind one address stay under it. The budgets that decide a demo (the form, the code, the mail, the number of live
+demos) are the control plane's. The edge writes `X-Liwan-Client-Ip` on every one of these paths and the guard decides which host
+serves which: the public calls on the common host, `enter` and `quote` on a demo host.
 
 `/web/health` is exempt so a probe cannot consume
 a customer's interactive budget. These are abuse boundaries, not billing quotas.
@@ -62,6 +70,23 @@ removes those re-downloads; the sign-in page itself still needs 89, and 600 leav
 The console's build assets are the only responses its edge lets a browser store (`private, max-age=31536000,
 immutable` for `/_nuxt/*` except `/_nuxt/builds/*`): their names carry the content hash and change with every
 release, and the document that names them stays `no-store`. Everything else the console serves is `no-store`.
+
+### Platform host
+
+The Liwan instance calls the control plane through a host of its own (`CONTROL_PLATFORM_DOMAIN`,
+`deploy/control-plane/Caddyfile.platform.snippet`), open only to the addresses in `LIWAN_PLATFORM_ALLOW`:
+
+| Zone | Paths | Events / minute | Why |
+| --- | --- | --- | --- |
+| `liwan_platform` | every request from a listed address | 1200 | signed events and platform API calls, all from one address |
+
+An unlisted address is answered 404 before this zone, so it can neither spend the budget nor learn that the host exists. The one
+listed address carries two flows, so the budget holds both. The platform center makes a few calls for each page a staff member
+opens. The events are the larger flow: the sender posts them one after another (at most 20 for each endpoint in a run, and the
+next run starts at once), so an outage of the control plane ends in a backlog sent as fast as the answers come. 1200 a minute is
+one call every 50 ms, more than that sender should reach with a new connection for each event, and the same budget as the other hook
+zones for the same reason. A refused event is not lost: 429 counts as a failed attempt and is retried after a minute, within 24
+hours. The bound still stops a runaway caller; the signature, not this limit, protects the API from a forged one.
 
 ## Authentication client identity
 

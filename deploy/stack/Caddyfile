@@ -1,7 +1,7 @@
 # Shared opt-in; requires deploy/proxy/Dockerfile with pinned caddy-ratelimit.
 # Only this proxy publishes ports (compose binds them from LIWAN_EDGE_BIND and the two port variables).
 #
-# Real client address. `{client_ip}` keys every rate-limit zone and feeds the invitation, payment-return and contact headers below.
+# Real client address. `{client_ip}` keys every rate-limit zone and feeds the invitation, payment-return, contact and demo headers below.
 # By default no proxy is trusted, so it is the socket peer and no header can change it. When an outer edge terminates
 # TLS in front of this proxy (the Openship edge on the staging host), `LIWAN_TRUSTED_PROXIES` names that edge as seen
 # from inside the container (the `edge` network gateway, see deploy/stack/compose.yml) and the client is read
@@ -102,6 +102,9 @@
 	# The integration API (singular; `/api/v1/integrations/` is the session settings API): servers and browsers on other origins send an
 	# integration key as `Authorization: Bearer` and no cookie. The edge strips neither the key nor `Origin`; it only adds the address.
 	@integrationApi path /api/v1/integration/*
+	# The site's demo form on the common host, and the entry and quote request inside a demo workspace (the guard decides which host serves
+	# which, and drops the address from a CORS preflight).
+	@demoApi path /api/commercial/demo/*
 	route {
 		import refuse_forged_routing
 		# The signed release proof of every commit this environment served (deploy/release/proof.py): static files under a
@@ -227,6 +230,17 @@
 				window 1m
 				ipv6_prefix 64
 			}
+			# The demo calls of one visitor. The site polls `status` at most once every 5 seconds (12 a minute), so two visitors behind one
+			# address stay inside it; the control plane keeps the tighter budgets of the form, the code and the mail.
+			zone liwan_demo {
+				match {
+					path /api/commercial/demo/*
+				}
+				key {client_ip}
+				events 30
+				window 1m
+				ipv6_prefix 64
+			}
 			# The bus: one upgrade per tab, repeated only when a connection drops. The guard admits a signed-in
 			# session's upgrade alone, so this budget bounds reconnect storms and upgrade attempts per address.
 			zone liwan_websocket {
@@ -259,6 +273,7 @@
 		request_header @publicContact X-Liwan-Client-Ip {client_ip}
 		request_header @tenantDeletion X-Liwan-Client-Ip {client_ip}
 		request_header @integrationApi X-Liwan-Client-Ip {client_ip}
+		request_header @demoApi X-Liwan-Client-Ip {client_ip}
 		reverse_proxy guard:8080 {
 			header_up -X-Forwarded-For
 			header_up -X-Forwarded-Host
@@ -384,6 +399,7 @@
 }
 
 # Sites that only the commercial edge (`LIWAN_STACK_COMMERCIAL_EDGE`, deploy/stack/compose.yml) provides: the payment
-# webhook (deploy/control-plane/Caddyfile.snippet) and the vendor console site (deploy/vendor-admin/Caddyfile.snippet). A glob that matches no file imports nothing, so a stack without the
+# webhook (deploy/control-plane/Caddyfile.snippet), the Liwan instance's calls (deploy/control-plane/Caddyfile.platform.snippet)
+# and the vendor console site (deploy/vendor-admin/Caddyfile.snippet). A glob that matches no file imports nothing, so a stack without the
 # commercial edge has no such site, needs no control network or CA, and still validates.
 import /etc/caddy/commercial/*.caddy

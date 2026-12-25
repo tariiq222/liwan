@@ -2,8 +2,11 @@
 """The CI workflow's own supply chain: pinned actions, one Node version, and the ci run a release tag must carry."""
 import functools
 import importlib.util
+import itertools
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,9 +38,9 @@ def load_gate():
 @functools.cache
 def full_ci_job_names():
     """GitHub names for the full main run; expand the module groups as the scope job does."""
-    names = ['scope', 'static (policies)', 'static (tests)', 'ai-service', 'control-plane', 'vendor-admin',
-             'upgrade', 'restore-drill', 'image', 'e2e-odoo', 'contract-fixtures', 'ci-result']
-    for name, count in (('odoo', 6), ('e2e-mock', 3), ('rtl-stories', 2), ('contract-fixtures-record', 4)):
+    names = ['scope', 'static (policies)', 'static (deploy)', 'static (deploy-restore)', 'static (deploy-restore-upgrade)',
+             'static (deploy-slow)', 'static (tests)', 'ai-service', 'control-plane', 'vendor-admin', 'upgrade', 'restore-drill', 'image', 'e2e-odoo', 'contract-fixtures', 'ci-result']
+    for name, count in (('odoo', 12), ('e2e-mock', 3), ('rtl-stories', 2), ('contract-fixtures-record', 4)):
         names.extend(f'{name} (shard {shard})' for shard in range(1, count + 1))
     for name, kind in (('odoo-app-standalone', 'apps'), ('odoo-bridge', 'bridges')):
         groups = json.loads(subprocess.check_output(
@@ -59,6 +62,14 @@ def workflow_jobs(run, omit=(), **conclusions):
          'started_at': '2026-12-01T00:02:00Z', 'completed_at': '2026-12-01T00:12:00Z'}
         for index, name in enumerate(full_ci_job_names()) if name not in omit
     ]
+
+
+def partial_dispatch_jobs(run):
+    """A `full: false` dispatch that selected every stage: GitHub lists the skipped contract jobs, the matrix unexpanded."""
+    names = {'contract-fixtures': 'contract-fixtures',
+             'contract-fixtures-record (shard 1)': 'contract-fixtures-record (shard ${{ matrix.shard }})'}
+    jobs = workflow_jobs(run, omit=[f'contract-fixtures-record (shard {shard})' for shard in (2, 3, 4)])
+    return [{**job, 'name': names[job['name']], 'conclusion': 'skipped'} if job['name'] in names else job for job in jobs]
 
 
 def workflow_runs(*runs):
@@ -123,23 +134,103 @@ class NodeVersionTest(unittest.TestCase):
                 self.assertEqual(version, expected, f'.nvmrc is {expected}; {owners} use {version}')
 
 
+class ConcurrencyTest(unittest.TestCase):
+    """A newer push to main cancels the older main run; a manual full run stays out of its way."""
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+
+    def block(self, name):
+        return re.search(rf'(?ms)^{name}:\n(.*?)(?=^\S)', self.workflow).group(1)
+
+    def test_a_newer_pull_request_or_main_push_cancels_the_older_run(self):
+        self.assertEqual(
+            self.block('concurrency'),
+            "  group: ci-${{ github.event_name }}-${{ github.ref }}"
+            "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}\n\n")
+
+    def test_only_main_pushes_start_the_workflow(self):
+        # The cancel expression names the event alone: a wider push trigger would cancel runs of other refs too.
+        self.assertRegex(self.block('on'), r'(?m)^  push:\n    branches: \[main\]\n  \S')
+
+    def test_a_dispatch_never_shares_a_group_with_a_push(self):
+        group = re.search(r'(?m)^  group: (.+)$', self.block('concurrency')).group(1)
+        self.assertTrue(group.startswith('ci-${{ github.event_name }}-'), group)
+
+
+class ScopeBaseTest(unittest.TestCase):
+    """The commit the static policy checks compare with, for each event."""
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+
+    def script(self):
+        step = re.search(r'(?ms)^        id: select\n.*?^        run: \|\n(.*?)^          # A pull request or merge-queue entry skips',
+                         self.workflow)
+        self.assertIsNotNone(step, 'the scope job must resolve the base before it selects the stages')
+        return textwrap.dedent(step.group(1))
+
+    def test_a_full_dispatch_of_main_compares_with_the_first_parent(self):
+        self.assertIn(
+            'if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL" = true ] && [ "$GITHUB_REF_NAME" = main ]; then\n'
+            '  base="$(git rev-parse --verify \'HEAD^1\')"\n'
+            'fi\n', self.script())
+
+    def test_each_event_resolves_its_base(self):
+        with tempfile.TemporaryDirectory() as folder:
+            identity = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+            path = {'PATH': os.environ['PATH'], 'HOME': folder}
+
+            def git(*args):
+                return subprocess.check_output(['git', '-C', folder, *args], text=True, env={**path, **identity}).strip()
+
+            git('init', '--quiet', '-b', 'main')
+            tree = git('write-tree')
+            root = git('commit-tree', tree, '-m', 'root')
+            previous = git('commit-tree', tree, '-p', root, '-m', 'previous head')
+            branch = git('commit-tree', tree, '-p', root, '-m', 'branch')
+            merge = git('commit-tree', tree, '-p', previous, '-p', branch, '-m', 'merge')
+            git('update-ref', 'refs/heads/main', merge)
+            git('update-ref', 'refs/remotes/origin/main', merge)
+            dispatch = 'workflow_dispatch'
+            cases = (
+                ('full dispatch of main', dispatch, 'true', 'refs/heads/main', {}, previous),
+                # The gate reads head_branch, which is `main` for this run too.
+                ('full dispatch of a tag named main', dispatch, 'true', 'refs/tags/main', {}, previous),
+                ('partial dispatch of main', dispatch, 'false', 'refs/heads/main', {}, 'origin/main'),
+                ('full dispatch of a branch', dispatch, 'true', 'refs/heads/feature', {}, 'origin/main'),
+                ('push to main', 'push', 'true', 'refs/heads/main', {'PUSH_BEFORE': root}, root),
+                ('pull request', 'pull_request', 'false', 'refs/pull/1/merge', {'PULL_REQUEST_BASE': root}, root),
+                ('merge-queue entry', 'merge_group', 'false', 'refs/heads/gh-readonly-queue/main/pr-1',
+                 {'MERGE_GROUP_BASE': root}, root),
+            )
+            for name, event, full, ref, bases, expected in cases:
+                with self.subTest(name):
+                    env = {**path, 'EVENT_NAME': event, 'FULL': full, 'GITHUB_REF': ref,
+                           'GITHUB_REF_NAME': ref.split('/', 2)[2], 'PULL_REQUEST_BASE': '', 'MERGE_GROUP_BASE': '',
+                           'PUSH_BEFORE': '', **bases}
+                    base = subprocess.check_output(['bash', '-c', self.script() + 'echo "$base"'], cwd=folder, text=True, env=env)
+                    self.assertEqual(base.strip(), expected)
+
+
 class StaticStageTest(unittest.TestCase):
     """`static` is one stage of parallel parts: ci-result and the stage cache still see a single job."""
     script = (ROOT / 'deploy/ci/static.sh').read_text()
     workflow = (ROOT / '.github/workflows/ci.yml').read_text()
     # Everything the single serial script ran before it was split; none of it may drop out of a part.
     COMMANDS = {
-        'policies': ('ruff check odoo-addons', 'unittest deploy/test_*.py', 'discover -s deploy/environments',
-                     'unittest tools/shared_saas_lifecycle/test_*.py', 'tools/catalog_check.py', 'tools/migration_guard.py',
+        'policies': ('ruff check odoo-addons', 'unittest tools/shared_saas_lifecycle/test_*.py', 'tools/catalog_check.py', 'tools/migration_guard.py',
                      'tools/git_policy.py', 'tools/arch_policy.py', 'tools/semgrep_gate.py', 'tools/forbidden_terms.py',
-                     'deploy/image_pins.py', 'npm run check:audit', 'discover -s deploy/release', 'node --test',
+                     'deploy/image_pins.py', 'npm run check:audit', 'node --test',
                      'npm -w apps/web run postinstall', 'max-old-space-size=12288 npm -w apps/web run lint'),
+        'deploy': ('unittest "${DEPLOY_TESTS[@]}"', 'discover -s deploy/environments', 'discover -s deploy/release',
+                   'discover -s deploy/stack'),
+        'deploy-restore': ('unittest "${DEPLOY_RESTORE_TESTS[@]}"',),
+        'deploy-restore-upgrade': ('unittest "${DEPLOY_RESTORE_UPGRADE_TESTS[@]}"',),
+        'deploy-slow': ('unittest "${DEPLOY_SLOW_TESTS[@]}"',),
         'tests': ('npm -w apps/web run postinstall', 'npm -w apps/vendor-admin run postinstall',
                   'npx playwright install chromium', 'npm test'),
     }
 
     def parts(self):
-        return re.search(r'(?m)^PARTS=\(([a-z ]+)\)$', self.script).group(1).split()
+        return re.search(r'(?m)^PARTS=\(([a-z -]+)\)$', self.script).group(1).split()
 
     def body(self, part):
         return re.search(rf'(?ms)^{part}\(\) \{{\n(.*?)^\}}$', self.script).group(1)
@@ -180,6 +271,18 @@ class StaticStageTest(unittest.TestCase):
         self.assertEqual(self.script.count('playwright install'), 1)
         self.assertIn('playwright install', self.body('tests'))
 
+    def test_only_the_deploy_parts_skip_the_npm_install_and_its_cache(self):
+        for name in ('npm-ci', 'npm-cache'):
+            self.assertIn(name + ": ${{ startsWith(matrix.part, 'deploy') && 'false' || 'true' }}", self.static_job())
+        for part in self.parts():
+            with self.subTest(part=part):
+                self.assertNotEqual(part.startswith('deploy'), 'install_dependencies' in self.body(part))
+
+    def test_pgvector_is_installed_for_each_part_whose_tests_create_the_extension(self):
+        step = re.search(r'(?ms)^      - name: Postgres extensions\n(.*?)(?=^      - )', self.static_job()).group(1)
+        self.assertEqual(re.findall(r"matrix\.part == '([a-z-]+)'", step), ['policies', 'deploy-restore-upgrade'])
+        self.assertIn('postgresql-16-pgvector', step)
+
     def test_the_stage_stays_one_job_for_the_aggregate_and_the_cache(self):
         self.assertNotIn('stage-pass', self.static_job())
         aggregate = re.search(r'(?ms)^  ci-result:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
@@ -196,6 +299,110 @@ class StaticStageTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (2, ''))
         self.assertIn('usage: static.sh', result.stderr)
         self.assertIn('all) for each in "${PARTS[@]}"; do "$each"; done', self.script)
+
+
+class DeployTestSplitTest(unittest.TestCase):
+    """The deploy parts run every deploy/test_*.py file exactly once; static.sh runs with a recording python3."""
+    PARTS = ('deploy', 'deploy-restore', 'deploy-restore-upgrade', 'deploy-slow')
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / 'deploy/ci').mkdir(parents=True)
+        shutil.copy(ROOT / 'deploy/ci/static.sh', self.root / 'deploy/ci/static.sh')
+        self.files = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / 'deploy').glob('test_*.py'))
+        for name in self.files:
+            (self.root / name).touch()
+        self.calls = self.root / 'calls'
+        (self.root / 'bin').mkdir()
+        python = self.root / 'bin/python3'
+        python.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n')
+        python.chmod(0o755)
+
+    def run_part(self, part, **environment):
+        """The result of one part and the deploy/test_*.py files it handed to unittest."""
+        self.calls.write_text('')
+        env = {'PATH': f"{self.root / 'bin'}:{os.environ['PATH']}", 'CALLS': str(self.calls), **environment}
+        result = subprocess.run(['bash', str(self.root / 'deploy/ci/static.sh'), part], env=env, capture_output=True, text=True, check=False)
+        return result, re.findall(r'(?<=\s)deploy/test_\S+', self.calls.read_text())
+
+    def split(self):
+        ran = {}
+        for part in self.PARTS:
+            result, ran[part] = self.run_part(part)
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            self.assertTrue(ran[part], part)
+        return ran
+
+    def assert_every_part_refuses(self, entry):
+        for part in self.PARTS:
+            with self.subTest(entry=entry, part=part):
+                result, ran = self.run_part(part)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(entry, result.stderr)
+                self.assertEqual(ran, [])
+
+    def test_the_parts_share_no_file_and_together_run_the_whole_glob(self):
+        ran = self.split()
+        for one, other in itertools.combinations(self.PARTS, 2):
+            self.assertEqual(set(ran[one]) & set(ran[other]), set(), (one, other))
+        self.assertEqual(sorted(sum(ran.values(), [])), self.files)
+
+    def test_each_part_installs_every_package_its_tests_import(self):
+        # -S leaves site-packages out, so an import works only from the standard library, the repository or the stand-ins
+        # for what the part installs, whatever this interpreter has.
+        probe = textwrap.dedent('''
+            import importlib, sys
+            from unittest import mock
+            installed, *modules = sys.argv[1:]
+            sys.modules.update({name: mock.MagicMock() for name in installed.split()})
+            for module in modules:
+                try:
+                    importlib.import_module(module)
+                except ModuleNotFoundError as error:
+                    print(f'{module}: {error.name}')
+        ''')
+        import_names = {'pyyaml': 'yaml'}
+        for part in self.PARTS:
+            result, files = self.run_part(part, GITHUB_ACTIONS='true')
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            calls = self.calls.read_text()
+            packages = [import_names.get(name, name) for name in re.findall(r'(\S+)==', calls)]
+            for folder in re.findall(r'discover -s (\S+)', calls):
+                files += [path.relative_to(ROOT).as_posix() for path in (ROOT / folder).rglob('test_*.py')]
+            modules = [name.removesuffix('.py').replace('/', '.') for name in files]
+            with self.subTest(part=part):
+                done = subprocess.run([sys.executable, '-S', '-B', '-c', probe, ' '.join(packages), *modules], cwd=ROOT,
+                                      env={**os.environ, 'PYTHONPATH': 'deploy'}, capture_output=True, text=True, check=False)
+                self.assertEqual((done.returncode, done.stdout), (0, ''), done.stderr)
+
+    def test_a_new_file_runs_in_one_part_without_being_listed(self):
+        for name, owner in (('deploy/test_brand_new.py', 'deploy'), ('deploy/test_workspace_restore_brand_new.py', 'deploy-restore'),
+                            ('deploy/test_workspace_restore_undo.py', 'deploy')):
+            (self.root / name).touch()
+            self.assertEqual([part for part, files in self.split().items() if name in files], [owner])
+
+    def test_the_upgrade_file_has_a_part_to_itself(self):
+        self.assertEqual(self.split()['deploy-restore-upgrade'], ['deploy/test_workspace_restore_upgrade.py'])
+
+    def test_a_listed_file_that_is_gone_fails_before_any_test(self):
+        for name in (*self.split()['deploy-slow'], 'deploy/test_restore_original.py', 'deploy/test_workspace_restore_upgrade.py'):
+            (self.root / name).rename(self.root / 'deploy/test_renamed.py')
+            self.assert_every_part_refuses(name)
+            (self.root / 'deploy/test_renamed.py').rename(self.root / name)
+
+    def test_a_listed_glob_that_matches_nothing_fails_before_any_test(self):
+        for path in (self.root / 'deploy').glob('test_workspace_restore_*.py'):
+            path.unlink()
+        self.assert_every_part_refuses('deploy/test_workspace_restore_[!u]*.py')
+
+    def test_a_file_of_two_groups_fails_before_any_test(self):
+        script = self.root / 'deploy/ci/static.sh'
+        text = script.read_text()
+        for name in ('deploy/test_restore_original.py', 'deploy/test_workspace_restore_upgrade.py'):
+            script.write_text(text.replace('DEPLOY_SLOW_TESTS=(', f'DEPLOY_SLOW_TESTS=({name}'))
+            self.assert_every_part_refuses(name)
 
 
 class ContractFixturesJobTest(unittest.TestCase):
@@ -373,7 +580,7 @@ class PublishCIGateTest(unittest.TestCase):
         self.assertEqual(sorted(set(declared) - set(stages)),
                          ['ci-result', 'contract-fixtures', 'contract-fixtures-record', 'main-alert', 'scope'])
         static = workflow.split('\n  static:\n', 1)[1].split('\n  ai-service:\n', 1)[0]
-        self.assertEqual(re.findall(r'(?m)^        part: \[([^\n]+)\]$', static), ['policies, tests'])
+        self.assertEqual(re.findall(r'(?m)^        part: \[([^\n]+)\]$', static), ['policies, deploy, deploy-restore, deploy-restore-upgrade, deploy-slow, tests'])
 
     def test_a_green_run_passes(self):
         self.assertEqual('', self.verdict())
@@ -447,17 +654,46 @@ class PublishCIGateTest(unittest.TestCase):
         self.assertIn(f'is a run of {self.OTHER}', self.verdict(self.run_of(head_sha=self.OTHER)))
         run, reason = self.gate.select_run(workflow_runs(self.run_of(head_sha=self.OTHER)), self.SHA)
         self.assertIsNone(run)
-        self.assertIn('no push run of main', reason)
+        self.assertIn('no push or workflow_dispatch run of main', reason)
 
-    def test_only_a_push_run_of_main_is_judged(self):
-        for change in ({'event': 'pull_request', 'head_branch': 'feature'},
-                       {'event': 'workflow_dispatch'}, {'head_branch': 'feature'}):
+    def test_only_a_push_or_manual_run_of_main_is_judged(self):
+        for change in ({'event': 'pull_request', 'head_branch': 'feature'}, {'event': 'pull_request'},
+                       {'event': 'merge_group'}, {'event': 'schedule'}, {'head_branch': 'feature'},
+                       {'event': 'workflow_dispatch', 'head_branch': 'feature'}):
             with self.subTest(run=change):
                 run, reason = self.gate.select_run(workflow_runs(self.run_of(**change)), self.SHA)
                 self.assertIsNone(run)
-                self.assertIn('no push run of main', reason)
+                self.assertIn('no push or workflow_dispatch run of main', reason)
+                self.assertIn('is not a push or workflow_dispatch run of main', self.verdict(self.run_of(**change)))
 
-    def test_the_newest_push_run_is_judged_even_when_it_is_pending(self):
+    def test_a_complete_manual_full_run_of_main_passes(self):
+        run = self.run_of(event='workflow_dispatch')
+        self.assertEqual((run, None), self.gate.select_run(workflow_runs(run), self.SHA))
+        self.assertEqual('', self.verdict(run))
+
+    def test_a_partial_manual_run_cannot_pass(self):
+        run = self.run_of(event='workflow_dispatch')
+        self.assertIn('not success', self.verdict(run, partial_dispatch_jobs(run)))
+        static_only = self.jobs(run, omit=[name for name in full_ci_job_names()
+                                           if name not in ('scope', 'ci-result') and not name.startswith('static (')])
+        self.assertIn('has no image job', self.verdict(run, static_only))
+
+    def test_the_newest_run_decides_across_the_two_events(self):
+        for older_event, newer_event in (('push', 'workflow_dispatch'), ('workflow_dispatch', 'push')):
+            older = self.run_of(id=1, event=older_event, created_at='2026-11-01T00:00:00Z')
+            for status, conclusion in (('completed', 'cancelled'), ('completed', 'failure'), ('queued', None)):
+                with self.subTest(newer=newer_event, status=status, conclusion=conclusion):
+                    newer = self.run_of(id=2, event=newer_event, status=status, conclusion=conclusion)
+                    run, reason = self.gate.select_run(workflow_runs(newer, older), self.SHA)
+                    self.assertIsNone(reason)
+                    self.assertEqual(run['id'], 2)
+                    self.assertIn('ci run 2', self.verdict(run))
+            with self.subTest(newer=newer_event, older='cancelled'):
+                cancelled = {**older, 'conclusion': 'cancelled'}
+                run, _ = self.gate.select_run(workflow_runs(self.run_of(id=2, event=newer_event), cancelled), self.SHA)
+                self.assertEqual('', self.verdict(run))
+
+    def test_the_newest_run_is_judged_even_when_it_is_pending(self):
         older = self.run_of(id=1, created_at='2026-11-01T00:00:00Z')
         for status, conclusion in (('completed', 'failure'), ('in_progress', None), ('queued', None)):
             with self.subTest(status=status):

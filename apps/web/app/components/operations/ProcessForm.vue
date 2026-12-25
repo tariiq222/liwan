@@ -120,6 +120,6 @@ async function reload() {
     </SharedFormSection>
     <UAlert v-if="error || (!lockedKind && kinds.error.value)" role="alert" color="error" variant="subtle" :title="t(`operations.errors.${operationErrorKey(error ?? kinds.error.value)}`)"><template v-if="refresh && operationErrorKey(error) === 'conflict'" #actions><UButton color="neutral" variant="outline" :disabled="disabled" :label="t('operations.refresh')" @click="requestReload" /></template></UAlert>
     <SharedInlineConfirm v-if="reloadRequested" :title="t('operations.reloadDraft')" :description="t('operations.reloadDraftHelp')" :confirm-label="t('operations.refresh')" color="warning" :disabled="disabled" :pending="pending" @confirm="reload" @cancel="reloadRequested = false" />
-    <SharedFormActions><div class="ms-auto flex flex-wrap gap-2"><UButton type="button" color="neutral" variant="outline" :to="backTo" :disabled="disabled" :label="t('operations.cancel')" /><UButton type="submit" :disabled="disabled || kindUnavailable" :loading="pending" :label="t(process ? 'operations.save' : 'operations.create')" /></div></SharedFormActions>
+    <SharedFormActions><div class="ms-auto flex flex-wrap gap-2"><UButton type="button" color="neutral" variant="outline" :to="backTo" :disabled="!hydrated || pending" :label="t('operations.cancel')" /><UButton type="submit" :disabled="disabled || kindUnavailable" :loading="pending" :label="t(process ? 'operations.save' : 'operations.create')" /></div></SharedFormActions>
   </form>
 </template>

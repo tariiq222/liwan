@@ -179,6 +179,36 @@ class TestRecordedRefunds(LiwanRefundCase):
         self.record(order, 115.0, 'PMB-R-6')
         self.assertEqual((order.liwan_refund_due_amount, len(self.credit_notes(order))), (0.0, 0))
 
+    def test_a_refund_after_the_contact_moved_is_the_paying_customers(self):
+        """With a credit note of the invoice, and for a late payment of a cancelled order that never had an invoice."""
+        for invoiced in (True, False):
+            with self.subTest(invoiced=invoiced):
+                payer, new_customer = self.env['res.partner'].create([
+                    {'name': name, 'is_company': True} for name in ('Paying customer', 'New customer')
+                ])
+                contact = self.env['res.partner'].create({'name': 'Moving contact', 'parent_id': payer.id})
+                (payer | contact).property_product_pricelist = self.customer.property_product_pricelist
+                order = self.service_api._liwan_new_order(self.env.company, contact)
+                self.service_api._liwan_add_line(order, self.service)
+                if not invoiced:
+                    self.service_api._liwan_request_cancel(order)
+                tx = self.paymob_transaction(115.0, sale_order_ids=[Command.set(order.ids)], partner_id=contact.id)
+                tx._set_done()
+                tx._post_process()
+
+                contact.parent_id = new_customer
+                if invoiced:
+                    self.service_api._liwan_request_cancel(order)
+                refund = self.record(order, 115.0, f'PMB-R-moved-{invoiced}').payment_id
+                self.assertEqual((refund.payment_type, bool(self.credit_notes(order))), ('outbound', invoiced))
+                self.assertEqual((tx.payment_id.partner_id, refund.partner_id), (payer, payer))
+                self.assertEqual(self.credit_notes(order).partner_id, payer if invoiced else self.env['res.partner'])
+                shown = {
+                    customer: self.service_api._liwan_statement_payments(self.statement_link(customer)[0], None, 0)[0]
+                    for customer in (payer, new_customer)
+                }
+                self.assertEqual(shown, {payer: refund | tx.payment_id, new_customer: self.env['account.payment']})
+
     def test_what_the_merchant_keeps_stays_invoiced_when_a_late_payment_is_refunded(self):
         self.rules(refund_policy='none')
         order = self.paid_order()

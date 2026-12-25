@@ -2,7 +2,7 @@
 import json
 import uuid
 
-from odoo import api, fields, models
+from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 
 from .constants import DELIVERY_RETENTION, EVENT_BODY_MAX_BYTES, FEATURE
@@ -22,8 +22,31 @@ def serialise(envelope):
     return body
 
 
+def absent_paths(data, personal, prefix=''):
+    """The dotted paths of the template ``personal`` that ``data`` does not have."""
+    absent = []
+    for key, replacement in personal.items():
+        if key not in data or (isinstance(replacement, dict) and not isinstance(data[key], dict)):
+            absent.append(prefix + key)
+        elif isinstance(replacement, dict):
+            absent += absent_paths(data[key], replacement, f'{prefix}{key}.')
+    return absent
+
+
+def without_personal(data, personal):
+    """``data`` with the values of the template ``personal`` in place of its own; a key ``data`` lacks is not added."""
+    replaced = dict(data)
+    for key in personal.keys() & data.keys():
+        replacement = personal[key]
+        if isinstance(replacement, dict):
+            replacement = without_personal(data[key], replacement) if isinstance(data[key], dict) else None
+        replaced[key] = replacement
+    return replaced
+
+
 class LiwanIntegrationEventCounter(models.Model):
-    """The last sequence number of one company. Written only by ``liwan.integration.event._liwan_next_sequence``."""
+    """The last sequence number of one company. Written only by ``_liwan_next_sequence`` and ``_liwan_serialize_emitters``
+    of ``liwan.integration.event``."""
     _name = 'liwan.integration.event.counter'
     _description = 'LiwanOS outbound event sequence counter'
     _liwan_scope = 'company'
@@ -39,6 +62,9 @@ class LiwanIntegrationEvent(models.Model):
 
     An application emits through ``_liwan_emit`` inside its own transaction; nothing is sent from there. The delivery
     cron sends the events' dispatches. Events are kept 30 days.
+
+    When a customer is erased, the events that carry its data are redacted in place and never cancelled: a pending one
+    is still sent, under the same id and sequence, with the replacement values its type declares.
     """
     _name = 'liwan.integration.event'
     _description = 'LiwanOS outbound event'
@@ -52,20 +78,29 @@ class LiwanIntegrationEvent(models.Model):
     sequence = fields.Integer(required=True, copy=False)
     occurred_at = fields.Datetime(required=True, index=True)
     body = fields.Text(required=True, copy=False)
+    # The parties whose personal data the body carries (not everyone the event relates to), archived ones included.
+    partner_ids = fields.Many2many(
+        'res.partner', relation='liwan_integration_event_partner_rel', column1='event_id', column2='partner_id',
+        context={'active_test': False}, copy=False,
+    )
+    redacted_at = fields.Datetime(copy=False, readonly=True)
 
     _event_uuid_unique = models.Constraint('UNIQUE(event_uuid)', 'An event id is unique.')
     _company_sequence_unique = models.Constraint('UNIQUE(company_id, sequence)', 'A sequence number is used once per company.')
     _sequence_positive = models.Constraint('CHECK(sequence >= 1)', 'A sequence number starts at 1.')
 
     @api.model
-    def _liwan_emit(self, event_type, data):
+    def _liwan_emit(self, event_type, data, partners):
         """Record the event ``event_type`` with ``data`` for the endpoints of the current company that receive it.
 
         The one call an application makes, inside its own transaction::
 
-            self.env['liwan.integration.event']._liwan_emit('finance.invoice.paid', {'invoice_id': invoice.id, ...})
+            self.env['liwan.integration.event']._liwan_emit('finance.invoice.paid', {'invoice_id': invoice.id, ...}, partner)
 
-        A type that no addon registered is a programming error (``ValidationError``). Nothing is recorded while the
+        ``partners`` is the parties whose personal data ``data`` carries, so that an erase finds the event; it is empty
+        exactly when the type declares no personal data. A type that no addon registered, partners that do not match the
+        type, or data without a declared personal path is a programming error (``ValidationError``), refused before
+        anything else is asked, so it also shows where nobody listens. Nothing is recorded while the
         owning application's feature (or ``integrations.enabled``) is closed, and nothing when no active endpoint of
         the company receives the type: no sequence number is spent on an event nobody gets. The event and one dispatch
         per receiving endpoint are written in the caller's transaction, so a rollback leaves no trace and nothing is
@@ -77,6 +112,7 @@ class LiwanIntegrationEvent(models.Model):
             raise ValidationError(self.env._('The event type %(type)s is not registered.', type=event_type))
         if not isinstance(data, dict):
             raise ValidationError(self.env._('The data of an event is an object.'))
+        self._liwan_check_personal(definition, data, partners)
         service = self.env['liwan.entitlement.service']
         if not (registry._liwan_event_type_open(definition) and service._liwan_feature_included(FEATURE)):
             return self.browse()
@@ -93,9 +129,24 @@ class LiwanIntegrationEvent(models.Model):
         # (``cr.precommit.data``). The sequence number is taken by SQL and the store raises before it writes anything
         # the ORM holds, so rolling the savepoint back gives the number back and leaves the cache alone.
         with self.env.cr.savepoint(flush=False):
-            return outbox._liwan_store(company, event_type, data, endpoints)
+            return outbox._liwan_store(company, event_type, data, partners, endpoints)
 
-    def _liwan_store(self, company, event_type, data, endpoints):
+    @api.model
+    def _liwan_check_personal(self, definition, data, partners):
+        """Refuse an emit whose ``data`` or ``partners`` do not match the personal data its type declares."""
+        if not isinstance(partners, models.BaseModel) or partners._name != 'res.partner':
+            raise ValidationError(self.env._('The partners of an event are contacts.'))
+        absent = absent_paths(data, definition['personal'])
+        if absent:
+            raise ValidationError(self.env._(
+                'The data of the event %(type)s has no %(paths)s.', type=definition['type'], paths=', '.join(absent),
+            ))
+        if bool(definition['personal']) != bool(partners):
+            raise ValidationError(self.env._(
+                'The event %(type)s names its partners exactly when it carries personal data.', type=definition['type'],
+            ))
+
+    def _liwan_store(self, company, event_type, data, partners, endpoints):
         """Take the next sequence number, build the body and write the event and its dispatches."""
         sequence = self._liwan_next_sequence(company.id)
         occurred_at = fields.Datetime.now()
@@ -110,7 +161,7 @@ class LiwanIntegrationEvent(models.Model):
             raise ValidationError(self.env._('An event is at most %(size)s KB.', size=EVENT_BODY_MAX_BYTES // 1024))
         event = self.create({
             'company_id': company.id, 'event_uuid': event_uuid, 'event_type': event_type, 'sequence': sequence,
-            'occurred_at': occurred_at, 'body': body,
+            'occurred_at': occurred_at, 'body': body, 'partner_ids': [Command.set(partners.ids)],
         })
         self.env['liwan.integration.dispatch'].create([
             {'event_id': event.id, 'endpoint_id': endpoint.id, 'company_id': company.id, 'next_attempt_at': occurred_at}
@@ -135,6 +186,39 @@ class LiwanIntegrationEvent(models.Model):
             (company_id,),
         )
         return self.env.cr.fetchone()[0]
+
+    # --- the erase of a customer ---
+
+    @api.model
+    def _liwan_serialize_emitters(self):
+        """Make this transaction and every emitter of the session's companies conflict on the companies' counter rows.
+
+        An emitter that read a customer before its erase could otherwise commit the old values right after it. Both
+        write the counter row, so under REPEATABLE READ one of them fails with a serialization error and its retry reads
+        the other's result. The sequence number does not move.
+        """
+        self.env.cr.execute(
+            'INSERT INTO liwan_integration_event_counter (company_id, last_sequence) '
+            'SELECT company_id, 0 FROM unnest(%s) AS company_id ORDER BY company_id '
+            'ON CONFLICT (company_id) DO UPDATE SET last_sequence = liwan_integration_event_counter.last_sequence',
+            (self.env.companies.ids,),
+        )
+
+    def _liwan_redact(self):
+        """Replace the personal values in the stored bodies, once per event; return the events redacted now.
+
+        The envelope, the row and its dispatches and log stay as they are, whatever the state of the delivery. The data
+        of a type that is no longer registered is emptied: nobody can say what in it is personal.
+        """
+        registered = self.env['liwan.integration.registry']._liwan_event_type_map()
+        events = self.filtered(lambda event: not event.redacted_at)
+        now = fields.Datetime.now()
+        for event in events:
+            envelope = json.loads(event.body)
+            definition = registered.get(event.event_type)
+            envelope['data'] = without_personal(envelope['data'], definition['personal']) if definition else {}
+            event.write({'body': serialise(envelope), 'redacted_at': now})
+        return events
 
     @api.model
     def _liwan_purge_old(self):

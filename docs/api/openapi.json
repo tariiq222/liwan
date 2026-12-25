@@ -84,11 +84,14 @@
               "company.branding_changed",
               "company.vat_registration_changed",
               "employee.archived_access_disabled",
+              "employee.archived_access_kept",
               "role.created",
               "role.updated",
               "role.disabled",
               "role.enabled",
               "role.deleted",
+              "support.approval_settings_changed",
+              "support.line_credentials_issued",
               "migration.legacy_admin_preserved"
             ],
             "type": "string"
@@ -248,11 +251,14 @@
                     "company.branding_changed",
                     "company.vat_registration_changed",
                     "employee.archived_access_disabled",
+                    "employee.archived_access_kept",
                     "role.created",
                     "role.updated",
                     "role.disabled",
                     "role.enabled",
                     "role.deleted",
+                    "support.approval_settings_changed",
+                    "support.line_credentials_issued",
                     "migration.legacy_admin_preserved"
                   ],
                   "type": "string"
@@ -385,11 +391,14 @@
               "company.branding_changed",
               "company.vat_registration_changed",
               "employee.archived_access_disabled",
+              "employee.archived_access_kept",
               "role.created",
               "role.updated",
               "role.disabled",
               "role.enabled",
               "role.deleted",
+              "support.approval_settings_changed",
+              "support.line_credentials_issued",
               "migration.legacy_admin_preserved"
             ],
             "type": "string"
@@ -9285,11 +9294,14 @@
           "company.branding_changed",
           "company.vat_registration_changed",
           "employee.archived_access_disabled",
+          "employee.archived_access_kept",
           "role.created",
           "role.updated",
           "role.disabled",
           "role.enabled",
           "role.deleted",
+          "support.approval_settings_changed",
+          "support.line_credentials_issued",
           "migration.legacy_admin_preserved"
         ],
         "type": "string"
@@ -14704,6 +14716,71 @@
                   }
                 ]
               },
+              "references": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "detail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expires_at": {
+                      "anyOf": [
+                        {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "reported_at": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "pending",
+                        "active",
+                        "ended",
+                        "failed",
+                        "refused"
+                      ],
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "title",
+                    "state",
+                    "detail",
+                    "url",
+                    "expires_at",
+                    "reported_at"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "source": {
                 "anyOf": [
                   {
@@ -14818,7 +14895,8 @@
               "needs_manager",
               "active",
               "created_at",
-              "properties"
+              "properties",
+              "references"
             ],
             "type": "object"
           }
@@ -16765,6 +16843,192 @@
           }
         ]
       },
+      "CrmLeadReferenceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "reported_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "active",
+              "ended",
+              "failed",
+              "refused"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "state",
+          "detail",
+          "url",
+          "expires_at",
+          "reported_at"
+        ],
+        "type": "object"
+      },
+      "CrmLeadReferenceStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "pending",
+          "active",
+          "ended",
+          "failed",
+          "refused"
+        ],
+        "type": "string"
+      },
+      "CrmLeadReferenceWriteResponseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "applied"
+        ],
+        "type": "object"
+      },
+      "CrmLeadReferenceWriteSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 0,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "allOf": [
+                  {
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  {
+                    "pattern": "T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$"
+                  }
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "reported_at": {
+            "allOf": [
+              {
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              {
+                "pattern": "T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$"
+              }
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "active",
+              "ended",
+              "failed",
+              "refused"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "const": "",
+                    "type": "string"
+                  },
+                  {
+                    "format": "uri",
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "state",
+          "reported_at"
+        ],
+        "type": "object"
+      },
       "CrmLostReasonListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -17210,6 +17474,71 @@
                     }
                   ]
                 },
+                "references": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "expires_at": {
+                        "anyOf": [
+                          {
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "reported_at": {
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                        "type": "string"
+                      },
+                      "state": {
+                        "enum": [
+                          "pending",
+                          "active",
+                          "ended",
+                          "failed",
+                          "refused"
+                        ],
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "title",
+                      "state",
+                      "detail",
+                      "url",
+                      "expires_at",
+                      "reported_at"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "source": {
                   "anyOf": [
                     {
@@ -17324,7 +17653,8 @@
                 "needs_manager",
                 "active",
                 "created_at",
-                "properties"
+                "properties",
+                "references"
               ],
               "type": "object"
             },
@@ -17795,6 +18125,71 @@
               }
             ]
           },
+          "references": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expires_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "reported_at": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "pending",
+                    "active",
+                    "ended",
+                    "failed",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "title",
+                "state",
+                "detail",
+                "url",
+                "expires_at",
+                "reported_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "source": {
             "anyOf": [
               {
@@ -17909,7 +18304,8 @@
           "needs_manager",
           "active",
           "created_at",
-          "properties"
+          "properties",
+          "references"
         ],
         "type": "object"
       },
@@ -25160,8 +25556,7 @@
           "subscription.created",
           "subscription.updated",
           "subscription.ended",
-          "finance.invoice.paid",
-          "crm.lead.created"
+          "finance.invoice.paid"
         ],
         "type": "string"
       },
@@ -25328,8 +25723,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -25649,8 +26051,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -25970,8 +26379,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -26205,103 +26621,6 @@
               },
               "type": {
                 "const": "finance.invoice.paid",
-                "type": "string"
-              },
-              "version": {
-                "const": 1,
-                "type": "number"
-              }
-            },
-            "required": [
-              "id",
-              "type",
-              "version",
-              "sequence",
-              "occurred_at",
-              "data"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "data": {
-                "additionalProperties": false,
-                "properties": {
-                  "contact": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "company": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "email": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "name": {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "phone": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "name",
-                      "email",
-                      "phone",
-                      "company"
-                    ],
-                    "type": "object"
-                  },
-                  "lead_id": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  "source_code": {
-                    "anyOf": [
-                      {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "lead_id",
-                  "source_code",
-                  "contact"
-                ],
-                "type": "object"
-              },
-              "id": {
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              "occurred_at": {
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                "type": "string"
-              },
-              "sequence": {
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "type": {
-                "const": "crm.lead.created",
                 "type": "string"
               },
               "version": {
@@ -43829,6 +44148,9 @@
           "ref": {
             "type": "string"
           },
+          "reminder_email_missing": {
+            "type": "boolean"
+          },
           "schedule": {
             "additionalProperties": false,
             "properties": {
@@ -44186,6 +44508,7 @@
           "debit_origin",
           "credit_origin",
           "zatca",
+          "reminder_email_missing",
           "lines",
           "allowed_actions",
           "blocked_actions"
@@ -45976,6 +46299,9 @@
           "ref": {
             "type": "string"
           },
+          "reminder_email_missing": {
+            "type": "boolean"
+          },
           "schedule": {
             "additionalProperties": false,
             "properties": {
@@ -46341,6 +46667,7 @@
           "debit_origin",
           "credit_origin",
           "zatca",
+          "reminder_email_missing",
           "lines",
           "allowed_actions",
           "blocked_actions",
@@ -76463,6 +76790,14 @@
         ],
         "type": "object"
       },
+      "HrLeaveApprovalModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "manager_then_hr",
+          "hr_only"
+        ],
+        "type": "string"
+      },
       "HrLeaveApprovalProcessSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -76672,6 +77007,24 @@
         ],
         "type": "object"
       },
+      "HrLeaveApproveSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_state": {
+            "enum": [
+              "confirm",
+              "validate1",
+              "validate"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_state"
+        ],
+        "type": "object"
+      },
       "HrLeaveBalanceListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -76782,7 +77135,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
           "hr.leave_approved",
-          "hr.leave_refused"
+          "hr.leave_refused",
+          "hr.leave_awaits_first_approval",
+          "hr.leave_awaits_final_approval"
         ],
         "type": "string"
       },
@@ -76804,7 +77159,9 @@
           "kind": {
             "enum": [
               "hr.leave_approved",
-              "hr.leave_refused"
+              "hr.leave_refused",
+              "hr.leave_awaits_first_approval",
+              "hr.leave_awaits_final_approval"
             ],
             "type": "string"
           },
@@ -77213,6 +77570,27 @@
         ],
         "type": "object"
       },
+      "HrLeaveRefuseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_state": {
+            "enum": [
+              "confirm",
+              "validate1",
+              "validate"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_state"
+        ],
+        "type": "object"
+      },
       "HrLeaveRequestCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -77474,6 +77852,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "approval_mode": {
+            "enum": [
+              "manager_then_hr",
+              "hr_only"
+            ],
+            "type": "string"
+          },
           "cancellation_policy": {
             "enum": [
               "manager_approval",
@@ -77498,6 +77883,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "approval_mode": {
+            "enum": [
+              "manager_then_hr",
+              "hr_only"
+            ],
+            "type": "string"
+          },
           "cancellation_policy": {
             "enum": [
               "manager_approval",
@@ -77514,6 +77906,7 @@
         },
         "required": [
           "cancellation_policy",
+          "approval_mode",
           "revision"
         ],
         "type": "object"
@@ -82053,6 +82446,9 @@
             "minimum": 0,
             "type": "number"
           },
+          "can_confirm": {
+            "type": "boolean"
+          },
           "case": {
             "enum": [
               "termination",
@@ -82150,7 +82546,8 @@
           "open_deductions",
           "total",
           "currency",
-          "state"
+          "state",
+          "can_confirm"
         ],
         "type": "object"
       },
@@ -116660,7 +117057,8 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
-                "crm.leads.reference.write"
+                "crm.leads.reference.write",
+                "finance.paid_invoices.read"
               ],
               "type": "string"
             },
@@ -116819,7 +117217,8 @@
                       "subscriptions.read",
                       "subscriptions.delivery.write",
                       "subscriptions.usage.write",
-                      "crm.leads.reference.write"
+                      "crm.leads.reference.write",
+                      "finance.paid_invoices.read"
                     ],
                     "type": "string"
                   },
@@ -116992,7 +117391,8 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
-                "crm.leads.reference.write"
+                "crm.leads.reference.write",
+                "finance.paid_invoices.read"
               ],
               "type": "string"
             },
@@ -117047,7 +117447,8 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
-                    "crm.leads.reference.write"
+                    "crm.leads.reference.write",
+                    "finance.paid_invoices.read"
                   ],
                   "type": "string"
                 },
@@ -117102,7 +117503,8 @@
               "subscriptions.read",
               "subscriptions.delivery.write",
               "subscriptions.usage.write",
-              "crm.leads.reference.write"
+              "crm.leads.reference.write",
+              "finance.paid_invoices.read"
             ],
             "type": "string"
           },
@@ -117126,7 +117528,8 @@
           "subscriptions.read",
           "subscriptions.delivery.write",
           "subscriptions.usage.write",
-          "crm.leads.reference.write"
+          "crm.leads.reference.write",
+          "finance.paid_invoices.read"
         ],
         "type": "string"
       },
@@ -117294,7 +117697,8 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
-                    "crm.leads.reference.write"
+                    "crm.leads.reference.write",
+                    "finance.paid_invoices.read"
                   ],
                   "type": "string"
                 },
@@ -124057,68 +124461,6 @@
         ],
         "type": "object"
       },
-      "LeadCreatedEventDataSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "contact": {
-            "additionalProperties": false,
-            "properties": {
-              "company": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "name": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "phone": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "name",
-              "email",
-              "phone",
-              "company"
-            ],
-            "type": "object"
-          },
-          "lead_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
-          },
-          "source_code": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "lead_id",
-          "source_code",
-          "contact"
-        ],
-        "type": "object"
-      },
       "LiwanError": {
         "description": "Contract error shape returned by api_handler with a real HTTP status.",
         "properties": {
@@ -124343,6 +124685,10 @@
               "font_size"
             ],
             "type": "object"
+          },
+          "can_change_approval_settings": {
+            "default": true,
+            "type": "boolean"
           },
           "capabilities": {
             "default": [],
@@ -124701,6 +125047,7 @@
           "roles",
           "capabilities",
           "access_policy_version",
+          "can_change_approval_settings",
           "company",
           "is_root_company",
           "companies",
@@ -125882,6 +126229,10 @@
             ],
             "type": "object"
           },
+          "can_change_approval_settings": {
+            "default": true,
+            "type": "boolean"
+          },
           "capabilities": {
             "default": [],
             "items": {
@@ -126236,6 +126587,7 @@
           "roles",
           "capabilities",
           "access_policy_version",
+          "can_change_approval_settings",
           "company",
           "is_root_company",
           "companies",
@@ -126451,6 +126803,9 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "can_confirm": {
+            "type": "boolean"
           },
           "can_edit": {
             "type": "boolean"
@@ -127383,6 +127738,7 @@
           "meeting_url",
           "can_edit",
           "can_manage",
+          "can_confirm",
           "secretary",
           "attendees",
           "resolutions",
@@ -134749,6 +135105,195 @@
         ],
         "type": "object"
       },
+      "PaidInvoicePullItemSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "announced_at": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "customer_external_ref": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "invoice_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "lines": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "product_code": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "quantity": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "product_code",
+                    "quantity"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "invoice_id",
+              "customer_external_ref",
+              "lines"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "announced_at",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PaidInvoicePullQuerySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "after_id": {
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "updated_since": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "updated_since",
+          "after_id",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "PaidInvoicePullResponseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "announced_at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "customer_external_ref": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "invoice_id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "lines": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "product_code": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "quantity": {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "product_code",
+                          "quantity"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "invoice_id",
+                    "customer_external_ref",
+                    "lines"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "announced_at",
+                "data"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "PasswordChangeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -136246,6 +136791,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "statement_cards": {
+            "type": "boolean"
+          },
+          "statement_portal": {
+            "type": "boolean"
+          },
           "system_admin_links": {
             "type": "boolean"
           },
@@ -136261,6 +136812,8 @@
           "refund_policy",
           "refund_amounts",
           "system_admin_links",
+          "statement_portal",
+          "statement_cards",
           "revision"
         ],
         "type": "object"
@@ -136290,6 +136843,12 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "statement_cards": {
+            "type": "boolean"
+          },
+          "statement_portal": {
+            "type": "boolean"
           },
           "system_admin_links": {
             "type": "boolean"
@@ -140224,10 +140783,24 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "default_completion_approval": {
+            "enum": [
+              "none",
+              "project_manager"
+            ],
+            "type": "string"
+          },
           "default_manager_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "require_end_date_on_create": {
             "type": "boolean"
@@ -140239,6 +140812,7 @@
         "required": [
           "require_manager_on_create",
           "require_end_date_on_create",
+          "default_completion_approval",
           "default_manager_id"
         ],
         "type": "object"
@@ -149613,6 +150187,9 @@
             ],
             "type": "string"
           },
+          "support_refused": {
+            "type": "boolean"
+          },
           "terms": {
             "type": "string"
           },
@@ -149656,6 +150233,7 @@
           "lines",
           "actions",
           "resend_refused",
+          "support_refused",
           "warnings"
         ],
         "type": "object"
@@ -151919,6 +152497,9 @@
             ],
             "type": "string"
           },
+          "support_refused": {
+            "type": "boolean"
+          },
           "terms": {
             "type": "string"
           },
@@ -151953,7 +152534,8 @@
           "amount_total",
           "lines",
           "actions",
-          "resend_refused"
+          "resend_refused",
+          "support_refused"
         ],
         "type": "object"
       },
@@ -151988,6 +152570,204 @@
           "cancelled"
         ],
         "type": "string"
+      },
+      "SalesOrderSubscriptionPutSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "admin_login": {
+            "maxLength": 254,
+            "minLength": 1,
+            "type": "string"
+          },
+          "admin_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "cycle": {
+            "enum": [
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "founding_ends_on": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cycle",
+          "founding_ends_on",
+          "admin_name",
+          "admin_login"
+        ],
+        "type": "object"
+      },
+      "SalesOrderSubscriptionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "problem": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "subscriptions_closed",
+                      "currency",
+                      "administrator_missing",
+                      "seller_not_allowed",
+                      "customer_unavailable",
+                      "customer_has_live_subscription",
+                      "no_product_line",
+                      "quantity_not_whole",
+                      "price_negative",
+                      "product_repeated",
+                      "product_unavailable",
+                      "product_code_missing"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason",
+                  "message"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subscription": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "reference": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "founding",
+                      "active",
+                      "suspended",
+                      "ended"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "reference",
+                  "status"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terms": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "admin_login": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "admin_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "currency": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "cycle": {
+                    "enum": [
+                      "monthly",
+                      "quarterly",
+                      "yearly"
+                    ],
+                    "type": "string"
+                  },
+                  "founding_ends_on": {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  "lines": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "product_id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "unit_price": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "product_id",
+                        "name",
+                        "quantity",
+                        "unit_price"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "cycle",
+                  "founding_ends_on",
+                  "admin_name",
+                  "admin_login",
+                  "currency",
+                  "lines"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "terms",
+          "problem",
+          "subscription"
+        ],
+        "type": "object"
       },
       "SalesPaymentToConfirmSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -153420,6 +154200,123 @@
         ],
         "type": "string"
       },
+      "SalesSubscriptionLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "number"
+          },
+          "unit_price": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "product_id",
+          "name",
+          "quantity",
+          "unit_price"
+        ],
+        "type": "object"
+      },
+      "SalesSubscriptionProblemReasonSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "subscriptions_closed",
+          "currency",
+          "administrator_missing",
+          "seller_not_allowed",
+          "customer_unavailable",
+          "customer_has_live_subscription",
+          "no_product_line",
+          "quantity_not_whole",
+          "price_negative",
+          "product_repeated",
+          "product_unavailable",
+          "product_code_missing"
+        ],
+        "type": "string"
+      },
+      "SalesSubscriptionTermsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "admin_login": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "admin_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "cycle": {
+            "enum": [
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "founding_ends_on": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "product_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "quantity": {
+                  "type": "number"
+                },
+                "unit_price": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "product_id",
+                "name",
+                "quantity",
+                "unit_price"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cycle",
+          "founding_ends_on",
+          "admin_name",
+          "admin_login",
+          "currency",
+          "lines"
+        ],
+        "type": "object"
+      },
       "SalesTemplateCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -154398,6 +155295,776 @@
         ],
         "type": "object"
       },
+      "StatementBalanceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_due": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "credit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "credit",
+          "amount_due"
+        ],
+        "type": "object"
+      },
+      "StatementCardRemoveSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "access_token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token"
+        ],
+        "type": "object"
+      },
+      "StatementCardRemovedSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "const": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "StatementInvoiceListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount_due": {
+                  "type": "number"
+                },
+                "amount_total": {
+                  "type": "number"
+                },
+                "credit": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "currency": {
+                  "maxLength": 3,
+                  "minLength": 3,
+                  "type": "string"
+                },
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "due_date": {
+                  "anyOf": [
+                    {
+                      "format": "date",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "number": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "overdue": {
+                  "type": "boolean"
+                },
+                "status": {
+                  "enum": [
+                    "payable",
+                    "processing",
+                    "paid",
+                    "not_payable",
+                    "covered"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "number",
+                "date",
+                "due_date",
+                "currency",
+                "amount_total",
+                "credit",
+                "amount_due",
+                "status",
+                "overdue"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "StatementInvoiceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_due": {
+            "type": "number"
+          },
+          "amount_total": {
+            "type": "number"
+          },
+          "credit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "number": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "overdue": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "payable",
+              "processing",
+              "paid",
+              "not_payable",
+              "covered"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "date",
+          "due_date",
+          "currency",
+          "amount_total",
+          "credit",
+          "amount_due",
+          "status",
+          "overdue"
+        ],
+        "type": "object"
+      },
+      "StatementInvoiceStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "payable",
+          "processing",
+          "paid",
+          "not_payable",
+          "covered"
+        ],
+        "type": "string"
+      },
+      "StatementLinkSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "anyOf": [
+              {
+                "pattern": "^\\/pay\\/statement\\/\\d+\\?access_token=[\\w-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "customer_id",
+          "issued_at",
+          "path"
+        ],
+        "type": "object"
+      },
+      "StatementPayableInvoiceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_due": {
+            "type": "number"
+          },
+          "amount_paid": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "amount_tax": {
+            "type": "number"
+          },
+          "amount_total": {
+            "type": "number"
+          },
+          "amount_untaxed": {
+            "type": "number"
+          },
+          "company_contact": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phone",
+              "email"
+            ],
+            "type": "object"
+          },
+          "company_registry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company_vat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "last_attempt_failed": {
+            "type": "boolean"
+          },
+          "merchant": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "number": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "method": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "method_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "method_name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "provider": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "provider_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "provider_id",
+                "provider",
+                "method_id",
+                "method",
+                "method_name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "type": "number"
+                  },
+                  "method": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "method_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "paid_at": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reference": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reference",
+                  "paid_at",
+                  "method",
+                  "method_name",
+                  "amount"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settleable": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "payable",
+              "processing",
+              "paid",
+              "not_payable",
+              "covered"
+            ],
+            "type": "string"
+          },
+          "tax_applies": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "merchant",
+          "company_contact",
+          "company_vat",
+          "company_registry",
+          "number",
+          "currency",
+          "amount_untaxed",
+          "amount_tax",
+          "amount_total",
+          "tax_applies",
+          "amount_due",
+          "amount_paid",
+          "status",
+          "receipt",
+          "last_attempt_failed",
+          "options",
+          "due_date",
+          "credit",
+          "settleable"
+        ],
+        "type": "object"
+      },
+      "StatementPaymentListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "currency": {
+                  "maxLength": 3,
+                  "minLength": 3,
+                  "type": "string"
+                },
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "invoice_numbers": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "enum": [
+                    "payment",
+                    "refund"
+                  ],
+                  "type": "string"
+                },
+                "online": {
+                  "type": "boolean"
+                },
+                "reference": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reference",
+                "date",
+                "kind",
+                "amount",
+                "currency",
+                "online",
+                "invoice_numbers"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "StatementPaymentSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "invoice_numbers": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "payment",
+              "refund"
+            ],
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "reference": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "date",
+          "kind",
+          "amount",
+          "currency",
+          "online",
+          "invoice_numbers"
+        ],
+        "type": "object"
+      },
+      "StatementSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "balances": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount_due": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "credit": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "currency": {
+                  "maxLength": 3,
+                  "minLength": 3,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "currency",
+                "credit",
+                "amount_due"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "card_provider_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cards": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "brand": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "last_four": {
+                  "pattern": "^\\d{4}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "brand",
+                "last_four"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "company_contact": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phone",
+              "email"
+            ],
+            "type": "object"
+          },
+          "company_registry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company_vat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "merchant": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "merchant",
+          "company_contact",
+          "company_vat",
+          "company_registry",
+          "customer_name",
+          "balances",
+          "cards",
+          "card_provider_id"
+        ],
+        "type": "object"
+      },
+      "StatementSettleSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "access_token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token"
+        ],
+        "type": "object"
+      },
+      "StatementSettledSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "payable",
+              "processing",
+              "paid",
+              "not_payable",
+              "covered"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "StorageInventorySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -154660,6 +156327,123 @@
           "settled_on",
           "refunded_on",
           "lines"
+        ],
+        "type": "object"
+      },
+      "SubscriptionContractSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_total": {
+            "type": "number"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "enum": [
+                  "accepted",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answered_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "cycle": {
+            "enum": [
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "founding_ends_on": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "order": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "number": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "draft",
+                  "sent",
+                  "confirmed",
+                  "cancelled"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "number",
+              "state"
+            ],
+            "type": "object"
+          },
+          "prepaid": {
+            "type": "number"
+          },
+          "signature_method": {
+            "anyOf": [
+              {
+                "enum": [
+                  "drawn",
+                  "typed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "order",
+          "cycle",
+          "founding_ends_on",
+          "currency",
+          "amount_total",
+          "prepaid",
+          "answer",
+          "answered_at",
+          "signed_by",
+          "signed_at",
+          "signature_method"
         ],
         "type": "object"
       },
@@ -155068,8 +156852,15 @@
             "type": "object"
           },
           "customer_portal_url": {
-            "format": "uri",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cycle": {
             "enum": [
@@ -155257,6 +157048,14 @@
           },
           "unit_price": {
             "type": "number"
+          },
+          "usage_limit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "usage_used": {
+            "minimum": 0,
+            "type": "number"
           }
         },
         "required": [
@@ -155266,7 +157065,9 @@
           "product_name",
           "quantity",
           "unit_price",
-          "free_until"
+          "free_until",
+          "usage_used",
+          "usage_limit"
         ],
         "type": "object"
       },
@@ -155514,7 +157315,8 @@
           "void",
           "refund",
           "invoice",
-          "alert"
+          "alert",
+          "refund_due"
         ],
         "type": "string"
       },
@@ -155575,7 +157377,8 @@
                     "void",
                     "refund",
                     "invoice",
-                    "alert"
+                    "alert",
+                    "refund_due"
                   ],
                   "type": "string"
                 },
@@ -155746,7 +157549,8 @@
               "void",
               "refund",
               "invoice",
-              "alert"
+              "alert",
+              "refund_due"
             ],
             "type": "string"
           },
@@ -155866,7 +157670,12 @@
           "unknown_payment",
           "double_payment",
           "refund_ignored",
-          "refund_old_period"
+          "refund_old_period",
+          "delivery_failed",
+          "refund_due",
+          "delivery_unpaid",
+          "charge_failed",
+          "charge_unknown"
         ],
         "type": "string"
       },
@@ -156061,8 +157870,15 @@
                   "type": "object"
                 },
                 "customer_portal_url": {
-                  "format": "uri",
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "cycle": {
                   "enum": [
@@ -156227,6 +158043,7 @@
             "enum": [
               "payment_on_ended",
               "within_founding",
+              "delivery_failed",
               "after_founding"
             ],
             "type": "string"
@@ -156464,6 +158281,18 @@
             ],
             "type": "string"
           },
+          "delivery_failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "delivery_reason": {
             "type": [
               "string",
@@ -156567,6 +158396,14 @@
                 },
                 "unit_price": {
                   "type": "number"
+                },
+                "usage_limit": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "usage_used": {
+                  "minimum": 0,
+                  "type": "number"
                 }
               },
               "required": [
@@ -156576,7 +158413,9 @@
                 "product_name",
                 "quantity",
                 "unit_price",
-                "free_until"
+                "free_until",
+                "usage_used",
+                "usage_limit"
               ],
               "type": "object"
             },
@@ -156610,6 +158449,7 @@
                 "enum": [
                   "payment_on_ended",
                   "within_founding",
+                  "delivery_failed",
                   "after_founding"
                 ],
                 "type": "string"
@@ -156620,6 +158460,18 @@
               "reason"
             ],
             "type": "object"
+          },
+          "refund_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "renewal_date": {
             "anyOf": [
@@ -156666,6 +158518,33 @@
               }
             ]
           },
+          "settle_period": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "period_end": {
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                    "type": "string"
+                  },
+                  "period_start": {
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "period_start",
+                  "period_end"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "enum": [
               "founding",
@@ -156696,6 +158575,18 @@
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
+          },
+          "usage_reported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "workspace_url": {
             "type": [
@@ -156731,8 +158622,12 @@
           "delivery_state",
           "delivery_reason",
           "workspace_url",
+          "usage_reported_at",
+          "delivery_failed_at",
+          "refund_due_at",
           "lines",
           "charges",
+          "settle_period",
           "refund",
           "created_at"
         ],
@@ -156798,6 +158693,140 @@
           "lines"
         ],
         "type": "object"
+      },
+      "SubscriptionSettleBodySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "period_end": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "period_start",
+          "period_end",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "SubscriptionSettlePeriodSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "period_end": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period_start",
+          "period_end"
+        ],
+        "type": "object"
+      },
+      "SubscriptionSettleRefusalDetailsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "period_end": {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              "period_start": {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "founding_not_ended",
+                  "not_activatable",
+                  "not_active",
+                  "nothing_due",
+                  "period_mismatch",
+                  "period_changed"
+                ],
+                "type": "string"
+              },
+              "requested_period_end": {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              "requested_period_start": {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "requested_period_start",
+              "requested_period_end",
+              "period_start",
+              "period_end"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "period_end": {
+                "type": "null"
+              },
+              "period_start": {
+                "type": "null"
+              },
+              "reason": {
+                "enum": [
+                  "founding_not_ended",
+                  "not_activatable",
+                  "not_active",
+                  "nothing_due",
+                  "period_mismatch"
+                ],
+                "type": "string"
+              },
+              "requested_period_end": {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              "requested_period_start": {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "requested_period_start",
+              "requested_period_end",
+              "period_start",
+              "period_end"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "SubscriptionSnapshotSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -156957,8 +158986,15 @@
             "type": "object"
           },
           "customer_portal_url": {
-            "format": "uri",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cycle": {
             "enum": [
@@ -157443,6 +159479,42 @@
         },
         "required": [
           "revision"
+        ],
+        "type": "object"
+      },
+      "SupportAccessPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "approval_settings": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_settings",
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "SupportAccessSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "approval_settings": {
+            "type": "boolean"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_settings",
+          "version"
         ],
         "type": "object"
       },
@@ -170754,6 +172826,80 @@
         }
       }
     },
+    "/api/v1/admin/support-access": {
+      "get": {
+        "operationId": "liwan_api.SupportAccessController.support_access.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "support_access",
+        "tags": [
+          "liwan_api"
+        ],
+        "x-liwan": {
+          "addon": "liwan_api",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "access",
+          "controller": "SupportAccessController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "support_access",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_api.SupportAccessController.update_support_access.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "update_support_access",
+        "tags": [
+          "liwan_api"
+        ],
+        "x-liwan": {
+          "addon": "liwan_api",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "access",
+          "controller": "SupportAccessController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "update_support_access",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/admin/tenant-export": {
       "get": {
         "operationId": "liwan_api.TenantExportController.list_exports.get",
@@ -171831,7 +173977,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Answers whether the caller may change the tenant's AI configuration in the AI service (its own key and the",
+        "summary": "Answers whether the caller may change a ``part`` of the tenant's AI configuration in the AI service (its own key or the",
         "tags": [
           "liwan_ai"
         ],
@@ -212900,6 +215046,99 @@
         }
       }
     },
+    "/api/v1/integration/crm/leads/{lead_id}/reference": {
+      "put": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_crm.CrmLeadReferenceController.write_reference.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "write_reference",
+        "tags": [
+          "liwan_crm"
+        ],
+        "x-liwan": {
+          "addon": "liwan_crm",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CrmLeadReferenceController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "write_reference",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/finance/paid-invoices": {
+      "get": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_finance.FinanceIntegrationController.pull_paid_invoices.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "pull_paid_invoices",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "FinanceIntegrationController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "pull_paid_invoices",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/integration/helpdesk/tickets": {
       "post": {
         "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
@@ -212936,6 +215175,155 @@
           ],
           "feature_operation": null,
           "handler": "create_ticket",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions": {
+      "get": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.pull_subscriptions.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "pull_subscriptions",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "pull_subscriptions",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/delivery": {
+      "put": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.write_delivery.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "write_delivery",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "write_delivery",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/usage": {
+      "put": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.write_usage.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "write_usage",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "write_usage",
           "readonly": false,
           "route_type": "json2"
         }
@@ -220818,6 +223206,214 @@
         }
       }
     },
+    "/api/v1/payments/statements/{customer_id}": {
+      "delete": {
+        "operationId": "liwan_payments.StatementLinkController.revoke_statement_link.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "revoke_statement_link",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "payments",
+          "controller": "StatementLinkController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "revoke_statement_link",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "get": {
+        "operationId": "liwan_payments.StatementLinkController.get_statement_link.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_statement_link",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "payments",
+          "controller": "StatementLinkController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_statement_link",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_payments.StatementLinkController.issue_statement_link.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "issue_statement_link",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "payments",
+          "controller": "StatementLinkController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "issue_statement_link",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/payments/statements/{customer_id}/rotate": {
+      "post": {
+        "operationId": "liwan_payments.StatementLinkController.rotate_statement_link.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "rotate_statement_link",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "payments",
+          "controller": "StatementLinkController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "rotate_statement_link",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/people": {
       "get": {
         "operationId": "liwan_directory.PeopleController.list_people.get",
@@ -226003,86 +228599,6 @@
         }
       }
     },
-    "/api/v1/public/payments/invoices/{document_id}/card-setups": {
-      "post": {
-        "operationId": "liwan_payments.CardController.begin_invoice_card.post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "document_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          }
-        },
-        "security": [],
-        "summary": "begin_invoice_card",
-        "tags": [
-          "liwan_payments"
-        ],
-        "x-liwan": {
-          "addon": "liwan_payments",
-          "api_handler": true,
-          "auth": "public",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": null,
-          "controller": "CardController",
-          "feature_keys": [
-            "payments.enabled"
-          ],
-          "feature_operation": "write",
-          "handler": "begin_invoice_card",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
-    "/api/v1/public/payments/invoices/{document_id}/cards": {
-      "post": {
-        "operationId": "liwan_payments.CardController.finish_invoice_card.post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "document_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          }
-        },
-        "security": [],
-        "summary": "finish_invoice_card",
-        "tags": [
-          "liwan_payments"
-        ],
-        "x-liwan": {
-          "addon": "liwan_payments",
-          "api_handler": true,
-          "auth": "public",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": null,
-          "controller": "CardController",
-          "feature_keys": [
-            "payments.enabled"
-          ],
-          "feature_operation": "write",
-          "handler": "finish_invoice_card",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
     "/api/v1/public/payments/invoices/{document_id}/transactions": {
       "post": {
         "operationId": "liwan_payments.PayerController.start_invoice_payment.post",
@@ -226163,86 +228679,6 @@
         }
       }
     },
-    "/api/v1/public/payments/orders/{document_id}/card-setups": {
-      "post": {
-        "operationId": "liwan_payments.CardController.begin_order_card.post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "document_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          }
-        },
-        "security": [],
-        "summary": "begin_order_card",
-        "tags": [
-          "liwan_payments"
-        ],
-        "x-liwan": {
-          "addon": "liwan_payments",
-          "api_handler": true,
-          "auth": "public",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": null,
-          "controller": "CardController",
-          "feature_keys": [
-            "payments.enabled"
-          ],
-          "feature_operation": "write",
-          "handler": "begin_order_card",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
-    "/api/v1/public/payments/orders/{document_id}/cards": {
-      "post": {
-        "operationId": "liwan_payments.CardController.finish_order_card.post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "document_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          }
-        },
-        "security": [],
-        "summary": "finish_order_card",
-        "tags": [
-          "liwan_payments"
-        ],
-        "x-liwan": {
-          "addon": "liwan_payments",
-          "api_handler": true,
-          "auth": "public",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": null,
-          "controller": "CardController",
-          "feature_keys": [
-            "payments.enabled"
-          ],
-          "feature_operation": "write",
-          "handler": "finish_order_card",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
     "/api/v1/public/payments/orders/{document_id}/transactions": {
       "post": {
         "operationId": "liwan_payments.PayerController.start_order_payment.post",
@@ -226278,6 +228714,398 @@
           ],
           "feature_operation": "write",
           "handler": "start_order_payment",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}": {
+      "get": {
+        "operationId": "liwan_payments.StatementController.get_statement.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "get_statement",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_statement",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/card-setups": {
+      "post": {
+        "operationId": "liwan_payments.CardController.begin_statement_card.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "begin_statement_card",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CardController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "begin_statement_card",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/cards": {
+      "post": {
+        "operationId": "liwan_payments.CardController.finish_statement_card.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "finish_statement_card",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CardController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "finish_statement_card",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/cards/{card_id}/remove": {
+      "post": {
+        "operationId": "liwan_payments.CardController.remove_statement_card.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "remove_statement_card",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CardController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "remove_statement_card",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices": {
+      "get": {
+        "operationId": "liwan_payments.StatementController.list_statement_invoices.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "list_statement_invoices",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_statement_invoices",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}": {
+      "get": {
+        "operationId": "liwan_payments.StatementController.get_statement_invoice.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "get_statement_invoice",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_statement_invoice",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/settlement": {
+      "post": {
+        "operationId": "liwan_payments.StatementController.settle_statement_invoice.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "Close an invoice the customer's credit covers, with that credit; nothing is charged.",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "settle_statement_invoice",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/transactions": {
+      "post": {
+        "operationId": "liwan_payments.StatementController.start_statement_payment.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "start_statement_payment",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "start_statement_payment",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/payments": {
+      "get": {
+        "operationId": "liwan_payments.StatementController.list_statement_payments.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "list_statement_payments",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_statement_payments",
           "readonly": false,
           "route_type": "json2"
         }
@@ -228105,6 +230933,164 @@
         }
       }
     },
+    "/api/v1/sales/orders/{order_id}/subscription": {
+      "delete": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.clear_terms.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "clear_terms",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "sales",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "clear_terms",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "get": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.get_terms.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_terms",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "sales",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_terms",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "put": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.set_terms.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "set_terms",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "sales",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "set_terms",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/sales/orders/{order_id}/unlock": {
       "post": {
         "operationId": "liwan_sales.SalesOrdersController.move_order.post.sales.orders.unlock",
@@ -229526,6 +232512,113 @@
           "handler": "activate",
           "readonly": false,
           "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/subscriptions/{subscription_id}/contract": {
+      "get": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.get_contract.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_contract",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "subscriptions",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_contract",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/subscriptions/{subscription_id}/contract/pdf": {
+      "get": {
+        "operationId": "liwan_sales_subscriptions.SubscriptionDealsController.contract_pdf.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "contract_pdf",
+        "tags": [
+          "liwan_sales_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales_subscriptions",
+          "api_handler": true,
+          "auth": "user",
+          "contract_namespace": "subscriptions",
+          "controller": "SubscriptionDealsController",
+          "feature_keys": [
+            "sales.enabled",
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "contract_pdf",
+          "readonly": true,
+          "route_type": "http"
         }
       }
     },
@@ -233697,6 +236790,7 @@
     "liwan_sales",
     "liwan_sales_crm",
     "liwan_sales_finance",
+    "liwan_sales_subscriptions",
     "liwan_subscriptions",
     "liwan_tasks",
     "liwan_tasks_pmo",

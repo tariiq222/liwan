@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
 from datetime import datetime
+from pathlib import Path
 
 from odoo.exceptions import AccessError
 from odoo.fields import Command
@@ -7,6 +9,7 @@ from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_crm.tests.common import LiwanCrmCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 DEADLINE = '2026-12-01T09:00:00Z'
 
@@ -56,6 +59,54 @@ class TestOpportunityTasks(LiwanCrmCase):
         self.assertEqual({person['id'] for person in body['assignees']}, {self.agent.id, self.manager.id})
         body = self.create(self.manager, lead, assignees=[self.manager.id]).json()
         self.assertEqual([person['id'] for person in body['assignees']], [self.manager.id])
+
+    @classmethod
+    def make_support(cls):
+        """The vendor support account, while the tenant keeps support access on."""
+        cls.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        return new_test_user(
+            cls.env, login='crm_task_support', password='crm_task_support_pass_123', name='Support', groups='liwan_core.group_vendor_support',
+            company_id=cls.env.company.id, company_ids=[Command.set(cls.env.company.ids)],
+        )
+
+    def test_a_lead_stored_on_support_gives_its_task_to_the_caller(self):
+        lead = self.make_lead(self.make_support())
+        created = self.create(self.manager, lead)
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(self.env['project.task'].browse(created.json()['id']).user_ids, self.manager)
+
+    def test_support_is_no_assignee_of_an_opportunity_task_and_creates_none(self):
+        support = self.make_support()
+        lead = self.make_lead(self.agent)
+        for named in ([self.agent.id, support.id], str(support.id), [str(support.id)]):
+            refused = self.create(self.agent, lead, assignees=named)
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
+        self.assertEqual(self.create(support, lead).status_code, 403)
+        self.assertFalse(self.env['project.task'].search([('lead_id', '=', lead.id)]))
+
+    def migrate(self):
+        path = Path(__file__).parents[1] / 'migrations' / '19.0.1.0.1' / 'post-vendor-support-assignees.py'
+        spec = importlib.util.spec_from_file_location('post_vendor_support_assignees', path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.migrate(self.env.cr, '19.0.1.0.0')
+        self.env.invalidate_all()
+
+    def test_the_migration_takes_support_off_the_tasks_of_a_lead(self):
+        support = self.make_support()
+        lead = self.make_lead(self.agent)
+        shared, alone = (
+            self.env['project.task'].browse(self.create(self.manager, lead).json()['id']) for _index in range(2)
+        )
+        shared.user_ids = self.agent | support
+        alone.user_ids = support
+        for _run in range(2):
+            self.migrate()
+            self.assertEqual((shared.user_ids, alone.user_ids.ids), (self.agent, []))
+            self.assertNotIn(support.partner_id, (shared | alone).message_partner_ids)
+        self.assertEqual(self.as_user(self.manager).api('GET', url(lead)).json()['total'], 2)
 
     def test_the_list_hides_tasks_the_caller_may_not_see_and_other_opportunities(self):
         lead = self.make_lead(self.agent)

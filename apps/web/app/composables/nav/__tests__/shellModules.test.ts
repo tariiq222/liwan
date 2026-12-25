@@ -3,12 +3,37 @@ import { allNavItems, contextLinksForModule, featureForRailModule, hidePinnedNew
 import { activeManifests, appManifests, withManifests } from '../../../modules/manifests'
 import type { AppManifest } from '../../../modules/types'
 import { activeShellModule } from '../activeRoute'
+import { visibleCommands } from '../paletteModel'
+import { coreCounts } from '../../../modules/surfaces'
+import { canReachPath } from '../../../utils/accessPolicy'
 
 const employee = { role: 'employee', capabilities: ['pmo.tasks.read', 'pmo.projects.read', 'meetings.read', 'hr.employees.read', 'hr.departments.read', 'documents.items.read'] }
 const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.users.read', 'access.roles.read', 'access.audit.read', 'settings.branding.manage'] }
 const full = { role: 'admin', capabilities: ['liwan.internal', 'pmo.projects.read', 'pmo.projects.create', 'pmo.tasks.read', 'meetings.read', 'meetings.create', 'hr.employees.read', 'hr.departments.read', 'documents.items.read', 'pmo.settings.manage', 'access.users.read', 'access.roles.read', 'access.audit.read'] }
 
 describe('capability-based navigation', () => {
+  it('hides the leave grant action from a vendor support account that holds the capability', () => {
+    const capabilities = ['hr.leave.read', 'hr.leave.manage']
+    const ids = (role: string) => contextLinksForModule('hr', { role, capabilities }, '/hr/leave').map(link => link.id)
+    expect(ids('admin')).toContain('new-allocation')
+    expect(ids('vendor')).not.toContain('new-allocation')
+  })
+  it('offers a vendor support account no chat entry, but keeps the chat settings', () => {
+    const capabilities = ['chat.settings.manage']
+    const offered = (role: string) => {
+      const identity = { role, capabilities }
+      return {
+        nav: useNav(identity).filter(item => item.module === 'chat').map(item => item.to),
+        rail: visibleShellModules(identity).map(module => module.id).includes('chat'),
+        links: contextLinksForModule('chat', identity, '/chat').map(link => link.id),
+        commands: visibleCommands(identity).map(command => command.id).filter(id => id.startsWith('chat.')),
+        counts: coreCounts().filter(entry => canReachPath(identity, entry.to)).map(entry => entry.id).includes('chat'),
+        settings: visibleSettingsPages(identity).map(({ page }) => page.id).includes('chat'),
+      }
+    }
+    expect(offered('vendor')).toEqual({ nav: [], rail: false, links: [], commands: [], counts: false, settings: true })
+    expect(offered('employee')).toEqual({ nav: ['/chat'], rail: true, links: ['new-chat', 'chat'], commands: ['chat.new-conversation'], counts: true, settings: true })
+  })
   it('has no links before authenticated capabilities arrive', () => {
     expect(useNav(undefined)).toEqual([])
     expect(useNav({ role: 'admin' })).toEqual([])
@@ -87,6 +112,14 @@ describe('subscription navigation', () => {
       expect(paths).not.toContain('/subscription/change')
     } finally { vi.unstubAllGlobals() }
   })
+  it('gives vendor support the reads and no purchase step, in the root company too', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const paths = useNav({ ...settingsAdmin, role: 'vendor', is_root_company: true }).map(i => i.to)
+      expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches', '/subscription/invoices']))
+      expect(paths).not.toContain('/subscription/change')
+    } finally { vi.unstubAllGlobals() }
+  })
 })
 
 describe('contextual module links', () => {
@@ -137,7 +170,7 @@ describe('contextual module links', () => {
     expect(contextLinksForModule('settings', employee)).toEqual([])
     const ids = (identity: typeof admin, path?: string) => contextLinksForModule('settings', identity, path).map(link => link.id)
     expect(ids(admin)).toEqual(['settings-company', 'settings-team'])
-    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'users', 'roles', 'access-policy', 'access-log'])
+    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'users', 'roles', 'access-policy', 'support-access', 'access-log'])
     expect(ids(admin, '/settings/company')).toEqual(['settings-company', 'settings-team', 'branding'])
     expect(ids({ ...admin, capabilities: [...admin.capabilities, 'settings.company.read'] }, '/settings/company#contact')).toEqual(['settings-company', 'settings-team', 'profile', 'address', 'contact', 'tax', 'branding'])
     const taxSection = { capabilities: ['settings.company.read'], platform: { readable_features: ['company_tax.enabled'], writable_features: ['company_tax.enabled'] } }
@@ -395,13 +428,18 @@ describe('settings groups follow their application feature', () => {
     }
   })
 
-  // A page its application declares `opensReadOnly` holds an act a read-only tenant keeps (the AI acknowledgement is withdrawn there).
-  const opensReadOnly = gated.filter(manifest => settingsOf(manifest).opensReadOnly)
+  // An application that declares `opensReadOnly` shows its pages for reading; a settings page declared so also holds an
+  // act a read-only tenant keeps (the AI acknowledgement is withdrawn there).
+  const isReadable = (manifest: AppManifest) => Boolean(manifest.opensReadOnly || settingsOf(manifest).opensReadOnly)
+  const opensReadOnly = gated.filter(isReadable)
+  it('opens read-only the assistant and the outward applications only', () => {
+    expect(opensReadOnly.map(manifest => manifest.id).sort()).toEqual(['ai', 'inbox', 'payments', 'telephony'])
+  })
   it.each(opensReadOnly.map(manifest => [manifest.id, manifest] as const))('%s: its settings group stays listed while its feature is readable but not writable', (_id, manifest) => {
     expect(visiblePageIds(readOnlyIdentity(manifest.feature!))).toContain(settingsOf(manifest).id)
   })
 
-  it.each(gated.filter(manifest => !settingsOf(manifest).opensReadOnly).map(manifest => [manifest.id, manifest] as const))('%s: its settings group is gone while its feature is readable but not writable', (_id, manifest) => {
+  it.each(gated.filter(manifest => !isReadable(manifest)).map(manifest => [manifest.id, manifest] as const))('%s: its settings group is gone while its feature is readable but not writable', (_id, manifest) => {
     const page = settingsOf(manifest)
     const readOnly = visibleSettingsPages(readOnlyIdentity(manifest.feature!))
     expect(readOnly.map(entry => entry.page.id)).not.toContain(page.id)
