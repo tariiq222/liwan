@@ -2,6 +2,7 @@ import { canUse, capabilityAllowed, featureForPath, hasFeature, pathIsWrite, pat
 import { activeManifests, bellSources, manifestForPath, settingsPartForPath } from '../modules/manifests'
 import { appSettingsPages, settingsPageForPath, settingsPages, type SettingsPage } from '../composables/nav/settingsSections'
 import type { AppSection } from '../modules/types'
+import { isVendorSupportSession } from './customerCapabilities'
 import { normalizedPath } from './routePath'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 
@@ -49,6 +50,14 @@ export function hasCapability(identity: AccessIdentity, capability: string): boo
     return bellSources().some(source => source.capabilities.some(key => identity?.capabilities?.includes(key)))
   }
   return identity?.capabilities?.includes(capability) ?? false
+}
+
+/**
+ * Whether the account is one of the customer's own people. The vendor support account administers the applications but
+ * decides nothing, and the server refuses it (403 `support_cannot_decide`) whatever capability it holds.
+ */
+export function mayDecide(identity: AccessIdentity): boolean {
+  return !isVendorSupportSession(identity)
 }
 
 type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[]]

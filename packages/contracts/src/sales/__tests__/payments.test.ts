@@ -109,6 +109,7 @@ const ORDER_BASE = {
   currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 90, amount_tax: 0, amount_total: 90, lines: [],
   actions: { edit: false, confirm: true, cancel: true, reopen: true, lock: false, unlock: false, duplicate: true, assign: false, send: true },
   resend_refused: false,
+  support_refused: false,
 }
 const PUBLIC_BASE = {
   id: 5, number: 'S00005', state: 'sent', expired: false, company_name: 'Liwan',

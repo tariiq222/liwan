@@ -12,6 +12,8 @@ class LiwanHrMailMessage(models.Model):
     liwan_notification_kind = fields.Selection(selection_add=[
         ('hr.leave_approved', 'Leave request approved'),
         ('hr.leave_refused', 'Leave request refused'),
+        ('hr.leave_awaits_first_approval', 'Leave request awaiting first approval'),
+        ('hr.leave_awaits_final_approval', 'Leave request awaiting final approval'),
         ('hr.onboarding_step', 'Onboarding step assigned'),
         ('hr.warning_issued', 'Warning issued'),
         ('hr.insurance_plan_expiring', 'Insurance plan about to expire'),

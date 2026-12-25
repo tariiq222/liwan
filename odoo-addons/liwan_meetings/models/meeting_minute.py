@@ -480,7 +480,12 @@ class LiwanMeetingMinute(models.Model):
 
     # ----- state actions -----
 
+    def _liwan_can_confirm(self):
+        self.ensure_one()
+        return self.state == 'draft' and self._liwan_is_editor() and self.env['liwan.access.service']._liwan_may_decide()
+
     def action_confirm(self):
+        self.env['liwan.access.service']._liwan_require_decider()
         for meeting in self:
             if meeting.state != 'draft':
                 raise UserError(_('Only draft meetings can be confirmed.'))

@@ -379,6 +379,7 @@ function discardToServer() {
         v-model="draft"
         :fields="currentFields"
         :disabled="pending"
+        :manager-decides="project.completion_approval === 'project_manager'"
         :field-errors="fieldErrors"
       />
 

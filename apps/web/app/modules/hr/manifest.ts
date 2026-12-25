@@ -8,7 +8,7 @@ import { hrSectionActive, hrSectionOf, hrSectionTarget, type HrSection } from '.
 const plus = 'i-lucide-plus'
 // Each area pins its own create action; the employee directory is the fallback.
 const AREA_CREATE: Array<[prefix: string, link: AppContextLink]> = [
-  ['/hr/leave', { id: 'new-allocation', labelKey: 'hr.leave.allocate', icon: plus, to: '/hr/leave/allocations/new', capability: 'hr.leave.manage', pinned: true }],
+  ['/hr/leave', { id: 'new-allocation', labelKey: 'hr.leave.allocate', icon: plus, to: '/hr/leave/allocations/new', capability: 'hr.leave.manage', pinned: true, decision: true }],
   ['/hr/departments', { id: 'new-department', labelKey: 'hr.depts.new', icon: plus, to: '/hr/departments/new', capability: 'hr.departments.manage', pinned: true }],
   ['/hr/recruitment', { id: 'new-applicant', labelKey: 'hrRecruitment.newApplicant', icon: plus, to: '/hr/recruitment/new', capability: 'hr.recruitment.manage', pinned: true }],
   ['/hr/shifts', { id: 'new-shift', labelKey: 'hrShifts.new', icon: plus, to: '/hr/shifts/new', capability: 'hr.shifts.manage', pinned: true }],

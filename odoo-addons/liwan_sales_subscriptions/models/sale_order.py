@@ -69,7 +69,7 @@ class SaleOrder(models.Model):
 
     def _liwan_attention(self, summary):
         """Also a paid quotation whose subscription could not be opened: only staff can confirm it now."""
-        waits = self.liwan_subscription_cycle and self.state == 'sent' and not self.is_expired and not self._has_to_be_signed()
+        waits = self.liwan_subscription_cycle and self.state == 'sent' and self.liwan_answer_mode and not self.is_expired and not self._has_to_be_signed()
         return super()._liwan_attention(summary) or ('payment_awaits_confirmation' if waits and self._liwan_reached() else None)
 
     @api.depends('liwan_subscription_cycle')

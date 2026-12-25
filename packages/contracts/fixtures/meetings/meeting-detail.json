@@ -6,6 +6,7 @@
       "name": "History reader"
     }
   ],
+  "can_confirm": false,
   "can_edit": false,
   "can_manage": false,
   "end_datetime": "2026-01-01T00:00:00Z",

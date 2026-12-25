@@ -7,7 +7,7 @@ import { useVendorCatalogVersions } from '@/composables/useVendorCatalogVersions
 import { showsSharedBackups } from '@/utils/sharedBackups'
 import { failureKey } from '@/composables/useStepUp'
 import type { OperationFeed } from '@liwan/commercial-contracts'
-import { keyLabel } from '@/utils/vendorCommercial'
+import { commercialErrorKey, commercialFailure, keyLabel } from '@/utils/vendorCommercial'
 type TenantOperation = 'tenant.create' | 'tenant.inspect' | 'health' | 'backup' | 'tenant.entitle'
 const tenantOperationTypes = new Set<TenantOperation>(['tenant.create', 'tenant.inspect', 'health', 'backup', 'tenant.entitle'])
 const props = defineProps<{ tenantId: string }>()
@@ -70,6 +70,9 @@ function fieldErrorKey(cause: unknown): string {
   const field = value?.data?.data?.field ?? value?.data?.field ?? value?.field
   return failureKey(cause, typeof field === 'string' ? `vendor.errors.field.${field}` : 'vendor.errors.action')
 }
+
+/** A refused grant says why; one that names a field keeps the field's message. */
+const grantErrorKey = (cause: unknown): string => commercialFailure(cause).field ? fieldErrorKey(cause) : commercialErrorKey(cause)
 
 async function updateGrant(enabled: boolean) {
   if (!data.value || !canVendor('vendor.tenants.manage') || grantBusy.value || !grantReason.value.trim()) return
@@ -177,7 +180,7 @@ const operationTime = (op: OperationFeed) => formatBusinessDateTime(op.source ==
         </div>
       </header>
       <div class="space-y-4 p-4">
-        <UAlert v-if="grantError" color="error" variant="subtle" :title="t(fieldErrorKey(grantError))" />
+        <UAlert v-if="grantError" color="error" variant="subtle" :title="t(grantErrorKey(grantError))" />
         <UFormField :label="t('vendor.tenants.fields.reason')" required><UTextarea v-model="grantReason" required maxlength="1000" class="w-full" /></UFormField>
         <div class="flex flex-wrap justify-end gap-2">
           <UButton v-if="!data.operations_enabled" :loading="grantBusy" :disabled="grantBusy || !grantReason.trim()" @click="updateGrant(true)">{{ t('vendor.tenants.enableOperations') }}</UButton>

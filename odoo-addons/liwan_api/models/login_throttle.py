@@ -68,6 +68,7 @@ class LiwanApiLoginThrottle(models.Model):
     _description = 'Sign-in failure counter'
     # A counter of one login's failures before any session exists, not company data.
     _liwan_scope = 'global'
+    _liwan_account_exempt = 'Hashed counters of failed sign-ins, written before any session; they name no account.'
 
     key = fields.Char(required=True)
     origin = fields.Char(required=True)

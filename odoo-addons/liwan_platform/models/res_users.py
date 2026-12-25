@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
 
-from .read_only_guard import SETTLE_MARKER
+from .read_only_guard import SETTLE_MARKER, settle_write
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 GRANT = 'access.users.grant'
@@ -26,6 +26,10 @@ class LiwanPlatformResUsers(models.Model):
     _liwan_seat_priority_positive = models.Constraint(
         'CHECK(liwan_seat_priority >= 0)', 'liwan seat priority cannot be negative',
     )
+
+    def _liwan_concerns_other_account(self, changes):
+        # The settle turns seats read-only or full for the tenant, whoever's request frees or takes one.
+        return not settle_write(self.env, self._name, set(changes)) and super()._liwan_concerns_other_account(changes)
 
     def _liwan_user_quota_delta(self, vals_list=None, records=None, write_vals=None):
         service = self.env['liwan.entitlement.service']

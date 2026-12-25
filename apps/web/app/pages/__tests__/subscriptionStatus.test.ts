@@ -38,7 +38,7 @@ async function html(options: { underReview?: boolean; bankTransferFails?: boolea
     window: { sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } },
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
     useRoute: () => ({ query: { order: 'order-1' } }), useSubscriptionApi: () => api,
-    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability) }), useHydrated: () => Vue.ref(true),
+    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), vendorSupport: Vue.ref(false) }), useHydrated: () => Vue.ref(true),
     useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => {
       const data = Vue.ref<unknown>(null); const error = Vue.ref<unknown>(null); const pending = Vue.ref(false)
       const refresh = vi.fn(async () => { data.value = await fn() })

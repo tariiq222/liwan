@@ -156,6 +156,9 @@ export const SubscriptionRefundSchema = z.object({
   reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding']),
 }).strict()
 
+/** The period the manual activation or cover the server would accept now covers (from today when the subscription is suspended or the due period is over); the request names both days. */
+export const SubscriptionSettlePeriodSchema = z.object({ period_start: IsoDay, period_end: IsoDay }).strict()
+
 export const SubscriptionSchema = SubscriptionSummarySchema.extend({
   /** The company's day as the server judges every date by it. */
   today: IsoDay,
@@ -174,6 +177,8 @@ export const SubscriptionSchema = SubscriptionSummarySchema.extend({
   refund_due_at: UtcTimestamp.nullable(),
   lines: z.array(SubscriptionLineSchema),
   charges: z.array(SubscriptionChargeSchema),
+  /** Null exactly when both activate and cover would be refused: nothing is due yet, a founding or active subscription whose due period has nothing to bill, the subscription has ended or its end is due, or the charge does not fit the periods. */
+  settle_period: SubscriptionSettlePeriodSchema.nullable(),
   refund: SubscriptionRefundSchema,
   created_at: UtcTimestamp.nullable(),
 }).strict()
@@ -184,7 +189,7 @@ export const SubscriptionListSchema = z.object({ items: z.array(SubscriptionSumm
 export const SubscriptionNoticeEventSchema = z.enum([
   'founding_ending', 'payment_overdue', 'suspended', 'suspension_ending', 'ended', 'activated', 'payment_on_ended',
   'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment', 'refund_ignored',
-  'refund_old_period', 'delivery_failed', 'refund_due', 'delivery_unpaid',
+  'refund_old_period', 'delivery_failed', 'refund_due', 'delivery_unpaid', 'charge_failed', 'charge_unknown',
 ])
 
 export const SubscriptionLogKindSchema = z.enum([
@@ -269,8 +274,28 @@ export const SubscriptionCycleChangeSchema = z.object({
 
 export const SubscriptionFoundingEndSchema = z.object({ reason: Reason, founding_ends_on: IsoDay }).strict()
 
-/** Body of renewal stop/resume, activate, cover and end. */
+/** Body of renewal stop/resume and end. */
 export const SubscriptionReasonBodySchema = z.object({ reason: Reason }).strict()
+
+/** Body of activate and cover: the first and last day of the period the user saw (`settle_period`). */
+export const SubscriptionSettleBodySchema = SubscriptionSettlePeriodSchema.extend({ reason: Reason }).strict()
+
+const SettleRefusalReasonSchema = z.enum(['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed'])
+const SettleRefusalSchema = z.object({
+  reason: SettleRefusalReasonSchema,
+  requested_period_start: IsoDay,
+  requested_period_end: IsoDay,
+  period_start: IsoDay,
+  period_end: IsoDay,
+}).strict()
+
+/** `details` of every 409 `conflict` of activate and cover: why, the period the body named, and the one a settlement would cover now (as `settle_period`; both days null when both actions are refused, so never for `period_changed`). Nothing was written. */
+export const SubscriptionSettleRefusalDetailsSchema = z.union([
+  SettleRefusalSchema,
+  SettleRefusalSchema.extend({
+    reason: SettleRefusalReasonSchema.exclude(['period_changed']), period_start: z.null(), period_end: z.null(),
+  }).strict(),
+])
 
 // ---- Settings (`/api/v1/subscriptions/settings`) ----
 
@@ -340,5 +365,7 @@ export type SubscriptionSetLines = z.infer<typeof SubscriptionSetLinesSchema>
 export type SubscriptionCycleChange = z.infer<typeof SubscriptionCycleChangeSchema>
 export type SubscriptionFoundingEnd = z.infer<typeof SubscriptionFoundingEndSchema>
 export type SubscriptionReasonBody = z.infer<typeof SubscriptionReasonBodySchema>
+export type SubscriptionSettlePeriod = z.infer<typeof SubscriptionSettlePeriodSchema>
+export type SubscriptionSettleBody = z.infer<typeof SubscriptionSettleBodySchema>
 export type SubscriptionsSettings = z.infer<typeof SubscriptionsSettingsSchema>
 export type SubscriptionsSettingsUpdate = z.infer<typeof SubscriptionsSettingsUpdateSchema>

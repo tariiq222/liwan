@@ -3,7 +3,7 @@ import { payPath } from '@/utils/cardPayment'
 import type { Branch, Quote } from '@liwan/commercial-contracts'
 import { latestOnly, QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t } = useI18n(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t } = useI18n(); const api = useSubscriptionApi(); const { can, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 // Adding and restoring a branch are purchases, and the root company is the only one that buys (owner decision 2026-11-29).
 const canPurchase = computed(() => can('subscription.manage'))
@@ -22,7 +22,7 @@ const trialBlock = computed(() => archiveFailed.value === 'lock_pending' || arch
 const failureMessage = computed(() => t(refusalKey(archiveFailed.value) ?? `subscription.branches.refusals.${archiveFailed.value}`))
 function failureKey(cause: unknown): string {
   const code = refusalCode(cause)
-  return code && (REFUSALS.includes(code) || code === 'lock_pending' || code === 'trial_ending') ? code : 'failed'
+  return code && (REFUSALS.includes(code) || code === 'lock_pending' || code === 'trial_ending' || code === 'support_cannot_decide') ? code : 'failed'
 }
 // Quotes are asked one after another as the customer picks branches: only the newest answer may fill the confirmation,
 // or a late quote for branch A would sit under a confirmation that names branch B.
@@ -59,7 +59,8 @@ async function archiveBranch() {
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
-      <p v-if="!can('branches.manage')" class="text-sm text-muted">{{ t('subscription.branches.readOnly') }}</p>
+      <SubscriptionSupportNotice v-if="vendorSupport" />
+      <p v-else-if="!can('branches.manage')" class="text-sm text-muted">{{ t('subscription.branches.readOnly') }}</p>
       <p v-else-if="!canPurchase" class="text-sm text-muted">{{ t('subscription.change.rootCompanyRequired') }}</p>
       <SharedPageState :loading="pending" :error="error" @retry="refresh"><SharedRecordSection v-if="data" variant="list"><SubscriptionBranchSummary :summary="data" :archivable="canPurchase && hydrated && !archiveBusy" @archive="openChange('archive', $event)" @restore="openChange('restore', $event)" /></SharedRecordSection></SharedPageState>
       <SharedInlineConfirm v-if="archiving" :title="t(`subscription.branches.${archiving.kind}.title`, { name: archiving.branch.name })" :description="t(`subscription.branches.${archiving.kind}.description`)" :confirm-label="t(`subscription.branches.${archiving.kind}.action`)" :color="archiving.kind === 'archive' ? 'error' : 'primary'" :pending="archiveBusy" :disabled="!quote" @confirm="archiveBranch" @cancel="closeArchive">

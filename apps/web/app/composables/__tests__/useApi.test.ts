@@ -1,6 +1,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../useApi'
 import { useApi } from '../useApi'
+import arCommon from '../../../i18n/locales/ar/common.json'
+import arOffboarding from '../../../i18n/locales/ar/hr-offboarding.json'
 
 // `me` is not loaded unless a test states it.
 beforeEach(() => vi.stubGlobal('useNuxtData', () => ({ data: { value: null } })))
@@ -169,6 +171,13 @@ describe('localized server refusals', () => {
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'unknown_reason' } })).message).toBe(ar['errors.api.invalid'])
   })
 
+  it('shows why support may not record a departure, over the text of the code', async () => {
+    ar['errors.codes.support_cannot_decide'] = arCommon.errors.codes.support_cannot_decide
+    ar['errors.reasons.departure_needs_customer_hr'] = arOffboarding.errors.reasons.departure_needs_customer_hr
+    const error = await fail(403, { code: 'support_cannot_decide', message: 'x', details: { reason: 'departure_needs_customer_hr' } })
+    expect(error.message).toBe(arOffboarding.errors.reasons.departure_needs_customer_hr)
+  })
+
   it('shows a server message already written in the UI language', async () => {
     expect((await fail(422, { code: 'invalid', message: 'الاسم مستخدم من قبل', field: 'name' })).message).toBe('الاسم مستخدم من قبل')
     locale = 'en'
@@ -184,7 +193,7 @@ describe('localized server refusals', () => {
   })
 })
 
-describe('useApi tenant suspension', () => {
+describe('useApi session end', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.stubGlobal('window', {})
@@ -199,9 +208,9 @@ describe('useApi tenant suspension', () => {
 
   it('reports the suspension once and reads every later session refusal as the suspension', async () => {
     const { useApi: freshUseApi } = await import('../useApi')
-    const { onTenantSuspension } = await import('../../utils/tenantSuspension')
+    const { onSessionEnd } = await import('../../utils/tenantSuspension')
     const listener = vi.fn()
-    onTenantSuspension(listener)
+    onSessionEnd(listener)
     ;(globalThis as any).$fetch = vi.fn()
       .mockRejectedValueOnce({ statusCode: 403, data: { code: 'tenant_suspended', message: 'this tenant is suspended' } })
       .mockRejectedValueOnce({ statusCode: 401, data: { data: { code: 'session_required', message: 'A valid session is required.' } } })
@@ -216,11 +225,27 @@ describe('useApi tenant suspension', () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
+  it('reports an expired demo once, and reads a later 401 as the same reason', async () => {
+    const { useApi: freshUseApi } = await import('../useApi')
+    const { onSessionEnd } = await import('../../utils/tenantSuspension')
+    const listener = vi.fn()
+    onSessionEnd(listener)
+    ;(globalThis as any).$fetch = vi.fn()
+      .mockRejectedValueOnce({ statusCode: 403, data: { code: 'demo_expired', message: 'this demo has expired' } })
+      .mockRejectedValueOnce({ statusCode: 401, data: { code: 'unauthorized', message: 'A valid session is required.' } })
+    const { $api } = freshUseApi()
+    const first = await $api('/api/v1/projects').catch(value => value)
+    const second = await $api('/api/v1/tasks').catch(value => value)
+    for (const refusal of [first, second]) expect(refusal).toMatchObject({ status: 403, code: 'demo_expired', message: 'errors.codes.demo_expired' })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith('demo_expired')
+  })
+
   it('detects a first suspension that the Nitro admission wraps in its H3 envelope', async () => {
     const { useApi: freshUseApi } = await import('../useApi')
-    const { onTenantSuspension } = await import('../../utils/tenantSuspension')
+    const { onSessionEnd } = await import('../../utils/tenantSuspension')
     const listener = vi.fn()
-    onTenantSuspension(listener)
+    onSessionEnd(listener)
     ;(globalThis as any).$fetch = vi.fn().mockRejectedValueOnce({
       statusCode: 403,
       data: { statusCode: 403, statusMessage: 'Forbidden', data: { code: 'tenant_suspended', message: 'This tenant is suspended.' } },

@@ -472,7 +472,29 @@ class LiwanTenantProfile(models.Model):
             service._liwan_invalidate_storage_plan()
         if 'features' in next_vals:
             service._liwan_settle_excess()
+        if 'support_access_enabled' in next_vals:
+            self._liwan_drop_access_caches()
         return result
+
+    def _liwan_drop_access_caches(self):
+        """Forget the capability sets, record rule domains and computed fields that predate a move of the support switch.
+
+        A field computed from the capabilities and not stored (the companies a record rule reads on the user, for
+        example) sits in the environment cache, so that one goes first. The registry cache is dropped now for this
+        transaction and again after the commit, when the other workers are told too: an operator command commits
+        without the final signaling step of an HTTP request.
+        """
+        self.env.invalidate_all()
+        self.env['liwan.access.service']._liwan_clear_branch_cache()
+        registry = self.env.registry
+        registry.clear_cache()
+
+        def publish():
+            registry.clear_cache()
+            if registry.ready:
+                registry.signal_changes()
+
+        self.env.cr.postcommit.add(publish)
 
     def _liwan_validate_suspension(self, vals):
         """A reason belongs to a suspended status only; an active status clears it."""

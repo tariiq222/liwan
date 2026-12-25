@@ -349,6 +349,7 @@
       "wrong_password": "The password is incorrect.",
       "weak_password": "The password is too weak. Choose a stronger one.",
       "transition_forbidden": "This transition is not allowed in the current state.",
+      "support_cannot_decide": "The vendor support account cannot approve or refuse requests. Your own people decide them.",
       "invalid_state": "This action cannot be done right now.",
       "pdf_unavailable": "Could not generate the PDF right now. Try again shortly.",
       "commercial_unavailable": "This service is not available in this edition.",
@@ -356,7 +357,9 @@
       "employee_contact_required": "The employee has no contact record. Add their details first.",
       "missing_dependency": "Add the required dependent permissions first.",
       "feature_not_included": "This feature is not included in your plan.",
-      "tenant_suspended": "Your company’s subscription is suspended, so this session has ended. Contact your company administrator."
+      "tenant_suspended": "Your company’s subscription is suspended, so this session has ended. Contact your company administrator.",
+      "demo_expired": "This demo has ended, so this session has ended.",
+      "demo_external_disabled": "This action reaches an outside service, which is switched off in a demo."
     },
     "sectionDisabled": {
       "title": "Section switched off",

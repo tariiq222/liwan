@@ -53,7 +53,7 @@ Follow environment-bringup.md section A in its own order ("Order on a fresh host
 | A6.1c backup keyring | Create `/etc/liwan/backup-keys` and `/etc/liwan/effect.env` as the row says, but skip the `openssl rand` that writes `k1`. |
 | A3.2b tenant storage files | Skip `oci_naming_key` generation. `restore-keys` writes it. |
 | A4.7a release proof | Do not run `bringup.py --apply` for `release-proof-key` yet. `restore-keys` writes the signing key. Set the verifying pair (`LIWAN_RELEASE_REQUIRE_PROOF_URL`, `LIWAN_RELEASE_PROOF_PUBLIC_KEY`) and copy the other environment's `.pub` as the row says; `release-proof-public-key` and `release-proof-egress` read them. |
-| A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install A6.3 and the timers of A6.4 to A6.6 yet (step 11). |
+| A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install A6.3, A6.4b and the timers of A6.4 to A6.6 yet (step 11). |
 | A8 first release | Do not run it. A rebuilt host is brought up by steps 4 and 10, not by a first deploy. |
 
 Do not start `control-db` in this step. Its bootstrap password is read only when its volume is first created, so it must
@@ -212,10 +212,10 @@ migration, have their own recovery in the README; follow it there.
 
 ### 11. Service alert and timers
 
-Install and enable A6.3 (the service health alert) and the timers of A6.4, A6.5 and A6.6 as those rows say. A6.3 needs the
+Install and enable A6.3 (the service health alert), the timers of A6.4, A6.5 and A6.6 and the on-demand backup socket of A6.4b as those rows say. A6.3 needs the
 first release done, because the role login it describes is given after the first release. Steps 12 and 14 need the timers:
 `bringup.py` counts `liwan-control-backup`, `liwan-control-backup-daily`, `liwan-tenant-backup`, `liwan-host-checks` and
-`liwan-host-watch` as readiness items. The worker is started only by the release (A6.2); nothing here starts it by hand. The certificate check of `liwan-host-checks.timer` connects to the public name, so it alerts on every run until DNS moves in step 13. That is expected.
+`liwan-host-watch` as readiness items, and `tenant-backup-now` for the socket. The worker is started only by the release (A6.2); nothing here starts it by hand. The certificate check of `liwan-host-checks.timer` connects to the public name, so it alerts on every run until DNS moves in step 13. That is expected.
 
 ### 12. Verify on the host
 
@@ -228,7 +228,7 @@ step 10 has ended `committed` and step 11 has installed the timers:
    permit commands; step 14 runs its `--post-run` command), A8.3a, A8.4, A8.4a, A8.4b, A8.7, A8.8, A4.4a and A3.4b. `--post-run` cannot be
    limited to some items, so these rows are how a failure is found before DNS moves.
 3. Backup age for every tenant id from step 7: `python3 -B -m deploy.backup age --tenant <tenant-id>` reports `stale: false`
-   (A6.4). A tenant restored from an older artifact stays stale until its next hourly capture.
+   (A6.4). A tenant restored from an older artifact stays stale until its next scheduled capture.
 4. The compose health checks (`docker ps`) show every container of the stack healthy. No tenant readiness route is
    documented (gap 3).
 
@@ -255,8 +255,8 @@ Run these in order, after step 13 and after the edge answers with its certificat
 
 ### 15. Record what was lost
 
-Data written between the last capture and the loss is gone. The target is one hour (RPO), from hourly captures at minute
-15; there is no point-in-time recovery. Write the loss for each part:
+Data written between the last capture and the loss is gone. The target is one hour (RPO), from captures every 30
+minutes (minutes 15 and 45); there is no point-in-time recovery. Write the loss for each part:
 
 - Each tenant: `data_loss_window_seconds` from its record (step 9). It is larger than one hour when that tenant's newest
   artifact was older than the last scheduled run.

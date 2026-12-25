@@ -10,6 +10,7 @@ from odoo.tests import tagged
 
 from .common import BILLING_CRON, SubscriptionsFinanceCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_subscriptions.tests.common import billing_period
 
 INVOICES = '/api/v1/finance/invoices'
 PAYMENTS = '/api/v1/finance/payments'
@@ -90,7 +91,7 @@ class TestOneInvoicePerPeriod(AdversarialCase):
     def test_the_draft_of_a_period_covered_by_hand_is_not_issued_as_the_next_period(self):
         subscription, _draft = self.waiting_draft()
         first_start = subscription.founding_ends_on
-        subscription.with_user(self.manager)._liwan_manual_settle('paid in cash', 'activate')
+        subscription.with_user(self.manager)._liwan_manual_settle('paid in cash', 'activate', *billing_period(subscription.founding_ends_on))
         self.env.invalidate_all()
         self.assertEqual(subscription.status, 'active')
         self.today = self.day(1, subscription.paid_until)
@@ -106,7 +107,7 @@ class TestOneInvoicePerPeriod(AdversarialCase):
 
     def test_the_draft_of_a_period_covered_by_hand_cannot_be_posted_by_hand_as_the_next_period(self):
         subscription, draft = self.waiting_draft()
-        subscription.with_user(self.manager)._liwan_manual_settle('paid in cash', 'activate')
+        subscription.with_user(self.manager)._liwan_manual_settle('paid in cash', 'activate', *billing_period(subscription.founding_ends_on))
         self.env.invalidate_all()
         with self.assertRaises(UserError):
             draft.action_post()

@@ -28,6 +28,7 @@ from deploy.stack import render as stack_render
 from deploy.release.common import CommandFailed, Runner, make_log, read_env_file, sensitive_values, unsafe_shared_file
 from deploy.release.test_image_prune import FakeDocker, image_id
 from deploy.release.test_proof import fake_owner_lstat
+from tools.shared_saas_lifecycle import tenant_drop_files
 
 OLD = 'a' * 40
 NEW = 'b' * 40
@@ -429,6 +430,16 @@ class FakeRunner:
             headers = ('Retry-After: 60\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\n'
                        if status == 503 and case.maintenance_headers else '')
             return 0, f'HTTP/1.1 {status} response\r\n{headers}\r\n'
+        if 'config' in argv and '--output' in argv and release.CONTROL_PROJECT in argv:  # what compose passes to control-api
+            # The fixture's control env file read plainly: how compose parses an env file is not this command's to test.
+            output = Path(argv[argv.index('--output') + 1])
+            env_file = Path(argv[len(argv) - 1 - argv[::-1].index('--env-file') + 1])
+            case.control_configs.append((argv, stat.S_IMODE(output.stat().st_mode), env_file.read_text()))
+            if case.fail_control_config:
+                return 1, 'compose could not resolve the control files\n'
+            environment = read_env_file(case.control_env)
+            output.write_text(json.dumps({'services': {'control-api': {'environment': environment}}}))
+            return 0, ''
         if 'config' in argv and '--output' in argv:  # `compose config --output <file>`: the stack as the release.env names it
             tag = re.search(r'LIWAN_IMAGE_TAG=(\w+)', (case.state / 'release.env').read_text()).group(1)
             Path(argv[argv.index('--output') + 1]).write_text(json.dumps({'services': {}, 'imageTag': tag}))
@@ -709,10 +720,13 @@ class ReleaseTest(unittest.TestCase):
         self.vendor_env.write_text(f'NUXT_SERVICE_KEY={SECRET}\n')
         self.migrate_env = root / 'control-migrate.env'
         self.migrate_env.write_text(f'CONTROL_MIGRATION_DATABASE_URL=postgresql://owner:{SECRET}@control-db/liwan_control\n')
+        self.control_env = root / 'control.env'
+        self.control_env.write_text(f'CONTROL_SERVICE_KEY={SECRET}\n')
         self.control_private = root / 'control-private'
         shared_text = (f'LIWAN_TENANT_REGISTRY_DIR={root}/registry\nLIWAN_SHARED_COMPOSE_FILE={root}/shared.compose.json\n'
                        f'LIWAN_SHARED_ODOO_CONFIG={self.odoo_config}\nLIWAN_VENDOR_ADMIN_ENV_FILE={self.vendor_env}\n'
                        f'LIWAN_CONTROL_MIGRATE_ENV_FILE={self.migrate_env}\nLIWAN_CONTROL_PRIVATE_DIR={self.control_private}\n'
+                       f'LIWAN_CONTROL_ENV_FILE={self.control_env}\n'
                        f'DB_PASSWORD={SECRET}\nLIWAN_ODOO_ADMIN_PASSWD=$pbkdf2-sha512$1$c2FsdA$aGFzaA\n'
                        f'LIWAN_CONTROL_STATE_DIR={root}/control-state\n'
                        'LIWAN_STACK_COMMERCIAL_EDGE=true\nLIWAN_STACK_DB_HOST_LINK=true\n'
@@ -735,6 +749,7 @@ class ReleaseTest(unittest.TestCase):
         self.fail_render, self.fail_restore_render = False, False
         self.missing_required, self.candidate_renders, self.odoo_config_invalid = None, [], False
         self.previous_renders, self.fail_previous_render = [], False
+        self.control_configs, self.fail_control_config = [], False
         self.sign_in, self.canary_probe, self.sign_in_calls = 'passes', 'passes', []  # or 'fails', or 'silent': exit 0 without the marker
         self.restore_config_invalid = False
         self.document = document(NEW)
@@ -2388,12 +2403,20 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(release.read_json(self.permit)['commit'], OLD)
         self.assertTrue(self.worker_running)
 
-    def test_the_worker_drain_waits_for_both_effect_gate_instances(self):
+    def test_the_worker_drain_waits_for_every_effect_gate_instance(self):
         self.assertEqual(self.main(), release.EXIT_OK)
         listings = [call for call in self.runner.calls if call[:2] == ['systemctl', 'list-units']]
         self.assertTrue(listings)
         for call in listings:
-            self.assertEqual(['liwan-effect@*.service', 'liwan-effect-network@*.service'], call[-2:])
+            self.assertEqual(['liwan-effect@*.service', 'liwan-effect-network@*.service', 'liwan-tenant-backup-now@*.service'], call[-3:])
+
+    def test_an_on_demand_backup_that_does_not_end_refuses_the_release_before_anything_stops(self):
+        self.fake_clock()
+        self.effect_units = ['liwan-tenant-backup-now@3-812.service']
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused worker_drain_timed_out')
+        self.assertFalse(self.commands('capture') or self.compose_stops() or self.renames())
+        self.assertTrue(self.worker_running)
 
     def test_uncertain_worker_drain_fails_before_backup_and_preserves_the_gate(self):
         gate = self.root / 'control-state/runtime-gate'
@@ -2676,6 +2699,76 @@ class ReleaseTest(unittest.TestCase):
         good = base64.urlsafe_b64encode(b'k' * 32).decode()
         self.append_shared_env(f'LIWAN_SECRET_KEYS=k1:{good},k2:{good}\nLIWAN_SECRET_KEY_ID=k2\n')
         self.assertEqual(self.main(), release.EXIT_OK)
+
+    PLATFORM_KEY = 'platform-key-never-logged-0123456789'
+    PLATFORM_PAIR = f'PLATFORM_SERVICE_ISSUER=issuer-never-logged\nPLATFORM_SERVICE_KEY={PLATFORM_KEY}\n'
+
+    def test_a_platform_allowlist_the_control_api_refuses_is_refused_before_anything_stops(self):
+        name = 'PLATFORM_API_ALLOWED_ADDRESSES'
+        missing, malformed, open_range = 'lists no address', 'holds an entry that is not', 'holds a /0 range or an IPv6 range'
+        for allowlist, problem in (('', missing), (f'{name}=\n', missing), (f'{name}= , ,\n', missing),
+                                   (f'{name}=198.51.100.0/24,0.0.0.0/0\n', open_range), (f'{name}=::/00\n', open_range),
+                                   (f'{name}=::ffff:0:0/96\n', open_range), (f'{name}=::/80\n', open_range),
+                                   (f'{name}=host.example.test\n', malformed), (f'{name}=198.51.100.0/255.255.255.0\n', malformed),
+                                   (f'{name}=198.51.100.7/33\n', malformed), (f'{name}=010.0.0.1\n', malformed),
+                                   (f'{name}=198.51.100.7%a:b\n', malformed), (f'{name}=fe80::1%\n', malformed),
+                                   (f'{name}=2001:db8::1/64/8\n', malformed), (f'{name}=198.51.100.7 203.0.113.9\n', malformed)):
+            with self.subTest(allowlist=allowlist):
+                self.setUp()
+                self.control_env.write_text(self.PLATFORM_PAIR + allowlist)
+                self.assert_refused_in_prepare('platform_allowlist_invalid')
+                logged = self.log_stream.getvalue()
+                self.assertIn(f'{self.control_env}: {name} {problem}', logged)
+                entries = [entry.strip() for entry in allowlist.partition('=')[2].split(',') if entry.strip()]
+                for value in ['issuer-never-logged', self.PLATFORM_KEY] + entries:
+                    self.assertNotIn(value, logged)
+
+    def test_a_platform_allowlist_the_control_api_starts_with_passes_the_gate(self):
+        name = 'PLATFORM_API_ALLOWED_ADDRESSES'
+        for text in (f'{name}=0.0.0.0/0\n',  # no issuer and key: the API is off
+                     'PLATFORM_SERVICE_ISSUER=\nPLATFORM_SERVICE_KEY=\n',
+                     self.PLATFORM_PAIR + f'{name}=198.51.100.0/24, fd00::/8, ::ffff:10.0.0.0/104, fe80::1%eth0\n',
+                     self.PLATFORM_PAIR + 'NODE_ENV=staging\n',
+                     self.PLATFORM_PAIR + 'NODE_ENV=\n'):  # present and empty replaces the image's `production`
+            with self.subTest(text=text):
+                self.setUp()
+                self.control_env.write_text(text)
+                self.assertEqual(self.main(), release.EXIT_OK)
+                self.assertEqual(len(self.control_configs), 1)
+
+    def test_an_environment_value_compose_leaves_unset_is_the_images_own(self):
+        pair = {'PLATFORM_SERVICE_ISSUER': 'issuer', 'PLATFORM_SERVICE_KEY': self.PLATFORM_KEY}
+        self.assertIsNotNone(release.platform_allowlist_problem({**pair, 'NODE_ENV': None, 'PLATFORM_API_ALLOWED_ADDRESSES': None}))
+        self.assertIsNone(release.platform_allowlist_problem({**pair, 'PLATFORM_SERVICE_ISSUER': '  '}))
+
+    def assert_control_config_left_nothing_behind(self):
+        (argv, mode, env_text), = self.control_configs
+        self.assertEqual(mode, 0o600)  # created before compose writes the secrets into it
+        self.assertIn(f'LIWAN_IMAGE_TAG={NEW}', env_text)
+        for option in ('--output', '--env-file'):
+            path = Path(argv[len(argv) - 1 - argv[::-1].index(option) + 1])
+            self.assertFalse(path.exists(), path)
+        pulled = [call[-1] for call in self.runner.calls[:self.runner.calls.index(argv)] if call[:2] == ['docker', 'pull']]
+        self.assertEqual([image for image in pulled if '/liwan-release:' not in image], [])  # only the release document came first
+        self.assertNotIn(self.PLATFORM_KEY, self.log_stream.getvalue())
+        self.assertNotIn('issuer-never-logged', self.log_stream.getvalue())
+
+    def test_the_resolved_control_config_is_read_before_any_pull_and_removed(self):
+        self.control_env.write_text(self.PLATFORM_PAIR)
+        self.assert_refused_in_prepare('platform_allowlist_invalid')
+        self.assert_control_config_left_nothing_behind()
+        self.setUp()
+        self.control_env.write_text(self.PLATFORM_PAIR + 'PLATFORM_API_ALLOWED_ADDRESSES=198.51.100.7\n')
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assert_control_config_left_nothing_behind()
+        self.assertTrue(self.product_pulls())  # and they came after it
+
+    def test_a_control_config_compose_cannot_resolve_is_refused_and_removed(self):
+        self.control_env.write_text(self.PLATFORM_PAIR)
+        self.fail_control_config = True
+        self.assert_refused_in_prepare('invalid_shared_env')
+        self.assertIn('could not be resolved', self.log_stream.getvalue())
+        self.assert_control_config_left_nothing_behind()
 
     def test_a_previous_release_that_cannot_render_its_compose_files_is_refused_before_anything_stops(self):
         self.fail_previous_render = True
@@ -3503,6 +3596,7 @@ class ReleaseTest(unittest.TestCase):
         with backup_lock.database_lock('tenant_one'):
             self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused backup_in_progress')
+        self.assertIn('a backup of tenant_one, or a deploy.restore prepare or discard on this host, was still running', self.log_stream.getvalue())
         self.assertGreaterEqual(self.now, backup_lock.BACKUP_HOLD_WAIT_SECONDS)
         self.assertFalse(self.commands('capture'))  # refused before the release's own captures, so never `backup_failed`
         self.assertFalse(any('pg_terminate_backend' in sql for sql in self.sql))
@@ -3516,6 +3610,15 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.alert_events(), ['deploy_failed'])
         self.assertFalse(any(self.held_by_the_release(database) for database in self.FENCED))  # nothing stayed held
         self.assertEqual(self.capture_attempt('liwan_control'), 'ran')
+
+    def test_a_release_that_meets_a_restore_of_any_tenant_refuses_and_names_the_restore_commands(self):
+        self.fake_clock()
+        with backup_lock.copy_run('a_retired_tenant'):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused backup_in_progress')
+        self.assertIn('a backup of liwan_control, or a deploy.restore prepare or discard on this host, was still running', self.log_stream.getvalue())
+        self.assertFalse(self.compose_stops())
+        self.assertEqual(self.served(), OLD)
 
     def test_a_capture_that_ends_inside_the_bound_lets_the_release_commit(self):
         self.fake_clock()
@@ -3654,7 +3757,7 @@ class ReleaseTest(unittest.TestCase):
         target = self.root / 'shared.compose.json'
         self.assertEqual(target.stat().st_mode & 0o777, 0o640)  # the shared env file's mode: it holds the same secrets
         self.assertFalse(target.with_name(target.name + '.tmp').exists())
-        render = next(call for call in self.runner.calls if '--output' in call)
+        render = next(call for call in self.runner.calls if '--output' in call and release.CONTROL_PROJECT not in call)
         self.assertEqual(render[render.index('--profile') + 1], '*')
         files = [render[index + 1] for index, word in enumerate(render) if word == '-f']
         self.assertEqual(files, [str(self.state / 'stack' / NEW / 'compose.yml')])
@@ -5256,7 +5359,7 @@ class ReleaseTest(unittest.TestCase):
                         code, result = self.end_a_run(ending)
                     self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed' if ending == 'commit'
                                      else 'failed capture_work_not_removed')
-                    self.assertIn(f'{folder / "backup"} was not removed ([Errno {failure.errno}]', self.log_stream.getvalue())
+                    self.assertIn(f'{folder / "backup"} was not removed ({failure.strerror})', self.log_stream.getvalue())
                     self.assertTrue((folder / 'backup').exists() and (self.state / 'run.json').exists())
                     self.assertFalse(self.pool.marker.exists() or (self.state / 'halted.json').exists())
                     self.assertEqual(self.runner.tenant_request(), 200)
@@ -5275,6 +5378,194 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.phase_record()['phase'], 'cleanup')
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assert_run_ended_without_its_capture_work(folder)
+
+    # --- the marker that names the databases a run may hold a plain copy of ------------------------------------------
+    def copies_marker(self):
+        return databases.copies_marker(self.root / 'control-state', self.pool.id, NEW)
+
+    @staticmethod
+    def copies_plain_data(argv):
+        """The two commands that write under ``runs/<commit>/backup``: a capture, and the restore of the migration rehearsal."""
+        return argv[:5] == ['python3', '-B', '-m', 'deploy.backup', 'capture'] or \
+            any(word.endswith('restore_control_plane.py') for word in argv)
+
+    def killed_while_copying(self, copied_before=0):
+        """The run dies in its capture number ``copied_before + 1`` and leaves a plain dump in the work folder."""
+        copies = []
+
+        def die(argv, _stdin):
+            if self.copies_plain_data(argv):
+                copies.append(argv)
+                if len(copies) > copied_before:
+                    raise KeyboardInterrupt
+
+        self.on_command = die
+        with self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.on_command = None
+        return self.seed_run_folder()
+
+    def test_a_run_names_its_databases_before_it_copies_one_whatever_the_umask(self):
+        self.two_tenants()
+        seen = []
+
+        def look(argv, _stdin):
+            if self.copies_plain_data(argv):
+                marker = self.copies_marker()
+                seen.append((databases.marked_databases(json.loads(marker.read_text())),
+                             stat.S_IMODE(marker.stat().st_mode), stat.S_IMODE(marker.parent.stat().st_mode)))
+
+        self.on_command = look
+        previous = os.umask(0o077)
+        try:
+            self.assertEqual(self.main(), release.EXIT_OK)
+        finally:
+            os.umask(previous)
+        self.assertEqual(seen, [(['tenant_one', 'tenant_two'], 0o644, 0o755)] * 4)  # two tenants, the control plane, the rehearsal
+        self.assertEqual(list(self.copies_marker().parent.iterdir()), [])
+
+    def test_the_marker_and_its_new_directory_are_on_disk_before_the_first_copy(self):
+        """A power loss must not lose the entry of a directory made a moment ago: its parent is synced too."""
+        marker, synced, copied = self.copies_marker(), [], []
+        sync = os.fsync
+
+        def recorded(descriptor):
+            synced.append(os.fstat(descriptor).st_ino)
+            sync(descriptor)
+
+        def look(argv, _stdin):
+            if self.copies_plain_data(argv) and not copied:
+                copied.extend(synced)
+
+        self.on_command = look
+        with mock.patch.object(os, 'fsync', recorded):
+            self.assertEqual(self.main(), release.EXIT_OK)
+        directory = marker.parent
+        self.assertIn(directory.parent.stat().st_ino, copied)  # the state directory, which names the marker's directory
+        self.assertIn(directory.stat().st_ino, copied)
+
+    def test_the_marker_of_a_killed_capture_stays_until_the_run_ends_whichever_way_it_ends(self):
+        def cancel():
+            self.main('rollback', '--environment', 'staging')
+            return f'cancelled {NEW} before anything was stopped or snapshotted'
+
+        def commit():
+            self.main()
+            return f'committed {NEW}'
+
+        def roll_back():
+            self.fail_health = True
+            self.main()
+            return 'rolled back health_check_failed'
+
+        for end in (cancel, commit, roll_back):
+            for copied_before in (0, 1):
+                with self.subTest(end=end.__name__, copied_before=copied_before):
+                    self.setUp()
+                    folder = self.killed_while_copying(copied_before)
+                    self.assertEqual(json.loads(self.copies_marker().read_text()), {'databases': ['tenant_one']})
+                    held = []
+
+                    def watched(unlink, *args, held=held, **kwargs):
+                        held.append(self.copies_marker().exists())
+                        unlink(*args, **kwargs)
+
+                    with self.removing_entry('db.dump', watched):
+                        result = end()
+                    self.assertEqual((self.result(), held), (result, [True]))
+                    self.assertFalse(self.copies_marker().exists())
+                    self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_failed_capture_ends_with_no_marker_left(self):
+        original = self.runner.answer
+        self.runner.answer = lambda argv, stdin: (1, '') if 'capture' in argv else original(argv, stdin)
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back backup_failed')
+        self.assertFalse(self.copies_marker().exists())
+
+    def test_the_marker_outlives_a_work_folder_that_cannot_be_removed_and_a_kill_there(self):
+        def killed(_unlink, *_args, **_kwargs):
+            raise KeyboardInterrupt
+
+        folder = self.killed_while_copying()
+        with self.removing_entry('db.dump', self.removal_denied):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertTrue(self.copies_marker().exists())
+        with self.removing_entry('db.dump', killed), self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.assertTrue(self.copies_marker().exists())
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.copies_marker().exists())
+        self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_marker_that_cannot_be_removed_keeps_the_run_unfinished_and_names_itself(self):
+        folder = self.killed_while_copying()
+        unlink = Path.unlink
+
+        def refused(path, *args, **kwargs):
+            if path == self.copies_marker():
+                raise PermissionError(errno.EACCES, 'Permission denied')
+            unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, 'unlink', refused):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} capture_work_not_removed')
+        self.assertIn(f"remove it as root: rm -f -- '{self.copies_marker()}'. ", self.log_stream.getvalue())
+        self.assertTrue((self.state / 'run.json').exists() and self.copies_marker().exists())
+        self.assertEqual(self.printed_commands(), [['run', '--environment', 'staging']])
+        self.assert_only_ends_the_run((), release.EXIT_OK, f'committed {NEW}')
+        self.assertFalse(self.copies_marker().exists())
+        self.assert_run_ended_without_its_capture_work(folder)
+
+    def test_a_marker_directory_that_is_not_the_releases_own_is_refused_before_anything_is_copied(self):
+        def link(directory):
+            (self.root / 'elsewhere').mkdir()
+            directory.symlink_to(self.root / 'elsewhere')
+
+        def loose(directory):
+            directory.mkdir()
+            directory.chmod(0o775)
+
+        def foreign(directory):
+            directory.mkdir(mode=0o755)
+
+        for make in (link, loose, foreign, Path.touch):
+            with self.subTest(make=make.__name__):
+                self.setUp()
+                directory = self.copies_marker().parent
+                make(directory)
+                others = {os.fspath(directory)} if make is foreign else set()
+                with mock.patch.object(os, 'lstat', side_effect=fake_owner_lstat(others, os.geteuid() + 1)):
+                    self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused release_copies_unusable')
+                self.assertIn(f'{directory} must be a directory owned by the running user', self.log_stream.getvalue())
+                self.assertFalse(self.commands('capture') or self.compose_stops() or self.renames())
+                self.assertFalse((self.root / 'elsewhere').exists() and any((self.root / 'elsewhere').iterdir()))
+                self.assertFalse((self.state / 'run.json').exists())
+                self.assertTrue(self.permit.exists() and self.worker_running)
+                self.assertEqual(self.served(), OLD)
+
+    def test_a_marker_that_cannot_be_written_is_refused_before_anything_is_copied(self):
+        write = release.write_json
+
+        def full(path, *args, **kwargs):
+            if path == self.copies_marker():
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            write(path, *args, **kwargs)
+
+        with mock.patch.object(release, 'write_json', full):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused release_copies_unusable')
+        self.assertIn('No space left on device', self.log_stream.getvalue())
+        self.assertFalse(self.commands('capture') or (self.state / 'run.json').exists())
+
+    def test_a_marker_holds_nothing_but_a_list_of_database_names(self):
+        self.assertEqual(databases.marked_databases(databases.copies_payload(['acme', 'acme_x'])), ['acme', 'acme_x'])
+        self.assertEqual(databases.marked_databases(databases.copies_payload([])), [])
+        for payload in (None, [], {}, {'databases': None}, {'databases': 'acme'}, {'databases': [None]}, {'databases': ['acme ']},
+                        {'databases': [['acme']]}, {'databases': ['acme'], 'more': 1}):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                databases.marked_databases(payload)
 
     def stick(self, ending):
         """End a run in ``ending`` while its work folder cannot be removed: the folder, and the code and RESULT line it owes."""
@@ -5407,7 +5698,7 @@ class ReleaseTest(unittest.TestCase):
                         shared.write_text(shared.read_text().replace(POLICY, f'LIWAN_RELEASE_TAG_POLICY={policy}\n'))
                         with self.removing_entry('db.dump', self.removal_denied):
                             self.main(*expected[chosen])
-                        self.assertIn(f"may hold an unencrypted copy of a database. Fix what the error names and remove it as root: "
+                        self.assertIn(f"may hold an unencrypted copy of a database. Fix the cause and remove it as root: "
                                       f"rm -rf -- '{folder / 'backup'}'. ", self.log_stream.getvalue())
                         self.assertEqual(self.printed_commands(), expected)
                         self.assert_only_ends_the_run(self.printed_commands()[chosen], code, result)
@@ -6556,26 +6847,191 @@ class ReleaseTest(unittest.TestCase):
                     self.end_a_run(ending)
                 self.assertEqual(seen, [(True, True, True)])
 
-    def test_a_snapshot_that_failed_half_way_outlives_the_rollback_and_a_later_deletion_and_release(self):
-        """Nothing of the release command drops it once its tenant is gone: it was never recorded."""
-        self.two_tenants()
-        partial = self.filestore('tenant_two').with_name('tenant_two.pre')
+    def copy_stops_half_way(self, database, error):
+        """The `cp -al` of ``database``'s files leaves a partial copy and then raises ``error``: a failure, or a kill of the release."""
+        partial = self.filestore(database).with_name(database + '.pre')
 
-        def the_copy_stops_half_way(argv, _stdin):
+        def stop(argv, _stdin):
             if argv[0] == 'cp' and argv[-1] == str(partial.resolve()):
-                partial.mkdir()
-                (partial / 'f').write_text('old')
-                raise CommandFailed(argv, 1)
+                (partial / 'ab').mkdir(parents=True)
+                (partial / 'ab/partial-file').write_text('old')
+                raise error(argv, 1) if error is CommandFailed else error
 
+        self.on_command = stop
+        return partial
+
+    def killed_in_the_second_copy(self):
+        """tenant_one's copy is recorded, tenant_two's was cut short by a kill."""
+        self.two_tenants()
+        partial = self.copy_stops_half_way('tenant_two', KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.on_command = None
+        run = self.phase_record()
+        self.assertEqual((run['phase'], set(run['snapshots'])), ('snapshotted', {'tenant_one'}))
+        self.assertTrue((partial / 'ab/partial-file').exists())
+        return partial, run['snapshots']['tenant_one']['filestoreInode']
+
+    def assert_only_the_partial_copy_is_gone(self, partial):
+        self.assertFalse(partial.exists() or (self.state / 'run.json').exists())
+        for database in self.tenant_names:
+            self.assertEqual((self.filestore(database) / 'f').read_text(), 'old')
+
+    def test_a_partial_copy_of_files_never_outlives_a_run_that_is_rolled_back(self):
+        def roll_back():
+            self.main('rollback', '--environment', 'staging')
+
+        def resume_and_fail_again():
+            self.copy_stops_half_way('tenant_two', CommandFailed)
+            self.main()
+
+        def resume_and_fail_before_the_copy():
+            original = self.runner.answer
+            self.runner.answer = lambda argv, stdin: (1, '') if 'CREATE DATABASE' in stdin else original(argv, stdin)
+            self.main()
+
+        def killed_in_the_rollback_too():
+            with mock.patch.object(release.Releaser, 'start_private', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.main('rollback', '--environment', 'staging')
+            self.main('rollback', '--environment', 'staging')
+
+        for end in (roll_back, resume_and_fail_again, resume_and_fail_before_the_copy, killed_in_the_rollback_too):
+            with self.subTest(end=end.__name__):
+                self.setUp()
+                partial, recorded = self.killed_in_the_second_copy()
+                there = []
+                with mock.patch.object(release.Releaser, 'start_worker', lambda _releaser, there=there, partial=partial: there.append(partial.exists())):
+                    end()
+                self.on_command = None
+                self.assertTrue(self.result().startswith('rolled back '), self.result())
+                self.assertEqual(there, [False])  # gone before the worker, and with it a deletion, may run
+                self.assert_only_the_partial_copy_is_gone(partial)
+                self.assertEqual(self.filestore('tenant_one').stat().st_ino, recorded)  # the recorded copy was swapped back, not removed
+
+    def test_a_partial_copy_of_files_is_replaced_by_a_whole_one_when_the_run_resumes_and_commits(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual([path.name for path in partial.iterdir()], ['f'])
+        self.assertEqual(self.grace()['snapshots']['tenant_two']['filestoreInode'], partial.stat().st_ino)
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)  # and the kept copies still restore the previous release
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+
+    def test_a_partial_copy_of_files_that_cannot_be_removed_keeps_the_run_unfinished_and_the_site_serving(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        rollback = ('rollback', '--environment', 'staging')
+        with self.removing_entry('partial-file', self.removal_denied):
+            self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+            self.assertEqual(self.result(), 'failed capture_work_not_removed')
+            self.assertIn(f"remove it as root: rm -rf -- '{partial.resolve()}'. ", self.log_stream.getvalue())
+            self.assertEqual(self.runner.tenant_request(), 200)
+            self.assertTrue(self.permit.exists() and self.worker_running)
+            self.assertFalse(self.pool.marker.exists() or (self.state / 'halted.json').exists())
+            self.assert_only_ends_the_run(rollback, release.EXIT_FAILED, 'failed capture_work_not_removed')
+            self.assertTrue(partial.exists() and (self.state / 'run.json').exists())
+        self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
+        self.assert_only_the_partial_copy_is_gone(partial)
+
+    def test_the_name_of_a_file_that_cannot_be_removed_from_a_partial_copy_is_never_printed(self):
+        """The Odoo user can choose it, and the log prints a command that root runs."""
+        name = "x'; touch INJECTED; '"
+        for failure, reason in ((PermissionError(errno.EPERM, 'Operation not permitted', name), 'Operation not permitted'),
+                                (OSError(None, None, name), 'OSError')):  # rmtree's own, for a folder swapped while it is opened
+            with self.subTest(reason=reason):
+                self.setUp()
+                partial, _recorded = self.killed_in_the_second_copy()
+                (partial / name).mkdir()  # an error raised while a folder is removed names the file or the folder that holds it
+                (partial / name / name).write_text('planted')
+                with self.removing_entry(name, mock.Mock(side_effect=failure)):
+                    self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+                self.assertEqual(self.result(), 'failed capture_work_not_removed')
+                self.assertNotIn('INJECTED', self.log_stream.getvalue())
+                self.assertIn(f"{partial.resolve()} was not removed ({reason}) and is an unfinished copy of the files of a workspace. "
+                              f"Fix the cause and remove it as root: rm -rf -- '{partial.resolve()}'. ", self.log_stream.getvalue())
+
+    def renamed_by_a_deletion(self, copy):
+        """The name a workspace deletion gives ``copy`` before it removes it (``remove_tree`` of tenant_drop_files.py)."""
+        return copy.with_name(copy.name + '.deleting-11111111-2222-4333-8444-555555555555')
+
+    def test_a_partial_copy_of_files_that_a_deletion_renamed_does_not_outlive_the_run(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        rollback = ('rollback', '--environment', 'staging')
+        renamed, live = self.renamed_by_a_deletion(partial), self.filestore('tenant_two')
+        neighbour = partial.with_name('tenant_two_x.pre')
+        others = [neighbour, self.renamed_by_a_deletion(neighbour), self.renamed_by_a_deletion(live),
+                  self.renamed_by_a_deletion(partial.with_name('tenant_one.pre'))]  # tenant_one's copy was recorded
+        for other in others:
+            other.mkdir()
+            (other / 'f').write_text('kept')
+        with self.removing_entry('partial-file', self.removal_denied):
+            self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+            self.assertTrue(self.worker_running)
+            partial.rename(renamed)  # the served worker deletes the workspace, and cannot remove what root owns
+            self.assert_only_ends_the_run(rollback, release.EXIT_FAILED, 'failed capture_work_not_removed')
+            self.assertIn(f"remove it as root: rm -rf -- '{renamed.resolve()}'. ", self.log_stream.getvalue())
+            self.assertTrue((renamed / 'ab/partial-file').exists() and (self.state / 'run.json').exists())
+        self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
+        self.assertFalse(renamed.exists())
+        self.assert_only_the_partial_copy_is_gone(partial)
+        self.assertEqual([(other / 'f').read_text() for other in others], ['kept'] * len(others))
+
+    def test_a_name_that_no_deletion_gives_a_partial_copy_of_files_is_ignored_and_never_printed(self):
+        """The Odoo user can create entries beside the copies, and the log prints a command that root runs."""
+        partial, _recorded = self.killed_in_the_second_copy()
+        renamed = self.renamed_by_a_deletion(partial)
+        link, file = partial.with_name(partial.name + ".deleting-';touch INJECTED;'"), partial.with_name(partial.name + ".deleting-a'b")
+        folders = [renamed.with_name(renamed.name + suffix) for suffix in ("';touch INJECTED;'", '\n', '0')]
+        link.symlink_to(self.filestore('tenant_one'))
+        file.write_text('planted')
+        for folder in folders:
+            folder.mkdir()
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
+        self.assertNotIn('.deleting-', self.log_stream.getvalue())
+        self.assertTrue(link.is_symlink() and file.is_file() and all(folder.is_dir() for folder in folders))
+        self.assert_only_the_partial_copy_is_gone(partial)
+
+    def test_the_release_finds_a_copy_under_the_name_the_deletion_really_gives_it(self):
+        self.assertEqual(databases.DELETION_REQUEST_ID.pattern, tenant_drop_files.UUID_NAME.pattern)
+        copy, request = self.filestore('tenant_two').resolve().with_name('tenant_two.pre'), '0a1b2c3d-2222-4333-8444-5555555eeeff'
+        copy.mkdir(parents=True)
+        with mock.patch.object(tenant_drop_files, '_remove_tree', side_effect=tenant_drop_files.FileRefused('remove_failed')), \
+                self.assertRaisesRegex(tenant_drop_files.FileRefused, 'remove_failed'):
+            tenant_drop_files.remove_tree(copy.parent, copy.name, tenant_drop_files.FILESTORE_NAME, request, False)
+        self.assertFalse(copy.exists())
+        self.assertEqual(databases.renamed_by_deletion(copy), [copy.with_name(f'{copy.name}.deleting-{request}')])
+
+    def test_a_partial_copy_of_files_that_a_deletion_renames_during_its_removal_does_not_outlive_the_run(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        rollback, renamed = ('rollback', '--environment', 'staging'), self.renamed_by_a_deletion(partial)
+        with self.removing_entry('partial-file', self.removal_denied):
+            self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+        renames = []
+
+        def renamed_meanwhile(unlink, *args, **kwargs):
+            renames.append(partial.rename(renamed))
+            unlink(*args, **kwargs)
+
+        with self.removing_entry('partial-file', renamed_meanwhile):
+            self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+        self.assertEqual((renames, self.result()), ([renamed], 'rolled back operator_rollback'))
+        self.assertFalse(renamed.exists())
+        self.assert_only_the_partial_copy_is_gone(partial)
+
+    def test_a_database_snapshot_that_failed_half_way_outlives_the_rollback_and_a_later_deletion_and_release(self):
+        """Nothing of the release command drops the database once its tenant is gone: it was never recorded, and the deletion drops it
+        by name. The files that were copied beside it go with the run."""
+        self.two_tenants()
+        partial = self.copy_stops_half_way('tenant_two', CommandFailed)
         self.freeze_time()
-        self.on_command = the_copy_stops_half_way
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.on_command = None
         self.assertEqual(self.result(), 'rolled back snapshotted_failed')
         copy = databases.snapshot_name('tenant_two')
         self.assertEqual(self.kept_snapshot_databases(), [copy])
-        self.assertTrue(partial.is_dir() and self.permit.exists() and self.worker_running)
-        self.assertFalse(self.pool.grace.exists() or (self.state / 'run.json').exists())
+        self.assertTrue(self.permit.exists() and self.worker_running)
+        self.assertFalse(partial.exists() or self.pool.grace.exists() or (self.state / 'run.json').exists())
         self.assertEqual(self.emergency(OLD), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused no_grace_record')
         self.delete_tenant_two()
@@ -6586,7 +7042,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.served(), self.THIRD)
         self.assertIn(copy, self.kept_snapshot_databases())
         self.assertNotIn('tenant_two', self.grace()['snapshots'])
-        self.assertTrue(partial.is_dir())
+        self.assertFalse(partial.exists())
 
     def test_a_committed_run_that_cannot_remove_its_work_folder_blocks_the_restore_the_prune_and_the_next_release(self):
         self.freeze_time()

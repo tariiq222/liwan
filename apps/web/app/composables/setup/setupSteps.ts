@@ -1,7 +1,7 @@
 // Relative imports: unit-tested directly under plain vitest.
 import { SETUP_STEP_KEYS, type SetupProgress, type SetupStepKey } from '@liwan/contracts'
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
-import { isRootCompanySession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
+import { isRootCompanySession, isVendorSupportSession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
 import { hasFeature } from '../../modules/registry'
 
 /** Path of the wizard and the capability that opens it (the server's `settings.company.manage`, on the root company). */
@@ -32,7 +32,8 @@ export const SETUP_STEP_ICONS: Record<SetupStepKey, string> = {
 }
 
 /** `open`: link to the page; `feature`: the tenant's plan does not include its application; `permission`: this user cannot open it. */
-export type SetupTargetAccess = { kind: 'open'; to: string } | { kind: 'feature' | 'permission' }
+/** `support`: the step is a purchase, which the vendor support account never makes for the customer. */
+export type SetupTargetAccess = { kind: 'open'; to: string } | { kind: 'feature' | 'permission' | 'support' }
 
 export interface SetupTargetAccessOptions {
   /** Whether commercial SaaS billing is active for this runtime and tenant. Pass `false` in `non_saas` (Rule R8). */
@@ -47,6 +48,7 @@ export function setupTargetAccess(
   const target = TARGETS[key]
   if (key === 'capacity') {
     if (options?.commercialEnabled === false) return { kind: 'feature' }
+    if (isVendorSupportSession(identity)) return { kind: 'support' }
     const canManageBilling = isRootCompanySession(identity)
       && sessionCustomerCapabilities(identity).includes('subscription.manage')
     return canManageBilling ? { kind: 'open', to: target.to } : { kind: 'permission' }

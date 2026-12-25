@@ -2,6 +2,7 @@
 from odoo import api, models
 from odoo.fields import Domain
 
+from .hr_leave import MANAGER_STEP_CONTEXT
 from .leave_approval_constants import KIND, LEAVE_APPROVAL_TOKEN, REJECTING_CONTEXT
 
 # The payslip models fenced per payroll company, with the path from each to its payslip. OCA hr.payslip.line
@@ -49,7 +50,8 @@ class LiwanHrIrRule(models.Model):
             # projection never adds that internal baseline to a branch company, so the
             # staff gate alone would hide an inherited branch owner's own leave.
             memberships = service._liwan_membership_company_ids()
-            extra = self._liwan_leave_extra_read_domain() if model_name == 'hr.leave' else Domain.FALSE
+            extra = (self._liwan_leave_extra_read_domain() if model_name == 'hr.leave'
+                     else self._liwan_manager_step_allocation_domain())
             domain &= ((Domain('employee_id.user_id', '=', self.env.uid)
                         & Domain(owner_field, 'in', memberships))
                        | (Domain(owner_field, 'in', companies)
@@ -150,8 +152,12 @@ class LiwanHrIrRule(models.Model):
 
     @api.model
     def _liwan_leave_extra_read_domain(self):
-        """The time-off approver reads the leave while it is pending and they hold its snapshotted review right."""
-        extra = Domain.FALSE
+        """The leaves a time-off approver reads by relationship.
+
+        In the approval workflow: a leave that is pending while they hold its snapshotted review right. Outside it:
+        see ``_liwan_leave_manager_read_domain``.
+        """
+        extra = self._liwan_leave_manager_read_domain()
         requests = self.env['liwan.operation.request']
         if not requests.has_access('read'):
             return extra
@@ -169,6 +175,47 @@ class LiwanHrIrRule(models.Model):
             & Domain('company_id', 'in', memberships)
             & Domain('liwan_approval_request_ids', 'in', eligible.ids)
         )
+
+    @api.model
+    def _liwan_leave_manager_read_domain(self):
+        """The leaves no approval workflow governs that a direct manager decides, or decided, by relationship.
+
+        Only the caller's own direct reports, where the caller reads leave: a request of the working company waiting for
+        the first of two approvals, when its approval mode asks the manager for it, and a request the caller decided.
+        A relationship lends no write in a descendant company, so a manager decides a branch's requests while working
+        in that branch. ``not any!`` also sees a workflow request the caller cannot read, so a governed leave never
+        matches. Vendor support decides none, whoever names it.
+        """
+        service = self.env['liwan.access.service']
+        if not service._liwan_may_decide():
+            return Domain.FALSE
+        company = self.env.company
+        companies = service._liwan_operation_capability_company_ids('hr.leave.read')
+        decided = Domain('liwan_manager_decider_id', '=', self.env.uid) & Domain('company_id', 'in', companies)
+        waiting = Domain.FALSE
+        if (company.id in companies
+                and self.env['liwan.hr.leave.settings']._liwan_effective_approval_mode(company) == 'manager_then_hr'):
+            waiting = (Domain('state', '=', 'confirm')
+                       & Domain('company_id', '=', company.id)
+                       & Domain('liwan_approval_request_ids', 'not any!', Domain('state', '=', 'pending')))
+        return Domain('employee_id.leave_manager_id', '=', self.env.uid) & (waiting | decided)
+
+    @api.model
+    def _liwan_manager_step_allocation_domain(self):
+        """The allocations of the employee whose request a direct manager is approving, during that step alone.
+
+        Stock checks the balance on every approval in the caller's environment (hr_holidays/models/hr_leave.py:792
+        ``_check_validity``) and refuses the request when the caller reads no allocation. Its own rule lets the
+        time-off approver read them; the fence above does not. The token is a private object, so no client context can
+        carry it, and no route returns these rows.
+        """
+        step = self.env.context.get(MANAGER_STEP_CONTEXT)
+        if not (isinstance(step, tuple) and step[0] is LEAVE_APPROVAL_TOKEN):
+            return Domain.FALSE
+        companies = self.env['liwan.access.service']._liwan_operation_capability_company_ids('hr.leave.read')
+        return (Domain('employee_id', '=', step[1])
+                & Domain('employee_id.leave_manager_id', '=', self.env.uid)
+                & Domain('employee_company_id', 'in', companies))
 
     @api.model
     def _liwan_payslip_read_fence(self, slip):

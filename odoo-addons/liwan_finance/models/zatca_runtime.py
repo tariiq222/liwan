@@ -61,11 +61,14 @@ class AccountEdiFormat(models.Model):
         not registered carries the format on its sale journals and ``_check_move_configuration`` refuses each of its
         invoices and credit notes. ``account.journal`` recomputes the link when the registration changes. A journal
         that issued ZATCA documents keeps the format after its establishment leaves the registration: a credit note
-        of one of those invoices is still sent (``_liwan_zatca_covers``).
+        of one of those invoices is still sent (``_liwan_zatca_covers``). A demo workspace sends nothing outward, so
+        there no journal takes the format.
         """
         compatible = super()._is_compatible_with_journal(journal)
         if self.code != ZATCA_FORMAT_CODE or not compatible:
             return compatible
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return False
         if journal.company_id and journal.company_id._liwan_vat_registered():
             return True
         return bool(self.env['account.edi.document'].search_count([
@@ -76,7 +79,9 @@ class AccountEdiFormat(models.Model):
         """Whether ZATCA handles ``move``: its establishment is registered for VAT, the move already has a ZATCA
         document (issued while it was registered), which keeps its submission and its content, or it is the credit
         note of an invoice that has one (``account.move._liwan_credited_invoice``), which stays a VAT document
-        whatever the registration says today."""
+        whatever the registration says today. In a demo workspace, which sends nothing outward, it handles none."""
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return False
         return move.company_id._liwan_vat_registered() or any(
             document.edi_format_id == self for document in (move + move._liwan_credited_invoice()).edi_document_ids
         )
@@ -84,6 +89,10 @@ class AccountEdiFormat(models.Model):
     def _get_move_applicability(self, move):
         # Odoo's EDI format extension point (account_edi/models/account_edi_format.py:55).
         # Wrap only Saudi posting. The stock cron and immediate processing use this callback.
+        if self.code == ZATCA_FORMAT_CODE and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            # A move of a demo workspace gets no document. One that already waits keeps a callback that only refuses it,
+            # because stock marks a job that has no callback as sent (``account_edi/models/account_edi_document.py:186-189``).
+            return {'post': self._liwan_refuse_demo_post} if zatca_document(move).state == 'to_send' else None
         if self.code == ZATCA_FORMAT_CODE and not self._liwan_zatca_covers(move):
             # A journal that issued ZATCA documents keeps the format; a new move of an establishment that is no
             # longer registered is neither checked nor sent.
@@ -118,12 +127,17 @@ class AccountEdiFormat(models.Model):
 
         return {**callbacks, 'post': guarded_post}
 
+    def _liwan_refuse_demo_post(self, invoice):
+        return {invoice: {'error': self.env._('A demo workspace sends nothing to ZATCA.'), 'blocking_level': 'error'}}
+
 
 class ZatcaOtpWizard(models.TransientModel):
     _inherit = 'l10n_sa_edi.otp.wizard'
 
     def validate(self):
         self.ensure_one()
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            raise UserError(self.env._('A demo workspace sends nothing to ZATCA.'))
         company = self.journal_id.company_id
         if company != self.env.company:
             raise UserError(self.env._('The ZATCA journal belongs to a different company.'))

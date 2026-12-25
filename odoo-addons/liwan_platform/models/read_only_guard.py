@@ -80,7 +80,7 @@ def _root_uid(env):
     return env.uid == odoo.SUPERUSER_ID
 
 
-def _settle_write(env, model, keys):
+def settle_write(env, model, keys):
     flags = SETTLE_FIELDS.get(model)
     return bool(flags and env.cr.precommit.data.get(SETTLE_MARKER) and keys and keys <= flags)
 
@@ -238,7 +238,7 @@ def write_refusal(records, operation, vals=None, vals_list=None):
     model = records._name
     keys = set(vals or ())
     if (
-        _settle_write(env, model, keys)
+        settle_write(env, model, keys)
         or _profile_counter_write(env, model, keys)
         or _allowed_for_read_only_user(records, keys, vals_list)
     ):

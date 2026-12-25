@@ -5,6 +5,7 @@ import { ApiError } from '@/composables/useApi'
 import { useCreateDepartment, useUpdateDepartment, type HrDepartment } from '@/composables/useHrDepartments'
 import type { HrEmployee } from '@/composables/useHrEmployees'
 import EmployeeSearchSelect from '@/components/hr/EmployeeSearchSelect.vue'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { getAllowedParentIds } from '@/lib/departmentTree'
 import type { RouteLocationRaw } from 'vue-router'
 
@@ -18,6 +19,7 @@ const props = defineProps<{
 const emit = defineEmits<{ saved: [department: HrDepartment] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { can } = useAccess()
 const toast = useToast()
 const formError = ref<unknown>(null)
@@ -58,10 +60,12 @@ async function submit() {
     return
   }
   submitting = true
+  // A locked manager is left out, so a stale form never sends it as a change.
+  const manager = supportLocked.value ? {} : { manager_id: managerId.value }
   try {
     const department = props.department
-      ? await update({ id: props.department.id, patch: { name: trimmed, parent_id: parentId.value, manager_id: managerId.value } })
-      : await create({ name: trimmed, parent_id: parentId.value, manager_id: managerId.value })
+      ? await update({ id: props.department.id, patch: { name: trimmed, parent_id: parentId.value, ...manager } })
+      : await create({ name: trimmed, parent_id: parentId.value, ...manager })
     savedState.value = state()
     formError.value = null
     emit('saved', department)
@@ -92,15 +96,16 @@ async function submit() {
         <UFormField :label="t('hr.depts.parent')" name="hr-dept-parent" data-field="parent_id" :error="fieldError('parent_id')">
           <USelect id="hr-dept-parent" :model-value="parentId ? String(parentId) : 'none'" :items="parentSelectOptions" class="w-full" :disabled="!canManage || !hydrated || pending" @update:model-value="parentId = idOrNull($event)" />
         </UFormField>
-        <UFormField :label="t('hr.depts.manager')" name="hr-dept-manager" data-field="manager_id" class="min-w-0" :error="fieldError('manager_id')">
+        <UFormField :label="t('hr.depts.manager')" name="hr-dept-manager" data-field="manager_id" class="min-w-0" :error="fieldError('manager_id')" :help="supportReason">
           <EmployeeSearchSelect
             id="hr-dept-manager"
+            managers
             :model-value="managerId"
             :any-label="t('hr.depts.none')"
             :placeholder="t('hr.depts.none')"
             :initial-options="props.employees"
             :current-option="props.department?.manager"
-            :disabled="!canManage || !hydrated || pending"
+            :disabled="!canManage || !hydrated || pending || supportLocked"
             test-id="hr-dept-manager"
             @update:model-value="managerId = $event"
           />

@@ -56,7 +56,8 @@ SUBJECTS = {
     'suspension_ending': 'قرب انتهاء الاشتراك / Subscription about to end',
     'ended': 'انتهاء الاشتراك / Subscription ended',
 }
-# What the team is told about a delivery that failed and money to give back, as ``{kind: (Arabic, English)}``; the text names the reference and one date.
+# What the team is told about a delivery that failed, money to give back or an automatic charge whose outcome is not known, as
+# ``{kind: (Arabic, English)}``; the text names the reference and one date.
 TEAM_TEXTS = {
     'delivery_failed': (
         'تعذر تسليم مساحة العمل للاشتراك %(reference)s. تبقى الصفقة 72 ساعة قبل أن يستحق الاسترداد.',
@@ -74,17 +75,22 @@ TEAM_TEXTS = {
         'انتهى الاشتراك %(reference)s ولديه دفعة يستحق استردادها.',
         'Subscription %(reference)s has ended and holds a payment that is due for refund.',
     ),
+    'charge_unknown': (
+        'نتيجة الخصم التلقائي لتجديد الاشتراك %(reference)s المستحق في %(date)s غير مؤكدة، وهي قيد التحقق. راجعوا بوابة الدفع والفاتورة قبل أي خصم جديد.',
+        'The result of the automatic charge for the renewal of subscription %(reference)s due on %(date)s is not confirmed and is being checked. Check the payment gateway and the invoice before anyone charges again.',
+    ),
 }
 TEAM_SUBJECTS = {
     'delivery_failed': 'فشل تسليم مساحة العمل / Workspace delivery failed',
     'refund_due': 'استرداد مستحق / Refund due',
     'delivery_unpaid': 'فشل التسليم ولا دفعة لاستردادها / Delivery failed, no payment to refund',
     'payment_on_ended': 'اشتراك منتهٍ ودفعة يستحق استردادها / Ended subscription, payment due for refund',
+    'charge_unknown': 'خصم تلقائي قيد التحقق / Automatic charge being checked',
 }
 # What the seller's bell can say: the customer's kinds plus the events only the seller needs.
 SELLER_EVENTS = (
     *CUSTOMER_TEXTS, *TEAM_TEXTS, 'activated', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
-    'refund_ignored', 'refund_old_period',
+    'refund_ignored', 'refund_old_period', 'charge_failed',
 )
 
 
@@ -125,21 +131,21 @@ class LiwanSubscriptionNotices(models.Model):
 
     def _liwan_alert(self, kind, reference_date, step=0, detail=None):
         """Tell the seller about something wrong that the system found (never the customer), and write it once in the
-        log: a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, an invoice that
-        is not coming."""
+        log: a payment that cannot be placed, an automatic charge that failed, a void after a settlement, a refund of an
+        unpaid invoice, an invoice that is not coming."""
         self.ensure_one()
         if self._liwan_notify(kind, reference_date, step, customer=False):
             self._liwan_log('alert', 'system', detail=detail or kind)
 
     def _liwan_team(self):
-        """Who is told when a delivery fails or money is to be given back: the seller and every active internal member of the company who holds
-        ``subscriptions.manage`` (the holders of the write capability)."""
+        """Who is told when a delivery fails, money is to be given back or a charge has no known outcome: the seller and every
+        active internal member of the company who holds ``subscriptions.manage`` (the holders of the write capability)."""
         self.ensure_one()
         holders = self.env['liwan.access.service']._liwan_users_with_capability(self.company_id, MANAGE)
         return (self.user_id | holders).filtered('active')
 
     def _liwan_notify_team(self, kind, reference_date, step=0):
-        """Tell the team (a bell each, and one mail to their addresses) about a ``kind`` of ``TEAM_TEXTS``, once for the
+        """Tell the team (a bell each, and one mail to their addresses) about ``kind`` (one of ``TEAM_TEXTS``), once for the
         ``reference_date`` and ``step`` (the sent log decides); True when the notice was new."""
         self.ensure_one()
         with self.env.cr.savepoint():

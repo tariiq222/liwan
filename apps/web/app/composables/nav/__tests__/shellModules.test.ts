@@ -9,6 +9,12 @@ const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.
 const full = { role: 'admin', capabilities: ['liwan.internal', 'pmo.projects.read', 'pmo.projects.create', 'pmo.tasks.read', 'meetings.read', 'meetings.create', 'hr.employees.read', 'hr.departments.read', 'documents.items.read', 'pmo.settings.manage', 'access.users.read', 'access.roles.read', 'access.audit.read'] }
 
 describe('capability-based navigation', () => {
+  it('hides the leave grant action from a vendor support account that holds the capability', () => {
+    const capabilities = ['hr.leave.read', 'hr.leave.manage']
+    const ids = (role: string) => contextLinksForModule('hr', { role, capabilities }, '/hr/leave').map(link => link.id)
+    expect(ids('admin')).toContain('new-allocation')
+    expect(ids('vendor')).not.toContain('new-allocation')
+  })
   it('has no links before authenticated capabilities arrive', () => {
     expect(useNav(undefined)).toEqual([])
     expect(useNav({ role: 'admin' })).toEqual([])
@@ -87,6 +93,14 @@ describe('subscription navigation', () => {
       expect(paths).not.toContain('/subscription/change')
     } finally { vi.unstubAllGlobals() }
   })
+  it('gives vendor support the reads and no purchase step, in the root company too', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const paths = useNav({ ...settingsAdmin, role: 'vendor', is_root_company: true }).map(i => i.to)
+      expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches', '/subscription/invoices']))
+      expect(paths).not.toContain('/subscription/change')
+    } finally { vi.unstubAllGlobals() }
+  })
 })
 
 describe('contextual module links', () => {
@@ -137,7 +151,7 @@ describe('contextual module links', () => {
     expect(contextLinksForModule('settings', employee)).toEqual([])
     const ids = (identity: typeof admin, path?: string) => contextLinksForModule('settings', identity, path).map(link => link.id)
     expect(ids(admin)).toEqual(['settings-company', 'settings-team'])
-    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'users', 'roles', 'access-policy', 'access-log'])
+    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'users', 'roles', 'access-policy', 'support-access', 'access-log'])
     expect(ids(admin, '/settings/company')).toEqual(['settings-company', 'settings-team', 'branding'])
     expect(ids({ ...admin, capabilities: [...admin.capabilities, 'settings.company.read'] }, '/settings/company#contact')).toEqual(['settings-company', 'settings-team', 'profile', 'address', 'contact', 'tax', 'branding'])
     const taxSection = { capabilities: ['settings.company.read'], platform: { readable_features: ['company_tax.enabled'], writable_features: ['company_tax.enabled'] } }

@@ -16,7 +16,12 @@ from odoo.addons.liwan_sales.tests.payment_common import ORDERS
 from odoo.addons.liwan_subscriptions.models.subscription_notice import (
     LiwanSubscriptionNotices,
 )
-from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE, SUBSCRIPTIONS
+from odoo.addons.liwan_subscriptions.tests.common import (
+    MANAGER_ROLE,
+    SUBSCRIPTIONS,
+    billing_period,
+    period_json,
+)
 
 PAYMENT_ON_ENDED = {'allowed': True, 'reason': 'payment_on_ended'}
 
@@ -628,7 +633,7 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         subscription = self.opened(order)
         move = self.report_created(subscription, self.subscription_invoice(order))
         self.today = subscription.founding_ends_on
-        subscription.with_user(self.boss)._liwan_manual_settle('cash', 'activate')
+        subscription.with_user(self.boss)._liwan_manual_settle('cash', 'activate', *billing_period(subscription.founding_ends_on))
         self.env.invalidate_all()
         if delivery_failed:
             self.delivery_fails(subscription)
@@ -777,6 +782,13 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
 
     # ---- a period settled by hand ----
 
+    def settle_by_route(self, subscription, period, expect=200):
+        """The answer to staff who activate ``subscription`` by hand and name ``period``."""
+        body = {'reason': 'paid at the counter', **period_json(period)}
+        answer = self.ask(self.boss, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/activate', body, expect=expect)
+        self.env.invalidate_all()
+        return answer
+
     def settled_by_hand(self, prepaid, delivery=()):
         """``(order, subscription, bill)``: the first bill of 345, half ``prepaid`` or not, is open although staff activated the
         subscription by hand; ``delivery`` is reported before it ends."""
@@ -786,8 +798,7 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
         else:
             self.act(self.boss, order.id, 'confirm')
         subscription, bill = self.first_bill(order)
-        self.ask(self.boss, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/activate', {'reason': 'paid at the counter'})
-        self.env.invalidate_all()
+        self.settle_by_route(subscription, billing_period(subscription.founding_ends_on))
         for number, state in enumerate(delivery):
             reported = (self.MOMENT + timedelta(minutes=number)).replace(tzinfo=timezone.utc)
             self.assertTrue(subscription._liwan_apply_delivery(state, reported)['applied'])
@@ -898,6 +909,65 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
                 self.assert_due(order, subscription, since, 0.0, notices=2)
                 self.hourly_run(3)
                 self.assert_due(order, subscription, since, 0.0, notices=2)
+
+    # ---- the period a settlement names ----
+
+    def test_a_capture_after_the_end_for_a_period_that_is_over_is_due_and_told(self):
+        for by_hand in (False, True):
+            with self.subTest(by_hand=by_hand):
+                self.today = self.START
+                order, subscription, tx = self.confirmed_with_open_checkout(345.0, lines=[self.deal_line(self.seats, 3, 115.0)])
+                _subscription, bill = self.first_bill(order)
+                first = billing_period(subscription.founding_ends_on)
+                if by_hand:
+                    self.settle_by_route(subscription, first)
+                self.end_by_route(subscription)
+                self.today = first[1] + timedelta(days=5)
+                since = self.capture(tx, 1)
+                # The open bill takes it; one of a period settled by hand does not, so Sales gives it back.
+                left = 345.0 if by_hand else 0.0
+                charge = subscription.charge_ids
+                self.assertEqual((bill.amount_residual, charge.settlement, charge.paid_on_ended), (left, 'manual' if by_hand else 'paid', not by_hand))
+                self.assertEqual((charge.period_start, charge.period_end), first)
+                self.assert_due(order, subscription, since, left)
+                self.assertEqual(subscription.status, 'ended')
+
+    def test_a_capture_after_a_settlement_refused_for_its_period_is_due_and_told(self):
+        order, subscription, tx = self.confirmed_with_open_checkout(345.0, lines=[self.deal_line(self.seats, 3, 115.0)])
+        _subscription, bill = self.first_bill(order)
+        refusal = self.settle_by_route(subscription, billing_period(subscription.founding_ends_on, 1), expect=409)
+        self.assertEqual(refusal['details']['reason'], 'period_changed')
+        self.assertEqual((subscription.status, subscription.charge_ids.settlement), ('founding', False))
+        self.end_by_route(subscription)
+        since = self.capture(tx, 1)
+        self.assertEqual((bill.amount_residual, subscription.charge_ids.paid_on_ended), (0.0, True))
+        self.assert_due(order, subscription, since, 0.0)
+
+    def test_late_money_after_an_activation_that_named_a_later_period_is_due_and_told(self):
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                self.today = self.START
+                order, subscription, tx = self.confirmed_with_open_checkout(172.5, lines=[self.deal_line(self.seats, 3, 115.0)])
+                _subscription, bill = self.first_bill(order)
+                self.hourly_run(0)
+                self.today = subscription.grace_ends_on + timedelta(days=1)
+                self.hourly_run(0)
+                self.assertEqual(subscription.status, 'suspended')
+                later = billing_period(self.today)
+                self.assertGreater(later[0], subscription.founding_ends_on)
+                self.settle_by_route(subscription, later)
+                charge = subscription.charge_ids
+                self.assertEqual((charge.settlement, charge.period_start, charge.period_end), ('manual', *later))
+                if failed:
+                    self.delivery_fails(subscription)
+                self.end_by_route(subscription)
+                since = self.capture(tx, 1)
+                self.assert_due(order, subscription, since, 172.5)
+                # On the bill of that period it stays due only behind the failed delivery.
+                self.allocated(tx, bill)
+                self.assertEqual(self.facts(order, subscription), {
+                    'refund_due_at': since, 'team_notices': 1, 'refundable_in_sales': 0.0, 'refund': ALLOWED if failed else REFUSED,
+                })
 
     # ---- a payout that comes back ----
 

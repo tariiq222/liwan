@@ -56,7 +56,7 @@ describe('usage collector yields to shared runtime jobs (no database)', () => {
   const rows = ['t1', 't2', 't3'].map(id => ({ tenant_id: id, database_name: 'liwan_scratch_' + id.repeat(16).slice(0, 32).replace(/[^a-f0-9]/g, 'a'), registry_revision: '1' }))
   const fakePool = () => ({
     connect: async () => ({ query: async () => ({ rows: [{ ok: true }] }), release() {} }),
-    query: async (sql: string) => (String(sql).includes('SELECT x.tenant_id') ? { rows, rowCount: rows.length } : { rows: [], rowCount: 0 }),
+    query: async (sql: string) => (String(sql).includes('SELECT x.tenant_id') || String(sql).startsWith('SELECT 1 FROM shared_registry_bindings') ? { rows, rowCount: rows.length } : { rows: [], rowCount: 0 }),
   })
   it('observes nothing while busy and reports busy', async () => {
     const seen: string[] = []
@@ -93,7 +93,7 @@ describe('usage collector yields to shared runtime jobs (no database)', () => {
       const configPath = join(dir, 'runtime.json')
       writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, projectName: 'liwan-shared-test', composeFile: join(dir, 'compose.yml'), envFile: join(dir, 'env'), stateDir: state, domainSuffix: 'example.test' }))
       let running = 0
-      const pool = { query: async (sql: string) => { expect(sql).toContain("state='running'"); return { rows: [], rowCount: running } } }
+      const pool = { query: async (sql: string) => { expect(sql).toContain("state='running' AND payload->>'operation' IS DISTINCT FROM 'capture'"); return { rows: [], rowCount: running } } }
       const busy = sharedRuntimeBusy(pool as never, { sharedRuntimeConfigPath: configPath } as never)
       expect(await busy()).toBe(false)
       mkdirSync(join(state, 'runtime-gate'))

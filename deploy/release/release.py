@@ -42,8 +42,9 @@ session of a database it does not hold is ever terminated. Its own captures inhe
 running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is refused as ``backup_in_progress`` before anything stops.
 
 With two or more tenants, the one ``LIWAN_RELEASE_CANARY_TENANT`` names is upgraded and probed alone while the others stay
-closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring and the
-env a rollback would restore are checked before anything stops (``secret_ring_invalid``, ``previous_env_unrenderable``).
+closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring, the
+platform API allowlist and the env a rollback would restore are checked before anything stops (``secret_ring_invalid``,
+``platform_allowlist_invalid``, ``previous_env_unrenderable``).
 
 After a commit the pre-upgrade snapshots are kept for ``LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS`` (default 24; 0 drops them at the
 commit) when the disk allows. ``emergency-restore --release <commit|tag>`` swaps them back inside that period and loses everything
@@ -64,6 +65,7 @@ import sys
 import uuid
 import tempfile
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -208,6 +210,9 @@ ODOO_CONFIG_KEY = 'LIWAN_SHARED_ODOO_CONFIG'
 RESTORE_ODOO_CONFIG_KEY = 'LIWAN_RESTORE_ODOO_CONFIG'
 VENDOR_ADMIN_ENV_KEY = 'LIWAN_VENDOR_ADMIN_ENV_FILE'
 MIGRATE_ENV_KEY = 'LIWAN_CONTROL_MIGRATE_ENV_FILE'
+CONTROL_ENV_KEY = 'LIWAN_CONTROL_ENV_FILE'
+PLATFORM_ALLOWLIST_KEY = 'PLATFORM_API_ALLOWED_ADDRESSES'
+IPV4_MAPPED = ipaddress.ip_network('::ffff:0:0/96')  # an IPv4 caller matches a range of the allowlist that holds its mapped form
 ALERT_REASON_PREFIX = 'alerts: '  # how deploy/alerts.py starts the reason it writes to stderr
 BACKUP_COPIES = 3  # the encrypted capture stages a dump, a plain tar and a ciphertext under the work root
 DISK_MARGIN = 1.5  # free space must cover every snapshot (database plus filestore) with half again as much
@@ -329,6 +334,44 @@ def normalize_tree(root: Path) -> None:
                 continue
             mode = path.stat().st_mode
             path.chmod(0o755 if path.is_dir() or mode & 0o111 else 0o644)
+
+
+def allowlist_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """The range one allowlist entry names (an address, with an optional 1 to 3 digit prefix), or None when the control API
+    would not accept the entry. The zone id of an IPv6 address is accepted and plays no part in the range."""
+    address, slash, prefix = entry.partition('/')
+    address, percent, zone = address.partition('%')
+    if percent and not (':' in address and re.fullmatch(r'[0-9A-Za-z.:-]+', zone)):
+        return None
+    if slash and not re.fullmatch(r'[0-9]{1,3}', prefix):
+        return None
+    try:
+        parsed = ipaddress.ip_address(address)
+        return ipaddress.ip_network(f'{parsed}/{prefix if slash else parsed.max_prefixlen}', strict=False)
+    except ValueError:
+        return None
+
+
+def platform_allowlist_problem(environment: dict[str, str | None]) -> str | None:
+    """Why the control API would refuse to start with the environment compose passes to it, or None. It mirrors
+    ``requireProductionAllowlist`` and the entry parsing of ``apps/control-plane/src/platform/config.ts``: change both
+    together. ``config`` prints a ``$`` of a value as ``$$``, which changes no answer here. The answer holds no value."""
+    node_env = environment.get('NODE_ENV')
+    if node_env is None:
+        node_env = 'production'  # the control image's own value, which an empty one would override
+    issuer = (environment.get('PLATFORM_SERVICE_ISSUER') or '').strip()
+    if not (issuer and environment.get('PLATFORM_SERVICE_KEY') and node_env == 'production'):
+        return None
+    listed = environment.get(PLATFORM_ALLOWLIST_KEY) or ''
+    entries = [entry for entry in (part.strip() for part in listed.split(',')) if entry]
+    if not entries:
+        return f'{PLATFORM_ALLOWLIST_KEY} lists no address while the platform API issuer and key are set'
+    networks = [allowlist_network(entry) for entry in entries]
+    if None in networks:
+        return f'{PLATFORM_ALLOWLIST_KEY} holds an entry that is not an IPv4 or IPv6 address or CIDR range'
+    if any(network.prefixlen == 0 or (network.version == 6 and IPV4_MAPPED.subnet_of(network)) for network in networks):
+        return f'{PLATFORM_ALLOWLIST_KEY} holds a /0 range or an IPv6 range that holds every IPv4-mapped address'
+    return None
 
 
 class Releaser:
@@ -829,6 +872,7 @@ class Releaser:
             normalize_tree(target)
         self.prepare_odoo_config(target)
         self.require_renderable(run, target)
+        self.require_platform_allowlist(run, target)  # the control API would refuse to start only inside the maintenance window
         if run['previous'] is not None:  # before the first image pull and the first size query, both of which assume the admin role
             # The worker still runs: a tenant being provisioned holds CONNECT before the registry binds it, so the binding rule waits for the capture.
             self.assert_runtime_role(self.pool.current.resolve(), self.bound_databases(target), RULES_AT_ANY_TIME)
@@ -1105,6 +1149,7 @@ class Releaser:
                                detail='clear the failed candidate with rollback before a fresh release capture')
         self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))  # refused before anything but the worker stopped
         self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
+        self.mark_copies(run)
         work = self.file(f'runs/{run["commit"]}/backup')
         common = ['--kind', 'hourly', '--work-root', str(work), '--pg-dump', self.config['LIWAN_RELEASE_PG_DUMP']]
         if self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT'):
@@ -1131,6 +1176,28 @@ class Releaser:
             raise ReleaseError('backup_failed') from None
         self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
         self.rehearse_control_migration(run, pin)
+
+    def mark_copies(self, run: dict) -> None:
+        """Name the databases this run is about to copy where the deletion of a workspace can read it (``databases.COPIES_DIRECTORY``):
+        a killed capture leaves a plain dump under the root-only state. The state directory is writable by the worker's group, so
+        a marker directory that is not this account's own is refused before anything is copied. Its path is journaled first."""
+        marker = databases.copies_marker(Path(self.compose_env_value(CONTROL_STATE_KEY)), self.pool.id, run['commit'])
+        directory = marker.parent
+        try:
+            with suppress(FileExistsError):
+                directory.mkdir(mode=0o755)
+            info = os.lstat(directory)
+            if not stat.S_ISDIR(info.st_mode) or not databases.only_owner_writes(info, os.geteuid()):
+                raise ReleaseError('release_copies_unusable', EXIT_REFUSED,
+                                   f'{directory} must be a directory owned by the running user that no group or other may write: '
+                                   'find out what made it, remove it as root and run "rollback", then run the release again')
+            directory.chmod(0o755)
+            sync_path(directory.parent)
+            run['copiesMarker'] = str(marker)
+            self.save_run(run)
+            write_json(marker, databases.copies_payload([tenant['database'] for tenant in run['tenants']]), mode=0o644)
+        except OSError as error:
+            raise ReleaseError('release_copies_unusable', EXIT_REFUSED, f'{marker} could not be written ({error})') from error
 
     def run_held_capture(self, source: str, database: str, argv: list[str], env: dict) -> PinnedArtifact:
         """One of this run's own captures: the child inherits this process's hold on ``database``, so it skips the shared step
@@ -1542,6 +1609,32 @@ class Releaser:
                                f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of '
                                f'{run["commit"]} (see the compose error above)')
 
+    def require_platform_allowlist(self, run: dict, checkout: Path) -> None:
+        """In production the control API refuses to start on a platform API allowlist that is missing, malformed or open, and
+        a release first starts it after the stop and the migration: refused here instead, while the served release runs. The
+        rule is the API's own (``platform_allowlist_problem``), applied to the values compose passes to ``control-api``
+        with the candidate's files. The resolved config holds every secret, so it goes to a 0600 file that is removed at
+        once. Only the control env file and the key are named, never a value."""
+        env_file, resolved = self.file('candidate.env'), self.file('control-config.json')
+        try:
+            write_atomic(env_file, release_env_text(run['commit'], run['document']['release']['odooCommit']))
+            os.close(os.open(resolved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+            try:
+                self.run_command(self.control_compose(checkout, env_file) + ['config', '--format', 'json',
+                                                                             '--output', str(resolved)], env=self.child_env)
+            except CommandFailed:
+                raise ReleaseError('invalid_shared_env', EXIT_REFUSED,
+                                   f'the control compose of {run["commit"]} could not be resolved to check '
+                                   f'{PLATFORM_ALLOWLIST_KEY} (see the compose error above)') from None
+            environment = json.loads(resolved.read_text(encoding='utf-8'))['services']['control-api']['environment']
+        finally:
+            resolved.unlink(missing_ok=True)
+            env_file.unlink(missing_ok=True)
+        problem = platform_allowlist_problem(environment)
+        if problem:
+            raise ReleaseError('platform_allowlist_invalid', EXIT_REFUSED,
+                               f'{self.compose_env_value(CONTROL_ENV_KEY)}: {problem}')
+
     def require_previous_renderable(self, run: dict) -> None:
         """A rollback starts the previous release on the env a rollback restores; one that cannot render it halts the rollback
         after the stop, with every database already swapped. Refused here instead, while the served release still runs."""
@@ -1618,7 +1711,8 @@ class Releaser:
         """The effect units and then the effect containers still running, by name. ``remaining`` gives each listing its timeout."""
         _, units = self.run_command(['systemctl', 'list-units', '--no-legend', '--no-pager', '--plain',
                                      '--state=active,activating,deactivating,reloading,maintenance',
-                                     'liwan-effect@*.service', 'liwan-effect-network@*.service'], timeout=remaining())
+                                     'liwan-effect@*.service', 'liwan-effect-network@*.service',
+                                     'liwan-tenant-backup-now@*.service'], timeout=remaining())
         yield from (line.split()[0] for line in units.splitlines() if line.strip())
         _, containers = self.run_command(['docker', 'ps', '--filter',
                                           'label=com.docker.compose.project=' + self.config['LIWAN_RELEASE_PROJECT'],
@@ -1783,7 +1877,8 @@ class Releaser:
             raise ReleaseError('backup_lock_dir_unusable', EXIT_REFUSED, str(error)) from error
         if busy:
             raise ReleaseError('backup_in_progress', EXIT_REFUSED,
-                               f'a backup of {", ".join(busy)} was still running after {backup_lock.BACKUP_HOLD_WAIT_SECONDS} seconds')
+                               f'a backup of {", ".join(busy)}, or a deploy.restore prepare or discard on this host, was still running '
+                               f'after {backup_lock.BACKUP_HOLD_WAIT_SECONDS} seconds')
 
     def release_hold(self) -> None:
         if self.hold is not None:
@@ -2446,19 +2541,52 @@ class Releaser:
 
     # --- rollback --------------------------------------------------------------------------------------
     def remove_capture_work(self, run: dict) -> None:
-        """Remove the work folder of the run's captures and migration rehearsal, where a killed one leaves a plain dump. Nothing
-        reads it once the run is over; the logs and restore records beside it stay."""
+        """Remove the work folder of the run's captures and migration rehearsal, where a killed one leaves a plain dump, and only
+        then the marker that says so (``mark_copies``). Nothing reads the folder once the run is over; the logs and restore records
+        beside it stay."""
         work = self.file(f'runs/{run["commit"]}/backup')
         try:
             databases.remove_tree(work)
             if work.parent.exists():
                 sync_path(work.parent)
         except OSError as error:
-            raise ReleaseError('capture_work_not_removed', detail=(
-                f'{work} was not removed ({error}) and may hold an unencrypted copy of a database. Fix what the error names and '
-                f"remove it as root: rm -rf -- '{work}'. Then end the run with {self.ending_commands(run)}: that only ends this run, "
-                'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
-                'expired snapshots stay and no newer release is applied')) from error
+            raise self.capture_work_left(run, f'{work} was not removed ({error.strerror or type(error).__name__}) and may hold an unencrypted copy of a database',
+                                         f"rm -rf -- '{work}'") from error
+        marker = run.get('copiesMarker')
+        if marker is None:  # the run captured nothing, or an older tool captured it
+            return
+        try:
+            unlink_synced(Path(marker))
+        except OSError as error:
+            raise self.capture_work_left(run, f'{marker} was not removed ({error.strerror or type(error).__name__}) and holds back the deletion of the workspaces it names',
+                                         f"rm -f -- '{marker}'") from error
+
+    def remove_unfinished_copies(self, run: dict) -> None:
+        """Remove the filestore copies this run began and never recorded: ``cp -al`` was killed or failed. No rollback uses one. The
+        directories of a killed one still belong to root (``cp`` gives a directory its owner last), so the deletion of a workspace,
+        which runs as the Odoo user, renames it and cannot remove it: the renamed one goes too. A recorded copy is never touched."""
+        unfinished = {database for database in run.get('access', {}) if not run.get('snapshots', {}).get(database)}
+        for copy in [Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX) for item in (self.databases(run) if unfinished else [])
+                     if item['filestore'] and item['database'] in unfinished]:
+            left = copy
+            try:
+                databases.remove_tree(copy)
+                # Looked up only now: a deletion may rename the copy while it is being removed. No database name holds a dot.
+                for left in databases.renamed_by_deletion(copy):
+                    databases.remove_tree(left)
+                if copy.parent.exists():
+                    sync_path(copy.parent)
+            except OSError as error:
+                raise self.capture_work_left(run, f'{left} was not removed ({error.strerror or type(error).__name__}) and is an unfinished copy of the files of a workspace',
+                                             f"rm -rf -- '{left}'") from error
+
+    def capture_work_left(self, run: dict, problem: str, removal: str) -> ReleaseError:
+        """``problem`` gives only the reason of a failed removal: the Odoo user can choose the name of the file it failed on."""
+        return ReleaseError('capture_work_not_removed', detail=(
+            f'{problem}. Fix the cause and '
+            f'remove it as root: {removal}. Then end the run with {self.ending_commands(run)}: that only ends this run, '
+            'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
+            'expired snapshots stay and no newer release is applied'))
 
     def ending_commands(self, run: dict) -> str:
         """The commands that end a run whose ending is recorded, complete as printed: ``run`` refuses a rebuild, a halt record
@@ -2505,6 +2633,7 @@ class Releaser:
     def clear_run(self, run: dict) -> None:
         """Remove what a run leaves once its ending is recorded. The journal goes last, so a run that could not remove its capture
         work, or was killed there, is still unfinished and ``finish_ended`` takes it up."""
+        self.remove_unfinished_copies(run)
         self.remove_capture_work(run)
         path = self.file('run.json')
         try:
@@ -2642,6 +2771,8 @@ class Releaser:
         self.drop_ephemeral_demos(run, checkout)
         for item in self.databases(run):
             self.swap_back(run, checkout, item)
+        with suppress(ReleaseError):  # before the worker may delete a workspace; a copy that will not go holds the end of the run
+            self.remove_unfinished_copies(run)
         write_atomic(self.file('release.env'), self.previous_release_env(run))
         self.point_current(checkout)
         self.install_odoo_config(checkout, check_drift=False)

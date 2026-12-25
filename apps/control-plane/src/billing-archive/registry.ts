@@ -9,7 +9,7 @@
 export const TOOL_VERSION = '1'
 export const ARCHIVE_FORMAT = 'liwan-billing-archive/1'
 /** The newest migration this registry was written against. A database on another version aborts the run. */
-export const SCHEMA_VERSION = 101
+export const SCHEMA_VERSION = 107
 
 /** Why a row is left out of an archive table. A row matching none of its table's exclusions is archived. */
 export type Exclusion = { reason: string; where: string; listIds?: boolean }
@@ -421,13 +421,15 @@ export const NOT_BILLING: { name: string; reason: string }[] = [
   { name: 'catalog_entries', reason: 'catalog source documents of the engine; the release rows keep their digests' },
   { name: 'control_plane_state', reason: 'platform markers of the control plane (only restored_at is read, for the manifest)' },
   ...['operations', 'operation_events', 'restore_approvals', 'tenant_storage', 'usage_collection_attempts', 'usage_snapshots'].map(name => ({ name, reason: 'tenant operations and usage telemetry' })),
+  ...['demo_claims', 'demo_codes', 'demo_deliveries', 'demo_handoffs', 'demo_quotes', 'demo_registry_state', 'demo_requests', 'demo_sessions']
+    .map(name => ({ name, reason: "disposable demos: visitors' requests and worker state, no customer and no billing record" })),
   { name: 'platform_actors', reason: 'which Liwan user holds which platform capability: access grants of staff' },
   { name: 'platform_audit_events', reason: 'the log of platform API calls (actor, capability, route, result): staff activity, not billing records' },
   { name: 'public_contact_requests', reason: 'site contact requests: personal data of leads' },
   { name: 'received_events', reason: 'deduplication ledger of inbound platform events' },
   ...['service_heartbeats', 'service_nonces'].map(name => ({ name, reason: 'service health and request nonces' })),
   ...['shared_backups', 'shared_job_abandonments', 'shared_job_events', 'shared_job_recoveries', 'shared_jobs', 'shared_odoo_backups', 'shared_odoo_restore_targets', 'shared_registry_audit',
-    'shared_registry_bindings', 'shared_registry_hosts', 'shared_registry_state', 'shared_restore_approvals', 'shared_restore_publications']
+    'shared_registry_bindings', 'shared_registry_hosts', 'shared_registry_state', 'shared_restore_approvals', 'shared_restore_publications', 'workspace_maintenance']
     .map(name => ({ name, reason: 'the shared hosting registry and its jobs: infrastructure' })),
   ...['operation_events_id_seq', 'shared_job_events_id_seq', 'usage_snapshots_id_seq', 'vendor_accounts_id_seq'].map(name => ({ name, reason: 'id sequence of a table that is not archived' })),
 ]

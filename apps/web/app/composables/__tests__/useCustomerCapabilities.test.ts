@@ -32,6 +32,12 @@ describe('useCustomerCapabilities and workspace deletion', () => {
     expect(can('subscription.manage')).toBe(false)
     expect(can('branches.manage')).toBe(true)
   })
+  it('leaves vendor support the two reads and names it, so a page can say why', () => {
+    const { caps, vendorSupport } = withMe({ ...admin, role: 'vendor', is_root_company: true })
+    expect(caps.value).toEqual(['subscription.read', 'billing.read'])
+    expect(vendorSupport.value).toBe(true)
+    expect(withMe({ ...admin, role: 'admin', is_root_company: true }).vendorSupport.value).toBe(false)
+  })
   it('still drops the write capabilities for a read-only account', () => {
     const { can } = withMe({ ...admin, read_only: true })
     expect(['tenant.delete', 'subscription.manage', 'branches.manage'].some(can)).toBe(false)

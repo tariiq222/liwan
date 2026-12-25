@@ -75,6 +75,8 @@ export const MeSchema = z.object({
   roles: z.array(MeRoleSchema).optional().default([]),
   capabilities: z.array(CapabilitySchema).optional().default([]),
   access_policy_version: z.number().int().nonnegative().optional().default(0),
+  /** False for vendor support until the customer allows it. Absent means true: the server still refuses the change. */
+  can_change_approval_settings: z.boolean().optional().default(true),
   /** The company this session works in. */
   company: MeCompanySchema,
   /** True when `company` is the tenant's root company. Absent means false: a branch session, and any server that omits it, takes no owner-level action (setup wizard, workspace deletion, subscription writes). */

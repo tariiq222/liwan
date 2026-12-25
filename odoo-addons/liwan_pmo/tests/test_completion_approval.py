@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanPmoCase
@@ -242,6 +242,47 @@ class TestCompletionApproval(LiwanPmoCase):
             marker.pop('liwan_pmo.task_create_depth', None)
         self.authenticate('api_emp', 'api_emp_pass_123')
         self.assertEqual(self.api('PATCH', f'/api/v1/tasks/{task.id}', {'state': 'done'}).status_code, 422)
+
+    def test_vendor_support_is_no_completion_reviewer(self):
+        support = new_test_user(self.env, login='psc_support', groups='liwan_core.group_vendor_support')
+        project, task = self._project('project_manager')
+        self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(support, 'pmo.tasks.approve', record=project))
+        named = {'liwan_completion_approval': 'specific_user', 'liwan_completion_approver_id': support.id}
+        # As the customer's manager: a superuser create is the install path, which checks no policy.
+        with self.assertRaisesRegex(UserError, 'approval capability'):
+            self.env['project.project'].with_user(self.manager).create({'name': 'Named support', 'user_id': self.manager.id, **named})
+        with self.assertRaisesRegex(UserError, 'approval capability'):
+            project.write(named)
+        # A manager who becomes the support account later leaves a project no request can be filed on.
+        lead = new_test_user(self.env, login='psc_lead', groups='liwan_core.group_employee,project.group_project_manager')
+        project.user_id = lead
+        self.assertTrue(task._liwan_reviewer_eligible(lead))
+        lead.group_ids |= self.env.ref('liwan_core.group_vendor_support')
+        self.assertFalse(task._liwan_reviewer_eligible(lead))
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        self.assertEqual(self.api('GET', f'/api/v1/tasks/{task.id}').json()['completion_blocked_reason'], 'reviewer_ineligible')
+        with self.assertRaisesRegex(UserError, 'no eligible reviewer'):
+            task.with_user(self.employee)._liwan_request_completion()
+
+    def test_vendor_support_manages_no_project_whose_manager_decides_completion(self):
+        support = new_test_user(self.env, login='psc_support_mgr', groups='liwan_core.group_vendor_support')
+        decided, _task = self._project('project_manager')
+        with self.assertRaisesRegex(UserError, 'Vendor support cannot be the project manager'):
+            self.env['project.project'].with_user(self.manager).create({
+                'name': 'Support decides', 'user_id': support.id, 'liwan_completion_approval': 'project_manager',
+            })
+        self.authenticate('api_mgr', 'api_mgr_pass_123')
+        handed = self.api('PATCH', f'/api/v1/projects/{decided.id}', {'user_id': support.id})
+        self.assertEqual((handed.status_code, handed.json()['code']), (422, 'invalid'), handed.text)
+        self.assertIn('Vendor support cannot be the project manager', handed.json()['message'])
+        self.assertEqual(decided.user_id, self.manager)
+        # Support may manage a project that asks for no completion decision, and only that one.
+        plain, _task = self._project('none')
+        plain.user_id = support
+        with self.assertRaisesRegex(UserError, 'Vendor support cannot be the project manager'):
+            plain.write({'liwan_completion_approval': 'project_manager'})
+        plain.write({'liwan_completion_approval': 'project_manager', 'user_id': self.manager.id})
+        self.assertEqual((plain.user_id, plain.liwan_completion_approval), (self.manager, 'project_manager'))
 
     def test_policy_edit_invalidates_pending_without_auto_approval(self):
         project, task = self._project('project_manager')

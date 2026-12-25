@@ -10,7 +10,7 @@ import type { Config } from '../config.js'
 import { isTransientDatabaseError,transaction } from '../db.js'
 import { businessKey,payloadDigest } from './provisioning.js'
 import { loadSharedRuntimeConfig } from './runtime-config.js'
-import type { SharedFencedAdapter } from './job-worker.js'
+import { CAPTURE_LEASE_MS, type SharedFencedAdapter } from './job-worker.js'
 import { PROVISION_ERROR_CODES } from './job-quarantine.js'
 import { provisionAdmin, requireOnboardingAuthority } from './onboarding.js'
 import { requireJobAuthority } from './job-store.js'
@@ -48,6 +48,16 @@ export function reconcileAfterFailure(operation:SharedJob['operation'],error:unk
 /** The longest an effect may say nothing. Every stage has its own limits and a long one reports that it still moves, so the
  * whole job has no total here: a large workspace takes the time it takes. */
 const EFFECT_SILENCE_MS=30*60*1000
+/** The longest an on-demand backup may say nothing: it uploads a whole workspace and reports that it still moves. */
+const CAPTURE_SILENCE_MS=30*60*1000
+/** The longest an on-demand backup may take in all. The host ends its own capture at the time its size allows, `ceiling_seconds` of
+ * `deploy/backup/watch.py`: an hour and one more second for each 2 MiB. The worker does not know the size, so this backstop is that ceiling
+ * for the workspace the file works out, 10 GiB of files and a 2 GiB database: 2 hours and 42 minutes. */
+const CAPTURE_LIMIT_MS=(3600+12*1024/2)*1000
+/** How often a running backup proves its lease, its person's grant and its tenant again. */
+export const CAPTURE_HEARTBEAT_MS=15_000
+/** The gate's answer to a finished backup (`tenant_backup_effect`). */
+const captureResultSchema=z.strictObject({state:z.literal('captured'),capturedAt:z.iso.datetime({offset:true})})
 /** Non-reclaimable physical reservation + current durable claim per stage.
  * Losing the control connection cancels the owned child and cannot activate.
  * Unknown physical state always remains quarantined. */
@@ -204,9 +214,54 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     const result=z.object({state:z.literal('done')}).parse(await execute(job,'reconcile',undefined,attemptId))
     return result.state
   }
+  /** One workspace's scheduled capture, run now by the gate's backup instance. The stream is closed, which stops the capture, when the
+   * job is no longer this worker's to run, when `stopping` fires and when it takes longer than any capture may. A stopped capture settles only
+   * once the host has ended it, so the next one finds its instance free. */
+  const capture:NonNullable<SharedFencedAdapter['capture']>=async({job,assertOwned,stopping})=>{
+    if(!config.backupSocket)throw Error('backup_unavailable')
+    let ownedAt=Date.now()
+    await assertOwned()
+    stopping.throwIfAborted()
+    return new Promise<{capturedAt:string}>((resolve,reject)=>{
+      let capturedAt:string|undefined,failure:Error|undefined,checking=false
+      const fail=(error:Error)=>{if(!failure){failure=error;channel.stop()}}
+      const channel=openEffectChannel({config,effect:'tenant_backup_effect',scope:'backup',
+        request:{schemaVersion:1,tenantId:job.binding.tenantId,requestId:job.requestId},
+        onFault:()=>fail(Error('shared_effect_unverified')),
+        onLine:line=>{
+          silence.refresh()
+          try{
+            const message=JSON.parse(line)
+            if(message.progress===true)return
+            if(typeof message.error_code==='string')return fail(Error(message.error_code))
+            if(capturedAt!==undefined)throw Error('shared_protocol_invalid')
+            capturedAt=new Date(captureResultSchema.parse(message.result).capturedAt).toISOString()
+          }catch{fail(Error('shared_protocol_invalid'))}
+        },
+        onClose:code=>{
+          clearTimeout(silence);clearTimeout(limit);clearInterval(heartbeat);stopping.removeEventListener('abort',stop)
+          if(failure)reject(failure)
+          else if(code!==0 || capturedAt===undefined)reject(Error('shared_effect_unverified'))
+          else resolve({capturedAt})
+        }})
+      const silence=setTimeout(()=>fail(Error('shared_effect_timeout')),CAPTURE_SILENCE_MS)
+      const limit=setTimeout(()=>fail(Error('stage_ceiling')),CAPTURE_LIMIT_MS)
+      const heartbeat=setInterval(()=>{
+        if(failure)return
+        if(Date.now()-ownedAt>=CAPTURE_LEASE_MS)return fail(Error('shared_lease_lost'))
+        if(checking)return
+        checking=true
+        const askedAt=Date.now()
+        // A database that is briefly away is asked again at the next beat, while the lease of the last proof still stands.
+        assertOwned().then(()=>{ownedAt=askedAt},(error:Error)=>{if(!isTransientDatabaseError(error))fail(error)}).finally(()=>{checking=false})
+      },CAPTURE_HEARTBEAT_MS)
+      const stop=()=>fail(stopping.reason)
+      stopping.addEventListener('abort',stop,{once:true})
+    })
+  }
   return {
     subscriptionRunner,observeSubscription,observeUsage,
-    observeRestoreSubscription,reconcileBackup,
+    observeRestoreSubscription,reconcileBackup,capture,
     async observe(job,onFailure){
       try{return sharedObservationSchema.parse(await execute(job,'observe'))}catch(error){onFailure?.(error);return {state:'unknown'}}
     },

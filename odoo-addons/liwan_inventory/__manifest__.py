@@ -2,7 +2,7 @@
 {
     'name': 'liwan Inventory',
     'summary': 'liwan platform: the Inventory application — /api/v1/inventory warehouses, stock and transfers',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',

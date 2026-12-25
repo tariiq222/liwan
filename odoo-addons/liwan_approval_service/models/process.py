@@ -14,6 +14,7 @@ from .common import (
     trusted,
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_core.models.account_fence import ALL_FIELDS
 
 
 class OperationProcess(models.Model):
@@ -22,6 +23,8 @@ class OperationProcess(models.Model):
     _liwan_scope = 'company'
     _check_company_auto = True
     _order = 'name, id'
+    # The process, its stages and its published definitions say who approves, so every row is one approval setting.
+    _liwan_approval_fields = ALL_FIELDS
 
     name = fields.Char(required=True)
     description = fields.Text(default='')
@@ -168,7 +171,9 @@ class OperationProcess(models.Model):
     def _ineligible_reviewers(self, users):
         service = self.env['liwan.access.service']
         capability = self._operations_named_review_capability()
-        return users.filtered(lambda user: not service._liwan_has_capability(user, capability, company=self.company_id))
+        return users.filtered(lambda user: (
+            service._liwan_is_vendor_support(user) or not service._liwan_has_capability(user, capability, company=self.company_id)
+        ))
 
     def action_publish(self, revision):
         self.ensure_one()
@@ -241,6 +246,7 @@ class OperationProcessStep(models.Model):
     _liwan_scope = 'company'
     _check_company_auto = True
     _order = 'sequence, id'
+    _liwan_approval_fields = ALL_FIELDS
 
     process_id = fields.Many2one(
         'liwan.operation.process', required=True, ondelete='cascade', check_company=True, index=True,
@@ -277,6 +283,7 @@ class OperationProcessStep(models.Model):
 
 class OperationsTierDefinition(models.Model):
     _inherit = 'tier.definition'
+    _liwan_approval_fields = ALL_FIELDS
 
     operations_process_id = fields.Many2one('liwan.operation.process', ondelete='restrict', check_company=True)
     operations_revision = fields.Integer()

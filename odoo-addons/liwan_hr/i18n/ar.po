@@ -830,3 +830,33 @@ msgstr "محدّد المراجعين هذا غير متاح."
 #: code:addons/liwan_hr/models/leave_approval_process.py:0
 msgid "No one can approve leave in this company yet. Ask an HR administrator to assign the leave approval permission."
 msgstr "لا يوجد من يعتمد الإجازات في هذه الشركة بعد. اطلب من مسؤول الموارد البشرية منح صلاحية اعتماد الإجازات."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/hr_departure_wizard.py:0
+msgid "This departure ends coming leaves of the employee or deletes a balance that has not started. The customer's own HR staff record it."
+msgstr "تسجيل هذه المغادرة ينهي إجازات قادمة للموظف أو يحذف رصيدًا لم يبدأ بعد. يسجّلها موظفو الموارد البشرية في المنشأة."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/hr_leave.py:0
+msgid "You cannot approve this leave request at its current stage."
+msgstr "لا يمكنك اعتماد طلب الإجازة هذا في مرحلته الحالية."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/hr_leave.py:0
+msgid "You cannot refuse this leave request at its current stage."
+msgstr "لا يمكنك رفض طلب الإجازة هذا في مرحلته الحالية."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/hr_leave.py:0
+msgid "HR gave the first approval because the employee has no direct manager."
+msgstr "أعطت الموارد البشرية الموافقة الأولى لعدم وجود مدير مباشر للموظف."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/hr_leave.py:0
+msgid "A leave request of %(employee)s waits for your approval"
+msgstr "طلب إجازة %(employee)s بانتظار اعتمادك"

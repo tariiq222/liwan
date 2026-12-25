@@ -100,13 +100,19 @@ class ProjectProject(models.Model):
     def _liwan_charter_approval_required(self):
         return self.env['liwan.pmo.settings']._core_values()['require_charter_approval']
 
+    def _liwan_deciding_sponsor(self):
+        """The sponsor who decides the charter and the change requests; none when the project names vendor support."""
+        self.ensure_one()
+        service = self.env['liwan.access.service']
+        return self.liwan_sponsor_id.filtered(lambda user: not service._liwan_is_vendor_support(user))
+
     def _liwan_can_review_charter(self):
         self.ensure_one()
-        return self.liwan_charter_state == 'submitted' and self.liwan_sponsor_id == self.env.user
+        return self.liwan_charter_state == 'submitted' and self._liwan_deciding_sponsor() == self.env.user
 
     def _liwan_check_charter_reviewer(self):
         self._liwan_check_visible_current()
-        if self.liwan_sponsor_id != self.env.user:
+        if self._liwan_deciding_sponsor() != self.env.user:
             raise AccessError(self.env._("Only the project sponsor can review the charter."))
 
     def _liwan_check_charter_state(self, state):
@@ -124,7 +130,7 @@ class ProjectProject(models.Model):
             'liwan_charter_submitted_at': now,
             'liwan_charter_return_note': '',
         }
-        sponsor = self.liwan_sponsor_id
+        sponsor = self._liwan_deciding_sponsor()
         if not self._liwan_charter_approval_required() or sponsor == user:
             vals.update({
                 'liwan_charter_state': 'approved',
@@ -146,6 +152,7 @@ class ProjectProject(models.Model):
         return self
 
     def _liwan_charter_approve(self):
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_check_tool_write('governance')
         self.ensure_one()
         self._liwan_check_charter_reviewer()
@@ -158,6 +165,7 @@ class ProjectProject(models.Model):
         return self
 
     def _liwan_charter_return(self, note):
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_check_tool_write('governance')
         self.ensure_one()
         self._liwan_check_charter_reviewer()

@@ -4,6 +4,7 @@ import { url } from '../../__tests__/commercial-helpers.js'
 import { migrate } from '../../db.js'
 import { createSourceClient } from '../client.js'
 import { syncDelayedIssues } from '../delayed-issues.js'
+import { runInvoicesPullPass } from '../paid-invoices.js'
 import { runPullPass } from '../pull.js'
 import { reportDelivery, sendDueWritebacks } from '../writeback.js'
 import { seedSubscription } from './source-support.js'
@@ -31,7 +32,7 @@ suite('the integration key never leaves the client', () => {
   beforeEach(async () => {
     output.length = 0
     await pool.query('TRUNCATE billing_source_issues, billing_source_writebacks, billing_source_subscriptions CASCADE')
-    await pool.query('UPDATE billing_source_pull_state SET cursor_updated_at=NULL, last_success_started_at=NULL, last_success_at=NULL, last_attempt_at=NULL, consecutive_failures=0, last_error=NULL')
+    await pool.query('UPDATE billing_source_pull_state SET cursor_at=NULL, last_success_started_at=NULL, last_success_at=NULL, last_attempt_at=NULL, consecutive_failures=0, last_error=NULL')
     for (const method of ['error', 'log', 'warn', 'info'] as const) vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { output.push(args.map(String).join(' ')) })
   })
   afterAll(async () => { vi.restoreAllMocks(); await pool.end() })
@@ -41,6 +42,7 @@ suite('the integration key never leaves the client', () => {
     await seedSubscription(pool, { id: 41 })
     await reportDelivery(pool, { subscriptionId: '41', state: 'pending', reason: 'awaiting_workspace' })
     expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS, log })).toMatchObject({ state: 'failed' })
+    expect(await runInvoicesPullPass(pool, { client, ctx: { ...ctx, invoicesFrom: new Date('2026-12-01T00:00:00Z') }, log })).toMatchObject({ state: 'failed' })
     expect(await sendDueWritebacks(pool, { client, log: message => log(message) })).toEqual({ acknowledged: 0, failed: 1 })
     // Everything the delayed issues would report, as if the alert delay had passed.
     await pool.query("UPDATE billing_source_writebacks SET reported_at=reported_at - interval '1 day'")
@@ -51,8 +53,8 @@ suite('the integration key never leaves the client', () => {
       (await pool.query('SELECT * FROM billing_source_writebacks')).rows,
       (await pool.query('SELECT * FROM billing_source_issues')).rows,
     ])
-    expect((await pool.query('SELECT last_error FROM billing_source_pull_state')).rows[0].last_error).toMatch(/^[a-z0-9_]{1,40}$/)
-    expect((await pool.query('SELECT 1 FROM billing_source_issues WHERE kind IN (\'pull_failing\',\'writeback_failing\')')).rowCount).toBe(2)
+    for (const { last_error } of (await pool.query('SELECT last_error FROM billing_source_pull_state')).rows) expect(last_error).toMatch(/^[a-z0-9_]{1,40}$/)
+    expect((await pool.query('SELECT 1 FROM billing_source_issues WHERE kind IN (\'pull_failing\',\'writeback_failing\')')).rowCount).toBe(3)
     for (const text of [output.join('\n'), stored]) {
       expect(text).not.toContain(KEY)
       expect(text).not.toContain(PREFIX)

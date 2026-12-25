@@ -5,11 +5,12 @@
 Exit codes follow the evidence: 0 the command did what it says, 2 refused (nothing was
 written or deleted), 3 not verified (the run finished but did not prove what it reports),
 5 refused because the workspace uses an object store the operator has not configured as a trusted source,
-75 held by a release, and 76 a transient provider failure during capture.
+75 held by a release or busy with another capture of the same database, and 76 a transient provider failure during capture.
 ``restore-original`` follows the same codes: 3 means the restore ran (or was terminated by a signal), failed and removed what
 it had created. It adds 4: the tenant is restored and verified but its record could not be written; the record is the JSON
 on stdout, and ``record_written`` is false in it.
-A refusal with a stable word (``errors.NamedRefusalError``) also prints it as ``reason`` in JSON on stdout.
+A refusal with a stable word (``errors.NamedRefusalError``) also prints it as ``reason`` in JSON on stdout: of the two
+that exit 75, the busy one has a word (``backup_in_progress``) and the held one prints nothing.
 A refusal is one line on stderr with the ``backup_pipeline:`` prefix the release and the
 alerts already match on, never a traceback.
 
@@ -43,7 +44,8 @@ from deploy.backup.capture import (
 from deploy.backup.drill import run_drill
 from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import (
-    BackupError, BackupHeldError, NamedRefusalError, ObjectStorageUnsupportedError, PurgeIncompleteError, TenantRetiredError, require,
+    BackupBusyError, BackupError, BackupHeldError, NamedRefusalError, ObjectStorageUnsupportedError, PurgeIncompleteError,
+    TenantRetiredError, TenantUnboundError, require,
 )
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import BACKUP_KINDS, CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
@@ -53,9 +55,10 @@ from deploy.backup.runs import read_runs
 from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
 from deploy.backup.tenant_storage import CONFIG_ENV as TENANT_STORAGE_CONFIG_ENV, tenant_storage
-from deploy.backup.tenant_restore import RestoreRequest, RestoreTerminated, load_runtime_config, restore_original
+from deploy.backup.tenant_restore import RestoreRequest, restore_original
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
 from deploy.release import tenant_postgres
+from deploy.restore.stack import RestoreTerminated, load_runtime_config
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -69,7 +72,8 @@ EXIT_NOT_VERIFIED = 3
 EXIT_RECORD_UNWRITTEN = 4  # restore-original only: restored and verified, record not on disk
 EXIT_TRANSIENT = 76  # capture only: provider throttling or a confirmed timeout
 EXIT_OBJECT_STORAGE = 5  # capture only: unsupported or unconfigured attachment storage
-EXIT_HELD = 75  # EX_TEMPFAIL: try again later
+EXIT_HELD = 75  # EX_TEMPFAIL, held by a release or busy with another capture: try again later
+NAMED_REFUSAL_EXITS = {BackupBusyError: EXIT_HELD, ObjectStorageUnsupportedError: EXIT_OBJECT_STORAGE}  # any other: EXIT_REFUSED
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
 REGISTRY_TIMEOUT_SECONDS = 10
@@ -227,10 +231,10 @@ def main(
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return EXIT_TRANSIENT if args.command == 'capture' else EXIT_REFUSED
     except NamedRefusalError as error:
-        # The word is for a caller that reports it (the hourly run, the release); the line is for a reader.
+        # The word is for a caller that reports it (the scheduled run, the release); the line is for a reader.
         _write_json({'status': 'refused', 'reason': error.CODE})
         sys.stderr.write(f'backup_pipeline: {error}\n')
-        return EXIT_OBJECT_STORAGE if isinstance(error, ObjectStorageUnsupportedError) else EXIT_REFUSED
+        return NAMED_REFUSAL_EXITS.get(type(error), EXIT_REFUSED)
     except (BackupError, s3_client.StorageError) as error:
         # s3_client's message carries no credential; this line never adds one.
         sys.stderr.write(f'backup_pipeline: {error}\n')
@@ -368,23 +372,35 @@ def registry_databases(registry: Path, resolver: Path = REGISTRY_RESOLVER,
 
 
 def registry_binding(tenant: str) -> dict[str, object]:
-    """The published binding of one tenant: database, filestore and whether it is retired."""
+    """The published binding of one tenant: database, filestore and whether it is retired.
+
+    A tenant that a readable registry does not bind is :class:`TenantUnboundError`; every other doubt is a plain refusal.
+    """
     registry = registry_path()
     try:
         result = subprocess.run(
             ['node', str(REGISTRY_RESOLVER), str(registry), tenant],
             check=False, capture_output=True, text=True, timeout=REGISTRY_TIMEOUT_SECONDS,
         )
-        require(result.returncode == 0, 'tenant registry is unavailable or the tenant has no published binding')
+        _require_bound(result.returncode)
+        require(result.returncode == 0, 'tenant registry is unavailable')
         binding = json.loads(result.stdout)
         database = _registry_db_name(binding['database'])
         store_name = _registry_db_name(binding['filestore'])
         retired = binding.get('retired', False)
         require(isinstance(retired, bool), 'the tenant registry binding is malformed')
+    except TenantUnboundError:
+        raise
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, BackupError) as error:
         raise BackupError('could not read a valid tenant registry binding') from error
     require(database == store_name, 'tenant registry database and filestore do not match')
     return {'database': database, 'filestore': store_name, 'retired': retired}
+
+
+def _require_bound(resolver_code: int) -> None:
+    if resolver_code == REGISTRY_UNBOUND:
+        message = 'could not read a valid tenant registry binding: the registry does not bind the tenant'
+        raise TenantUnboundError(message)
 
 
 def _registry_db_name(value: object) -> str:
@@ -559,6 +575,7 @@ def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
         ),
         store=_store(args),
         keyring=keyring_from_environment(os.environ),
+        read_binding=lambda: registry_binding(tenant),
         runner=runner,
     )
     _write_json(record)

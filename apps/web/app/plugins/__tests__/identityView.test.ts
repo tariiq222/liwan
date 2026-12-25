@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import * as Query from '@tanstack/vue-query'
 import { MeSchema } from '@liwan/contracts'
 import * as tenantSuspension from '../../utils/tenantSuspension'
+import { sessionEndReasonOfError } from '../../composables/useMe'
 import { ApiError, useApi } from '../../composables/useApi'
 import { renderToString } from '@vue/server-renderer'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -20,7 +21,7 @@ import { beginAccessRefreshInFlight, drainAccessRefreshInFlight } from '../../co
 import * as sessionDrafts from '../../utils/sessionDrafts'
 
 const active: Array<() => void> = []
-afterEach(() => { companySwitching.value = false; active.splice(0).forEach(stop => stop()); vi.restoreAllMocks(); vi.unstubAllGlobals(); tenantSuspension.clearTenantSuspension(); tenantSuspension.onTenantSuspension(() => {}) })
+afterEach(() => { companySwitching.value = false; active.splice(0).forEach(stop => stop()); vi.restoreAllMocks(); vi.unstubAllGlobals(); tenantSuspension.clearSessionEnd(); tenantSuspension.onSessionEnd(() => {}) })
 const text = (node: HostNode): string => (node.type === 'comment' ? '' : node.text ?? '') + node.children.map(text).join('')
 const settle = async () => { for (let index = 0; index < 4; index++) { await Promise.resolve(); await Vue.nextTick() } }
 type Identity = { id: number; company: { id: number }; capabilities: string[]; access_policy_version: number; name: string }
@@ -32,7 +33,7 @@ function plugin(filename: string, bindings: Record<string, unknown>, server = fa
   const valid = Object.fromEntries(Object.entries(bindings).filter(([name]) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== 'default'))
   return new Function(...Object.keys(valid), code)(...Object.values(valid)) as { setup: (nuxt: unknown) => unknown }
 }
-function fixture(options: { access?: string; server?: boolean; hydrating?: boolean; payload?: ssr.SerializedDehydratedState; read?: (company: number, signal: AbortSignal) => Promise<string>; mutate?: (company: number) => Promise<string>; expireOnRefresh?: boolean; identityRefreshError?: { statusCode: number }; initialIdentity?: Identity | null; initialStatus?: 'success' | 'idle'; identityRefresh?: () => Promise<Identity | null> } = {}) {
+function fixture(options: { access?: string; server?: boolean; hydrating?: boolean; payload?: ssr.SerializedDehydratedState; read?: (company: number, signal: AbortSignal) => Promise<string>; mutate?: (company: number) => Promise<string>; expireOnRefresh?: boolean; identityRefreshError?: { statusCode: number }; initialIdentity?: Identity | null; initialStatus?: 'success' | 'idle'; identityRefresh?: () => Promise<Identity | null>; demoExpiredUrl?: string } = {}) {
   const me = Vue.ref<Identity | null>(options.initialIdentity === undefined ? identity(1) : options.initialIdentity)
   const identityError = Vue.ref<unknown>()
   const identityStatus = Vue.ref<'idle' | 'pending' | 'success' | 'error'>(options.initialStatus ?? 'success')
@@ -116,7 +117,7 @@ function fixture(options: { access?: string; server?: boolean; hydrating?: boole
   const app: Vue.App<HostNode | Element> = options.server ? Vue.createSSRApp(Root) : hostRenderer.createApp(Root)
   for (const [name, component] of Object.entries({ ...DEFAULT_STUBS, UApp: Pass, NuxtLayout: Layout, NuxtPage: Page })) app.component(name, component)
   const nuxt = { $i18n: { t: (key: string) => key }, isHydrating: !!options.hydrating, vueApp: app, runWithContext: (fn: () => unknown) => app.runWithContext(fn), hook: (name: string, fn: () => unknown) => hooks.set(name, fn), hooks: { hook: (name: string, fn: () => unknown) => hooks.set(name, fn) } }
-  const bindings = { ...Vue, ...Query, ...hydrationIds, ...ssr, ...sessionExpiry, ...sessionQueries, companySwitching, defineNuxtPlugin: (value: unknown) => value, useState: () => state, useRouter: () => ({ currentRoute: Vue.ref(route) }), useMe, onTenantSuspension: tenantSuspension.onTenantSuspension, dropToastsWhileSuspended: tenantSuspension.dropToastsWhileSuspended, useToast: () => ({ toasts, add: (toast: unknown) => { toasts.value.push(toast) }, clear: () => { toasts.value = [] } }), clearTenantSuspension: () => { suspensionClears++; tenantSuspension.clearTenantSuspension() }, beginAccessRefreshInFlight, drainAccessRefreshInFlight, useEventListener: (_target: unknown, event: string, listener: () => void) => { if (event === 'focus') focusListeners.push(listener) }, window: {}, navigateTo, clearSessionDrafts: () => { draftClears++ }, claimSessionDrafts: sessionDrafts.claimSessionDrafts, isTenantSuspended: tenantSuspension.isTenantSuspended, useBus: () => ({ connect: () => {}, disconnect: () => {} }), setBusQueryClient: (client: Query.QueryClient) => { busClients.push(client) } }
+  const bindings = { ...Vue, ...Query, ...hydrationIds, ...ssr, ...sessionExpiry, ...sessionQueries, companySwitching, defineNuxtPlugin: (value: unknown) => value, useState: () => state, useRouter: () => ({ currentRoute: Vue.ref(route) }), useMe, ...tenantSuspension, sessionEndReasonOfError, useDemoSiteUrls: () => Vue.ref({ siteUrl: null, expiredUrl: options.demoExpiredUrl ?? null }), useDemoHost: () => Vue.ref(false), useToast: () => ({ toasts, add: (toast: unknown) => { toasts.value.push(toast) }, clear: () => { toasts.value = [] } }), clearSessionEnd: () => { suspensionClears++; tenantSuspension.clearSessionEnd() }, beginAccessRefreshInFlight, drainAccessRefreshInFlight, useEventListener: (_target: unknown, event: string, listener: () => void) => { if (event === 'focus') focusListeners.push(listener) }, window: {}, navigateTo, clearSessionDrafts: () => { draftClears++ }, claimSessionDrafts: sessionDrafts.claimSessionDrafts, useBus: () => ({ connect: () => {}, disconnect: () => {} }), setBusQueryClient: (client: Query.QueryClient) => { busClients.push(client) } }
   const scope = Vue.effectScope()
   let access: { provide: { waitForAccessRefresh: () => Promise<void> } } | undefined
   scope.run(() => {
@@ -486,22 +487,22 @@ it('does not turn a current request 401 into logout when its identity recheck is
 
 it.each(['success', 'idle'] as const)('clears a latched suspension once after anonymous %s to pending to signed-in', async initialStatus => {
   vi.stubGlobal('window', {})
-  tenantSuspension.reportTenantSuspension()
+  tenantSuspension.reportSessionEnd('tenant_suspended')
   const held = deferred<Identity | null>()
   const view = fixture({ access: 'guest', initialIdentity: null, initialStatus, identityRefresh: () => held.promise })
   await settle()
-  expect(tenantSuspension.isTenantSuspended()).toBe(true)
+  expect(tenantSuspension.endedSessionReason()).toBe('tenant_suspended')
   view.toasts.value = ['old failure']
   await settle()
   expect(view.toasts.value).toEqual([])
   const login = view.refreshIdentity()
   await settle()
   expect(view.identityStatus.value).toBe('pending')
-  expect(tenantSuspension.isTenantSuspended()).toBe(true)
+  expect(tenantSuspension.endedSessionReason()).toBe('tenant_suspended')
   held.resolve(identity(1))
   await login; await settle()
   expect(view.suspensionClears()).toBe(1)
-  expect(tenantSuspension.isTenantSuspended()).toBe(false)
+  expect(tenantSuspension.endedSessionReason()).toBeNull()
   view.toasts.value = ['new notification']
   await settle()
   expect(view.toasts.value).toEqual(['new notification'])
@@ -510,8 +511,8 @@ it.each(['success', 'idle'] as const)('clears a latched suspension once after an
   vi.stubGlobal('$fetch', async () => { throw { statusCode: 403, data: { code: 'forbidden', message: 'Permission denied' } } })
   await expect(view.app.runWithContext(useApi).$api('/api/v1/projects')).rejects.toMatchObject({ status: 403, code: 'forbidden' })
   // A later unverified failure and same-actor recovery must not clear a real latch.
-  tenantSuspension.onTenantSuspension(() => {})
-  tenantSuspension.reportTenantSuspension()
+  tenantSuspension.onSessionEnd(() => {})
+  tenantSuspension.reportSessionEnd('tenant_suspended')
   view.identityStatus.value = 'pending'
   view.identityError.value = { statusCode: 500 }
   view.me.value = null
@@ -523,7 +524,7 @@ it.each(['success', 'idle'] as const)('clears a latched suspension once after an
   view.identityStatus.value = 'success'
   await settle()
   expect(view.suspensionClears()).toBe(1)
-  expect(tenantSuspension.isTenantSuspended()).toBe(true)
+  expect(tenantSuspension.endedSessionReason()).toBe('tenant_suspended')
 })
 
 it('revalidates on focus after an identity500 without replacing the committed private draft or client', async () => {
@@ -619,4 +620,30 @@ it('ignores other refusals and other 409 codes', async () => {
   await settle()
   expect(view.recoveryRefreshes()).toBe(0)
   expect(view.toasts.value).toEqual([])
+})
+
+it.each([
+  { where: 'the configured site page', url: 'https://site.example/demo-expired', location: 'https://site.example/demo-expired', external: true },
+  { where: 'the login page when none is configured', url: undefined, location: { path: '/login', query: { reason: 'demo_expired' } }, external: false },
+])('drops what the tab kept and leaves for $where when me reports the demo expired', async ({ url, location, external }) => {
+  vi.stubGlobal('window', {})
+  const view = fixture({ demoExpiredUrl: url, identityRefresh: async () => { throw { statusCode: 403, data: { code: 'demo_expired' } } } })
+  await settle()
+  const client = view.client
+  view.toasts.value = ['old toast']
+  await view.refreshIdentity()
+  await view.wait(); await settle()
+  expect(view.client).not.toBe(client)
+  expect(view.draftClears()).toBeGreaterThan(0)
+  expect(view.navigateTo).toHaveBeenCalledWith(location, { external, replace: true })
+  expect(view.toasts.value).toEqual([])
+})
+it('leaves a suspension found by me to the route guard', async () => {
+  vi.stubGlobal('window', {})
+  const view = fixture({ identityRefresh: async () => { throw { statusCode: 403, data: { code: 'tenant_suspended' } } } })
+  await settle()
+  await view.refreshIdentity()
+  await view.wait(); await settle()
+  expect(tenantSuspension.endedSessionReason()).toBeNull()
+  expect(view.navigateTo).not.toHaveBeenCalled()
 })

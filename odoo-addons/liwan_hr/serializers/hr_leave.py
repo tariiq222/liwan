@@ -11,6 +11,7 @@ from odoo.addons.liwan_api.serializers.common import ref
 from odoo.addons.liwan_hr.serializers.dates import parse_optional_date
 
 LEAVE_STATES = ('confirm', 'validate1', 'validate', 'refuse', 'cancel')
+DECIDABLE_STATES = ('confirm', 'validate1', 'validate')
 REQUEST_FIELDS = {'leave_type_id', 'date_from', 'date_to', 'notes', 'employee_id'}
 MAX_ALLOCATION_DAYS = 1000
 ALLOCATION_FIELDS = {'employee_id', 'leave_type_id', 'number_of_days', 'date_from', 'date_to'}
@@ -49,7 +50,8 @@ def dump_leave(leave, cancellation=None):
     can_review = bool(cancellation and cancellation.requester_id != leave.env.user)
     policy = leave.env['liwan.hr.leave.settings']._liwan_effective_policy(leave.company_id)
     can_request = own and model._liwan_can('hr.leave.request', company=leave.company_id)
-    can_manage = not own and model._liwan_can('hr.leave.approve', company=leave.company_id)
+    decides = leave.env['liwan.access.service']._liwan_may_decide()
+    can_manage = decides and not own and model._liwan_can('hr.leave.approve', company=leave.company_id)
     eligible = False
     if (can_request or can_manage) and leave.state == 'validate':
         try:
@@ -61,7 +63,7 @@ def dump_leave(leave, cancellation=None):
     if not pending and can_request and eligible and policy == 'direct_employee':
         with model._liwan_owner_authorization(leave) as owned:
             pending_owner_request = owned.env['liwan.hr.leave.cancellation']._liwan_has_pending_owner_cancellation(owned)
-    governed = leave._liwan_approval_governed()
+    may_approve, may_refuse = leave._liwan_decision_rights()
     return {
         'id': leave.id,
         'employee': ref(leave.employee_id),
@@ -71,8 +73,8 @@ def dump_leave(leave, cancellation=None):
         'number_of_days': leave.number_of_days,
         'state': leave.state,
         'notes': leave.notes or '',
-        'can_approve': leave.state in ('confirm', 'validate1') and bool(leave.can_approve or leave.can_validate) and not own and not governed,
-        'can_refuse': bool(leave.can_refuse) and not own and not governed,
+        'can_approve': may_approve,
+        'can_refuse': may_refuse,
         'can_cancel': owner_matches and not pending_owner_request and ((eligible and ((can_request and policy == 'direct_employee') or can_manage)) or (can_request and leave.state not in ('draft', 'validate', 'refuse', 'cancel') and bool(leave.can_cancel))),
         'cancellation_policy': policy,
         'cancellation': dump_cancellation(cancellation),
@@ -198,6 +200,13 @@ def parse_cancel_reason(value):
     return value.strip()
 
 
+def parse_expected_state(value):
+    """The state the caller saw when they decided, so a stale or repeated decision is refused."""
+    if value not in DECIDABLE_STATES:
+        raise ApiError(422, 'invalid', f"expected_state must be one of {', '.join(DECIDABLE_STATES)}", field='expected_state')
+    return value
+
+
 def parse_state_filter(value):
     """Comma separated states, e.g. ``confirm,validate1``; ``None`` when no filter is given."""
     if value in (None, ''):
@@ -210,17 +219,26 @@ def parse_state_filter(value):
 
 
 def dump_settings(row):
-    return {'cancellation_policy': row.cancellation_policy if row else 'manager_approval', 'revision': row.revision if row else 0}
+    return {
+        'cancellation_policy': row.cancellation_policy if row else 'manager_approval',
+        'approval_mode': row.approval_mode if row else 'manager_then_hr',
+        'revision': row.revision if row else 0,
+    }
 
 
 def parse_settings(payload):
-    _reject_unknown(payload, {'cancellation_policy', 'revision'})
+    _reject_unknown(payload, {'cancellation_policy', 'approval_mode', 'revision'})
     policy, revision = payload.get('cancellation_policy'), payload.get('revision')
     if policy not in ('manager_approval', 'direct_employee', 'manager_only'):
         raise ApiError(422, 'invalid', 'unknown cancellation policy', field='cancellation_policy')
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
         raise ApiError(422, 'invalid', 'nonnegative revision is required', field='revision')
-    return {'cancellation_policy': policy, 'revision': revision}
+    vals = {'cancellation_policy': policy, 'revision': revision}
+    if 'approval_mode' in payload:
+        if payload['approval_mode'] not in ('manager_then_hr', 'hr_only'):
+            raise ApiError(422, 'invalid', 'unknown approval mode', field='approval_mode')
+        vals['approval_mode'] = payload['approval_mode']
+    return vals
 
 
 def parse_cancellation_action(payload, decision=False, refusal=False):

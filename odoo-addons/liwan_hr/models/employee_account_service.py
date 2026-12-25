@@ -220,6 +220,8 @@ class LiwanAccessHrService(models.AbstractModel):
     @api.model
     def _liwan_link_employee(self, employee_id, user_id, company=None):
         """Point the employee of COMPANY (the current company by default) at USER_ID, or at nobody when it is falsy."""
+        # Raw SQL below: the account fence never sees this write.
+        self._liwan_require_account_administrator()
         # ``hr.employee.user_id`` is a stored related field whose source is
         # ``resource.resource.user_id``. Update both columns so the private
         # link preserves the stock HR relation and its search index.
@@ -294,6 +296,23 @@ class LiwanAccessHrService(models.AbstractModel):
             self.env['liwan.access.audit']._liwan_log(
                 'user.employee_unlinked', user, before={'employee_id': employee_id}, after=None, company=company,
             )
+
+    @api.model
+    def _liwan_keep_employee_account(self, employee_id, user):
+        """Vendor support archives EMPLOYEE_ID: record that the open account USER stays as it is.
+
+        Its holder signs in until an administrator of the customer acts, so the entry goes to the log of the root company,
+        where the administrators who are told read it.
+        """
+        self._liwan_require_capability('hr.employees.archive')
+        self._liwan_assert_user_scope(user)
+        if not user.active:
+            return
+        kept = {'active': True, 'employee_id': employee_id}
+        self.env['liwan.access.audit']._liwan_log(
+            'employee.archived_access_kept', user, before=kept, after=kept, company=self._liwan_policy_company(),
+        )
+        self._liwan_support_kept_account(user)
 
     @api.model
     def _liwan_disable_employee_account(

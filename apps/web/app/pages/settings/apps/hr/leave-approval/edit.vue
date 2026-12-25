@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { OperationProcessSchema, type OperationProcessBody } from '@liwan/contracts'
 import ProcessForm from '@/components/operations/ProcessForm.vue'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { hrLeaveKeys } from '@/composables/useHrLeave'
 
 const editorSchema = OperationProcessSchema.nullable()
@@ -11,6 +12,7 @@ const { $api } = useApi()
 const { t } = useI18n()
 const cache = useQueryClient()
 const { me } = useMe()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const company = computed(() => me.value?.company.id ?? null)
 const loadedCompany = ref<number | null>(null)
 const process = useQuery({
@@ -50,7 +52,8 @@ async function save(body: OperationProcessBody) {
   <SharedPageContainer>
     <SharedPageHeader :title="t('hr.leaveApproval.edit')" :back-to="backTo" />
     <SharedPageState :loading="process.isPending.value" :error="process.error.value" @retry="process.refetch()">
-      <ProcessForm v-if="process.data.value" :key="process.data.value.id" :process="process.data.value"
+      <UAlert v-if="supportReason" color="info" variant="subtle" icon="i-lucide-info" :title="supportReason" />
+      <ProcessForm v-if="process.data.value" :disabled="supportLocked" :key="process.data.value.id" :process="process.data.value"
         :locked-kind="{ key: 'hr_leave', label: t('hr.leaveApproval.title') }"
         :resolvers-path="`${editor}/resolvers`" :back-to="backTo" :save="save" :refresh="refresh"
         @saved="navigateTo(backTo)" />

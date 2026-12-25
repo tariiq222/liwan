@@ -2,6 +2,7 @@
 import json
 import secrets
 from contextlib import contextmanager
+from typing import NamedTuple
 
 from psycopg2 import IntegrityError, errorcodes
 
@@ -9,7 +10,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, LockError, ValidationError
 from odoo.fields import Command
 from odoo.modules import module
-from odoo.tools import SQL, email_normalize
+from odoo.tools import SQL, email_normalize, escape_psql
 
 from .access_permission import IDENTIFIER
 from .account_token import RESET_LINKS_PER_HOUR
@@ -21,8 +22,9 @@ MIN_PASSWORD_LENGTH = 12
 MOBILE_SEPARATORS = str.maketrans('', '', ' -()')
 MOBILE_INDEX = 'res_users_liwan_mobile_unique'
 
-# Marks the one operation allowed to write res.company.liwan_self_grant_policy.
-SELF_GRANT_POLICY_MARKER = 'liwan_core.self_grant_policy'
+# Marks the one operation allowed to write the access policy fields of res.company.
+ACCESS_POLICY_MARKER = 'liwan_core.access_policy'
+ACCESS_POLICY_FIELDS = frozenset({'liwan_self_grant_policy', 'liwan_support_approval_settings'})
 # Users whose whole proposed access one operation has already compared with the access they held before it.
 SELF_GRANT_CHECKED_MARKER = 'liwan_core.self_grant_checked'
 SELF_GRANT_POLICIES = ('restricted', 'allowed')
@@ -37,6 +39,12 @@ SYSTEM_PERMISSIONS = {
     'access.roles.manage', 'access.audit.read', 'settings.branding.manage',
     'settings.company.read', 'settings.company.manage', VAT_PERMISSION,
 }
+# Adding people and changing accounts, roles or memberships belongs to the customer's own administrators: vendor support
+# reads users and roles and holds none of these (owner decision 2026-12-24).
+ACCOUNT_ADMINISTRATION_PERMISSIONS = frozenset({
+    'access.users.grant', 'access.users.assign_roles', 'access.users.disable',
+    'access.users.reset_password', 'access.roles.manage',
+})
 # The keys liwan_core owns. Each application adds its own through
 # _liwan_capability_definitions(); the composed map is the catalog.
 CAPABILITIES = frozenset(SYSTEM_PERMISSIONS)
@@ -80,7 +88,12 @@ ARABIC_MESSAGES = {
     'home_company': 'هذه هي الشركة الأصلية للحساب، ولا تُزال عضويته فيها.',
     'self_grant_restricted': 'سياسة الشركة تمنعك من منح نفسك صلاحيات تتجاوز مسؤول النظام. اطلب من مسؤول آخر منحك إياها.',
     'url_attachment_has_content': 'مرفق الرابط لا يجوز أن يحمل محتوى ملف.',
+    'support_cannot_decide': 'حساب دعم المورّد لا يعتمد الطلبات ولا يرفضها. القرار لموظفي المنشأة.',
 }
+# The ``forbidden`` vendor support meets on an approval setting: unlike an ordinary one, somebody can lift it.
+SUPPORT_APPROVAL_REFUSAL = (
+    'يغيّر هذا الإعداد مسؤول النظام في المنشأة، ويمكنه السماح به لحساب الدعم من إعدادات الفريق.'
+)
 
 
 class LiwanAccessRule(AccessError, ValidationError):
@@ -92,6 +105,13 @@ class LiwanAccessRule(AccessError, ValidationError):
         self.field = field
         self.status = status
         self.details = details
+
+
+class AccessPolicyValues(NamedTuple):
+    """The access policy a tenant's root company stores."""
+    self_grant: str
+    support_approval_settings: bool
+    version: str
 
 
 class LiwanAccessService(models.AbstractModel):
@@ -129,7 +149,7 @@ class LiwanAccessService(models.AbstractModel):
         return {
             'liwan_core.role_employee': set(),
             'liwan_core.role_system_admin': set(SYSTEM_PERMISSIONS),
-            SUPPORT_ROLE: SYSTEM_PERMISSIONS - {VAT_PERMISSION},
+            SUPPORT_ROLE: SYSTEM_PERMISSIONS - ACCOUNT_ADMINISTRATION_PERMISSIONS - {VAT_PERMISSION},
         }
 
     @api.model
@@ -298,7 +318,7 @@ class LiwanAccessService(models.AbstractModel):
         if user._is_superuser():
             return catalog
         if user.has_group('liwan_core.group_vendor_support'):
-            # Vendor support is closed by default: only what applications grant the role, never the catalog.
+            # Vendor support holds what applications explicitly grant its role, never the catalog.
             return self._liwan_builtin_role_grants().get(SUPPORT_ROLE, set()) & catalog
         keys = {key for _, key in self._liwan_assignment_grants(user, company)}
         managed, main_company_id = self._liwan_identity_management_state(user)
@@ -340,16 +360,105 @@ class LiwanAccessService(models.AbstractModel):
         return bool(self._liwan_contextual_capability(user, key, record))
 
     @api.model
+    def _liwan_is_vendor_support(self, user):
+        """Whether USER is the vendor's own account in this tenant.
+
+        It administers the applications, but it is never an approver, a reviewer or an approval recipient of the
+        customer, even when a customer record names it: whoever resolves one of those leaves it out through this.
+        It adds no person and changes no account or role either (``account_fence``).
+        """
+        return user.has_group('liwan_core.group_vendor_support')
+
+    @api.model
+    def _liwan_vendor_support_users(self):
+        """The vendor support accounts the caller can see, archived ones included, for a picker to leave out."""
+        group = self.env.ref('liwan_core.group_vendor_support')
+        return self.env['res.users'].with_context(active_test=False).search([('all_group_ids', 'in', group.ids)])
+
+    @api.model
+    def _liwan_may_decide(self):
+        """Whether the caller is one of the customer's own people, who alone decide its approvals; for the decision flags."""
+        return not self._liwan_is_vendor_support(self.env.user)
+
+    @api.model
+    def _liwan_require_decider(self, message=None, reason=None):
+        """Refuse a decision to the vendor support account, whatever capability it holds and even in a sudo environment.
+
+        Every method that takes one approval decision of a person starts with this. An outcome a policy sets by itself
+        (nothing to approve) is no such decision and does not call it. MESSAGE replaces the ordinary text where it should
+        say who does it instead, and REASON names that case to the client (``details.reason``).
+        """
+        if not self._liwan_may_decide():
+            code = 'support_cannot_decide'
+            raise LiwanAccessRule(code, message, status=403, details={'reason': reason} if reason else None)
+
+    @api.model
+    def _liwan_require_account_administrator(self):
+        """Refuse to add a person or change an account, a role or a membership to the vendor support account.
+
+        Whatever capability or group it still carries, and even in a sudo environment. The account fence
+        (``account_fence``) asks this for every ORM write; a method calls it only when the fence cannot see its write.
+        """
+        if self._liwan_is_vendor_support(self.env.user):
+            code = 'forbidden'
+            raise LiwanAccessRule(code, status=403)
+
+    @api.model
+    def _liwan_may_change_approval_settings(self):
+        """Whether the caller may change who approves, up to what limit, and how far other people's roles reach.
+
+        Everybody the capabilities allow may, except vendor support: it may while the customer's administrator lets it.
+        """
+        return (
+            not self._liwan_is_vendor_support(self.env.user)
+            or self._liwan_policy_values().support_approval_settings
+        )
+
+    @api.model
+    def _liwan_support_changes_approvals(self, record, before, after):
+        """Refuse vendor support, the caller, the change of an approval setting on RECORD, or record it if allowed.
+
+        The approval fence (``approval_fence``) asks this. BEFORE and AFTER are ``{field: value}``, null for a row that
+        did not exist or is deleted. The entry goes to the log of the root company, whose administrators own the
+        switch, and names the company the record belongs to (``_liwan_approval_company``), or the caller's when it has none.
+        It is written at once: a callback of the cursor would be lost with the next savepoint rollback.
+        """
+        if not self._liwan_may_change_approval_settings():
+            code = 'forbidden'
+            raise LiwanAccessRule(code, SUPPORT_APPROVAL_REFUSAL, status=403)
+
+        def entry(values):
+            return None if values is None else {'model': record._name, 'record_id': record.id, 'values': values}
+        self.env['liwan.access.audit']._liwan_log(
+            'support.approval_settings_changed', record._liwan_approval_company() or self.env.company,
+            before=entry(before), after=entry(after), company=self._liwan_policy_company(),
+        )
+        self._liwan_support_changed_approvals(record)
+
+    @api.model
+    def _liwan_support_changed_approvals(self, record):
+        """Vendor support changed an approval setting on RECORD. A shared service extends this through super() to tell
+        the customer's administrators."""
+
+    @api.model
+    def _liwan_support_kept_account(self, user):
+        """Vendor support archived the person behind USER, whose account stays open: support changes no account. A shared
+        service extends this through super() to tell the customer's administrators."""
+
+    @api.model
     def _liwan_users_with_capability(self, company, key, query=None):
         """The active internal members of ``company`` who hold ``key`` there, by name then id.
 
+        Vendor support is never one of them, whatever it holds: it administers the applications, but it is not an
+        approver, a choice in a list of people or a notification recipient of the customer.
         ``query`` keeps the users whose name contains it, whatever its case.
         """
         domain = [('company_ids', 'in', company.id), ('share', '=', False)]
         if query:
             domain.append(('name', 'ilike', query))
         return self.env['res.users'].search(domain, order='name, id').filtered(
-            lambda user: self._liwan_has_capability(user, key, company=company),
+            lambda user: not self._liwan_is_vendor_support(user)
+            and self._liwan_has_capability(user, key, company=company),
         )
 
     @api.model
@@ -454,53 +563,82 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_policy_values(self, company=None):
-        """(self-grant policy, policy version) of the root COMPANY follows, readable from any branch of the tenant.
+        """The access policy of the root COMPANY follows, readable from any branch of the tenant.
 
         A caller working in a branch need not belong to the root company, whose record ``res_company_rule_employee``
-        then hides. Only these two settings are read elevated; the record itself stays in the caller's environment.
+        then hides. Only these settings are read elevated; the record itself stays in the caller's environment.
         """
         root = self._liwan_policy_company(company).sudo()
-        return root.liwan_self_grant_policy, f'p{root.id}-v{root.liwan_access_policy_version}'
+        return AccessPolicyValues(
+            root.liwan_self_grant_policy, root.liwan_support_approval_settings,
+            f'p{root.id}-v{root.liwan_access_policy_version}',
+        )
 
     @api.model
     def _liwan_access_policy_version(self):
-        return self._liwan_policy_values()[1]
+        return self._liwan_policy_values().version
 
     @api.model
     def _liwan_access_policy(self):
         self._liwan_require_capability('access.roles.read')
-        self_grant, version = self._liwan_policy_values()
+        policy = self._liwan_policy_values()
         return {
-            'self_grant': self_grant,
-            'version': version,
+            'self_grant': policy.self_grant,
+            'version': policy.version,
         }
 
     @api.model
     def _liwan_set_self_grant_policy(self, expected_version, value):
-        # The policy lives on the root company, so the caller needs both capabilities there, not only in a branch.
-        company = self._liwan_policy_company()
-        for key in ('access.users.assign_roles', 'settings.company.manage'):
-            if not self._liwan_has_capability(self.env.user, key, company=company):
-                msg = 'forbidden'
-                raise AccessError(msg)
         if value not in SELF_GRANT_POLICIES:
             msg = 'invalid'
             raise LiwanAccessRule(msg, field='self_grant')
+        self._liwan_write_access_policy(expected_version, 'self_grant', 'liwan_self_grant_policy', value)
+        return self._liwan_access_policy()
+
+    @api.model
+    def _liwan_support_access(self):
+        """What the customer allows the vendor support account, with the version a change of it names."""
+        self._liwan_require_capability('access.roles.read')
+        policy = self._liwan_policy_values()
+        return {
+            'approval_settings': policy.support_approval_settings,
+            'version': policy.version,
+        }
+
+    @api.model
+    def _liwan_set_support_approval_settings(self, expected_version, value):
+        """Let vendor support change approval settings, or stop it. Support itself never does (``res.company``)."""
+        if not isinstance(value, bool):
+            msg = 'invalid'
+            raise LiwanAccessRule(msg, field='approval_settings')
+        self._liwan_write_access_policy(
+            expected_version, 'support_approval_settings', 'liwan_support_approval_settings', value,
+        )
+        return self._liwan_support_access()
+
+    @api.model
+    def _liwan_write_access_policy(self, expected_version, key, field, value):
+        """Write VALUE to FIELD of the root company's access policy, audited as KEY, if EXPECTED_VERSION is current."""
+        # The policy lives on the root company, so the caller needs both capabilities there, not only in a branch.
+        company = self._liwan_policy_company()
+        for capability in ('access.users.assign_roles', 'settings.company.manage'):
+            if not self._liwan_has_capability(self.env.user, capability, company=company):
+                msg = 'forbidden'
+                raise AccessError(msg)
         self._liwan_lock_company(company)
         self.env.invalidate_all()
         current = self._liwan_access_policy_version()
         if not isinstance(expected_version, str) or expected_version != current:
             msg = 'conflict'
             raise LiwanAccessRule(msg, 'access policy was changed', status=409, details={'current_version': current})
-        before = {'self_grant': company.liwan_self_grant_policy}
-        if before['self_grant'] != value:
-            with marked(self.env, {SELF_GRANT_POLICY_MARKER: {company.id}}):
-                company.write({'liwan_self_grant_policy': value})
+        before = company[field]
+        if before != value:
+            with marked(self.env, {ACCESS_POLICY_MARKER: {company.id}}):
+                company.write({field: value})
             self._liwan_bump_policy(company)
             self.env['liwan.access.audit']._liwan_log(
-                'access.policy_changed', company, before=before, after={'self_grant': value},
+                'access.policy_changed', company, before={key: before}, after={key: value},
             )
-        return self._liwan_access_policy()
 
     @api.model
     def _liwan_assert_self_grant(self, user, company, keys_before, keys_after=None, roles=(), branch=None, elevated=None):
@@ -512,7 +650,7 @@ class LiwanAccessService(models.AbstractModel):
         ELEVATED is KEYS_AFTER beyond KEYS_BEFORE and the baseline when the caller already computed it, so the
         named roles and the refused keys come from one set; a caller that passes it omits KEYS_AFTER.
         """
-        if self.env.is_superuser() or user != self.env.user or self._liwan_policy_values(company)[0] == 'allowed':
+        if self.env.is_superuser() or user != self.env.user or self._liwan_policy_values(company).self_grant == 'allowed':
             return
         if elevated is None:
             elevated = set(keys_after) - set(keys_before) - self._liwan_self_grant_baseline()
@@ -745,6 +883,16 @@ class LiwanAccessService(models.AbstractModel):
         return self.env['res.users'].sudo().with_context(active_test=False)
 
     @api.model
+    def _liwan_account_of_login(self, users, login, other_than=()):
+        """The account among USERS that LOGIN belongs to in any letter case, or nobody; the exact login comes first.
+
+        OTHER_THAN are the ids of accounts to leave out. Accounts made outside the product may carry capitals. The
+        sign-in itself stays exact, like Odoo's own.
+        """
+        found = users.search([('login', '=ilike', escape_psql(login)), ('id', 'not in', list(other_than))], order='id')
+        return found.filtered(lambda user: user.login == login)[:1] or found[:1]
+
+    @api.model
     def _liwan_normalize_mobile(self, value):
         cleaned = value.translate(MOBILE_SEPARATORS) if isinstance(value, str) else ''
         if not MOBILE_PATTERN.fullmatch(cleaned):
@@ -830,7 +978,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_invitation_states(self, users):
-        """User id -> ``{state, delivery, sent_at, expires_at}`` of an active user awaiting acceptance, else None."""
+        """User id -> ``{state, delivery, issued_at, sent_at, expires_at}`` of an active user awaiting acceptance, else None."""
         latest = self._liwan_tokens()._liwan_latest_invitations(users.ids)
         now = fields.Datetime.now()
         states = {}
@@ -842,6 +990,7 @@ class LiwanAccessService(models.AbstractModel):
             states[user.id] = {
                 'state': 'expired' if token.expires_at <= now else 'pending',
                 'delivery': token.delivery,
+                'issued_at': self._liwan_iso(token.create_date),
                 'sent_at': self._liwan_iso(token.sent_at),
                 'expires_at': self._liwan_iso(token.expires_at),
             }
@@ -895,7 +1044,7 @@ class LiwanAccessService(models.AbstractModel):
         """
         self._liwan_require_capability('access.users.grant')
         self._liwan_assert_login_not_homed_elsewhere(login)
-        existing = self.env['res.users'].with_context(active_test=False).search([('login', '=', login)], limit=1)
+        existing = self._liwan_account_of_login(self.env['res.users'].with_context(active_test=False), login)
         if existing:
             user = self._liwan_reinvite(existing, name, partner_id)
         else:
@@ -977,9 +1126,7 @@ class LiwanAccessService(models.AbstractModel):
         before = user.login
         if login == before:
             return self._liwan_resend_invitation(user, self._liwan_user_version(user))
-        if self.env['res.users'].with_context(active_test=False).search_count(
-            [('login', '=', login), ('id', '!=', user.id)], limit=1,
-        ):
+        if self._liwan_account_of_login(self.env['res.users'].with_context(active_test=False), login, other_than=user.ids):
             msg = 'account_exists'
             raise LiwanAccessRule(msg, field='login', status=409)
         vals = {'login': login}
@@ -1081,7 +1228,7 @@ class LiwanAccessService(models.AbstractModel):
         """Email a reset link to the active account of EMAIL. Silent for anything else: unknown, archived,
         protected, not yet accepted, or already over the hourly limit."""
         login = email_normalize(email) if isinstance(email, str) else False
-        user = login and self._liwan_account_users().search([('login', '=', login)], limit=1)
+        user = login and self._liwan_account_of_login(self._liwan_account_users(), login)
         if user:
             # Serializes overlapping requests for one account, so the hourly count below is exact. A request
             # that finds the row already locked is a duplicate in flight and is dropped like any other.
@@ -1159,7 +1306,11 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_account_extra_fields(self, user_ids):
         """User id -> extra payload fields merged into the admin user shape. Bridges extend this through super()."""
         states = self._liwan_invitation_states(self.env['res.users'].with_context(active_test=False).browse(user_ids))
-        return {user_id: {'invitation': states[user_id]} for user_id in user_ids}
+        # The wire shape of an invitation carries no issue time.
+        return {
+            user_id: {'invitation': state and {key: value for key, value in state.items() if key != 'issued_at'}}
+            for user_id, state in states.items()
+        }
 
     @api.model
     def _liwan_assert_account_reactivation(self, user):
@@ -1260,7 +1411,7 @@ class LiwanAccessService(models.AbstractModel):
         Built-in roles are noupdate records, so seed XML cannot add a grant on
         an existing database. Every addon that contributes grants calls this
         from its data after its permission and role records. Other built-in
-        roles never lose a link here. Vendor support is default-deny, so the
+        roles never lose a link here. Vendor support holds an explicit allowlist, so the
         persisted role loses grants that are in the loaded catalog but not in the
         composed allowlist. During an upgrade the registry holds only the addons
         loaded so far, so a grant whose key belongs to a not-yet-loaded addon is

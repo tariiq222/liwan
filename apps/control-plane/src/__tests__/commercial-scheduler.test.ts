@@ -11,7 +11,7 @@ describe('commercial scheduler', () => {
     const row = { tenant_id: 't', database_name: 'd', registry_revision: '1' }
     const pool = {
       connect: async () => ({ query: async () => ({ rows: [{ ok: true }] }), release() {} }),
-      query: async (sql: string) => (String(sql).includes('usage_collection_attempts') && String(sql).includes('SELECT x.tenant_id') ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 }),
+      query: async (sql: string) => ((String(sql).includes('usage_collection_attempts') && String(sql).includes('SELECT x.tenant_id')) || String(sql).startsWith('SELECT 1 FROM shared_registry_bindings') ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 }),
     }
     let calls = 0
     let now = 0
@@ -34,7 +34,7 @@ describe('commercial scheduler', () => {
       let calls = 0, now = 1_000_000
       const pool = {
         connect: async () => ({ query: async () => ({ rows: [{ ok: true }] }), release() {} }),
-        query: async (sql: string) => (String(sql).includes('SELECT x.tenant_id') ? { rows: [{ tenant_id: 't', database_name: 'd', registry_revision: '1' }], rowCount: 1 } : { rows: [], rowCount: 0 }),
+        query: async (sql: string) => (String(sql).includes('SELECT x.tenant_id') || String(sql).startsWith('SELECT 1 FROM shared_registry_bindings') ? { rows: [{ tenant_id: 't', database_name: 'd', registry_revision: '1' }], rowCount: 1 } : { rows: [], rowCount: 0 }),
       }
       const scheduler = createCommercialScheduler({ pool: pool as never, config: {} as never, env, clock: () => now, log: () => {}, usageRunner: async () => { calls++; return null } })
       for (let i = 0; i < ticks; i++) { await scheduler.tick(); await scheduler.usageIdle(); now += stepMs }

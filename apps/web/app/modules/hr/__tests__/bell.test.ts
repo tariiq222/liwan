@@ -22,6 +22,18 @@ describe('hr leave bell rows', () => {
     expect(hrBellTitle(row('hr.leave_refused'), translator(enHr))).toBe('Your leave request (2026-11-02 - 2026-11-03) was refused')
   })
 
+  it('words a request awaiting approval with the employee and dates and opens the HR decision page', () => {
+    const waiting = (kind: string) => ({ ...row(kind), title: 'Sara: 2026-11-02 - 2026-11-03' })
+    const first = waiting('hr.leave_awaits_first_approval')
+    const final = waiting('hr.leave_awaits_final_approval')
+    expect(hrBellTitle(first, translator(arHr))).toBe('طلب إجازة بانتظار اعتمادك الأول (Sara: 2026-11-02 - 2026-11-03)')
+    expect(hrBellTitle(final, translator(arHr))).toBe('طلب إجازة بانتظار اعتمادك النهائي (Sara: 2026-11-02 - 2026-11-03)')
+    expect(hrBellTitle(first, translator(enHr))).toBe('A leave request (Sara: 2026-11-02 - 2026-11-03) is waiting for your first approval')
+    expect(hrBellTitle(final, translator(enHr))).toBe('A leave request (Sara: 2026-11-02 - 2026-11-03) is waiting for your final approval')
+    expect(hrBellHref(first)).toBe('/hr/leave/7')
+    expect(hrBellHref(final)).toBe('/hr/leave/7')
+  })
+
   it('words an onboarding step with its summary and opens the own tasks page', () => {
     const step = { id: 2, kind: 'hr.onboarding_step', run_id: 5, title: 'Sign the contract', created_at: '2026-10-31T09:00:00Z', is_read: false }
     expect(hrBellTitle(step, translator(arHr))).toBe('تم إسناد خطوة تهيئة إليك: Sign the contract')
@@ -60,6 +72,6 @@ describe('hr leave bell rows', () => {
     expect(hrBellHref({ kind: 'hr.leave_approved' })).toBeNull()
     // A custom role with only hr.employees.read still gets the bell for its own warnings.
     expect(manifest.bell?.capabilities).toEqual(['hr.employees.read'])
-    expect(manifest.bell?.kinds?.map(kind => kind.kind)).toEqual(['hr.leave_approved', 'hr.leave_refused', 'hr.onboarding_step', 'hr.warning_issued', 'hr.insurance_plan_expiring'])
+    expect(manifest.bell?.kinds?.map(kind => kind.kind)).toEqual(['hr.leave_approved', 'hr.leave_refused', 'hr.leave_awaits_first_approval', 'hr.leave_awaits_final_approval', 'hr.onboarding_step', 'hr.warning_issued', 'hr.insurance_plan_expiring'])
   })
 })

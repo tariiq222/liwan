@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
-from .common import SubscriptionEventsCase, shape_problems
+from .common import SubscriptionEventsCase, billing_period, shape_problems
 from odoo.addons.liwan_notify.models.mail_mail import MAX_RECIPIENTS
 
 HOURS = 72
@@ -225,7 +225,7 @@ class TestRefundClock(SubscriptionEventsCase):
         self.assertTrue(self.run_clock(subscription, HOURS))
         charge = subscription.charge_ids.filtered(lambda row: row.settlement == 'paid')
         self.today = subscription.paid_until + timedelta(days=1)
-        subscription._liwan_manual_settle('cheque', 'cover')
+        subscription._liwan_manual_settle('cheque', 'cover', *billing_period(subscription.founding_ends_on, 1))
         self.assertEqual(subscription._liwan_report_invoice_refunded(charge.invoice_id), 'applied')
         self.assertEqual(subscription.status, 'active')
         self.assertEqual((subscription.refund_due_at, subscription.delivery_failed_at), (False, self.MOMENT))
@@ -320,7 +320,7 @@ class TestRefundClock(SubscriptionEventsCase):
                 self.today = self.START
                 subscription = self.make(founding_in=0)
                 charge = self.bill(subscription)
-                subscription._liwan_manual_settle('cash', 'activate')
+                subscription._liwan_manual_settle('cash', 'activate', *billing_period(subscription.founding_ends_on))
                 self.report(subscription, state)
                 subscription._liwan_end('gone')
                 self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), answer)
@@ -331,7 +331,7 @@ class TestRefundClock(SubscriptionEventsCase):
     def test_late_money_moved_to_a_period_settled_by_hand_stays_due_after_its_failed_delivery(self):
         subscription = self.make(founding_in=0)
         charge = self.bill(subscription)
-        subscription._liwan_manual_settle('cash', 'activate')
+        subscription._liwan_manual_settle('cash', 'activate', *billing_period(subscription.founding_ends_on))
         self.report(subscription, 'failed')
         subscription._liwan_end('gone')
         none = self.env['liwan.subscription.charge']
@@ -373,7 +373,7 @@ class TestRefundClock(SubscriptionEventsCase):
                 self.today = self.START
                 subscription = self.make(founding_in=0)
                 charge = self.bill(subscription)
-                subscription._liwan_manual_settle('cash', 'activate')
+                subscription._liwan_manual_settle('cash', 'activate', *billing_period(subscription.founding_ends_on))
                 for state in states:
                     self.moment = self.MOMENT
                     self.report(subscription, state)
