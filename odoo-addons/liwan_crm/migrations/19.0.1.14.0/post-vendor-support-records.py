@@ -1,7 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import logging
+
 from odoo import SUPERUSER_ID, Command, api
 
 from odoo.addons.liwan_crm.hooks import release_sales_teams
+from odoo.addons.liwan_crm.models.visibility import ASSIGN_CAPABILITY
+from odoo.addons.liwan_notify.models.support_approval_notification import UNOWNED_KIND
+
+_logger = logging.getLogger(__name__)
 
 
 def _release_pools(env, support):
@@ -25,19 +31,30 @@ def _release_intakes(env, support):
 
 
 def _hand_over(leads):
-    """Give the open LEADS to their company's round robin when it has an agent; else tell the managers they wait."""
+    """Give the open LEADS to their company's round robin when it has an agent; else tell the managers they wait. Where
+    nobody may assign them, nobody but the tenant's administrators can change that, so they are told, once for all."""
     env = leads.env
-    awaiting = env['crm.lead']
+    access = env['liwan.access.service']
+    awaiting = unseen = env['crm.lead']
     for company, waiting in leads.grouped('company_id').items():
         mode = env['liwan.crm.settings'].with_company(company)._liwan_effective()['distribution_mode']
         if mode == 'round_robin' and env['liwan.crm.distribution']._liwan_eligible_agents(company):
             awaiting |= waiting
-        else:
-            # Who may assign is judged in the current company, which on an upgrade is the superuser's own.
+        # Who may assign is judged in the current company, which on an upgrade is the superuser's own.
+        elif access.with_company(company)._liwan_users_with_capability(company, ASSIGN_CAPABILITY):
             waiting.with_company(company)._liwan_notify_managers()
+        else:
+            unseen |= waiting
     if awaiting:
         awaiting.write({'liwan_awaiting_distribution': True})
         awaiting._liwan_request_distribution()
+    if unseen:
+        companies = '، '.join(unseen.company_id.mapped('name'))
+        _logger.warning('liwan_crm: nobody can assign %d leads vendor support held in %s', len(unseen), companies)
+        access._liwan_tell_root_administrators(UNOWNED_KIND, (
+            f'سُحب حساب دعم المورّد من {len(unseen)} من فرص العملاء في {companies}، ولا يوجد من يسندها إلى موظف. '
+            'امنح أحد الموظفين دور مدير العملاء ليراها.'
+        ))
 
 
 def migrate(cr, version):
@@ -45,7 +62,7 @@ def migrate(cr, version):
 
     The customer's own people stay as they are: a pool keeps its other agents. A closed lead only loses its agent, and
     its log keeps the old name. An open one goes to the round robin, whose scheduled action runs after the upgrade, or its
-    managers are told that it waits for them.
+    managers are told that it waits for them, or the tenant's administrators when it has no manager.
     """
     if not version:
         return

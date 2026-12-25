@@ -204,16 +204,16 @@ class TestOpportunityMeetings(LiwanCrmCase):
                 self.assertEqual(event.partner_ids, ((self.rep | self.rep2) if values else nobody).partner_id)
                 self.assertEqual(event.attendee_ids.partner_id, event.partner_ids)
 
-    def test_a_recommendation_of_support_in_a_meeting_it_organizes_stays_with_it(self):
+    def test_an_attendee_takes_over_the_recommendations_in_a_meeting_support_organizes(self):
         support = self.make_support()
         meeting = self.held_meeting(
             support, organizer=support, start_datetime='2026-11-20 09:00:00', end_datetime='2026-11-20 10:00:00',
         )
         nobody = self.env['res.users']
-        self.assert_migrated_once(meeting, (support, nobody, self.rep2, [support.id, self.rep2.id]))
+        self.assert_migrated_once(meeting, (support, nobody, self.rep2, [self.rep2.id, self.rep2.id]))
         self.assertEqual(meeting.calendar_event_id.partner_ids, (support | self.rep2).partner_id)
 
-    def test_a_recommendation_of_support_in_a_meeting_without_an_organizer_keeps_its_place(self):
+    def test_an_attendee_takes_over_the_recommendations_in_a_meeting_without_an_organizer(self):
         support, nobody = self.make_support(), self.env['res.users']
         superuser = self.env.ref('base.user_root')
         held, free, filled = (self.held_meeting(support) for _index in range(3))
@@ -225,8 +225,8 @@ class TestOpportunityMeetings(LiwanCrmCase):
         # What Odoo makes of an empty organizer while it loads the addon, before the script runs.
         self.env.cr.execute('UPDATE liwan_meeting_minute SET organizer_id = %s WHERE id = %s', [superuser.id, filled.id])
         self.env.invalidate_all()
-        self.assert_migrated_once(held, (nobody, support, self.rep2 | support, [support.id, self.rep2.id]))
-        self.assert_migrated_once(filled, (superuser, support, self.rep2 | support, [support.id, self.rep2.id]))
+        self.assert_migrated_once(held, (nobody, nobody, self.rep2, [self.rep2.id, self.rep2.id]))
+        self.assert_migrated_once(filled, (superuser, nobody, self.rep2, [self.rep2.id, self.rep2.id]))
         self.assert_migrated_once(free, (nobody, nobody, self.rep2, [self.rep2.id]))
 
     def test_a_closed_meeting_keeps_support_and_its_recommendations(self):
@@ -239,14 +239,30 @@ class TestOpportunityMeetings(LiwanCrmCase):
                         meeting, (organizer, support, self.rep2 | support, [support.id, self.rep2.id]),
                     )
 
+    def test_the_recommendations_skip_an_organizer_who_left(self):
+        support, nobody = self.make_support(), self.env['res.users']
+        for left in ('archived', 'moved'):
+            with self.subTest(left=left):
+                organizer = self._user(f'crm_meet_{left}', 'Left', 'liwan_crm.role_crm_agent')
+                meeting = self.held_meeting(support, organizer=organizer)
+                self.env.flush_all()
+                if left == 'archived':
+                    self.env.cr.execute('UPDATE res_users SET active = false WHERE id = %s', [organizer.id])
+                else:
+                    self.env.cr.execute('DELETE FROM res_company_users_rel WHERE user_id = %s', [organizer.id])
+                self.env.invalidate_all()
+                self.assert_migrated_once(meeting, (organizer, nobody, self.rep2, [self.rep2.id, self.rep2.id]))
+
     def test_people_who_left_never_stop_the_migration(self):
         """An ordinary write of these meetings fails on somebody else: an archived person, one who left the company, a
-        responsible person outside the meeting, a company the superuser does not belong to."""
+        responsible person outside the meeting, a company the superuser does not belong to. With nobody left in the meeting a
+        manager of the opportunities joins it and takes over; a company without one leaves support in its place."""
         support, nobody = self.make_support(), self.env['res.users']
         support.company_ids = [Command.link(self.other_company.id)]
         (self.rep | self.rep2).company_ids = [Command.link(self.other_company.id)]
         schedule = {'start_datetime': '2026-11-20 09:00:00', 'end_datetime': '2026-11-20 10:00:00'}
-        meetings = self.held_meeting(support, **schedule) | self.held_meeting(support, company=self.other_company, **schedule)
+        meeting = self.held_meeting(support, **schedule)
+        unmanaged = self.held_meeting(support, company=self.other_company, **schedule)
         outside = self.held_meeting(support, secretary_id=False)
         self.env.flush_all()
         self.env.cr.execute(
@@ -260,10 +276,14 @@ class TestOpportunityMeetings(LiwanCrmCase):
         )
         self.env.invalidate_all()
         self.env.registry.clear_cache()
-        for meeting in meetings:
-            self.assert_migrated_once(meeting, (self.rep, nobody, self.rep2, [self.rep.id, self.rep2.id]))
-            self.assertNotIn(support.partner_id, meeting.calendar_event_id.with_context(active_test=False).partner_ids)
-        self.assert_migrated_once(outside, (self.rep, nobody, nobody, [self.rep.id, self.rep2.id]))
+        with self.assertLogs('odoo', 'WARNING') as logs:
+            self.assert_migrated_once(meeting, (self.rep, nobody, self.rep2 | self.manager, [self.manager.id, self.rep2.id]))
+            self.assert_migrated_once(outside, (self.rep, nobody, self.manager, [self.manager.id, self.rep2.id]))
+            self.assert_migrated_once(unmanaged, (self.rep, support, self.rep2 | support, [support.id, self.rep2.id]))
+        self.assertTrue(any(f'in meeting {unmanaged.id}' in line for line in logs.output))
+        event = meeting.calendar_event_id.with_context(active_test=False)
+        self.assertEqual(event.partner_ids, (self.rep | self.rep2 | self.manager).partner_id)
+        self.assertIn(self.manager.partner_id, event.attendee_ids.partner_id)
 
     def test_each_closed_feature_refuses_both_routes(self):
         for key in ('crm.enabled', 'meetings.enabled'):

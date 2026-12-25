@@ -1,5 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import logging
+
 from odoo import SUPERUSER_ID, Command, api
+
+from odoo.addons.liwan_crm.models.visibility import ASSIGN_CAPABILITY
+
+_logger = logging.getLogger(__name__)
 
 
 def _assign(records, name, value):
@@ -14,20 +20,44 @@ def _assign(records, name, value):
         records[name] = value
 
 
-def _leave(meeting, support):
-    """Take SUPPORT out of the open MEETING, after its organizer takes over the recommendations support answers for.
+def _successor(meeting, support):
+    """Who takes over the recommendations SUPPORT answers for in MEETING: its organizer, secretary or first attendee who still
+    works in its company, else the first person there who assigns opportunities; empty when nobody does."""
+    company = meeting.company_id
+    for user in meeting.organizer_id | meeting.secretary_id | meeting.attendee_ids:
+        if user.active and not user.share and company in user.company_ids and user not in support:
+            return user
+    access = meeting.env['liwan.access.service'].with_context(active_test=True).with_company(company)
+    return access._liwan_users_with_capability(company, ASSIGN_CAPABILITY)[:1]
 
-    Meetings asks every recommendation for a responsible person who takes part in the meeting. So one organized by
-    support itself keeps support as that person, and one nobody organizes keeps support in its place too, until the
-    customer names somebody else: nobody else there was asked to take the work. An empty organizer reaches this script as
-    the superuser: Odoo fills the required column with its default while it loads the addon.
+
+def _join(meeting, user):
+    """Make USER an attendee of MEETING and of its calendar event, without an invitation."""
+    _assign(meeting, 'attendee_ids', [Command.link(user.id)])
+    event = meeting.calendar_event_id
+    if event and user.partner_id not in event.partner_ids:
+        _assign(event, 'partner_ids', [Command.link(user.partner_id.id)])
+        event.env['calendar.attendee'].create({'event_id': event.id, 'partner_id': user.partner_id.id})
+
+
+def _leave(meeting, support):
+    """Take SUPPORT out of the open MEETING, after somebody of the customer takes over the recommendations it answers for.
+
+    Meetings asks every recommendation for a responsible person who takes part in the meeting. So whoever takes them over
+    joins it, and where nobody can, support keeps them and its place until the customer names somebody. An empty organizer
+    reaches this script as the superuser, who is archived: Odoo fills the required column with its default while it loads
+    the addon.
     """
     organizer = meeting.organizer_id
     held = meeting.resolution_ids.filtered(lambda resolution: resolution.responsible_id in support)
-    if organizer - support - meeting.env.ref('base.user_root'):
-        _assign(held, 'responsible_id', organizer)
-    elif held and not organizer & support:
-        return
+    if held:
+        successor = _successor(meeting, support)
+        if not successor:
+            _logger.warning('liwan_crm_meetings: nobody can take over the recommendations of vendor support in meeting %d', meeting.id)
+            return
+        if successor not in meeting._liwan_participant_users():
+            _join(meeting, successor)
+        _assign(held, 'responsible_id', successor)
     if meeting.secretary_id in support:
         _assign(meeting, 'secretary_id', False)
     if meeting.attendee_ids & support:

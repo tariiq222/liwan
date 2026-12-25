@@ -166,6 +166,30 @@ class TestCrmVendorSupportMigration(LiwanCrmCase):
                 self.assertEqual(len(self.bell_rows(manager, lead, 'crm.needs_manager') - told), 1)
                 self.assertFalse(self.bell_rows(self.manager, lead, 'crm.needs_manager'))
 
+    def test_the_migration_tells_the_administrators_of_leads_nobody_can_assign(self):
+        """The other company has neither an agent nor a manager, so its leads are visible to nobody."""
+        administrator = new_test_user(
+            self.env, login='crm_support_admin', groups='liwan_core.group_employee', company_id=self.company.id,
+        )
+        self.env['liwan.access.service']._liwan_replace_assignments(administrator, [{
+            'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.company.id,
+        }])
+        self.support.company_ids = [Command.link(self.other_company.id)]
+        leads = self.env['crm.lead'].union(*(
+            self.make_lead(self.support, self.other_company, contact_name=name) for name in ('First', 'Second')
+        ))
+        with self.assertLogs('odoo', 'WARNING') as logs:
+            self.migrate()
+        self.assertTrue(any(f'nobody can assign 2 leads vendor support held in {self.other_company.name}' in line for line in logs.output))
+        self.assertFalse(leads.user_id or leads.filtered('liwan_awaiting_distribution'))
+        self.assertEqual(leads.company_id, self.other_company)
+        bells = [
+            row for row in self.env['liwan.notify.service'].with_user(administrator)._liwan_list(50)['items']
+            if row['kind'] == 'support.work_unowned'
+        ]
+        self.assertEqual(len(bells), 1)
+        self.assertIn(self.other_company.name, bells[0]['title'])
+
     def move(self, record):
         """Give RECORD to another company behind the back of what names it, as a later change of it does."""
         self.env.flush_all()
