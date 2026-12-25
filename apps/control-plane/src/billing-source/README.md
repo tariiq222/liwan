@@ -318,12 +318,15 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
     send the key yet; delete it, and make the key required, once Liwan always sends it.
   - The bridge is one-way. While the applied release of this source names a module of the application closed, a line without
     the key never opens it: `module_choice_withdrawn`, with the `app` and one such `feature`. The applied release stays, a
-    status change in the same revision still applies, and a revision that carries `options` clears the hold. A line that is
-    gone closes the application with no hold. A choice of every module closes none, so it is no different from the whole
-    application. The guard reads the applied release and not a record of the choice, which leaves four residuals:
+    status change in the same revision still applies, and a revision that carries `options` clears the hold. While the hold
+    is open no new release is authored for the subscription, so its other changes, such as added users or a paid storage
+    pack, wait until it clears. A line that is gone closes the application with no hold. A choice of every module closes
+    none, so it is no different from the whole application. The guard reads the applied release and not a record of the
+    choice, which leaves four residuals:
     - Compiles whole: a choice that was never delivered.
     - Compiles whole: an application whose line was removed, that release applied, and the line then added again without
-      the key.
+      the key. This also happens when the removal is still queued as the line comes back: that revision is held, but the
+      queued release stays authorized, and once it is applied the next evaluation authors the application whole.
     - Compiles whole: a delivered choice, then a manual grant that is applied, then the tenant handed back while the stored
       snapshot has no key. The applied release is the manual writer's, so the guard ignores it.
     - Held without a choice: a later catalog moves a key of an application the customer did not buy under one they own
