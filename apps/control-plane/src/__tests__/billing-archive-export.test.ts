@@ -280,6 +280,15 @@ suite('billing archive export', () => {
     expect(await stat(`${aborted}.partial`).then(() => true, () => false)).toBe(false)
   })
 
+  it('archives a catalog feature with its parent, and one that has none without the key', async () => {
+    const { dir } = await exportArchive({ url: fx.readerUrl, out: target() })
+    const [release] = await lines(dir, 'catalog_releases')
+    const [root, module] = release!.applications[0].features
+    expect(root).toMatchObject({ key: 'crm.enabled' })
+    expect(root).not.toHaveProperty('parent')
+    expect(module).toMatchObject({ key: 'crm.import', parent: 'crm.enabled' })
+  })
+
   it('aborts on a key nobody allow-listed in a record JSON column, naming the path and not the value', async () => {
     const c = await superClient()
     try {
