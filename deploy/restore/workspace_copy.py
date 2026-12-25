@@ -57,6 +57,7 @@ RESTORE_ID_RE = re.compile(r'[0-9a-f]{32}')
 # What the names of a copy begin with, each followed by the digest of the live database's name.
 DATABASE_PREFIX, STATE_FILE_PREFIX, WORK_DIRECTORY_PREFIX = 'liwan_copy_', 'restore-copy-', '.restore-copy-'
 DIGEST_CHARACTERS = 16
+DATABASE_NAME = rf'{DATABASE_PREFIX}[0-9a-f]{{{DIGEST_CHARACTERS}}}'  # the pattern of every such database, and of nothing else
 # A database, a state file or a work directory of a copy; not the file a state is written to before it takes its name.
 COPY_NAME_RE = re.compile(rf'(?:{DATABASE_PREFIX}(?=\w+$)|{STATE_FILE_PREFIX}(?=\w+\.json$)|{re.escape(WORK_DIRECTORY_PREFIX)}(?=\w+-))'
                           rf'([0-9a-f]{{{DIGEST_CHARACTERS}}})(?!\w)')
