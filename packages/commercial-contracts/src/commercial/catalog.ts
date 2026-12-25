@@ -69,7 +69,8 @@ export function catalogApplicationsFromSolution(solution: Solution, _version: st
       ...(typeof tier.sellable === 'boolean' ? { sellable: tier.sellable } : {}),
       features: specs.map(({ kind, key, ceiling }): CatalogFeature => ({
         key, kind, selectable: kind === 'boolean' && !core, requires: tier.feature_modules?.[key]?.requires ?? [], enforcement_refs: enforcementRefs(key),
-        // Emitted only when the descriptor carries a value; never defaulted.
+        // Emitted only when the catalog declares them; never defaulted, so an older catalog keeps its artifact digest.
+        ...(tier.feature_modules?.[key] ? { parent: tier.feature_modules[key].parent } : {}),
         ...(ceiling !== undefined ? { ceiling } : {}),
       })),
     }
