@@ -21,7 +21,7 @@ import socket
 import stat
 from pathlib import Path
 
-from .managed_bundle import CADDYFILE
+from .managed_bundle import CADDYFILE, POSTGRES_COMMAND
 
 MAX_BYTES = 1024 * 1024
 MAX_ROWS = 10000
@@ -278,7 +278,8 @@ class DockerProbe:
         _require(network in ({'tenant_net': {'name': self.project + '-private'}},
                              {'tenant_net': {'name': self.project + '-private', 'driver': 'bridge'}}))
         for name, service in services.items():
-            _require(isinstance(service, dict) and set(service) <= {'image', 'ports', 'volumes', 'networks', 'environment', 'depends_on', 'expose', 'restart'})
+            allowed = {'image', 'ports', 'volumes', 'networks', 'environment', 'depends_on', 'expose', 'restart'}
+            _require(isinstance(service, dict) and set(service) <= (allowed | {'command'} if name == 'db' else allowed))
             _require(service.get('networks') == ['tenant_net'])
             _require(service.get('restart', 'no') in ('no', 'unless-stopped'))
             deps = service.get('depends_on', [])
@@ -286,6 +287,7 @@ class DockerProbe:
                      and all(dep in SERVICES - {name} for dep in deps))
             allowed_expose = {'db': ['5432'], 'odoo': ['8069', '8072'], 'web': ['3000'], 'edge': ['80']}
             _require(service.get('expose', []) in ([], allowed_expose[name]))
+        _require(services['db'].get('command') == list(POSTGRES_COMMAND))
         for name, key in [('odoo', 'odoo_image'), ('web', 'web_image'), ('edge', 'proxy_image')]:
             image = services[name].get('image')
             _require(image == self.release[key] and isinstance(image, str)

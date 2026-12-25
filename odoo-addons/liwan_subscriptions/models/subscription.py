@@ -188,14 +188,14 @@ class LiwanSubscription(models.Model):
         for subscription in self:
             subscription.reference = f'SUB-{subscription.id:05d}' if isinstance(subscription.id, int) else False
 
-    @api.depends('status', 'paid_until', 'founding_ends_on', 'renewal_stopped')
+    @api.depends('status', 'paid_until', 'founding_ends_on', 'anchor_date', 'renewal_stopped')
     def _compute_dates(self):
         for subscription in self:
             subscription.covered_until = subscription.paid_until
             if subscription.status == 'ended' or subscription.renewal_stopped or not subscription.founding_ends_on:
                 subscription.renewal_date = False
             else:
-                subscription.renewal_date = subscription._liwan_coverage_end() + timedelta(days=1)
+                subscription.renewal_date = subscription._liwan_next_period_start()
 
     # ---- time ----
 
@@ -388,4 +388,4 @@ class LiwanSubscription(models.Model):
             self._liwan_notify('ended', self.ended_on)
 
     def _liwan_on_ended(self):
-        """Hook: the subscription just ended. Nothing here; the billing bridge voids the open invoices."""
+        """Hook: the subscription ended. Nothing here; the bridge voids the unpaid invoices it does not keep."""

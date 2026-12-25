@@ -90,6 +90,8 @@ services:
       - control_db_password
     volumes:
       - control_db_data:/var/lib/postgresql/data
+    # The log keeps the error line and no value of the statement (deploy/OPERATIONS.md, "What the database log keeps").
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
     expose: ["5432"]
     mem_limit: 1536m
     # Reserved whole and protected from the out-of-memory killer, like the tenant database (deploy/odoo_sizing.py).

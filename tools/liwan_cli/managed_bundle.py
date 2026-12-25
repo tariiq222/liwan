@@ -34,6 +34,9 @@ CADDYFILE = '''\
 }
 '''
 
+# The database log keeps the error line and no value of the statement (deploy/OPERATIONS.md, "What the database log keeps").
+POSTGRES_COMMAND = ('postgres', '-c', 'log_min_error_statement=panic', '-c', 'log_error_verbosity=terse')
+
 _IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
 _REPO_DIGEST = re.compile(r'[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}')
 _PROJECT = re.compile(r'[a-z][a-z0-9-]{0,62}')
@@ -109,7 +112,7 @@ def render_bundle(descriptor: dict, *, postgres_image: str,
         'name': project,
         'services': {
             'db': {
-                'image': images['db'], 'networks': ['tenant_net'],
+                'image': images['db'], 'command': list(POSTGRES_COMMAND), 'networks': ['tenant_net'],
                 'ports': [f"127.0.0.1:{ports['db']}:5432"],
                 'volumes': ['db_data:/var/lib/postgresql/data'],
                 'environment': {'POSTGRES_DB': database, 'POSTGRES_USER': 'odoo',
