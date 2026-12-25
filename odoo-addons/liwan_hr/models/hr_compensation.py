@@ -52,6 +52,7 @@ class LiwanHrCompensation(models.Model):
     """
 
     _name = 'liwan.hr.compensation'
+    _inherit = ['liwan.hr.payroll.revisioned']
     _description = 'LiwanOS HR compensation'
     _liwan_scope = 'company'
 

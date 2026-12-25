@@ -209,7 +209,7 @@ function eosEstimate(leaver, url) {
   return { employee: leaver.employee, start_date: '2023-12-01', end_date: url.searchParams.get('date') ?? leaver.date, ...figuresOfCase }
 }
 
-const settlementOf = (leaver, saved) => ({ id: leaver.employee.id + 50, employee: leaver.employee, departure_date: saved.state === 'confirmed' ? leaver.date : null, departure_mismatch: false, state: saved.state, can_confirm: saved.state === 'draft', ...eosFigures(leaver, saved.case, saved.openDeductions) })
+const settlementOf = (leaver, saved) => ({ id: leaver.employee.id + 50, employee: leaver.employee, departure_date: saved.state === 'confirmed' ? leaver.date : null, departure_mismatch: false, state: saved.state, can_confirm: saved.state === 'draft', revision: saved.revision, ...eosFigures(leaver, saved.case, saved.openDeductions) })
 
 export function hrPayrollPreviewData(route, url) {
   const eos = eosRoute.exec(route)
@@ -371,14 +371,22 @@ export function hrPayrollPreviewWrite(method, route, body) {
       if (!saved) return notFound
       if (leaver.employee.id === OWN_EMPLOYEE_ID) return { status: 403, body: { code: 'transition_forbidden', message: 'you cannot confirm your own settlement', field: 'employee_id', details: { employee_id: leaver.employee.id } } }
       if (saved.state === 'confirmed') return { status: 403, body: { code: 'transition_forbidden', message: 'the settlement is already confirmed' } }
+      const split = splitRevision(body)
+      if (split.refusal) return split.refusal
+      if (split.revision !== saved.revision) return conflict('the final settlement of this employee changed; reload it first')
       saved.state = 'confirmed'
+      saved.revision += 1
       return ok(settlementOf(leaver, saved))
     }
     if (method === 'PUT') {
+      const split = splitRevision(body, 0)
+      if (split.refusal) return split.refusal
       if (!EOS_CASES.includes(body.case)) return invalid('case is not an award case', 'case')
       if (typeof body.open_deductions !== 'number' || body.open_deductions < 0) return invalid('open_deductions must be zero or more', 'open_deductions')
       if (saved?.state === 'confirmed') return { status: 403, body: { code: 'transition_forbidden', message: 'a confirmed settlement cannot be changed' } }
-      state.settlements[eosWrite[1]] = { state: 'draft', case: body.case, openDeductions: body.open_deductions }
+      const read = saved?.revision ?? 0
+      if (split.revision !== read) return conflict('the final settlement of this employee changed; reload it first')
+      state.settlements[eosWrite[1]] = { state: 'draft', case: body.case, openDeductions: body.open_deductions, revision: read + 1 }
       return ok(settlementOf(leaver, state.settlements[eosWrite[1]]))
     }
   }

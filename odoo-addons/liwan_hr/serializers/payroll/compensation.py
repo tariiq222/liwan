@@ -10,6 +10,7 @@ from odoo.addons.liwan_hr.models.hr_compensation import (
 from odoo.addons.liwan_hr.serializers.assets.common import reject_unknown
 from odoo.addons.liwan_hr.serializers.dates import parse_optional_date
 from odoo.addons.liwan_hr.serializers.payroll.currency import currency_code
+from odoo.addons.liwan_hr.serializers.payroll.revision import stored_revision
 
 AMOUNT_FIELDS = ('basic_wage', 'housing_allowance', 'transport_allowance', 'other_allowance')
 COMPENSATION_FIELDS = (
@@ -34,6 +35,7 @@ def dump_compensation(record):
         'relationship_type': record.relationship_type,
         'statutory_benefits_apply': record.statutory_benefits_apply,
         'currency': currency_code(employee.company_id),
+        'revision': stored_revision(record),
     }
 
 
@@ -52,7 +54,7 @@ def _amount(value, field, *, minimum_exclusive):
 
 
 def parse_compensation(payload):
-    """Every key is required; ``iban``, ``bank_id`` and the GOSI keys may be null."""
+    """Every key but the revision, which the route splits off, is required; ``iban``, ``bank_id`` and the GOSI keys may be null."""
     reject_unknown(payload, COMPENSATION_FIELDS)
     missing = [name for name in COMPENSATION_FIELDS if name not in payload]
     if missing:

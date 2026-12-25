@@ -7,6 +7,7 @@ import {
   HrEosEstimateSchema,
   HrEosProvisionListSchema,
   HrEosProvisionResultSchema,
+  HrPayrollRevisionSchema,
   HrSettlementSchema,
   type HrEosCase,
   type HrEosCaseMapWrite,
@@ -42,16 +43,24 @@ export async function fetchHrSettlement($api: Api, employeeId: number): Promise<
   }
 }
 
+/** An older read still in flight is cancelled first, so it cannot bring the previous revision back over the answer. */
+async function storeSettlement(qc: QueryClient, employeeId: number, settlement: HrSettlement) {
+  const queryKey = hrPayrollKeys.settlement(employeeId)
+  await qc.cancelQueries({ queryKey, exact: true })
+  qc.setQueryData(queryKey, settlement)
+}
+
 /** Both writes answer with the full settlement and replace the cached one only after the server has answered. */
 export async function saveHrSettlement($api: Api, qc: QueryClient, employeeId: number, body: HrSettlementWrite) {
   const settlement = await $api(settlementPath(employeeId), { method: 'PUT', body, schema: HrSettlementSchema })
-  qc.setQueryData(hrPayrollKeys.settlement(employeeId), settlement)
+  await storeSettlement(qc, employeeId, settlement)
   return settlement
 }
 
-export async function confirmHrSettlement($api: Api, qc: QueryClient, employeeId: number) {
-  const settlement = await $api(`${settlementPath(employeeId)}/confirm`, { method: 'POST', body: {}, schema: HrSettlementSchema })
-  qc.setQueryData(hrPayrollKeys.settlement(employeeId), settlement)
+/** The confirmation carries the revision the approver read: a settlement changed since answers 409. */
+export async function confirmHrSettlement($api: Api, qc: QueryClient, employeeId: number, revision: number) {
+  const settlement = await $api(`${settlementPath(employeeId)}/confirm`, { method: 'POST', body: HrPayrollRevisionSchema.parse({ revision }), schema: HrSettlementSchema })
+  await storeSettlement(qc, employeeId, settlement)
   return settlement
 }
 
@@ -102,7 +111,7 @@ export function useSaveHrSettlement(employeeId: MaybeRefOrGetter<number>) {
 export function useConfirmHrSettlement(employeeId: MaybeRefOrGetter<number>) {
   const qc = useQueryClient()
   const { $api } = useApi()
-  return useMutation({ mutationFn: () => confirmHrSettlement($api, qc, toValue(employeeId)) })
+  return useMutation({ mutationFn: (revision: number) => confirmHrSettlement($api, qc, toValue(employeeId), revision) })
 }
 
 export function useHrEosCases() {

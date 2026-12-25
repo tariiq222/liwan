@@ -59,6 +59,7 @@ const COMPENSATION = {
   relationship_type: 'employee',
   statutory_benefits_apply: true,
   currency: 'SAR',
+  revision: 2,
 }
 
 const WRITE = {
@@ -72,6 +73,7 @@ const WRITE = {
   gosi_registration_date: '2024-01-01',
   relationship_type: 'employee',
   statutory_benefits_apply: true,
+  revision: 2,
 }
 
 describe('HrCompensationSchema', () => {
@@ -89,6 +91,16 @@ describe('HrCompensationSchema', () => {
       expect(HrCompensationSchema.safeParse({ ...COMPENSATION, relationship_type }).success).toBe(true)
     }
     expect(HrCompensationWriteSchema.safeParse({ ...WRITE, relationship_type: 'intern' }).success).toBe(false)
+  })
+
+  it('carries the revision of the stored record, and a write the one it read (0 before the first save)', () => {
+    const { revision: _read, ...unread } = COMPENSATION
+    expect(HrCompensationSchema.safeParse(unread).success).toBe(false)
+    expect(HrCompensationSchema.safeParse({ ...COMPENSATION, revision: 0 }).success).toBe(false)
+    const { revision: _sent, ...unsent } = WRITE
+    expect(HrCompensationWriteSchema.safeParse(unsent).success).toBe(false)
+    expect(HrCompensationWriteSchema.safeParse({ ...WRITE, revision: 0 }).success).toBe(true)
+    expect(HrCompensationWriteSchema.safeParse({ ...WRITE, revision: -1 }).success).toBe(false)
   })
 
   it('carries the statutory-benefits switch as a required boolean', () => {
@@ -395,6 +407,7 @@ describe('end of service contracts', () => {
     currency: 'SAR',
     state: 'draft',
     can_confirm: true,
+    revision: 1,
   }
 
   it('knows the six award cases', () => {
@@ -411,9 +424,12 @@ describe('end of service contracts', () => {
   })
 
   it('writes a settlement with a case and non-negative open deductions', () => {
-    expect(HrSettlementWriteSchema.parse({ case: 'termination', open_deductions: 0 })).toEqual({ case: 'termination', open_deductions: 0 })
-    expect(HrSettlementWriteSchema.safeParse({ case: 'termination', open_deductions: -1 }).success).toBe(false)
-    expect(HrSettlementWriteSchema.safeParse({ case: 'x', open_deductions: 1 }).success).toBe(false)
+    expect(HrSettlementWriteSchema.parse({ case: 'termination', open_deductions: 0, revision: 0 })).toEqual({ case: 'termination', open_deductions: 0, revision: 0 })
+    expect(HrSettlementWriteSchema.safeParse({ case: 'termination', open_deductions: -1, revision: 0 }).success).toBe(false)
+    expect(HrSettlementWriteSchema.safeParse({ case: 'x', open_deductions: 1, revision: 0 }).success).toBe(false)
+    expect(HrSettlementWriteSchema.safeParse({ case: 'termination', open_deductions: 0 }).success).toBe(false)
+    const { revision: _omit, ...unread } = SETTLEMENT
+    expect(HrSettlementSchema.safeParse(unread).success).toBe(false)
   })
 
   it('maps departure reasons to cases, with an unmapped reason', () => {
