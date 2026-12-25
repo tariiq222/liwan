@@ -450,13 +450,18 @@ class RenderedStack(unittest.TestCase):
             out.mkdir(mode=0o700)
             out.chmod(0o700)
             for line in ('NUXT_ODOO_POOL_SESSION_ACTIVE=99\n', 'export NUXT_ODOO_MAX_CONCURRENCY=64\n',
-                         'NUXT_SESSION_CHECK_CONCURRENCY: 8\n', 'NUXT_ODOO_POOL_PDF_ACTIVE=\n'):
+                         'NUXT_SESSION_CHECK_CONCURRENCY: 8\n', 'NUXT_ODOO_POOL_PDF_ACTIVE=\n',
+                         "# don't set NUXT_ODOO_POOL_SESSION_ACTIVE here\n",
+                         'FOO=1 # NUXT_ODOO_MAX_CONCURRENCY note\n'):
                 bad = Path(directory) / 'bad.env'
                 bad.write_text(Bundle.ENV.read_text() + line, encoding='utf-8')
                 key = re.search(r'NUXT_[A-Z0-9_]+', line).group(0)
                 with self.subTest(line=line), mock.patch('sys.stderr', new_callable=io.StringIO) as stderr:
                     self.assertEqual(1, render.main(['bundle', '--env-file', str(bad), '--out', str(out)]))
-                    self.assertIn(key, stderr.getvalue())
+                    self.assertIn(
+                        f'capacity keys come from deploy/odoo_sizing.py and may be named in an env file only on a plain comment line: {key}',
+                        stderr.getvalue(),
+                    )
                     self.assertEqual([], list(out.iterdir()))
             # Comments naming capacity keys and non-capacity session-check tuning keys stay allowed.
             ok = Path(directory) / 'ok.env'

@@ -459,8 +459,8 @@ What differs from a tenant host:
 
 The demo calls (`start`, `resend`, `verify` and `status` on the common host, `enter` and `quote` on a demo host) hold a body credit of
 their own guard queue until their relay ends, so slow ones never delay a tenant's sign-in. The queue has the size of the tenants' one
-(`NUXT_ODOO_POOL_SESSION_ACTIVE` and `_QUEUED`, computed from the box profile by `deploy/odoo_sizing.py` into `sizing.env` — 7 and 112 on
-`e5_6ocpu_48g`, 4 and 64 on the two small profiles and as the code default when unset). A call that finds it full, or waits 15 seconds, gets the 502
+(`NUXT_ODOO_POOL_SESSION_ACTIVE` and `_QUEUED`, computed from the box profile by `deploy/odoo_sizing.py` into `sizing.env`, giving 7 and 112 on
+`e5_6ocpu_48g`, and 4 and 64 on the two small profiles and as the code default when unset). A call that finds it full, or waits 15 seconds, gets the 502
 `tenant_upstream_unavailable`.
 
 An open bus socket of a demo ends at the first recheck (30 seconds) after its target leaves the registry.

@@ -229,8 +229,9 @@ def check_capacity_keys(env: dict[str, str]) -> None:
 
 
 def check_raw_capacity_keys(text: str) -> None:
-    """Refuse a capacity key written in a form Compose reads and ``parse_env_text`` does not (``export``, a colon, a BOM,
-    or a comment line closing a quote above). Plain comment lines may mention a key."""
+    """Refuse a capacity key named outside a plain comment line (including forms Compose reads and ``parse_env_text``
+    does not: ``export``, a colon, a BOM, a comment line with a quote before the key that could close a value above,
+    or an inline comment after a value). Plain comment lines without a quote before the key may mention a key."""
     found: set[str] = set()
     for line in text.split('\n'):
         matches = CAPACITY_KEY_MENTION.findall(line)
@@ -243,7 +244,7 @@ def check_raw_capacity_keys(text: str) -> None:
         found.update(matches)
     if found:
         raise StackError(
-            f'capacity keys come from deploy/odoo_sizing.py and must not be set in an env file: '
+            f'capacity keys come from deploy/odoo_sizing.py and may be named in an env file only on a plain comment line: '
             f'{", ".join(sorted(found))}'
         )
 

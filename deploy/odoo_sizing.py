@@ -95,7 +95,7 @@ ODOO_OOM_SCORE_ADJ = 500
 MIN_HTTP_WORKERS = 2
 # Web and guard admission defaults and buffer bounds, mirrored from:
 # - `DEFAULT_POOL_LIMITS` in `apps/web/server/utils/bufferAdmission.mjs`
-# - `MAX_REQUEST`, `MAX_RESPONSE`, `UPSTREAM_MAX_CONCURRENCY` in `apps/web/server/utils/tenantTransport.ts`
+# - `MAX_REQUEST` and `MAX_RESPONSE` in `apps/web/server/utils/tenantTransport.ts`
 # - the session body queues (`acquireExternalBody`, `acquireInternalBody`) and 16 MiB bound in `deploy/shared/guard.mjs`
 # `deploy/` imports no app package, so `test_odoo_sizing.py` reads those source files and fails when any mirrored number drifts.
 WEB_DEFAULT_POOL_LIMITS: dict[str, tuple[int, int]] = {
@@ -106,16 +106,16 @@ WEB_DEFAULT_POOL_LIMITS: dict[str, tuple[int, int]] = {
     'heavy': (2, 8),
     'pdf': (1, 4),
 }
-WEB_UPSTREAM_MAX_CONCURRENCY_DEFAULT = 32
 WEB_MAX_REQUEST_MIB = 16
 WEB_MAX_RESPONSE_MIB = 32
 GUARD_MAX_REQUEST_MIB = 16
 # `guard.mjs` owns two full-body (16 MiB) session queues (`acquireExternalBody` and `acquireInternalBody`);
 # its third session queue (`acquireDemoBody`) is bounded by `DEMO_BODY_LIMIT` (8 KiB) and is negligible.
 GUARD_FULL_BODY_QUEUES = 2
-# Minimum Node.js runtime headroom kept inside the container limit on top of worst-case session pool buffers:
-# 128 MiB for the bare `node:http` guard process (4 credits = 128 MiB buffers fit a 256 MiB container, while
-# 7 credits = 224 MiB buffers require raising the limit to 384 MiB) and 256 MiB for the Nuxt/Nitro web process.
+# Minimum Node.js runtime headroom kept inside the container limit on top of worst-case admission buffers:
+# 128 MiB for the bare `node:http` guard process (4 session credits = 128 MiB buffers fit a 256 MiB container, while
+# 7 credits = 224 MiB buffers require raising the limit to 384 MiB) and 256 MiB for the Nuxt/Nitro web process
+# (all six pools' active credits: session plus the five default pools).
 GUARD_RUNTIME_HEADROOM_MIB = 128
 WEB_RUNTIME_HEADROOM_MIB = 256
 # Session pool sizing from Odoo HTTP workers: keep two workers outside the session pool for probes/health/non-session
@@ -825,8 +825,11 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     admission = compute_web_admission(workers)
     guard_buffers_mib = GUARD_FULL_BODY_QUEUES * admission.session_active * GUARD_MAX_REQUEST_MIB
     guard_required_mib = guard_buffers_mib + GUARD_RUNTIME_HEADROOM_MIB
-    web_buffers_mib = admission.session_active * (WEB_MAX_REQUEST_MIB + WEB_MAX_RESPONSE_MIB)
+    other_web_active = sum(active for pool, (active, _) in WEB_DEFAULT_POOL_LIMITS.items() if pool != 'session')
+    web_active_credits = admission.session_active + other_web_active
+    web_buffers_mib = web_active_credits * (WEB_MAX_REQUEST_MIB + WEB_MAX_RESPONSE_MIB)
     web_required_mib = web_buffers_mib + WEB_RUNTIME_HEADROOM_MIB
+    web_overcommit_mib = max(0, web_required_mib - assumptions.web_rss_mib)
 
     invariants = (
         {'name': 'connections_fit_pgbouncer',
@@ -864,10 +867,12 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
                    f'x {GUARD_MAX_REQUEST_MIB} MiB) + {GUARD_RUNTIME_HEADROOM_MIB} MiB runtime '
                    f'<= {assumptions.guard_mib} MiB guard limit'},
         {'name': 'web_buffers_fit',
-         'holds': web_required_mib <= assumptions.web_rss_mib,
-         'detail': f'{web_buffers_mib} MiB session buffers ({admission.session_active} x '
+         'holds': web_overcommit_mib == 0 or over_commit_allowed,
+         'detail': f'{web_buffers_mib} MiB all-pools buffers '
+                   f'(({admission.session_active} session + {other_web_active} other pools) x '
                    f'({WEB_MAX_REQUEST_MIB} + {WEB_MAX_RESPONSE_MIB}) MiB) + {WEB_RUNTIME_HEADROOM_MIB} MiB runtime '
-                   f'<= {assumptions.web_rss_mib} MiB web limit'},
+                   f'= {web_required_mib} MiB of {assumptions.web_rss_mib} MiB web limit, '
+                   f'over-commit {web_overcommit_mib} MiB, customer facing {assumptions.customer_facing}'},
     )
     failed = [item['name'] for item in invariants if not item['holds']]
     cause = (f'; the reservations exceed what this box holds: name fewer optional services in {SIZING_SERVICES_KEY} '

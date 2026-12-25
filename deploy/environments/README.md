@@ -186,4 +186,6 @@ Web and guard capacity keys (`NUXT_ODOO_POOL_*`, `NUXT_ODOO_MAX_CONCURRENCY` and
 are not set by hand in an environment env file: `deploy/odoo_sizing.py` computes the `session` pool and
 `NUXT_SESSION_CHECK_CONCURRENCY` from `LIWAN_BOX_PROFILE` into `sizing.env`, while the other five pools and
 `NUXT_ODOO_MAX_CONCURRENCY` keep their code defaults. `deploy/stack/render.py` refuses any env file that sets one of
-these keys, naming it, because the release passes the shared env file after `sizing.env`.
+these keys, naming it, because the release passes the shared env file after `sizing.env`. Capacity key names may
+appear in an env file only on a plain comment line with no quote or apostrophe before the key name; inline comments
+after a value and comment lines with an earlier quote fail closed.

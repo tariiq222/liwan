@@ -1018,17 +1018,38 @@ class TestWebAdmission(unittest.TestCase):
         self.assertEqual(odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10)).assumptions.guard_mib, 256)
 
     def test_web_buffers_invariant_refuses_an_undersized_web_container(self):
-        # At 7 credits: 7 * (16 + 32) = 336 MiB buffers + 256 MiB runtime = 592 MiB.
+        # All six pools share the web process: session active credits plus the 9 default active credits of the
+        # other five pools (2+2+2+2+1), each holding up to 16 MiB request + 32 MiB response (48 MiB) + 256 MiB runtime.
+        # e5_6ocpu_48g (7 session + 9 other = 16 credits): 16 * 48 + 256 = 1024 MiB, exactly the 1024 MiB limit.
         e5 = odoo_sizing.BOX_PROFILES['e5_6ocpu_48g']
-        for too_small in (512, 591):
-            with self.subTest(web_rss_mib=too_small), self.assertRaisesRegex(odoo_sizing.SizingError, 'web_buffers_fit'):
+        for too_small in (512, 1023):
+            with self.subTest(profile='e5_6ocpu_48g', web_rss_mib=too_small), \
+                    self.assertRaisesRegex(odoo_sizing.SizingError, 'web_buffers_fit'):
                 odoo_sizing.compute(e5.box, replace(e5.assumptions, web_rss_mib=too_small))
-        self.assertEqual(odoo_sizing.compute(e5.box, replace(e5.assumptions, web_rss_mib=592)).web_admission.session_active, 7)
+        e5_plan = odoo_sizing.plan_for_profile('e5_6ocpu_48g')
+        e5_inv = next(item for item in e5_plan.invariants if item['name'] == 'web_buffers_fit')
+        self.assertTrue(e5_inv['holds'])
+        self.assertIn('1024 MiB of 1024 MiB web limit, over-commit 0 MiB, customer facing True', e5_inv['detail'])
 
-        # At 4 credits (staging_12g): 4 * (16 + 32) = 192 MiB buffers + 256 MiB runtime = 448 MiB <= 512 MiB.
-        staging = odoo_sizing.BOX_PROFILES['staging_12g']
-        with self.assertRaisesRegex(odoo_sizing.SizingError, 'web_buffers_fit'):
-            odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10, web_rss_mib=447))
+        # jeddah_a1 (4 session + 9 other = 13 credits): 13 * 48 + 256 = 880 MiB <= 1024 MiB.
+        jeddah = odoo_sizing.BOX_PROFILES['jeddah_a1']
+        for too_small in (512, 879):
+            with self.subTest(profile='jeddah_a1', web_rss_mib=too_small), \
+                    self.assertRaisesRegex(odoo_sizing.SizingError, 'web_buffers_fit'):
+                odoo_sizing.compute(jeddah.box, replace(jeddah.assumptions, web_rss_mib=too_small))
+        self.assertEqual(odoo_sizing.compute(jeddah.box, replace(jeddah.assumptions, web_rss_mib=880))
+                         .web_admission.session_active, 4)
+        jeddah_inv = next(item for item in odoo_sizing.plan_for_profile('jeddah_a1').invariants
+                          if item['name'] == 'web_buffers_fit')
+        self.assertTrue(jeddah_inv['holds'])
+        self.assertIn('880 MiB of 1024 MiB web limit, over-commit 0 MiB, customer facing True', jeddah_inv['detail'])
+
+        # staging_12g (4 session + 9 other = 13 credits -> 880 MiB > 512 MiB web limit): allowed because it is
+        # not customer-facing (`customer_facing=False`), with a truthful detail naming the over-commit.
+        staging_plan = odoo_sizing.plan_for_profile('staging_12g', tenants=10)
+        staging_inv = next(item for item in staging_plan.invariants if item['name'] == 'web_buffers_fit')
+        self.assertTrue(staging_inv['holds'])
+        self.assertIn('880 MiB of 512 MiB web limit, over-commit 368 MiB, customer facing False', staging_inv['detail'])
 
     def test_web_admission_mirrors_the_web_and_guard_sources(self):
         # `deploy/` imports no web/guard code, so these mirrored defaults and byte bounds are checked directly
@@ -1052,8 +1073,6 @@ class TestWebAdmission(unittest.TestCase):
                          int(re.search(r'^const MAX_REQUEST = (\d+) \* 1024 \* 1024$', transport_text, re.M).group(1)))
         self.assertEqual(odoo_sizing.WEB_MAX_RESPONSE_MIB,
                          int(re.search(r'^const MAX_RESPONSE = (\d+) \* 1024 \* 1024$', transport_text, re.M).group(1)))
-        self.assertEqual(odoo_sizing.WEB_UPSTREAM_MAX_CONCURRENCY_DEFAULT,
-                         int(re.search(r'^const UPSTREAM_MAX_CONCURRENCY = .*?:\s*(\d+)$', transport_text, re.M).group(1)))
 
         guard_text = GUARD_JS.read_text(encoding='utf-8')
         session_queues = re.findall(r"^const (\w+) = createBodyAdmission\('session'\)$", guard_text, re.M)
