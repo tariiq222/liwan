@@ -683,7 +683,7 @@ class TestStatementActions(StatementCase):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestStatementLinks(StatementCase):
-    """Staff issue, replace and revoke the link with their right in the root company."""
+    """Staff manage the link with their right in the root company and, where the answer tells its address, in every branch."""
 
     @classmethod
     def setUpClass(cls):
@@ -707,6 +707,31 @@ class TestStatementLinks(StatementCase):
             'key': key, 'name_ar': key, 'name_en': key, 'type': 'built_in', 'permission_ids': [Command.set(permissions.ids)],
         })
 
+    def everywhere(self, role):
+        return {self.root: role, self.branch: role}
+
+    def set_policy(self, mode, company=None, inherits=None, role=None):
+        """Set the branch policy of ``company`` (the root), where the branch ``inherits`` takes ``role`` (the links role) from it."""
+        company = company or self.root
+        company.liwan_branch_access_mode = mode
+        self.env['liwan.access.branch.rule'].search([('company_id', '=', company.id)]).unlink()
+        if inherits:
+            self.env['liwan.access.branch.rule'].create({
+                'company_id': company.id, 'branch_id': inherits.id, 'inherit': True, 'role_ids': [Command.set((role or self.links_role).ids)],
+            })
+
+    def assert_told(self, told):
+        """Whether every route that tells the link's address answers it, or all of them refuse."""
+        for method, suffix in (('POST', ''), ('GET', ''), ('POST', '/rotate')):
+            response = self.link(method, self.customer, suffix)
+            if told:
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(response.json()['path'])
+            else:
+                self.assert_error(response, 403, 'link_access_required')
+                self.assertEqual(response.json()['details'], {'capability': 'finance.invoices.read'})
+                self.assertNotIn(self.branch.name, response.text)
+
     def staff(self, login, roles, home=None):
         """Sign in a new user who holds ``roles`` (company to role), working in ``home`` (the root by default)."""
         home = home or self.root
@@ -726,7 +751,7 @@ class TestStatementLinks(StatementCase):
         return self.api(method, f'{STAFF}/{customer.id}{suffix}', json=body if method != 'GET' else None)
 
     def test_a_link_is_issued_once_replaced_and_revoked(self):
-        self.staff('statement_staff', {self.root: self.links_role})
+        self.staff('statement_staff', self.everywhere(self.links_role))
         empty = {'customer_id': self.other_customer.id, 'issued_at': None, 'path': None}
         self.assertEqual(self.link().json(), empty)
         issued = self.link('POST')
@@ -747,12 +772,12 @@ class TestStatementLinks(StatementCase):
         self.assertEqual((opens(rotated['path']), self.link().json(), self.link('DELETE').json()), (404, empty, empty))
         self.assertEqual(self.link('POST', suffix='/rotate').status_code, 200, 'rotating issues a first link')
 
-    def test_the_right_counts_in_the_root_company_only(self):
+    def test_the_right_in_a_branch_alone_gives_no_link(self):
         self.staff('statement_branch', {self.branch: self.links_role}, home=self.branch)
         refused = [self.link(), self.link('POST'), self.link('POST', suffix='/rotate'), self.link('DELETE')]
         self.staff('statement_member', {self.branch: self.links_role, self.root: self.env.ref('liwan_core.role_employee')}, home=self.branch)
         refused.append(self.link('POST'))
-        self.staff('statement_no_invoices', {self.root: self.only_links_role})
+        self.staff('statement_no_invoices', self.everywhere(self.only_links_role))
         refused.append(self.link('POST'))
         for response in refused:
             self.assert_error(response, 403, 'link_access_required')
@@ -769,15 +794,78 @@ class TestStatementLinks(StatementCase):
         self.assertEqual(statement.company_id, self.root)
         self.assertEqual(self.link().json(), issued.json())
 
-    def test_a_system_administrator_issues_links_only_where_the_company_allows_it(self):
-        self.login_admin()
-        self.assert_error(self.link('POST'), 403, 'link_access_required')
-        self.set_options(system_admin_links=True)
-        response = self.link('POST')
+    def test_the_address_is_told_to_who_holds_the_right_in_the_root_and_in_every_branch(self):
+        employee = self.env.ref('liwan_core.role_employee')
+        people = {
+            'statement_outsider': {self.root: self.links_role},
+            'statement_member': {self.root: self.links_role, self.branch: employee},
+            'statement_granted': self.everywhere(self.links_role),
+            'statement_branch_only': {self.root: employee, self.branch: self.links_role},
+        }
+        for login, roles in people.items():
+            self.staff(login, roles, home=self.branch if login == 'statement_branch_only' else self.root)
+        for mode, inherits, told in (
+            ('isolated', None, {'statement_granted'}),
+            ('delegated', None, {'statement_granted'}),
+            ('inherited', self.branch, {'statement_granted', 'statement_member'}),
+            # The branch opted out of the inheritance.
+            ('inherited', None, {'statement_granted'}),
+        ):
+            self.set_policy(mode, inherits=inherits)
+            for login in people:
+                with self.subTest(mode=mode, inherits=bool(inherits), login=login):
+                    self.authenticate(login, f'{login}_pass_123')
+                    self.assert_told(login in told)
+
+    def test_a_branch_of_a_branch_counts_by_the_policy_of_the_branch_above_it(self):
+        lower = self.env['res.company'].create(branch_values('Links lower branch', self.branch))
+        self.staff('statement_upper', self.everywhere(self.links_role))
+        self.assert_told(False)
+        self.staff('statement_lower', {**self.everywhere(self.links_role), lower: self.env.ref('liwan_core.role_employee')})
+        self.assert_told(False)
+        self.set_policy('inherited', self.branch, inherits=lower)
+        self.assert_told(True)
+
+    def test_an_archived_branch_does_not_count(self):
+        self.staff('statement_archived', {self.root: self.links_role})
+        self.assert_told(False)
+        self.branch.active = False
+        self.assert_told(True)
+
+    def test_the_right_in_the_root_alone_revokes_a_link(self):
+        self.set_policy('isolated')
+        self.staff('statement_revoker', {self.root: self.links_role})
+        response = self.link('DELETE', self.customer)
         self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'customer_id': self.customer.id, 'issued_at': None, 'path': None})
+        self.assertFalse(self.statement.exists())
+
+    def test_a_system_administrator_is_told_the_address_only_where_every_company_allows_it(self):
+        admin = self.env.ref('liwan_core.role_system_admin')
+        self.staff('statement_root_admin', {self.root: admin})
+        self.staff('statement_admin', self.everywhere(admin))
+        self.assert_told(False)
+        self.set_options(system_admin_links=True)
+        self.assert_told(False)
+        self.env['liwan.payments.settings'].create({'company_id': self.branch.id, 'system_admin_links': True})
+        for mode in ('delegated', 'isolated'):
+            self.set_policy(mode)
+            for login, told in (('statement_admin', True), ('statement_root_admin', False)):
+                with self.subTest(mode=mode, login=login):
+                    self.authenticate(login, f'{login}_pass_123')
+                    self.assert_told(told)
+
+    def test_a_system_administrator_role_a_branch_inherits_counts_with_the_setting_of_the_branch(self):
+        admin = self.env.ref('liwan_core.role_system_admin')
+        self.staff('statement_central_admin', {self.root: admin, self.branch: self.env.ref('liwan_core.role_employee')})
+        self.set_options(system_admin_links=True)
+        self.set_policy('inherited', inherits=self.branch, role=admin)
+        self.assert_told(False)
+        self.env['liwan.payments.settings'].create({'company_id': self.branch.id, 'system_admin_links': True})
+        self.assert_told(True)
 
     def test_a_contact_a_missing_customer_and_another_companys_customer_get_no_link(self):
-        self.staff('statement_refusals', {self.root: self.links_role})
+        self.staff('statement_refusals', self.everywhere(self.links_role))
         contact = self.env['res.partner'].create({'name': 'Contact', 'parent_id': self.other_customer.id})
         foreign_company = self.env['res.company'].create(company_values('Links other root'))
         foreign = self.env['res.partner'].create({'name': 'Foreign', 'company_id': foreign_company.id})
@@ -789,7 +877,7 @@ class TestStatementLinks(StatementCase):
         self.assert_error(self.link('POST', None, '', token='x'), 422, 'unknown_field')
 
     def test_no_link_is_issued_while_the_portal_is_off_and_an_issued_one_can_be_revoked(self):
-        self.staff('statement_off', {self.root: self.links_role})
+        self.staff('statement_off', self.everywhere(self.links_role))
         self.set_options(statement_portal=False)
         self.assert_error(self.link('POST'), 409, 'statement_off')
         self.assert_error(self.link('POST', self.customer, '/rotate'), 409, 'statement_off')
@@ -797,7 +885,7 @@ class TestStatementLinks(StatementCase):
         self.assertFalse(self.statement.exists())
 
     def test_two_issues_at_the_same_moment_are_a_conflict(self):
-        self.staff('statement_race', {self.root: self.links_role})
+        self.staff('statement_race', self.everywhere(self.links_role))
         statement_model = type(self.env['liwan.payments.statement'])
 
         def lost(_records, _vals_list):

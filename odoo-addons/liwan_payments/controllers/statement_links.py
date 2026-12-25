@@ -13,6 +13,7 @@ from odoo.addons.liwan_payments.controllers.payer import FEATURE, reject_unknown
 from odoo.addons.liwan_payments.models.access_service import (
     INVOICES_READ,
     LINKS_MANAGE,
+    SETTINGS_MANAGE,
     SYSTEM_ADMIN,
 )
 from odoo.addons.liwan_payments.models.statement_service import (
@@ -26,8 +27,9 @@ from odoo.addons.liwan_payments.serializers.statement import dump_statement_link
 class StatementLinkController(http.Controller):
     """The statement link of a customer, for staff: see it, issue it, replace it, revoke it.
 
-    One link shows the invoices of the root company and all its branches, so the caller's right is checked in the root company
-    whatever company the session works in, and the work runs in the root company's environment.
+    One link shows the invoices of the root company and all its branches, so whoever is told its address holds the right in
+    the root company and in every active branch, whatever company the session works in. Revoking tells no address and needs
+    the right in the root company alone. The work runs in the root company's environment.
     """
 
     @http.route('/api/v1/payments/statements/<int:customer_id>', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -62,18 +64,21 @@ class StatementLinkController(http.Controller):
     @requires_capability(LINKS_MANAGE)
     def revoke_statement_link(self, customer_id, **payload):
         reject_unknown_fields(payload, set())
-        service, customer = self._authorized(customer_id)
+        service, customer = self._authorized(customer_id, tells_address=False)
         service._liwan_statement_revoke(customer, service.env.company)
         return dump_statement_link(customer.id, None, None)
 
     @classmethod
-    def _authorized(cls, customer_id):
-        """The payments service in the root company, for a caller who may manage statement links there, and the customer."""
+    def _authorized(cls, customer_id, *, tells_address=True):
+        """The payments service in the root company and the customer, for a caller who may manage statement links.
+
+        :param tells_address: whether the answer may hold the link's address, which every branch then decides too.
+        """
         root = request.env.company.root_id
-        if not cls._holds_authority(root):
+        if not cls._holds_authority(root, root) or (tells_address and not cls._holds_authority_in_branches(root)):
             raise ApiError(
                 403, 'link_access_required',
-                f"a statement link needs the {INVOICES_READ} capability in the root company, or its setting that lets a system administrator create links",
+                f"a statement link shows the root company and every branch: it needs the {INVOICES_READ} capability in each of them, or the setting of that company that lets a system administrator create links",
                 details={'capability': INVOICES_READ},
             )
         service = request.env['liwan.payments.service'].with_company(root)
@@ -87,24 +92,38 @@ class StatementLinkController(http.Controller):
             raise ApiError(422, 'contact_has_no_statement', "a contact of a customer has no statement of its own; use the customer's")
         return service, customer
 
-    @staticmethod
-    def _holds_authority(root):
-        """Whether the caller manages links in ``root`` and reads its invoices, or is a system administrator the company lets create links.
+    @classmethod
+    def _holds_authority_in_branches(cls, root):
+        """Whether the caller, a member of ``root``, holds the authority in every active branch below it.
 
-        The root's grants are read from the root's own session, so a right held in a branch alone never counts.
+        A branch the caller is no member of refuses too. A right in a branch counts when the branch policy gives it in a
+        session of the branch itself (a role held there, in every mode) or of a company above it (an inherited role).
+        """
+        access = request.env['liwan.access.service'].with_company(root)
+        companies = access._liwan_descendant_memberships() | root
+        return companies._all_branches_selected() and all(
+            any(cls._holds_authority(company, session) for session in company.parent_ids & companies)
+            for company in companies - root
+        )
+
+    @staticmethod
+    def _holds_authority(company, session):
+        """Whether the caller, working in ``session``, manages links in ``company`` and reads its invoices, or is a system
+        administrator ``company`` lets create links: that setting is each company's own, as for the link of one invoice.
         """
         user = request.env.user
-        if root not in user.company_ids:
+        if session not in user.company_ids:
             return False
-        access = request.env['liwan.access.service'].with_company(root)
+        access = request.env['liwan.access.service'].with_context(allowed_company_ids=(session | company).ids)
 
         def holds(key):
-            return access._liwan_has_capability(user, key, company=root)
+            return access._liwan_has_capability(user, key, company=company)
         if not holds(LINKS_MANAGE):
             return False
-        # The capability first: only a settings manager, as a system administrator is, may read the settings row.
+        # The capabilities first: only a settings manager may read the settings row.
         return holds(INVOICES_READ) or (
-            holds(SYSTEM_ADMIN) and access.env['liwan.payments.settings']._liwan_system_admin_links(root)
+            holds(SYSTEM_ADMIN) and holds(SETTINGS_MANAGE)
+            and access.env['liwan.payments.settings']._liwan_system_admin_links(company)
         )
 
     @classmethod

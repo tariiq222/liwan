@@ -357,8 +357,14 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
   credit" below).
 - Cards. A new card is saved only where `statement_cards` is on and an enabled gateway of the root company keeps cards with
   a publishable key; removing one always works, at the gateway first (`card_not_removed` keeps it here).
-- Staff. The four staff routes need `payments.links.manage` and `finance.invoices.read` in the root company, whatever
-  company the session works in, or a system administrator there with `system_admin_links` on. A contact is refused.
+- Staff. Reading, issuing and replacing a link tell its address, which shows the root company and every branch. They need
+  the right in the root company and in each active branch, whatever company the session works in. The right in a company is
+  `payments.links.manage` with `finance.invoices.read`, or a system administrator there while that company's own
+  `system_admin_links` is on: the root's setting does not cover a branch. A branch counts whether or not it has rows of
+  the customer, and one the person is no member of refuses. The live branch policy decides: a role held in the branch
+  counts in every mode, a role of the parent only in `inherited` mode where the branch inherits it. An archived branch does
+  not count, since nobody works in it, though the link still shows its rows. Revoking tells no address and needs the right in
+  the root company alone. A contact is refused.
 
 ### Whose row it is
 
@@ -603,7 +609,7 @@ Statement portal, under `/api/v1/public/payments/statements/<id>` with the token
 
 Its staff side, behind `payments.enabled` and `payments.links.manage`: `GET`, `POST`, `DELETE
 /api/v1/payments/statements/<customer id>` and `POST .../rotate` — `{customer_id, issued_at, path}`; 403
-`link_access_required`, 409 `statement_off` or `conflict`, 422 `contact_has_no_statement`.
+`link_access_required` (a right missing in the root company or, but for `DELETE`, in an active branch), 409 `statement_off` or `conflict`, 422 `contact_has_no_statement`.
 
 Gateways, behind `payments.enabled` and the sensitive capability `payments.providers.manage`
 (granted to `system_admin`):
