@@ -29,7 +29,7 @@ const House = 'i-lucide-house'
 /** Rail module id; applications declare theirs in their manifest, the foundation adds home and settings. */
 export type NavGroup = string
 export type ShellModule = string
-export interface NavItem { to: string; labelKey: string; icon: AppIcon; shortcut: string; goKey?: string; group?: NavGroup; module?: ShellModule; capability: string; anyCapabilities?: string[]; feature?: string; rootOnly?: boolean; saasOnly?: boolean }
+export interface NavItem { to: string; labelKey: string; icon: AppIcon; shortcut: string; goKey?: string; group?: NavGroup; module?: ShellModule; capability: string; anyCapabilities?: string[]; capabilityPaths?: Readonly<Record<string, string>>; feature?: string; rootOnly?: boolean; saasOnly?: boolean }
 
 /** Search-page and go-key shortcuts of the foundation settings pages, by path (unique with the applications' nav shortcuts). */
 const SETTINGS_KEYS: Readonly<Record<string, { shortcut: string; goKey?: string }>> = {
@@ -54,6 +54,7 @@ function settingsNavItems(): NavItem[] {
       to: part.navTo ?? to,
       labelKey: part.labelKey, icon: part.icon, capability: part.capability,
       ...(part.anyCapabilities ? { anyCapabilities: part.anyCapabilities } : {}),
+      ...(part.capabilityPaths ? { capabilityPaths: part.capabilityPaths } : {}),
       ...(part.feature ? { feature: part.feature } : {}),
       ...(part.rootOnly ? { rootOnly: part.rootOnly } : {}),
       ...(part.saasOnly ? { saasOnly: part.saasOnly } : {}),
@@ -84,6 +85,10 @@ export function featureForRailModule(id: string | undefined): string | null | un
 }
 const COMMERCIAL_CAPABILITIES: readonly string[] = CUSTOMER_COMMERCIAL_CAPABILITIES
 
+/** Target path whose route gate governs a capability: an aggregator override when declared, else the entry's own path. */
+const capabilityTargetPath = (capability: string, fallbackPath: string | undefined, capabilityPaths?: Readonly<Record<string, string>>) =>
+  capabilityPaths?.[capability] ?? fallbackPath
+
 /** Whether the identity may see a nav or context target: the customer commercial capabilities are derived and flag-gated. */
 function navAllowed(identity: AccessIdentity, capability: string, to?: string, feature?: string): boolean {
   return COMMERCIAL_CAPABILITIES.includes(capability)
@@ -101,8 +106,9 @@ export function useNav(identity: AccessIdentity): NavItem[] {
     if (item.rootOnly && !isRootCompanySession(identity)) return false
     if (item.saasOnly && !isCustomerCommercialEnabled()) return false
     if (item.capability === 'liwan.internal') return internalAccess(item)
-    return navAllowed(identity, item.capability, item.to, item.feature)
-      || (item.anyCapabilities ?? []).some(key => navAllowed(identity, key, item.to, item.feature))
+    return [item.capability, ...(item.anyCapabilities ?? [])].some(key =>
+      navAllowed(identity, key, capabilityTargetPath(key, item.to, item.capabilityPaths), item.feature),
+    )
   })
 }
 
@@ -155,6 +161,7 @@ export interface ShellContextLink {
   to: RouteLocationRaw
   capability: string
   anyCapabilities?: string[]
+  capabilityPaths?: Readonly<Record<string, string>>
   decision?: true
   feature?: string
   active?: boolean
@@ -209,8 +216,9 @@ export function visibleSettingsPages(identity?: AccessIdentity): VisibleSettings
         .filter(part => {
           if (identity === undefined) return true
           const path = partNavPath(page, part)
-          return navAllowed(identity, part.capability, path, part.feature)
-            || (part.anyCapabilities ?? []).some(key => navAllowed(identity, key, path, part.feature))
+          return [part.capability, ...(part.anyCapabilities ?? [])].some(key =>
+            navAllowed(identity, key, capabilityTargetPath(key, path, part.capabilityPaths), part.feature),
+          )
         }),
     }))
     .filter(({ parts }) => parts.length > 0)
@@ -255,8 +263,12 @@ export function visibleSettingsDomains(identity?: AccessIdentity): VisibleSettin
  */
 function openingCapability(identity: AccessIdentity | undefined, page: SettingsPage, part: AppSettingsPart): string {
   const path = partNavPath(page, part)
-  if (!identity || navAllowed(identity, part.capability, path, part.feature)) return part.capability
-  return (part.anyCapabilities ?? []).find(key => navAllowed(identity, key, path, part.feature)) ?? part.capability
+  if (!identity || navAllowed(identity, part.capability, capabilityTargetPath(part.capability, path, part.capabilityPaths), part.feature)) {
+    return part.capability
+  }
+  return (part.anyCapabilities ?? []).find(key =>
+    navAllowed(identity, key, capabilityTargetPath(key, path, part.capabilityPaths), part.feature),
+  ) ?? part.capability
 }
 
 const DOMAIN_GROUP_KEYS: Readonly<Record<SettingsDomainGroup, string>> = {
@@ -283,13 +295,16 @@ function settingsContextLinks(_path: string | undefined, identity?: AccessIdenti
         .filter(other => other.id !== domain.id && withinPaths.some(own => other.prefix.startsWith(`${own}/`)))
         .map(other => other.prefix),
     )]
+    const capability = openingCapability(identity, first.page, firstPart)
+    const capabilityPath = firstPart.capabilityPaths?.[capability]
     return {
       id: `settings-${domain.id}`,
       labelKey,
       icon: domain.icon,
       tint: domain.tint,
       to,
-      capability: openingCapability(identity, first.page, firstPart),
+      capability,
+      ...(capabilityPath ? { capabilityPaths: { [capability]: capabilityPath } } : {}),
       ...(firstPart.feature ? { feature: firstPart.feature } : {}),
       group: DOMAIN_GROUP_KEYS[domain.group],
       within: withinPaths[0],
@@ -319,6 +334,8 @@ export function contextLinksForModule(module: ShellModule, identity: AccessIdent
   return resolveContextLinks(module, path, identity).filter((link) => {
     if (link.decision && !mayDecide(identity)) return false
     const linkPath = typeof link.to === 'string' ? link.to : link.to.path
-    return [link.capability, ...(link.anyCapabilities ?? [])].some(capability => navAllowed(identity, capability, linkPath, link.feature))
+    return [link.capability, ...(link.anyCapabilities ?? [])].some(capability =>
+      navAllowed(identity, capability, capabilityTargetPath(capability, linkPath, link.capabilityPaths), link.feature),
+    )
   })
 }

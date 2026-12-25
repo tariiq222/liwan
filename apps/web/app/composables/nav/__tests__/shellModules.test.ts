@@ -328,6 +328,44 @@ describe('contextual module links', () => {
     expect(contextLinksForModule('settings', chatOnly).map(link => link.id)).toEqual(['settings-messaging'])
   })
 
+  it('keeps read-only tenant finance/hr aggregator capabilities out of messaging and system while keeping access audit open', () => {
+    const readOnlyFinanceSetup = {
+      capabilities: ['finance.setup.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: [], read_only: true },
+    }
+    expect(visibleSettingsPages(readOnlyFinanceSetup)).toEqual([])
+    expect(visibleSettingsDomains(readOnlyFinanceSetup)).toEqual([])
+    expect(contextLinksForModule('settings', readOnlyFinanceSetup)).toEqual([])
+    expect(useNav(readOnlyFinanceSetup).map(item => item.to)).not.toContain('/settings/messaging?tab=reminders#reminders')
+
+    const readOnlyFinanceAudit = {
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: [], read_only: true },
+    }
+    expect(visibleSettingsPages(readOnlyFinanceAudit)).toEqual([])
+    expect(visibleSettingsDomains(readOnlyFinanceAudit)).toEqual([])
+    expect(contextLinksForModule('settings', readOnlyFinanceAudit)).toEqual([])
+    expect(useNav(readOnlyFinanceAudit).map(item => item.to)).not.toContain('/settings/system?tab=audit#audit')
+
+    const readOnlyHrAudit = {
+      capabilities: ['hr.payroll.audit.read'],
+      platform: { readable_features: ['hr.enabled', 'hr.payroll'], writable_features: [], read_only: true },
+    }
+    expect(visibleSettingsPages(readOnlyHrAudit)).toEqual([])
+    expect(visibleSettingsDomains(readOnlyHrAudit)).toEqual([])
+    expect(contextLinksForModule('settings', readOnlyHrAudit)).toEqual([])
+    expect(useNav(readOnlyHrAudit).map(item => item.to)).not.toContain('/settings/system?tab=audit#audit')
+
+    const readOnlyAccessAudit = {
+      capabilities: ['access.audit.read'],
+      platform: { readable_features: [], writable_features: [], read_only: true },
+    }
+    expect(visibleSettingsPages(readOnlyAccessAudit).find(entry => entry.page.id === 'system')?.parts.map(part => part.id)).toEqual(['audit'])
+    expect(visibleSettingsDomains(readOnlyAccessAudit).map(entry => entry.domain.id)).toEqual(['team', 'system'])
+    expect(contextLinksForModule('settings', readOnlyAccessAudit).map(link => link.id)).toEqual(['settings-team', 'settings-system'])
+    expect(useNav(readOnlyAccessAudit).map(item => item.to)).toContain('/settings/system?tab=audit#audit')
+  })
+
   it('lists the billing domain in the settings sidebar only where the commercial flag is on', () => {
     const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage'], is_root_company: true }
     expect(contextLinksForModule('settings', settingsAdmin, '/subscription').map(link => link.id)).not.toContain('settings-billing')

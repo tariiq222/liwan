@@ -68,14 +68,14 @@ export function isCustomerCommercialEnabled(): boolean {
   } catch { return false }
 }
 
-type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[]]
+type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[], capabilityPaths?: Readonly<Record<string, string>>]
 const FOUNDATION_RETURN_TO = ['/', '/account', '/search', '/notifications']
 /** The destinations of a settings page's parts: a part with its own or full list page opens it, a card opens the page. */
 function pageDestinations(pages: readonly SettingsPage[]): Destination[] {
   const commercialOn = isCustomerCommercialEnabled()
   return pages.flatMap(page => page.parts
     .filter(part => !part.saasOnly || commercialOn)
-    .map((part): Destination => [part.to ?? part.within ?? page.to, part.capability]))
+    .map((part): Destination => [part.to ?? part.within ?? page.to, part.capability, undefined, part.capabilityPaths]))
 }
 const settingsPage = (id: string) => settingsPages().filter(page => page.id === id)
 /** Application landings in rail order, then team settings, then the landings that sort after settings, the applications' settings pages, then company, integrations, messaging and system settings. */
@@ -147,8 +147,9 @@ export function planDenialCode(identity: AccessIdentity, path: string): 'feature
 }
 /** The first destination the identity may open: its own right, or one of the alternatives it declares. */
 export function firstAllowedPath(identity: AccessIdentity): string {
-  const opened = destinations().find(([path, capability, anyCapabilities]) => (
-    (canReach(identity, capability, path) || (anyCapabilities ?? []).some(key => canReach(identity, key, path)))
+  const opened = destinations().find(([path, capability, anyCapabilities, capabilityPaths]) => (
+    (canReach(identity, capability, capabilityPaths?.[capability] ?? path)
+      || (anyCapabilities ?? []).some(key => canReach(identity, key, capabilityPaths?.[key] ?? path)))
     && canReachPath(identity, path)
   ))
   return opened?.[0] ?? '/account'
@@ -222,12 +223,17 @@ export function requiredCapabilityForPath(path: string): string | null {
     .sort((a, b) => b[0].length - a[0].length)[0]?.[1] ?? null
 }
 /** The cards of a settings page when `path` is that page itself: it opens for anyone who may see one of them. */
-function settingsCardsOpeningPage(path: string): string[] | null {
-  const page = settingsPageForPath(path)
-  if (!page || normalizedPath(path) !== page.to) return null
+function settingsCardsOpeningPage(path: string): Array<{ capability: string; path: string }> | null {
+  const normalized = normalizedPath(path)
+  const page = settingsPageForPath(normalized)
+  if (!page || normalized !== page.to) return null
   const commercialOn = isCustomerCommercialEnabled()
   const cards = page.parts.filter(part => part.to === undefined && (!part.saasOnly || commercialOn))
-  return cards.length ? cards.flatMap(({ capability, anyCapabilities }) => [capability, ...(anyCapabilities ?? [])]) : null
+  return cards.length
+    ? cards.flatMap(({ capability, anyCapabilities, capabilityPaths }) =>
+        [capability, ...(anyCapabilities ?? [])].map(key => ({ capability: key, path: capabilityPaths?.[key] ?? normalized })),
+      )
+    : null
 }
 /**
  * Route-level gate. A path with a capability rule goes through `canReach`; a path an application
@@ -255,7 +261,7 @@ export function canReachPath(identity: AccessIdentity, path: string): boolean {
   if (rule?.anyCapabilities && !rule.anyCapabilities.some(key => hasCapability(identity, key))) return false
   if (rule?.requiredCapabilities && !rule.requiredCapabilities.every(key => canReach(identity, key))) return false
   const cards = settingsCardsOpeningPage(normalized)
-  if (cards) return cards.some(capability => canReach(identity, capability, normalized))
+  if (cards) return cards.some(({ capability, path: target }) => canReach(identity, capability, target))
   const capability = requiredCapabilityForPath(normalized)
   if (capability) return canReach(identity, capability, normalized, feature)
   const manifest = manifestForPath(normalized)

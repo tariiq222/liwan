@@ -15,7 +15,7 @@ import {
   visibleSettingsGroups,
 } from '../settingsSections'
 import { isContextLinkActive } from '../../useShellNavigation'
-import { canReachPath, requiredCapabilityForPath } from '../../../utils/accessPolicy'
+import { canReachPath, firstAllowedPath, requiredCapabilityForPath } from '../../../utils/accessPolicy'
 import { appManifests, withManifests } from '../../../modules/manifests'
 import type { AppManifest } from '../../../modules/types'
 
@@ -192,6 +192,34 @@ describe('settings pages', () => {
     }
     expect(canReachPath(hrPayrollAuditOn, '/settings/system')).toBe(true)
     expect(canReachPath({ capabilities: ['hr.payroll.audit.read'], platform: { readable_features: ['hr.enabled'], writable_features: ['hr.enabled'] } }, '/settings/system')).toBe(false)
+
+    // Read-only tenant: Finance/HR settings & audit pages are write-gated, so aggregator routes stay closed while Access audit stays open.
+    const readOnlyFinanceSetup = {
+      capabilities: ['finance.setup.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: [], read_only: true },
+    }
+    expect(canReachPath(readOnlyFinanceSetup, '/settings/messaging')).toBe(false)
+    expect(firstAllowedPath(readOnlyFinanceSetup)).toBe('/account')
+
+    const readOnlyFinanceAudit = {
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: [], read_only: true },
+    }
+    expect(canReachPath(readOnlyFinanceAudit, '/settings/system')).toBe(false)
+    expect(firstAllowedPath(readOnlyFinanceAudit)).toBe('/account')
+
+    const readOnlyHrAudit = {
+      capabilities: ['hr.payroll.audit.read'],
+      platform: { readable_features: ['hr.enabled', 'hr.payroll'], writable_features: [], read_only: true },
+    }
+    expect(canReachPath(readOnlyHrAudit, '/settings/system')).toBe(false)
+    expect(firstAllowedPath(readOnlyHrAudit)).toBe('/account')
+
+    const readOnlyAccessAudit = {
+      capabilities: ['access.audit.read'],
+      platform: { readable_features: [], writable_features: [], read_only: true },
+    }
+    expect(canReachPath(readOnlyAccessAudit, '/settings/system')).toBe(true)
   })
 
   it('registers the storage page as a company-administration system part', () => {

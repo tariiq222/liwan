@@ -75,7 +75,7 @@ const MESSAGING: SettingsPage = {
   id: 'messaging', labelKey: 'settings.domains.messaging.title', icon: 'i-lucide-mail', to: '/settings/messaging', within: '/settings/messaging',
   domain: 'messaging', tint: 'emerald',
   parts: [
-    { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', icon: 'i-lucide-bell-ring', capability: 'finance.setup.read', anyCapabilities: MESSAGING_REMINDER_CAPABILITIES },
+    { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', icon: 'i-lucide-bell-ring', capability: 'finance.setup.read', anyCapabilities: MESSAGING_REMINDER_CAPABILITIES, capabilityPaths: { 'finance.setup.read': '/settings/apps/finance' } },
     { id: 'mail', labelKey: 'settings.mail.title', icon: 'i-lucide-mail-check', capability: 'mail.domain.manage', saasOnly: true },
     { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', within: '/settings/integrations/communications' },
     { id: 'messaging-general', labelKey: 'settings.domains.messaging.tabs.settings', icon: 'i-lucide-sliders-horizontal', capability: 'chat.settings.manage', anyCapabilities: ['inbox.automation.manage'] },
@@ -111,7 +111,17 @@ const SYSTEM: SettingsPage = {
     // The export belongs to the root company: a branch session never sees the entry (`rootOnly`) and a direct link shows why.
     { id: 'export', labelKey: 'settings.tenantExport.title', icon: 'i-lucide-archive', capability: 'tenant.export', within: '/settings/system/export', rootOnly: true },
     // Kept after `maintenance` so maintenance booking sub-routes continue resolving their required capability to `settings.maintenance.manage`.
-    { id: 'audit', labelKey: 'settings.domains.system.tabs.audit', icon: 'i-lucide-scroll-text', capability: 'access.audit.read', anyCapabilities: ['finance.audit.read', 'hr.payroll.audit.read'] },
+    {
+      id: 'audit',
+      labelKey: 'settings.domains.system.tabs.audit',
+      icon: 'i-lucide-scroll-text',
+      capability: 'access.audit.read',
+      anyCapabilities: ['finance.audit.read', 'hr.payroll.audit.read'],
+      capabilityPaths: {
+        'finance.audit.read': '/settings/apps/finance/audit',
+        'hr.payroll.audit.read': '/settings/apps/hr/audit',
+      },
+    },
   ],
   groups: [
     { id: 'storage', labelKey: 'settings.domains.system.tabs.storage', parts: ['storage', 'export'] },
