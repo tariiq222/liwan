@@ -1,7 +1,8 @@
-# systemd unit that backs up every active tenant once per start (python3 -B -m deploy.backup.schedule): an hourly capture of each tenant
+# systemd unit that backs up every active tenant once per start (python3 -B -m deploy.backup.schedule): a capture of the `hourly` kind of each tenant
 # the published registry still binds (and a daily one in the 02:00 UTC hour), then the retention prune, then a freshness check against
 # the one hour RPO. A failure raises backup_failed or backup_stale through deploy/alerts.py and the run exits 1. liwan-tenant-backup.timer
-# starts it every hour. There is no point-in-time recovery: the stated target is one hour of data loss.
+# starts it every 30 minutes, so the worst case is 30 minutes plus the capture. There is no point-in-time recovery: the stated target
+# is one hour of data loss.
 #
 # Example, not an installer. Adjust the /opt/liwan/current prefix to the host; keep the shape. Install:
 #   install -m 0644 deploy/control-plane/liwan-tenant-backup.service deploy/control-plane/liwan-tenant-backup.timer /etc/systemd/system/

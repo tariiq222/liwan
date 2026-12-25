@@ -5,7 +5,7 @@ import { runEffectChild, type EffectRunOptions } from './admin-password-runner.j
 
 const allowed = new Set(['database_invalid', 'profile_invalid', 'script_failed'])
 /** The effect writes a few rows and commits; a minute covers the container start. */
-const TENANT_STATUS_TIMEOUT_MS = 180_000
+export const TENANT_STATUS_TIMEOUT_MS = 180_000
 
 /**
  * Runs tools/shared_saas_lifecycle/tenant_status_effect.py for one provisioned tenant: sets its Odoo profile

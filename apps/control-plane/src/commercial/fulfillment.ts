@@ -13,6 +13,7 @@ import { enqueueReconfigureJob } from '../shared/job-store.js'
 import type { Config } from '../config.js'
 import type { RegistryActor } from '../shared/registry-store.js'
 import { onboardSharedTenant, quarantinedOnboardingSql } from '../shared/onboarding.js'
+import { maintenanceOpenSql } from '../shared/workspace-maintenance-read.js'
 import { commercialEnrollmentActor } from '../shared/commercial-enrollment-authority.js'
 import { enqueueOutbox } from './outbox.js'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
@@ -303,9 +304,15 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         }
         const renewalFromTrial=order.kind==='renewal' && !order.subscription_target && order.applied_revision_id===order.target_revision_id
         if(order.subscription_target!==order.target_revision_id && !renewalFromTrial && !catalogFollowMayDeliver(order))throw Error('stale_target')
-        const binding=await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true FOR SHARE',[order.tenant_id])
-        if(!binding.rowCount)throw Error('tenant_unavailable')
-        const b=binding.rows[0]
+        // Locked whatever its state: a publication under way is waited for, and the maintenance read next belongs to the route read here.
+        const b=(await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 FOR SHARE',[order.tenant_id])).rows[0]
+        if(!b?.enabled){
+          if(!(await client.query(`SELECT 1 WHERE ${maintenanceOpenSql('$1')}`,[order.tenant_id])).rowCount)throw Error('tenant_unavailable')
+          // Closed for maintenance: the order waits as it is. No attempt is counted, so however long it lasts the order is neither failed nor refunded for it.
+          await client.query("UPDATE commercial_outbox SET payload=payload||jsonb_build_object('reason','workspace_maintenance') WHERE id=$1",[row.id])
+          await releaseOutbox(client,row.id)
+          return {order_id:order.id as string,reason:'workspace_maintenance'}
+        }
         const operation=randomUUID()
         const effect=await client.query(`INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,$3)
           ON CONFLICT(order_id) DO UPDATE SET order_id=EXCLUDED.order_id RETURNING operation_id`,[randomUUID(),order.id,operation])
