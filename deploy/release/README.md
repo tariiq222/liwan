@@ -495,9 +495,9 @@ Absence cannot be proven at all when the volume or the cluster is lost or was ma
 
 - Put an empty one in its place, and the next prune or run removes it and finishes: `mkdir -p '<the .pre path the log names>'`, or
   `CREATE DATABASE "<the liwan_pre_ name the log names>"` through `docker exec ... psql` as in the next section, in the container the log
-  names beside the copy (when the log says that another session names the copy, wait for that session instead): `<LIWAN_RELEASE_PROJECT>-db-1` for a workspace, `liwan-control-control-db-1` for `liwan_control`. In the other container it changes nothing and
-  leaves a stray database there. An attempt notes in the record where it saw a copy before it drops it, so each copy the log names is put in place once at most, one
-  after the other or together. After `incomplete`, or at the end of a rollback, this is the only way, because `run.json` is never deleted by hand.
+  names beside the copy: `<LIWAN_RELEASE_PROJECT>-db-1` for a workspace, `liwan-control-control-db-1` for `liwan_control`. In the other container it changes nothing and
+  leaves a stray database there. When the record or the run has no `stores`, an attempt does not know what the one before it dropped: put an empty one in
+  place of every copy it names, databases and folders, before you run the command again. After `incomplete`, or at the end of a rollback, this is the only way, because `run.json` is never deleted by hand.
 - Otherwise drop what is left and remove the record by hand: steps 1 to 4 of "A damaged grace record".
 
 ### A damaged grace record

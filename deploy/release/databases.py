@@ -170,14 +170,13 @@ def proven_absent(path: Path, store: Path, recorded: int | None) -> bool:
     return False
 
 
-def folder_with(copy: Path, inode: int | None = None) -> int | None:
-    """The inode number of the folder that holds ``copy``; None when it is not seen in it, is not the one with the number ``inode``, or
-    the folder is a link, whose own number says nothing."""
+def store_of(copy: Path, inode: int) -> int | None:
+    """The inode number of the folder that holds ``copy``; None when the copy with the inode number ``inode`` is not seen in it."""
     try:
-        seen, folder = copy.lstat().st_ino, copy.parent.lstat()
+        seen = copy.lstat().st_ino
     except FileNotFoundError:
         return None
-    return folder.st_ino if inode in (None, seen) and not stat.S_ISLNK(folder.st_mode) else None
+    return copy.parent.lstat().st_ino if seen == inode else None
 
 
 def look_up_sql(database: str) -> str:

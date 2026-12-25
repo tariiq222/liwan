@@ -6337,18 +6337,6 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
         self.assertFalse((folder / 'tenant_one.pre').exists() or self.pool.grace.exists())
 
-    def test_a_record_without_its_stores_does_not_note_the_link_a_folder_became(self):
-        folder, moved = self.expired(), self.root.resolve() / 'moved'
-        self.damage_the_grace_record(lambda record: record.pop('stores'))
-        folder.rename(moved)
-        folder.symlink_to(moved)
-        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
-        self.assertNotIn('filestore', self.grace()['stores'])
-        folder.unlink()
-        moved.rename(folder)
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse((folder / 'tenant_one.pre').exists() or self.pool.grace.exists())
-
     def test_a_volume_that_was_moved_and_linked_still_loses_its_expired_copies(self):
         self.committed()
         self.pass_hours(24)
@@ -6510,37 +6498,10 @@ class ReleaseTest(unittest.TestCase):
                 self.damage_the_grace_record(lambda record: record.pop('stores'))
                 if missing:
                     shutil.rmtree(folder / 'tenant_one.pre')
-                    self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)  # drops what it sees, and notes where
-                    self.assertEqual(sorted(self.grace()['stores']), ['control', 'tenants'])
                     self.assert_nothing_is_forgotten(r'tenant_one.pre \(copy_not_proven_gone: ')
                 else:
                     self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
                     self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
-
-    def test_a_record_without_its_stores_ends_when_each_copy_the_log_names_is_put_in_place_once(self):
-        """An attempt remembers where it saw what it dropped, so the next one names only what was never found."""
-        for missing in (('tenant_one.pre',), ('tenant_one.pre', 'tenant_two.pre'), ('tenant_one', 'liwan_control'), ('tenant_one', 'tenant_two.pre')):
-            with self.subTest(missing=missing):
-                self.setUp()
-                self.two_tenants()
-                folder = self.expired()
-                self.damage_the_grace_record(lambda record: record.pop('stores'))
-                for name in missing:
-                    if name.endswith('.pre'):
-                        shutil.rmtree(folder / name)
-                    else:
-                        self.postgres.databases.discard(databases.snapshot_name(name))
-                for _attempt in range(len(missing) + 1):
-                    if self.prune_snapshots() == release.EXIT_OK:
-                        break
-                    named = [name for name in missing if (f'/{name} (' if name.endswith('.pre') else f'{databases.snapshot_name(name)} (') in self.last_detail()]
-                    self.assertTrue(named, self.last_detail())
-                    if named[0].endswith('.pre'):  # one at a time, the hardest way to follow the README
-                        (folder / named[0]).mkdir()
-                    else:
-                        self.postgres.databases.add(databases.snapshot_name(named[0]))
-                self.assertEqual(self.result(), f'pruned the snapshots of {OLD}')
-                self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases() or list(folder.glob('*.pre')))
 
     def test_a_commit_that_keeps_nothing_and_does_not_find_a_copy_is_incomplete_until_the_way_out(self):
         self.append_config(f'{release.GRACE_HOURS_KEY}=0')
@@ -8177,7 +8138,7 @@ class ReleaseTest(unittest.TestCase):
         self.assert_rolled_back_without_a_copy()
 
     KILLED_IN = (release.Releaser.snapshot, release.Releaser.note_stores, release.Releaser.restore, release.Releaser.swap_back,
-                 release.Releaser.remove_unfinished_copies, release.Releaser.drop_snapshots, release.Releaser.drop_snapshot_database, release.Releaser.drop_filestore_copy,
+                 release.Releaser.remove_unfinished_copies, release.Releaser.drop_snapshots, release.Releaser.drop_snapshot_database,
                  release.Releaser.clear_run, databases.sync_filestore_copy, databases.restore_filestore, databases.remove_filestore_copy,
                  databases.remove_tree)
 
