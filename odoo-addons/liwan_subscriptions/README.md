@@ -330,7 +330,7 @@ invoice to its ordinary pay link, and the coverage moves only when the bridge re
 | State | Meaning | Leaves it |
 | --- | --- | --- |
 | null | not a candidate | an invoice of a renewal is reported: `due` |
-| `due` | waits for its charge | voided: null; claimed: `requested`; settled, not active or renewal stopped: `skipped` |
+| `due` | waits for its charge | voided: null; claimed: `requested`; settled, not active, renewal stopped, or covered by a cheque (the bridge): `skipped` |
 | `requested` | claimed and committed, then the service is called | an attempt exists: `pending`; a passing refusal (`busy`, another payment on its way): `due`; any other refusal: `skipped`; no invoice left: null; an earlier invoice is gone (`invoice_missing`): `unknown` |
 | `pending` | an attempt waits for its outcome | `paid`, `failed` or `unknown` |
 | `paid` | the attempt paid | final |

@@ -106,6 +106,9 @@ The pause of the grace ends with the billed period at the latest; the pause of a
   it: none now). Such a cheque pauses its own day only.
 - A cheque of less than the open amount leaves the invoice partly paid and pauses nothing: no one promised the rest. A card, a
   transfer and cash never pause.
+- **The saved card.** A renewal that a cheque covers is not charged to the customer's saved card: its automatic charge is
+  `skipped` (`already_paid`) as soon as the cheque is seen, also while the outward door or Payments is closed, and it stays so when the
+  cheque bounces. Only a new invoice of the period (a void and a reissue) queues it again. An attempt already made is followed to its end.
 - The clock goes on the day after the last day of the pause, or on the day the cheque bounced, was cancelled or lost its
   allocation. The customer then gets the ordinary notice of the state with the new date; a cheque gone on the day it came
   moves no date and sends nothing.

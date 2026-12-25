@@ -13,6 +13,7 @@ from odoo import fields, models
 from .account_move import TIMERS_CRON, awaited_until
 from odoo.addons.liwan_subscriptions.models import gate
 from odoo.addons.liwan_subscriptions.models.gated import GatedMixin
+from odoo.addons.liwan_subscriptions.models.subscription_charge import DUE, SKIPPED
 from odoo.addons.liwan_subscriptions.models.subscription_timers import (
     AWAIT_INVOICE,
     END_SUSPENSION,
@@ -69,6 +70,9 @@ class LiwanSubscription(models.Model):
             self.env.ref(TIMERS_CRON)._trigger()
             return
         today = self._liwan_today(self.company_id)
+        if cheques and charge.autocharge_state == DUE:
+            # As the payments service answers for a settled invoice, but kept when the cheque goes before the card was tried.
+            charge._liwan_autocharge_write(SKIPPED, 'already_paid')
         waits_until = min(map(awaited_until, cheques), default=None)
         if waits_until and self.status != 'suspended':
             waits_until = self._liwan_grace_waits_until(charge, waits_until)
