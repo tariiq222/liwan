@@ -698,6 +698,12 @@ class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
         note.invalidate_recordset()
         return note
 
+    def _note_as_stock_books_it(self, route, body):
+        """A posted note without ``account.move._liwan_note_values`` of ``liwan_payments``, which addresses it to the customer
+        of its original: the gate is the last check, whatever the addons before it do."""
+        with patch.object(self.registry['account.move'], '_liwan_note_values', lambda _moves, vals: vals):
+            return self._posted_note(route, body)
+
     def test_an_invoice_whose_contact_kept_its_customer_is_sent(self):
         self.assertEqual(self.move.commercial_partner_id, self.b2b_buyer)
         self._accepted(self.move)
@@ -749,7 +755,7 @@ class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
         for route, body in (('credit-note', {}), ('debit-note', {'copy_lines': True})):
             with self.subTest(route):
                 self._move_contact(self.new_customer)
-                note = self._posted_note(route, body)
+                note = self._note_as_stock_books_it(route, body)
                 self.assertEqual(
                     note.commercial_partner_id, self.new_customer,
                     'Stock now books a note on the customer of the document it corrects: remove the check of the original in '
@@ -783,7 +789,7 @@ class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
         note = self._posted_note('credit-note', {})
         self.b2b_buyer.name, self.new_customer.name = 'A' * 120, 'B' * 120
         self._move_contact(self.new_customer)
-        wrong_note = self._posted_note('credit-note', {})
+        wrong_note = self._note_as_stock_books_it('credit-note', {})
         old, new = 'A' * 35 + '…', 'B' * 35 + '…'
         english = {
             (self.move, 0): f'Its contact is now under {new}. Undo that change and send again, or, if it can return to draft, '
