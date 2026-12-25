@@ -165,8 +165,11 @@ The pause of the grace ends with the billed period at the latest; the pause of a
   touched `P` has no invoice (voided and not reissued), because an ended subscription is never invoiced; the seller gets the
   `await_invoice` alert each day of that wait. After the reissue, when the suspension days are over, the next run ends the
   subscription and keeps the invoice, unless a cheque covers it. The seller's own end and a refund end it at once. Ending keeps
-  the open invoice of a touched `P` as a receivable, and that of an untouched one while an uncollected cheque covers it; the
-  run cancels the latter once that cheque is gone.
+  the open invoice of a touched `P` as a receivable: `P` was served on the cheque, so money that settles it after the end is settled
+  money. The charge is `paid`, nothing is due for refund and the seller is told (`owed_invoice_paid`). Money beyond that invoice, the
+  money of an untouched `P`, and any after a failed delivery (`P` was not served then) are late money: due for refund, and the team is
+  told. Ending also keeps the open invoice of an untouched `P` while an uncollected cheque covers it; the run cancels that one once the
+  cheque is gone.
 - **VOID and REISSUE.** A void takes the invoice and its cheques off the charge, so a pause is over; the mark stays. While live no
   grace runs until the reissue, which then gives a full one, paused at most up to `E`; while suspended the suspension runs on.
   The reissued invoice bills the same `P`, FULL when touched. When the seller moves the first billing day or the cycle after
@@ -181,9 +184,7 @@ Accepted limits, not fixed:
   RESTART gives those days away too. It does not add up from period to period.
 - Every reissue after the period's end while live gives a new full grace, and no clock runs between the void and the reissue;
   those days can be free. The seller is alerted daily until the reissue.
-- Money that arrives after the end is late money for a touched `P` too: `refund_due_at` is set and the team is told
-  `payment_on_ended`, "payment due for refund", although the period was served on the cheque. Nothing is refunded by itself: a person
-  decides.
+- After a failed delivery the open invoice of a touched `P` is kept all the same, although money that pays it is then due for refund.
 - The kept unpaid invoice of a touched `P` of an ended subscription that a user resets to draft leaves the unpaid charge; posting it
   again is refused (nothing is due once ended) and the next hourly run cancels the draft, so that receivable is lost.
 
@@ -197,7 +198,7 @@ the credit note; it only voids an unpaid invoice.
 | 1 | First invoice at the end of the founding period | on or after the first billing day: lock, due charge (sequence 0), create, amount check, post, `_post` reports created; the charge has the invoice and `invoiced_on` is the day. A second run changes nothing |
 | 2 | Invoice of the next cycle | the same, for the period after the coverage |
 | 3 | Late payment after a suspension | payment, `_invoice_paid_hook`, report paid: re-anchored, paid from today, active (a period whose grace a cheque paused keeps its own dates); a repeat answers `already` |
-| 4 | Payment after the subscription ended | ending triggers the run (nothing is voided in the seller's session); the run cancels the open unpaid invoice (voided), unless a cheque paused the grace of its period; one that an uncollected cheque covers waits until that cheque is gone. When an invoice that still stands is paid, Subscriptions answers `ended_payment`, the charge is `paid_on_ended` and a refund is allowed |
+| 4 | Payment after the subscription ended | ending triggers the run (nothing is voided in the seller's session); the run cancels the open unpaid invoice (voided), unless a cheque paused the grace of its period; one that an uncollected cheque covers waits until that cheque is gone. When an invoice that still stands is paid, Subscriptions answers `ended_payment`, the charge is `paid_on_ended` and a refund is allowed; that of a period a cheque paused is only `paid` (see ENDING) |
 | 5 | A line added in the middle of a cycle | no call; a waiting draft goes stale and is rebuilt, a posted invoice keeps its frozen lines, the new line bills from the next charge |
 | 6 | The free days end | a free charge (amount 0) is never invoiced and the timers settle it as free; the first period after `free_until` bills the line in full |
 | 7 | Void | an unpaid invoice reset, cancelled or credited in full is reported voided; the charge keeps its row without an invoice and the next run adopts a live invoice that still matches or makes a new one |

@@ -367,7 +367,7 @@ class TestEnding(PeriodCase):
                 self.go_to(61)
                 self.assertEqual(invoice.state, 'cancel')
 
-    def test_the_timer_keeps_the_invoice_of_a_touched_period_and_its_late_money_may_be_refunded(self):
+    def test_the_timer_keeps_the_invoice_of_a_touched_period_and_the_money_for_it_is_settled(self):
         subscription, invoice = self.suspended_touched()
         self.go_to(46)
         self.assert_suspension_ends(subscription, 46)
@@ -376,8 +376,8 @@ class TestEnding(PeriodCase):
             self.assert_ended(subscription)
             self.assertEqual(invoice.state, 'posted')
         self.register_payment(invoice)
-        self.assertTrue(subscription.charge_ids.paid_on_ended)
-        self.assertEqual(subscription._liwan_refund_allowed()['reason'], 'payment_on_ended')
+        self.assertEqual((subscription.charge_ids.settlement, subscription.charge_ids.paid_on_ended), ('paid', False))
+        self.assertEqual(subscription._liwan_refund_allowed(), {'allowed': False, 'reason': 'after_founding'})
 
     def test_the_timer_cancels_the_invoice_of_an_untouched_period(self):
         subscription, invoice = self.suspended_untouched()
@@ -567,29 +567,76 @@ class TestNamedPeriods(PeriodCase):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestAfterTheEnd(PeriodCase):
+    """Money after the end: settled for a period served on a cheque, late money, due for refund, for any other."""
 
-    def team_told(self, subscription):
-        return self.env['liwan.subscription.notice'].search_count([
-            ('subscription_id', '=', subscription.id), ('audience', '=', 'team'), ('kind', '=', 'payment_on_ended'),
-        ])
+    def told_of_payment(self, subscription):
+        """``(team, seller)``: how often the team heard of a refund that is due, and the seller of an owed invoice that was paid."""
+        Notice = self.env['liwan.subscription.notice']
+        return tuple(
+            Notice.search_count([('subscription_id', '=', subscription.id), ('audience', '=', audience), ('kind', '=', kind)])
+            for audience, kind in (('team', 'payment_on_ended'), ('seller', 'owed_invoice_paid'))
+        )
 
-    def test_the_hourly_run_pauses_nothing_on_an_ended_subscription_and_marks_its_money_when_collected(self):
-        """The run also visits ended subscriptions that owe a refund: neither the cheque nor the mark starts a clock there."""
-        subscription, invoice = self.suspended_touched()
+    def ended_with_cheque(self, touched=True, delivery=None):
+        """A subscription the seller ended on day 10 or 17 while a cheque of day 40 covers its invoice."""
+        subscription, invoice = self.suspended_touched() if touched else self.suspended_untouched()
         cheque = self.cheque_of(invoice, dated=40)
+        if delivery:
+            subscription._liwan_apply_delivery(delivery, self.moment)
         subscription.with_user(self.manager)._liwan_end('the customer left')
         self.env.invalidate_all()
+        return subscription, invoice, cheque
+
+    def assert_settled(self, subscription, sellers=1):
+        charge = subscription.charge_ids
+        self.assertEqual((subscription.status, charge.settlement, charge.paid_on_ended), ('ended', 'paid', False))
+        self.assertEqual((subscription.refund_due_at, self.told_of_payment(subscription)), (False, (0, sellers)))
+
+    def test_the_cheque_of_a_touched_period_collected_after_the_end_settles_it(self):
+        subscription, invoice, cheque = self.ended_with_cheque()
+        self.go_to(20)
+        self.assertEqual((subscription.refund_due_at, self.told_of_payment(subscription)), (False, (0, 0)))
+        self.collect_on(cheque, 40)
+        for offset in (40, 41):
+            self.go_to(offset)
+            self.assert_settled(subscription)
+        self.assertEqual(self.invoices_of(subscription), invoice)
+
+    def test_a_replaced_cheque_paid_back_later_leaves_no_mark(self):
+        subscription, invoice, cheque = self.ended_with_cheque()
+        self.today = self.on_day(20)
+        self.bounce_today(cheque)
+        self.go_to(20)
+        self.register_payment(invoice)
+        self.assert_settled(subscription)
+        self.register_payment(self.credit_note(invoice))
+        self.assertEqual(subscription.charge_ids.refunded_on, self.today)
+        for offset in (20, 21):
+            self.go_to(offset)
+            self.assert_settled(subscription)
+
+    def test_a_touched_period_whose_delivery_failed_was_not_served_and_its_money_is_due(self):
+        subscription, _invoice, cheque = self.ended_with_cheque(delivery='failed')
+        self.collect_on(cheque, 40)
+        self.go_to(40)
+        self.assertTrue(subscription.charge_ids.paid_on_ended and subscription.refund_due_at)
+        self.assertEqual(self.told_of_payment(subscription), (1, 0))
+        self.assertEqual(subscription._liwan_refund_allowed(), {'allowed': True, 'reason': 'payment_on_ended'})
+
+    def test_the_hourly_run_pauses_nothing_on_an_ended_subscription_and_keeps_the_mark_of_an_untouched_period(self):
+        """The run also visits ended subscriptions that owe a refund: neither the cheque nor the mark starts a clock there."""
+        subscription, _invoice, cheque = self.ended_with_cheque(touched=False)
         charge = subscription.charge_ids
         clock = (charge.liwan_clock_resumes_on, charge.liwan_suspension_resumes_on)
         self.go_to(20)
-        self.assertEqual((subscription.refund_due_at, self.team_told(subscription)), (False, 0))
+        self.assertEqual((subscription.refund_due_at, self.told_of_payment(subscription)), (False, (0, 0)))
         self.collect_on(cheque, 40)
         for offset in (40, 41):
             self.go_to(offset)
             self.assertEqual((subscription.status, subscription.suspension_ends_on, subscription.grace_ends_on), ('ended', False, False))
             self.assertEqual((charge.liwan_clock_resumes_on, charge.liwan_suspension_resumes_on), clock)
-            self.assertEqual((bool(subscription.refund_due_at), self.team_told(subscription)), (True, 1))
-        # A refund cleared the mark while the money is still held: the run marks it again, and starts no clock either.
+            self.assertEqual((bool(subscription.refund_due_at), self.told_of_payment(subscription)), (True, (1, 0)))
+        # The mark is gone while the money is still held: the run makes it again, and starts no clock either.
         subscription._liwan_write({'refund_due_at': False})
         self.go_to(42)
         self.assertTrue(subscription.refund_due_at)

@@ -259,7 +259,7 @@ class TestIndependentGracePause(IndependentPauseCase):
         self.assert_suspended_after(subscription, 32)
         self.assertEqual(self.told(subscription, 'payment_overdue'), [6, 32])
 
-    def test_the_end_of_a_subscription_during_the_pause_sends_no_payment_notice_and_takes_the_money_as_ended(self):
+    def test_the_end_of_a_subscription_during_the_pause_sends_no_payment_notice_and_the_money_settles_the_period(self):
         subscription, invoice = self.overdue(4)
         cheque = self.cheque_of(invoice, dated=25)
         self.go_to(10)
@@ -272,7 +272,7 @@ class TestIndependentGracePause(IndependentPauseCase):
         self.assertEqual(self.told(subscription, 'payment_overdue', 'suspended', 'suspension_ending'), [6])
         self.collect(cheque)
         self.assertEqual((subscription.status, subscription.charge_ids.settlement), ('ended', 'paid'))
-        self.assertTrue(subscription.charge_ids.paid_on_ended)
+        self.assertFalse(subscription.charge_ids.paid_on_ended or subscription.refund_due_at)
 
     def test_the_renewal_after_a_collection_during_the_pause_inherits_nothing(self):
         subscription, invoice = self.overdue(4)

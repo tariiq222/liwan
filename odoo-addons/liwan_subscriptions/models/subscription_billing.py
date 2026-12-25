@@ -52,8 +52,8 @@ class LiwanSubscriptionBilling(models.Model):
         return False
 
     def _liwan_bills_past_period(self, charge):
-        """Hook: whether a late settlement of ``charge`` pays for its own period instead of one that starts today. False here:
-        a late payment re-anchors."""
+        """Hook: whether a late settlement of ``charge`` pays for its own period instead of one that starts today: the period
+        was served although it is unpaid. False here: a late payment re-anchors."""
         return False
 
     # ---- what is due ----
@@ -283,7 +283,7 @@ class LiwanSubscriptionBilling(models.Model):
         """An invoice was paid. ``applied``: the coverage moved (or an earlier manual cover took the payment);
         ``already``: reported before; ``ended_payment``: the subscription ended first, so the payment is stamped, marked
         as due for refund and told to the team, or only to the seller when the team knows already that such money is held; a payment of a period that was
-        settled by hand and delivered is settled money, ``applied`` as on a live subscription; ``unknown``: no charge carries this invoice (a
+        settled by hand and delivered, or served unpaid (``_liwan_served_unpaid``), is settled money, ``applied`` as on a live subscription; ``unknown``: no charge carries this invoice (a
         voided one tells the seller); ``mismatch``: the charge is not the next period, stamped and announced. Never raises for business state."""
         if not _is_invoice_id(invoice_id):
             return UNKNOWN
@@ -297,7 +297,9 @@ class LiwanSubscriptionBilling(models.Model):
         if charge.settlement == 'paid' or charge.refunded_on:
             return ALREADY
         today = subscription._liwan_today(subscription.company_id)
-        if subscription.status == 'ended' and (charge.settlement != 'manual' or subscription._liwan_delivery_had_failed()):
+        ended = subscription.status == 'ended'
+        served_unpaid = subscription._liwan_served_unpaid(charge)
+        if ended and not served_unpaid and (charge.settlement != 'manual' or subscription._liwan_delivery_had_failed()):
             # Behind a mark the team knows of the money held so far, on this invoice too; one that is only left over told nobody of this payment.
             known = subscription.ended_refund_due and (
                 subscription._liwan_holds_unearned_money() or charge in subscription.prepaid_charge_ids
@@ -313,6 +315,11 @@ class LiwanSubscriptionBilling(models.Model):
             subscription._liwan_stamp_charge(charge, 'paid', settled_on=charge.settled_on)
             subscription._liwan_log('payment', 'invoice_paid', 'invoice settled after a manual cover', charge=charge)
             subscription._liwan_notify('double_payment', today, step=charge.id)
+            return APPLIED
+        if ended:
+            subscription._liwan_stamp_charge(charge, 'paid')
+            subscription._liwan_log('payment', 'invoice_paid', 'invoice of a served period settled after the end', charge=charge)
+            subscription._liwan_notify('owed_invoice_paid', today, step=charge.id)
             return APPLIED
         return subscription._liwan_settle_charge(charge, 'paid', 'invoice_paid')
 
@@ -435,9 +442,15 @@ class LiwanSubscriptionBilling(models.Model):
         self.ensure_one()
         return bool(self.delivery_failed_at) or self.delivery_state == 'failed'
 
+    def _liwan_served_unpaid(self, charge):
+        """Whether ``charge`` is an unpaid period that was served all the same (``_liwan_bills_past_period``) and whose delivery
+        had not failed: money on its invoice settles it, also after the end, and is not owed back."""
+        self.ensure_one()
+        return bool(charge) and not charge.settlement and self._liwan_bills_past_period(charge) and not self._liwan_delivery_had_failed()
+
     def _liwan_receive_payment(self):
         """A payment was just handed to this subscription, under the lock of the caller: the invoice that waits takes what it
-        needs, and after the end all of it is late money. An arrival is told once: when it pays the invoice and no mark stood, the
+        needs, and after the end all that settles no served period is late money. An arrival is told once: when it pays the invoice and no mark stood, the
         report of that invoice marks and tells it already."""
         self.ensure_one()
         before = self._liwan_late_payment()

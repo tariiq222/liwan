@@ -212,16 +212,18 @@ mark; it does not refund (the billing bridge reads the mark).
   while a mark stands does not ask whether the feature is open, so it can still ring then. When the feature opens the hourly
   run sends one notice, for the last arrival, however many there were, if money is still owed (`_liwan_refund_owed_now()`, below).
 - **An invoice of a period settled by hand** that is paid after the end is settled money, not late money: no mark, no team notice,
-  only the seller's `double_payment`. When the delivery had failed (`_liwan_delivery_had_failed()`) the period was not delivered, so
-  that payment is late money like any other.
-- An automatic charge captured after the end is late money too, with one exception: when its invoice was already paid another way, the
+  only the seller's `double_payment`. An invoice of a period that was served unpaid (`_liwan_served_unpaid()`: the bridge keeps the
+  period, `_liwan_bills_past_period()`) is settled money too: the charge is `paid`, nothing is due for refund and only the seller is
+  told (`owed_invoice_paid`). What is paid beyond that invoice stays late money. When the delivery had failed
+  (`_liwan_delivery_had_failed()`) the period was not delivered, so either payment is late money like any other.
+- An automatic charge captured after the end is late money too, unless its invoice is that of a period served unpaid. When its invoice was already paid another way, the
   charge stays as open credit of the customer in Finance, nothing is marked and only the seller is told (`double_payment`). Once the bridge has cancelled the invoice of the ended subscription
   Finance records no such payment, so nothing is marked: the team is told `charge_unknown` and the seller `unknown_payment`.
 - A payment from the pay link of an invoice that is already paid stays as open credit of the customer in Finance too, and nobody is
   told: it settles nothing, so nothing is reported here, and only the automatic charge checks for money beyond the invoice.
 - **What is owed back** has one definition in two parts. `_liwan_holds_unearned_money()`: prepaid money that is open or on the
-  invoice of an unsettled charge, and an invoice paid after the end that is not refunded. `_liwan_holds_settled_money()`: a charge
-  paid before the end and not refunded, and prepaid money on the invoice of a period settled by hand. After an end the first part is
+  invoice of an unsettled charge that was not served, and an invoice paid after the end that is not refunded. `_liwan_holds_settled_money()`: a charge
+  paid before the end and not refunded, and prepaid money on the invoice of a period settled by hand or served unpaid. After an end the first part is
   always owed, the second only when the delivery had failed (`_liwan_delivery_had_failed()`), also once its clock stopped, because
   those periods were delivered otherwise. Late money therefore stops that clock unless the second part is held; then the clock goes on until that part is refunded, and `refund_due` is sent
   when the 72 hours are over although the mark exists already. An accountant who returns that part by hand does not stop the clock:
@@ -299,7 +301,8 @@ who the caller is, and none uses `sudo()`.
 No report runs the timers first and none raises for a business state; an id that is not a positive integer answers `unknown`.
 
 - **Paid.** Moves the coverage as above. After a manual cover of the same period it only stamps the charge `paid`, moves
-  nothing and rings the seller (`double_payment`). That holds after the end too, unless the delivery had failed. Any
+  nothing and rings the seller (`double_payment`). That holds after the end too, unless the delivery had failed. After the end the
+  payment of a period served unpaid is stamped `paid` and rings the seller (`owed_invoice_paid`), with the same exception. Any
   other payment on an ended subscription stamps the charge `paid_on_ended`, marks the refund as due and tells the team
   (`payment_on_ended`, see the refund clock; the method answers `ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
 - **Voided.** An unsettled charge loses its invoice, its invoice day and the grace clock; the voided number stays in the log. A
@@ -402,7 +405,7 @@ day), `payment_overdue` (when the grace date is set), `suspended`, `suspension_e
 the cron for subscriptions ended in the last three days whose mail a closed outward door held back). The seller gets a bell of
 the kind `subscriptions.notice` whose `event` is one of: those five, `activated`, `await_invoice`,
 `period_mismatch`, `void_after_settlement`, `unknown_payment`, `double_payment`, `refund_ignored`, `refund_old_period`,
-`charge_failed`. The team
+`charge_failed`, `owed_invoice_paid`. The team
 (audience `team`: the seller and the holders of `subscriptions.manage`) gets a bell each and one mail for `delivery_failed`,
 `refund_due`, `delivery_unpaid` and `payment_on_ended` (see the refund clock) and for `charge_unknown` (see the automatic charge). A seller
 alert the system found (a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, a missing
