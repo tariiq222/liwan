@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
+import { disabledRouteRefusal, onSharedRuntime } from '../entitlements/source.js'
+import { CommercialHttpError } from './lifecycle.js'
 import { enqueueOutbox, claimOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from './outbox.js'
 import { isTenantHost, type ReturnOrigin } from './return-origin.js'
 import { buildInvitationUrl, createInvitationToken, hashToken, invitationContent, invitationExpiry } from './invitation-tokens.js'
@@ -99,8 +101,32 @@ async function insertInvitation(c: PoolClient, i: InvitationRequest) {
   return { id, expires_at: expires }
 }
 
-/** The one place a new invitation is issued for the vendor and the first issue: under the tenant lock. */
-export const issueInvitation = (pool: Pool, i: InvitationRequest) => withTenantInvitationLock(pool, i.tenant_id, c => insertInvitation(c, i))
+/** The customer's address on record, read on the connection that holds the tenant lock: a change of address (`changeAdminLogin`) holds the
+ *  same lock, so an invitation issued to this address is never one to the address a change has just replaced. */
+const addressUnderLock = async (c: PoolClient, customer_id: string): Promise<string | null> =>
+  (await c.query('SELECT admin_login FROM customers WHERE id=$1', [customer_id])).rows[0]?.admin_login ?? null
+
+/** Refuses a workspace whose manager is not this control plane's to invite or to re-address: one hosted elsewhere, one with a route here that no
+ *  onboarding provisioned (`tenant-adopt`), because the password setter reads the manager from the active onboarding, and one whose route is off.
+ *  A write passes `lock`: the tenant's row then stays locked to the commit, so a hand-over (`tenant-hosting`) either landed and is seen here, or waits. */
+export async function assertManagerReachable(c: Pick<PoolClient, 'query'>, tenantId: string, lock = false): Promise<void> {
+  const tenant = (await c.query(`SELECT t.hosting_model,
+      EXISTS (SELECT 1 FROM shared_registry_bindings b WHERE b.control_tenant_id=t.id)
+        AND NOT EXISTS (SELECT 1 FROM shared_onboardings o WHERE o.control_tenant_id=t.id AND o.stage='active') AS not_onboarded
+    FROM tenants t WHERE t.id=$1${lock ? ' FOR SHARE OF t' : ''}`, [tenantId])).rows[0]
+  if (!onSharedRuntime(tenant.hosting_model)) throw new CommercialHttpError('tenant_hosted_elsewhere', 409)
+  if (tenant.not_onboarded) throw new CommercialHttpError('not_ready', 409)
+  const refusal = await disabledRouteRefusal(c, tenantId)
+  if (refusal) throw new CommercialHttpError(refusal, 409)
+}
+
+/** Issues a new invitation to the customer's address on record, under the tenant lock. `assertIssuable` refuses in the same transaction, before anything is written. */
+export const issueInvitation = (pool: Pool, i: Omit<InvitationRequest, 'admin_login'>, assertIssuable?: (c: PoolClient) => Promise<void>) => withTenantInvitationLock(pool, i.tenant_id, async c => {
+  await assertIssuable?.(c)
+  const admin_login = await addressUnderLock(c, i.customer_id)
+  if (!admin_login) throw new InvitationError('no_address')
+  return insertInvitation(c, { ...i, admin_login })
+})
 
 /** Readiness rule: call only once the subscription's first fulfillment is applied.
  *  Answers with the id of the invitation row that is now in the database. A subscription that cannot yet name its
@@ -113,9 +139,11 @@ export async function onSubscriptionActivated(pool: Pool, subscription_id: strin
   const s = r.rows[0]
   if (!s || !s.tenant_id || !s.applied_revision_id || !s.admin_login) throw new InvitationError('not_ready')
   return withTenantInvitationLock(pool, s.tenant_id, async c => {
-    const existing = await c.query(`SELECT id FROM admin_invitations WHERE tenant_id=$1 AND admin_login=$2 ORDER BY created_at DESC LIMIT 1`, [s.tenant_id, s.admin_login])
+    const admin_login = await addressUnderLock(c, s.customer_id)
+    if (!admin_login) throw new InvitationError('not_ready')
+    const existing = await c.query(`SELECT id FROM admin_invitations WHERE tenant_id=$1 AND admin_login=$2 ORDER BY created_at DESC LIMIT 1`, [s.tenant_id, admin_login])
     if (existing.rowCount) return existing.rows[0].id as string
-    return (await insertInvitation(c, { customer_id: s.customer_id, tenant_id: s.tenant_id, admin_login: s.admin_login, ttl_seconds: opts.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS })).id
+    return (await insertInvitation(c, { customer_id: s.customer_id, tenant_id: s.tenant_id, admin_login, ttl_seconds: opts.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS })).id
   })
 }
 

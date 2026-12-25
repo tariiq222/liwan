@@ -19,6 +19,7 @@ const CONFIG_KEYS: readonly string[] = [
   ...NETWORK_EFFECT_SECRETS,
   'LIWAN_EFFECT_SOCKET',
   'LIWAN_EFFECT_NETWORK_SOCKET',
+  'LIWAN_BACKUP_SOCKET',
   'CONTROL_INSTALLATION_ID',
   'CONTROL_SERVICE_KEY',
   'CONTROL_DATABASE_URL',
@@ -147,6 +148,15 @@ describe('required configuration', () => {
     expect(getConfig()).toMatchObject({ effectSocket: '/run/liwan-effect.sock', effectNetworkSocket: '/run/liwan-effect-network.sock' })
     applyEnv({ LIWAN_EFFECT_NETWORK_SOCKET: 'run/relative.sock' })
     expect(() => getConfig()).toThrowError('operator paths must be absolute')
+  })
+
+  it('reads the backup socket as an absolute path, and has none when it is unset', () => {
+    applyEnv({ LIWAN_BACKUP_SOCKET: '/run/liwan-tenant-backup-now.sock' })
+    expect(getConfig()).toMatchObject({ backupSocket: '/run/liwan-tenant-backup-now.sock' })
+    applyEnv({ LIWAN_BACKUP_SOCKET: 'run/relative.sock' })
+    expect(() => getConfig()).toThrowError('operator paths must be absolute')
+    applyEnv()
+    expect(getConfig()).not.toHaveProperty('backupSocket')
   })
 
   it('treats an empty required value as missing', () => {

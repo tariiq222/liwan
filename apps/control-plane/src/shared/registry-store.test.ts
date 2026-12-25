@@ -2,7 +2,7 @@ import { createApp } from '../http.js'
 import { signMock as signServiceRequest, mockSessionQuery } from '../__tests__/helpers/vendor-session.js'
 import { withPublicationLock, beginPublication } from './registry-publisher.js'
 import { expect, it } from 'vitest'
-import { registryMutationSchema, publishRegistryMutation, recoverRegistry, hostOperatorActor } from './registry-store.js'
+import { registryMutationSchema, publishRegistryMutation, publishTenantMove, recoverRegistry, hostOperatorActor, type RegistryMove } from './registry-store.js'
 import { mkdtemp, readFile, writeFile, access, unlink, symlink } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -16,7 +16,7 @@ function fixture() {
   let state = { revision: 0, targets: [] as Record<string, unknown>[], audit: [] as unknown[][] }
   let backup = structuredClone(state)
   let tail = Promise.resolve()
-  const flags = { authorized: true, commitUnknown: false, reservedHost: false, failInsert: false, onboarding: false, onboardingStage: 'activating', operationsEnabled: true, operationsCapability: true }
+  const flags = { authorized: true, commitUnknown: false, reservedHost: false, failInsert: false, onboarding: false, onboardingStage: 'activating', operationsEnabled: true, operationsCapability: true, hosting: 'shared_managed' }
   const queries: string[] = []
   const pool = { connect: async () => {
     let releaseLock: () => void = () => {}
@@ -40,7 +40,7 @@ function fixture() {
       if (sql.includes('FROM shared_registry_state')) return result([{ revision: state.revision }])
       if (sql.startsWith('SELECT id FROM shared_restore_approvals WHERE control_tenant_id=$1')) return result()
       if (sql.includes('FROM tenant_deletion_requests')) return result()
-      if (sql.includes('FROM tenants')) return result(sql.includes('operations_enabled=true') && !flags.operationsEnabled ? [] : [{ id: values[0] }])
+      if (sql.includes('FROM tenants')) return result(sql.includes('operations_enabled=true') && !flags.operationsEnabled ? [] : [{ id: values[0], hosting_model: flags.hosting }])
       if (sql.includes('FROM shared_registry_hosts')) return result(flags.reservedHost ? [{ control_tenant_id: 'different-owner' }] : [])
       if (sql.includes('FROM shared_registry_bindings')) return result(state.targets)
       if (sql.startsWith('INSERT INTO shared_registry_bindings')) { if (flags.failInsert) throw new Error('insert_failed'); state.targets.push({ tenantId: values[1], host: values[2], database: values[3], filestore: values[4], enabled: values[5], registryRevision: values[6] }); return result() }
@@ -374,4 +374,58 @@ it('never lets the host operator publish an ordinary registry mutation', async()
   expect(f.state().revision).toBe(0)
   await expect(access(path)).rejects.toThrow()
   await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+
+it.each(['dedicated_managed', 'customer_hosted'])('refuses a mutation of a %s tenant before the barrier: its old copy never comes back beside the live one', async hosting => {
+  const f = fixture(), path = await publicationPath()
+  await publishRegistryMutation(f.pool, path, actor, input)
+  f.flags.hosting = hosting
+  const before = structuredClone(f.state())
+  await expect(publishRegistryMutation(f.pool, path, actor, { ...input, expectedSnapshotRevision: 1, target: { ...input.target, registryRevision: 2 } })).rejects.toMatchObject({ code: 'tenant_hosted_elsewhere', status: 409 })
+  expect(f.state()).toEqual(before)
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+
+const move = { controlTenantId: input.controlTenantId, target: input.target }
+const request = { reason: 'Move test tenant', dryRun: false }
+it('publishes a tenant move for the host operator only, audited as the operator', async () => {
+  const f = fixture(), path = await publicationPath()
+  for (const other of [actor, { issuer: 'operator', actorUid: 0 }]) await expect(publishTenantMove(f.pool, path, other, request, async () => ({ result: 'moved', change: move }))).rejects.toMatchObject({ code: 'registry_forbidden', status: 403 })
+  expect(f.queries).toEqual([])
+  expect(await publishTenantMove(f.pool, path, hostOperatorActor(), request, async () => ({ result: 'moved', change: move }))).toBe('moved')
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(published)
+  expect(f.state().audit).toEqual([[1, move.controlTenantId, 0, 'operator', request.reason, null, move.target]])
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+it.each<[string, string, object, () => Promise<RegistryMove<string>>]>([
+  ['a refused move', 'refused', {}, async () => { throw new Error('refused') }],
+  ['a failed registry write', 'insert_failed', { failInsert: true }, async () => ({ result: 'moved', change: move })],
+])('leaves no change, file or barrier after %s', async (_name, message, flags, run) => {
+  const f = fixture(), path = await publicationPath()
+  Object.assign(f.flags, flags)
+  await expect(publishTenantMove(f.pool, path, hostOperatorActor(), request, run)).rejects.toThrow(message)
+  expect(f.state()).toEqual({ revision: 0, targets: [], audit: [] })
+  await expect(access(path)).rejects.toThrow()
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+  await expect(access(`${path}.publisher-lock`)).rejects.toThrow()
+})
+it('writes and rolls back on a dry run', async () => {
+  const f = fixture(), path = await publicationPath()
+  expect(await publishTenantMove(f.pool, path, hostOperatorActor(), { ...request, dryRun: true }, async () => ({ result: 'moved', change: move }))).toBe('moved')
+  expect(f.queries.some(sql => sql.startsWith('INSERT INTO shared_registry_audit'))).toBe(true)
+  expect(f.state()).toEqual({ revision: 0, targets: [], audit: [] })
+  await expect(access(path)).rejects.toThrow()
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+it('refuses any move over an unfinished publication, and a move with nothing to do while the file is behind', async () => {
+  const f = fixture(), path = await publicationPath()
+  await publishRegistryMutation(f.pool, path, actor, input)
+  const nothing = () => publishTenantMove(f.pool, path, hostOperatorActor(), request, async () => ({ result: 'unchanged', change: null }))
+  expect(await nothing()).toBe('unchanged')
+  await writeFile(path, denyAll)
+  await expect(nothing()).rejects.toMatchObject({ code: 'registry_publication_incomplete' })
+  await beginPublication(path, 1)
+  await expect(nothing()).rejects.toMatchObject({ code: 'registry_publication_incomplete' })
+  await recoverRegistry(f.pool, path, actor, 'Finish the publication')
+  expect(await nothing()).toBe('unchanged')
 })

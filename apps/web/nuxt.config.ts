@@ -100,6 +100,10 @@ export default defineNuxtConfig({
     feedbackIntakeProxyUrl: '',
     // Origins of the marketing site (comma separated) that may read the public pricing and post the contact form.
     marketingSiteOrigins: '',
+    // The site's demo page, linked from the sign-in page of a demo workspace.
+    demoSiteUrl: '',
+    // Where the browser is sent when its demo workspace has expired.
+    demoExpiredUrl: '',
     odooUrl: odoo,
     odooDb: shared ? '' : (process.env.NUXT_ODOO_DB ?? 'odoo19'),
     // Opt-in only behind the dedicated edge that overwrites private identity fields.
@@ -149,6 +153,8 @@ export default defineNuxtConfig({
     // The invitation and password-reset pages carry a one-time token in their address: the same rule.
     '/join': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
     '/reset-password': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
+    // The entry page of a demo workspace carries a one-time token in its address: the same rule.
+    '/demo/enter': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
     // Keep future security/cache rules outside this proxy-only spread.
     ...(shared ? {} : {
     // The only stock routes left (ir.http guard in liwan_platform): session, assets and images.

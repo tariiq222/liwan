@@ -233,6 +233,7 @@ describe('adminLoginErrorKey', () => {
     expect(adminLoginErrorKey({ status: 409, data: { code: 'workspace_not_activated' } })).toBe('vendor.customers.adminLogin.errors.workspace_not_activated')
     expect(adminLoginErrorKey({ status: 409, data: { code: 'no_workspace' } })).toBe('vendor.customers.adminLogin.errors.no_workspace')
     expect(adminLoginErrorKey({ status: 404, data: { code: 'not_found' } })).toBe('vendor.pricing.errors.not_found')
+    for (const code of ['tenant_hosted_elsewhere', 'not_ready', 'tenant_binding_unavailable']) expect(adminLoginErrorKey({ status: 409, data: { code } })).toBe(`vendor.pricing.errors.${code}`)
   })
 })
 

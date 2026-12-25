@@ -1,12 +1,13 @@
 import { z } from 'zod'
 import { isLoopbackHost } from '../config.js'
 
-// The only reader of the integration key (`LIWAN_BILLING_SOURCE_KEY`): the three calls of contract section 10 against the Liwan
+// The only reader of the integration key (`LIWAN_BILLING_SOURCE_KEY`): the calls of contract sections 10 and 17 against the Liwan
 // instance. Every failure becomes a fixed class; no response body, header or request option is ever logged, stored or put in an error.
 
 const TIMEOUT_MS = 10_000
 const MAX_BODY_BYTES = 8_000_000
 const API = '/api/v1/integration/subscriptions'
+const PAID_INVOICES_API = '/api/v1/integration/finance/paid-invoices'
 const SUBSCRIPTION_ID = /^[1-9][0-9]{0,17}$/
 
 /** `http_<status>`, `timeout`, `tls`, `connect`, `dns` or `invalid_body`; the same text as `message`, so no error of this client can carry a secret. */
@@ -26,7 +27,9 @@ export type PullQuery = { updatedSince: string; afterId: number; limit: number }
 
 export type SourceClient = {
   /** One keyset page, the items still unparsed: the pass decides what a bad item means. */
-  pullPage(query: PullQuery): Promise<{ items: unknown[]; total: number }>
+  pullPage(query: PullQuery): Promise<SourcePage>
+  /** The same, over the announcements of paid invoices. */
+  pullPaidInvoices(query: PullQuery): Promise<SourcePage>
   /** `true` when the instance applied the report, `false` when it already holds a newer `reported_at`. */
   putDelivery(subscriptionId: string, body: DeliveryBody, reportedAt: string): Promise<boolean>
   putUsage(subscriptionId: string, body: UsageBody, reportedAt: string): Promise<boolean>
@@ -35,6 +38,7 @@ export type SourceClient = {
 export type SourceClientOptions = { sourceUrl: string; key: string; signal?: AbortSignal; fetch?: typeof fetch }
 
 const pageSchema = z.object({ items: z.array(z.unknown()), total: z.number().int().min(0) })
+type SourcePage = z.infer<typeof pageSchema>
 const appliedSchema = z.object({ applied: z.boolean() })
 
 const DNS_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_NODATA', 'EAI_NONAME'])
@@ -114,11 +118,14 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
     return parse(appliedSchema, await request('PUT', `${API}/${subscriptionId}/${kind}`, { ...body, reported_at: reportedAt })).applied
   }
 
+  const pull = async (path: string, { updatedSince, afterId, limit }: PullQuery): Promise<SourcePage> => {
+    const query = new URLSearchParams({ updated_since: updatedSince, after_id: String(afterId), limit: String(limit) })
+    return parse(pageSchema, await request('GET', `${path}?${query}`))
+  }
+
   return {
-    async pullPage({ updatedSince, afterId, limit }) {
-      const query = new URLSearchParams({ updated_since: updatedSince, after_id: String(afterId), limit: String(limit) })
-      return parse(pageSchema, await request('GET', `${API}?${query}`))
-    },
+    pullPage: query => pull(API, query),
+    pullPaidInvoices: query => pull(PAID_INVOICES_API, query),
     putDelivery: (subscriptionId, body, reportedAt) => write('delivery', subscriptionId, body, reportedAt),
     putUsage: (subscriptionId, body, reportedAt) => write('usage', subscriptionId, body, reportedAt),
   }

@@ -1,0 +1,85 @@
+# Edge block for the calls the Liwan instance makes to the control plane from its own host. The stack (deploy/stack/compose.yml,
+# `LIWAN_STACK_COMMERCIAL_EDGE=true`) mounts this file into the proxy and deploy/stack/Caddyfile imports it, so there is one copy. It
+# forwards two POST families to the control API over the edge network of the payment webhook (LIWAN_CONTROL_EDGE_NETWORK), and nothing else:
+#   /v1/liwan/events    the signed events (apps/control-plane/src/events/receiver.ts);
+#   /v1/platform/**     the platform API (apps/control-plane/src/platform), without the vendor's own /v1/platform/ai-provider* routes.
+#
+# Who may call: LIWAN_PLATFORM_ALLOW is the public address of the Liwan host (`client_ip` syntax: CIDRs or bare addresses, space
+# separated; deploy/stack/render.py refuses any other value). It has no default on purpose, like LIWAN_ADMIN_ALLOW: unset or empty answers
+# 404 for everyone. It matches `client_ip`, not `remote_ip`: a header cannot claim a listed address, and behind an outer edge
+# (LIWAN_TRUSTED_PROXIES) the real client is matched. The control API checks the socket address itself, which is this proxy's
+# (PLATFORM_API_ALLOWED_ADDRESSES), and the signature decides who the caller is; no forwarded header reaches it.
+#
+# The scheme prefix and the reserved default follow the other optional sites: an unset CONTROL_PLATFORM_DOMAIN leaves a site that matches
+# no real host, under a reserved name of its own because two equal site addresses are ambiguous.
+{$LIWAN_SITE_SCHEME:}{$CONTROL_PLATFORM_DOMAIN:control-platform.invalid} {
+	# The event receiver's own limit in bytes (Caddy reads `64KB` as 64,000 and would refuse an event the receiver accepts).
+	request_body {
+		max_size 64KiB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Cache-Control "no-store"
+		-Server
+	}
+
+	# Refuse every request whose Host is not exactly the configured host (case-folded), and the reserved name itself: behind an outer
+	# edge that forwards any Host, it could still reach this site. An empty host refuses everything (see the webhook's snippet).
+	@reserved expression `string({http.request.host}).lowerAscii() != "{$CONTROL_PLATFORM_DOMAIN:control-platform.invalid}".lowerAscii() || string({http.request.host}).lowerAscii() == "control-platform.invalid"`
+	@notLiwan not client_ip {$LIWAN_PLATFORM_ALLOW}
+
+	# `path` is matched decoded, cleaned and case-folded, but reverse_proxy sends the raw URI, which the caller's signature covers. The
+	# expression therefore holds the RAW request URI (as sent, query included) to lower-case segments of letters, digits and hyphens: a
+	# query string (even an empty one), an encoded, upper-case or dotted spelling and a doubled or trailing slash all answer 404.
+	@platform {
+		method POST
+		path /v1/liwan/events /v1/platform/*
+		expression `{http.request.orig_uri}.matches("^/v1/(liwan/events|platform(/[a-z0-9-]+)+)$") && !({http.request.orig_uri}.matches("^/v1/platform/ai-provider"))`
+	}
+
+	# `handle` blocks are mutually exclusive and evaluated in order, so the host and the address are decided before the maintenance
+	# page, the rate limit and the upstream.
+	handle @reserved {
+		respond 404
+	}
+	handle @notLiwan {
+		respond 404
+	}
+	handle {
+		route {
+			import maintenance_gate
+			rate_limit {
+				# Every call comes from one address: the platform center's reads and the events, which are sent one after another and
+				# arrive as a backlog after an outage. The budget is the provider hooks' (deploy/security/edge-rate-limit.md).
+				zone liwan_platform {
+					key {client_ip}
+					events 1200
+					window 1m
+					ipv6_prefix 64
+				}
+			}
+			reverse_proxy @platform control-api:4187 {
+				transport http {
+					tls
+					# The API certificate is signed by the operator's private CA; its SAN must contain control-api.
+					tls_trust_pool file /etc/liwan-control/control-ca.pem
+					tls_server_name control-api
+				}
+				header_up -X-Forwarded-For
+				header_up -X-Forwarded-Host
+				header_up -X-Forwarded-Proto
+				header_up -Forwarded
+				header_up -X-Liwan-Proxy-Token
+				header_up -X-Liwan-Tenant-Revision
+				header_up -X-Liwan-Client-Ip
+			}
+			respond 404
+		}
+	}
+
+	# Refused addresses are visible in the filtered access log; no header, body or path beyond the first segment is written.
+	import access_log
+}

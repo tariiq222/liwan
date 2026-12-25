@@ -41,6 +41,7 @@ async function fixture() {
         if (glitches > 0) { glitches--; res.statusCode = 503; res.end('{}'); return }
         if (unavailable) { res.statusCode = 503; res.end('{}'); return }
         if (req.headers.cookie?.startsWith('session_id=suspended')) { res.statusCode = 403; res.end(JSON.stringify({ code: 'tenant_suspended', message: 'this tenant is suspended' })); return }
+        if (req.headers.cookie?.startsWith('session_id=expired-demo')) { res.statusCode = 403; res.end(JSON.stringify({ code: 'demo_expired', message: 'this demo workspace has expired' })); return }
         if (!req.headers.cookie?.startsWith('session_id=verified')) { res.statusCode = 403; res.end('{}'); return }
         res.end(JSON.stringify({ id: 7, company: { id: 1 } }))
       }
@@ -85,6 +86,8 @@ it.each([
   ['forged', 401, 'session_required', 'A valid session is required.'],
   // Odoo ends a suspended tenant's session; the reason must reach the browser.
   ['suspended', 403, 'tenant_suspended', 'This tenant is suspended.'],
+  // The same for an expired demo.
+  ['expired-demo', 403, 'demo_expired', 'This demo workspace has expired.'],
   ['outage', 503, 'session_validation_unavailable', 'Session validation is temporarily unavailable.'],
 ] as const)('returns the complete strict API envelope for %s admission', async (kind, status, code, message) => {
   const wire = await fixture()
@@ -94,6 +97,18 @@ it.each([
     expect(response.status).toBe(status)
     const body = await response.json()
     expect(ApiErrorSchema.parse(body.data)).toEqual({ code, message })
+  } finally { await wire.close() }
+})
+
+it('keeps naming an expired demo to later requests of the ended session without probing again', async () => {
+  const wire = await fixture()
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await wire.call('expired-demo')
+      expect(response.status).toBe(403)
+      expect((await response.json()).data.code).toBe('demo_expired')
+    }
+    expect(wire.probes).toEqual(['session_id=expired-demo'])
   } finally { await wire.close() }
 })
 

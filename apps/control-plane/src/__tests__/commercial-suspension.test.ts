@@ -340,6 +340,13 @@ suite('subscription suspension reaches the tenant', () => {
         const free = await subscription('suspended')
         expect(await sync(async () => ({}))).toEqual({ pushed: [free.id], failed: [] })
       })
+      it('waits for no running on-demand backup, of the tenant itself or of another', async () => {
+        const target = await suspended(), other = await subscription('active')
+        await pool.query("UPDATE entitlement_state SET status_pushed='active' WHERE control_tenant_id=$1", [other.tenantId])
+        for (const tenantId of [target.tenantId, other.tenantId]) await running(tenantId, 'capture')
+        expect(await sharedRuntimeBusy(pool, {} as never)(target.tenantId)).toBe(false)
+        expect(await sync(async () => ({}))).toEqual({ pushed: [target.id], failed: [] })
+      })
       it.each(['provision', 'backup', 'restore'])('waits for a running %s of any tenant, then pushes', async operation => {
         const target = await suspended(), other = await subscription('active')
         await pool.query("UPDATE entitlement_state SET status_pushed='active' WHERE control_tenant_id=$1", [other.tenantId])
