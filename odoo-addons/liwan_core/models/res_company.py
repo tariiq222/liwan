@@ -239,6 +239,10 @@ class ResCompany(models.Model):
                 own.write(own._convert_to_write(differing))
 
     @api.constrains('partner_id')
+    def _check_partner_has_no_parent_contact(self):
+        self.partner_id._check_company_has_no_parent_contact()
+
+    @api.constrains('partner_id')
     def _check_root_identity(self):
         for branch in self.filtered('parent_id'):
             own, root = branch.partner_id, branch.root_id.partner_id

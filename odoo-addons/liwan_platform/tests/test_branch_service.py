@@ -108,6 +108,29 @@ class TestBranchService(TransactionCase):
         self.env.invalidate_all()
         self.assertEqual((branch.vat, branch.partner_id.vat, branch.country_id), ('310000000000003', '310000000000003', saudi))
 
+    def test_a_read_only_branch_takes_only_the_values_of_its_root(self):
+        root = self.tenant_profile.root_company_id
+        saudi = self.env.ref('base.sa')
+        root.write({'country_id': saudi.id, 'vat': '300000000000003'})
+        branch = self.env['res.company'].browse(self._apply(['b1'])[0]['odoo_company_id'])
+        self._set_limit(0)
+        self.assertTrue(branch.liwan_read_only)
+        manager = new_test_user(self.env, login='branch_root_manager', groups='base.group_system')
+        root.with_user(manager).write({'vat': '310000000000003', 'city': 'Riyadh'})
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual(branch.vat, '310000000000003')
+        own = {'vat': root.vat, 'country_id': saudi.id}
+        for label, company, vals in (
+            ('a user, even with the value of the root', branch.with_user(manager), own),
+            ('another value', branch.with_user(manager).sudo(), {**own, 'vat': '300000000000003'}),
+            ('a field of the branch', branch.with_user(manager).sudo(), {**own, 'city': 'Jeddah'}),
+        ):
+            with self.subTest(label), self.assertRaises(LiwanAccessRule) as caught, self.cr.savepoint():
+                company.write(vals)
+            self.assertEqual(caught.exception.code, 'branch_read_only')
+        branch.with_user(manager).sudo().write(own)
+
     def test_paid_restore_reserves_the_freed_seat_before_automatic_reopening(self):
         self._apply(['full', 'extra', 'archived'])
         # The restored branch was provisioned before its archive operation.

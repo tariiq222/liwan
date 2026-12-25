@@ -16,6 +16,10 @@ places base does not cover:
 - A restored branch takes them again: base skips archived branches (see section 9 of
   [the Odoo update assessment](../../docs/odoo-update-assessment.md)).
 
+The partner of a company takes no parent contact and is never merged into another contact: stock would change its country
+or its number past these checks. A read-only branch still takes the values of its root (`_root_delegated_write` in
+`read_only_guard.py` of `liwan_platform`).
+
 A second legal entity needs a workspace of its own.
 
 ## The account fence (R9 exception)

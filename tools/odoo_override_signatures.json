@@ -309,7 +309,7 @@
     {
       "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_partner.py",
-      "line": 154,
+      "line": 166,
       "class": "LiwanPartnerMerge",
       "model": "base.partner.merge.automatic.wizard",
       "method": "_merge",

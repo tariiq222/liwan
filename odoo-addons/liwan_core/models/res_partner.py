@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 
 from .protected_write import is_marked_write
 
@@ -88,7 +88,12 @@ class LiwanResPartner(models.Model):
 
     def _liwan_fence_merge(self, destination):
         """Extension point: these contacts are about to be merged into DESTINATION, which repoints with raw SQL every row that
-        links to them. An addon that protects such a link asks the fence about its rows, as if they were written."""
+        links to them. An addon that protects such a link asks the fence about its rows, as if they were written.
+
+        A company keeps its partner: the merge would give it another contact's VAT number and country past every check.
+        """
+        if self.env['res.company']._liwan_has_company_partner(self.ids):
+            raise ValidationError(self.env._('The contact of a company cannot be merged into another contact.'))
 
     @api.constrains(*ROOT_IDENTITY_REFUSALS)
     def _check_root_identity(self):
@@ -101,6 +106,13 @@ class LiwanResPartner(models.Model):
             ('partner_id', 'in', self.ids), ('parent_id', '!=', False),
         ])
         branches._check_root_identity()
+
+    @api.constrains('parent_id')
+    def _check_company_has_no_parent_contact(self):
+        """The partner of a company stands alone: stock copies a parent contact's address, country included, down to it with
+        ``super().write`` (``_update_address``), which the copy to the branches in ``write`` never sees."""
+        if self.env['res.company']._liwan_has_company_partner(self.filtered('parent_id').ids):
+            raise ValidationError(self.env._('The contact of a company cannot belong to another contact.'))
 
     def write(self, vals):
         self._liwan_require_write(vals)

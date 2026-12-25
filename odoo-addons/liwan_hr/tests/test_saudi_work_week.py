@@ -1,8 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
 from datetime import date, datetime
 
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
+from odoo.tools.misc import file_path
 
 from .common import LiwanHrCase
 
@@ -83,6 +85,26 @@ class TestSaudiWorkWeek(LiwanHrCase):
         company.resource_calendar_id = chosen
         company._liwan_ensure_saudi_schedule()
         self.assertEqual(company.resource_calendar_id, chosen)
+
+    def test_the_country_a_branch_takes_in_the_upgrade_provisions_its_schedule(self):
+        branch = self.env['res.company'].create({'name': 'Old Saudi Branch', 'parent_id': self.saudi.id})
+        # The shape before liwan_core 19.0.1.26.0: a branch without a country, on the stock schedule.
+        stock = self._calendar(branch, '01234', 'Standard 40 hours/week')
+        branch.resource_calendar_id = stock
+        self.env['ir.model.data'].search([('module', '=', 'liwan_hr'), ('name', '=', f'saudi_work_week_{branch.id}')]).unlink()
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE res_partner SET country_id = NULL WHERE id = %s', [branch.partner_id.id])
+        self.env.invalidate_all()
+        spec = importlib.util.spec_from_file_location(
+            'end_branch_identity', file_path('liwan_core/migrations/19.0.1.26.0/end-branch-identity.py'),
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.migrate(self.env.cr, '19.0.1.25.0')
+        self.env.invalidate_all()
+        self.assertEqual(branch.country_id, self.saudi.country_id)
+        self.assertNotEqual(branch.resource_calendar_id, stock)
+        self.assertEqual(set(branch.resource_calendar_id.attendance_ids.mapped('dayofweek')), SUN_THU)
 
     def test_sunday_to_monday_leave_counts_two_days_on_the_default(self):
         employee = self._employee(self.saudi)

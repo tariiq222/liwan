@@ -10,12 +10,12 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 ROOT_VAT = '300000000000003'
 NEW_VAT = '310000000000003'
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.26.0' / 'post-branch-identity.py'
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.26.0' / 'end-branch-identity.py'
 BEFORE = '19.0.1.25.0'
 
 
 def load_migration():
-    spec = importlib.util.spec_from_file_location('post_branch_identity', MIGRATION)
+    spec = importlib.util.spec_from_file_location('end_branch_identity', MIGRATION)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -164,6 +164,47 @@ class TestBranchIdentity(BranchIdentityCase):
         root._liwan_write_company_profile({'vat': NEW_VAT, 'liwan_vat_registered': True})
         self.assert_identity(self.root | self.active, vat=NEW_VAT)
 
+    def test_a_direct_write_on_the_root_partner_by_a_user_outside_the_branches_reaches_them(self):
+        user = new_test_user(
+            self.env, login='identity_contacts', groups='base.group_user,base.group_partner_manager',
+            company_id=self.root.id, company_ids=[Command.set(self.root.ids)],
+        )
+        self.root.partner_id.with_user(user).with_company(self.root).write({'vat': NEW_VAT})
+        self.assert_identity(self.root | self.active, vat=NEW_VAT)
+
+    def test_a_root_administrator_who_belongs_to_the_branches_saves_the_number_too(self):
+        admin = self.member('identity_both_admin', self.root, 'role_system_admin')
+        admin.company_ids = self.root | self.active
+        # As the API pins it: the session holds the branches, whose partners the profile save is not marked to write itself.
+        root = self.root.with_user(admin).with_context(allowed_company_ids=(self.root | self.active).ids)
+        root._liwan_write_company_profile({'vat': NEW_VAT})
+        self.assert_identity(self.root | self.active, vat=NEW_VAT)
+
+    def test_the_partner_of_a_company_takes_no_parent_contact(self):
+        # Stock would copy the parent's address, country included, past every override of ``write``.
+        parent = self.env['res.partner'].create({'name': 'Identity holding', 'is_company': True, 'country_id': self.emirates.id})
+        for company in (self.root, self.active, self.archived):
+            with self.subTest(company=company.name), self.assertRaises(ValidationError), self.cr.savepoint():
+                company.partner_id.write({'parent_id': parent.id})
+        contact = self.env['res.partner'].create({'name': 'Identity child contact', 'parent_id': parent.id})
+        for values in ({}, {'parent_id': self.root.id}):
+            with self.subTest(values=values), self.assertRaises(ValidationError), self.cr.savepoint():
+                self.env['res.company'].create({'name': f'Identity child {values}', 'partner_id': contact.id, **values})
+        self.assert_identity(self.root | self.active)
+
+    def test_the_partner_of_a_company_is_never_merged_into_another_contact(self):
+        contact = self.env['res.partner'].create({'name': 'Identity duplicate', 'is_company': True})
+        merge = self.env['base.partner.merge.automatic.wizard']._merge
+        for company in (self.root, self.active, self.archived):
+            partner = company.partner_id
+            with self.subTest(company=company.name), self.assertRaises(ValidationError), self.cr.savepoint():
+                merge((partner | contact).ids, contact)
+            self.assertEqual(company.partner_id, partner)
+        # The other way round the company keeps its partner.
+        merge((self.root.partner_id | contact).ids, self.root.partner_id)
+        self.assertFalse(contact.exists())
+        self.assert_identity(self.root | self.active)
+
     def test_a_restored_branch_takes_the_identity_its_root_has_now(self):
         self.root.write({'vat': False, 'country_id': self.emirates.id})
         self.env.flush_all()
@@ -202,6 +243,20 @@ class TestBranchIdentityMigration(BranchIdentityCase):
             load_migration().migrate(self.env.cr, BEFORE)
             self.assert_identity(self.root | self.active | self.archived)
         self.assertFalse(self.archived.active)
+
+    def test_the_migration_writes_both_on_the_company_for_the_hooks_of_the_addons(self):
+        self.store(self.active, None, None)
+        written = []
+        Company = type(self.env['res.company'])
+        original = Company.write
+
+        def write(companies, vals):
+            written.append((companies.ids, set(vals)))
+            return original(companies, vals)
+
+        self.patch(Company, 'write', write)
+        load_migration().migrate(self.env.cr, BEFORE)
+        self.assertEqual([entry for entry in written if entry[1] & {'vat', 'country_id'}], [(self.active.ids, {'vat', 'country_id'})])
 
     def test_a_branch_with_another_number_or_country_stops_the_upgrade_by_name(self):
         for branch, vat, country in (

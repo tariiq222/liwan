@@ -48,6 +48,29 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
    تُرقّى بـ`-u liwan_api` (يسحب معه تابعيه المثبّتين) أو `-u all`. ترقية `liwan_crm` أو `liwan_tasks` أو `liwan_ai`
    وحدها على قاعدة كهذه تفشل لأن الـexternal id غير موجود.
 
+## فحوص قراءة قبل الإصدار
+
+ترحيل يرفض حالة غامضة يوقف الإصدار في نافذة الصيانة. شغّل فحصه على كل قاعدة عميل قبل الإصدار الذي يحمله، وعالج كل صف قبل البدء.
+
+- `liwan_core` 19.0.1.26.0: الفرع يحمل الرقم الضريبي والدولة من شركته الأم، والترحيل يتوقف عند فرع يحمل غيرهما، مؤرشفًا كان
+  أو نشطًا. لا صفوف يعني أن الترحيل يمر.
+
+  ```sql
+  SELECT b.id, bp.name AS branch, rp.name AS root,
+         COALESCE(bp.vat, '') <> '' AND bp.vat IS DISTINCT FROM rp.vat AS other_vat,
+         bp.country_id IS NOT NULL AND bp.country_id IS DISTINCT FROM rp.country_id AS other_country
+    FROM res_company b
+    JOIN res_partner bp ON bp.id = b.partner_id
+    JOIN res_company r ON r.id = split_part(b.parent_path, '/', 1)::int
+    JOIN res_partner rp ON rp.id = r.partner_id
+   WHERE b.parent_id IS NOT NULL
+     AND ((COALESCE(bp.vat, '') <> '' AND bp.vat IS DISTINCT FROM rp.vat)
+          OR (bp.country_id IS NOT NULL AND bp.country_id IS DISTINCT FROM rp.country_id));
+  ```
+
+  الرقم الضريبي يُمسح من صفحة الشركة في جلسة الفرع على الإصدار الحالي. الدولة لا تُعدَّل من الواجهة: يصححها المشغّل على
+  `res.company` في `odoo shell` بالإصدار الحالي. الكيان القانوني الثاني يحتاج مساحة عمل خاصة به.
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).
