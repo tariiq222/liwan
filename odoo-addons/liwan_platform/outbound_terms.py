@@ -13,7 +13,10 @@ holds the cases both are tested against. How a term is found:
 * An Arabic word takes the prefixes, the number and case endings and the pronoun suffixes. A final ة, ى or ء changes before
   a suffix as Arabic writes it.
 * The words of a term may be apart by anything but the end of a sentence; a line break between them is not one.
-* The ordinary phrases of the list are set aside first, when only spaces stand between their words.
+* An invisible character (zero-width space or joiner, direction mark) may stand inside a word or in place of the space between
+  two: the text is read both ways, and a term found in either reading counts.
+* A term that lies whole inside an ordinary phrase of the list, with only spaces between the words of the phrase, is no term.
+  One that shares only some of its words with the phrase still counts.
 
 A withheld sentence is replaced whole and nothing restores it. The scan errs towards withholding, and it knows words only:
 a fact told without a listed term passes.
@@ -31,14 +34,25 @@ _TERMS_FILE = Path(__file__).parent / 'data' / 'sensitive_terms.json'
 
 _LETTER = r'[^\W\d_]'
 # The marks that may stand inside a word: combining marks, tatweel, soft hyphen, joining and direction marks, variation selectors.
-_MARK = (
-    r'[\u00ad\u0300-\u036f\u0610-\u061a\u061c\u0640\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed\u0898-\u089f'
-    r'\u08ca-\u08e1\u08e3-\u08ff\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufe20-\ufe2f\ufeff]'
+_MARKS = (
+    r'\u00ad\u0300-\u036f\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed\u0898-\u089f'
+    r'\u08ca-\u08e1\u08e3-\u08ff\u180e\u2061-\u2065\u206a-\u206f\ufe00-\ufe0f\ufe20-\ufe2f'
 )
+# The invisible characters that stand inside a word or alone between two: zero-width space, joiners, direction marks, byte order mark.
+_INVISIBLE = r'\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff'
 _ARABIC = r'[\u0600-\u06ff\u0750-\u077f\u0870-\u08ff\ufb50-\ufdff\ufe70-\ufefc]'
-_WORD = re.compile('|'.join(
-    f'{letter}(?:{letter}|{_MARK})*' for letter in (f'(?={_ARABIC}){_LETTER}', f'(?!{_ARABIC}){_LETTER}')
-))
+
+
+def _word_shape(marks):
+    return re.compile('|'.join(
+        f'{letter}(?:{letter}|[{marks}])*' for letter in (f'(?={_ARABIC}){_LETTER}', f'(?!{_ARABIC}){_LETTER}')
+    ))
+
+
+# The two readings of a text: an invisible character belongs to the word around it, or ends it.
+_JOINED_WORD = _word_shape(_MARKS + _INVISIBLE)
+_SPLIT_WORD = _word_shape(_MARKS)
+_HAS_INVISIBLE = re.compile(f'[{_INVISIBLE}]')
 _TATWEEL = '\u0640'
 _FAMILIES = str.maketrans({'ى': 'ي', 'ی': 'ي', 'ة': 'ه', 'ک': 'ك', 'ٱ': 'ا'})
 
@@ -79,12 +93,16 @@ def _word_pattern(written):
 
 
 def _phrases_pattern(phrases, between):
-    """Any of ``phrases`` with the sign before it, the longest first, its words apart by the signs of ``between``."""
+    """The sign before any of ``phrases``, which group 1 holds: its words apart by the signs of ``between``.
+
+    Only the sign is consumed, so a match hides none that starts at a later word; of the phrases that start at one word, the
+    one with the most words is taken.
+    """
     patterns = (
         f'[{between}]+{_PREFIX}'.join(map(_word_pattern, phrase.split()))
-        for phrase in sorted(phrases, key=len, reverse=True)
+        for phrase in sorted(phrases, key=lambda phrase: (len(phrase.split()), len(phrase)), reverse=True)
     )
-    return re.compile(f'{_SIGN}{_PREFIX}(?:{"|".join(patterns)})(?={_SIGN}|$)')
+    return re.compile(f'{_SIGN}(?=({_PREFIX}(?:{"|".join(patterns)}))(?:{_SIGN}|$))')
 
 
 def _read_patterns():
@@ -102,9 +120,9 @@ def _sign_of(gap):
     return _SPACED if gap.isspace() and not _HAS_LINE_BREAK.search(gap) else _APART
 
 
-def _term_spans(text):
-    """The ``(start, end)`` of every sensitive term of ``text``, ascending and non-overlapping."""
-    words = list(_WORD.finditer(text))
+def _term_spans(text, word_shape):
+    """The ``(start, end)`` of every sensitive term of ``text``, its words read by ``word_shape``, that no ordinary phrase holds whole."""
+    words = list(word_shape.finditer(text))
     known = {}
     parts = []
     offsets = []
@@ -118,11 +136,18 @@ def _term_spans(text):
         parts.append(part)
         length += len(part)
         previous = word.end()
-    line = _ORDINARY.sub(lambda match: _STOPPED * len(match.group()), ''.join(parts))
-    return [
-        (words[bisect_right(offsets, match.start()) - 1].start(), words[bisect_right(offsets, match.end() - 1) - 1].end())
-        for match in _TERMS.finditer(line)
-    ]
+    line = ''.join(parts)
+    ordinary = [(match.start(), match.end(1)) for match in _ORDINARY.finditer(line)]
+    spans = []
+    passed = ordinary_end = 0
+    for match in _TERMS.finditer(line):
+        start, end = match.start(), match.end(1)
+        while passed < len(ordinary) and ordinary[passed][0] <= start:
+            ordinary_end = max(ordinary_end, ordinary[passed][1])
+            passed += 1
+        if end > ordinary_end:
+            spans.append((words[bisect_right(offsets, start) - 1].start(), words[bisect_right(offsets, end - 1) - 1].end()))
+    return spans
 
 
 def _sentence_spans(text):
@@ -141,7 +166,8 @@ def _sentence_spans(text):
 
 def withhold_sentences(text):
     """``text`` with every sentence that carries a sensitive term replaced by the marker."""
-    terms = _term_spans(text)
+    readings = (_JOINED_WORD, _SPLIT_WORD) if _HAS_INVISIBLE.search(text) else (_JOINED_WORD,)
+    terms = [span for word_shape in readings for span in _term_spans(text, word_shape)]
     if not terms:
         return text
     sentences = _sentence_spans(text)
@@ -156,7 +182,7 @@ def withhold_sentences(text):
 def protect_outbound(text):
     """One text as it may leave toward a provider: sensitive sentences withheld first, then values with a fixed shape.
 
-    A term glued to an email or an IBAN by an invisible mark reads as one word with it, and shows only once the marker stands
+    A term glued to an email or an IBAN by a soft hyphen reads as one word with it, and shows only once the marker stands
     there, so the sentences are scanned again after the values.
     """
     return withhold_sentences(withhold_text(withhold_sentences(text)))

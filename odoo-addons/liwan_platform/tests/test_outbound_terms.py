@@ -46,14 +46,15 @@ class TestOutboundTerms(TransactionCase):
         )
 
     def test_a_term_glued_to_a_value_is_found_once_the_value_is_withheld(self):
-        for text in ('cancer\u200fahmed@example.sa', 'cancer\u200bSA0380000000608010167519', 'مريض\u200fأحمد@example.sa'):
+        for text in ('cancer\u00adahmed@example.sa', 'cancer\u00adSA0380000000608010167519', 'مريض\u00adأحمد@example.sa'):
             with self.subTest(text):
                 self.assertEqual(protect_outbound(f'{text} today. The plan is ready'), f'{MARKER} The plan is ready')
                 self.assertEqual(protect_outbound(f'{MARKER} The plan is ready'), f'{MARKER} The plan is ready')
 
     def test_a_long_text_is_scanned_in_linear_time(self):
         for text in ('مراجعة عقد الصيانة قبل نهاية الأسبوع. ' * 5_000, 'مريض\n' * 40_000, 'a' * 200_000, '.' * 200_000,
-                     '.a' * 100_000, 'credit ' * 29_000, 'حالة ' + 'ـ ' * 100_000, 'و\u064e' * 100_000):
+                     '.a' * 100_000, 'credit ' * 29_000, 'حالة ' + 'ـ ' * 100_000, 'و\u064e' * 100_000,
+                     'علاج المشكلة\u200bالصحية ' * 9_000, '\u200b' * 200_000, 'a\u200b' * 100_000):
             with self.subTest(text[:20]):
                 started = time.monotonic()
                 protect_outbound(text)

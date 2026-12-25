@@ -147,8 +147,8 @@ describe('outbound data policy content scan', () => {
     expect(protectText(`اتصل على ${token}`, OTHER_KEY)).toBe('[sensitive text withheld]')
   })
 
-  it('withholds a sentence whose term is glued to an email by an invisible mark', () => {
-    const sent = protectText('cancer\u200fahmed@example.sa. العقد جاهز', KEY)
+  it('withholds a sentence whose term is glued to an email by a soft hyphen', () => {
+    const sent = protectText('cancer\u00adahmed@example.sa. العقد جاهز', KEY)
     expect(sent).toBe('[sensitive text withheld] العقد جاهز')
     expect(protectText(sent, KEY)).toBe(sent)
   })

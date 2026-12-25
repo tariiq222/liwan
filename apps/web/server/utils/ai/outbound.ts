@@ -114,7 +114,7 @@ export function protectText(text: string, key: TokenKey): string {
   const replaced = replaceSpans(allowed, spans, ({ start, end, kind }) => (
     kind === 'phone' || kind === 'email' ? tokenFor(key, kind, allowed.slice(start, end)) : WITHHELD[kind]
   ))
-  // A term glued to an email by an invisible mark reads as one word with it, and shows only once the token stands there.
+  // A term glued to an email by a soft hyphen reads as one word with it, and shows only once the token stands there.
   return withholdTerms(replaced, key)
 }
 

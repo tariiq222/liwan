@@ -10,12 +10,18 @@ import { replaceSpans, SENTENCE_WITHHELD, type Span } from '../../../shared/util
 // Python's `[^\W\d_]`: the letters and the numbers that are no decimal digit.
 const LETTER = String.raw`[\p{L}\p{Nl}\p{No}]`
 // The marks that may stand inside a word: combining marks, tatweel, soft hyphen, joining and direction marks, variation selectors.
-const MARK = String.raw`[\u00ad\u0300-\u036f\u0610-\u061a\u061c\u0640\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed\u0898-\u089f`
-  + String.raw`\u08ca-\u08e1\u08e3-\u08ff\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufe20-\ufe2f\ufeff]`
+const MARKS = String.raw`\u00ad\u0300-\u036f\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed\u0898-\u089f`
+  + String.raw`\u08ca-\u08e1\u08e3-\u08ff\u180e\u2061-\u2065\u206a-\u206f\ufe00-\ufe0f\ufe20-\ufe2f`
+// The invisible characters that stand inside a word or alone between two: zero-width space, joiners, direction marks, byte order mark.
+const INVISIBLE = String.raw`\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff`
 const ARABIC = String.raw`[\u0600-\u06ff\u0750-\u077f\u0870-\u08ff\ufb50-\ufdff\ufe70-\ufefc]`
-const WORD = new RegExp(
-  [`(?=${ARABIC})${LETTER}`, `(?!${ARABIC})${LETTER}`].map(letter => `${letter}(?:${letter}|${MARK})*`).join('|'), 'gu',
+const wordShapeWith = (marks: string) => new RegExp(
+  [`(?=${ARABIC})${LETTER}`, `(?!${ARABIC})${LETTER}`].map(letter => `${letter}(?:${letter}|[${marks}])*`).join('|'), 'gu',
 )
+// The two readings of a text: an invisible character belongs to the word around it, or ends it.
+const JOINED_WORD = wordShapeWith(MARKS + INVISIBLE)
+const SPLIT_WORD = wordShapeWith(MARKS)
+const HAS_INVISIBLE = new RegExp(`[${INVISIBLE}]`)
 const TATWEEL = 'ـ'
 const FAMILIES: Record<string, string> = { ى: 'ي', ی: 'ي', ة: 'ه', ک: 'ك', ٱ: 'ا' }
 
@@ -59,11 +65,15 @@ function wordPattern(written: string): string {
   return `${word}${ENDING}?`
 }
 
-/** Any of `phrases` with the sign before it, the longest first, its words apart by the signs of `between`. */
+/**
+ * The sign before any of `phrases`, which group 1 holds: its words apart by the signs of `between`. Only the sign is consumed,
+ * so a match hides none that starts at a later word; of the phrases that start at one word, the one with the most words is taken.
+ */
 function phrasesPattern(phrases: string[], between: string): RegExp {
-  const patterns = [...phrases].sort((left, right) => right.length - left.length)
-    .map(phrase => phrase.split(' ').map(wordPattern).join(`[${between}]+${PREFIX}`))
-  return new RegExp(`${SIGN}${PREFIX}(?:${patterns.join('|')})(?=${SIGN}|$)`, 'g')
+  const patterns = phrases.map(phrase => ({ phrase, words: phrase.split(' ') }))
+    .sort((left, right) => right.words.length - left.words.length || right.phrase.length - left.phrase.length)
+    .map(({ words }) => words.map(wordPattern).join(`[${between}]+${PREFIX}`))
+  return new RegExp(`${SIGN}(?=(${PREFIX}(?:${patterns.join('|')}))(?:${SIGN}|$))`, 'g')
 }
 
 const TERMS = phrasesPattern(Object.values(listed.terms).flatMap(({ ar, en }) => [...ar, ...en]), SPACED + APART)
@@ -86,8 +96,13 @@ function countUpTo(sorted: number[], value: number): number {
   return low
 }
 
-/** Every sensitive term of `text`, ascending and non-overlapping. */
-function termSpans(text: string, issued: Span[]): Span[] {
+/** Where `phrases` match in a line of signed words, ascending by start. */
+const phraseSpans = (line: string, phrases: RegExp): Span[] => (
+  Array.from(line.matchAll(phrases), match => ({ start: match.index, end: match.index + 1 + match[1]!.length }))
+)
+
+/** Every sensitive term of `text`, its words read by `wordShape`, that no ordinary phrase holds whole. */
+function termSpans(text: string, issued: Span[], wordShape: RegExp): Span[] {
   const words: Span[] = []
   const known = new Map<string, string>()
   const parts: string[] = []
@@ -95,7 +110,7 @@ function termSpans(text: string, issued: Span[]): Span[] {
   let length = 0
   let previous = 0
   let token = 0
-  for (const { 0: written, index: start } of text.matchAll(WORD)) {
+  for (const { 0: written, index: start } of text.matchAll(wordShape)) {
     const end = start + written.length
     while (token < issued.length && issued[token]!.end <= start) token += 1
     let word = ISSUED_WORD
@@ -110,10 +125,19 @@ function termSpans(text: string, issued: Span[]): Span[] {
     length += part.length
     previous = end
   }
-  const line = parts.join('').replace(ORDINARY, phrase => STOPPED.repeat(phrase.length))
-  return [...line.matchAll(TERMS)].map(({ 0: term, index }) => ({
-    start: words[countUpTo(offsets, index) - 1]!.start,
-    end: words[countUpTo(offsets, index + term.length - 1) - 1]!.end,
+  const line = parts.join('')
+  const ordinary = phraseSpans(line, ORDINARY)
+  let passed = 0
+  let ordinaryEnd = 0
+  return phraseSpans(line, TERMS).filter(({ start, end }) => {
+    while (passed < ordinary.length && ordinary[passed]!.start <= start) {
+      ordinaryEnd = Math.max(ordinaryEnd, ordinary[passed]!.end)
+      passed += 1
+    }
+    return end > ordinaryEnd
+  }).map(({ start, end }) => ({
+    start: words[countUpTo(offsets, start) - 1]!.start,
+    end: words[countUpTo(offsets, end - 1) - 1]!.end,
   }))
 }
 
@@ -137,7 +161,8 @@ function sentenceSpans(text: string): Span[] {
  * tokens this server issued, ascending) is never read as a term.
  */
 export function withholdSentences(text: string, issued: Span[] = []): string {
-  const terms = termSpans(text, issued)
+  const readings = HAS_INVISIBLE.test(text) ? [JOINED_WORD, SPLIT_WORD] : [JOINED_WORD]
+  const terms = readings.flatMap(wordShape => termSpans(text, issued, wordShape))
   if (terms.length === 0) return text
   const sentences = sentenceSpans(text)
   const starts = sentences.map(({ start }) => start)
