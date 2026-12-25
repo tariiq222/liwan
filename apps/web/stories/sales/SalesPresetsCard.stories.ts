@@ -13,7 +13,7 @@ const list = http.get('/api/v1/sales/settings/presets', () => HttpResponse.json(
 const meta = {
   title: 'Sales/SalesPresetsCard',
   component: SalesPresetsCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/sales/index.vue:40', 'قوالب الإعدادات حسب القطاع: اختر قالبًا لترى الإعدادات التي سيغيّرها، ثم أكّد التطبيق.'), msw: { handlers: { api: [manage, list, save] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/sales/index.vue:80', 'قوالب الإعدادات حسب القطاع: اختر قالبًا لترى الإعدادات التي سيغيّرها، ثم أكّد التطبيق.'), msw: { handlers: { api: [manage, list, save] } } },
   args: { settings: salesSettings, presets, canEdit: true, reloadSettings: async () => ({ ...salesSettings, revision: 4 }), reloadPresets: async () => undefined },
 } satisfies Meta<typeof SalesPresetsCard>
 export default meta

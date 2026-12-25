@@ -29,6 +29,7 @@ const manifest: AppManifest = {
   },
   settings: {
     id: 'inbox', labelKey: 'inbox.title', icon: 'i-lucide-messages-square', to: '/settings/apps/inbox',
+    domain: 'customer-support', tint: 'teal',
     parts: [
       { id: 'policy', labelKey: 'inbox.settings.policy.title', icon: 'i-lucide-shield-check', capability: 'inbox.settings.manage' },
       { id: 'presets', labelKey: 'inbox.settings.presets.title', icon: 'i-lucide-wand-sparkles', capability: 'inbox.settings.manage' },
@@ -42,10 +43,10 @@ const manifest: AppManifest = {
       // manager may work on; those roles never receive channel administration.
       { id: 'channels', labelKey: 'inbox.settings.channels.title', icon: 'i-lucide-plug-zap', capability: 'inbox.channels.manage', anyCapabilities: ['inbox.templates.manage', 'inbox.flows.manage', 'inbox.automation.manage'], within: '/settings/apps/inbox/channels', navTo: '/settings/apps/inbox?tab=channels#channels' },
     ],
-    // The page's tabs; the presets sit above them, and the parts with a page of their own stay in the sidebar.
+    // The page's tabs; the presets sit above them, and working-hours links out to its sub-page from the replies tab.
     groups: [
       { id: 'basics', labelKey: 'inbox.settings.groups.basics', parts: ['policy', 'departments', 'agents', 'tags'] },
-      { id: 'replies', labelKey: 'inbox.settings.groups.replies', parts: ['auto-messages', 'campaigns'] },
+      { id: 'replies', labelKey: 'inbox.settings.groups.replies', parts: ['working-hours', 'auto-messages', 'campaigns'] },
       { id: 'channels', labelKey: 'inbox.settings.groups.channels', parts: ['channels'] },
     ],
   },
