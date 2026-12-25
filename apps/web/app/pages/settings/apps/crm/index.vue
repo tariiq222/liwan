@@ -13,18 +13,48 @@ import CrmStageListCard from '@/components/crm/settings/CrmStageListCard.vue'
 import CrmTermsCard from '@/components/crm/settings/CrmTermsCard.vue'
 import { useCrmSettings } from '@/composables/crm/useCrmSettings'
 
-// The CRM application's settings under Settings > Applications: the preset card, then one tab per manifest group (basics, workflow, lead intakes, sales, privacy).
-// Reading needs `crm.settings.read`, changing anything `crm.settings.manage`. Each value card saves only its own fields
-// with the revision it was made from, through the page's one save bar; the five lists save row by row. Hidden tabs stay
-// mounted (v-show), so an unsaved draft survives a tab switch.
+// The CRM application's settings under the Sales & Customers domain: domain-level tabs on top, CRM's preset card and
+// pill sub-tabs below, plus calm links to Customers and Products settings. Reading needs `crm.settings.read`, changing
+// anything `crm.settings.manage`. Hidden tabs stay mounted (v-show), so an unsaved draft survives a tab switch.
+const route = useRoute()
+const hydrated = useHydrated()
 const { t } = useI18n()
 const { can } = useAccess()
+const domain = useSettingsDomain('sales-customers')
 const { parts, shows, tabItems, activeTab } = useSettingsPage('crm')
 const settings = useCrmSettings()
 const canManage = computed(() => can('crm.settings.manage'))
 // Stages, outcomes, lost reasons and sources bind every branch: only the root company's managers change them.
 const canManageLists = computed(() => canManage.value && Boolean(settings.data.value?.can_manage_tenant_lists))
 const showsLists = computed(() => shows('stages') || shows('outcomes') || shows('lostReasons') || shows('sources'))
+const hasRelatedNav = computed(() => domain.hasPage('customers') || domain.hasPage('products'))
+const hasDomainSettingsTab = computed(() => shows('privacy') || hasRelatedNav.value)
+const anchoredHash = computed(() => hydrated.value ? route.hash.replace(/^#/, '') : '')
+const hasAnchoredCrmPart = computed(() => Boolean(anchoredHash.value) && anchoredHash.value !== 'privacy' && parts.value.some(part => part.id === anchoredHash.value))
+const isDomainSettingsTab = computed(() => hasDomainSettingsTab.value && !hasAnchoredCrmPart.value && route.query.tab === 'settings')
+const domainTabs = computed(() => domain.buildTabs([
+  {
+    id: 'customers',
+    labelKey: 'settings.domains.sales-customers.tabs.customers',
+    to: domain.pageTarget('crm') ?? domain.pageTarget('customers') ?? domain.pageTarget('products') ?? '/settings/apps/crm',
+    visible: domain.hasPage('crm') || hasRelatedNav.value,
+    active: !isDomainSettingsTab.value,
+  },
+  {
+    id: 'sales',
+    labelKey: 'settings.domains.sales-customers.tabs.sales',
+    to: domain.pageTarget('sales') ?? domain.pageTarget('subscriptions') ?? '/settings/apps/sales',
+    visible: domain.hasPage('sales') || domain.hasPage('subscriptions'),
+    active: false,
+  },
+  {
+    id: 'settings',
+    labelKey: 'settings.domains.sales-customers.tabs.settings',
+    to: { path: '/settings/apps/crm', query: { tab: 'settings' } },
+    visible: hasDomainSettingsTab.value,
+    active: isDomainSettingsTab.value,
+  },
+]))
 async function reloadSettings() {
   const result = await settings.refetch()
   if (result.isError) throw result.error
@@ -35,18 +65,21 @@ async function reloadSettings() {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('nav.crm')" />
+    <SharedPageHeader :title="domain.title.value || t('nav.crm')" :description="domain.description.value || undefined" :icon="domain.icon.value" />
+    <SharedRouteTabs v-if="domainTabs.length" :items="domainTabs" :ariaLabel="domain.title.value || t('nav.crm')" data-testid="sales-customers-domain-tabs" />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
       <SharedPageState empty-icon="i-lucide-settings" :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch">
         <template v-if="settings.data.value">
-          <CrmPresetCard v-if="shows('preset')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
-          <SharedRouteTabs :items="tabItems" :ariaLabel="t('crm.settings.groups.label')" />
-          <div v-show="activeTab === 'basics'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-basics">
+          <div v-show="!isDomainSettingsTab" class="grid gap-(--liwan-gap-card)">
+            <CrmPresetCard v-if="shows('preset')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
+            <SharedRouteTabs :items="tabItems" variant="pill" :ariaLabel="t('crm.settings.groups.label')" />
+          </div>
+          <div v-show="!isDomainSettingsTab && activeTab === 'basics'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-basics">
             <CrmTermsCard v-if="shows('terms')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
             <CrmCustomFieldsCard v-if="shows('customFields')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
           </div>
-          <div v-show="activeTab === 'workflow'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-workflow">
+          <div v-show="!isDomainSettingsTab && activeTab === 'workflow'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-workflow">
             <div class="grid items-start gap-(--liwan-gap-card) lg:grid-cols-2">
               <CrmFollowupCard v-if="shows('followup')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
               <CrmDistributionCard v-if="shows('distribution')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
@@ -59,18 +92,37 @@ async function reloadSettings() {
               <CrmNamedListCard v-if="shows('sources')" kind="sources" :title="t('crm.settings.sources.title')" :hint="t('crm.settings.sources.hint')" :can-edit="canManageLists" />
             </div>
           </div>
-          <div v-show="activeTab === 'intake'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-intake">
+          <div v-show="!isDomainSettingsTab && activeTab === 'intake'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-intake">
             <CrmIntakesSection v-if="shows('intakes')" :can-edit="canManage" />
           </div>
-          <div v-show="activeTab === 'sales'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-sales">
+          <div v-show="!isDomainSettingsTab && activeTab === 'sales'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-sales">
             <CrmPricingCard v-if="shows('pricing')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
             <CrmPackageListCard v-if="shows('packages')" :can-edit="canManage" />
           </div>
-          <div v-show="activeTab === 'privacy'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-privacy">
+          <div v-show="isDomainSettingsTab || activeTab === 'privacy'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-privacy">
             <CrmPrivacyCard v-if="shows('privacy')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
           </div>
         </template>
       </SharedPageState>
+      <SharedSettingsNavList v-if="hasRelatedNav" test-id="sales-customers-related-nav">
+        <SharedSettingsNavRow
+          v-if="domain.hasPage('customers')"
+          :label="t('customers.title')"
+          icon="i-lucide-users-round"
+          tint="blue"
+          :to="domain.pageTarget('customers')!"
+          test-id="sales-customers-nav-customers"
+        />
+        <SharedSettingsNavRow
+          v-if="domain.hasPage('products')"
+          :label="t('products.title')"
+          :summary="t('products.settings.sharing.hint')"
+          icon="i-lucide-box"
+          tint="amber"
+          :to="domain.pageTarget('products')!"
+          test-id="sales-customers-nav-products"
+        />
+      </SharedSettingsNavList>
     </template>
   </SharedSettingsPage>
 </template>

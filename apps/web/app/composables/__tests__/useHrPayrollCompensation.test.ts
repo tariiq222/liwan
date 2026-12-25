@@ -41,4 +41,27 @@ describe('saveHrCompensation', () => {
     expect(result).toEqual(record)
     expect(qc.getQueryData(hrPayrollKeys.compensation(3))).toEqual(record)
   })
+
+  it('a read that started before the PUT and answers after it does not bring the old revision back', async () => {
+    const qc = new QueryClient()
+    const queryKey = hrPayrollKeys.compensation(3)
+    const older = { ...record, revision: 1 }
+    const saved = { ...record, revision: 2 }
+    qc.setQueryData(queryKey, older)
+    let answerRead!: (value: HrCompensation) => void
+    const read = qc.fetchQuery({ queryKey, queryFn: () => new Promise<HrCompensation>((resolve) => { answerRead = resolve }) }).catch(() => null)
+    let revisionOnceCancelled: number | undefined
+    const cancel = qc.cancelQueries.bind(qc)
+    vi.spyOn(qc, 'cancelQueries').mockImplementation(async (...args) => {
+      await cancel(...args)
+      revisionOnceCancelled = qc.getQueryData<HrCompensation>(queryKey)?.revision
+    })
+    await saveHrCompensation(vi.fn().mockResolvedValue(saved), qc, 3, {} as never)
+    answerRead(older)
+    await read
+    // The answer is stored only once the cancellation is over.
+    expect(revisionOnceCancelled).toBe(1)
+    expect(qc.cancelQueries).toHaveBeenCalledWith({ queryKey, exact: true })
+    expect(qc.getQueryData<HrCompensation>(queryKey)?.revision).toBe(2)
+  })
 })

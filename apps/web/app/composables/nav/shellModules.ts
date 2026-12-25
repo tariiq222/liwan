@@ -1,16 +1,24 @@
 import type { RouteLocationRaw } from 'vue-router'
+import type { IconTint } from '@liwan/ui/app/types/shell'
 // Relative imports: the `@/` alias does not resolve for value imports under a
 // plain `vitest run`, and this module is unit-tested directly.
-import { canReach, canReachPath, mayDecide, SETTINGS_ENTRY_PATH, type AccessIdentity } from '../../utils/accessPolicy'
+import { canReach, canReachPath, isCustomerCommercialEnabled, mayDecide, SETTINGS_ENTRY_PATH, type AccessIdentity } from '../../utils/accessPolicy'
 import { hasFeature, sectionOpen } from '../../modules/registry'
 import { activeManifests } from '../../modules/manifests'
 import { normalizedPath } from '../../utils/routePath'
 import { LAUNCHER_MODULE_ID } from './activeRoute'
-import { partIsExact, settingsPageForPath, settingsPartPath, settingsPartTarget, settingsPages, type SettingsPage } from './settingsSections'
-import type { AppSettingsPart, AppSidebarMenu } from '../../modules/types'
+import {
+  resolveDomainLabelKey,
+  settingsDomains,
+  settingsPartPath,
+  settingsPages,
+  type SettingsDomain,
+  type SettingsDomainGroup,
+  type SettingsPage,
+} from './settingsSections'
+import type { AppIcon, AppSettingsPart, AppSidebarMenu } from '../../modules/types'
 import { CUSTOMER_COMMERCIAL_CAPABILITIES, isRootCompanySession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
 import { SETUP_PATH } from '../setup/setupSteps'
-import type { AppIcon } from '../../modules/types'
 
 // UIcon resolves these names from the local Lucide Iconify collection. Keep
 // the names in this shared model so every shell consumer renders the same icon
@@ -21,12 +29,12 @@ const House = 'i-lucide-house'
 /** Rail module id; applications declare theirs in their manifest, the foundation adds home and settings. */
 export type NavGroup = string
 export type ShellModule = string
-export interface NavItem { to: string; labelKey: string; icon: AppIcon; shortcut: string; goKey?: string; group?: NavGroup; module?: ShellModule; capability: string; anyCapabilities?: string[]; feature?: string; rootOnly?: boolean }
+export interface NavItem { to: string; labelKey: string; icon: AppIcon; shortcut: string; goKey?: string; group?: NavGroup; module?: ShellModule; capability: string; anyCapabilities?: string[]; capabilityPaths?: Readonly<Record<string, string>>; feature?: string; rootOnly?: boolean; saasOnly?: boolean }
 
 /** Search-page and go-key shortcuts of the foundation settings pages, by path (unique with the applications' nav shortcuts). */
 const SETTINGS_KEYS: Readonly<Record<string, { shortcut: string; goKey?: string }>> = {
-  '/settings/company#branding': { shortcut: 'i' },
-  '/settings/system#maintenance': { shortcut: 'u' },
+  '/settings/company?tab=settings#branding': { shortcut: 'i' },
+  '/settings/system?tab=settings#maintenance': { shortcut: 'u' },
   '/settings/integrations#connections': { shortcut: 'w' },
   '/settings/team/users': { shortcut: '7', goKey: 'u' },
   '/settings/team/roles': { shortcut: '8', goKey: 'r' },
@@ -46,7 +54,10 @@ function settingsNavItems(): NavItem[] {
       to: part.navTo ?? to,
       labelKey: part.labelKey, icon: part.icon, capability: part.capability,
       ...(part.anyCapabilities ? { anyCapabilities: part.anyCapabilities } : {}),
+      ...(part.capabilityPaths ? { capabilityPaths: part.capabilityPaths } : {}),
       ...(part.feature ? { feature: part.feature } : {}),
+      ...(part.rootOnly ? { rootOnly: part.rootOnly } : {}),
+      ...(part.saasOnly ? { saasOnly: part.saasOnly } : {}),
       shortcut: keys?.shortcut ?? '', ...(keys?.goKey ? { goKey: keys.goKey } : {}), group: 'settings', module: 'settings',
     }
   }))
@@ -72,19 +83,16 @@ export function featureForRailModule(id: string | undefined): string | null | un
   if (FOUNDATION_MODULES.has(id)) return null
   return activeManifests().find(manifest => manifest.rail.some(entry => entry.id === id))?.feature
 }
-/** Runtime flag for the customer commercial BFF; false in tests/non_saas unless the runtime config enables it. */
-function customerCommercialOn(): boolean {
-  try {
-    const flag = typeof useRuntimeConfig === 'function' ? (useRuntimeConfig() as { public?: { customerCommercialEnabled?: unknown } }).public?.customerCommercialEnabled : false
-    return flag === true || flag === 'true'
-  } catch { return false }
-}
 const COMMERCIAL_CAPABILITIES: readonly string[] = CUSTOMER_COMMERCIAL_CAPABILITIES
+
+/** Target path whose route gate governs a capability: an aggregator override when declared, else the entry's own path. */
+const capabilityTargetPath = (capability: string, fallbackPath: string | undefined, capabilityPaths?: Readonly<Record<string, string>>) =>
+  capabilityPaths?.[capability] ?? fallbackPath
 
 /** Whether the identity may see a nav or context target: the customer commercial capabilities are derived and flag-gated. */
 function navAllowed(identity: AccessIdentity, capability: string, to?: string, feature?: string): boolean {
   return COMMERCIAL_CAPABILITIES.includes(capability)
-    ? customerCommercialOn() && (sessionCustomerCapabilities(identity) as string[]).includes(capability)
+    ? isCustomerCommercialEnabled() && (sessionCustomerCapabilities(identity) as string[]).includes(capability)
     : canReach(identity, capability, to, feature) && (!to || canReachPath(identity, to.split(/[?#]/, 1)[0]!))
 }
 export function useNav(identity: AccessIdentity): NavItem[] {
@@ -96,9 +104,11 @@ export function useNav(identity: AccessIdentity): NavItem[] {
   }
   return allNavItems().filter((item) => {
     if (item.rootOnly && !isRootCompanySession(identity)) return false
+    if (item.saasOnly && !isCustomerCommercialEnabled()) return false
     if (item.capability === 'liwan.internal') return internalAccess(item)
-    return navAllowed(identity, item.capability, item.to, item.feature)
-      || (item.anyCapabilities ?? []).some(key => navAllowed(identity, key, item.to, item.feature))
+    return [item.capability, ...(item.anyCapabilities ?? [])].some(key =>
+      navAllowed(identity, key, capabilityTargetPath(key, item.to, item.capabilityPaths), item.feature),
+    )
   })
 }
 
@@ -147,9 +157,11 @@ export interface ShellContextLink {
   id: string
   labelKey: string
   icon: AppIcon
+  tint?: IconTint
   to: RouteLocationRaw
   capability: string
   anyCapabilities?: string[]
+  capabilityPaths?: Readonly<Record<string, string>>
   decision?: true
   feature?: string
   active?: boolean
@@ -161,6 +173,10 @@ export interface ShellContextLink {
   exact?: boolean
   /** Path prefix that marks the link active, when it is not the link's own target (a settings page opens its first card). */
   within?: string
+  /** Multiple path prefixes that mark a grouped domain link active across all its member pages. */
+  withinPaths?: readonly string[]
+  /** Sub-prefixes owned by another domain that must not light this link. */
+  excludeWithin?: readonly string[]
 }
 
 /** Hide the pinned create on the projects list/form and inside a project workspace. */
@@ -169,40 +185,75 @@ export function hidePinnedNewProject(path: string): boolean {
   return target === '/projects' || target === '/projects/new' || /^\/projects\/[1-9]\d*(?:\/|$)/.test(target)
 }
 
-/** The settings pages with at least one part this identity may open (all of them without an identity: the breadcrumb). */
 /** The path the identity must reach for a part: its own page, or the page holding it when it is a card. */
 const partNavPath = (page: SettingsPage, part: AppSettingsPart) => part.to ?? page.to
 
-export function visibleSettingsPages(identity?: AccessIdentity): { page: SettingsPage; parts: AppSettingsPart[] }[] {
+export interface VisibleSettingsPageEntry {
+  page: SettingsPage
+  parts: AppSettingsPart[]
+}
+
+export interface VisibleSettingsDomain {
+  domain: SettingsDomain
+  entries: VisibleSettingsPageEntry[]
+  labelKey: string
+  to: string
+  withinPaths: string[]
+}
+
+/** The settings pages with at least one part this identity may open (all of them without an identity: the breadcrumb). */
+export function visibleSettingsPages(identity?: AccessIdentity): VisibleSettingsPageEntry[] {
   return settingsPages()
     .map(page => ({
       page,
       parts: page.parts
         // A root-only part (the data export) needs the root company; without an identity the breadcrumb lists every part.
         .filter(part => !part.rootOnly || !identity || isRootCompanySession(identity))
+        // A SaaS-only part (tenant mail domain) stays hidden in non_saas deployments (R8).
+        .filter(part => !part.saasOnly || !identity || isCustomerCommercialEnabled())
         // A card the tenant switched off (analytic accounting) is not listed; a part with its own page is gated by its route rule.
         .filter(part => !identity || sectionOpen(identity, part.section))
         .filter(part => {
           if (identity === undefined) return true
           const path = partNavPath(page, part)
-          return navAllowed(identity, part.capability, path, part.feature)
-            || (part.anyCapabilities ?? []).some(key => navAllowed(identity, key, path, part.feature))
+          return [part.capability, ...(part.anyCapabilities ?? [])].some(key =>
+            navAllowed(identity, key, capabilityTargetPath(key, path, part.capabilityPaths), part.feature),
+          )
         }),
     }))
     .filter(({ parts }) => parts.length > 0)
 }
 
+function pageWithinPaths(page: SettingsPage): string[] {
+  const paths = new Set<string>([page.within])
+  for (const part of page.parts) {
+    if (part.within) paths.add(part.within)
+    if (part.to) paths.add(part.to)
+  }
+  return [...paths]
+}
+
 /**
- * The sub-list links of an open settings page under its own heading. A card scrolls to itself on its page, a part
- * with its own page opens it.
+ * The visible settings domains (up to 14: 6 platform + 8 apps, plus any ad-hoc manifest fallback), omitting domains
+ * with zero visible pages and computing dynamic single-app titles for paired app domains.
  */
-function partLinks({ page, parts }: { page: SettingsPage; parts: AppSettingsPart[] }): ShellContextLink[] {
-  return parts.map((part): ShellContextLink => ({
-    id: part.id, labelKey: part.labelKey, icon: part.icon, to: settingsPartTarget(page, part), capability: part.capability,
-    section: page.labelKey,
-    ...(part.feature ? { feature: part.feature } : {}),
-    ...(part.within ? { within: part.within } : {}), ...(partIsExact(part, parts) ? { exact: true } : {}),
-  }))
+export function visibleSettingsDomains(identity?: AccessIdentity): VisibleSettingsDomain[] {
+  const byId = new Map(visibleSettingsPages(identity).map(entry => [entry.page.id, entry]))
+  return settingsDomains().flatMap((domain): VisibleSettingsDomain[] => {
+    const entries = domain.pageIds
+      .map(id => byId.get(id))
+      .filter((entry): entry is VisibleSettingsPageEntry => entry !== undefined)
+    if (!entries.length) return []
+    const first = entries[0]!
+    const withinPaths = [...new Set(entries.flatMap(entry => pageWithinPaths(entry.page)))]
+    return [{
+      domain,
+      entries,
+      labelKey: resolveDomainLabelKey(domain, entries.map(entry => entry.page)),
+      to: first.parts[0]?.to ?? first.page.to,
+      withinPaths,
+    }]
+  })
 }
 
 /**
@@ -212,29 +263,55 @@ function partLinks({ page, parts }: { page: SettingsPage; parts: AppSettingsPart
  */
 function openingCapability(identity: AccessIdentity | undefined, page: SettingsPage, part: AppSettingsPart): string {
   const path = partNavPath(page, part)
-  if (!identity || navAllowed(identity, part.capability, path, part.feature)) return part.capability
-  return (part.anyCapabilities ?? []).find(key => navAllowed(identity, key, path, part.feature)) ?? part.capability
+  if (!identity || navAllowed(identity, part.capability, capabilityTargetPath(part.capability, path, part.capabilityPaths), part.feature)) {
+    return part.capability
+  }
+  return (part.anyCapabilities ?? []).find(key =>
+    navAllowed(identity, key, capabilityTargetPath(key, path, part.capabilityPaths), part.feature),
+  ) ?? part.capability
+}
+
+const DOMAIN_GROUP_KEYS: Readonly<Record<SettingsDomainGroup, string>> = {
+  platform: 'settings.domains.groups.platform',
+  apps: 'settings.domains.groups.apps',
 }
 
 /**
- * The settings sidebar: one link per page on top, always (the applications' pages under their own
- * heading); below them the parts of the open page under its heading. Each page link opens the first part the identity
- * may use. A page with tabs lists only its parts that open a page of their own: the tab strip holds its cards.
+ * The flat settings sidebar: up to 14 domain links grouped into Platform (6) and Apps (8), with no nested sub-lists.
+ * Tabs and progressive-disclosure rows live inside each domain page.
  */
-function settingsContextLinks(path: string | undefined, identity?: AccessIdentity): ShellContextLink[] {
-  const visible = visibleSettingsPages(identity)
+function settingsContextLinks(_path: string | undefined, identity?: AccessIdentity): ShellContextLink[] {
+  const visible = visibleSettingsDomains(identity)
   if (!visible.length) return []
-  const top: ShellContextLink[] = [
-    ...visible.map(({ page, parts }): ShellContextLink => ({
-      id: `settings-${page.id}`, labelKey: page.labelKey, icon: page.icon, to: parts[0]!.to ?? page.to,
-      capability: openingCapability(identity, page, parts[0]!),
-      within: page.within, ...(page.group ? { group: page.group } : {}),
-    })),
-  ]
-  const open = path ? visible.find(({ page }) => page.id === settingsPageForPath(path)?.id) : undefined
-  // A page with tabs shows its cards in the tab strip, so the sub-list keeps only the parts with a page of their own.
-  const parts = !open ? [] : open.page.groups?.length ? partLinks({ page: open.page, parts: open.parts.filter(part => part.to) }) : partLinks(open)
-  return [...top, ...parts]
+  const allDomainPaths = settingsDomains().flatMap(domain => {
+    const pages = settingsPages().filter(page => domain.pageIds.includes(page.id))
+    return pages.flatMap(page => pageWithinPaths(page).map(prefix => ({ id: domain.id, prefix })))
+  })
+  return visible.map(({ domain, entries, labelKey, to, withinPaths }): ShellContextLink => {
+    const first = entries[0]!
+    const firstPart = first.parts[0]!
+    const excludeWithin = [...new Set(
+      allDomainPaths
+        .filter(other => other.id !== domain.id && withinPaths.some(own => other.prefix.startsWith(`${own}/`)))
+        .map(other => other.prefix),
+    )]
+    const capability = openingCapability(identity, first.page, firstPart)
+    const capabilityPath = firstPart.capabilityPaths?.[capability]
+    return {
+      id: `settings-${domain.id}`,
+      labelKey,
+      icon: domain.icon,
+      tint: domain.tint,
+      to,
+      capability,
+      ...(capabilityPath ? { capabilityPaths: { [capability]: capabilityPath } } : {}),
+      ...(firstPart.feature ? { feature: firstPart.feature } : {}),
+      group: DOMAIN_GROUP_KEYS[domain.group],
+      within: withinPaths[0],
+      withinPaths,
+      ...(excludeWithin.length ? { excludeWithin } : {}),
+    }
+  })
 }
 
 function resolveContextLinks(module: ShellModule, path: string | undefined, identity?: AccessIdentity): ShellContextLink[] {
@@ -257,6 +334,8 @@ export function contextLinksForModule(module: ShellModule, identity: AccessIdent
   return resolveContextLinks(module, path, identity).filter((link) => {
     if (link.decision && !mayDecide(identity)) return false
     const linkPath = typeof link.to === 'string' ? link.to : link.to.path
-    return [link.capability, ...(link.anyCapabilities ?? [])].some(capability => navAllowed(identity, capability, linkPath, link.feature))
+    return [link.capability, ...(link.anyCapabilities ?? [])].some(capability =>
+      navAllowed(identity, capability, capabilityTargetPath(capability, linkPath, link.capabilityPaths), link.feature),
+    )
   })
 }

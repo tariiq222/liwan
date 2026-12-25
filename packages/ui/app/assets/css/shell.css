@@ -251,7 +251,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
    Everything that has more behind it says so on its icon: a branch row has the flyout arrow, the application block the switcher arrow. */
 @media (min-width: 768px) and (max-width: 1099px) {
   .liwan-sidebar[data-surface="sidebar"] { --core-size: calc(34px * var(--liwan-ui-scale)); padding: 14px 10px; }
-  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"]) { display: none; }
+  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"], [data-testid="settings-search"]) { display: none; }
   .liwan-rail-menu { display: grid; flex: none; place-items: center; align-self: center; margin-block-end: calc(2 * var(--spacing)); border: 1px solid var(--ui-border); background: var(--ui-bg); color: var(--liwan-ink); cursor: pointer; }
   .liwan-rail-menu:hover { background: var(--ui-bg-muted); }
   .liwan-rail-menu:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

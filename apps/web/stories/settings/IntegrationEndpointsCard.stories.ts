@@ -8,7 +8,7 @@ const serve = (body: unknown, status = 200) => ({ msw: { handlers: { integration
 
 const meta = {
   title: 'Settings/IntegrationEndpointsCard', component: IntegrationEndpointsCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:45', 'بطاقة نقاط استقبال الأحداث: الاسم والعنوان والأحداث المشترك بها وحالة النقطة وعدد المحاولات الفاشلة المتتالية وآخر تسليم ناجح.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:90', 'بطاقة نقاط استقبال الأحداث: الاسم والعنوان والأحداث المشترك بها وحالة النقطة وعدد المحاولات الفاشلة المتتالية وآخر تسليم ناجح.') },
   render: () => ({ components: { IntegrationEndpointsCard }, template: '<div class="max-w-2xl"><IntegrationEndpointsCard /></div>' }),
 } satisfies Meta<typeof IntegrationEndpointsCard>
 export default meta

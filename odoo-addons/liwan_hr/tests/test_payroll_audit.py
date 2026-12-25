@@ -149,16 +149,18 @@ class TestPayrollAudit(PayrollCase):
         self.assertEqual(self._changes(events[0]), {'case': ('termination', 'no_award')})
 
     def test_settlement_save_and_confirm_record_field_names_only(self):
-        self._call(self.officer, 'PUT', f'{EOS}/{self.leaver.id}/settlement', {'case': 'resignation', 'open_deductions': 300})
+        self._call(self.officer, 'PUT', f'{EOS}/{self.leaver.id}/settlement', {
+            'case': 'resignation', 'open_deductions': 300, 'revision': 0,
+        })
         saved = self._only_event('settlement_saved', self.officer)
         self.assertIn('award', self._changes(saved))
         self.assertTrue(all(values == (False, False) for values in self._changes(saved).values()))
-        self._call(self.approver, 'POST', f'{EOS}/{self.leaver.id}/settlement/confirm')
+        self._call(self.approver, 'POST', f'{EOS}/{self.leaver.id}/settlement/confirm', {'revision': 1})
         confirmed = self._only_event('settlement_confirmed', self.approver)
         self.assertEqual(self._changes(confirmed), {'state': (False, False)})
 
     def test_compensation_put_records_field_names_without_wage_or_iban(self):
-        self._call(self.officer, 'PUT', f'/api/v1/hr/payroll/compensation/{self.leaver.id}', COMPENSATION)
+        self._call(self.officer, 'PUT', f'/api/v1/hr/payroll/compensation/{self.leaver.id}', {**COMPENSATION, 'revision': 1})
         event = self._only_event('compensation_changed', self.officer)
         changes = self._changes(event)
         self.assertLessEqual({'basic_wage', 'housing_allowance', 'iban', 'gosi_number'}, set(changes))

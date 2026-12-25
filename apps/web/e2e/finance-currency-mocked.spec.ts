@@ -400,7 +400,7 @@ test.describe('Finance M1 currencies and FX revaluation (mocked)', () => {
 
   test('saves currency revaluation policies in Finance settings', async ({ page }) => {
     await interceptApi(page)
-    await page.goto(`${baseUrl}/settings/apps/finance?tab=sections`)
+    await page.goto(`${baseUrl}/settings/apps/finance?tab=settings`)
     await expect(page.getByTestId('finance-currency-settings')).toBeVisible()
     const reversalSelect = page.getByTestId('finance-fx-reversal-select')
     await expect(reversalSelect).toBeEnabled()

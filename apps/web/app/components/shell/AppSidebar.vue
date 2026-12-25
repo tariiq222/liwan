@@ -5,6 +5,7 @@ import { companySwitching } from '@/utils/companySwitch'
 import { useApplicationNavigation } from '@/composables/useApplicationNavigation'
 import { useCoreApps } from '@/composables/useCoreApps'
 import { useShellModel } from '@/composables/useShellModel'
+import SettingsSearch from '@/components/settings/SettingsSearch.vue'
 
 // The one sidebar. Under the brand, in both modes, the organisation card and the icon row of the core applications
 // (يومي، أعمالي، المحادثات), each opening its own page. Global mode (the day page, the start pages, search,
@@ -109,6 +110,7 @@ const switchItems = computed(() => {
       <ShellAppSwitcher :app="app" :groups="switchItems" :menu-label="t('nav.switchApp')" :disabled="!hydrated" :test-id-prefix="prefix"
         :drawer="props.surface === 'drawer' ? { all: t('nav.allAppsCount', { count: switchItems.reduce((sum, group) => sum + group.items.length, 0) }), collapse: t('nav.collapseApps'), sections: t('nav.appSections') } : undefined"
         @navigate="emit('navigate')" />
+      <SettingsSearch v-if="app.id === 'settings'" :identity="me" class="px-2 pb-2" @navigate="emit('navigate')" />
       <ShellNavSection v-for="section in app.sections" :key="section.id" :label="app.label" :title="section.title || undefined" :items="section.items" :test-id-prefix="prefix" :hydrated="hydrated" @navigate="emit('navigate')" />
     </template>
 

@@ -18,7 +18,7 @@ test('a saved card shows masked beside the auto-renew control and never prints i
  // The page reads the subscription during the server render, which a browser route cannot answer: load another page first, then reach /subscription through the shell link so the browser makes the read.
  await open(page,'/subscription/branches')
  await page.route('**/api/commercial/v1/subscription', route => route.fulfill({ json: { ...subscription, auto_renew: { enabled: true, consent_at: '2026-10-01T08:00:00.000Z', payment_method: savedCard } } }))
- await page.getByTestId('context-link-subscription').click()
+ await page.getByTestId('context-link-settings-billing').click()
  const panel=page.getByTestId('payment-method')
  await expect(panel.locator('[data-slot="card-number"]')).toHaveText('•••• 4242'); await expect(panel.locator('[data-slot="card-expiry"]')).toHaveText('03/30')
  await expect(panel.locator('[data-slot="card-state"]')).toHaveAttribute('data-state','active'); await expect(panel.locator('[data-slot="auto-renew"]')).toBeVisible()
@@ -31,7 +31,7 @@ test('an order that is no longer pending shows its note and never posts an order
 test('branches are read only without branches.manage', async ({ page }) => {
  await open(page,'/subscription'); let intercepted=0
  await page.route('**/api/v1/me',async route=>{const response=await route.fetch();const value=await response.json();intercepted++;await route.fulfill({json:{...value,capabilities:['access.users.read']}})})
- await page.getByTestId('context-link-subscription-branches').click(); await expect.poll(()=>intercepted).toBeGreaterThan(0)
+ await page.locator('main a[href="/subscription/branches"]').click(); await expect.poll(()=>intercepted).toBeGreaterThan(0)
  await expect(page.getByRole('link',{name:'إضافة فرع'})).toHaveCount(0)
 })
 test('the new branch opens a closeable create panel and subscription pages fit the phone', async ({ page }) => {
@@ -70,7 +70,7 @@ test('a pending trial lock offers retry and refreshes the applied outcome', asyn
     preview = { ...preview, status: 'settled', outcome: 'free_base', next_attempt_at: null }
     return route.fulfill({ json: preview })
   })
-  await page.getByTestId('context-link-subscription').click()
+  await page.getByTestId('context-link-settings-billing').click()
   const panel = page.getByTestId('trial-end-panel')
   await expect(panel.getByTestId('trial-end-status')).toContainText('جارٍ تطبيق الاشتراك')
   await expect(panel).toContainText('قياسات المستخدمين والتخزين الحالية غير متاحة.')
@@ -99,7 +99,7 @@ test('a paid order in automatic recovery polls for its updated status', async ({
     if (allowRefundResponse) updates += 1
     return route.fulfill({ json: { ...subscription, pending_order: allowRefundResponse ? { ...paidOrder, payment_state: 'refund_pending' } : paidOrder } })
   })
-  await page.getByTestId('context-link-subscription-status').click()
+  await page.evaluate(() => (window as unknown as { useNuxtApp: () => { $router: { push: (to: string) => Promise<unknown> } } }).useNuxtApp().$router.push('/subscription/status'))
   const outcome = page.getByTestId('order-outcome')
   await expect(outcome).toHaveAttribute('data-outcome', 'recovering')
   await expect(outcome).toContainText('جارٍ معالجة الطلب تلقائيًا')
