@@ -132064,6 +132064,1191 @@
         ],
         "type": "object"
       },
+      "MessageTemplateChannelSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "email",
+          "sms",
+          "whatsapp"
+        ],
+        "type": "string"
+      },
+      "MessageTemplateDraftSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "body_ar": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "body_en": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "sms_ar": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "sms_en": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "subject_ar": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "subject_en": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "MessageTemplateLangSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "ar",
+          "en"
+        ],
+        "type": "string"
+      },
+      "MessageTemplateListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "app": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "auto_channels": {
+                  "items": {
+                    "enum": [
+                      "email",
+                      "sms",
+                      "whatsapp"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "channels": {
+                  "items": {
+                    "enum": [
+                      "email",
+                      "sms",
+                      "whatsapp"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "defaults": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "body_ar": {
+                      "type": "string"
+                    },
+                    "body_en": {
+                      "type": "string"
+                    },
+                    "sms_ar": {
+                      "type": "string"
+                    },
+                    "sms_en": {
+                      "type": "string"
+                    },
+                    "subject_ar": {
+                      "type": "string"
+                    },
+                    "subject_en": {
+                      "type": "string"
+                    },
+                    "whatsapp_template_sid": {
+                      "anyOf": [
+                        {
+                          "pattern": "^HX[0-9a-fA-F]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "subject_ar",
+                    "subject_en",
+                    "body_ar",
+                    "body_en",
+                    "sms_ar",
+                    "sms_en",
+                    "whatsapp_template_sid"
+                  ],
+                  "type": "object"
+                },
+                "description_ar": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "description_en": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "is_customized": {
+                  "type": "boolean"
+                },
+                "key": {
+                  "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+                  "type": "string"
+                },
+                "owner": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "preview": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "body_ar": {
+                      "type": "string"
+                    },
+                    "body_en": {
+                      "type": "string"
+                    },
+                    "sms_ar": {
+                      "type": "string"
+                    },
+                    "sms_en": {
+                      "type": "string"
+                    },
+                    "subject_ar": {
+                      "type": "string"
+                    },
+                    "subject_en": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "subject_ar",
+                    "subject_en",
+                    "body_ar",
+                    "body_en",
+                    "sms_ar",
+                    "sms_en"
+                  ],
+                  "type": "object"
+                },
+                "revision": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sms_metrics": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "ar": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "chars": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "encoding": {
+                          "enum": [
+                            "gsm7",
+                            "ucs2"
+                          ],
+                          "type": "string"
+                        },
+                        "per_segment": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "segments": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "encoding",
+                        "chars",
+                        "segments",
+                        "per_segment"
+                      ],
+                      "type": "object"
+                    },
+                    "en": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "chars": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "encoding": {
+                          "enum": [
+                            "gsm7",
+                            "ucs2"
+                          ],
+                          "type": "string"
+                        },
+                        "per_segment": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "segments": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "encoding",
+                        "chars",
+                        "segments",
+                        "per_segment"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "ar",
+                    "en"
+                  ],
+                  "type": "object"
+                },
+                "title_ar": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "title_en": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "updated_at": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "values": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "body_ar": {
+                      "type": "string"
+                    },
+                    "body_en": {
+                      "type": "string"
+                    },
+                    "sms_ar": {
+                      "type": "string"
+                    },
+                    "sms_en": {
+                      "type": "string"
+                    },
+                    "subject_ar": {
+                      "type": "string"
+                    },
+                    "subject_en": {
+                      "type": "string"
+                    },
+                    "whatsapp_template_sid": {
+                      "anyOf": [
+                        {
+                          "pattern": "^HX[0-9a-fA-F]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "subject_ar",
+                    "subject_en",
+                    "body_ar",
+                    "body_en",
+                    "sms_ar",
+                    "sms_en",
+                    "whatsapp_template_sid"
+                  ],
+                  "type": "object"
+                },
+                "variables": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "pattern": "^[a-z][a-z0-9_]*$",
+                        "type": "string"
+                      },
+                      "label_ar": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "label_en": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "sample_ar": {
+                        "type": "string"
+                      },
+                      "sample_en": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "label_ar",
+                      "label_en",
+                      "sample_ar",
+                      "sample_en"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "key",
+                "app",
+                "owner",
+                "channels",
+                "auto_channels",
+                "title_ar",
+                "title_en",
+                "description_ar",
+                "description_en",
+                "is_customized",
+                "revision",
+                "updated_at",
+                "variables",
+                "values",
+                "defaults",
+                "preview",
+                "sms_metrics"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "MessageTemplatePatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "body_ar": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "body_en": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sms_ar": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "sms_en": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "subject_ar": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "subject_en": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "whatsapp_template_sid": {
+            "anyOf": [
+              {
+                "pattern": "^HX[0-9a-fA-F]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "MessageTemplatePreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "body_ar": {
+            "type": "string"
+          },
+          "body_en": {
+            "type": "string"
+          },
+          "sms_ar": {
+            "type": "string"
+          },
+          "sms_en": {
+            "type": "string"
+          },
+          "subject_ar": {
+            "type": "string"
+          },
+          "subject_en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject_ar",
+          "subject_en",
+          "body_ar",
+          "body_en",
+          "sms_ar",
+          "sms_en"
+        ],
+        "type": "object"
+      },
+      "MessageTemplateResetSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "MessageTemplateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "auto_channels": {
+            "items": {
+              "enum": [
+                "email",
+                "sms",
+                "whatsapp"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "channels": {
+            "items": {
+              "enum": [
+                "email",
+                "sms",
+                "whatsapp"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "defaults": {
+            "additionalProperties": false,
+            "properties": {
+              "body_ar": {
+                "type": "string"
+              },
+              "body_en": {
+                "type": "string"
+              },
+              "sms_ar": {
+                "type": "string"
+              },
+              "sms_en": {
+                "type": "string"
+              },
+              "subject_ar": {
+                "type": "string"
+              },
+              "subject_en": {
+                "type": "string"
+              },
+              "whatsapp_template_sid": {
+                "anyOf": [
+                  {
+                    "pattern": "^HX[0-9a-fA-F]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "subject_ar",
+              "subject_en",
+              "body_ar",
+              "body_en",
+              "sms_ar",
+              "sms_en",
+              "whatsapp_template_sid"
+            ],
+            "type": "object"
+          },
+          "description_ar": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "description_en": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "is_customized": {
+            "type": "boolean"
+          },
+          "key": {
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+            "type": "string"
+          },
+          "owner": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "preview": {
+            "additionalProperties": false,
+            "properties": {
+              "body_ar": {
+                "type": "string"
+              },
+              "body_en": {
+                "type": "string"
+              },
+              "sms_ar": {
+                "type": "string"
+              },
+              "sms_en": {
+                "type": "string"
+              },
+              "subject_ar": {
+                "type": "string"
+              },
+              "subject_en": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "subject_ar",
+              "subject_en",
+              "body_ar",
+              "body_en",
+              "sms_ar",
+              "sms_en"
+            ],
+            "type": "object"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sms_metrics": {
+            "additionalProperties": false,
+            "properties": {
+              "ar": {
+                "additionalProperties": false,
+                "properties": {
+                  "chars": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "encoding": {
+                    "enum": [
+                      "gsm7",
+                      "ucs2"
+                    ],
+                    "type": "string"
+                  },
+                  "per_segment": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "segments": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "encoding",
+                  "chars",
+                  "segments",
+                  "per_segment"
+                ],
+                "type": "object"
+              },
+              "en": {
+                "additionalProperties": false,
+                "properties": {
+                  "chars": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "encoding": {
+                    "enum": [
+                      "gsm7",
+                      "ucs2"
+                    ],
+                    "type": "string"
+                  },
+                  "per_segment": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "segments": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "encoding",
+                  "chars",
+                  "segments",
+                  "per_segment"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "ar",
+              "en"
+            ],
+            "type": "object"
+          },
+          "title_ar": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title_en": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "values": {
+            "additionalProperties": false,
+            "properties": {
+              "body_ar": {
+                "type": "string"
+              },
+              "body_en": {
+                "type": "string"
+              },
+              "sms_ar": {
+                "type": "string"
+              },
+              "sms_en": {
+                "type": "string"
+              },
+              "subject_ar": {
+                "type": "string"
+              },
+              "subject_en": {
+                "type": "string"
+              },
+              "whatsapp_template_sid": {
+                "anyOf": [
+                  {
+                    "pattern": "^HX[0-9a-fA-F]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "subject_ar",
+              "subject_en",
+              "body_ar",
+              "body_en",
+              "sms_ar",
+              "sms_en",
+              "whatsapp_template_sid"
+            ],
+            "type": "object"
+          },
+          "variables": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "pattern": "^[a-z][a-z0-9_]*$",
+                  "type": "string"
+                },
+                "label_ar": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "label_en": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sample_ar": {
+                  "type": "string"
+                },
+                "sample_en": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "label_ar",
+                "label_en",
+                "sample_ar",
+                "sample_en"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "app",
+          "owner",
+          "channels",
+          "auto_channels",
+          "title_ar",
+          "title_en",
+          "description_ar",
+          "description_en",
+          "is_customized",
+          "revision",
+          "updated_at",
+          "variables",
+          "values",
+          "defaults",
+          "preview",
+          "sms_metrics"
+        ],
+        "type": "object"
+      },
+      "MessageTemplateTestEmailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "const": "email",
+            "type": "string"
+          },
+          "draft": {
+            "additionalProperties": false,
+            "properties": {
+              "body_ar": {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              "body_en": {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              "sms_ar": {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              "sms_en": {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              "subject_ar": {
+                "maxLength": 200,
+                "type": "string"
+              },
+              "subject_en": {
+                "maxLength": 200,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "lang": {
+            "enum": [
+              "ar",
+              "en"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "MessageTemplateTestResultSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "const": "email",
+                "type": "string"
+              },
+              "mail_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "state": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "mail_id",
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "const": "sms",
+                "type": "string"
+              },
+              "message_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "segments": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "state": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "message_id",
+              "state",
+              "segments"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "MessageTemplateTestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "const": "email",
+                "type": "string"
+              },
+              "draft": {
+                "additionalProperties": false,
+                "properties": {
+                  "body_ar": {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  "body_en": {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  "sms_ar": {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  "sms_en": {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  "subject_ar": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "subject_en": {
+                    "maxLength": 200,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "lang": {
+                "enum": [
+                  "ar",
+                  "en"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "const": "sms",
+                "type": "string"
+              },
+              "draft": {
+                "additionalProperties": false,
+                "properties": {
+                  "body_ar": {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  "body_en": {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  "sms_ar": {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  "sms_en": {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  "subject_ar": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "subject_en": {
+                    "maxLength": 200,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "lang": {
+                "enum": [
+                  "ar",
+                  "en"
+                ],
+                "type": "string"
+              },
+              "sender_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "to": {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "to"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "MessageTemplateTestSmsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "const": "sms",
+            "type": "string"
+          },
+          "draft": {
+            "additionalProperties": false,
+            "properties": {
+              "body_ar": {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              "body_en": {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              "sms_ar": {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              "sms_en": {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              "subject_ar": {
+                "maxLength": 200,
+                "type": "string"
+              },
+              "subject_en": {
+                "maxLength": 200,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "lang": {
+            "enum": [
+              "ar",
+              "en"
+            ],
+            "type": "string"
+          },
+          "sender_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "to": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "to"
+        ],
+        "type": "object"
+      },
+      "MessageTemplateValuesSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "body_ar": {
+            "type": "string"
+          },
+          "body_en": {
+            "type": "string"
+          },
+          "sms_ar": {
+            "type": "string"
+          },
+          "sms_en": {
+            "type": "string"
+          },
+          "subject_ar": {
+            "type": "string"
+          },
+          "subject_en": {
+            "type": "string"
+          },
+          "whatsapp_template_sid": {
+            "anyOf": [
+              {
+                "pattern": "^HX[0-9a-fA-F]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "subject_ar",
+          "subject_en",
+          "body_ar",
+          "body_en",
+          "sms_ar",
+          "sms_en",
+          "whatsapp_template_sid"
+        ],
+        "type": "object"
+      },
+      "MessageTemplateVariableSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "type": "string"
+          },
+          "label_ar": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "label_en": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sample_ar": {
+            "type": "string"
+          },
+          "sample_en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label_ar",
+          "label_en",
+          "sample_ar",
+          "sample_en"
+        ],
+        "type": "object"
+      },
       "MilestoneBodySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -155349,6 +156534,49 @@
           "outcome",
           "recorded_by",
           "recorded_at"
+        ],
+        "type": "object"
+      },
+      "SmsEncodingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "gsm7",
+          "ucs2"
+        ],
+        "type": "string"
+      },
+      "SmsMetricsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "chars": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "encoding": {
+            "enum": [
+              "gsm7",
+              "ucs2"
+            ],
+            "type": "string"
+          },
+          "per_segment": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "segments": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "encoding",
+          "chars",
+          "segments",
+          "per_segment"
         ],
         "type": "object"
       },
@@ -232042,6 +233270,256 @@
           ],
           "feature_operation": "write",
           "handler": "apply_preset",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/settings/message-templates": {
+      "get": {
+        "operationId": "liwan_notify.MessageTemplateController.list_templates.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_templates",
+        "tags": [
+          "liwan_notify"
+        ],
+        "x-liwan": {
+          "addon": "liwan_notify",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "MessageTemplateController",
+          "feature_keys": [
+            "registry:liwan.notify.registry"
+          ],
+          "feature_operation": "read",
+          "handler": "list_templates",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/settings/message-templates/{template_key}": {
+      "get": {
+        "operationId": "liwan_notify.MessageTemplateController.get_template.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_template",
+        "tags": [
+          "liwan_notify"
+        ],
+        "x-liwan": {
+          "addon": "liwan_notify",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "MessageTemplateController",
+          "feature_keys": [
+            "registry:liwan.notify.registry"
+          ],
+          "feature_operation": "read",
+          "handler": "get_template",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_notify.MessageTemplateController.update_template.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "update_template",
+        "tags": [
+          "liwan_notify"
+        ],
+        "x-liwan": {
+          "addon": "liwan_notify",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "MessageTemplateController",
+          "feature_keys": [
+            "registry:liwan.notify.registry"
+          ],
+          "feature_operation": "write",
+          "handler": "update_template",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/settings/message-templates/{template_key}/reset": {
+      "post": {
+        "operationId": "liwan_notify.MessageTemplateController.reset_template.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "reset_template",
+        "tags": [
+          "liwan_notify"
+        ],
+        "x-liwan": {
+          "addon": "liwan_notify",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "MessageTemplateController",
+          "feature_keys": [
+            "registry:liwan.notify.registry"
+          ],
+          "feature_operation": "write",
+          "handler": "reset_template",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/settings/message-templates/{template_key}/test": {
+      "post": {
+        "operationId": "liwan_notify.MessageTemplateController.test_template.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "test_template",
+        "tags": [
+          "liwan_notify"
+        ],
+        "x-liwan": {
+          "addon": "liwan_notify",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "MessageTemplateController",
+          "feature_keys": [
+            "registry:liwan.notify.registry"
+          ],
+          "feature_operation": "write",
+          "handler": "test_template",
           "readonly": false,
           "route_type": "json2"
         }

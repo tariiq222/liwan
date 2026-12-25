@@ -66,14 +66,26 @@ class LiwanMeetingInvitation(models.AbstractModel):
             return rows
         recipients = without_vendor_support(partners - event.user_id.partner_id - self.env.user.partner_id)
         ics = self._liwan_ics(event, series)
+        registry = self.env['liwan.message.template.registry']
         for partner in recipients:
             address = email_normalize(partner.email)
             if not address:
                 continue
-            body = self._liwan_body(meeting, event, partner, kind, link)
+            when = self._liwan_when(event, partner)
+            rendered = registry._liwan_render_email(
+                kind,
+                {
+                    'name': event.name or '',
+                    'organizer': event.user_id.name or '',
+                    'when': when,
+                },
+                company=self.env.company,
+            )
+            subject = rendered['subject'] if rendered is not None else self._liwan_subject(event, kind)
+            body = self._liwan_body(meeting, event, partner, kind, link, rendered=rendered, when=when)
             try:
                 rows |= send._liwan_send(
-                    meeting._name, meeting.id, kind, [address], self._liwan_subject(event, kind), body,
+                    meeting._name, meeting.id, kind, [address], subject, body,
                     attachments=[(ICS_NAME, ics)] if ics else (),
                 )
             except (ValidationError, LiwanMailRefused) as error:
@@ -112,24 +124,41 @@ class LiwanMeetingInvitation(models.AbstractModel):
         return f'{start.strftime(TIME_FORMAT)} - {end} ({start.tzname()})'
 
     @api.model
-    def _liwan_body(self, meeting, event, partner, kind, link):
+    def _liwan_body(self, meeting, event, partner, kind, link, *, rendered=None, when=None):
         """The bilingual HTML: Arabic block, then English block, each with the schedule and the LiwanOS page link."""
         link = link or f'{self.env.user.get_base_url().rstrip("/")}/meetings/{meeting.id}'
         organizer = event.user_id.name or ''
-        when = self._liwan_when(event, partner)
+        when = self._liwan_when(event, partner) if when is None else when
         online = meeting.meeting_url or event.videocall_location
-        blocks = []
-        for index, direction in enumerate(('rtl', 'ltr')):
+
+        def schedule_rows(index):
             rows = [(LABELS['when'][index], when)]
             if event.location:
                 rows.append((LABELS['where'][index], event.location))
             if online:
                 rows.append((LABELS['online'][index], online))
+            return Markup('').join(
+                Markup('<p>{label}: {value}</p>').format(label=label, value=value) for label, value in rows
+            )
+
+        blocks = []
+        for index, direction in enumerate(('rtl', 'ltr')):
+            if rendered is not None:
+                lead = rendered.get('body_ar_html') if index == 0 else rendered.get('body_en_html')
+                if not (lead and str(lead).strip()):
+                    continue
+            else:
+                lead = Markup('<p>{lead}</p>').format(lead=COPY[kind]['lead'][index].format(organizer=organizer))
             blocks.append(Markup(
-                '<div dir="{direction}"><p>{lead}</p><p><b>{name}</b></p>{rows}<p><a href="{link}">{open}</a></p></div>',
+                '<div dir="{direction}">{lead}<p><b>{name}</b></p>{rows}<p><a href="{link}">{open}</a></p></div>',
             ).format(
                 direction=direction, name=event.name, link=link, open=LABELS['open'][index],
-                lead=COPY[kind]['lead'][index].format(organizer=organizer),
-                rows=Markup('').join(Markup('<p>{label}: {value}</p>').format(label=label, value=value) for label, value in rows),
+                lead=lead, rows=schedule_rows(index),
+            ))
+        if rendered is not None and not blocks:
+            blocks.append(Markup(
+                '<div dir="rtl"><p><b>{name}</b></p>{rows}<p><a href="{link}">{open}</a></p></div>',
+            ).format(
+                name=event.name, link=link, open=LABELS['open'][0], rows=schedule_rows(0),
             ))
         return Markup('<hr/>').join(blocks)
