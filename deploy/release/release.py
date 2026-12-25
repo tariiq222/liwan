@@ -260,7 +260,6 @@ GRACE_HOURS_KEY = 'LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS'
 DEFAULT_GRACE_HOURS = 24
 # The three stores that hold the copies, as the keys of the identities a run and its grace record keep (`stores`).
 FILESTORE_STORE, TENANT_STORE, CONTROL_STORE = 'filestore', 'tenants', 'control'
-NOT_FOUND_WAY_OUT = 'follow deploy/release/README.md, "A copy that is not found"'
 MAX_GRACE_HOURS = 720  # thirty days
 
 
@@ -2049,7 +2048,7 @@ class Releaser:
                 continue
             run['access'][database] = self.acl(checkout, database, item['control'])
             self.note_stores(run, checkout, item)
-            self.save_run(run)  # before anything is made: the names of both halves follow from it (`remove_unfinished_copies`)
+            self.save_run(run)  # before anything is made: the names of both halves follow from it (`drop_begun_copies`)
             self.psql_terminating(checkout, databases.snapshot_sql(database), item)
             oid = self.database_oid(checkout, databases.snapshot_name(database), item['control'])
             if oid is None:
@@ -2635,11 +2634,6 @@ class Releaser:
         return databases.looked_up(self.psql(checkout, databases.look_up_sql(databases.snapshot_name(item['database'])),
                                              control=item['control']))
 
-    def database_copy(self, item: dict) -> str:
-        """What the snapshot database of ``item`` copies and where it is, for a log: its name says neither."""
-        container = f'{CONTROL_PROJECT}-control-db-1' if item['control'] else f'{self.config["LIWAN_RELEASE_PROJECT"]}-db-1'
-        return f'the copy of {item["database"]} in container {container}'
-
     def drop_snapshot_database(self, checkout: Path, item: dict, store: dict | None) -> None:
         cluster, oid = self.look_up_copy(checkout, item)
         if oid is None:
@@ -2657,7 +2651,8 @@ class Releaser:
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
-            drops.append((databases.snapshot_name(item['database']), f'{self.database_copy(item)}: ',
+            container = f'{CONTROL_PROJECT}-control-db-1' if item['control'] else f'{self.config["LIWAN_RELEASE_PROJECT"]}-db-1'
+            drops.append((databases.snapshot_name(item['database']), f'the copy of {item["database"]} in container {container}: ',
                           partial(self.drop_snapshot_database, checkout, item, stores.get(CONTROL_STORE if item['control'] else TENANT_STORE))))
             if item['filestore']:
                 drops.append((item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX, '',
@@ -2724,6 +2719,19 @@ class Releaser:
         return keep
 
     # --- rollback --------------------------------------------------------------------------------------
+    def drop_begun_copies(self, run: dict) -> None:
+        """Drop both halves of every copy ``run`` began and never recorded: the snapshot or the process failed between the first command
+        and the journal. No rollback uses one, and once the journal is gone nothing names it. ``prepare`` dropped every kept copy or
+        ended the run, so what has the name now is this run's."""
+        begun = begun_copies(run)
+        if not begun:
+            return
+        try:
+            self.drop_snapshots({**run, 'snapshots': dict.fromkeys(begun, True)}, self.pool.current.resolve())
+        except ReleaseError as error:
+            raise ReleaseError(error.reason, detail=f'{error.detail}. The run began these copies and stays unfinished until they are '
+                               f'gone; then end it with {self.ending_commands(run)}') from error
+
     def remove_capture_work(self, run: dict) -> None:
         """Remove the work folder of the run's captures and migration rehearsal, where a killed one leaves a plain dump, and only
         then the marker that says so (``mark_copies``). Nothing reads the folder once the run is over; the logs and restore records
@@ -2736,7 +2744,7 @@ class Releaser:
                 sync_path(work.parent)
         except (ReleaseError, OSError) as error:
             raise self.capture_work_left(run, f'{work} was not removed ({nameless_cause(error)}) and may hold an unencrypted copy of a database',
-                                         f"remove it as root: rm -rf -- '{work}'") from error
+                                         f"rm -rf -- '{work}'") from error
         marker = run.get('copiesMarker')
         if marker is None:  # the run captured nothing, or an older tool captured it
             return
@@ -2744,45 +2752,32 @@ class Releaser:
             unlink_synced(Path(marker))
         except OSError as error:
             raise self.capture_work_left(run, f'{marker} was not removed ({nameless_cause(error)}) and holds back the deletion of the workspaces it names',
-                                         f"remove it as root: rm -f -- '{marker}'") from error
+                                         f"rm -f -- '{marker}'") from error
 
     def remove_unfinished_copies(self, run: dict) -> None:
-        """Remove both halves of every copy ``run`` began and never recorded: a command failed, or the process died, between the first
-        one and the journal. No rollback uses one, and once the journal is gone nothing names it, so a half that is not proven gone
-        raises and keeps ``run.json``. ``prepare`` dropped every kept copy or ended the run: what has the name now is this run's. The
-        folders of a killed ``cp -al`` still belong to root (it gives a directory its owner last), so the deletion of a workspace, which
-        runs as the Odoo user, renames it and cannot remove it: the renamed one goes too. A recorded copy is never touched."""
-        if not (begun := begun_copies(run)):
-            return
-        stores = run.get('stores', {})  # a run that an older tool began has none: a half that is not found is unknown then
-        items = [item for item in self.databases(run) if item['database'] in begun]
-        for item in items:
-            if not item['filestore']:
-                continue
-            left = copy = Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)
+        """Remove the filestore copies this run began and never recorded: ``cp -al`` was killed or failed. No rollback uses one. The
+        directories of a killed one still belong to root (``cp`` gives a directory its owner last), so the deletion of a workspace,
+        which runs as the Odoo user, renames it and cannot remove it: the renamed one goes too. A recorded copy is never touched."""
+        unfinished = {database for database in run.get('access', {}) if not run.get('snapshots', {}).get(database)}
+        for copy in [Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX) for item in (self.databases(run) if unfinished else [])
+                     if item['filestore'] and item['database'] in unfinished]:
+            left = copy
             try:
-                databases.remove_filestore_copy(Path(item['filestore']), stores.get(FILESTORE_STORE))
+                databases.remove_tree(copy)
                 # Looked up only now: a deletion may rename the copy while it is being removed. No database name holds a dot.
                 for left in databases.renamed_by_deletion(copy):
                     databases.remove_tree(left)
-                sync_path(copy.parent)
-            except (ReleaseError, OSError) as error:
-                way_out = f"remove it as root: rm -rf -- '{left}'" if isinstance(error, OSError) else NOT_FOUND_WAY_OUT
+                if copy.parent.exists():
+                    sync_path(copy.parent)
+            except OSError as error:
                 raise self.capture_work_left(run, f'{left} was not removed ({nameless_cause(error)}) and is an unfinished copy of the files of a workspace',
-                                             way_out) from error
-        checkout = self.checkout(run['previous']['commit'])
-        for item in items:
-            try:
-                self.drop_snapshot_database(checkout, item, stores.get(CONTROL_STORE if item['control'] else TENANT_STORE))
-            except (ReleaseError, CommandFailed, OSError) as error:
-                raise self.capture_work_left(run, f'{databases.snapshot_name(item["database"])} was not dropped ({self.database_copy(item)}: '
-                                             f'{cause_of(error)}) and is an unfinished copy of a database', NOT_FOUND_WAY_OUT) from error
+                                             f"rm -rf -- '{left}'") from error
 
-    def capture_work_left(self, run: dict, problem: str, way_out: str) -> ReleaseError:
+    def capture_work_left(self, run: dict, problem: str, removal: str) -> ReleaseError:
         """``problem`` gives only the reason of a failed removal: the Odoo user can choose the name of the file it failed on."""
         return ReleaseError('capture_work_not_removed', detail=(
             f'{problem}. Fix the cause and '
-            f'{way_out}. Then end the run with {self.ending_commands(run)}: that only ends this run, '
+            f'remove it as root: {removal}. Then end the run with {self.ending_commands(run)}: that only ends this run, '
             'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
             'expired snapshots stay and no newer release is applied'))
 
@@ -2831,8 +2826,9 @@ class Releaser:
     def clear_run(self, run: dict) -> None:
         """Remove what a run leaves once its ending is recorded. The journal goes last, so a run that could not remove its capture
         work or a copy it began, or was killed there, is still unfinished and ``finish_ended`` takes it up."""
-        self.remove_capture_work(run)
         self.remove_unfinished_copies(run)
+        self.remove_capture_work(run)
+        self.drop_begun_copies(run)
         path = self.file('run.json')
         try:
             unlink_synced(path)
@@ -2989,7 +2985,7 @@ class Releaser:
         self.drop_ephemeral_demos(run, checkout)
         for item in self.databases(run):
             self.swap_back(run, checkout, item)
-        with suppress(ReleaseError):  # before the worker may delete a workspace; `clear_run` looks again and holds the end of the run
+        with suppress(ReleaseError):  # before the worker may delete a workspace; a copy that will not go holds the end of the run
             self.remove_unfinished_copies(run)
         write_atomic(self.file('release.env'), self.previous_release_env(run))
         self.point_current(checkout)

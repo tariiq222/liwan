@@ -8000,23 +8000,23 @@ class ReleaseTest(unittest.TestCase):
             self.postgres.identifier -= 1
 
         for name, lose, bring_back, named in (
-                ('the disk is not mounted', unmount, mount_again, 'tenant_two.pre was not removed (copy_not_proven_gone: '),
-                ('another cluster answers', another_cluster, the_cluster_again, f'{copy} was not dropped (the copy of tenant_two in container liwan-db-1: copy_not_proven_gone: '),
-                ('the database cannot be dropped', lambda: self.undroppable.add(copy), lambda: self.undroppable.clear(), f'{copy} was not dropped (the copy of tenant_two in container liwan-db-1: ')):
+                ('the disk is not mounted', unmount, mount_again, 'tenant_two.pre (copy_not_proven_gone: '),
+                ('another cluster answers', another_cluster, the_cluster_again, f'{copy} (the copy of tenant_two in container liwan-db-1: copy_not_proven_gone: '),
+                ('the database cannot be dropped', lambda: self.undroppable.add(copy), lambda: self.undroppable.clear(), f'{copy} (the copy of tenant_two in container liwan-db-1: ')):
             with self.subTest(name):
                 self.setUp()
                 folder = self.root / 'data/filestore'
                 self.two_tenants()
-                lost = self.once_at(lambda _argv, stdin: stdin == databases.reopen_sql('tenant_two'), lose)  # the last statement before the copies go
+                lost = self.once_at(lambda argv, _stdin: argv[:2] == ['systemctl', 'start'], lose)  # the last command before the copies go
                 with self.break_the_copy_of_tenant_two('failed half way'):
-                    self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'failed capture_work_not_removed'))
+                    self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
                 self.assertTrue(lost)
                 self.assertIn(named, self.last_detail())
                 self.assertEqual((self.served(), self.worker_running, self.pool.marker.exists()), (OLD, True, False))
                 self.delete_tenant_two()
                 commands = self.assert_prune_is_refused_for_the_run('the snapshot copies it began of tenant_two')
                 for command in commands:
-                    self.assertEqual((self.main(*command), self.result()), (release.EXIT_FAILED, 'failed capture_work_not_removed'))
+                    self.assertEqual((self.main(*command), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
                     self.assertIn(named, self.last_detail())
                     self.assertTrue((self.state / 'run.json').exists())
                 bring_back()
@@ -8033,11 +8033,11 @@ class ReleaseTest(unittest.TestCase):
         del run['stores']
         release.write_json(self.state / 'run.json', run)
         self.main('rollback', '--environment', 'staging')
-        self.assertEqual((self.result(), self.copies_on_the_host()), ('failed capture_work_not_removed', [databases.snapshot_name('tenant_two')]))
+        self.assertEqual((self.result(), self.copies_on_the_host()), ('failed snapshot_grace_drop_failed', []))
         partial = self.filestore('tenant_two').resolve().with_name('tenant_two.pre')
-        self.assertIn(f'{partial} was not removed (copy_not_proven_gone: ', self.last_detail())
-        self.assertNotIn('rm -rf', self.last_detail())
-        partial.mkdir()
+        self.assertIn(f'not removed: {partial} (copy_not_proven_gone: ', self.last_detail())
+        partial.mkdir()  # both at once: without `stores` an attempt does not know what the one before it dropped
+        self.postgres.databases.add(databases.snapshot_name('tenant_two'))
         self.main('rollback', '--environment', 'staging')
         self.assertEqual(self.result(), 'rolled back operator_rollback')
         self.assert_rolled_back_without_a_copy()
@@ -8057,8 +8057,8 @@ class ReleaseTest(unittest.TestCase):
         folder.rename(disk)
         shutil.copytree(disk, folder, ignore=shutil.ignore_patterns('*.pre'))  # an older copy of the volume, with the live files
         for _attempt in range(2):
-            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'failed capture_work_not_removed'))
-            self.assertIn('tenant_one.pre was not removed (copy_not_proven_gone: ', self.last_detail())
+            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+            self.assertIn('tenant_one.pre (copy_not_proven_gone: ', self.last_detail())
             self.assertTrue((self.state / 'run.json').exists() and (disk / 'tenant_one.pre').is_dir())
         shutil.rmtree(folder)
         disk.rename(folder)
@@ -8066,7 +8066,7 @@ class ReleaseTest(unittest.TestCase):
         self.assert_rolled_back_without_a_copy()
 
     KILLED_IN = (release.Releaser.snapshot, release.Releaser.note_stores, release.Releaser.restore, release.Releaser.swap_back,
-                 release.Releaser.remove_unfinished_copies, release.Releaser.drop_snapshots, release.Releaser.drop_snapshot_database,
+                 release.Releaser.drop_begun_copies, release.Releaser.drop_snapshots, release.Releaser.drop_snapshot_database,
                  release.Releaser.clear_run, databases.sync_filestore_copy, databases.restore_filestore, databases.remove_filestore_copy,
                  databases.remove_tree)
 
@@ -8113,7 +8113,7 @@ class ReleaseTest(unittest.TestCase):
             self.fail_upgrade_of = 'tenant_two'
             return contextlib.nullcontext()
 
-        for name, failure, changing in (('the copy fails', broken_copy, {'snapshot', 'swap_back', 'remove_unfinished_copies', 'clear_run'}),
+        for name, failure, changing in (('the copy fails', broken_copy, {'snapshot', 'swap_back', 'drop_snapshots', 'clear_run'}),
                                         ('the upgrade fails', broken_upgrade, {'snapshot', 'swap_back', 'restore_filestore'})):
             steps, pending = {}, [None]
             while pending:

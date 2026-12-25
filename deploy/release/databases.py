@@ -214,8 +214,7 @@ def renamed_by_deletion(copy: Path) -> list[Path]:
     """What workspace deletions renamed ``copy`` to. The Odoo user can write beside it, so any other name is not one of them: a
     caller removes these as root and prints their paths in a command."""
     prefix = copy.name + FILESTORE_DELETING
-    return sorted(copy.with_name(name) for name in os.listdir(copy.parent)
-                  if name.startswith(prefix) and DELETION_REQUEST_ID.fullmatch(name.removeprefix(prefix)))
+    return sorted(path for path in copy.parent.glob(prefix + '*') if DELETION_REQUEST_ID.fullmatch(path.name.removeprefix(prefix)))
 
 
 def restore_filestore(live: Path, inode: int) -> None:
