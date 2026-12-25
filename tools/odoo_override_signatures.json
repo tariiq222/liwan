@@ -1956,6 +1956,44 @@
     },
     {
       "addon": "liwan_notify",
+      "file": "odoo-addons/liwan_notify/models/mail_thread.py",
+      "line": 40,
+      "class": "MailThread",
+      "model": "mail.thread",
+      "method": "_message_subscribe",
+      "stock": [
+        {
+          "module": "mail",
+          "file": "addons/mail/models/mail_thread.py",
+          "line": 4663,
+          "class": "MailThread",
+          "decorators": [],
+          "params": "self, partner_ids ~ None, subtype_ids ~ None, customer_ids ~ None",
+          "body_sha256": "8eb7dd1f37c366c4"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_notify",
+      "file": "odoo-addons/liwan_notify/models/mail_thread.py",
+      "line": 49,
+      "class": "MailThread",
+      "model": "mail.thread",
+      "method": "_message_auto_subscribe",
+      "stock": [
+        {
+          "module": "mail",
+          "file": "addons/mail/models/mail_thread.py",
+          "line": 4780,
+          "class": "MailThread",
+          "decorators": [],
+          "params": "self, updated_values, followers_existing_policy ~ 'skip'",
+          "body_sha256": "9a7ab202451fb03c"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/res_users.py",
       "line": 18,
       "class": "LiwanNotifyResUsers",

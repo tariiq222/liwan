@@ -8,6 +8,7 @@ from . import (
     mail_mail,
     mail_message,
     mail_send,
+    mail_thread,
     notify_mail,
     notify_registry,
     notify_service,
