@@ -30,8 +30,18 @@ const manifest: AppManifest = {
   ],
   settings: {
     id: 'helpdesk', labelKey: 'nav.helpdesk', icon: 'i-lucide-life-buoy', to: '/settings/apps/helpdesk',
+    domain: 'customer-support', tint: 'teal',
     parts: [
+      { id: 'teams', labelKey: 'helpdesk.settings.teams.section', icon: 'i-lucide-users', capability: 'helpdesk.settings.read' },
+      { id: 'workflow', labelKey: 'helpdesk.settings.values.section', icon: 'i-lucide-workflow', capability: 'helpdesk.settings.read' },
+      { id: 'sla', labelKey: 'helpdesk.settings.sla.section', icon: 'i-lucide-clock', capability: 'helpdesk.settings.read' },
+      { id: 'intakes', labelKey: 'helpdesk.settings.intakes.section', icon: 'i-lucide-inbox', capability: 'helpdesk.settings.read' },
       { id: 'policy', labelKey: 'helpdesk.settings.policy', icon: 'i-lucide-sliders-horizontal', capability: 'helpdesk.settings.read' },
+    ],
+    groups: [
+      { id: 'teams-workflow', labelKey: 'helpdesk.settings.values.section', parts: ['teams', 'workflow'] },
+      { id: 'sla-intakes', labelKey: 'helpdesk.settings.sla.section', parts: ['sla', 'intakes'] },
+      { id: 'settings', labelKey: 'settings.tabs.settings', parts: ['policy'] },
     ],
   },
   contextLinks: () => [

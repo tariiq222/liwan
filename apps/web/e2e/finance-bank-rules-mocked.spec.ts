@@ -528,7 +528,7 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
 
   test('saves the matching scope with its revision and asks before going back', async ({ page }) => {
     await interceptApi(page)
-    await page.goto(`${baseUrl}/settings/apps/finance?tab=sections`)
+    await page.goto(`${baseUrl}/settings/apps/finance?tab=compliance`)
     const select = page.getByTestId('finance-auto-match-scope-select')
     await expect(select).toBeEnabled()
     await select.click()
@@ -997,7 +997,7 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     for (const [name, path, targets] of [
     ['the rules list', '/settings/apps/finance/reconcile-models', []],
     ['the new rule panel', '/settings/apps/finance/reconcile-models/new', ['finance-record-reconcile-model-add-line']],
-    ['the settings card', '/settings/apps/finance?tab=sections', []],
+    ['the settings card', '/settings/apps/finance?tab=compliance', []],
     ['the statement', '/finance/bank/statements/1', ['finance-bank-confirm-all', 'finance-bank-proposal-confirm-mobile-11', 'finance-bank-proposal-reject-mobile-11']],
     ['the line page', '/finance/bank/statements/1/lines/11', ['finance-bank-rule-proposal-confirm', 'finance-bank-rule-proposal-reject']],
     ['the foreign line page', `/finance/bank/statements/1/lines/${FOREIGN_LINE_ID}`, []],

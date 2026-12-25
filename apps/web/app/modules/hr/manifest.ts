@@ -100,6 +100,7 @@ const manifest: AppManifest = {
   // The application's settings are one page under Settings > Applications; payroll is its first card.
   settings: {
     id: 'hr', labelKey: 'nav.hr', icon: 'i-lucide-users', to: '/settings/apps/hr',
+    domain: 'hr', tint: 'coral',
     parts: [
       { id: 'leave', labelKey: 'hr.leaveSettings.title', icon: 'i-lucide-calendar-x', capability: 'hr.leave.config', feature: 'hr.leave' },
       { id: 'payroll', labelKey: 'hrPayroll.settings.title', icon: 'i-lucide-settings-2', capability: 'hr.payroll.read' },
@@ -110,11 +111,11 @@ const manifest: AppManifest = {
       { id: 'expenses', labelKey: 'hrExpenses.settings.title', icon: 'i-lucide-receipt', capability: 'hr.expenses.config', feature: 'hr.expenses' },
       { id: 'branch-access', labelKey: 'access.branches.strict.hr.title', icon: 'i-lucide-git-branch', capability: 'hr.employees.manage' },
     ],
-    // The page's tabs; the payroll audit log has a page of its own and stays in the sidebar.
+    // The page's three calm tabs (leave & shifts, payroll & benefits, and HR settings including the payroll audit entry).
     groups: [
-      { id: 'leave', labelKey: 'hr.settingsGroups.leave', parts: ['leave', 'shifts'] },
-      { id: 'payroll', labelKey: 'hr.settingsGroups.payroll', parts: ['payroll', 'insurance', 'expenses'] },
-      { id: 'conduct', labelKey: 'hr.settingsGroups.conduct', parts: ['warnings', 'branch-access'] },
+      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['leave', 'shifts'] },
+      { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
+      { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ],
   },
   // The pinned create follows the open area. The four section links stay on screen in every page of the application;

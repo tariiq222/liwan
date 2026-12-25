@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BranchStrictCard from '@/components/access/branches/BranchStrictCard.vue'
 import SettingsPreviewCard from '@/components/settings/SettingsPreviewCard.vue'
 import SettingsPreviewList from '@/components/settings/SettingsPreviewList.vue'
 import { useAdminAuditLog } from '@/composables/useAdminAudit'
@@ -12,15 +13,25 @@ import { useAdminUsers } from '@/composables/useAdminUsers'
 import { AUDIT_ACTION_LABELS } from '@/components/access/audit/auditActionLabels'
 import { eventPreview, rolePreview, userPreview } from '@/utils/settingsPreview'
 
-// The team settings: the latest users, roles and access-log events as compact preview cards, each linking to its full list.
+// The team & permissions domain: three calm tabs (People & Roles, Branches & Isolation, Settings). Cards stay mounted
+// with v-show so unsaved drafts in access policy, support access and branch strictness cards survive tab switches.
 const PREVIEW_ROWS = 5
 const { t, te, locale } = useI18n()
 const labels = computed(() => ({ t, te, locale: locale.value }))
-const { parts, shows } = useSettingsPage('team')
-const { can } = useAccess()
-// The branches card names the company type chosen for the tenant; the policy is read only by those who may edit it.
+const { parts, shows, tabItems, inTab } = useSettingsPage('team')
+const { title, description, icon } = useSettingsDomain('team')
+const { can, canView } = useAccess()
+// The branches row names the company type chosen for the tenant; the policy is read only by those who may edit it.
 const policy = useBranchPolicy(() => shows('branches') && can('access.users.assign_roles') && can('access.roles.read'))
 const presetLabel = computed(() => policy.data.value ? t(`access.branches.presets.${policy.data.value.preset === 'custom' ? 'customName' : policy.data.value.preset}`) : '')
+// Per-application branch isolation switches (owned by the foundation BranchStrictCard; each hides when unavailable).
+const canReadHrStrict = computed(() => canView('hr.employees.manage'))
+const canEditHrStrict = computed(() => can('hr.employees.manage'))
+const canReadPayrollStrict = computed(() => can('hr.payroll.read'))
+const canEditPayrollStrict = computed(() => can('hr.payroll.config'))
+const canReadFinanceStrict = computed(() => can('finance.setup.read'))
+const canEditFinanceStrict = computed(() => can('finance.setup.manage'))
+const canReadAnyBranchStrict = computed(() => canReadHrStrict.value || canReadPayrollStrict.value || canReadFinanceStrict.value)
 const accessPolicy = useAccessPolicy(() => shows('access-policy'))
 const canChangePolicy = computed(() => can('access.users.assign_roles') && can('settings.company.manage'))
 async function reloadAccessPolicy() {
@@ -65,10 +76,11 @@ const rolesSearchPlaceholder = computed(() => {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('settings.sections.team.title')" :description="t('settings.sections.team.description')" icon="i-lucide-users" />
+    <SharedPageHeader :title="title" :description="description" :icon="icon" />
     <SharedForbiddenState v-if="!parts.length" :description="t('access.forbidden')" />
     <template v-else>
-      <section v-if="shows('users')" id="users" class="liwan-settings-anchor">
+      <SharedRouteTabs v-if="tabItems.length" :items="tabItems" :ariaLabel="t('settings.domains.team.title')" />
+      <section v-if="shows('users')" v-show="inTab('users')" id="users" class="liwan-settings-anchor">
         <SettingsPreviewCard v-model:search="usersQuery" :search-placeholder="usersSearchPlaceholder" search-test-id="team-users-search" :title="t('access.users.title')" :description="usersDescription" :all-label="t('settings.preview.allUsers')" all-to="/settings/team/users" test-id="team-users-preview">
           <template v-if="can('access.users.grant')" #actions>
             <UButton to="/settings/team/users/new" size="sm" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('access.users.grantAccount')" data-testid="team-user-new" />
@@ -76,7 +88,7 @@ const rolesSearchPlaceholder = computed(() => {
           <SettingsPreviewList :items="userRows" :loading="users.isLoading.value" :error="users.error.value" :empty-text="t('access.users.empty')" empty-icon="i-lucide-users" @retry="users.refetch" />
         </SettingsPreviewCard>
       </section>
-      <section v-if="shows('roles')" id="roles" class="liwan-settings-anchor">
+      <section v-if="shows('roles')" v-show="inTab('roles')" id="roles" class="liwan-settings-anchor">
         <SettingsPreviewCard v-model:search="rolesQuery" :search-placeholder="rolesSearchPlaceholder" search-test-id="team-roles-search" :title="t('access.roles.title')" :description="rolesDescription" :all-label="t('settings.preview.allRoles')" all-to="/settings/team/roles" test-id="team-roles-preview">
           <template v-if="can('access.roles.manage')" #actions>
             <UButton to="/settings/team/roles/new" size="sm" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('access.roles.create')" data-testid="team-role-new" />
@@ -84,25 +96,40 @@ const rolesSearchPlaceholder = computed(() => {
           <SettingsPreviewList :items="roleRows" :loading="roles.isLoading.value" :error="roles.error.value" :empty-text="t('access.roles.empty')" empty-icon="i-lucide-shield" @retry="roles.refetch" />
         </SettingsPreviewCard>
       </section>
-      <section v-if="shows('branches')" id="branches" class="liwan-settings-anchor">
-        <SharedRecordSection variant="panel" :title="t('access.branches.title')" :description="presetLabel ? t('access.branches.currentPreset', { preset: presetLabel }) : undefined">
-          <template #actions>
-            <UButton to="/settings/team/branches" size="sm" color="neutral" variant="outline" :label="t('access.branches.configure')" data-testid="team-branches-configure" />
-          </template>
-          <p class="text-sm text-muted">{{ t('access.branches.description') }}</p>
-        </SharedRecordSection>
+      <section v-if="shows('branches')" v-show="inTab('branches')" id="branches" class="liwan-settings-anchor grid gap-(--liwan-gap-section)">
+        <SharedSettingsNavList :title="t('access.branches.title')">
+          <SharedSettingsNavRow
+            :label="t('access.branches.configure')"
+            :summary="presetLabel ? t('access.branches.currentPreset', { preset: presetLabel }) : t('access.branches.description')"
+            icon="i-lucide-git-branch"
+            tint="indigo"
+            to="/settings/team/branches"
+            test-id="team-branches-configure"
+          />
+        </SharedSettingsNavList>
+        <SharedSettingsSection
+          v-if="canReadAnyBranchStrict"
+          id="branch-isolation"
+          :title="t('settings.domains.common.branchIsolationTitle')"
+          :description="t('settings.domains.common.branchIsolationDescription')"
+          data-testid="team-branch-isolation"
+        >
+          <BranchStrictCard scope="hr" path="/api/v1/hr/branch-strictness" :can-read="canReadHrStrict" :can-edit="canEditHrStrict" />
+          <BranchStrictCard scope="payroll" path="/api/v1/hr/payroll/branch-strictness" :can-read="canReadPayrollStrict" :can-edit="canEditPayrollStrict" />
+          <BranchStrictCard scope="finance" path="/api/v1/finance/branch-strictness" :can-read="canReadFinanceStrict" :can-edit="canEditFinanceStrict" />
+        </SharedSettingsSection>
       </section>
-      <section v-if="shows('access-policy')" id="access-policy" class="liwan-settings-anchor">
+      <section v-if="shows('access-policy')" v-show="inTab('access-policy')" id="access-policy" class="liwan-settings-anchor">
         <SharedPageState :loading="accessPolicy.isLoading.value" :error="accessPolicy.error.value" @retry="accessPolicy.refetch()">
           <SelfGrantPolicyCard v-if="accessPolicy.data.value" :policy="accessPolicy.data.value" :can-edit="canChangePolicy" :reload-policy="reloadAccessPolicy" />
         </SharedPageState>
       </section>
-      <section v-if="shows('support-access')" id="support-access" class="liwan-settings-anchor">
+      <section v-if="shows('support-access')" v-show="inTab('support-access')" id="support-access" class="liwan-settings-anchor">
         <SharedPageState :loading="supportAccess.isLoading.value" :error="supportAccess.error.value" @retry="supportAccess.refetch()">
           <SupportAccessCard v-if="supportAccess.data.value" :access="supportAccess.data.value" :can-edit="canChangePolicy" :reload-access="reloadSupportAccess" />
         </SharedPageState>
       </section>
-      <section v-if="shows('access-log')" id="access-log" class="liwan-settings-anchor">
+      <section v-if="shows('access-log')" v-show="inTab('access-log')" id="access-log" class="liwan-settings-anchor">
         <SettingsPreviewCard :title="t('access.audit.title')" :description="eventsDescription" :all-label="t('settings.preview.allAccessLog')" all-to="/settings/team/access-log" test-id="team-access-log-preview">
           <SettingsPreviewList :items="eventRows" :loading="events.isLoading.value" :error="events.error.value" :empty-text="t('access.audit.empty')" empty-icon="i-lucide-history" @retry="events.refetch" />
         </SettingsPreviewCard>

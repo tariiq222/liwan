@@ -6,7 +6,7 @@ import { personalAction, personalEntries } from '../../../composables/nav/person
 import { contextLinksForModule, useNav, visibleSettingsPages } from '../../../composables/nav/shellModules'
 import { visibleSettingsGroups } from '../../../composables/nav/settingsSections'
 import { canReach, canReachPath, planDenialCode } from '../../../utils/accessPolicy'
-import { hrTimeTabLabelKey } from '../settingsTabs'
+import { hrSettingsTextKeys } from '../settingsTabs'
 
 // Leave is a module of HR: without `hr.leave` nothing about it is offered, and the rest of HR is unchanged.
 const CAPABILITIES = ['liwan.internal', 'hr.employees.read', 'hr.leave.read', 'hr.leave.request', 'hr.leave.approve', 'hr.leave.manage', 'hr.leave.config', 'hr.shifts.read']
@@ -74,15 +74,16 @@ describe('the leave and shifts settings tab', () => {
   }
 
   it.each([
-    [['hr.leave', 'hr.shifts'], 'hr.settingsGroups.leave', ['leave', 'shifts']],
-    [['hr.shifts'], 'hr.settingsGroups.shiftsOnly', ['shifts']],
-    [['hr.leave'], 'hr.settingsGroups.leaveOnly', ['leave']],
-  ])('is named after the open modules (%j)', (features, labelKey, parts) => {
-    expect(hrTimeTabLabelKey(manager(...features))).toBe(labelKey)
+    [['hr.leave', 'hr.shifts'], null, ['leave', 'shifts']],
+    [['hr.shifts'], { description: 'settings.domains.hr.descriptionShiftsOnly', timeTab: 'settings.domains.hr.tabs.shiftsOnly' }, ['shifts']],
+    [['hr.leave'], { description: 'settings.domains.hr.descriptionLeaveOnly', timeTab: 'settings.domains.hr.tabs.leaveOnly' }, ['leave']],
+  ])('is named after the open modules (%j)', (features, keys, parts) => {
+    expect(hrSettingsTextKeys(manager(...features))).toEqual(keys)
     expect(tabParts(manager(...features))).toEqual(parts)
   })
 
-  it('is hidden with both modules off', () => {
+  it('is hidden with both modules off, and the description names neither', () => {
+    expect(hrSettingsTextKeys(manager())).toEqual({ description: 'settings.domains.hr.descriptionWithoutTime' })
     expect(tabParts({ ...manager(), capabilities: [...CAPABILITIES, 'hr.shifts.manage', 'hr.employees.manage'] })).toBeUndefined()
   })
 })

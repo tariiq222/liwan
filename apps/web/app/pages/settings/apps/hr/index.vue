@@ -22,18 +22,34 @@ import { isTruncated } from '@/utils/payrollFinanceSettings'
 import type { HrEosCase } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { isPayrollConflict } from '@/utils/payrollErrors'
-import { hrTimeTabLabelKey } from '@/modules/hr/settingsTabs'
+import { hrSettingsTextKeys } from '@/modules/hr/settingsTabs'
 
-// The HR application's settings, one page of cards under Settings > Applications. Payroll is its first card: the general pay settings and the GOSI contribution rates (reading is payroll
-// access; changing them needs `hr.payroll.config`), then the accounting mapping and the department cost centers. The
-// accounting part exists only when the finance bridge answers: a 404 or 403 from its settings route hides it, with no
-// guess about installed addons. Changing it needs `finance.setup.manage`, and the cost centers `finance.analytic.manage`.
+// The HR domain settings under Settings > Applications (Domain #8: الموارد البشرية): three calm tabs —
+// leave & shifts, payroll & benefits (payroll, medical insurance, expenses), and HR settings (warnings, branch
+// access, payroll audit). Every existing form stays mounted via `v-show` so unsaved drafts survive tab switches
+// and save through the single `SharedSettingsSaveBar`. The finance and leave-approval bridges hide silently on
+// 403/404 with no guess about installed addons.
 const { t } = useI18n()
+const route = useRoute()
 const hydrated = useHydrated()
 const { can } = useAccess()
-const { parts, shows, tabItems, inTab } = useSettingsPage('hr')
+const { title: domainTitle, description: domainDescription, icon: domainIcon, tint: domainTint } = useSettingsDomain('hr')
+const { parts, shows, activeTab, tabItems, inTab } = useSettingsPage('hr')
 const { me } = useMe()
-const tabs = computed(() => tabItems.value.map(tab => tab.key === 'settings-tab-leave' ? { ...tab, label: t(hrTimeTabLabelKey(me.value)) } : tab))
+// A tenant without leave or shifts reads texts that name only what it has.
+const textKeys = computed(() => hrSettingsTextKeys(me.value))
+const tabs = computed(() => {
+  const timeTab = textKeys.value?.timeTab
+  return timeTab ? tabItems.value.map(tab => tab.key === 'settings-tab-leave' ? { ...tab, label: t(timeTab) } : tab) : tabItems.value
+})
+const payrollJumpItems = computed(() => {
+  const query = { ...route.query, tab: 'payroll' }
+  return [
+    shows('payroll') && { id: 'payroll', label: t('hrPayroll.settings.title'), summary: t('hrPayroll.settings.generalHint'), icon: 'i-lucide-settings-2', to: { query, hash: '#payroll' }, testId: 'hr-settings-jump-payroll' },
+    shows('insurance') && { id: 'insurance', label: t('hrInsurance.settings.title'), summary: t('hrInsurance.settings.hint'), icon: 'i-lucide-heart-pulse', to: { query, hash: '#insurance' }, testId: 'hr-settings-jump-insurance' },
+    shows('expenses') && { id: 'expenses', label: t('hrExpenses.settings.title'), summary: t('hrExpenses.settings.hint'), icon: 'i-lucide-receipt', to: { query, hash: '#expenses' }, testId: 'hr-settings-jump-expenses' },
+  ].filter((item): item is { id: string; label: string; summary: string; icon: string; to: { query: typeof query; hash: string }; testId: string } => Boolean(item))
+})
 const leaveSettings = useHrLeaveSettings(() => shows('leave'))
 async function reloadLeaveSettings() {
   const response = await leaveSettings.refetch({ throwOnError: true })
@@ -207,105 +223,137 @@ function retry() {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('nav.hr')" :description="t('hr.settings.description')" icon="i-lucide-users" />
+    <SharedPageHeader
+      :title="domainTitle || t('settings.domains.hr.title')"
+      :description="textKeys ? t(textKeys.description) : domainDescription || t('settings.domains.hr.description')"
+      :icon="domainIcon"
+    />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
-    <SharedRouteTabs :items="tabs" :ariaLabel="t('hr.settingsGroups.label')" />
-    <section v-if="shows('payroll')" v-show="inTab('payroll')" id="payroll" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
-    <SharedPageState empty-icon="i-lucide-settings" :loading="settings.isLoading.value || rates.isLoading.value || bankProfiles.isLoading.value || eosCases.isLoading.value" :error="error" :empty="!settings.data.value" @retry="retry">
-      <PayrollGeneralSettingsForm v-if="settings.data.value" :settings="settings.data.value" :leave-types="leaveTypeRefs" :structures="structures.data.value?.items ?? []" :can-edit="canConfig" :reload-settings="reloadPayrollSettings" />
-      <BranchStrictCard scope="payroll" path="/api/v1/hr/payroll/branch-strictness" :can-read="can('hr.payroll.read')" :can-edit="canConfig" />
-      <GosiRateTable :rates="rates.data.value?.items ?? []" :can-edit="canConfig" :reload-rates="reloadRates" />
-      <BankProfileForm :profiles="bankProfiles.data.value?.items ?? []" :can-edit="canConfig" :reload-profiles="reloadBankProfiles" />
-      <SharedRecordSection variant="panel" :title="t('hrPayroll.eosCases.title')" :description="t('hrPayroll.eosCases.hint')">
-        <div class="grid gap-3">
-          <UAlert v-if="eosFailureMessage" role="alert" color="error" variant="subtle" :title="t('hrPayroll.eosCases.saveError')" :description="eosFailureMessage" />
-          <UButton v-if="eosConflict" class="justify-self-start" color="neutral" variant="outline" :label="t('hrPayroll.revision.reload')" :loading="eosReloading" :disabled="!hydrated || eosReloading" data-testid="hr-eos-cases-reload" @click="reloadEosCases" />
-          <UAlert v-if="eosReloadFailure" role="alert" color="error" variant="subtle" :title="t('hrPayroll.revision.reloadError')" />
-          <EosCaseMapTable :mappings="eosCases.data.value?.items ?? []" :can-edit="canConfig" :saving="savingReasons" :drafts="eosDrafts" :locked="eosConflict || eosReloading" @change="changeEosCase" />
-        </div>
-      </SharedRecordSection>
-      <SharedPageState v-if="financeError" :error="financeError" @retry="finance.refetch" />
-      <PayrollFinanceSettingsForm
-        v-if="financeSettings"
-        :settings="financeSettings"
-        :can-edit="canSetup"
-        :truncated="truncated"
-        :journals="lookups.journals.data.value?.items ?? null"
-        :accounts="lookups.accounts.data.value?.items ?? null"
-        :analytic-accounts="lookups.analyticAccounts.data.value?.items ?? null"
-        :reload-settings="reloadFinanceSettings"
-      />
-      <SharedRecordSection v-if="financeSettings && centers.data.value" variant="panel" :title="t('hrPayroll.costCenters.title')" :description="t('hrPayroll.costCenters.hint')">
-        <div class="grid gap-3">
-          <UAlert v-if="centerFailureMessage" role="alert" color="error" variant="subtle" :title="t('hrPayroll.costCenters.saveError')" :description="centerFailureMessage" />
-          <PayrollCostCenterTable
-            :centers="centers.data.value.items"
-            :analytic-accounts="lookups.analyticAccounts.data.value?.items ?? null"
-            :truncated="isTruncated(lookups.analyticAccounts.data.value)"
-            :can-edit="canAnalytic"
-            :saving="savingCenters"
-            @change="changeCenter"
-          />
-        </div>
-      </SharedRecordSection>
-    </SharedPageState>
-    </section>
-    <section v-if="shows('expenses')" v-show="inTab('expenses')" id="expenses" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
-      <SharedPageState empty-icon="i-lucide-settings" :loading="expenseSettings.isLoading.value" :error="expenseSettings.data.value ? null : expenseSettings.error.value" :empty="!expenseSettings.data.value" @retry="expenseSettings.refetch">
-        <ExpenseSettingsForm v-if="expenseSettings.data.value" :settings="expenseSettings.data.value" :can-edit="canConfigExpenses" :processes="expenseProcesses" :reload-settings="reloadExpenseSettings" />
-      </SharedPageState>
-      <SharedPageState empty-icon="i-lucide-settings" :loading="expenseCategories.isLoading.value" :error="expenseCategories.data.value ? null : expenseCategories.error.value" :empty="!expenseCategories.data.value" @retry="expenseCategories.refetch">
-        <ExpenseCategoriesCard
-          v-if="expenseCategories.data.value"
-          :categories="expenseCategories.data.value.items"
-          :can-edit="canConfigExpenses"
-          :accounts="expenseFinanceSettings ? lookups.accounts.data.value?.items ?? null : null"
-          :analytic-accounts="expenseFinanceSettings ? lookups.analyticAccounts.data.value?.items ?? null : null"
-          :reload-categories="reloadExpenseCategories"
+      <SharedRouteTabs :items="tabs" :ariaLabel="t('hr.settingsGroups.label')" />
+
+      <!-- Tab 1: Leave & Shifts -->
+      <section v-if="shows('leave')" v-show="inTab('leave')" id="leave" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
+        <SharedPageState empty-icon="i-lucide-settings" :loading="leaveSettings.isLoading.value" :error="leaveSettings.error.value" :empty="!leaveSettings.data.value" :keep-content="!!leaveSettings.data.value" @retry="leaveSettings.refetch">
+          <LeaveSettingsForm v-if="leaveSettings.data.value" :settings="leaveSettings.data.value" :can-edit="canConfigLeave" :reload-settings="reloadLeaveSettings" />
+        </SharedPageState>
+        <SharedPageState v-if="leaveApprovalError" :error="leaveApprovalError" @retry="leaveApproval.refetch" />
+        <LeaveApprovalCard v-if="leaveApproval.data.value" :approval="leaveApproval.data.value" />
+      </section>
+      <section v-if="shows('shifts')" v-show="inTab('shifts')" id="shifts" class="liwan-settings-anchor">
+        <SharedPageState empty-icon="i-lucide-settings" :loading="shiftSettings.isLoading.value" :error="shiftSettings.data.value ? null : shiftSettings.error.value" :empty="!shiftSettings.data.value" @retry="shiftSettings.refetch">
+          <ShiftSettingsForm v-if="shiftSettings.data.value" :settings="shiftSettings.data.value" :can-edit="canManageShifts" :reload-settings="reloadShiftSettings" />
+        </SharedPageState>
+      </section>
+
+      <!-- Tab 2: Payroll & Benefits -->
+      <SharedSettingsNavList v-if="payrollJumpItems.length > 1" v-show="activeTab === 'payroll'" test-id="hr-payroll-sections-nav">
+        <SharedSettingsNavRow
+          v-for="item in payrollJumpItems"
+          :key="item.id"
+          :label="item.label"
+          :summary="item.summary"
+          :icon="item.icon"
+          :tint="domainTint"
+          :to="item.to"
+          :test-id="item.testId"
         />
-      </SharedPageState>
-      <SharedPageState v-if="expenseFinanceError" :error="expenseFinanceError" @retry="expenseFinance.refetch" />
-      <ExpenseFinanceSettingsForm
-        v-if="expenseFinanceSettings"
-        :settings="expenseFinanceSettings"
-        :can-edit="canSetup"
-        :journals="lookups.journals.data.value?.items ?? null"
-        :accounts="lookups.accounts.data.value?.items ?? null"
-        :reload-settings="reloadExpenseFinance"
-      />
-    </section>
-    <section v-if="shows('branch-access')" v-show="inTab('branch-access')" id="branch-access" class="liwan-settings-anchor">
-      <BranchStrictCard scope="hr" path="/api/v1/hr/branch-strictness" :can-read="can('hr.employees.manage')" :can-edit="can('hr.employees.manage')" />
-    </section>
-    <section v-if="shows('leave')" v-show="inTab('leave')" id="leave" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
-      <SharedPageState empty-icon="i-lucide-settings" :loading="leaveSettings.isLoading.value" :error="leaveSettings.error.value" :empty="!leaveSettings.data.value" :keep-content="!!leaveSettings.data.value" @retry="leaveSettings.refetch">
-        <LeaveSettingsForm v-if="leaveSettings.data.value" :settings="leaveSettings.data.value" :can-edit="canConfigLeave" :reload-settings="reloadLeaveSettings" />
-      </SharedPageState>
-      <SharedPageState v-if="leaveApprovalError" :error="leaveApprovalError" @retry="leaveApproval.refetch" />
-      <LeaveApprovalCard v-if="leaveApproval.data.value" :approval="leaveApproval.data.value" />
-    </section>
-    <section v-if="shows('shifts')" v-show="inTab('shifts')" id="shifts" class="liwan-settings-anchor">
-      <SharedPageState empty-icon="i-lucide-settings" :loading="shiftSettings.isLoading.value" :error="shiftSettings.data.value ? null : shiftSettings.error.value" :empty="!shiftSettings.data.value" @retry="shiftSettings.refetch">
-        <ShiftSettingsForm v-if="shiftSettings.data.value" :settings="shiftSettings.data.value" :can-edit="canManageShifts" :reload-settings="reloadShiftSettings" />
-      </SharedPageState>
-    </section>
-    <section v-if="shows('warnings')" v-show="inTab('warnings')" id="warnings" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
-      <SharedPageState empty-icon="i-lucide-settings" :loading="warningSettings.isLoading.value" :error="warningSettings.data.value ? null : warningSettings.error.value" :empty="!warningSettings.data.value" @retry="warningSettings.refetch">
-        <WarningSettingsForm v-if="warningSettings.data.value" :settings="warningSettings.data.value" :can-edit="canManageWarnings" :reload-settings="reloadWarningSettings" />
-      </SharedPageState>
-      <SharedPageState empty-icon="i-lucide-settings" :loading="warningTypes.isLoading.value" :error="warningTypes.data.value ? null : warningTypes.error.value" :empty="!warningTypes.data.value" @retry="warningTypes.refetch">
-        <WarningTypesCard v-if="warningTypes.data.value" :types="warningTypes.data.value.items" :can-edit="canManageWarnings" :reload-types="reloadWarningTypes" />
-      </SharedPageState>
-    </section>
-    <section v-if="shows('insurance')" v-show="inTab('insurance')" id="insurance" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
-      <SharedPageState empty-icon="i-lucide-settings" :loading="insuranceSettings.isLoading.value" :error="insuranceSettings.data.value ? null : insuranceSettings.error.value" :empty="!insuranceSettings.data.value" @retry="insuranceSettings.refetch">
-        <InsuranceSettingsForm v-if="insuranceSettings.data.value" :settings="insuranceSettings.data.value" :can-edit="canManageInsurance" :reload-settings="reloadInsuranceSettings" />
-      </SharedPageState>
-      <SharedPageState empty-icon="i-lucide-settings" :loading="insuranceProviders.isLoading.value" :error="insuranceProviders.data.value ? null : insuranceProviders.error.value" :empty="!insuranceProviders.data.value" @retry="insuranceProviders.refetch">
-        <InsuranceProvidersCard v-if="insuranceProviders.data.value" :providers="insuranceProviders.data.value.items" :can-edit="canManageInsurance" :reload-providers="reloadInsuranceProviders" />
-      </SharedPageState>
-    </section>
+      </SharedSettingsNavList>
+      <section v-if="shows('payroll')" v-show="inTab('payroll')" id="payroll" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
+        <SharedPageState empty-icon="i-lucide-settings" :loading="settings.isLoading.value || rates.isLoading.value || bankProfiles.isLoading.value || eosCases.isLoading.value" :error="error" :empty="!settings.data.value" @retry="retry">
+          <PayrollGeneralSettingsForm v-if="settings.data.value" :settings="settings.data.value" :leave-types="leaveTypeRefs" :structures="structures.data.value?.items ?? []" :can-edit="canConfig" :reload-settings="reloadPayrollSettings" />
+          <BranchStrictCard scope="payroll" path="/api/v1/hr/payroll/branch-strictness" :can-read="can('hr.payroll.read')" :can-edit="canConfig" />
+          <GosiRateTable :rates="rates.data.value?.items ?? []" :can-edit="canConfig" :reload-rates="reloadRates" />
+          <BankProfileForm :profiles="bankProfiles.data.value?.items ?? []" :can-edit="canConfig" :reload-profiles="reloadBankProfiles" />
+          <SharedRecordSection variant="panel" :title="t('hrPayroll.eosCases.title')" :description="t('hrPayroll.eosCases.hint')">
+            <div class="grid gap-3">
+              <UAlert v-if="eosFailureMessage" role="alert" color="error" variant="subtle" :title="t('hrPayroll.eosCases.saveError')" :description="eosFailureMessage" />
+              <UButton v-if="eosConflict" class="justify-self-start" color="neutral" variant="outline" :label="t('hrPayroll.revision.reload')" :loading="eosReloading" :disabled="!hydrated || eosReloading" data-testid="hr-eos-cases-reload" @click="reloadEosCases" />
+              <UAlert v-if="eosReloadFailure" role="alert" color="error" variant="subtle" :title="t('hrPayroll.revision.reloadError')" />
+              <EosCaseMapTable :mappings="eosCases.data.value?.items ?? []" :can-edit="canConfig" :saving="savingReasons" :drafts="eosDrafts" :locked="eosConflict || eosReloading" @change="changeEosCase" />
+            </div>
+          </SharedRecordSection>
+          <SharedPageState v-if="financeError" :error="financeError" @retry="finance.refetch" />
+          <PayrollFinanceSettingsForm
+            v-if="financeSettings"
+            :settings="financeSettings"
+            :can-edit="canSetup"
+            :truncated="truncated"
+            :journals="lookups.journals.data.value?.items ?? null"
+            :accounts="lookups.accounts.data.value?.items ?? null"
+            :analytic-accounts="lookups.analyticAccounts.data.value?.items ?? null"
+            :reload-settings="reloadFinanceSettings"
+          />
+          <SharedRecordSection v-if="financeSettings && centers.data.value" variant="panel" :title="t('hrPayroll.costCenters.title')" :description="t('hrPayroll.costCenters.hint')">
+            <div class="grid gap-3">
+              <UAlert v-if="centerFailureMessage" role="alert" color="error" variant="subtle" :title="t('hrPayroll.costCenters.saveError')" :description="centerFailureMessage" />
+              <PayrollCostCenterTable
+                :centers="centers.data.value.items"
+                :analytic-accounts="lookups.analyticAccounts.data.value?.items ?? null"
+                :truncated="isTruncated(lookups.analyticAccounts.data.value)"
+                :can-edit="canAnalytic"
+                :saving="savingCenters"
+                @change="changeCenter"
+              />
+            </div>
+          </SharedRecordSection>
+        </SharedPageState>
+      </section>
+      <section v-if="shows('insurance')" v-show="inTab('insurance')" id="insurance" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
+        <SharedPageState empty-icon="i-lucide-settings" :loading="insuranceSettings.isLoading.value" :error="insuranceSettings.data.value ? null : insuranceSettings.error.value" :empty="!insuranceSettings.data.value" @retry="insuranceSettings.refetch">
+          <InsuranceSettingsForm v-if="insuranceSettings.data.value" :settings="insuranceSettings.data.value" :can-edit="canManageInsurance" :reload-settings="reloadInsuranceSettings" />
+        </SharedPageState>
+        <SharedPageState empty-icon="i-lucide-settings" :loading="insuranceProviders.isLoading.value" :error="insuranceProviders.data.value ? null : insuranceProviders.error.value" :empty="!insuranceProviders.data.value" @retry="insuranceProviders.refetch">
+          <InsuranceProvidersCard v-if="insuranceProviders.data.value" :providers="insuranceProviders.data.value.items" :can-edit="canManageInsurance" :reload-providers="reloadInsuranceProviders" />
+        </SharedPageState>
+      </section>
+      <section v-if="shows('expenses')" v-show="inTab('expenses')" id="expenses" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
+        <SharedPageState empty-icon="i-lucide-settings" :loading="expenseSettings.isLoading.value" :error="expenseSettings.data.value ? null : expenseSettings.error.value" :empty="!expenseSettings.data.value" @retry="expenseSettings.refetch">
+          <ExpenseSettingsForm v-if="expenseSettings.data.value" :settings="expenseSettings.data.value" :can-edit="canConfigExpenses" :processes="expenseProcesses" :reload-settings="reloadExpenseSettings" />
+        </SharedPageState>
+        <SharedPageState empty-icon="i-lucide-settings" :loading="expenseCategories.isLoading.value" :error="expenseCategories.data.value ? null : expenseCategories.error.value" :empty="!expenseCategories.data.value" @retry="expenseCategories.refetch">
+          <ExpenseCategoriesCard
+            v-if="expenseCategories.data.value"
+            :categories="expenseCategories.data.value.items"
+            :can-edit="canConfigExpenses"
+            :accounts="expenseFinanceSettings ? lookups.accounts.data.value?.items ?? null : null"
+            :analytic-accounts="expenseFinanceSettings ? lookups.analyticAccounts.data.value?.items ?? null : null"
+            :reload-categories="reloadExpenseCategories"
+          />
+        </SharedPageState>
+        <SharedPageState v-if="expenseFinanceError" :error="expenseFinanceError" @retry="expenseFinance.refetch" />
+        <ExpenseFinanceSettingsForm
+          v-if="expenseFinanceSettings"
+          :settings="expenseFinanceSettings"
+          :can-edit="canSetup"
+          :journals="lookups.journals.data.value?.items ?? null"
+          :accounts="lookups.accounts.data.value?.items ?? null"
+          :reload-settings="reloadExpenseFinance"
+        />
+      </section>
+
+      <!-- Tab 3: Settings -->
+      <section v-if="shows('warnings')" v-show="inTab('warnings')" id="warnings" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
+        <SharedPageState empty-icon="i-lucide-settings" :loading="warningSettings.isLoading.value" :error="warningSettings.data.value ? null : warningSettings.error.value" :empty="!warningSettings.data.value" @retry="warningSettings.refetch">
+          <WarningSettingsForm v-if="warningSettings.data.value" :settings="warningSettings.data.value" :can-edit="canManageWarnings" :reload-settings="reloadWarningSettings" />
+        </SharedPageState>
+        <SharedPageState empty-icon="i-lucide-settings" :loading="warningTypes.isLoading.value" :error="warningTypes.data.value ? null : warningTypes.error.value" :empty="!warningTypes.data.value" @retry="warningTypes.refetch">
+          <WarningTypesCard v-if="warningTypes.data.value" :types="warningTypes.data.value.items" :can-edit="canManageWarnings" :reload-types="reloadWarningTypes" />
+        </SharedPageState>
+      </section>
+      <section v-if="shows('branch-access')" v-show="inTab('branch-access')" id="branch-access" class="liwan-settings-anchor">
+        <BranchStrictCard scope="hr" path="/api/v1/hr/branch-strictness" :can-read="can('hr.employees.manage')" :can-edit="can('hr.employees.manage')" />
+      </section>
+      <SharedSettingsNavList v-if="shows('audit')" v-show="inTab('audit')" id="audit" :title="t('settings.domains.system.tabs.audit')">
+        <SharedSettingsNavRow
+          :label="t('hrPayroll.audit.title')"
+          :summary="t('settings.domains.system.auditRows.hrAudit.summary')"
+          icon="i-lucide-history"
+          tint="coral"
+          to="/settings/apps/hr/audit"
+          test-id="hr-settings-audit-link"
+        />
+      </SharedSettingsNavList>
     </template>
   </SharedSettingsPage>
 </template>

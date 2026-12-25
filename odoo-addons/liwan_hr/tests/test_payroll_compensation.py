@@ -9,7 +9,7 @@ from odoo.addons.liwan_hr.serializers.payroll.compensation import parse_compensa
 COMPENSATION_KEYS = {
     'employee', 'basic_wage', 'housing_allowance', 'transport_allowance', 'other_allowance',
     'fixed_wage', 'iban', 'bank', 'gosi_number', 'gosi_registration_date', 'nationality', 'relationship_type',
-    'statutory_benefits_apply', 'currency',
+    'statutory_benefits_apply', 'currency', 'revision',
 }
 SALARY_KEYS = {'basic_wage', 'housing_allowance', 'iban', 'gosi_number', 'compensation', 'wage'}
 VALID_IBAN = 'SA0380000000608010167519'
@@ -79,10 +79,10 @@ class TestPayrollCompensation(PayrollCase):
         return self.api('GET', f'/api/v1/hr/payroll/compensation/{(employee or self.target).id}')
 
     def _put(self, body=None, employee=None):
-        return self.api(
-            'PUT', f'/api/v1/hr/payroll/compensation/{(employee or self.target).id}',
-            json=PUT_BODY if body is None else body,
-        )
+        employee = employee or self.target
+        return self.api('PUT', f'/api/v1/hr/payroll/compensation/{employee.id}', json={
+            'revision': self.compensation_revision(employee), **(PUT_BODY if body is None else body),
+        })
 
     def test_compensation_visibility_matrix(self):
         accountant = self.env.ref('liwan_finance.role_finance_accountant', raise_if_not_found=False)

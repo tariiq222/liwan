@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { expectAlignedGuide } from './helpers/navigationGeometry'
 
 test.setTimeout(90_000)
 async function open(page: Page, path: string) {
@@ -49,25 +48,25 @@ test('finance groups retain sales, purchase and report destinations', async ({ p
   await expect(menu.getByTestId('context-link-finance-partners')).not.toHaveAttribute('data-active', 'true')
 })
 
-test('settings nested branches keep anchors, filters and library-owned controls', async ({ page }) => {
+test('settings sidebar stays flat with domain links and instant settings search', async ({ page }) => {
   await open(page, '/settings/team/users')
   const menu = page.getByTestId('application-navigation')
+  await expect(menu.getByTestId('settings-search')).toBeVisible()
+  await expect(menu.locator('.liwan-side-branch')).toHaveCount(0)
+  await expect(menu.locator('.liwan-side-body button[aria-expanded]:not([data-testid="navigation-app-block"])')).toHaveCount(0)
+  await expect(menu.getByTestId('sidebar-settings-summary')).toHaveCount(0)
+  await expect(menu.getByTestId('settings-branding-tab')).toHaveCount(0)
   const team = menu.getByTestId('context-link-settings-team')
-  const users = menu.getByRole('button', { name: 'المستخدمون', exact: true })
-  await expect(team).toHaveAttribute('aria-expanded', 'true')
-  await expect(users).toHaveAttribute('aria-expanded', 'true')
-  await expect(menu.getByTestId('sidebar-settings-summary')).toHaveAttribute('href', '/settings/team#users')
-  await menu.getByTestId('quick-view-stopped').click()
-  await expect(page).toHaveURL(/\/settings\/team\/users\?status=stopped$/)
-  await expect(menu.getByTestId('quick-view-stopped')).toHaveAttribute('data-active', 'true')
-  await users.press('Enter')
-  await expect(users).toHaveAttribute('aria-expanded', 'false')
-  await expect(team).toHaveAttribute('aria-expanded', 'true')
-  await menu.getByTestId('context-link-settings-company').click()
-  await expect(menu.getByTestId('context-link-settings-company')).toHaveAttribute('aria-expanded', 'true')
-  await expect(team).toHaveAttribute('aria-expanded', 'true')
-  await expect(menu.getByTestId('settings-branding-tab')).toHaveAttribute('href', '/settings/company#branding')
-  await expect(page).toHaveURL(/status=stopped/)
+  await expect(team).toHaveAttribute('href', '/settings/team')
+  await expect(team).toHaveAttribute('data-active', 'true')
+  await expect(team).toHaveAttribute('aria-current', 'page')
+  const company = menu.getByTestId('context-link-settings-company')
+  await expect(company).toHaveAttribute('href', '/settings/company')
+  await company.click()
+  await expect(page).toHaveURL(/\/settings\/company$/)
+  await expect(company).toHaveAttribute('data-active', 'true')
+  await expect(page.getByTestId('settings-tab-identity')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('settings-tab-settings')).toBeVisible()
 })
 
 test('nested HR navigation works in the mobile drawer', async ({ page }) => {
@@ -97,7 +96,7 @@ test('the sidebar is one full-height column, with no panel of its own for chat',
 
 for (const width of [360, 1440]) {
   for (const locale of ['ar', 'en']) {
-    test(`nested settings guides fit at ${width}px in ${locale}`, async ({ page, baseURL }) => {
+    test(`flat settings navigation fits at ${width}px in ${locale}`, async ({ page, baseURL }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.context().addCookies([{ name: 'liwan-locale', value: locale, url: baseURL! }])
       expect((await page.request.patch('/api/v1/me/appearance', { data: { mode: 'dark', font_size: 'large' } })).status()).toBe(200)
@@ -111,20 +110,17 @@ for (const width of [360, 1440]) {
           menu = page.locator('#mobile-navigation')
           prefix = 'mobile-'
         }
-        const parent = menu.getByTestId(`${prefix}context-link-settings-team`)
-        const users = menu.getByRole('button', { name: locale === 'ar' ? 'المستخدمون' : 'Users', exact: true })
-        await expect(users).toHaveAttribute('aria-expanded', 'true')
-        await expectAlignedGuide(parent)
-        await expectAlignedGuide(users)
+        await expect(menu.getByTestId('settings-search')).toBeVisible()
+        await expect(menu.locator('.liwan-side-branch')).toHaveCount(0)
+        const team = menu.getByTestId(`${prefix}context-link-settings-team`)
+        await expect(team).toHaveAttribute('data-active', 'true')
+        await expect(team).toHaveAttribute('aria-current', 'page')
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
-        expect(await menu.locator('.liwan-side-branch [data-slot="label"]').evaluateAll(labels => labels.every(label => {
+        expect(await menu.locator('.liwan-side-body .liwan-side-row [data-slot="label"]').evaluateAll(labels => labels.every(label => {
           const text = label.getBoundingClientRect()
           const row = label.closest('.liwan-side-row')!.getBoundingClientRect()
           return text.left >= row.left - 1 && text.right <= row.right + 1
         }))).toBe(true)
-        await users.click()
-        await expect(users).toHaveAttribute('aria-expanded', 'false')
-        await expect(parent).toHaveAttribute('aria-expanded', 'true')
       } finally {
         await page.request.patch('/api/v1/me/appearance', { data: { mode: 'light', font_size: 'small' } })
       }

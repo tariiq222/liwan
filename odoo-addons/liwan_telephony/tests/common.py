@@ -145,7 +145,7 @@ class LiwanTelephonyCase(LiwanApiCase):
             name='No Telephony access', groups='base.group_user',
         )
         cls.partner = cls.env['res.partner'].create({
-            'name': 'Alia Customer', 'is_company': True, 'phone': PARTNER_NUMBER,
+            'name': 'Alia Customer', 'is_company': True, 'phone': PARTNER_NUMBER, 'liwan_party': True,
         })
         cls.extension = cls.env['liwan.telephony.extension'].create({
             'number': '1001', 'user_id': cls.manager.id,
@@ -180,6 +180,25 @@ class LiwanTelephonyCase(LiwanApiCase):
 
     def sign_in(self, user, password):
         self.authenticate(user.login, password)
+
+    def create_numbers_naming_nobody(self):
+        """``{reason: number}``: the numbers the main company knows but that belong to no single active customer of it."""
+        numbers = {
+            'an employee': '+966500000011', 'a contact that is no customer': '+966500000012',
+            'two customers': '+966500000013', 'a customer of another branch': '+966500000014',
+            'an archived customer': '+966500000015',
+        }
+        branch = self.env['res.company'].create({'name': 'Customers branch', 'parent_id': self.company.id})
+        self.phone_user.partner_id.phone = numbers['an employee']
+        self.env['res.partner'].create([
+            {'name': 'Supplier', 'phone': numbers['a contact that is no customer']},
+            {'name': 'First', 'phone': numbers['two customers'], 'liwan_party': True},
+            {'name': 'Second', 'phone': numbers['two customers'], 'liwan_party': True, 'company_id': self.company.id},
+            {'name': 'Private', 'phone': numbers['a customer of another branch'], 'liwan_party': True,
+             'company_id': branch.id},
+            {'name': 'Archived', 'phone': numbers['an archived customer'], 'liwan_party': True, 'active': False},
+        ])
+        return numbers
 
     def set_agent(self, url=AGENT_URL, reverse_key=AGENT_KEY, key_root=None):
         """Name the company's agent the way the deployment does."""

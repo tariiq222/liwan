@@ -20,7 +20,7 @@ const SCREENS: { screen: string; path: string }[] = [
   { screen: 'VAT report', path: '/finance/reports/vat' },
   { screen: 'zakat base', path: '/finance/reports/zakat-base' },
   { screen: 'budget record (cost-center split)', path: '/finance/budgets/1' },
-  { screen: 'ZATCA work queue', path: '/settings/apps/finance?tab=zatca' },
+  { screen: 'ZATCA work queue', path: '/settings/apps/finance?tab=compliance#zatca' },
 ]
 
 for (const locale of ['ar', 'en'] as const) {
@@ -38,7 +38,7 @@ for (const locale of ['ar', 'en'] as const) {
     })
 
     test('ZATCA work queue shows the manual retry count of a document that was retried', async ({ page }) => {
-      await open(page, '/settings/apps/finance?tab=zatca')
+      await open(page, '/settings/apps/finance?tab=compliance#zatca')
       const retries = page.getByTestId('finance-zatca-work-retries-301')
       await expect(retries).toBeVisible()
       await expect(retries).toContainText('2')
@@ -46,11 +46,12 @@ for (const locale of ['ar', 'en'] as const) {
     })
 
     test('ZATCA environment switch needs the exact name and, for production, the responsibility acknowledgement', async ({ page }) => {
-      await open(page, '/settings/apps/finance?tab=zatca')
-      await page.getByTestId('finance-zatca-mode-open').click()
-      const review = page.getByTestId('finance-zatca-mode-review')
+      await open(page, '/settings/apps/finance?tab=compliance#zatca')
+      const zatca = page.locator('#zatca')
+      await zatca.getByTestId('finance-zatca-mode-open').click()
+      const review = zatca.getByTestId('finance-zatca-mode-review')
       await expect(review).toBeDisabled()
-      await page.getByRole('radio').last().check()
+      await zatca.getByRole('radio').last().check()
       await expect(page.getByTestId('finance-zatca-responsibility')).toBeVisible()
       await page.getByPlaceholder('PRODUCTION').fill('PRODUCTION')
       await expect(review).toBeDisabled()

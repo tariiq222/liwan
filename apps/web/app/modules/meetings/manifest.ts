@@ -14,6 +14,7 @@ const manifest: AppManifest = {
   // The application's settings are one page under Settings > Applications; who may schedule is its first card.
   settings: {
     id: 'meetings', labelKey: 'nav.meetings', icon: 'i-lucide-calendar-days', to: '/settings/apps/meetings',
+    domain: 'work-projects', tint: 'indigo',
     parts: [
       { id: 'schedule', labelKey: 'meetingsSettings.schedule.title', icon: 'i-lucide-calendar-plus', capability: 'meetings.settings.manage' },
     ],

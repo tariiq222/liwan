@@ -2,7 +2,7 @@
 import type { CustomerErasePreview, CustomerPrivacyIncomplete, CustomerPrivacyItem } from '@liwan/contracts'
 import { blockedByOwner, distinctReasons, groupPrivacyItems, knownPrivacyReason } from '@/composables/customers/customerPrivacyView'
 
-// What an erase would do to one customer, in plain words: what is erased with counts, what the law keeps, what the
+// What an erase would do to one customer, in plain words: what is erased with counts, what stays and why, what the
 // erase cannot change, and, when something blocks it, exactly what and what to do. A key this build does not know is
 // shown as the server named it. The data of other applications arrives as keys: labels here are this folder's own
 // strings, so the customers folder imports no other application's component.

@@ -20,6 +20,7 @@ const manifest: AppManifest = {
   ],
   settings: {
     id: 'crm', labelKey: 'nav.crm', icon: 'i-lucide-handshake', to: '/settings/apps/crm',
+    domain: 'sales-customers', tint: 'blue',
     parts: [
       { id: 'preset', labelKey: 'crm.settings.preset.title', icon: 'i-lucide-wand-sparkles', capability: 'crm.settings.read' },
       { id: 'terms', labelKey: 'crm.settings.terms.title', icon: 'i-lucide-spell-check', capability: 'crm.settings.read' },
