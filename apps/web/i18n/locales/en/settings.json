@@ -482,6 +482,112 @@
         "busy": "Another check is running. Try again in a moment."
       }
     },
+    "messageTemplates": {
+      "title": "Message templates",
+      "description": "Customize customer-facing email and SMS copy with live preview and test delivery.",
+      "empty": "No message templates match this filter.",
+      "allApps": "All apps",
+      "customized": "Customized",
+      "default": "Default",
+      "backToMessaging": "Back to Messaging & Communications",
+      "apps": {
+        "finance": "Finance",
+        "subscriptions": "Subscriptions",
+        "sales": "Sales",
+        "helpdesk": "Helpdesk",
+        "meetings": "Meetings"
+      },
+      "channels": {
+        "email": "Email",
+        "sms": "SMS",
+        "whatsapp": "WhatsApp",
+        "autoBadge": "Automatic",
+        "manualSmsHint": "SMS is used when triggered manually or when SMS delivery is enabled for this flow."
+      },
+      "lang": {
+        "ar": "Arabic",
+        "en": "English"
+      },
+      "fields": {
+        "subjectAr": "Email subject (Arabic)",
+        "subjectEn": "Email subject (English)",
+        "bodyAr": "Email body (Arabic)",
+        "bodyEn": "Email body (English)",
+        "smsAr": "SMS body (Arabic)",
+        "smsEn": "SMS body (English)",
+        "subjectPlaceholder": "Enter the email subject",
+        "bodyPlaceholder": "Enter the email body",
+        "smsPlaceholder": "Enter the SMS message text"
+      },
+      "variables": {
+        "title": "Available variables",
+        "hint": "Select a variable to insert it at the current cursor position.",
+        "insertAria": "Insert variable {label}"
+      },
+      "sms": {
+        "encodingGsm7": "GSM-7",
+        "encodingUcs2": "Unicode (UCS-2)",
+        "counter": "{chars} chars · {segments} segments ({perSegment} per segment)",
+        "multiSegmentWarning": "This message will be sent as {segments} segments, which may increase sending cost."
+      },
+      "preview": {
+        "title": "Live preview",
+        "emailHint": "Sample values replace variables as the customer will see them.",
+        "smsHint": "SMS body preview rendered with sample values.",
+        "emptySubject": "(No subject)",
+        "emptyBody": "(No body)",
+        "fromLabel": "From"
+      },
+      "test": {
+        "title": "Test delivery",
+        "description": "Send a sample message with preview values before saving, including your unsaved edits.",
+        "channelLabel": "Channel",
+        "langLabel": "Language",
+        "emailRecipientHint": "Test emails are always sent to your current account's email address.",
+        "emailMissing": "Your account has no email address configured for test delivery.",
+        "phoneLabel": "Test phone number",
+        "phonePlaceholder": "+9665XXXXXXXX",
+        "sendEmail": "Send test email",
+        "sendSms": "Send test SMS",
+        "sending": "Sending…",
+        "emailSent": "Test email sent to your address.",
+        "smsSent": "Test SMS sent."
+      },
+      "reset": {
+        "title": "Restore default text",
+        "description": "Removes current customizations for this template and restores the system defaults.",
+        "action": "Restore default",
+        "confirmMessage": "Restore the default text for this template? Your current customizations will be lost.",
+        "confirmAction": "Restore",
+        "cancelAction": "Cancel",
+        "doneToast": "Template restored to default."
+      },
+      "savedToast": "Template saved.",
+      "validation": {
+        "unknownPlaceholder": "Unknown or malformed placeholder: {placeholders}",
+        "subjectLineBreak": "Email subjects cannot contain line breaks.",
+        "emptyEmailSubject": "Enter at least an Arabic or English email subject.",
+        "emptyEmailBody": "Enter at least an Arabic or English email body.",
+        "emptySmsBody": "Enter at least an Arabic or English SMS body.",
+        "phoneRequired": "Enter a phone number to send a test SMS."
+      },
+      "errors": {
+        "conflict": "This template changed in another session. Reload before saving.",
+        "forbidden": "You do not have permission to manage message templates.",
+        "notFound": "This template was not found or is not available on your plan.",
+        "invalid": "Check the template text and variables, then try again.",
+        "noSender": "No sender address is configured for email delivery.",
+        "unverifiedDomain": "Verify your mail domain before sending.",
+        "mailPaused": "Email sending is currently paused.",
+        "smsUnavailable": "SMS delivery is not available on this installation.",
+        "noDefaultSender": "No default SMS sender is configured.",
+        "senderUnavailable": "The selected SMS sender is unavailable or archived.",
+        "connectionDisabled": "The SMS provider connection is disabled.",
+        "dailyLimit": "The company's daily SMS sending limit has been reached.",
+        "readOnly": "This account is read-only and cannot edit templates or send test messages.",
+        "demoDisabled": "External delivery is disabled in demo environments."
+      }
+    },
     "sections": {
       "company": {
         "title": "Company",
@@ -636,8 +742,7 @@
           "channelsTitle": "Sending channels & identity",
           "channelsDescription": "Sending email domain, SMS providers, and customer messaging channels.",
           "generalTitle": "Conversations & working hours",
-          "generalDescription": "Configure internal chat and response hours.",
-          "templatesPhase2Note": "The unified Email and SMS message template editor with live preview will be added in the next phase on top of the notification service."
+          "generalDescription": "Configure internal chat and response hours."
         },
         "rows": {
           "financeReminders": {

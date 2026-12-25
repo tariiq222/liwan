@@ -39,7 +39,9 @@ it('source SSR replay: cookie-only local dispatch fails; validated event identit
   const { $api } = exports.useApi()
   await expect($api('/api/v1/me')).resolves.toEqual({ ok: true })
   expect(fetch.mock.calls[0]![1].headers).toEqual(headers)
-  for (const url of ['https://evil.test/api/v1/me', '//evil.test/api/v1/me', '/api/v1/../auth/login', '/api/v1/%2e%2e/auth', '/other']) {
+  await expect($api('/api/v1/settings/message-templates/finance.payment_reminder')).resolves.toEqual({ ok: true })
+  expect(fetch.mock.calls.at(-1)![1].headers).toEqual(headers)
+  for (const url of ['https://evil.test/api/v1/me', '//evil.test/api/v1/me', '/api/v1/../auth/login', '/api/v1/./me', '/api/v1/me/.', '/api/v1//me', '/api/v1/%2e%2e/auth', '/other']) {
     // Capture external calls without dispatch, assert zero secret/cookie forwarding.
     fetch.mockResolvedValueOnce({ ok: true })
     await $api(url)

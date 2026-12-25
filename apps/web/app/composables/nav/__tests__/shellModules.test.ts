@@ -345,6 +345,13 @@ describe('contextual module links', () => {
     const chatOnly = { capabilities: ['chat.settings.manage'] }
     expect(visibleSettingsPages(chatOnly).find(entry => entry.page.id === 'messaging')?.parts.map(part => part.id)).toEqual(['messaging-general'])
     expect(contextLinksForModule('settings', chatOnly).map(link => link.id)).toEqual(['settings-messaging'])
+
+    const templatesOnly = { capabilities: ['mail.templates.manage'] }
+    expect(visibleSettingsPages(templatesOnly).find(entry => entry.page.id === 'messaging')?.parts.map(part => part.id)).toEqual(['templates'])
+    expect(useNav(templatesOnly).map(item => item.to)).toContain('/settings/messaging/templates')
+    const templateLinks = contextLinksForModule('settings', templatesOnly, '/settings/messaging/templates/finance.payment_reminder')
+    expect(templateLinks.map(link => link.id)).toEqual(['settings-messaging'])
+    expect(isContextLinkActive('/settings/messaging/templates/finance.payment_reminder', templateLinks[0]!)).toBe(true)
   })
 
   it('keeps read-only tenant finance/hr aggregator capabilities out of messaging and system while keeping access audit open', () => {
