@@ -55,6 +55,12 @@ class ResourceBooking(models.Model):
         for booking in self:
             booking.access_url = BOOK_PATH % booking.id
 
+    def _sync_meeting(self):
+        """R9: the engine makes the organizer a follower of the meeting by contact, with no hook before it. The organizer is
+        whoever created the booking, and vendor support follows no record (``mail_thread`` of ``liwan_notify``)."""
+        quiet = self.with_context(**self._liwan_not_following(self.user_id))
+        return super(ResourceBooking, quiet)._sync_meeting()
+
     def _liwan_confirms_on_schedule(self):
         """Whether scheduling confirms this booking at once: true unless the type's company asks the requester to
         confirm. A booking held by an online order accepts its attendance when it is scheduled whatever the setting:

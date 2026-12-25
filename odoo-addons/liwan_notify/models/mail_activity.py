@@ -1,8 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
-from .mail_thread import NOT_FOLLOWING
-
 
 class MailActivity(models.Model):
     """An activity given to vendor support makes it a follower of no record (the rule of ``mail_thread``).
@@ -16,16 +14,13 @@ class MailActivity(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         named = [self.env.context.get('default_user_id'), *(vals.get('user_id') for vals in vals_list)]
-        quiet = self._liwan_support_not_following(named)
+        quiet = self._liwan_leaving_out_support(named)
         return super(MailActivity, quiet).create(vals_list).with_env(self.env)
 
     def write(self, vals):
-        return super(MailActivity, self._liwan_support_not_following([vals.get('user_id')])).write(vals)
+        return super(MailActivity, self._liwan_leaving_out_support([vals.get('user_id')])).write(vals)
 
-    def _liwan_support_not_following(self, user_ids):
+    def _liwan_leaving_out_support(self, user_ids):
         """This model, or these activities, where the support accounts among USER_IDS are subscribed to nothing."""
-        thread = self.env['mail.thread']
-        support = thread._liwan_support_among(self.env['res.users'].browse({user_id for user_id in user_ids if user_id}))
-        if not support:
-            return self
-        return self.with_context(**{NOT_FOLLOWING: thread._liwan_support_contacts(support).ids})
+        users = self.env['res.users'].browse({user_id for user_id in user_ids if user_id})
+        return self.with_context(**self.env['mail.thread']._liwan_not_following(users))

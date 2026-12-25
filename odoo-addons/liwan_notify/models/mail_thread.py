@@ -14,8 +14,9 @@ class MailThread(models.AbstractModel):
     that still holds the account behind the contact. ``_message_auto_subscribe_followers`` is one, but
     ``project.task`` replaces it without calling ``super()``.
 
-    A method that subscribes contacts by hand (``message_subscribe``) leaves support out itself, where it still holds the
-    user records: here only their contacts arrive, and telling whose they are would need elevation.
+    Whoever subscribes contacts by hand (``message_subscribe``), the team account is left out: its contact is known by its
+    own id. Of any other support account only the contact arrives, and telling whose it is would need elevation: the method
+    that still holds the user records names them first (``_liwan_not_following``).
     """
     _inherit = 'mail.thread'
 
@@ -41,13 +42,13 @@ class MailThread(models.AbstractModel):
         return result
 
     def _message_subscribe(self, partner_ids=None, subtype_ids=None, customer_ids=None):
-        """Stock comes here for the caller's own contact when they post a comment or create a task, and for the person an
-        activity is given to (``mail_activity`` names the support accounts among them in the context)."""
-        left_out = set(self.env.context.get(NOT_FOLLOWING, ()))
+        """Every subscription by contact comes here, stock's own of the caller included, who posts a comment or creates a task."""
+        _account_id, team_contact_id = self.env['liwan.tenant.profile']._liwan_support_account_ids()
+        left_out = {team_contact_id, *self.env.context.get(NOT_FOLLOWING, ())}
         if self._liwan_support_among(self.env.user):
             left_out.add(self.env.user.partner_id.id)
-        if left_out:
-            partner_ids = [partner_id for partner_id in partner_ids or [] if partner_id not in left_out]
+        if partner_ids:
+            partner_ids = [partner_id for partner_id in partner_ids if partner_id not in left_out]
             if not partner_ids:
                 return True
         return super()._message_subscribe(partner_ids, subtype_ids, customer_ids=customer_ids)
@@ -64,6 +65,12 @@ class MailThread(models.AbstractModel):
 
     def _liwan_support_among(self, users):
         return users.filtered(self.env['liwan.access.service']._liwan_is_vendor_support)
+
+    @api.model
+    def _liwan_not_following(self, users):
+        """The context that leaves the support accounts among USERS out of what a method subscribes by contact."""
+        support = self._liwan_support_among(users)
+        return {NOT_FOLLOWING: self._liwan_support_contacts(support).ids} if support else {}
 
     def _liwan_user_fields(self, vals):
         """The fields VALS writes that name users."""

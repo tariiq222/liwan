@@ -1976,7 +1976,7 @@
     {
       "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/mail_thread.py",
-      "line": 43,
+      "line": 44,
       "class": "MailThread",
       "model": "mail.thread",
       "method": "_message_subscribe",
@@ -1995,7 +1995,7 @@
     {
       "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/mail_thread.py",
-      "line": 55,
+      "line": 56,
       "class": "MailThread",
       "model": "mail.thread",
       "method": "_message_auto_subscribe",

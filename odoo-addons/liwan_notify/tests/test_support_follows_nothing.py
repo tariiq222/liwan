@@ -2,6 +2,8 @@
 from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
 class TestSupportFollowsNothing(TransactionCase):
@@ -51,6 +53,17 @@ class TestSupportFollowsNothing(TransactionCase):
         contact = self.Partner.with_user(self.support).sudo().create({'name': 'Handed out', 'user_id': self.person.id})
         contact.message_subscribe(partner_ids=(self.support | self.other).partner_id.ids)
         self.assertEqual(contact.message_partner_ids, (self.person | self.other).partner_id)
+
+    def test_nobody_subscribes_the_team_account_by_contact(self):
+        tenant = self.env['liwan.tenant.profile'].with_context(**{OPERATOR_CONTEXT: True})
+        team = tenant._liwan_ensure_support_account('Team', 'follow_team').partner_id
+        contact = self.Partner.create({'name': 'By contact'})
+        contact.with_user(self.person).message_subscribe(partner_ids=(team | self.other.partner_id).ids)
+        self.assertEqual(contact.message_partner_ids & (team | self.other.partner_id), self.other.partner_id)
+        alone = self.Partner.create({'name': 'Alone'})
+        before = alone.message_partner_ids
+        alone.message_subscribe(partner_ids=team.ids)
+        self.assertEqual(alone.message_partner_ids, before)
 
     def test_support_is_unsubscribed_once_it_is_no_longer_named(self):
         for user, follows in ((self.support, False), (self.person, True)):

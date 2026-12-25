@@ -17,7 +17,7 @@ def _dump_users(users):
 
 
 def _user(value, adding=False):
-    """The person VALUE names. Vendor support is never added (``message_subscribe`` cannot tell), and can always be removed."""
+    """The person VALUE names. Vendor support is never added (``message_subscribe`` knows the team account only), and can always be removed."""
     is_int = isinstance(value, int) and not isinstance(value, bool)
     user = request.env['res.users'].browse(int(value)).exists() if is_int else None
     refused = adding and user and request.env['liwan.access.service']._liwan_is_vendor_support(user)
