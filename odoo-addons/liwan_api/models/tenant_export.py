@@ -239,6 +239,11 @@ class LiwanTenantExport(models.Model):
                         archive.verify_complete(root, progress)
                         archive.finalize(self.env, root, progress, datasets, self._liwan_tenant_name(), self._liwan_software_version())
                         progress['finalized'] = True
+                    self.write({
+                        'progress': progress, 'steps_done': archive.steps_done(progress), 'attempts': 0,
+                    })
+                    # In the same savepoint, so a finish that fails takes back the progress above and counts as an attempt.
+                    replaced = self._liwan_finish(progress) if progress['finalized'] else []
             except Exception:
                 _logger.exception('tenant export %s: a step failed', self.id)
                 self.attempts += 1
@@ -246,11 +251,13 @@ class LiwanTenantExport(models.Model):
                     return self._liwan_fail(FAIL_BUILD)
                 self._liwan_checkpoint()
                 return None
-            self.write({
-                'progress': progress, 'steps_done': archive.steps_done(progress), 'attempts': 0,
-            })
             if progress['finalized']:
-                return self._liwan_finish(progress)
+                self._liwan_notify_safely()
+                self._liwan_checkpoint()
+                # A directory that survives this (a crash, a failed delete) has no row naming it: the expiry cron removes it.
+                for path in replaced:
+                    shutil.rmtree(path, ignore_errors=True)
+                return None
             remaining = self._liwan_checkpoint()
             if remaining < MARGIN or time.monotonic() - started > RUN_BUDGET:
                 return None
@@ -300,7 +307,7 @@ class LiwanTenantExport(models.Model):
         return sum(item.stat().st_size for item in self._liwan_path().rglob('*') if item.is_file())
 
     def _liwan_finish(self, progress):
-        """Publish this export and expire the previous one, whose files go only once both rows are committed."""
+        """Publish this export and expire the previous one; the answer is the directories to delete once that is committed."""
         finished = fields.Datetime.now()
         previous = self.search([('state', '=', STATE_DONE), ('id', '!=', self.id)])
         replaced = [path for export in previous if (path := export._liwan_path())]
@@ -314,13 +321,7 @@ class LiwanTenantExport(models.Model):
             'size_bytes': self._liwan_archive_size(), 'counts': counts,
         })
         self._liwan_log(self, KIND_BUILT, counts)
-        # A refused write must raise here: the notification logs any error raised inside it and goes on.
-        self.env.flush_all()
-        self._liwan_notify_safely()
-        self._liwan_checkpoint()
-        # A directory that survives this (a crash, a failed delete) has no row naming it, so the expiry cron removes it.
-        for path in replaced:
-            shutil.rmtree(path, ignore_errors=True)
+        return replaced
 
     def _liwan_fail(self, code):
         """End the job with a fixed failure code, delete what it wrote and tell the requester."""

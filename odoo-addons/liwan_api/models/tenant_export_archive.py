@@ -35,6 +35,8 @@ from odoo.addons.liwan_api.serializers.xlsx_export import Sheet, write_xlsx
 HOOKS = 'liwan.tenant.export.hooks'
 FILES_HEADER = ['dataset', 'record_id', 'file', 'name', 'size_bytes', 'sha256']
 NAME_UNSAFE = re.compile(r'[^\w.\- ]+')
+# The suffix of a file that is still being written. ``_safe_name`` replaces its ``~``, so no exported file can carry it.
+TEMPORARY_SUFFIX = '.part~'
 NAME_MAX = 120
 EXTENSION_MAX = 16
 OWNER_MODULE_PREFIXES = ('liwan_', 'customer_')
@@ -74,14 +76,14 @@ def _safe_name(name):
 
 def _atomic_write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + '.part')
+    temporary = path.with_name(path.name + TEMPORARY_SUFFIX)
     temporary.write_bytes(data)
     os.replace(temporary, path)
 
 
 def _write_workbook(path, sheet, overflow=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + '.part')
+    temporary = path.with_name(path.name + TEMPORARY_SUFFIX)
     write_xlsx(str(temporary), [sheet], right_to_left=True, on_overflow=overflow)
     os.replace(temporary, path)
 
@@ -203,7 +205,9 @@ def verify_complete(root, progress):
     if missing:
         msg = f'tenant export: {len(missing)} written workbook(s) are missing, the first is {missing[0]}'
         raise ValueError(msg)
-    copied = [item for item in (root / 'files').rglob('*') if item.is_file()] if (root / 'files').is_dir() else []
+    copied = [
+        item for item in (root / 'files').rglob('*') if item.is_file() and item.suffix != TEMPORARY_SUFFIX
+    ] if (root / 'files').is_dir() else []
     expected = (sum(progress['files'].values()), sum(progress['files_bytes'].values()))
     if (len(copied), sum(item.stat().st_size for item in copied)) != expected:
         msg = 'tenant export: the copied files on the disk do not match what the progress counts'
@@ -315,7 +319,7 @@ def finalize(env, root, progress, datasets, tenant_name, version):
             [item['model'], item['files'], item['bytes']] for item in manifest['attachments_not_exported']
         ]),
     ]
-    temporary = root / 'manifest.xlsx.part'
+    temporary = root / f'manifest.xlsx{TEMPORARY_SUFFIX}'
     write_xlsx(str(temporary), sheets, right_to_left=True)
     os.replace(temporary, root / 'manifest.xlsx')
     return manifest

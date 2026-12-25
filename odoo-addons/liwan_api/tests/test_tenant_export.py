@@ -3,11 +3,12 @@ import datetime
 import hashlib
 import io
 import json
+import shutil
 import zipfile
 from unittest.mock import patch
 
 import openpyxl
-from psycopg2.errors import NumericValueOutOfRange
+import requests
 
 from odoo import SUPERUSER_ID, Command, fields
 from odoo.exceptions import ValidationError
@@ -17,6 +18,7 @@ from odoo.tools import mute_logger
 from .common import LiwanApiCase, exempt_isolation_route
 from .tenant_export_columns import COLUMNS
 from .tenant_export_support import assert_columns_pinned
+from odoo.addons.liwan_api.controllers import tenant_export as controller_module
 from odoo.addons.liwan_api.models import tenant_export as export_module
 from odoo.addons.liwan_api.models import tenant_export_archive as archive_module
 from odoo.addons.liwan_api.models.tenant_export_hooks import (
@@ -254,24 +256,41 @@ class TestTenantExport(ExportFixture, TransactionCase):
         self.assertEqual((job.state, job.size_bytes), ('done', size))
         self.assertEqual(dump_export(job)['size_bytes'], size)
 
-    def test_a_finish_the_database_refuses_keeps_the_previous_archive_and_succeeds_on_the_next_run(self):
+    def refused_finish(self, runs):
+        """Finish one export, then run a second whose final write PostgreSQL refuses ``runs`` times."""
         first = self.build()
-        first_path = first._liwan_path()
         self.age(first, export_module.COOLDOWN * 2)
         second = self.exports()._liwan_request()
         too_large = patch.object(type(second), '_liwan_archive_size', lambda _self: 2**63)
-        # The savepoint stands for the rollback of the cron's transaction.
-        with too_large, mute_logger('odoo.sql_db'), self.assertRaises(NumericValueOutOfRange), self.env.cr.savepoint():
-            self.run_cron()
-        (first + second).invalidate_recordset()
-        self.assertNotEqual(second.state, 'done')
-        self.assertEqual(self.exports()._liwan_download(first.id)[0], first_path)
-        self.assertTrue((first_path / 'manifest.json').is_file())
-        self.assertTrue(dump_export(first)['downloadable'])
+        with too_large, mute_logger('odoo.sql_db', export_module.__name__):
+            for attempt in range(1, runs + 1):
+                self.run_cron()
+                (first + second).invalidate_recordset()
+                self.assertEqual(second.attempts, attempt)
+        return first, second
+
+    def assert_downloadable(self, job):
+        self.assertEqual(job.state, 'done')
+        path, _name = self.exports()._liwan_download(job.id)
+        self.assertTrue((path / 'manifest.json').is_file())
+        self.assertTrue(dump_export(job)['downloadable'])
+
+    def test_a_refused_finish_keeps_the_previous_archive_and_the_next_run_succeeds(self):
+        first, second = self.refused_finish(1)
+        first_path = first._liwan_path()
+        self.assertEqual(second.state, 'running')
+        self.assert_downloadable(first)
         self.run_cron()
         (first + second).invalidate_recordset()
-        self.assertEqual((first.state, second.state), ('expired', 'done'))
+        self.assertEqual((first.state, second.state, second.attempts), ('expired', 'done', 0))
         self.assertFalse(first_path.exists())
+        self.assert_downloadable(second)
+
+    def test_a_finish_that_keeps_being_refused_fails_the_job_and_keeps_the_previous_archive(self):
+        first, second = self.refused_finish(export_module.MAX_ATTEMPTS)
+        self.assertEqual((second.state, second.failure, second.archive_name), ('failed', 'build_failed', False))
+        self.assertFalse(any(second._liwan_dir().glob(f'{second.id}-*')))
+        self.assert_downloadable(first)
 
     def test_a_build_that_takes_several_runs_completes(self):
         job = self.exports()._liwan_request()
@@ -497,6 +516,23 @@ class TestTenantExport(ExportFixture, TransactionCase):
         self.assertEqual(manifest['datasets'][0]['files'], 1)
         self.assertEqual(job.counts['files'], 1)
 
+    def test_an_attachment_whose_name_looks_like_a_temporary_is_in_the_zip_and_in_the_manifest(self):
+        partner = self.env['res.partner'].create({'name': 'Export partial names'})
+        contents = {}
+        for name, exported in (('report.part', 'report.part'), (f'report{archive_module.TEMPORARY_SUFFIX}', 'report.part_')):
+            attachment = self.env['ir.attachment'].create({'name': name, 'raw': name.encode(), 'res_model': 'res.partner', 'res_id': partner.id})
+            contents[f'files/sample/sample_partners/{partner.id}/{attachment.id}_{exported}'] = name.encode()
+        with self.sample(partner, attachments=True):
+            job = self.build()
+        self.assertEqual(job.state, 'done', job.failure)
+        with self.archive(job) as zipped:
+            zipped_files = {name: zipped.read(name) for name in zipped.namelist() if name.startswith('files/')}
+            sheet = openpyxl.load_workbook(io.BytesIO(zipped.read('sample/sample_partners_files.xlsx')), read_only=True)['File manifest']
+            manifest = json.loads(zipped.read('manifest.json'))
+        self.assertEqual(zipped_files, contents)
+        self.assertEqual({row[2] for row in list(sheet.iter_rows(values_only=True))[1:]}, set(contents))
+        self.assertEqual(manifest['datasets'][0]['files'], len(contents))
+
     def test_an_attachment_with_an_absolute_or_odd_name_stays_inside_the_tree(self):
         partner = self.env['res.partner'].create({'name': 'Export odd names'})
         for name in ('/etc/passwd', '../../escape.txt', '..', 'a\\b\\c.txt', 'x' * 300 + '.pdf', ''):
@@ -512,6 +548,27 @@ class TestTenantExport(ExportFixture, TransactionCase):
         self.assertTrue(any(name.endswith('.pdf') for name in names), 'a long name keeps its extension')
         with self.archive(job) as zipped:
             self.assertFalse([name for name in zipped.namelist() if '..' in name.split('/') or name.startswith('/')])
+
+    def test_the_stream_holds_every_file_of_the_tree_but_a_temporary(self):
+        root = self.build()._liwan_path()
+        expected = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob('*') if path.is_file()}
+        (root / 'base' / f'users.xlsx{archive_module.TEMPORARY_SUFFIX}').write_bytes(b'half')
+        with zipfile.ZipFile(io.BytesIO(b''.join(iter_zip(root)))) as zipped:
+            self.assertEqual({name: zipped.read(name) for name in zipped.namelist()}, expected)
+
+    def test_a_file_that_goes_after_the_listing_breaks_the_stream(self):
+        root = self.build()._liwan_path()
+        stream = iter_zip(root)
+        self.assertTrue(next(stream))
+        (root / 'manifest.xlsx').unlink()
+        with self.assertRaises(FileNotFoundError):
+            list(stream)
+
+    def test_an_archive_that_is_gone_raises_before_the_first_byte(self):
+        root = self.build()._liwan_path()
+        shutil.rmtree(root)
+        with self.assertRaises(FileNotFoundError):
+            iter_zip(root)
 
     def test_zip_entries_have_a_normal_file_mode(self):
         job = self.build()
@@ -667,6 +724,27 @@ class TestTenantExportRoutes(ExportFixture, LiwanApiCase):
         self.authenticate('export_admin', PASSWORD)
         self.assertEqual(self.api('POST', URL, {'user': 1}).status_code, 422)
         self.assertEqual(self.api('GET', f'{URL}/999999/download').status_code, 404)
+
+    def test_a_download_whose_archive_goes_is_an_error_before_the_first_byte_and_a_broken_transfer_after_it(self):
+        job = self.build()
+        url = f'{URL}/{job.id}/download'
+        self.authenticate('export_admin', PASSWORD)
+
+        def losing_a_file(root):
+            stream = iter_zip(root)
+            (root / 'manifest.xlsx').unlink()
+            return stream
+
+        def losing_everything(root):
+            shutil.rmtree(root)
+            return iter_zip(root)
+
+        with patch.object(controller_module, 'iter_zip', losing_a_file), mute_logger('werkzeug'), \
+                self.assertRaises(requests.exceptions.ChunkedEncodingError):
+            self.api('GET', url)
+        with patch.object(controller_module, 'iter_zip', losing_everything), mute_logger('odoo.addons.liwan_api.controllers.common'):
+            refused = self.api('GET', url)
+        self.assertEqual((refused.status_code, refused.json()['code']), (500, 'internal'))
 
     def test_the_total_is_the_real_count_and_a_failure_shows_only_a_fixed_message(self):
         self.authenticate('export_admin', PASSWORD)
