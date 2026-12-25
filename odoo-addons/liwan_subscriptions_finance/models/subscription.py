@@ -1,13 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The billing bridge's side of a subscription: the invoicing link, the end of a subscription and the hourly run.
 
-The run first tells Subscriptions what happened to its invoices without a hook (a payment cancelled in a way that fires
-none, an invoice deleted), then invoices what is due. Each subscription is taken with ``_liwan_try_lock`` (one another
-transaction holds is skipped), works in a savepoint of its own, and its progress is committed before the next.
+The run takes the subscriptions in turn (``_liwan_visit_in_turn`` of Subscriptions). For each it first tells Subscriptions what
+happened to its invoices without a hook (a payment cancelled in a way that fires none, an invoice deleted), then invoices what
+is due. Each is taken with ``_liwan_try_lock`` (one another transaction holds is skipped), works in a savepoint of its own, and
+is committed before the next.
 """
 import logging
 
-from odoo import api, models
+from odoo import api, fields, models
 
 _logger = logging.getLogger(__name__)
 
@@ -19,6 +20,11 @@ BILLING_CRON = 'liwan_subscriptions_finance.ir_cron_liwan_subscriptions_billing'
 class LiwanSubscription(models.Model):
     _inherit = 'liwan.subscription'
 
+    # The last turn in the hourly run of the invoices, as ``timers_visited_at`` is for the timers.
+    billing_visited_at = fields.Datetime(readonly=True, copy=False, groups=fields.NO_ACCESS)
+
+    _live_billing_visited_at = models.Index("(billing_visited_at NULLS FIRST, id) WHERE status <> 'ended'")
+
     def _liwan_invoicing_linked(self):
         """Linked while Finance can still be read (included or retained): the grace clock then waits for the invoice. The
         run itself needs Finance writable."""
@@ -28,41 +34,43 @@ class LiwanSubscription(models.Model):
         """The subscription ended: its open invoices are cancelled by the next run, which this asks for. Nothing is voided
         in the seller's own session."""
         super()._liwan_on_ended()
+        self._liwan_visit_first('billing_visited_at')
         self.env.ref(BILLING_CRON)._trigger()
 
-    @api.model
-    def _liwan_run_locked(self, subscriptions, action):
-        """Run ``action(subscription)`` for each of ``subscriptions`` that no other transaction holds, in its own savepoint,
-        committing after each. False when the cron has run out of time."""
-        cron = self.env['ir.cron']
-        cron._commit_progress(remaining=len(subscriptions))
-        for subscription in subscriptions:
+    def _liwan_run_row_billing(self):
+        """Lock this subscription, catch its reports up, then invoice what is due; a step that fails does not stop the other.
+        False when another transaction holds it."""
+        if not self._liwan_try_lock():
+            return False
+        subscription = self.with_company(self.company_id)
+        for step in (subscription._liwan_catch_up, subscription._liwan_invoice_due):
             try:
                 with self.env.cr.savepoint():
-                    if subscription._liwan_try_lock():
-                        action(subscription.with_company(subscription.company_id))
+                    step()
             except Exception:
-                _logger.exception('subscription %s billing failed', subscription.id)
-            if cron._commit_progress(1) <= 0:
-                return False
+                _logger.exception('subscription %s billing failed', self.id)
         return True
 
     @api.model
     def _liwan_run_billing(self):
-        """The hourly run: the catch-up of reports first, then one invoicing pass per subscription that is live or still
-        has an open invoice. Nothing runs while Subscriptions or Finance is not writable for the tenant."""
+        """The hourly run: the catch-up of reports and the invoicing of every subscription that is live, has an unsettled charge
+        with an invoice or still has an open invoice, both in its one turn (``_liwan_visit_in_turn``). Nothing runs while
+        Subscriptions or Finance is not writable for the tenant."""
         service = self.env['liwan.entitlement.service']
         if not (service._liwan_feature_write(SUBSCRIPTIONS_FEATURE) and service._liwan_feature_write(FINANCE_FEATURE)):
             return
-        unsettled = self.env['liwan.subscription.charge'].search([('settlement', '=', False), ('invoice_id', '!=', False)])
-        if not self._liwan_run_locked(unsettled.subscription_id, lambda subscription: subscription._liwan_catch_up()):
-            return
+        unsettled = self.env['liwan.subscription.charge'].search([
+            ('subscription_id.status', '=', 'ended'), ('settlement', '=', False), ('invoice_id', '!=', False),
+        ])
         open_invoices = self.env['account.move'].search([
             ('liwan_subscription_id.status', '=', 'ended'), ('move_type', '=', 'out_invoice'),
             ('state', 'in', ('draft', 'posted')), ('payment_state', '=', 'not_paid'),
         ])
-        subscriptions = self.search([('status', '!=', 'ended')], order='id') | open_invoices.liwan_subscription_id
-        self._liwan_run_locked(subscriptions, lambda subscription: subscription._liwan_invoice_due())
+        ended = unsettled.subscription_id | open_invoices.liwan_subscription_id
+        self._liwan_visit_in_turn('billing_visited_at', [
+            ([('status', '=', 'ended'), ('id', 'in', ended.ids)], lambda subscription: subscription._liwan_run_row_billing()),
+            ([('status', '!=', 'ended')], lambda subscription: subscription._liwan_run_row_billing()),
+        ])
 
     def _liwan_catch_up(self):
         """Report what became of the invoices of the unsettled charges that no hook told: an invoice that is gone, back in
