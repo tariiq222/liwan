@@ -5,6 +5,7 @@ from unittest.mock import patch
 from odoo.tests import tagged
 
 from .common import LiwanCrmCase
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 URL = '/api/v1/crm/opportunities'
@@ -372,3 +373,40 @@ class TestCrmCustomerLinkCompany(LiwanCrmCase):
                 self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'), response.text)
             self.env.invalidate_all()
             self.assertEqual((lead.company_id, lead.won_status, bool(lead.partner_id)), (company, 'pending', False))
+
+    def test_a_branch_customer_is_refused_on_a_root_lead_and_moves_nothing(self):
+        # A manager of the root and of its branch sees the branch's customers while working in the root.
+        self.set_sharing('branch')
+        self.company.liwan_branch_access_mode = 'delegated'
+        self.env['res.lang']._activate_lang('ar_001')
+        both = self._user('crm_both_manager', 'CRM Manager Of Both', 'liwan_crm.role_crm_manager')
+        both.write({'company_ids': [(4, self.branch.id)], 'lang': 'ar_001'})
+        self.env['liwan.access.assignment'].create({
+            'user_id': both.id, 'role_id': self.env.ref('liwan_crm.role_crm_manager').id, 'company_id': self.branch.id,
+        })
+        of_branch = self.customer(self.branch)
+        self.as_user(both)
+        for action, body in (('customer', {}), ('won', {'package_id': self.package.id, 'final_price': 1000})):
+            with self.subTest(action=action):
+                lead = self.pool_lead(self.company, self.no_team)
+                response = self.api('POST', f'{URL}/{lead.id}/{action}', json={**body, 'customer_id': of_branch.id})
+                self.env.invalidate_all()
+                self.assertEqual((lead.company_id, lead.won_status, bool(lead.partner_id)), (self.company, 'pending', False))
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json(), {
+                    'code': 'invalid', 'field': 'customer_id', 'message': 'العميل تابع لفرع آخر ولا يمكن ربطه بهذه الفرصة.',
+                })
+
+    def test_a_lead_takes_a_customer_that_is_shared_its_own_or_of_a_company_above(self):
+        shared = self.customer(self.company)
+        self.set_sharing('branch')
+        of_root, of_branch, of_other = (self.customer(company) for company in (self.company, self.branch, self.other_company))
+        root_lead, branch_lead = (self.pool_lead(company, self.no_team) for company in (self.company, self.branch))
+        for lead, customers in ((root_lead, shared | of_root), (branch_lead, shared | of_root | of_branch)):
+            for customer in customers:
+                lead._liwan_check_customer_company(customer)
+        for lead, customers in ((root_lead, of_branch | of_other), (branch_lead, of_other)):
+            for customer in customers:
+                with self.assertRaises(ApiError) as caught:
+                    lead._liwan_check_customer_company(customer)
+                self.assertEqual((caught.exception.status, caught.exception.field), (422, 'customer_id'))

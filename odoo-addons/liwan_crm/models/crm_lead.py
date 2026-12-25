@@ -119,6 +119,14 @@ class CrmLead(models.Model):
             values['email'] = self.email_from
         return values
 
+    def _liwan_check_customer_company(self, customer):
+        """422 ``invalid`` on ``customer_id`` unless this lead's company may use ``customer``: a shared one, one of its own
+        or one of a company above it, by the rule stock checks at the write. A manager of a parent company who also works
+        in its branches sees the branches' customers and could name one."""
+        if not customer.filtered_domain(customer._check_company_domain(self.company_id)):
+            message = self.env._('The customer belongs to another branch and cannot be linked to this opportunity.')
+            raise ApiError(422, 'invalid', message, field='customer_id')
+
     def _liwan_link_customer(self, customer_id=None, create_new=False):
         """Link this lead to a customer, through liwan.customers.service as the caller; return it.
 
@@ -130,8 +138,10 @@ class CrmLead(models.Model):
         service never merges on its own. A caller who may not pick a customer is 403 ``forbidden`` first, so the answer
         never tells a hidden link from none.
 
-        The company is kept as it is: stock gives a lead with no agent and no team of a company the company of its
-        customer, which is none for a shared customer, and nobody reads a lead without a company.
+        A customer of a company this lead's company may not use is 422 on ``customer_id``
+        (``_liwan_check_customer_company``). The company is kept as it is: stock gives a lead with no agent and no team
+        of a company the company of its customer, which is none for a shared customer, and nobody reads a lead without a
+        company.
         """
         self.ensure_one()
         service = self.env['liwan.customers.service']
@@ -145,6 +155,7 @@ class CrmLead(models.Model):
             return linked
         values = None if customer_id is not None else self._liwan_customer_values()
         customer = service._liwan_resolve(customer_id=customer_id, values=values, create_new=create_new)
+        self._liwan_check_customer_company(customer)
         with self.env.protecting([self._fields['company_id']], self):
             self.partner_id = customer
         return self.partner_id
