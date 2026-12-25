@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# CI stage: static checks (lint, policies, Python and Node unit tests), in five independent parts.
+# CI stage: static checks (lint, policies, Python and Node unit tests), in six independent parts.
 #   deploy/ci/static.sh            run every part in order (the local full check)
-#   deploy/ci/static.sh <part>     run one part: policies | deploy | deploy-restore | deploy-slow | tests
+#   deploy/ci/static.sh <part>     run one part: policies | deploy | deploy-restore | deploy-restore-upgrade | deploy-slow | tests
 # The workflow runs the parts as the matrix of one `static` job, so the stage passes only when every part passes.
 # CI_BASE_REF is the commit the change is compared with; the workflow supplies it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BASE_REF="${CI_BASE_REF:-origin/main}"
-PARTS=(policies deploy deploy-restore deploy-slow tests)
+PARTS=(policies deploy deploy-restore deploy-restore-upgrade deploy-slow tests)
 # The shell locale tests (deploy/utf8_locale.py) run in several parts; on CI one that cannot run fails instead of skipping.
 if [ "${GITHUB_ACTIONS:-}" = true ]; then export LIWAN_REQUIRE_UTF8_LOCALE=1; fi
 
@@ -30,21 +30,23 @@ install_python_packages() {
   fi
 }
 
-# The deploy/test_*.py files that take minutes have parts of their own: deploy-restore runs the first group, deploy-slow the
-# second. The deploy part runs every other file the glob finds, so a new file runs without an entry here.
-DEPLOY_RESTORE_TESTS=(deploy/test_workspace_restore_*.py deploy/test_restore_original.py)
+# The deploy/test_*.py files that take minutes have parts of their own: deploy-restore, deploy-restore-upgrade and deploy-slow each
+# run one group. The deploy part runs every other file the glob finds, so a new file runs without an entry here. The first glob
+# leaves out the names that begin with a `u` after `restore_`: the upgrade file has a group to itself.
+DEPLOY_RESTORE_TESTS=(deploy/test_workspace_restore_[!u]*.py deploy/test_restore_original.py)
+DEPLOY_RESTORE_UPGRADE_TESTS=(deploy/test_workspace_restore_upgrade.py)
 DEPLOY_SLOW_TESTS=(
   deploy/test_ci_stages.py
   deploy/test_commercial_edge.py
   deploy/test_edge_rate_limit.py
 )
 
-# Leaves in DEPLOY_TESTS the deploy/test_*.py files of neither group. Fails on an entry that is no such file (a renamed
-# file, or a glob that matched nothing and so stayed as written) and on a file that both groups have.
+# Leaves in DEPLOY_TESTS the deploy/test_*.py files of no group. Fails on an entry that is no such file (a renamed
+# file, or a glob that matched nothing and so stayed as written) and on a file that two groups have.
 split_deploy_tests() {
   DEPLOY_TESTS=(deploy/test_*.py)
   local grouped index
-  for grouped in "${DEPLOY_RESTORE_TESTS[@]}" "${DEPLOY_SLOW_TESTS[@]}"; do
+  for grouped in "${DEPLOY_RESTORE_TESTS[@]}" "${DEPLOY_RESTORE_UPGRADE_TESTS[@]}" "${DEPLOY_SLOW_TESTS[@]}"; do
     for index in "${!DEPLOY_TESTS[@]}"; do
       if [ "${DEPLOY_TESTS[$index]}" = "$grouped" ]; then
         unset "DEPLOY_TESTS[$index]"
@@ -56,7 +58,7 @@ split_deploy_tests() {
   done
 }
 
-# The Python unit tests of the deploy and release code, without the files of the two groups.
+# The Python unit tests of the deploy and release code, without the files of the groups.
 deploy() {
   split_deploy_tests
   install_python_packages
@@ -74,6 +76,13 @@ deploy() {
 deploy-restore() {
   split_deploy_tests
   PYTHONPATH=deploy python3 -B -m unittest "${DEPLOY_RESTORE_TESTS[@]}"
+}
+
+# The upgrade of a restored copy. It needs pgvector (the workflow's "Postgres extensions" step), node and the docker CLI, and fails on CI
+# without one of them.
+deploy-restore-upgrade() {
+  split_deploy_tests
+  PYTHONPATH=deploy python3 -B -m unittest "${DEPLOY_RESTORE_UPGRADE_TESTS[@]}"
 }
 
 # The stage scripts themselves and the real edge proxy.
@@ -161,6 +170,6 @@ tests() {
 part="${1:-all}"
 case "$part" in
   all) for each in "${PARTS[@]}"; do "$each"; done ;;
-  policies | deploy | deploy-restore | deploy-slow | tests) "$part" ;;
-  *) echo "usage: static.sh [policies|deploy|deploy-restore|deploy-slow|tests]" >&2; exit 2 ;;
+  policies | deploy | deploy-restore | deploy-restore-upgrade | deploy-slow | tests) "$part" ;;
+  *) echo "usage: static.sh [policies|deploy|deploy-restore|deploy-restore-upgrade|deploy-slow|tests]" >&2; exit 2 ;;
 esac

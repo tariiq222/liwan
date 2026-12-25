@@ -26,3 +26,7 @@ from . import (
     tenant_branch,
     tenant_profile,
 )
+
+# support_account extends the tenant profile that tenant_profile defines, so it loads after it.
+# isort: split
+from . import support_account

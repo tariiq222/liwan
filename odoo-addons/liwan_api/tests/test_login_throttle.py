@@ -191,6 +191,13 @@ class TestLoginThrottle(LiwanApiCase):
         self.assertEqual(rows.after, {'failures': CAP_FAILURES, 'delay_seconds': MAX_DELAY})
         self.assertFalse(rows.actor_id)
 
+    def test_a_throttled_support_login_is_audited_and_not_mailed(self):
+        support = new_test_user(self.env, login='throttle_support@example.com', password=PASSWORD, name='Support',
+                                groups='liwan_core.group_vendor_support')
+        self._fail(support.login, CAP_FAILURES)
+        self.assertEqual(self.env['liwan.access.audit'].search([('action', '=', AUDIT_ACTION)]).target_id, support.id)
+        self.assertFalse(self.mails)
+
     def test_the_notice_is_armed_again_after_a_success(self):
         self._fail(self.alice.login, CAP_FAILURES)
         self._login(self.alice.login, PASSWORD)

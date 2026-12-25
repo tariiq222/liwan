@@ -21,7 +21,8 @@ visibility (404 for a hidden, foreign or missing one). Both routes work in the t
 company the session works in. The list is `{items, total}` of the personal tasks (`liwan_personal`) linked to the
 ticket in that company, ordered by the tasks application's deadline sort and paged with the shared `parse_page`. A create takes `name`,
 `description`, `date_deadline`, `priority` and `assignees` only and is refused without a `date_deadline` (422
-`invalid`); the default assignee is the ticket's assignee, else the caller. A closed ticket takes no new task
+`invalid`); the default assignee is the ticket's assignee, else the caller. Vendor support does no task: naming it is
+422 on `assignees`, and a ticket that holds it counts as one with no assignee. A closed ticket takes no new task
 (422). The task is created in the ticket's company through `liwan.my.task.service._create_task`, so the tasks
 application's own validation, personal-task rule and assignment bell apply, and the bridge uses no `sudo()`.
 `tests/test_ticket_tasks.py` covers both routes.
