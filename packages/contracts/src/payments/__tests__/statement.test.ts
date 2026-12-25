@@ -125,9 +125,12 @@ describe('statement card removal', () => {
 
 describe('StatementLinkSchema', () => {
   it('is a portal path, never an absolute URL, or nothing while no link is issued', () => {
-    const link = { customer_id: 3, issued_at: '2026-12-23T10:00:00Z', path: '/pay/statement/7?access_token=ab-12_C' }
+    const link = { customer_id: 3, issued_at: '2026-12-23T10:00:00Z', path: '/pay/statement/7?access_token=ab-12_C', can_issue: true }
     expect(StatementLinkSchema.parse(link)).toEqual(link)
-    expect(StatementLinkSchema.parse({ customer_id: 3, issued_at: null, path: null }).path).toBeNull()
+    expect(StatementLinkSchema.parse({ ...link, issued_at: null, path: null }).path).toBeNull()
+    expect(StatementLinkSchema.parse({ ...link, path: null, can_issue: false }).issued_at).toBe(link.issued_at)
+    const { can_issue: _omitted, ...without } = link
+    expect(() => StatementLinkSchema.parse(without)).toThrow()
     for (const path of ['https://evil.example/pay/statement/7?access_token=x', '/pay/invoice/7?access_token=x', '/pay/statement/7?access_token=']) {
       expect(() => StatementLinkSchema.parse({ ...link, path })).toThrow()
     }
