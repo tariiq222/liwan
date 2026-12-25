@@ -1,0 +1,316 @@
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { url } from '../../__tests__/commercial-helpers.js'
+import { transaction } from '../../db.js'
+import type { SubscriptionSnapshot } from '../../events/catalogue.js'
+import { syncDelayedIssues } from '../delayed-issues.js'
+import { runEvaluatePass } from '../evaluate-pass.js'
+import { eraseSnapshot } from '../founding-state.js'
+import { handOver } from '../handover.js'
+import { billingSourceReleaseSink } from '../release-sink.js'
+import { applySnapshot } from '../snapshot-store.js'
+import { foundingHarness, nextId, TEAM, type FoundingHarness } from './founding-support.js'
+import { seedTenant, snapshotOf } from './support.js'
+
+const suite = url ? describe : describe.skip
+
+suite('billing source: who may be founded, and what holds it', () => {
+  let h: FoundingHarness
+  beforeAll(async () => { h = await foundingHarness('foundeval') })
+  beforeEach(async () => { await h.settle(); await h.switchOn(true) })
+  afterAll(async () => { await h?.close() })
+
+  const hold = async (id: number) => (await h.row(id)).hold
+  /** A subscription whose workspace is reserved and queued. */
+  async function founded(over: Partial<SubscriptionSnapshot> = {}) {
+    const snapshot = await h.stored(over)
+    await h.pass()
+    const tenantId: string = (await h.row(snapshot.id)).control_tenant_id
+    expect(tenantId).toEqual(expect.any(String))
+    return { snapshot, tenantId }
+  }
+  async function active(over: Partial<SubscriptionSnapshot> = {}) {
+    const workspace = await founded(over)
+    await h.build(workspace.tenantId)
+    await h.activate()
+    return workspace
+  }
+  const quarantine = (tenantId: string) => h.pool.query("UPDATE shared_jobs SET state='needs_intervention' WHERE control_tenant_id=$1", [tenantId])
+  const state = async (tenantId: string) => (await h.pool.query('SELECT status,suspension_reason FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0]
+  const releases = async (tenantId: string) => (await h.pool.query('SELECT id FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at', [tenantId])).rows as { id: string }[]
+  const invitations = async (tenantId: string) => (await h.pool.query("SELECT payload FROM commercial_outbox WHERE kind='invitation.issue' AND aggregate_id=$1", [tenantId])).rows
+
+  describe('the mode', () => {
+    it('is stamped when the row is first stored, by whether founding is on then, and never again', async () => {
+      await h.switchOn(false)
+      const before = await h.stored()
+      await h.switchOn(true)
+      const during = await h.stored()
+      const byEvent = h.snapshot()
+      await h.apply(byEvent, 'event', h.apiCtx)
+      for (const snapshot of [before, during]) await h.apply({ ...snapshot, revision: 2 })
+      await h.switchOn(false)
+      await h.apply({ ...during, revision: 3 })
+      expect(await Promise.all([before, during, byEvent].map(async snapshot => (await h.row(snapshot.id)).founding_mode))).toEqual(['by_hand', 'auto', 'auto'])
+    })
+
+    it('keeps a row stored before the switch, one the team keeps, and every row while founding is off, as they were without it', async () => {
+      const kept = await h.stored()
+      await h.pool.query("UPDATE billing_source_subscriptions SET founding_mode='by_hand' WHERE subscription_id=$1", [kept.id])
+      await h.evaluate(kept.id)
+      await h.switchOn(false)
+      const off = await h.stored()
+      await h.pool.query("UPDATE billing_source_subscriptions SET founding_mode='auto' WHERE subscription_id=$1", [off.id])
+      await h.evaluate(off.id)
+      for (const { id } of [kept, off]) {
+        expect(await hold(id)).toBe('unbound')
+        expect(await h.writeback(id)).toEqual({ state: 'pending', reason: 'awaiting_workspace' })
+        expect(await h.issues(id)).toEqual({})
+      }
+    })
+  })
+
+  describe('an unbound row', () => {
+    it('waits as `founding` and tells Liwan the workspace is awaited; suspended or ended it is only unbound', async () => {
+      const waiting = await h.stored({ status: 'founding' }), suspended = await h.stored({ status: 'suspended' }), ended = await h.stored({ status: 'ended' })
+      expect(await Promise.all([waiting, suspended, ended].map(({ id }) => hold(id)))).toEqual(['founding', 'unbound', 'unbound'])
+      expect(await h.writeback(waiting.id)).toEqual({ state: 'pending', reason: 'awaiting_workspace' })
+    })
+
+    const profile = (over: Partial<SubscriptionSnapshot['company_profile']>) => ({ company_profile: { ...snapshotOf({}).company_profile, logo_url: null, ...over } })
+    /** Someone here with this administrator: a customer, and what it has. */
+    async function customer(login: string, tenantId: string | null = null): Promise<string> {
+      const id = randomUUID()
+      await h.pool.query('INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,$2,$3,$4)', [id, 'Existing', tenantId, login])
+      return id
+    }
+    async function order(customerId: string, over: { payment?: string; fulfillment?: string; cancelled?: boolean } = {}) {
+      const subscription = randomUUID(), revision = randomUUID()
+      await h.pool.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [subscription, customerId])
+      await h.pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, subscription, { entitlement: {} }, randomUUID()])
+      await h.pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,cancelled,idempotency_key,request_digest,due_now_minor,currency,exponent)
+        VALUES($1,$2,$3,'new',$4,$5,$6,$7,$8,$9,'d',100,'SAR',2)`, [randomUUID(), customerId, subscription, randomUUID(), revision, over.payment ?? 'awaiting_payment', over.fulfillment ?? 'not_started', over.cancelled ?? false, randomUUID()])
+    }
+
+    it.each<[string, () => Partial<SubscriptionSnapshot> | Promise<Partial<SubscriptionSnapshot>>]>([
+      ['company_name_invalid', () => profile({ name: ' ' })],
+      ['admin_login_invalid', () => ({ admin: { name: 'A', login: 'secret-login' } })],
+      ['admin_login_invalid', () => ({ admin: { name: 'A', login: `${'a'.repeat(95)}@example.test` } })],
+      ['admin_login_is_team', () => ({ admin: { name: 'A', login: 'Team@Liwan.test' } })],
+      ['country_unsupported', () => profile({ address: { street: null, city: null, postal_code: null, country_code: 'AE' } })],
+      ['workspace_slug_invalid', () => ({ workspace_slug: 'secret slug' })],
+      ['workspace_slug_unavailable', async () => { const slug = `s${nextId()}`; await h.pool.query("INSERT INTO workspace_slugs(slug,state) VALUES($1,'retired')", [slug]); return { workspace_slug: slug } }],
+      ['customer_has_workspace', async () => { const { snapshot } = await founded(); return { customer: snapshot.customer } }],
+      ['customer_has_workspace', async () => { const login = `held${nextId()}@example.test`; await customer(login, await seedTenant(h.pool)); return { admin: { name: 'A', login: login.toUpperCase() } } }],
+      ['customer_has_workspace', async () => { const login = `held${nextId()}@example.test`; await order(await customer(login)); return { admin: { name: 'A', login } } }],
+    ])('is held by %s: the code alone reaches the issue and Liwan', async (code, over) => {
+      const snapshot = await h.stored(await over())
+      expect(await hold(snapshot.id)).toBe('founding_held')
+      expect(await h.issues(snapshot.id)).toEqual({ founding_held: { code } })
+      expect(await h.writeback(snapshot.id)).toEqual({ state: 'pending', reason: code })
+      const before = await h.totals()
+      await h.settle()
+      await h.pool.query("UPDATE billing_source_subscriptions SET founding_mode='auto' WHERE subscription_id=$1", [snapshot.id])
+      await h.pass()
+      expect(await h.totals()).toEqual(before)
+    })
+
+    it('is held by catalog_missing while the newest release has no published catalog with the base tier', async () => {
+      const snapshot = h.snapshot(), client = await h.pool.connect()
+      try {
+        // A published catalog never changes, so the test takes the base tier away in a transaction it rolls back.
+        await client.query('BEGIN')
+        await client.query('ALTER TABLE catalog_entries DISABLE TRIGGER USER')
+        await client.query(`UPDATE catalog_entries SET solution=jsonb_set(solution,'{tiers,0,id}','"gone"')`)
+        await applySnapshot(client, snapshot, 'pull', h.ctx)
+        expect((await client.query('SELECT kind,detail FROM billing_source_issues WHERE subject=$1', [`subscription:${snapshot.id}`])).rows).toEqual([{ kind: 'founding_held', detail: { code: 'catalog_missing' } }])
+      } finally { await client.query('ROLLBACK'); client.release() }
+    })
+
+    it('is not held by a workspace that ended or is being deleted, nor by an order that is over', async () => {
+      const ended = `free${nextId()}@example.test`, deleted = `free${nextId()}@example.test`, over = `free${nextId()}@example.test`
+      const tenant = await seedTenant(h.pool), old = await h.stored({ status: 'ended' })
+      await h.pool.query('UPDATE billing_source_subscriptions SET control_tenant_id=$2,bound_at=now() WHERE subscription_id=$1', [old.id, tenant])
+      await customer(ended, tenant)
+      const retired = await customer(deleted, await seedTenant(h.pool))
+      await h.pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
+        VALUES($1,$2,'deleting',now(),'test',now(),'test',now(),now(),now(),now(),'{}',$3,'not_cancellable','no_subscription')`, [randomUUID(), retired, 'a'.repeat(64)])
+      await order(await customer(over), { cancelled: true })
+      await order(await customer(over), { payment: 'refunded' })
+      expect(await Promise.all([ended, deleted, over].map(async login => hold((await h.stored({ admin: { name: 'A', login } })).id)))).toEqual(['founding', 'founding', 'founding'])
+      expect(await hold((await h.stored({ customer: old.customer })).id)).toBe('founding')
+    })
+
+    it('closes its issue and is founded once the seller corrects it', async () => {
+      const snapshot = await h.stored({ admin: { name: 'A', login: 'wrong' } })
+      const login = `right${snapshot.id}@example.test`
+      await h.apply({ ...snapshot, revision: 2, admin: { name: 'A', login } })
+      expect(await hold(snapshot.id)).toBe('founding')
+      expect(await h.issues(snapshot.id)).toEqual({})
+      expect(await h.writeback(snapshot.id)).toEqual({ state: 'pending', reason: 'awaiting_workspace' })
+      await h.pass()
+      expect(await h.copies(login)).toMatchObject({ customers: 1, jobs: 1 })
+    })
+
+    it('passes only the duplicate check once the team confirmed it', async () => {
+      const { snapshot } = await founded()
+      await h.settle()
+      const second = await h.stored({ customer: snapshot.customer }), wrong = await h.stored({ customer: snapshot.customer, admin: { name: 'A', login: 'wrong' } })
+      await h.pool.query("UPDATE billing_source_subscriptions SET founding_mode='confirmed' WHERE subscription_id=ANY($1::bigint[])", [[second.id, wrong.id]])
+      for (const { id } of [second, wrong]) await h.evaluate(id)
+      expect([await hold(second.id), await hold(wrong.id)]).toEqual(['founding', 'founding_held'])
+      expect(await h.issues(wrong.id)).toEqual({ founding_held: { code: 'admin_login_invalid' } })
+      await h.pass()
+      expect((await h.row(second.id)).control_tenant_id).not.toBeNull()
+    })
+
+    it('is decided by the worker: another process, which does not know the team account, leaves a held row and its issue', async () => {
+      const held = await h.stored({ admin: { name: 'A', login: TEAM.login } })
+      await h.apply({ ...held, revision: 2 }, 'event', h.apiCtx)
+      expect(await hold(held.id)).toBe('founding_held')
+      expect(await h.issues(held.id)).toEqual({ founding_held: { code: 'admin_login_is_team' } })
+      expect(await h.writeback(held.id)).toEqual({ state: 'pending', reason: 'admin_login_is_team' })
+      const fresh = h.snapshot({ admin: { name: 'A', login: TEAM.login } })
+      await h.apply(fresh, 'event', h.apiCtx)
+      expect(await hold(fresh.id)).toBe('founding')
+      await h.evaluate(fresh.id)
+      expect(await hold(fresh.id)).toBe('founding_held')
+    })
+
+    it('opens no second, delayed issue for a hold that has its own; a row that waits too long does', async () => {
+      const held = await h.stored({ admin: { name: 'A', login: 'wrong' } }), waiting = await h.stored()
+      await h.pool.query("UPDATE billing_source_subscriptions SET held_since=now()-interval '2 hours' WHERE subscription_id=ANY($1::bigint[])", [[held.id, waiting.id]])
+      await syncDelayedIssues(h.pool, { alertAfterMs: 60_000, now: new Date() })
+      expect(Object.keys(await h.issues(held.id))).toEqual(['founding_held'])
+      expect(await h.issues(waiting.id)).toEqual({ subscription_held: { hold: 'founding' } })
+    })
+  })
+
+  describe('a workspace being built', () => {
+    it('is not touched by a suspension: the build finishes, then the tenant is suspended, with no release and no invitation', async () => {
+      const { snapshot, tenantId } = await founded()
+      await h.apply({ ...snapshot, revision: 2, status: 'suspended' })
+      expect(await hold(snapshot.id)).toBe('founding')
+      expect(await state(tenantId)).toEqual({ status: 'active', suspension_reason: null })
+      await h.build(tenantId)
+      await h.activate()
+      await h.evaluate(snapshot.id)
+      expect(await state(tenantId)).toEqual({ status: 'suspended', suspension_reason: 'non_payment' })
+      expect([await releases(tenantId), await invitations(tenantId)]).toEqual([[], []])
+      await h.apply({ ...snapshot, revision: 3 })
+      expect(await releases(tenantId)).toHaveLength(1)
+    })
+
+    it('ends in the two existing steps after the build, uninvited', async () => {
+      const { snapshot, tenantId } = await founded()
+      await h.apply({ ...snapshot, revision: 2, status: 'ended' })
+      expect([await hold(snapshot.id), (await state(tenantId)).status]).toEqual(['founding', 'active'])
+      await h.build(tenantId)
+      await h.activate()
+      await h.evaluate(snapshot.id)
+      expect([await hold(snapshot.id), await state(tenantId)]).toEqual(['awaiting_status_push', { status: 'suspended', suspension_reason: 'non_payment' }])
+      await h.pool.query("UPDATE entitlement_state SET status_pushed='suspended',suspension_reason_pushed='non_payment' WHERE control_tenant_id=$1", [tenantId])
+      await h.evaluate(snapshot.id)
+      expect([await hold(snapshot.id), (await state(tenantId)).status, await invitations(tenantId)]).toEqual([null, 'ended', []])
+    })
+
+    it('reports a quarantined build as failed, and goes on when the operator recovers it', async () => {
+      const { snapshot, tenantId } = await founded()
+      await quarantine(tenantId)
+      await h.evaluate(snapshot.id)
+      expect(await hold(snapshot.id)).toBe('founding_failed')
+      expect(await h.issues(snapshot.id)).toHaveProperty('founding_failed')
+      expect(await h.writeback(snapshot.id)).toEqual({ state: 'failed', reason: 'founding_failed' })
+      await h.pool.query("UPDATE shared_jobs SET state='queued' WHERE control_tenant_id=$1", [tenantId])
+      await h.evaluate(snapshot.id)
+      expect([await hold(snapshot.id), await h.issues(snapshot.id)]).toEqual(['founding', {}])
+      expect(await h.writeback(snapshot.id)).toEqual({ state: 'pending', reason: 'awaiting_workspace' })
+    })
+
+    it('drops the hold and closes the open failure when the subscription of a failed build ends, and leaves the pass', async () => {
+      const { snapshot, tenantId } = await founded()
+      await quarantine(tenantId)
+      await h.evaluate(snapshot.id)
+      expect(await h.issues(snapshot.id)).toHaveProperty('founding_failed')
+      await h.apply({ ...snapshot, revision: 2, status: 'ended' })
+      expect([await hold(snapshot.id), await h.issues(snapshot.id)]).toEqual([null, {}])
+      const { evaluated_at } = await h.row(snapshot.id)
+      await runEvaluatePass(h.pool, { ctx: h.ctx, log: () => {} })
+      expect((await h.row(snapshot.id)).evaluated_at).toEqual(evaluated_at)
+    })
+  })
+
+  describe('a change in Liwan after the reservation', () => {
+    it('changes neither the workspace nor its payload, and names the fields until they agree again', async () => {
+      const { snapshot, tenantId } = await founded()
+      const frozen = await h.onboarding(tenantId)
+      const changed = { ...snapshot, revision: 2, admin: { name: 'Other', login: 'other-secret@example.test' }, workspace_slug: 'other-address' }
+      await h.apply(changed)
+      expect(await h.issues(snapshot.id)).toEqual({ founding_changed: { fields: 'admin_login,workspace_slug' } })
+      expect(await h.onboarding(tenantId)).toEqual(frozen)
+      expect((await h.pool.query('SELECT admin_login FROM customers WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ admin_login: snapshot.admin.login }])
+      await h.evaluate(snapshot.id)
+      expect(await h.issues(snapshot.id)).toHaveProperty('founding_changed')
+      await h.apply({ ...snapshot, revision: 3, workspace_slug: frozen.host.split('.')[0].toUpperCase() })
+      expect(await h.issues(snapshot.id)).toEqual({})
+    })
+    it('is said for no other tenant, and for no other field', async () => {
+      const { snapshot } = await founded(), adopted = await h.stored()
+      await handOver(h.pool, { tenantId: await seedTenant(h.pool), subscriptionId: String(adopted.id), actor: 'test', reason: 'founding test' }, h.ctx)
+      await h.apply({ ...adopted, revision: 2, admin: { name: 'Other', login: 'other@example.test' } })
+      await h.apply({ ...snapshot, revision: 2, company_profile: { ...snapshot.company_profile, phone: '+966500000009' } })
+      expect(await h.issues(adopted.id)).not.toHaveProperty('founding_changed')
+      expect(await h.issues(snapshot.id)).not.toHaveProperty('founding_changed')
+    })
+  })
+
+  describe('the first delivery', () => {
+    const applied = async (tenantId: string) => billingSourceReleaseSink.applied(h.pool, { releaseId: (await releases(tenantId)).at(-1)!.id } as Parameters<typeof billingSourceReleaseSink.applied>[1])
+
+    it('of a founded workspace queues one invitation for the tenant, however often it is recorded, and adds what Odoo skipped', async () => {
+      const { snapshot, tenantId } = await active({ company_profile: { ...snapshotOf({}).company_profile, logo_url: null, phone: 'bad\nphone' } })
+      expect(await h.issues(snapshot.id)).toEqual({ founding_skipped: { fields: 'phone' } })
+      await h.evaluate(snapshot.id)
+      expect(await invitations(tenantId)).toEqual([])
+      await applied(tenantId)
+      await applied(tenantId)
+      expect(await invitations(tenantId)).toEqual([{ payload: { tenant_id: tenantId } }])
+      expect(await h.issues(snapshot.id)).toEqual({ founding_skipped: { fields: 'phone,taxNumber' } })
+      expect(await h.writeback(snapshot.id)).toEqual({ state: 'delivered', workspace_url: `https://${(await h.onboarding(tenantId)).host}` })
+    })
+    it('of an adopted workspace queues none', async () => {
+      const adopted = await h.stored(), tenantId = await seedTenant(h.pool)
+      await handOver(h.pool, { tenantId, subscriptionId: String(adopted.id), actor: 'test', reason: 'founding test' }, h.ctx)
+      await applied(tenantId)
+      expect((await h.writeback(adopted.id)).state).toBe('delivered')
+      expect(await invitations(tenantId)).toEqual([])
+    })
+  })
+
+  describe('an erased row', () => {
+    const erase = (tenantId: string) => transaction(h.pool, client => eraseSnapshot(client, tenantId))
+    const stored = async (id: number) => (await h.row(id)).snapshot as SubscriptionSnapshot
+
+    it('loses the personal values and stays erased: the next pull neither restores them nor conflicts', async () => {
+      const { snapshot, tenantId } = await active({ workspace_slug: `e${nextId()}` })
+      await erase(tenantId)
+      const { erased_at } = await h.row(snapshot.id)
+      expect(erased_at).toBeInstanceOf(Date)
+      await h.apply(snapshot)
+      await h.apply({ ...snapshot, revision: 2, status: 'ended' })
+      const row = await h.row(snapshot.id)
+      expect([row.revision, row.status, row.customer_ref]).toEqual([2, 'ended', null])
+      for (const value of [snapshot.admin.login, snapshot.company_profile.name, snapshot.workspace_slug!, snapshot.customer.external_ref!]) expect(JSON.stringify(row.snapshot)).not.toContain(value)
+      expect(await h.issues(snapshot.id)).not.toHaveProperty('revision_conflict')
+      expect(await h.issues(snapshot.id)).not.toHaveProperty('founding_changed')
+      await erase(tenantId)
+      expect((await h.row(snapshot.id)).erased_at).toEqual(erased_at)
+    })
+    it('is the only one: another row and a tenant without a subscription are left', async () => {
+      const other = await h.stored()
+      await erase(await seedTenant(h.pool))
+      expect(await stored(other.id)).toEqual(other)
+      expect((await h.row(other.id)).erased_at).toBeNull()
+    })
+  })
+})

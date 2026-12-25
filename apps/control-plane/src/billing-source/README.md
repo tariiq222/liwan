@@ -20,8 +20,9 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    (`subscription-reconfigure.ts:155-170`), which blocks the tenant (`job-dispatcher.ts:31-35`); billing retries
    through its own orders (`paid-fulfillment-recovery.ts`), and a `reconfigure` job cannot be abandoned
    (`job-abandon.ts:19-21`). This source brings its own retry schedule (section 6).
-3. Provisioning authority is billing-only (`shared/commercial-enrollment-authority.ts:16`). C2 cannot create a
-   workspace; that is C6. Until then the team creates the workspace as in M3 and hands it over (`handOver`).
+3. Resolved by C6 (section 16). Provisioning authority was billing-only; a subscription bound to its tenant is now a second
+   ground for it (`shared/commercial-enrollment-authority.ts`). While founding is off, and for a `by_hand` row, the team still
+   creates the workspace as in M3 and hands it over (`handOver`).
 4. `shared/subscription-reconcile.ts:22-27,82-91` rebuilds a restored tenant from billing's applied revision. C2 makes
    it refuse a tenant another source feeds (section 11); re-basing it on the seam stays a D4 prerequisite, so a restore
    of a handed-over tenant is refused until then.
@@ -67,7 +68,7 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `handlers.ts` | the four `EventHandler`s, `billingSourceHandlers(context)` |
 | `activation.ts` | `activateManually`, `revokeActivation`, the automatic activation record |
 | `issues.ts` | `openIssue`, `resolveIssue`, `pruneIssues` on `billing_source_issues` |
-| `client.ts` | the only reader of the integration key: `pullPage`, `pullPaidInvoices`, `putDelivery`, `putUsage`; fixed error classes |
+| `client.ts` | the only reader of the integration key: `pullPage`, `pullPaidInvoices`, `putDelivery`, `putUsage`, `getLogo`; fixed error classes |
 | `pull.ts` | `runFeedPass`, the pass both feeds share: lock, paging, cursor, failure count, item isolation; the subscriptions feed (`runPullPass`) and its watermark, `lastPullSuccessStartedAt` |
 | `paid-invoices.ts` | `applyPaidInvoice`, the one way a paid invoice is applied (event and pull): cutoff, invoice lock, comparison with the ledger; `applyPaidInvoiceEvent`, the event's own retry of refused credits; the invoices feed (`runInvoicesPullPass`) |
 | `writeback.ts` | `reportDelivery`, `reportUsage` (coalescing upserts), `sendDueWritebacks` |
@@ -77,9 +78,13 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `credits.ts` | pack ledger: `recordPaidInvoice` (called by `applyPaidInvoice` only), `resolveHeldCredits`, `storageCreditMb`, `packCreditTotal` |
 | `release-sink.ts` | `billingSourceReleaseSink` (`ReleaseSink` for source `billing_source`) |
 | `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs |
-| `handover.ts` | `handOver` (to `billing_source`), `bindSubscription` (for C6); `parkBillingSubscription` and the settled check live in `commercial/billing-handover.ts` |
+| `handover.ts` | `handOver` (to `billing_source`), `bindSubscription` (also for `founding.ts`); `parkBillingSubscription` and the settled check live in `commercial/billing-handover.ts` |
+| `founding.ts` | `runFoundingPass`: fetch the logo, reserve one workspace in one transaction, publish and queue every reservation (section 16) |
+| `founding-state.ts` | what the database says about founding: the switch, `decideFounding` (the held codes), `foundingUnderWay`, `foundingDrift`; `eraseSnapshot` and its mask |
+| `founding-profile.ts` | pure: `foundingInput`, a snapshot into the onboarding request and the founding payload |
+| `founding-logo.ts` | `fetchFoundingLogo`: one attempt, by type and first bytes |
 
-## 3. Migrations (schema_100; schema_105 for the second feed)
+## 3. Migrations (schema_100; schema_105 for the second feed; schema_108 for founding)
 
 `schema_100.sql`, with the pull state and the issue kinds as `schema_105.sql` leaves them:
 
@@ -272,6 +277,8 @@ CREATE UNIQUE INDEX billing_source_issues_open ON billing_source_issues(kind, su
 ```
 
 `schema_105.sql` keeps the row of the former single feed as `subscriptions` and seeds the row of `invoices`.
+`schema_108.sql` adds `founding_mode` and `erased_at` to `billing_source_subscriptions`, the three holds and four issue kinds of
+section 16, the frozen payload on `shared_onboardings` and `control_plane_state.founding_enabled_since`.
 Runtime grants come from the default privileges of `schema_087`. No backfill: every existing tenant stays `billing`.
 The writer setting is a guard against a writer's mistake, not a security boundary: every writer is control-plane code.
 Tests that insert `entitlement_state` rows by hand declare a writer first.
@@ -342,8 +349,10 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 
 1. Locks, in the order of section 7: the subscription row `FOR UPDATE`; when bound, the tenant's unapplied release
    rows `FOR UPDATE`, then its `entitlement_state` row `FOR UPDATE`.
-   Unbound: `hold='unbound'`, write-back `pending` with reason `awaiting_workspace`, stop.
-2. `state.source <> 'billing_source'`: `hold='other_source'`, stop. No seam write and no write-back.
+   Unbound: `hold='unbound'`, write-back `pending` with reason `awaiting_workspace`, stop; a row that may be founded takes a
+   hold of section 16 instead.
+2. `state.source <> 'billing_source'`: `hold='other_source'`, stop. No seam write and no write-back. A founded workspace that
+   is not active yet stops here too (section 16).
 3. The lifecycle step of section 5. Not `active` afterwards: `revokeUnapplied`, stop.
 4. `mapLines`: an unmapped code stops here (section 4).
 5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit) sets
@@ -398,7 +407,8 @@ release is an authorized unapplied release of this source (`FOR UPDATE SKIP LOCK
 Flow back. A write-back row is written by `applied`, by the holds of steps 1, 4 and 5 while the tenant has no applied
 release (`pending` with the reason), and by the exhausted retry; `sendDueWritebacks` sends it. The state is `delivered`
 once the tenant has an applied release and never goes back. The `reason` sent to Liwan is one of `awaiting_workspace`,
-`unmapped_product_code`, `configuration_refused`, `delivery_failed`: never a raw error code or message.
+`unmapped_product_code`, `configuration_refused`, `delivery_failed`, `founding_failed` or a held code of section 16: never a raw
+error code or message. Liwan takes any text of at most 500 characters.
 A delivery write that changes `delivery_state` makes Liwan emit `subscription.updated`; step 6 ends it.
 
 Sources. `switchSource(client, { tenantId, to, actor, reason })` in the seam is the only way a source changes. It
@@ -416,7 +426,7 @@ is open; the seam status is `active`. So only the zero-total switch of M0/M3 is 
 old engine. Then `parkBillingSubscription` sets `renewal_at=NULL` (with `revision+1`), which is what
 `generateRenewals` reads (`renewals.ts:177,207`); a sweep that still writes an order for it (one catalog follow) is
 refused by the guard and fails in billing's own tables. Then `switchSource`, the binding, and `evaluateSubscription`.
-`bindSubscription(client, { subscriptionId, tenantId })` is the binding alone, for a tenant C6 provisions.
+`bindSubscription(client, { subscriptionId, tenantId })` is the binding alone, for a tenant `founding.ts` reserves.
 
 ## 7. Ordering and failure rules
 
@@ -425,6 +435,8 @@ Lock order on every path of this writer: event id advisory lock (receiver); invo
 rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` only, `FOR SHARE`); the tenant's
 `entitlement_releases` rows; its `entitlement_state` row; the tenant-jobs advisory lock; `shared_jobs` inserts.
 
+- A founding takes its own advisory lock first, without waiting for it, then the customer's subscription rows, then rows it
+  inserts itself, and its authority check last (section 16).
 - The engine holds its job row, then calls `sink.lock` (the subscription row), then locks the release and the state
   (`authority.ts:17`); its completing transaction takes release then state (`markApplied`). So this writer always
   takes releases before the state, and never waits on a `shared_jobs` row: every statement that changes existing job
@@ -570,6 +582,12 @@ must subscribe to every event type of the company, or other types look like gaps
 | `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC` | shared worker | integer 60 to 3600, default 300; both feeds |
 | `LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN` | shared worker | integer 5 to 1440, default 30: how long a hold, a held credit, a failing pull or write-back waits before its issue opens |
 
+| `LIWAN_FOUNDING_ENABLED` | shared worker | `true` or `false`, default off; the next two are read only when it is `true` |
+| `LIWAN_SUPPORT_ACCOUNT_NAME` | shared worker | the team account of every founded workspace: 1 to 120 characters, no control character |
+| `LIWAN_SUPPORT_ACCOUNT_LOGIN` | shared worker | a lower-case email address of at most 100 characters |
+
+- With founding on, the worker refuses to start without the mapping, the key, the shared runtime, the registry path, SMTP mail and
+  `LIWAN_PAYMENT_RETURN_ORIGINS` (`foundingConfig`): a workspace nobody could be invited to is not founded.
 - `Config.billingSource?: { sourceUrl; mapping; key?; pullIntervalMs; alertAfterMs; invoicesFrom? }` from `billingSourceConfig(env)`.
   Errors name the variable, never a value. `liwanEventsConfig` is relaxed in one point: `LIWAN_SOURCE_URL` without
   `LIWAN_EVENTS_SECRET` is valid when `LIWAN_BILLING_SOURCE_KEY` is set (the worker's side of the link). The shared
@@ -582,6 +600,7 @@ must subscribe to every event type of the company, or other types look like gaps
 - Scheduler: `shared-worker-main.ts` adds the maintenance step `{ name: 'billing-source', run: () =>
   billingSource.tick() }` when `config.billingSource` is set and awaits `idle()` at shutdown. `tick()` never awaits
   the network: like the usage collector it starts background single-flight runs when due: `pull` and `pull-invoices` (the interval),
+  `founding` (every 30 seconds, section 16),
   `evaluate-pass` (each tick, 50 rows by `evaluated_at`; it also closes lapsed manual activations),
   `recover-deliveries` (each tick), `writebacks` (each tick, 20 rows), `usage-report` (hourly), `issues` (opens the
   delayed ones, runs `findEventGaps`, prunes resolved rows after 90 days).
@@ -636,6 +655,7 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Cutoff | an event or an announcement before it writes nothing, one at the very instant credits; the control API and the worker refuse to start without it, the CLI does not |
 | Feeds apart | `http_404` on the invoices feed opens `pull_failing` for it alone and the subscriptions watermark advances; neither feed's success closes the other's issue |
 | Event gap | sequences 205, 208 stored 26 hours ago: one `event_gap` issue for 206-207 |
+| Founding | section 16: a stop before every statement of a pass, two workers, an adoption at the same instant, every held code, a change after the reservation (`founding.live.test.ts`, `founding-evaluation.live.test.ts`) |
 | Keys unset means inert | no `billingSource`: the fixtures are `ignored`, every `billing_source_*` table stays empty, the existing seam and billing suites pass unchanged |
 | Key never logged | console output, `last_error` and `detail` during a failing pull and write-back never hold the key or its first 12 characters |
 | No `@liwan/contracts` import | a source scan of `src/billing-source/**` |
@@ -668,7 +688,7 @@ export function resolveIssue(client: Queryable, kind: IssueKind, subject: string
 // B
 export function billingSourceConfig(env: Record<string, string | undefined>): Config['billingSource']
 export function lastPullSuccessStartedAt(client: Queryable): Promise<Date | null>
-export type WritebackReason = 'awaiting_workspace' | 'unmapped_product_code' | 'configuration_refused' | 'delivery_failed'
+export type WritebackReason = 'awaiting_workspace' | 'unmapped_product_code' | 'configuration_refused' | 'delivery_failed' | 'founding_failed' | FoundingHold
 export function reportDelivery(client: Queryable, input: { subscriptionId: string; state: 'pending' | 'delivered' | 'failed'; reason?: WritebackReason; workspaceUrl?: string }): Promise<void>
 export function findEventGaps(pool: Pool, now: Date): Promise<{ from: string; to: string }[]>
 export function createBillingSourceRunner(options: { pool: Pool; config: Config; signal: AbortSignal; admission?: ReleaseAdmission; log: (message: string, error?: unknown) => void }): { tick(): void; idle(): Promise<void> }
@@ -729,7 +749,57 @@ export function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: st
   subscription, `handOver` (from `manual` it skips the billing checks).
 - A tenant on `manual` is skipped by everything in this folder; its snapshots are still stored.
 
-Not in C2: workspace provisioning from the snapshot (C6); re-basing the restore reconcile on the seam (D4
-prerequisite); clearing the stored snapshot of a deleted workspace in
-`commercial/tenant-deletion-run.ts` (C1's file, scheduled with C6); delivering `customer_portal_url` to the tenant
+Not in C2: re-basing the restore reconcile on the seam (D4 prerequisite); delivering `customer_portal_url` to the tenant
 page (D2). D2 delivers `customer_portal_url`; `null` means "no portal yet" (show no link, never an empty string).
+
+## 16. Founding a workspace from a subscription (C6)
+
+With founding on, a live subscription of Liwan creates its customer's workspace by itself, once. `evaluate.ts` decides whether a row may be
+founded and writes the hold, the issue and the write-back; `founding.ts` carries it out and decides nothing.
+
+Mode. `founding_mode` is stamped when the row is first stored and never by a later snapshot: `auto` while
+`control_plane_state.founding_enabled_since` is set, else `by_hand`. The worker sets or clears that column on every pass, so the API, which
+stores events, follows the worker. Every row older than the switch is `by_hand`: the team adopts it, or allows it with
+`billing-source-founding <id> --confirm` (`confirmed`, which skips the duplicate check only). A row whose mode is `by_hand`, and every row while
+founding is off, is evaluated as before (`unbound`).
+
+| State | Hold | Issue | Reported to Liwan |
+| --- | --- | --- | --- |
+| Waiting, reserved or being built | `founding` | `subscription_held` after the alert delay | `pending`, `awaiting_workspace` |
+| Cannot be founded as it is | `founding_held` | `founding_held` with the code | `pending`, the code |
+| The build was quarantined | `founding_failed` | `founding_failed` | `failed`, `founding_failed` |
+| Active | those of section 6 | | `delivered` after the first release |
+
+Codes of a held row: `company_name_invalid`, `admin_login_invalid`, `admin_login_is_team`, `country_unsupported`, `workspace_slug_invalid`,
+`workspace_slug_unavailable`, `customer_has_workspace` (another bound subscription of the same Liwan customer that has not ended, or a customer
+here with the same administrator who has a workspace in use or an unfinished first order), `catalog_missing`. Only the worker knows the team
+account, so another process leaves a held row to the worker's next evaluation. The issue closes with its hold.
+
+The pass (`runFoundingPass`):
+
+1. Record the switch. While founding is off, go to 5.
+2. Stop here while another founding is under way. A quarantined one does not count: it spoils its own customer only.
+3. For the longest waiting `founding` row that a pull saw at its revision, fetch the logo outside any transaction, once. Whatever fails, the
+   workspace is founded without it. A worker that is stopping reserves nothing.
+4. One transaction: the customer's subscription rows, the row again (unbound, the same revision, still allowed, held by nothing), the
+   `customers` row, the onboarding with its frozen payload, the binding, the entitlement state as writer `billing_source`, the authority, the
+   audit row. A stop leaves nothing or all of it. A row that fails is logged by its code and the next one is tried.
+5. Publish the registry binding and queue the provision job of every reservation without a job, from its stored rows. This also finishes what
+   a stop, or switching founding off, left behind. One that fails is logged by its code and does not stop the others.
+
+After the reservation:
+
+- The payload, the login and the address are frozen. A later login or address in Liwan changes nothing: issue `founding_changed` names the
+  fields (`fields`), and closes once both sides agree. An address that is wrong in Liwan cannot be corrected before the invitation is accepted.
+- The subscription's status is not read until the workspace is active. Then it is suspended or ended as any other, without a release and so
+  without an invitation. When the subscription of a quarantined build ends, its hold and its issue go.
+- The first applied release queues `invitation.issue` for the tenant, in the transaction that records the delivery. A tenant that was handed
+  over has no founded onboarding, so none is queued.
+- `founding_skipped` names what the workspace was founded without: first the values and the logo left out here, then what Odoo left out. Nothing
+  closes it by itself.
+- A permanent failure is not retried by itself. The operator recovers the job, or the subscription is ended in Liwan and a new one opened; the
+  chosen address is then lost.
+
+Erasing. The deletion of a workspace calls `eraseSnapshot`, which replaces the snapshot's personal values with Liwan's own mask, and the
+chosen address, and sets `erased_at`. `applySnapshot` masks whatever arrives for such a row before it compares or stores it, so the next pull
+neither restores the values nor opens `revision_conflict`.

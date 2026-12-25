@@ -1,9 +1,12 @@
 import type { Pool, PoolClient } from 'pg'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
+import { enqueueOutbox } from '../commercial/outbox.js'
 import type { ReleaseSink } from '../entitlements/sinks.js'
 import { assertNewestAuthorized, requeueUnstartedReleases } from '../entitlements/delivery.js'
 import { markApplied, releaseOf } from '../entitlements/store.js'
+import { foundedStageOf, foundingSkippedOf } from '../shared/onboarding.js'
+import { noteFoundingSkipped } from './founding-state.js'
 import { resolveIssue } from './issues.js'
 import { reportDelivery } from './writeback.js'
 
@@ -26,9 +29,19 @@ async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Prom
 }
 
 /**
+ * The first delivery to a founded workspace: its administrator is invited, once, and the team hears what Odoo left out of it. A workspace the
+ * team handed over has no founded onboarding, and its people already sign in, so nothing is queued.
+ */
+async function welcomeFounded(client: PoolClient, tenantId: string, subscriptionId: string): Promise<void> {
+  if (!await foundedStageOf(client, tenantId)) return
+  const first = await enqueueOutbox(client, { kind: 'invitation.issue', aggregate_id: tenantId, dedupe_key: 'first-activation', payload: { tenant_id: tenantId } })
+  if (first) await noteFoundingSkipped(client, subscriptionId, await foundingSkippedOf(client, tenantId) ?? [])
+}
+
+/**
  * The tenant confirmed the release: in one transaction, the subscription row first, then the release and the state
  * (`markApplied`), then the delivery written back to Liwan (`delivered`, with the workspace URL) and the holds a delivery
- * explains are cleared.
+ * explains are cleared. A founded workspace then invites its administrator.
  */
 async function applied(pool: Pool, input: { releaseId: string }): Promise<void> {
   await transaction(pool, async client => {
@@ -43,6 +56,7 @@ async function applied(pool: Pool, input: { releaseId: string }): Promise<void> 
     await resolveIssue(client, 'delivery_failed', `subscription:${subscriptionId}`)
     await client.query(`UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1`, [subscriptionId])
     await client.query(`UPDATE billing_source_subscriptions SET hold=NULL,held_since=NULL WHERE subscription_id=$1 AND hold IN ('delivery_in_flight','delivery_failed')`, [subscriptionId])
+    await welcomeFounded(client, release.control_tenant_id, subscriptionId)
   })
 }
 
