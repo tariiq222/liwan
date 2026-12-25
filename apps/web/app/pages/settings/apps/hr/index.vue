@@ -22,6 +22,7 @@ import { isTruncated } from '@/utils/payrollFinanceSettings'
 import type { HrEosCase } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { isPayrollConflict } from '@/utils/payrollErrors'
+import { hrTimeTabLabelKey } from '@/modules/hr/settingsTabs'
 
 // The HR application's settings, one page of cards under Settings > Applications. Payroll is its first card: the general pay settings and the GOSI contribution rates (reading is payroll
 // access; changing them needs `hr.payroll.config`), then the accounting mapping and the department cost centers. The
@@ -31,6 +32,8 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
 const { parts, shows, tabItems, inTab } = useSettingsPage('hr')
+const { me } = useMe()
+const tabs = computed(() => tabItems.value.map(tab => tab.key === 'settings-tab-leave' ? { ...tab, label: t(hrTimeTabLabelKey(me.value)) } : tab))
 const leaveSettings = useHrLeaveSettings(() => shows('leave'))
 async function reloadLeaveSettings() {
   const response = await leaveSettings.refetch({ throwOnError: true })
@@ -207,7 +210,7 @@ function retry() {
     <SharedPageHeader :title="t('nav.hr')" :description="t('hr.settings.description')" icon="i-lucide-users" />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
-    <SharedRouteTabs :items="tabItems" :ariaLabel="t('hr.settingsGroups.label')" />
+    <SharedRouteTabs :items="tabs" :ariaLabel="t('hr.settingsGroups.label')" />
     <section v-if="shows('payroll')" v-show="inTab('payroll')" id="payroll" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
     <SharedPageState empty-icon="i-lucide-settings" :loading="settings.isLoading.value || rates.isLoading.value || bankProfiles.isLoading.value || eosCases.isLoading.value" :error="error" :empty="!settings.data.value" @retry="retry">
       <PayrollGeneralSettingsForm v-if="settings.data.value" :settings="settings.data.value" :leave-types="leaveTypeRefs" :structures="structures.data.value?.items ?? []" :can-edit="canConfig" :reload-settings="reloadPayrollSettings" />

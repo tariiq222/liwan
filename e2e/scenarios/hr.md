@@ -13,7 +13,7 @@ employee's line manager. Whether the line manager should also decide is open (`H
 How to read the refusals below (all from `liwan_api` handlers):
 
 - Missing capability: 403 `forbidden`, message `<key> capability is required`.
-- Feature or sub-feature switched off (`hr.enabled`, `hr.payroll`, `hr.recruitment`, `hr.shifts`,
+- Feature or sub-feature switched off (`hr.enabled`, `hr.leave`, `hr.payroll`, `hr.recruitment`, `hr.shifts`,
   `hr.onboarding`, `hr.offboarding`, `hr.assets`, plus `finance.enabled` for the finance bridge): a write answers
   403 `feature_not_included` with `details.feature`; a read of a retained feature still works.
 - Expired tenant, or suspended tenant with support signed in: every write answers 403 `tenant_read_only`;
