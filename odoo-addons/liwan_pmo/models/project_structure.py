@@ -99,6 +99,11 @@ class ProjectProject(models.Model):
         partners = self.message_follower_ids.partner_id
         return partners.mapped('user_ids').filtered(lambda u: not u.share and u.active)
 
+    def _liwan_shown_followers(self):
+        """The followers the project lists and counts: vendor support may follow, which lets it read a followers-only project."""
+        service = self.env['liwan.access.service']
+        return self._liwan_followers().filtered(lambda user: not service._liwan_is_vendor_support(user))
+
     def _liwan_add_follower(self, user):
         self._liwan_check_manage()
         return self._liwan_subscribe_follower(user)
