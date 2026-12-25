@@ -79,7 +79,10 @@ class SaleOrderCreditLimit(models.Model):
             if (
                 self.currency_id.compare_amounts(tx.amount, 0.0) <= 0 or tx.operation != 'online_redirect'
                 or tx.provider_code not in registered or not tx.provider_reference or identity in seen
-                or tx.sale_order_ids != self or tx.company_id != self.company_id or tx.partner_id != self.partner_id
+                or tx.sale_order_ids != self or tx.company_id != self.company_id
+                # Stock confirms before it records the payment: refusing one still to be recorded would roll it back forever.
+                or not (tx.partner_id == self.partner_id or tx._liwan_will_be_booked_on(self.partner_id)
+                        or tx.payment_id._liwan_records_money_of(tx, self.partner_id))
                 or tx.currency_id != self.currency_id or tx.source_transaction_id or (tx.invoice_ids - self.invoice_ids)
             ):
                 return False

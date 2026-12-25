@@ -1,5 +1,5 @@
 import { createError, deleteCookie, getCookie, getRouterParam, sendRedirect, sendWebResponse, setResponseHeader } from 'h3'
-import { decodePayReturn, PAY_RETURN_COOKIE, PAY_RETURN_COOKIE_PATH } from '@liwan/contracts'
+import { decodePayReturn, PAY_RETURN_COOKIE, PAY_RETURN_COOKIE_PATH, payReturnPath } from '@liwan/contracts'
 import { boundedTenantBody, withTenantBody, withTenantResponse } from '../../../utils/tenantTransport'
 import { forwardPublicApi } from '../../../utils/publicApi'
 
@@ -34,13 +34,12 @@ export default defineEventHandler(async (event) => {
       if (kind === 'webhook') return sendWebResponse(event, response)
       await response.body?.cancel()
       // The payer is back from the gateway page, whatever Odoo made of the return (a refused return
-      // changes nothing): send them to the status page of the invoice or order they were paying, which
-      // reads the real state from the server. The pay page remembered the document before leaving.
+      // changes nothing): send them to the status page of the invoice or order they were paying, or to
+      // the invoice in their statement portal, which reads the real state from the server. The pay page
+      // remembered the document before leaving.
       const back = decodePayReturn(getCookie(event, PAY_RETURN_COOKIE))
       deleteCookie(event, PAY_RETURN_COOKIE, { path: PAY_RETURN_COOKIE_PATH })
-      const target = back
-        ? `/pay/${back.kind}/${back.id}/status?access_token=${encodeURIComponent(back.accessToken)}`
-        : '/pay/returned'
+      const target = back ? payReturnPath(back) : '/pay/returned'
       return sendRedirect(event, target, 303)
     })
   })

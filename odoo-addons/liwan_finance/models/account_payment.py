@@ -249,6 +249,17 @@ class AccountPayment(models.Model):
             raise AccessError(self.env._('Cancel the payment instead.'))
         return super().unlink()
 
+    def _liwan_records_money_of(self, transaction, customer):
+        """Whether this is the recorded payment of all of ``transaction`` on the account of ``customer``, whoever the payer is
+        now: a contact that paid and then left stays the payer, its payment stays with the former customer. No record proves
+        nothing."""
+        control.lock(self)
+        return (
+            self.payment_transaction_id == transaction and self.partner_id == customer and self.payment_type == 'inbound'
+            and self.state in ('in_process', 'paid') and self.currency_id == transaction.currency_id
+            and self.currency_id.compare_amounts(self.amount, transaction.amount) == 0
+        )
+
     def _liwan_change_legs(self, method):
         control.lock_documents(self)
         self._liwan_check_pair()

@@ -71,6 +71,7 @@
       "parentSearch": "Search for a company",
       "noParent": "No company",
       "parentRefused": "The customer cannot be linked to this company",
+      "formerParentKeepsHistory": "Past invoices and sales orders stay with {name}.",
       "company": "Company identity",
       "companyHint": "The legal and tax details and the address that appear on documents. Only for a customer that is not under another company.",
       "legalName": "Legal name",
@@ -306,8 +307,10 @@
         "inbox_campaign_recipients": "Campaign deliveries",
         "payment_orders": "Payment orders",
         "payment_order_lines": "Payment order lines",
+        "payment_order_signatures": "Order signatures",
         "payment_transactions": "Payment transactions",
         "payment_tokens": "Saved payment cards",
+        "payment_statements": "Statement links",
         "integration_events": "Stored integration events"
       },
       "keptWhy": {

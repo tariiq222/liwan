@@ -5,10 +5,12 @@ export interface OrderSettingsDraft {
   unpaid_order_expiry_minutes: number | null
   invoice_when_paid: boolean
   system_admin_links: boolean
+  statement_portal: boolean
+  statement_cards: boolean
 }
 
 export function draftOfSettings(settings: PaymentSettings): OrderSettingsDraft {
-  return { unpaid_order_expiry_minutes: settings.unpaid_order_expiry_minutes, invoice_when_paid: settings.invoice_when_paid, system_admin_links: settings.system_admin_links }
+  return { unpaid_order_expiry_minutes: settings.unpaid_order_expiry_minutes, invoice_when_paid: settings.invoice_when_paid, system_admin_links: settings.system_admin_links, statement_portal: settings.statement_portal, statement_cards: settings.statement_cards }
 }
 
 /** Whether an expiry is a whole number of minutes the server accepts. */
@@ -19,15 +21,18 @@ export function isValidExpiry(minutes: number | null | undefined): minutes is nu
 
 /**
  * The PATCH body of a save: the revision the draft was made from and only the settings that changed, so a save never
- * touches the tenant-wide switch unless it was flipped. Call it for a changed draft with a valid expiry.
+ * touches the tenant-wide switch unless it was flipped. The statement switches belong to the root company: a branch
+ * (`rootCompany` false) never sends them. Call it for a changed draft with a valid expiry.
  */
-export function settingsUpdate(saved: PaymentSettings, draft: OrderSettingsDraft): PaymentSettingsUpdate {
+export function settingsUpdate(saved: PaymentSettings, draft: OrderSettingsDraft, rootCompany: boolean): PaymentSettingsUpdate {
   const update: PaymentSettingsUpdate = { revision: saved.revision }
   if (draft.unpaid_order_expiry_minutes !== null && draft.unpaid_order_expiry_minutes !== saved.unpaid_order_expiry_minutes) {
     update.unpaid_order_expiry_minutes = draft.unpaid_order_expiry_minutes
   }
   if (draft.invoice_when_paid !== saved.invoice_when_paid) update.invoice_when_paid = draft.invoice_when_paid
   if (draft.system_admin_links !== saved.system_admin_links) update.system_admin_links = draft.system_admin_links
+  if (rootCompany && draft.statement_portal !== saved.statement_portal) update.statement_portal = draft.statement_portal
+  if (rootCompany && draft.statement_cards !== saved.statement_cards) update.statement_cards = draft.statement_cards
   return update
 }
 
