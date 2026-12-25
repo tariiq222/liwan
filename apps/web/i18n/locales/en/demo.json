@@ -20,7 +20,11 @@
       "submit": "Send request",
       "received": "We received your request. The Liwan team will contact you.",
       "refused": "The request was not accepted from this page. Refresh the page and try again.",
-      "invalid": "The message was not accepted. Check it and try again."
+      "invalid": "The message was not accepted. Check it and try again.",
+      "support": {
+        "title": "The support account does not request a quote",
+        "description": "The quote request is sent by the person who owns the demo. The LiwanOS support account only views this page."
+      }
     }
   }
 }

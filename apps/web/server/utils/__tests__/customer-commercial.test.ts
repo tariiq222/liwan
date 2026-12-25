@@ -136,6 +136,15 @@ describe('customer commercial BFF', () => {
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 404, data: { code: 'not_found' } })
     expect(raw).not.toHaveBeenCalled()
   })
+  it.each([
+    ['GET', 'subscription', undefined, 404, 'not_found'],
+    ['POST', 'quotes', '{}', 403, 'support_cannot_decide'],
+  ] as const)('answers vendor support %s %s inside a demo workspace with its own refusal', async (method, rest, body, statusCode, code) => {
+    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), role: 'vendor', platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode, data: { code } })
+    expect(raw).not.toHaveBeenCalled()
+  })
   it('does not forward commercial writes by a read-only account', async () => {
     const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/orders/abc/payment-attempts', body: '{}' })
     vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })

@@ -692,6 +692,8 @@ async function forwardDemoQuote(event: H3Event, config: CustomerConfig): Promise
     fail(503, 'unavailable', 'Service unavailable')
   }
   if (session.me.platform?.is_demo !== true) fail(404, 'not_found', 'Not found')
+  // Support asks for nothing in the visitor's name.
+  if (isVendorSupportSession(session.me)) fail(403, 'support_cannot_decide', 'The vendor support account cannot request a quote for the visitor')
   const ip = visitorAddress(event)
   if (!ip) fail(503, 'unavailable', 'Service unavailable')
   const body = await readDemoObject(event, 'session')

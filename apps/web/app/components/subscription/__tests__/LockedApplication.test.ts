@@ -86,6 +86,13 @@ describe('LockedApplication', () => {
     for (const absent of ['/subscription', 'seePlans', 'A-admin', 'A-subscription', 'R-readable']) expect(html).not.toContain(absent)
   })
 
+  it('offers vendor support in a demo no quote request, and keeps the data reachable', async () => {
+    const html = await render({ cause: 'demo', vendorSupport: true, dataPath: '/inbox' })
+    expect(html).toContain('C-demo CRM')
+    expect(html).toContain('href="/inbox"')
+    expect(html).not.toContain('/demo/quote')
+  })
+
   it('falls back to a generic name and drops the heading on the standalone card', async () => {
     const html = await render({ application: null, heading: false })
     expect(html).toContain('C-notInPlan')
