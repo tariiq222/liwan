@@ -30,17 +30,16 @@ CONTROL_DATABASE = 'liwan_control'
 
 
 def postgres_binary(name):
-    found = shutil.which(name)
-    if found:
-        return found
-    for pattern in ('/usr/lib/postgresql/*/bin/', '/opt/homebrew/opt/postgresql@*/bin/', '/usr/local/opt/postgresql@*/bin/'):
-        for directory in sorted(glob.glob(pattern), reverse=True):
-            if os.access(directory + name, os.X_OK):
-                return directory + name
-    return None
+    """``name`` beside one ``initdb``, never from PATH: on Debian and Ubuntu the clients there are links to a wrapper that picks its
+    program by the name it is called by, and its version by itself."""
+    found = shutil.which('initdb')
+    patterns = ('/usr/lib/postgresql/*/bin/', '/opt/homebrew/opt/postgresql@*/bin/', '/usr/local/opt/postgresql@*/bin/')
+    directories = [os.path.dirname(found) + '/'] if found else [path for pattern in patterns for path in sorted(glob.glob(pattern), reverse=True)]
+    server = next((directory for directory in directories if os.access(directory + 'initdb', os.X_OK)), None)
+    return server + name if server and os.access(server + name, os.X_OK) else None
 
 
-POSTGRES = {name: postgres_binary(name) for name in ('initdb', 'pg_ctl', 'psql')}
+POSTGRES = {name: postgres_binary(name) for name in ('initdb', 'pg_ctl', 'psql', 'pg_dumpall')}
 POSTGRES_AVAILABLE = all(POSTGRES.values())
 
 
