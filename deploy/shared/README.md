@@ -58,9 +58,10 @@ Environment:
   "Shared secrets and their reach".
 - guard: `LIWAN_SESSION_KEYS` JSON map key-id → >=32-byte random secret;
   `LIWAN_SESSION_ACTIVE_KID`, `LIWAN_GUARD_PORT` (default 8080),
-  `LIWAN_GUARD_ODOO_URL`, `LIWAN_GUARD_WEB_URL`, `LIWAN_GUARD_WS_URL`
+  `LIWAN_GUARD_ODOO_URL`, `LIWAN_GUARD_WEB_URL`, `LIWAN_GUARD_WS_URL` (Odoo's evented port; the guard refuses to start
+  without it, because a socket or an export download must never fall back to an HTTP worker)
 - guard + Nuxt, optional: `LIWAN_RESTORE_REGISTRY_PATH`; guard only: `LIWAN_GUARD_RESTORE_ODOO_URL`
-  (required with the path), `LIWAN_GUARD_RESTORE_WS_URL`. See "Restore hosts".
+  and `LIWAN_GUARD_RESTORE_WS_URL` (both required with the path). See "Restore hosts".
 - guard + Nuxt + ai service, optional: `LIWAN_DEMO_REGISTRY_PATH`; guard only, optional: `LIWAN_DEMO_EXPIRED_URL`. See "Demo hosts".
 - Nuxt: `NUXT_ODOO_URL=http://guard:8080`, public WS URL empty (same-origin).
   Remove Odoo routeRules and dev WS bypass in shared only. Do not expose keyring to Nuxt.
@@ -191,7 +192,8 @@ identities/resources reserved. The control-plane must never replace a snapshot f
 untrusted input or drop tombstones. Host/enabled changes bump per-tenant revision.
 
 Readers do not cache: disable affects next request and next WS handshake after
-publication. Already running HTTP requests may finish. WS connections forcibly close
+publication. Already running HTTP requests may finish; an export download is checked every 30 seconds (see
+"Export download"). WS connections forcibly close
 within 30 seconds of handshake, bounding reauthorization delay; this is not immediate
 revocation. Revise through registry writer; writing a static file manually bypasses
 CAS/audit and is not an authorized mutation protocol.
@@ -539,10 +541,47 @@ Client query/body db/database/session_id/sid selectors are rejected (the one exc
 writes denied. Body limit 16 MiB; this intentionally does not support generic Odoo
 multipart routes. Reviewed API attachment JSON remains supported.
 
-Allowed Odoo surface: `/api/v1/*`, `/websocket`, private BFF
+Allowed Odoo surface: `/api/v1/*` on the private BFF hop, `/websocket`, the browser's own export download
+(below), the image shapes of [IMAGE-ROUTES.md](IMAGE-ROUTES.md), the company logo, and private BFF
 `/web/session/authenticate` and `/web/session/destroy`. Generic RPC, DB manager,
 Odoo console, raw web login, reports/mail/bus routes are denied; customer UI stays
 Nuxt. WS upgrade copies handshake + bytes in both directions and rewraps cookies.
+
+## Export download
+
+`GET` and `HEAD` of `/api/v1/admin/tenant-export/<positive id>/download` are the one API route a browser reaches on Odoo
+without Nuxt, on both edges. The file has no size limit: Nuxt buffers at most 32 MiB, and Odoo kills an HTTP worker at its time
+limit. Both guards therefore send it to Odoo's evented port (`LIWAN_GUARD_WS_URL`, the pool's `wsUrl`), never to a worker.
+
+- **The exact raw target only.** A query, an encoded or repeated slash, a dot segment, a trailing slash, other letter case, another
+  method, a request body, a request another site started (`Sec-Fetch-Site`) and the web server's trusted hop get the 403 of any
+  refused route, so no spelling reaches an Odoo worker through Nuxt.
+- **Admission is every tenant request's:** host to tenant, maintenance barrier, release lease, header cleaning. Odoo gets the
+  session cookie and no other. No session cookie answers 401; a foreign or expired envelope keeps the 403.
+- **Limits:** 4 downloads at once per guard process and 2 per tenant, with no queue. One more answers 429 with `Retry-After: 60`.
+  A `HEAD` holds a place while it runs. A browser that fetches one file in parallel ranges uses a place per range.
+- **Progress:** there is no total deadline. A download is cut after 5 minutes without progress on either side: no byte from Odoo, and
+  no byte leaving the guard towards the caller. A caller that stops in the middle of a write can last one period more. What the guard
+  sees is its own kernel taking bytes, and Linux takes more only once a good part of the send buffer has left. The lowest
+  steady speed is therefore about 15 KB/s (0.12 Mbit/s): the default buffer limit of 4 MiB in 5 minutes, calculated and not yet
+  measured on a host. A slower line may be cut.
+- **No spooling in front:** 200 and 206 carry `X-Accel-Buffering: no`. An nginx edge would otherwise store about 1 GiB of the file and
+  then stop reading until the caller caught up, which looks like a caller that left.
+- **Rechecks:** the tenant is checked again every 30 seconds. A disabled or republished tenant, a maintenance barrier or a new route
+  generation cuts the download, so a release waits at most that long for its lease.
+- **Signing out or losing the role does not stop a download that is running.** Both are decided by Odoo when the download starts and
+  hold for that one file; the next request, a resumed range included, is refused. The guard cannot ask again: it knows the session
+  only as its envelope, which expires after an hour while a large file may take longer. To stop a running download, disable
+  the tenant or put it in maintenance.
+- **A cut connection never looks complete**, and the browser may resume with `Range` and `If-Range`.
+- **Refusals are the guard's own JSON** (`code`, `message`, `no-store`): Odoo's 401, 403, 404, 412, 416 and 429 keep their status, and
+  anything else but 200, 206 and 304 becomes 502 `export_download_unavailable`. Nothing of Odoo's page or headers passes. A replaced
+  or expired export answers 404: download the new one. The 412 `precondition_failed` answers a resume whose `If-Match` or
+  `If-Unmodified-Since` does not fit the file published under that id: start again.
+
+`node --test deploy/shared/export-download.test.mjs` covers both guards against loopback servers. Only a host proves a real evented
+Odoo, a file of many gigabytes over a slow line through the outer edge (that this edge honours `X-Accel-Buffering`, and the lowest
+steady speed above with that host's kernel buffers), and a release during a download.
 
 ## Evidence and remaining gates
 

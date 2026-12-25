@@ -119,7 +119,7 @@ test('remembered device cookies are scoped on both shared HTTP hops', async t =>
     res.end('ok')
   })
   const upstream = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream, wsUrl: upstream })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const signed = 'session_id=' + codec.seal('sid', targets[0])
@@ -163,7 +163,7 @@ test('invitation accept never writes or reads a remembered device cookie, on any
     res.end(JSON.stringify({ signed_in: false }))
   })
   const upstream = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream, wsUrl: upstream })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
 
@@ -198,7 +198,7 @@ test('actual HTTP guard login/MFA/content/BFF, cookie propagation and fresh disa
     socket.on('error', () => {})
   })
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const trusted = { host: targets[0].host, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', 'content-type': 'application/json' }
@@ -282,7 +282,7 @@ test('an open socket outlives the recheck while its admission holds and ends whe
   })
   const backendUrl = await listen(backend)
   const recheck = 40
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, socketRecheckMs: recheck })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl, socketRecheckMs: recheck })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const cookie = `__Host-session_id=${codec.seal('sid_a', targets[0])}`
@@ -340,7 +340,7 @@ test('a browser that leaves during the Odoo handshake leaves no upstream socket 
   const intervals = mock.method(globalThis, 'setInterval')
   const cleared = mock.method(globalThis, 'clearInterval')
   t.after(() => { intervals.mock.restore(); cleared.mock.restore() })
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, socketRecheckMs: recheck })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl, socketRecheckMs: recheck })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const { connect } = await import('node:net')
@@ -377,7 +377,7 @@ test('public auth bodies other than login stop at one kibibyte', async t => {
   const seen = []
   const backend = http.createServer((req, res) => { seen.push(req.url); req.resume(); res.end('ok') })
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const headers = { host: targets[0].host, 'content-type': 'application/json' }
@@ -405,7 +405,7 @@ test('HTTP recovery clears rejected cookies and preserves a newly issued session
     res.end('ok')
   })
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const headers = { host: current.host, cookie: `__Host-session_id=${codec.seal('old_sid', targets[0])}; locale=ar`, 'content-type': 'application/json' }
@@ -493,7 +493,7 @@ test('guard denies bootstrap hosts and serves the first publication without rest
   writeFileSync(path, JSON.stringify(bootstrap))
   const backend = http.createServer((_req, res) => res.end('first tenant'))
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   for (const host of [targets[0].host, 'unknown.example.test']) {
@@ -514,7 +514,7 @@ test('a publication barrier answers 503 with a machine-readable code, not a boun
   writeFileSync(`${path}.pending`, 'registry publication pending\n')
   const backend = http.createServer((_req, res) => res.end('must not be reached'))
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   const lines = []
   const error = mock.method(console, 'error', line => lines.push(line))
@@ -539,7 +539,7 @@ test('unknown hosts and forged headers stay 403 tenant_boundary_rejected', async
   const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
   const backend = http.createServer((_req, res) => res.end('ok'))
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   for (const headers of [{ host: 'unknown.example.test' }, { host: targets[0].host, 'x-liwan-client-ip': 'forged' }, { host: targets[0].host, 'x-odoo-database': 'db_1' }]) {
@@ -563,7 +563,7 @@ async function hungGuard(t) {
     req.once('end', () => { if (req.headers['x-test-hang']) { hung.push({ res }); res.once('close', () => { closed++ }) } else res.end('ok') })
   })
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { mock.timers.reset(); guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const hang = async (route, headers) => {
@@ -666,7 +666,7 @@ test('guard logs one structured line per refused route or header without secrets
   const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
   const backend = http.createServer((_, res) => res.end('ok'))
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   const lines = []
   mock.method(console, 'error', line => lines.push(line))
@@ -686,7 +686,7 @@ test('guard logs the websocket upgrade refusal once and redacts token path segme
   const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
   const backend = http.createServer((_, res) => res.end('ok'))
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   const lines = []
   mock.method(console, 'error', line => lines.push(line))
@@ -812,7 +812,7 @@ test('the guard sends a restore host to restore-odoo and tenant hosts to the ten
   const backend = name => http.createServer((request, res) => { seen.push([name, request.headers.host]); res.end(name) })
   const odoo = backend('odoo'), web = backend('web'), restoreOdoo = backend('restore-odoo')
   const [odooUrl, webUrl, restoreOdooUrl] = [await listen(odoo), await listen(web), await listen(restoreOdoo)]
-  const guard = createGuard({ ...paths, proxyToken: token, keys, activeKid: 'test', odooUrl, webUrl, restoreOdooUrl })
+  const guard = createGuard({ ...paths, proxyToken: token, keys, activeKid: 'test', odooUrl, webUrl, wsUrl: odooUrl, restoreOdooUrl, restoreWsUrl: restoreOdooUrl })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); for (const server of [odoo, web, restoreOdoo]) { server.closeAllConnections(); server.close() } })
   assert.equal((await call(url, '/api/v1/me', { host: restore.host, ...internal })).text, 'restore-odoo')
@@ -831,11 +831,13 @@ test('the guard sends a restore host to restore-odoo and tenant hosts to the ten
   assert.equal((await call(url, '/api/v1/me', { host: targets[0].host, ...internal })).text, 'odoo')
 })
 
-test('a guard with a restore registry needs a restore Odoo upstream over private http', () => {
+test('a guard starts only with its private upstreams, the evented ports among them and never replaced by a worker port', () => {
   const paths = restoreStack()
-  const upstreams = { odooUrl: 'http://odoo:8069', webUrl: 'http://web:3000' }
+  const upstreams = { odooUrl: 'http://odoo:8069', webUrl: 'http://web:3000', wsUrl: 'http://odoo:8072' }
+  for (const wsUrl of [undefined, '']) assert.throws(() => createGuard({ registryPath: paths.registryPath, proxyToken: token, keys, activeKid: 'test', ...upstreams, wsUrl }), /evented_upstream_required: set LIWAN_GUARD_WS_URL /)
+  assert.throws(() => createGuard({ ...paths, proxyToken: token, keys, activeKid: 'test', ...upstreams, restoreOdooUrl: 'http://restore-odoo:8069' }), /evented_upstream_required: set LIWAN_GUARD_RESTORE_WS_URL /)
   assert.throws(() => createGuard({ ...paths, proxyToken: token, keys, activeKid: 'test', ...upstreams }), /restore_upstream_required/)
-  assert.throws(() => createGuard({ ...paths, proxyToken: token, keys, activeKid: 'test', ...upstreams, restoreOdooUrl: 'https://restore-odoo:8069' }), /private_http_upstreams_required/)
+  assert.throws(() => createGuard({ ...paths, proxyToken: token, keys, activeKid: 'test', ...upstreams, restoreOdooUrl: 'https://restore-odoo:8069', restoreWsUrl: 'http://restore-odoo:8072' }), /private_http_upstreams_required/)
   assert.doesNotThrow(() => createGuard({ registryPath: paths.registryPath, proxyToken: token, keys, activeKid: 'test', ...upstreams }))
 })
 
@@ -893,7 +895,7 @@ test('the widget settings are served on the common host only: any other host nev
   const calls = []
   const backend = http.createServer((req, res) => { calls.push(req.url); res.end('ok') })
   const upstream = await listen(backend)
-  const guard = createGuard({ registryPath: registryFile, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream, prospectHost: 'app.liwan.test' })
+  const guard = createGuard({ registryPath: registryFile, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream, wsUrl: upstream, prospectHost: 'app.liwan.test' })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const res = await call(url, path, { host: 'evil.test', 'content-type': 'application/json' }, '{}')
@@ -906,7 +908,7 @@ test('with release routing on, a restore host is refused instead of leased', asy
   const paths = restoreStack({ restore: restoreRegistry(restore) })
   const backend = http.createServer((_request, res) => res.end('backend'))
   const backendUrl = await listen(backend)
-  const guard = createGuard({ ...paths, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, restoreOdooUrl: backendUrl, releaseRoutesDir: mkdtempSync(join(tmpdir(), 'liwan-guard-routes-')) })
+  const guard = createGuard({ ...paths, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl, restoreOdooUrl: backendUrl, restoreWsUrl: backendUrl, releaseRoutesDir: mkdtempSync(join(tmpdir(), 'liwan-guard-routes-')) })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const lines = []
@@ -972,7 +974,7 @@ for (const hook of ['/api/v1/public/integrations/hooks/twilio/7/message-status',
     const seen = []
     const backend = http.createServer((req, res) => { const chunks = []; req.on('data', c => chunks.push(c)); req.on('end', () => { seen.push({ url: req.url, headers: req.headers, body: Buffer.concat(chunks) }); res.end('ok') }) })
     const backendUrl = await listen(backend)
-    const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+    const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
     const url = await listen(guard)
     t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
     const form = 'MessageSid=SM1&MessageStatus=delivered&To=%2B966500000000&Body=a+b%20c'
@@ -1112,7 +1114,7 @@ test('the guard adds no CORS header of its own and passes Odoo\'s through; a ref
     res.setHeader('vary', 'Origin'); res.setHeader('retry-after', '30'); res.writeHead(429); res.end('slow')
   })
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   const logged = []
   t.mock.method(console, 'error', (...args) => { logged.push(args.join(' ')) })
