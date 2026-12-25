@@ -165,6 +165,25 @@
   --accent-amber-fg: #b45309;
   --accent-indigo-bg: #e0e7ff;
   --accent-indigo-fg: #4338ca;
+  /* Soft icon tile tints (SettingsNavRow, tinted sidebar rows): AA >= 4.5:1 bg/fg pairs (guarded in tokens.test.ts). */
+  --liwan-tint-ink-bg: #eef0f4;
+  --liwan-tint-ink-fg: #14102a;
+  --liwan-tint-indigo-bg: #e0e7ff;
+  --liwan-tint-indigo-fg: #3730a3;
+  --liwan-tint-emerald-bg: #dcfce7;
+  --liwan-tint-emerald-fg: #166534;
+  --liwan-tint-coral-bg: #fee2e2;
+  --liwan-tint-coral-fg: #b91c1c;
+  --liwan-tint-blue-bg: #dbeafe;
+  --liwan-tint-blue-fg: #1d4ed8;
+  --liwan-tint-teal-bg: #ccfbf1;
+  --liwan-tint-teal-fg: #0f766e;
+  --liwan-tint-violet-bg: #f3e8ff;
+  --liwan-tint-violet-fg: #6b21a8;
+  --liwan-tint-amber-bg: #fef3c7;
+  --liwan-tint-amber-fg: #92400e;
+  --liwan-tint-sky-bg: #e0f2fe;
+  --liwan-tint-sky-fg: #0369a1;
   --liwan-progress-sm: 0.428571rem;
   --liwan-progress-md: 0.571429rem;
   /* Shell: a floating module rail on the sidebar tone (fixed LiwanOS ink accents, not tenant-derived) and surfaces. */
@@ -337,6 +356,25 @@
   --accent-amber-fg: #fcd34d;
   --accent-indigo-bg: color-mix(in srgb, #a5b4fc 16%, transparent);
   --accent-indigo-fg: #a5b4fc;
+  /* Soft icon tile tints on dark surfaces: light glyph on a translucent tint of the same hue. */
+  --liwan-tint-ink-bg: color-mix(in srgb, #f3f3f6 12%, transparent);
+  --liwan-tint-ink-fg: #f3f3f6;
+  --liwan-tint-indigo-bg: color-mix(in srgb, #a5b4fc 16%, transparent);
+  --liwan-tint-indigo-fg: #a5b4fc;
+  --liwan-tint-emerald-bg: color-mix(in srgb, #86efac 16%, transparent);
+  --liwan-tint-emerald-fg: #86efac;
+  --liwan-tint-coral-bg: color-mix(in srgb, #fca5a5 16%, transparent);
+  --liwan-tint-coral-fg: #fca5a5;
+  --liwan-tint-blue-bg: color-mix(in srgb, #93c5fd 16%, transparent);
+  --liwan-tint-blue-fg: #93c5fd;
+  --liwan-tint-teal-bg: color-mix(in srgb, #5eead4 16%, transparent);
+  --liwan-tint-teal-fg: #5eead4;
+  --liwan-tint-violet-bg: color-mix(in srgb, #d8b4fe 16%, transparent);
+  --liwan-tint-violet-fg: #d8b4fe;
+  --liwan-tint-amber-bg: color-mix(in srgb, #fcd34d 16%, transparent);
+  --liwan-tint-amber-fg: #fcd34d;
+  --liwan-tint-sky-bg: color-mix(in srgb, #7dd3fc 16%, transparent);
+  --liwan-tint-sky-fg: #7dd3fc;
   --unread-count-foreground: var(--ui-bg);
   /* Light status text on the dark soft fills. */
   --status-success-foreground: #86efac;

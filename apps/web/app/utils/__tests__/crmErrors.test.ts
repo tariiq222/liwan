@@ -21,6 +21,10 @@ describe('crmErrorMessage', () => {
   it('names the refused discount on 422', () => {
     expect(crmErrorMessage(fail(422, 'discount_percent'), t)).toBe('crm.opportunities.errors.discount')
   })
+  it('names an assignee who takes no task and a meeting nobody can organize on 422', () => {
+    expect(crmErrorMessage(fail(422, 'assignees'), t)).toBe('crm.opportunities.errors.assignees')
+    expect(crmErrorMessage(fail(422, 'organizer_id'), t)).toBe('crm.opportunities.errors.organizer')
+  })
   it('names a refused stage on 422', () => {
     expect(crmErrorMessage(fail(422, 'stage_id'), t)).toBe('crm.opportunities.errors.stage')
   })
@@ -39,6 +43,9 @@ describe('crmErrorMessage', () => {
   it('names a plan without Sales (403 feature_not_included) apart from a missing right', () => {
     expect(crmErrorMessage({ ...fail(403), code: 'feature_not_included' }, t)).toBe('crm.opportunities.errors.noSales')
     expect(crmErrorMessage({ ...fail(403), code: 'forbidden' }, t)).toBe('crm.opportunities.errors.forbidden')
+  })
+  it('says the price is the customer\'s decision to vendor support, in a sale and outside it', () => {
+    for (const sale of [true, false]) expect(crmErrorMessage({ ...fail(403), code: 'support_cannot_decide' }, t, { sale })).toBe('errors.codes.support_cannot_decide')
   })
   it('names an opportunity that is gone or hidden (404)', () => {
     expect(crmErrorMessage(fail(404), t)).toBe('crm.opportunities.errors.notFound')

@@ -79,6 +79,8 @@ class LiwanHelpdeskSettings(models.Model):
     _description = 'Support Desk settings'
     _liwan_scope = 'company'
     _rec_name = 'company_id'
+    # New tickets go to the default team: under the team visibility it decides who reads them.
+    _liwan_approval_fields = frozenset({'visibility', 'default_team_id'})
 
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company, index=True, ondelete='cascade',
@@ -108,6 +110,10 @@ class LiwanHelpdeskSettings(models.Model):
     _first_response_range = _range_check('first_response_hours')
     _resolution_range = _range_check('resolution_hours')
     _auto_close_range = _range_check('auto_close_days')
+
+    def _liwan_approval_matters(self, changes):
+        """Naming the first default team stays part of the setup."""
+        return changes.keys() != {'default_team_id'} or bool(changes['default_team_id'][0])
 
     @api.model
     def _liwan_current(self):

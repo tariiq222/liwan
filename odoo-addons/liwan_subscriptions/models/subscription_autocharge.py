@@ -52,6 +52,8 @@ ATTEMPT_RANK = {PAID_STATE: 0, IN_PROGRESS_STATE: 1, UNKNOWN_STATE: 2, FAILED_ST
 FINAL_STATES = ('done', 'error', 'cancel')
 NOT_RECORDED = 'not_recorded'
 PAYMENT_MISSING = 'payment_missing'
+# The outcome of an attempt whose money is recorded on the customer, for an invoice the end of the subscription cancelled.
+PAID_AFTER_END = 'paid_after_end'
 
 
 class LiwanSubscriptionAutocharge(models.Model):
@@ -199,13 +201,17 @@ class LiwanSubscriptionAutocharge(models.Model):
     def _liwan_autocharge_check_money(self, attempt):
         """The attempt paid: tell the seller when its money is not what settles this row, with the events the billing reports
         use: it paid an invoice the row no longer carries (``unknown_payment``), or a period already covered by hand or an
-        invoice that other money had settled (``double_payment``). What a billing report told already is not repeated. When
-        the payment was deleted before this run read the attempt, the team is told as well."""
+        invoice that other money had settled (``double_payment``). What a billing report told already is not repeated. The
+        team is told as well when the payment was deleted before this run read the attempt, and when the subscription has ended
+        and no period of it carries the money."""
         subscription = self.subscription_id
+        replaced = self._liwan_autocharge_tell_replaced(attempt)
         if not attempt.payment_id:
             self._liwan_autocharge_tell_team(attempt, PAYMENT_MISSING)
+        elif replaced and subscription.status == 'ended':
+            self._liwan_autocharge_tell_team(attempt, PAID_AFTER_END)
         if (
-            not self._liwan_autocharge_tell_replaced(attempt)
+            not replaced
             and (self.settlement == 'manual' or self._liwan_autocharge_overpaid(attempt))
             and not self._liwan_autocharge_seller_told('double_payment', self.id)
         ):

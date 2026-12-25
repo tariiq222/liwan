@@ -91,6 +91,7 @@
               "role.enabled",
               "role.deleted",
               "support.approval_settings_changed",
+              "support.line_credentials_issued",
               "migration.legacy_admin_preserved"
             ],
             "type": "string"
@@ -257,6 +258,7 @@
                     "role.enabled",
                     "role.deleted",
                     "support.approval_settings_changed",
+                    "support.line_credentials_issued",
                     "migration.legacy_admin_preserved"
                   ],
                   "type": "string"
@@ -396,6 +398,7 @@
               "role.enabled",
               "role.deleted",
               "support.approval_settings_changed",
+              "support.line_credentials_issued",
               "migration.legacy_admin_preserved"
             ],
             "type": "string"
@@ -9300,6 +9303,7 @@
           "role.enabled",
           "role.deleted",
           "support.approval_settings_changed",
+          "support.line_credentials_issued",
           "migration.legacy_admin_preserved"
         ],
         "type": "string"
@@ -31864,6 +31868,17 @@
           "asset_depreciation_computed",
           "bank_statement_created",
           "bank_line_reconciled",
+          "bank_proposal_confirmed",
+          "bank_proposal_rejected",
+          "bank_proposals_batch_confirmed",
+          "reconcile_model_created",
+          "reconcile_model_changed",
+          "reconcile_model_archived",
+          "reconcile_model_unarchived",
+          "cheque_bounced",
+          "cheque_printed",
+          "cheque_deposit_validated",
+          "cheque_deposit_reset",
           "partner_created",
           "partner_changed",
           "partner_archived",
@@ -31917,13 +31932,19 @@
           "payment_term_archived",
           "payment_term_unarchived",
           "company_written",
+          "finance_settings_changed",
           "lock_date_changed",
           "hard_lock_set",
           "fiscal_year_closed",
           "zatca_onboarded",
           "zatca_production_enabled",
           "zatca_test_documents_acknowledged",
-          "zatca_submitted"
+          "zatca_submitted",
+          "approval_submitted",
+          "approval_approved",
+          "approval_rejected",
+          "approval_released",
+          "approval_consumed"
         ],
         "type": "string"
       },
@@ -31987,6 +32008,17 @@
                     "asset_depreciation_computed",
                     "bank_statement_created",
                     "bank_line_reconciled",
+                    "bank_proposal_confirmed",
+                    "bank_proposal_rejected",
+                    "bank_proposals_batch_confirmed",
+                    "reconcile_model_created",
+                    "reconcile_model_changed",
+                    "reconcile_model_archived",
+                    "reconcile_model_unarchived",
+                    "cheque_bounced",
+                    "cheque_printed",
+                    "cheque_deposit_validated",
+                    "cheque_deposit_reset",
                     "partner_created",
                     "partner_changed",
                     "partner_archived",
@@ -32040,13 +32072,19 @@
                     "payment_term_archived",
                     "payment_term_unarchived",
                     "company_written",
+                    "finance_settings_changed",
                     "lock_date_changed",
                     "hard_lock_set",
                     "fiscal_year_closed",
                     "zatca_onboarded",
                     "zatca_production_enabled",
                     "zatca_test_documents_acknowledged",
-                    "zatca_submitted"
+                    "zatca_submitted",
+                    "approval_submitted",
+                    "approval_approved",
+                    "approval_rejected",
+                    "approval_released",
+                    "approval_consumed"
                   ],
                   "type": "string"
                 },
@@ -32181,6 +32219,17 @@
               "asset_depreciation_computed",
               "bank_statement_created",
               "bank_line_reconciled",
+              "bank_proposal_confirmed",
+              "bank_proposal_rejected",
+              "bank_proposals_batch_confirmed",
+              "reconcile_model_created",
+              "reconcile_model_changed",
+              "reconcile_model_archived",
+              "reconcile_model_unarchived",
+              "cheque_bounced",
+              "cheque_printed",
+              "cheque_deposit_validated",
+              "cheque_deposit_reset",
               "partner_created",
               "partner_changed",
               "partner_archived",
@@ -32234,13 +32283,19 @@
               "payment_term_archived",
               "payment_term_unarchived",
               "company_written",
+              "finance_settings_changed",
               "lock_date_changed",
               "hard_lock_set",
               "fiscal_year_closed",
               "zatca_onboarded",
               "zatca_production_enabled",
               "zatca_test_documents_acknowledged",
-              "zatca_submitted"
+              "zatca_submitted",
+              "approval_submitted",
+              "approval_approved",
+              "approval_rejected",
+              "approval_released",
+              "approval_consumed"
             ],
             "type": "string"
           },
@@ -67741,6 +67796,11 @@
             ],
             "type": "string"
           },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "statutory_benefits_apply": {
             "type": "boolean"
           },
@@ -67763,7 +67823,8 @@
           "nationality",
           "relationship_type",
           "statutory_benefits_apply",
-          "currency"
+          "currency",
+          "revision"
         ],
         "type": "object"
       },
@@ -67832,6 +67893,11 @@
             ],
             "type": "string"
           },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "statutory_benefits_apply": {
             "type": "boolean"
           },
@@ -67850,7 +67916,8 @@
           "gosi_number",
           "gosi_registration_date",
           "relationship_type",
-          "statutory_benefits_apply"
+          "statutory_benefits_apply",
+          "revision"
         ],
         "type": "object"
       },
@@ -82515,6 +82582,11 @@
             "minimum": 0,
             "type": "number"
           },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "service_years": {
             "minimum": 0,
             "type": "number"
@@ -82545,7 +82617,8 @@
           "total",
           "currency",
           "state",
-          "can_confirm"
+          "can_confirm",
+          "revision"
         ],
         "type": "object"
       },
@@ -82567,11 +82640,17 @@
           "open_deductions": {
             "minimum": 0,
             "type": "number"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "case",
-          "open_deductions"
+          "open_deductions",
+          "revision"
         ],
         "type": "object"
       },
@@ -171035,7 +171114,7 @@
   "info": {
     "description": "Generated surface of every /api/v1 route across the liwan Odoo addons, with contract schemas harvested from @liwan/contracts. Regenerate with `python3 tools/api_surface.py`; never edit by hand.",
     "title": "liwan /api/v1",
-    "version": "19.0.1.10.0"
+    "version": "19.0.1.11.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -174023,7 +174102,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Answers whether the caller may change the tenant's AI configuration in the AI service (its own key and the",
+        "summary": "Answers whether the caller may change a ``part`` of the tenant's AI configuration in the AI service (its own key or the",
         "tags": [
           "liwan_ai"
         ],
@@ -235699,7 +235778,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The caller card: the partner the number belongs to and the latest calls with it, newest first.",
+        "summary": "The caller card: the one customer the number belongs to and the latest calls with it, newest first.",
         "tags": [
           "liwan_telephony"
         ],

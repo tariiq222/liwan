@@ -2,6 +2,7 @@
 import type { HelpdeskTeamResource } from '@liwan/contracts'
 import type { PickedPerson } from '@/components/shared/form/PersonPicker.vue'
 import { useSaveHelpdeskResource } from '@/composables/helpdesk/useHelpdeskResources'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // Form for creating a support team or editing an existing one: name, members and the leader among them.
@@ -9,6 +10,7 @@ const props = defineProps<{ team?: HelpdeskTeamResource }>()
 const emit = defineEmits<{ done: []; cancel: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const save = useSaveHelpdeskResource('teams')
 
 const name = ref(props.team?.name ?? '')
@@ -46,12 +48,12 @@ async function submit() {
   attempted.value = true
   if (disabled.value || !valid.value) return
   failure.value = null
+  // A locked edit leaves the people out: the server judges every name again and refuses a member archived since.
   try {
     await save.mutateAsync({
       ...(props.team ? { id: props.team.id } : {}),
       name: name.value.trim(),
-      member_ids: memberIds.value,
-      leader_id: leaderId.value,
+      ...(props.team && supportLocked.value ? {} : { member_ids: memberIds.value, leader_id: leaderId.value }),
     })
     submitted.value = true
     emit('done')
@@ -77,25 +79,25 @@ async function submit() {
       <UFormField :label="t('helpdesk.settings.resources.name')" name="helpdesk-team-name" required :error="attempted ? nameError : undefined">
         <UInput id="helpdesk-team-name" v-model="name" class="w-full" :maxlength="64" :disabled="disabled" required data-testid="helpdesk-team-name" />
       </UFormField>
-      <UFormField :label="t('helpdesk.settings.teams.members')" name="helpdesk-team-members">
+      <UFormField :label="t('helpdesk.settings.teams.members')" name="helpdesk-team-members" :help="supportReason">
         <SharedPersonPicker
           id="helpdesk-team-members"
           :model-value="memberIds"
           multiple
           :known="known"
-          :disabled="disabled"
+          :disabled="disabled || supportLocked"
           :aria-label="t('helpdesk.settings.teams.members')"
           @update:model-value="onMembersChange"
           @resolve="onMembersResolved"
         />
       </UFormField>
-      <UFormField :label="t('helpdesk.settings.teams.leader')" name="helpdesk-team-leader">
+      <UFormField :label="t('helpdesk.settings.teams.leader')" name="helpdesk-team-leader" :help="supportReason">
         <SharedPersonPicker
           id="helpdesk-team-leader"
           :model-value="leaderId"
           :known="memberOptions"
           :options="memberOptions"
-          :disabled="disabled"
+          :disabled="disabled || supportLocked"
           :aria-label="t('helpdesk.settings.teams.leader')"
           @update:model-value="value => { leaderId = typeof value === 'number' ? value : null }"
         />

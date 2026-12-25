@@ -200,8 +200,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,
-  the shared service `liwan_customers` (the customer behind a number: its link and its read gate) and stock
-  `phone_validation` (the one phone normaliser), and on no other application. It owns the call record
+  the shared services `liwan_customers` (the phone normaliser and the one customer behind a number: its match, its link
+  and its read gate) and `liwan_notify`, and on no other application. It owns the call record
   `liwan.telephony.call` (one row per Asterisk `linkedid` across the tenant, `unique(linkedid)`, because one pbx serves the tenant; the state and
   the recording state only move one way and a final value is final), extensions, lines and their numbers, the
   recording-listening audit, the machine event route `POST /api/v1/telephony/events` (`auth='telephony_events'`, HMAC
@@ -321,8 +321,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   It posts through the finance posting gate with the kinds `expense_entry` and `expense_payment`, defines no model
   of its own and uses no `sudo()`. The claimant never posts or pays their own claim, and the holder of a custody
   never issues, takes back or closes it.
-- `odoo-addons/liwan_appointments` (Appointments, `/api/v1/appointments`, rank 4) depends on the shared service
-  `liwan_payments` and brings OCA `sale_resource_booking` with it. It owns whether a booking type takes online
+- `odoo-addons/liwan_appointments` (Appointments, `/api/v1/appointments`, rank 4) depends on the shared services
+  `liwan_payments` and `liwan_notify` (vendor support follows no record) and brings OCA `sale_resource_booking` with it. It owns whether a booking type takes online
   payment (in full or a deposit) and the product that sells it; a booking of a paying type is held by an online
   order of `liwan.payments.service`, which the engine keeps `scheduled` until the order is paid, then `confirmed`;
   an unpaid order that expires cancels the booking and frees its slot.

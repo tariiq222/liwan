@@ -32,8 +32,8 @@ describe('end of service calls', () => {
   it('saving PUTs the case and the open deductions and replaces the cached settlement', async () => {
     const qc = new QueryClient()
     const api = vi.fn().mockResolvedValue(draft)
-    await saveHrSettlement(api, qc, 3, { case: 'resignation', open_deductions: 300 })
-    expect(api).toHaveBeenCalledWith('/api/v1/hr/payroll/eos/3/settlement', { method: 'PUT', body: { case: 'resignation', open_deductions: 300 }, schema: expect.anything() })
+    await saveHrSettlement(api, qc, 3, { case: 'resignation', open_deductions: 300, revision: 0 })
+    expect(api).toHaveBeenCalledWith('/api/v1/hr/payroll/eos/3/settlement', { method: 'PUT', body: { case: 'resignation', open_deductions: 300, revision: 0 }, schema: expect.anything() })
     expect(qc.getQueryData<HrSettlement>(hrPayrollKeys.settlement(3))?.state).toBe('draft')
   })
 
@@ -42,9 +42,9 @@ describe('end of service calls', () => {
     qc.setQueryData(hrPayrollKeys.settlement(3), draft)
     let answer!: (value: HrSettlement) => void
     const api = vi.fn(() => new Promise<HrSettlement>((resolve) => { answer = resolve }))
-    const pending = confirmHrSettlement(api as never, qc, 3)
+    const pending = confirmHrSettlement(api as never, qc, 3, 2)
     await Promise.resolve()
-    expect(api).toHaveBeenCalledWith('/api/v1/hr/payroll/eos/3/settlement/confirm', { method: 'POST', body: {}, schema: expect.anything() })
+    expect(api).toHaveBeenCalledWith('/api/v1/hr/payroll/eos/3/settlement/confirm', { method: 'POST', body: { revision: 2 }, schema: expect.anything() })
     expect(qc.getQueryData<HrSettlement>(hrPayrollKeys.settlement(3))?.state).toBe('draft')
     answer(confirmed)
     await pending
@@ -55,8 +55,33 @@ describe('end of service calls', () => {
     const qc = new QueryClient()
     qc.setQueryData(hrPayrollKeys.settlement(3), draft)
     const api = vi.fn().mockRejectedValue(new Error('transition_forbidden'))
-    await expect(confirmHrSettlement(api, qc, 3)).rejects.toThrow('transition_forbidden')
+    await expect(confirmHrSettlement(api, qc, 3, 2)).rejects.toThrow('transition_forbidden')
     expect(qc.getQueryData<HrSettlement>(hrPayrollKeys.settlement(3))?.state).toBe('draft')
+  })
+
+  it.each([
+    ['save', (api: never, qc: QueryClient) => saveHrSettlement(api, qc, 3, { case: 'resignation', open_deductions: 0, revision: 1 })],
+    ['confirmation', (api: never, qc: QueryClient) => confirmHrSettlement(api, qc, 3, 1)],
+  ])('a read that started before the %s and answers after it does not bring the old revision back', async (_name, write) => {
+    const qc = new QueryClient()
+    const queryKey = hrPayrollKeys.settlement(3)
+    const older = { ...draft, revision: 1 }
+    qc.setQueryData(queryKey, older)
+    let answerRead!: (value: HrSettlement) => void
+    const read = qc.fetchQuery({ queryKey, queryFn: () => new Promise<HrSettlement>((resolve) => { answerRead = resolve }) }).catch(() => null)
+    let revisionOnceCancelled: number | undefined
+    const cancel = qc.cancelQueries.bind(qc)
+    vi.spyOn(qc, 'cancelQueries').mockImplementation(async (...args) => {
+      await cancel(...args)
+      revisionOnceCancelled = qc.getQueryData<HrSettlement>(queryKey)?.revision
+    })
+    await write(vi.fn().mockResolvedValue({ ...draft, revision: 2 }) as never, qc)
+    answerRead(older)
+    await read
+    // The answer is stored only once the cancellation is over.
+    expect(revisionOnceCancelled).toBe(1)
+    expect(qc.cancelQueries).toHaveBeenCalledWith({ queryKey, exact: true })
+    expect(qc.getQueryData<HrSettlement>(queryKey)?.revision).toBe(2)
   })
 
   it('a case mapping PUT refreshes the mapping list', async () => {

@@ -17,7 +17,7 @@ const missing = http.patch('/api/v1/inventory/settings', () => HttpResponse.json
 const meta = {
   title: 'Inventory/InventoryValuationCard',
   component: InventoryValuationCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/inventory/index.vue:40', 'إعداد تقييم المخزون: دوري أو لحظي، وطريقة التكلفة. يظهر فقط للمستأجر الذي عنده المالية، ويرفض التغيير ما دام في المخزون رصيد والدفاتر لم تُقفل.'), msw: { handlers: { api: [manage, save] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/inventory/index.vue:79', 'إعداد تقييم المخزون: دوري أو لحظي، وطريقة التكلفة. يظهر فقط للمستأجر الذي عنده المالية، ويرفض التغيير ما دام في المخزون رصيد والدفاتر لم تُقفل.'), msw: { handlers: { api: [manage, save] } } },
   args: { settings: inventorySettingsWithValuation, state: valuationState, canEdit: true, reloadSettings: async () => ({ ...inventorySettingsWithValuation, revision: 4 }) },
 } satisfies Meta<typeof InventoryValuationCard>
 export default meta

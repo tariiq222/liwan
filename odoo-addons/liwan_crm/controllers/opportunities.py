@@ -145,14 +145,16 @@ def check_can_create():
 def _assignee(parsed):
     """Who takes a new opportunity, once the caller may create it.
 
-    The creator by default, except in manual distribution where it waits unassigned for the assigner to hand out.
+    The creator by default, except in manual distribution where it waits unassigned for the assigner to hand out, and
+    for vendor support, which owns no opportunity: what it creates goes to the company's distribution, unassigned here.
     A ``user_id`` naming the creator needs ``crm.leads.work``; naming another user (or null for the pool) needs
     ``crm.leads.assign`` and an eligible agent.
     """
     me = request.env.user
-    if 'user_id' not in parsed and _manual_distribution():
+    support = request.env['liwan.access.service']._liwan_is_vendor_support(me)
+    if 'user_id' not in parsed and (support or _manual_distribution()):
         return request.env['res.users']
-    if 'user_id' not in parsed or parsed['user_id'] == me.id:
+    if not support and ('user_id' not in parsed or parsed['user_id'] == me.id):
         if not request.env['liwan.access.service']._liwan_has_capability(me, 'crm.leads.work'):
             raise ApiError(403, 'forbidden', 'crm.leads.work capability is required')
         return me
@@ -208,7 +210,11 @@ def create_opportunity_from_payload(payload, partner=None):
     }
     Lead = request.env['crm.lead'].with_context(mail_auto_subscribe_no_notify=True)
     lead = _saved(lambda: Lead.create(vals))
-    lead._liwan_notify_assigned()
+    if agent:
+        lead._liwan_notify_assigned()
+    elif 'user_id' not in parsed:
+        # Nobody was named and the creator does not take it: the company's distribution decides (manual leaves it waiting).
+        request.env['liwan.crm.distribution']._liwan_assign(lead)
     return lead
 
 

@@ -14,7 +14,7 @@ const serve = (list: unknown, status = 200) => ({
 
 const meta = {
   title: 'Settings/IntegrationDeliveriesCard', component: IntegrationDeliveriesCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:46', 'سجل التسليم: كل محاولة بحالتها ورمز الرد والمدة وصنف الفشل وموعد المحاولة التالية، وإعادة الإرسال معطّلة مع تلميح حين تكون النقطة غير مفعّلة. تُعرض فقط لمن يملك صلاحية قراءة السجل.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:91', 'سجل التسليم: كل محاولة بحالتها ورمز الرد والمدة وصنف الفشل وموعد المحاولة التالية، وإعادة الإرسال معطّلة مع تلميح حين تكون النقطة غير مفعّلة. تُعرض فقط لمن يملك صلاحية قراءة السجل.') },
   args: { canRedeliver: true },
   render: args => ({ components: { IntegrationDeliveriesCard }, setup: () => ({ args }), template: '<div class="max-w-5xl"><IntegrationDeliveriesCard v-bind="args" /></div>' }),
 } satisfies Meta<typeof IntegrationDeliveriesCard>

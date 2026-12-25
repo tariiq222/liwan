@@ -1,9 +1,10 @@
 // Relative imports: unit-tested directly under plain vitest.
+import type { IconTint } from '@liwan/ui/app/types/shell'
 import { activeManifests } from '../../modules/manifests'
-import type { AppSettingsGroup, AppSettingsPage, AppSettingsPart } from '../../modules/types'
+import type { AppIcon, AppSettingsGroup, AppSettingsPage, AppSettingsPart, SettingsDomainId } from '../../modules/types'
 
 export type SettingsPartTarget = string | { path: string; hash: string; query?: { tab: string } }
-/** A settings page: the foundation's own (company, team, system, billing) and one per application manifest. */
+/** A settings page: the foundation's own (company, team, messaging, integrations, system, billing) and one per application manifest. */
 export interface SettingsPage extends AppSettingsPage {
   /** Path prefix that marks the page as open. */
   within: string
@@ -11,10 +12,33 @@ export interface SettingsPage extends AppSettingsPage {
   group?: string
 }
 
+export type SettingsDomainGroup = 'platform' | 'apps'
+
+export interface SettingsDomain {
+  id: SettingsDomainId
+  group: SettingsDomainGroup
+  labelKey: string
+  descriptionKey: string
+  icon: AppIcon
+  tint: IconTint
+  pageIds: readonly string[]
+}
+
 const APPS_GROUP = 'settings.sections.apps.title'
+
+// Alternative reminder-bearing application capabilities paired with `finance.setup.read` on the Messaging reminders
+// part (matching the 5 reminder rows in `/settings/messaging`). Tenant mail domain (`mail.domain.manage`) is declared
+// on its own `saasOnly` part so it stays hidden in `non_saas` deployments (R8).
+const MESSAGING_REMINDER_CAPABILITIES = [
+  'subscriptions.settings.manage',
+  'pmo.settings.manage',
+  'appointments.bookings.manage',
+  'inbox.automation.manage',
+]
 
 const COMPANY: SettingsPage = {
   id: 'company', labelKey: 'settings.sections.company.title', icon: 'i-lucide-building-2', to: '/settings/company', within: '/settings/company',
+  domain: 'company', tint: 'ink',
   parts: [
     { id: 'profile', labelKey: 'settings.sections.company.profile', icon: 'i-lucide-building-2', capability: 'settings.company.read' },
     { id: 'address', labelKey: 'settings.sections.company.address', icon: 'i-lucide-map-pin', capability: 'settings.company.read' },
@@ -23,10 +47,15 @@ const COMPANY: SettingsPage = {
     { id: 'tax', labelKey: 'settings.sections.company.tax', icon: 'i-lucide-percent', capability: 'settings.company.read', feature: 'company_tax.enabled' },
     { id: 'branding', labelKey: 'settings.sections.company.branding', icon: 'i-lucide-palette', capability: 'settings.branding.manage' },
   ],
+  groups: [
+    { id: 'identity', labelKey: 'settings.domains.company.tabs.identity', parts: ['profile', 'address', 'contact'] },
+    { id: 'settings', labelKey: 'settings.domains.company.tabs.settings', parts: ['tax', 'branding'] },
+  ],
 }
 // The team's lists are preview cards; each full list is a page of its own that keeps its card lit.
 const TEAM: SettingsPage = {
   id: 'team', labelKey: 'settings.sections.team.title', icon: 'i-lucide-users', to: '/settings/team', within: '/settings/team',
+  domain: 'team', tint: 'indigo',
   parts: [
     { id: 'users', labelKey: 'nav.users', icon: 'i-lucide-user-cog', capability: 'access.users.read', within: '/settings/team/users' },
     { id: 'roles', labelKey: 'nav.roles', icon: 'i-lucide-shield-check', capability: 'access.roles.read', within: '/settings/team/roles' },
@@ -35,33 +64,76 @@ const TEAM: SettingsPage = {
     { id: 'support-access', labelKey: 'access.supportAccess.title', icon: 'i-lucide-life-buoy', capability: 'access.roles.read' },
     { id: 'access-log', labelKey: 'nav.accessLog', icon: 'i-lucide-history', capability: 'access.audit.read', within: '/settings/team/access-log' },
   ],
+  groups: [
+    { id: 'people', labelKey: 'settings.domains.team.tabs.people', parts: ['users', 'roles'] },
+    { id: 'branches', labelKey: 'settings.domains.team.tabs.branches', parts: ['branches'] },
+    { id: 'settings', labelKey: 'settings.domains.team.tabs.settings', parts: ['access-policy', 'support-access', 'access-log'] },
+  ],
 }
-// One page for every connected outside account; its record pages and the create panel sit beneath it. The
-// communications page (senders, daily limit, messaging test, message log) is a full page of its own.
+// Automated reminders, tenant mail domain (SaaS only), SMS/voice communications, and messaging preferences.
+const MESSAGING: SettingsPage = {
+  id: 'messaging', labelKey: 'settings.domains.messaging.title', icon: 'i-lucide-mail', to: '/settings/messaging', within: '/settings/messaging',
+  domain: 'messaging', tint: 'emerald',
+  parts: [
+    { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', icon: 'i-lucide-bell-ring', capability: 'finance.setup.read', anyCapabilities: MESSAGING_REMINDER_CAPABILITIES, capabilityPaths: { 'finance.setup.read': '/settings/apps/finance' } },
+    { id: 'mail', labelKey: 'settings.mail.title', icon: 'i-lucide-mail-check', capability: 'mail.domain.manage', saasOnly: true },
+    { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', within: '/settings/integrations/communications' },
+    { id: 'messaging-general', labelKey: 'settings.domains.messaging.tabs.settings', icon: 'i-lucide-sliders-horizontal', capability: 'chat.settings.manage', anyCapabilities: ['inbox.automation.manage'] },
+  ],
+  groups: [
+    { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', parts: ['reminders'] },
+    { id: 'channels', labelKey: 'settings.domains.messaging.tabs.channels', parts: ['mail', 'communications'] },
+    { id: 'settings', labelKey: 'settings.domains.messaging.tabs.settings', parts: ['messaging-general'] },
+  ],
+}
+// One page for every connected outside account; its record pages and the create panel sit beneath it.
+// Paired with Payments under the `integrations` domain.
 const INTEGRATIONS: SettingsPage = {
   id: 'integrations', labelKey: 'integrations.title', icon: 'i-lucide-plug-zap', to: '/settings/integrations', within: '/settings/integrations',
+  domain: 'integrations', tint: 'amber',
   parts: [
     { id: 'connections', labelKey: 'integrations.connections.title', icon: 'i-lucide-plug-zap', capability: 'integrations.read' },
     { id: 'keys', labelKey: 'integrations.keys.title', icon: 'i-lucide-key-round', capability: 'integrations.read' },
     { id: 'endpoints', labelKey: 'integrations.endpoints.title', icon: 'i-lucide-webhook', capability: 'integrations.read' },
     { id: 'deliveries', labelKey: 'integrations.endpoints.deliveries.title', icon: 'i-lucide-send', capability: 'integrations.log.read' },
     { id: 'providers', labelKey: 'integrations.providers.title', icon: 'i-lucide-plus', capability: 'integrations.manage' },
-    { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', within: '/settings/integrations/communications' },
+  ],
+  groups: [
+    { id: 'developers', labelKey: 'settings.domains.integrations.tabs.developers', parts: ['connections', 'keys', 'endpoints', 'deliveries', 'providers'] },
   ],
 }
 const SYSTEM: SettingsPage = {
   id: 'system', labelKey: 'settings.sections.system.title', icon: 'i-lucide-server', to: '/settings/system', within: '/settings/system',
+  domain: 'system', tint: 'ink',
   parts: [
     { id: 'storage', labelKey: 'settings.storage.title', icon: 'i-lucide-hard-drive', capability: 'settings.company.manage', within: '/settings/system/storage' },
     { id: 'maintenance', labelKey: 'settings.maintenance.title', icon: 'i-lucide-calendar-clock', capability: 'settings.maintenance.manage' },
     // The export belongs to the root company: a branch session never sees the entry (`rootOnly`) and a direct link shows why.
     { id: 'export', labelKey: 'settings.tenantExport.title', icon: 'i-lucide-archive', capability: 'tenant.export', within: '/settings/system/export', rootOnly: true },
+    // Kept after `maintenance` so maintenance booking sub-routes continue resolving their required capability to `settings.maintenance.manage`.
+    {
+      id: 'audit',
+      labelKey: 'settings.domains.system.tabs.audit',
+      icon: 'i-lucide-scroll-text',
+      capability: 'access.audit.read',
+      anyCapabilities: ['finance.audit.read', 'hr.payroll.audit.read'],
+      capabilityPaths: {
+        'finance.audit.read': '/settings/apps/finance/audit',
+        'hr.payroll.audit.read': '/settings/apps/hr/audit',
+      },
+    },
+  ],
+  groups: [
+    { id: 'storage', labelKey: 'settings.domains.system.tabs.storage', parts: ['storage', 'export'] },
+    { id: 'audit', labelKey: 'settings.domains.system.tabs.audit', parts: ['audit'] },
+    { id: 'settings', labelKey: 'settings.domains.system.tabs.settings', parts: ['maintenance'] },
   ],
 }
 // The customer's subscription lives at /subscription (the approved SaaS commercial spec, 2026-10-02): the settings shell
 // only lists it, one page per part. /settings/billing stays absent: no billing placeholder under settings routes.
 const BILLING: SettingsPage = {
   id: 'billing', labelKey: 'settings.sections.billing.title', icon: 'i-lucide-wallet', to: '/subscription', within: '/subscription',
+  domain: 'billing', tint: 'sky',
   parts: [
     { id: 'subscription', labelKey: 'settings.sections.billing.package', icon: 'i-lucide-credit-card', capability: 'subscription.read', to: '/subscription' },
     { id: 'subscription-change', labelKey: 'settings.sections.billing.change', icon: 'i-lucide-repeat', capability: 'subscription.manage', to: '/subscription/change' },
@@ -71,22 +143,115 @@ const BILLING: SettingsPage = {
   ],
 }
 
+const BASE_SETTINGS_DOMAINS: readonly SettingsDomain[] = [
+  // Platform (6)
+  { id: 'company', group: 'platform', labelKey: 'settings.domains.company.title', descriptionKey: 'settings.domains.company.description', icon: 'i-lucide-building-2', tint: 'ink', pageIds: ['company'] },
+  { id: 'team', group: 'platform', labelKey: 'settings.domains.team.title', descriptionKey: 'settings.domains.team.description', icon: 'i-lucide-users', tint: 'indigo', pageIds: ['team'] },
+  { id: 'messaging', group: 'platform', labelKey: 'settings.domains.messaging.title', descriptionKey: 'settings.domains.messaging.description', icon: 'i-lucide-mail', tint: 'emerald', pageIds: ['messaging', 'chat'] },
+  { id: 'integrations', group: 'platform', labelKey: 'settings.domains.integrations.title', descriptionKey: 'settings.domains.integrations.description', icon: 'i-lucide-plug-zap', tint: 'amber', pageIds: ['integrations', 'payments'] },
+  { id: 'system', group: 'platform', labelKey: 'settings.domains.system.title', descriptionKey: 'settings.domains.system.description', icon: 'i-lucide-server', tint: 'ink', pageIds: ['system'] },
+  { id: 'billing', group: 'platform', labelKey: 'settings.domains.billing.title', descriptionKey: 'settings.domains.billing.description', icon: 'i-lucide-wallet', tint: 'sky', pageIds: ['billing'] },
+  // Apps (8)
+  { id: 'finance', group: 'apps', labelKey: 'settings.domains.finance.title', descriptionKey: 'settings.domains.finance.description', icon: 'i-lucide-landmark', tint: 'emerald', pageIds: ['finance'] },
+  { id: 'hr', group: 'apps', labelKey: 'settings.domains.hr.title', descriptionKey: 'settings.domains.hr.description', icon: 'i-lucide-id-card', tint: 'coral', pageIds: ['hr'] },
+  { id: 'sales-customers', group: 'apps', labelKey: 'settings.domains.sales-customers.title', descriptionKey: 'settings.domains.sales-customers.description', icon: 'i-lucide-briefcase-business', tint: 'blue', pageIds: ['crm', 'sales', 'customers', 'products', 'subscriptions'] },
+  { id: 'customer-support', group: 'apps', labelKey: 'settings.domains.customer-support.title', descriptionKey: 'settings.domains.customer-support.description', icon: 'i-lucide-messages-square', tint: 'teal', pageIds: ['inbox', 'helpdesk'] },
+  { id: 'telephony-appointments', group: 'apps', labelKey: 'settings.domains.telephony-appointments.title', descriptionKey: 'settings.domains.telephony-appointments.description', icon: 'i-lucide-phone-call', tint: 'violet', pageIds: ['telephony', 'appointments'] },
+  { id: 'inventory-purchase', group: 'apps', labelKey: 'settings.domains.inventory-purchase.title', descriptionKey: 'settings.domains.inventory-purchase.description', icon: 'i-lucide-package', tint: 'amber', pageIds: ['inventory', 'purchase'] },
+  { id: 'work-projects', group: 'apps', labelKey: 'settings.domains.work-projects.title', descriptionKey: 'settings.domains.work-projects.description', icon: 'i-lucide-folder-kanban', tint: 'indigo', pageIds: ['projects', 'operations', 'meetings'] },
+  { id: 'ai', group: 'apps', labelKey: 'settings.domains.ai.title', descriptionKey: 'settings.domains.ai.description', icon: 'i-lucide-sparkles', tint: 'ink', pageIds: ['ai'] },
+]
+
 /** The applications' settings pages, from the active manifests' `settings`, in manifest order. */
 export function appSettingsPages(): SettingsPage[] {
   return activeManifests().flatMap(manifest => (manifest.settings ? [{ ...manifest.settings, within: manifest.settings.to, group: APPS_GROUP }] : []))
 }
 
-/** The settings pages in their fixed order: company, team, system, integrations, billing, then the applications. */
+/** The settings pages in their fixed order: company, team, messaging, integrations, system, billing, then the applications. */
 export function settingsPages(): SettingsPage[] {
-  return [COMPANY, TEAM, SYSTEM, INTEGRATIONS, BILLING, ...appSettingsPages()]
+  return [COMPANY, TEAM, MESSAGING, INTEGRATIONS, SYSTEM, BILLING, ...appSettingsPages()]
+}
+
+/**
+ * The 14 mental settings domains (6 platform + 8 apps), plus a fallback app domain for any dynamically injected
+ * manifest settings page not already assigned to one of the 14 domains.
+ */
+export function settingsDomains(): SettingsDomain[] {
+  const domains: Array<Omit<SettingsDomain, 'pageIds'> & { pageIds: string[] }> = BASE_SETTINGS_DOMAINS.map(domain => ({
+    ...domain,
+    pageIds: [...domain.pageIds],
+  }))
+  const byId = new Map<string, (typeof domains)[number]>(domains.map(domain => [domain.id, domain]))
+  for (const page of appSettingsPages()) {
+    const declared = page.domain ? byId.get(page.domain) : undefined
+    if (declared) {
+      if (!declared.pageIds.includes(page.id)) declared.pageIds.push(page.id)
+      continue
+    }
+    if (domains.some(domain => domain.pageIds.includes(page.id))) continue
+    const fallback = {
+      id: page.id as SettingsDomainId,
+      group: 'apps' as const,
+      labelKey: page.labelKey,
+      descriptionKey: page.labelKey,
+      icon: page.icon,
+      tint: page.tint ?? ('ink' as IconTint),
+      pageIds: [page.id],
+    }
+    domains.push(fallback)
+    byId.set(fallback.id, fallback)
+  }
+  return domains
+}
+
+/** The settings domain owning `pageId`, or null when unknown. */
+export function settingsDomainForPage(pageId: string): SettingsDomain | null {
+  return settingsDomains().find(domain => domain.pageIds.includes(pageId)) ?? null
 }
 
 const pathnameOf = (path: string) => path.split(/[?#]/, 1)[0] ?? path
+const matchesPrefix = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`)
 
-/** The page a path belongs to, or null for the overview and for paths outside Settings. */
+/**
+ * The page a path belongs to, or null for the overview and for paths outside Settings.
+ * Checks both `page.within` and each part's `within`/`to`, preferring the longest matching prefix so a moved sub-page
+ * such as `/settings/integrations/communications` resolves to `messaging` rather than `integrations`.
+ */
 export function settingsPageForPath(path: string): SettingsPage | null {
   const pathname = pathnameOf(path)
-  return settingsPages().find(page => pathname === page.within || pathname.startsWith(`${page.within}/`)) ?? null
+  let matched: SettingsPage | null = null
+  let bestLength = -1
+  const consider = (page: SettingsPage, prefix: string | undefined) => {
+    if (prefix && matchesPrefix(pathname, prefix) && prefix.length > bestLength) {
+      matched = page
+      bestLength = prefix.length
+    }
+  }
+  for (const page of settingsPages()) {
+    consider(page, page.within)
+    for (const part of page.parts) {
+      consider(page, part.within)
+      consider(page, part.to)
+    }
+  }
+  return matched
+}
+
+/** The settings domain a path belongs to, or null for the overview and for paths outside Settings. */
+export function settingsDomainForPath(path: string): SettingsDomain | null {
+  const page = settingsPageForPath(path)
+  return page ? settingsDomainForPage(page.id) : null
+}
+
+/**
+ * The sidebar/header label key of a settings domain: for a multi-app paired domain where the user can only see one app,
+ * returns that single app's own label key instead of the compound domain title.
+ */
+export function resolveDomainLabelKey(domain: SettingsDomain, visiblePages: readonly SettingsPage[]): string {
+  if (domain.group === 'apps' && domain.pageIds.length > 1 && visiblePages.length === 1) {
+    return visiblePages[0]!.labelKey
+  }
+  return domain.labelKey
 }
 
 /** The group a part belongs to on its page, or undefined when it sits above the page's tabs. */
@@ -94,12 +259,16 @@ export function settingsPartGroup(page: SettingsPage, partId: string): string | 
   return page.groups?.find(group => group.parts.includes(partId))?.id
 }
 
+/** Tab group attached to a part's URL only when its page actually renders multiple tabs. */
+const tabGroupForUrl = (page: SettingsPage, partId: string): string | undefined =>
+  (page.groups?.length ?? 0) > 1 ? settingsPartGroup(page, partId) : undefined
+
 /** Where a part leads when it is not scrolled to: its own page, else the page on the part's tab with its id as the hash. */
 export function settingsPartTarget(page: SettingsPage, part: AppSettingsPart): SettingsPartTarget {
   if (part.to) return part.to
   const hash = `#${part.id}`
   // A part with a full list page (`within`) names its card on the page itself, not on a tab.
-  const group = part.within ? undefined : settingsPartGroup(page, part.id)
+  const group = part.within ? undefined : tabGroupForUrl(page, part.id)
   return group ? { path: page.to, query: { tab: group }, hash } : { path: page.to, hash }
 }
 
@@ -107,7 +276,7 @@ export function settingsPartTarget(page: SettingsPage, part: AppSettingsPart): S
 export function settingsPartPath(page: SettingsPage, part: AppSettingsPart): string {
   const ownTarget = part.to ?? part.within
   if (ownTarget) return ownTarget
-  const group = settingsPartGroup(page, part.id)
+  const group = tabGroupForUrl(page, part.id)
   return group ? `${page.to}?tab=${group}#${part.id}` : `${page.to}#${part.id}`
 }
 

@@ -154,8 +154,8 @@ the routes authorise each move from it.
 A `sent` staff document confirms and cancels as a `draft` does, and only a `draft` is edited: staff reopen a sent
 quotation to change it and send it again.
 
-The vendor support account prepares an order billed by another application (`liwan_billed_elsewhere`) and the customer's own
-staff commit to it. For support, send, share-link, confirm, cancel and the reopen of a `sent` one (it erases the customer's
+The vendor support account is nobody's salesperson: a quotation it writes has the one it names, else none. It prepares an
+order billed by another application (`liwan_billed_elsewhere`) and the customer's own staff commit to it. For support, send, share-link, confirm, cancel and the reopen of a `sent` one (it erases the customer's
 answer and closes their page) are 403 `support_cannot_decide`, their `actions` are false and `support_refused` is true; it
 still edits a draft, reopens a cancelled one, assigns and duplicates. `sale.order.action_confirm` holds the same guard for
 every other path into a confirmation. The send or the share that opens the customer's page of such an order gives it a new

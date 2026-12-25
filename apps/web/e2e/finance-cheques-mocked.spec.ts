@@ -429,7 +429,7 @@ test('bounces a posted cheque from the inline confirm', async ({ page }) => {
 test('keeps post-dated cheques on when open ones still exist', async ({ page }) => {
   await routeCheques(page)
   await page.goto(`${origin}/settings/apps/finance`, { waitUntil: 'domcontentloaded' })
-  await page.getByTestId('settings-tab-sections').click()
+  await page.getByTestId('settings-tab-compliance').click()
   const card = page.getByTestId('finance-cheques-settings')
   await expect(card).toBeVisible()
   await card.getByTestId('finance-cheques-postdated').click()

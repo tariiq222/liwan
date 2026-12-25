@@ -388,5 +388,10 @@
       "subscription_change": "Subscription change",
       "subscription_cancel": "Subscription cancellation"
     }
+  },
+  "errors": {
+    "reasons": {
+      "helpdesk_person_not_eligible": "Someone you chose cannot work on tickets. Choose from your company's own people."
+    }
   }
 }

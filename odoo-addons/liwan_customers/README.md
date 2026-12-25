@@ -48,6 +48,9 @@ no application.
   company scope (no company, or the channel's company) has that phone. Zero, or two or more, match nothing. It applies
   to contacts that arrive after the change. The reader is `liwan.customers.service._liwan_authenticated_single_match`,
   which runs only for the superuser (the events cron).
+- `liwan.customers.service._liwan_single_match(number, company)` is the one search behind it: the single active party
+  of the company scope with that E.164 number, or none when no party or more than one has it. It reads with the
+  caller's rights and does not depend on `auto_link_single_match`; Telephony names a caller with it.
 - Custom fields are stock `res.partner.properties`: one definition per database in `properties.base.definition`,
   written through `PATCH /api/v1/customers/settings` (`fields`, the whole definition in display order; a field left
   out is removed) and parsed by `liwan_api/serializers/properties.py`. Values are `properties` on the customer wire
@@ -77,6 +80,8 @@ no application.
   tax number, commercial registration, address and state in the same write. A tax number refused by the stock VAT check (base_vat, when installed) is `422 invalid` on
   `tax_number`. The service writes them under its marker; liwan_finance may write the tax, registry and address
   fields under its own.
+- The company profile (`/api/v1/admin/company`) shows and edits the legal name of the tenant's own company as an extension:
+  `res.company.liwan_legal_name` is related to the same field of the company's partner, so the value is stored once.
 - A non-empty `external_ref` is unique among parties, archived included, of the same company or when either party is
   shared (`422 invalid` on `external_ref`). The service checks what the caller sees before writing, a constraint on
   `res.partner` checks every branch, and the unique index `res_partner_liwan_party_ref_unique` covers the same

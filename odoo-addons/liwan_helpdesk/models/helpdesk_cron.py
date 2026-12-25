@@ -84,8 +84,10 @@ class LiwanHelpdeskCron(models.AbstractModel):
         closed_stage = self.env['liwan.helpdesk.service']._liwan_default_stage(
             ticket.team_id, ticket.company_id, closed=True)
         ticket.write({'stage_id': closed_stage.id})
+        service = self.env['liwan.access.service']
         for user in (ticket.user_id | ticket.liwan_requester_user_id):
-            if user and user.partner_id:
+            # Vendor support may have opened the ticket; it receives none of the tenant's notices.
+            if user.partner_id and not service._liwan_is_vendor_support(user):
                 self.env['liwan.notify.service']._liwan_deliver(
                     ticket._name, ticket.id, AUTO_CLOSED_KIND, user.partner_id,
                     self.env._('The inactive ticket %(ticket)s was closed', ticket=ticket.display_name),

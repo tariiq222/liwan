@@ -9,6 +9,7 @@ from odoo.addons.liwan_helpdesk.tests.common import (
     seed_team,
     set_feature,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_sales.tests.common import SalesWriteCase
 
 
@@ -54,6 +55,47 @@ class TicketQuotationTest(SalesWriteCase):
         listing = self.quotations(ticket.id)
         self.assertEqual(listing['total'], 1)
         self.assertEqual(listing['items'][0]['name'], order.name)
+
+    @classmethod
+    def make_support(cls):
+        """The vendor support account, while the tenant keeps support access on."""
+        cls.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        return new_test_user(
+            cls.env, login='ticket_sale_support', password='ticket_sale_support_pass_123', name='Support', groups='liwan_core.group_vendor_support',
+            company_id=cls.env.company.id, company_ids=[Command.set(cls.env.company.ids)],
+        )
+
+    def test_a_quotation_of_support_has_no_salesperson(self):
+        support = self.make_support()
+        self.as_user(support)
+        url = f'/api/v1/helpdesk/tickets/{self.ticket().id}/quotations'
+        body = {'lines': [{'kind': 'product', 'product_id': self.plain.id, 'quantity': 1}]}
+        created = self.api('POST', url, json=body)
+        self.assertEqual((created.status_code, created.json()['salesperson']), (200, None), created.text)
+        order = self.env['sale.order'].browse(created.json()['id'])
+        self.assertFalse(order.user_id)
+        for customer in (self.customer, self.party('Another customer')):
+            edited = self.patch_order(support, order.id, {'customer_id': customer.id, 'validity_date': None})
+            self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
+            self.assertFalse(order.user_id)
+        named = self.api('POST', url, json={**body, 'salesperson_id': self.agent.id})
+        self.assertEqual((named.status_code, named.json()['salesperson']['id']), (200, self.agent.id), named.text)
+        for salesperson in (support.id, str(support.id), [str(support.id)]):
+            refused = self.api('POST', url, json={**body, 'salesperson_id': salesperson})
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, 'salesperson_id'), refused.text)
+
+    def test_support_follows_no_quotation_of_a_ticket(self):
+        support = self.make_support()
+        created = self.as_user(support).api('POST', f'/api/v1/helpdesk/tickets/{self.ticket().id}/quotations', json={
+            'lines': [{'kind': 'product', 'product_id': self.plain.id, 'quantity': 1}],
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        order = self.env['sale.order'].browse(created.json()['id'])
+        self.assertNotIn(support.partner_id, order.message_partner_ids)
+        self.patch_order(support, order.id, {'customer_id': self.party('Another customer').id})
+        self.assertNotIn(support.partner_id, order.message_partner_ids)
 
     def test_a_ticket_without_a_customer_and_a_closed_one_take_no_quotation(self):
         self.as_user(self.agent)

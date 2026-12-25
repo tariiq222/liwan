@@ -3,6 +3,7 @@ import type { CrmIntake, CrmIntakeDedup, CrmIntakeMode } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { useCreateCrmIntake, usePatchCrmIntake } from '@/composables/crm/useCrmIntakes'
 import { useCrmSources } from '@/composables/crm/useCrmLists'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { CRM_INTAKE_TURNSTILE_CONNECT, crmIntakeCreateBody, crmIntakeDraftOf, crmIntakePatchBody } from '@/utils/crmIntake'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
@@ -14,6 +15,7 @@ const props = defineProps<{ intake?: CrmIntake }>()
 const emit = defineEmits<{ done: [intake: CrmIntake]; cancel: []; reload: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const create = useCreateCrmIntake()
 const patch = usePatchCrmIntake()
@@ -30,6 +32,8 @@ const submitted = ref(false)
 const editing = computed(() => base.value !== undefined)
 const webForm = computed(() => draft.mode === 'web_form')
 const busy = computed(() => !hydrated.value || create.isPending.value || patch.isPending.value)
+// Naming the first owner stays part of the setup; changing them gives the new leads to somebody else.
+const ownerLocked = computed(() => supportLocked.value && Boolean(base.value?.user_id))
 const sourceItems = computed(() => {
   const rows = (sources.data.value?.items ?? []).filter(source => source.active || source.id === base.value?.source_id)
   return rows.map(source => ({ label: source.name, value: source.id }))
@@ -141,8 +145,8 @@ async function submit() {
         <UFormField :label="t('crm.settings.intakes.form.source')" :description="t('crm.settings.intakes.form.sourceHint')" name="source_id" required :error="fieldErrors.source_id">
           <USelect :id="fieldId('source_id')" :model-value="draft.sourceId ?? undefined" :items="sourceItems" :loading="sources.isLoading.value" :placeholder="t('crm.settings.intakes.form.chooseSource')" class="w-full" :disabled="busy" data-testid="crm-intake-source" @update:model-value="value => { draft.sourceId = typeof value === 'number' ? value : null }" />
         </UFormField>
-        <UFormField :label="t('crm.settings.intakes.form.owner')" :description="t('crm.settings.intakes.form.ownerHint')" name="user_id" :error="fieldErrors.user_id">
-          <SharedPersonPicker :id="fieldId('user_id')" :model-value="draft.userId" value-key="user_id" :known="knownOwner" :disabled="busy" :aria-label="t('crm.settings.intakes.form.owner')" @update:model-value="value => { draft.userId = typeof value === 'number' ? value : null }" />
+        <UFormField :label="t('crm.settings.intakes.form.owner')" :description="(ownerLocked && supportReason) || t('crm.settings.intakes.form.ownerHint')" name="user_id" :error="fieldErrors.user_id">
+          <SharedPersonPicker :id="fieldId('user_id')" :model-value="draft.userId" value-key="user_id" :known="knownOwner" :disabled="busy || ownerLocked" :aria-label="t('crm.settings.intakes.form.owner')" @update:model-value="value => { draft.userId = typeof value === 'number' ? value : null }" />
         </UFormField>
         <SharedSettingRow v-if="base?.team_name || base?.tags.length" :label="t('crm.settings.intakes.form.assigned')">
           <span class="text-sm text-highlighted" data-testid="crm-intake-assigned">{{ [base?.team_name, ...(base?.tags.map(tag => tag.name) ?? [])].filter(Boolean).join(t('crm.settings.intakes.separator')) }}</span>
