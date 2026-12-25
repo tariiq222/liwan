@@ -76,6 +76,17 @@ def ai_state_sql(state: str, checkpoint: int, schema: int) -> str:
             f"INSERT INTO liwan_ai.ai_tenant_schema VALUES (true, '{state}', {checkpoint}, {schema});")
 
 
+def require_on_ci(available: object, missing: str) -> None:
+    """Fail on CI without ``available``: there the run must not pass without the tests that need it, which are skipped elsewhere."""
+    if not available and os.environ.get('GITHUB_ACTIONS') == 'true':
+        raise AssertionError(missing)
+
+
+# The cases below skip with the skips of the ones they extend.
+require_on_ci(prepared.POSTGRES_AVAILABLE and prepared.PG_DUMP and prepared.PG_RESTORE and shutil.which('node'),
+              'the PostgreSQL programs and node are needed by the upgrade tests')
+
+
 class UpgradeHost(prepared.Host):
     """The shared host with a compose that can render, and an Odoo that raises the modules of the database it is given."""
 
@@ -432,6 +443,14 @@ class TestUpgrade(UpgradeCase):
                 self.assert_refused(code)
                 self.assertIn(said, self.upgrade()[2])
 
+    def test_a_copy_whose_module_rows_cannot_be_read_is_refused_like_a_backup(self):
+        with self.stashed_copy() as put_back:
+            for column in ('name', 'state'):
+                with self.subTest(column=column):
+                    put_back()
+                    self.cluster.sql(self.names.database, f"UPDATE ir_module_module SET {column} = NULL WHERE name = 'website'", role=ODOO_RUNTIME_ROLE)
+                    self.assert_changes_nothing(self.upgrade, 2, message='copy-modules failed: unreadable_answer')
+
     def test_an_addon_the_release_removed_is_forgotten_by_its_migration_or_the_copy_stays_half_upgraded(self):
         self.removed_addons({'liwan_gone': '19.0.1.6.0'})
         self.host.running_versions({**RUNNING, 'liwan_api': '19.0.1.6.0'})
@@ -447,7 +466,7 @@ class TestUpgrade(UpgradeCase):
 
     def test_a_release_that_contradicts_itself_is_refused(self):
         path = self.checkout / release_state.REMOVED_ADDONS_FILE
-        for text in ("REMOVED_ADDONS = ('liwan_gone',)", "REMOVED_ADDONS = {'liwan_gone': 1}", 'REMOVED_ADDONS = {', 'REMOVED_ADDONS = dict(a=1)', '',
+        for text in ("REMOVED_ADDONS = ('liwan_gone',)", "REMOVED_ADDONS = {'liwan_gone': 1}", 'REMOVED_ADDONS = {', 'REMOVED_ADDONS = dict(a=1)', "REMOVED_ADDONS = {[1]: '1'}", '',
                      'REMOVED_ADDONS = {}\nREMOVED_ADDONS = {}', "REMOVED_ADDONS = {'liwan_hr': '19.0.1.5.0'}"):
             with self.subTest(text=text):
                 path.write_text(text, encoding='utf-8')
@@ -1111,9 +1130,7 @@ class TestUpgradeWithAi(UpgradeCase):
         available = cls.cluster.sql('postgres', "SELECT count(*) FROM pg_available_extensions WHERE name IN ('vector', 'pgcrypto')")
         if available != '2':
             message = 'the extensions of the AI schema, vector and pgcrypto, are not installed'
-            if os.environ.get('GITHUB_ACTIONS') == 'true':  # there the run must not pass without these tests
-                message = f'{message}: the workflow step "Postgres extensions" installs them'
-                raise AssertionError(message)
+            require_on_ci(False, f'{message}: the workflow step "Postgres extensions" installs them')
             raise unittest.SkipTest(message)
         cls.cluster.sql('postgres', 'CREATE ROLE liwan_ai LOGIN')
         super().make_live_database()
@@ -1429,6 +1446,9 @@ class TestLoggedCommand(unittest.TestCase):
         self.assertEqual((code, output), (3, 'zero\none\ntwo\n'))
         with self.assertRaisesRegex(RestoreStageError, 'command_unavailable'):
             stack.run_logged(['/no/such/program'], 'stage')
+
+
+require_on_ci(shutil.which('docker'), 'the docker CLI is needed to render the stack')
 
 
 @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the stack')

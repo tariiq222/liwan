@@ -28,7 +28,7 @@ from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE
 from deploy.restore.stack import AI_ROLE, CodedRefusalError, RestoreStageError
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Mapping
+    from collections.abc import Collection, Iterable, Mapping, Sequence
     from pathlib import Path
 
     from deploy.restore.stack import Stack
@@ -161,11 +161,11 @@ def decide(copy: CopyFacts, release: ReleaseFacts, subject: str) -> Decision:
     if not copy.profile:
         raise CodedRefusalError(f'{subject}_{NO_TENANT_PROFILE}', f'the {subject} has no tenant profile, and an upgrade cannot make one')
 
-    versions = {name: _parsed(version, series) for name, version in installed.items()}
-    shipped = {name: _parsed(release.shipped[name][0], series) for name in installed if release.ships(name)}
+    versions = {name: _stored(version, series) for name, version in installed.items()}
+    shipped = {name: _released(release.shipped[name][0], series) for name in installed if release.ships(name)}
     gone = [name for name in installed if name not in shipped]
     forgetting = versions.get(FORGETTING_MODULE)
-    forgotten = [name for name in gone if name in release.removed and forgetting is not None and forgetting < _parsed(release.removed[name], series)]
+    forgotten = [name for name in gone if name in release.removed and forgetting is not None and forgetting < _released(release.removed[name], series)]
     refused = {
         VERSION_UNREADABLE: [name for name, version in versions.items() if version is None],
         MODULE_UNKNOWN: [name for name in gone if name not in release.removed],
@@ -199,14 +199,33 @@ def _named(names: Iterable[str], installed: Mapping[str, str | None], release: R
     return ', '.join(f'{name} {installed[name] or "none"} (running {running(name)})' for name in sorted(names)[:NAMED_MODULES])
 
 
-def _parsed(version: str | None, series: tuple[int, ...]) -> tuple[int, ...] | None:
-    """A version as Odoo compares it, or None for one that is no version of this series; Odoo writes the series before a short one."""
+def _full(version: str | None, series: tuple[int, ...]) -> str | None:
+    """The full form of a version, as Odoo's manifest reader writes it (``adapt_version``), or None for no version of this series."""
     if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
         return None
-    numbers = tuple(int(part) for part in version.split('.'))
-    if len(numbers) <= 3 and numbers[:2] != series:
-        numbers = (*series, *numbers)
-    return numbers if numbers[:2] == series else None
+    serie = '.'.join(map(str, series))
+    if version.count('.') <= 2 and not version.startswith(serie):
+        version = f'{serie}.{version}'
+    return version if tuple(int(part) for part in version.split('.')[:2]) == series else None
+
+
+def _order(version: str) -> tuple[str, ...]:
+    """What Odoo's ``parse_version`` compares of a version of digits and dots: parts padded to sort as numbers, no trailing zeros."""
+    parts = [part.zfill(8) for part in version.split('.')]
+    while parts and parts[-1] == '00000000':
+        parts.pop()
+    return tuple(parts)
+
+
+def _stored(version: str | None, series: tuple[int, ...]) -> tuple[str, ...] | None:
+    """A version a database holds, compared as Odoo compares it: as it is written there."""
+    return None if _full(version, series) is None else _order(version)
+
+
+def _released(version: str | None, series: tuple[int, ...]) -> tuple[str, ...] | None:
+    """A version the release names, compared in its full form."""
+    full = _full(version, series)
+    return None if full is None else _order(full)
 
 
 def _consistent_series(copy: CopyFacts, release: ReleaseFacts) -> tuple[int, ...]:
@@ -226,12 +245,12 @@ def _consistent_series(copy: CopyFacts, release: ReleaseFacts) -> tuple[int, ...
     if not isinstance(base, str) or not VERSION_RE.fullmatch(base):
         refuse(f'{BASE} has no version')
     series = tuple(int(part) for part in base.split('.')[:2])
-    unreadable = [name for name in release.shipped if release.ships(name) and _parsed(release.shipped[name][0], series) is None]
+    unreadable = [name for name in release.shipped if release.ships(name) and _released(release.shipped[name][0], series) is None]
     if unreadable:
         refuse(f'no version can be read of {", ".join(sorted(unreadable)[:NAMED_MODULES])}')
     if release.removed:
-        reached = _parsed(release.shipped[FORGETTING_MODULE][0], series) if release.ships(FORGETTING_MODULE) else None
-        forgets = {name: _parsed(version, series) for name, version in release.removed.items()}
+        reached = _released(release.shipped[FORGETTING_MODULE][0], series) if release.ships(FORGETTING_MODULE) else None
+        forgets = {name: _released(version, series) for name, version in release.removed.items()}
         never = [name for name, version in forgets.items() if reached is None or version is None or version > reached]
         if never:
             refuse(f'no migration of its {FORGETTING_MODULE} forgets {", ".join(sorted(never)[:NAMED_MODULES])}')
@@ -275,6 +294,7 @@ def _ai_step(state: AiState | None, running: AiVersions | None, subject: str) ->
 # ---------------------------------------------------------------------------------------------------------------------
 
 VERSION_COLUMNS = ('name', 'state', 'latest_version')
+DUMP_MODULES_STAGE = 'inspect-modules'
 PROFILE_TABLE = 'liwan_tenant_profile'
 AI_DUMP_LISTING = 'inspect-ai'
 AI_DUMP_VERSIONS = 'inspect-ai-versions'
@@ -285,14 +305,24 @@ AI_DUMPED_TABLE_RE = re.compile(rf'^\d+; \d+ \d+ TABLE {AI_ROLE} (\w+) ', re.MUL
 AI_VERSIONS_SCRIPT = f'exec pg_restore --data-only --schema={AI_ROLE} --table={AI_MARKER_TABLE} --table={AI_CHECKPOINT_TABLE} -f -'
 
 
+def _module_rows(rows: Iterable[Sequence[object]], stage: str) -> dict[str, tuple[str, str | None]]:
+    """The module table of an artifact or of a copy by name; a name or a state that is no string, or a name twice, is unreadable."""
+    rows = list(rows)
+    modules = {name: (state, version) for name, state, version in rows}
+    if len(modules) != len(rows) or not all(
+            isinstance(name, str) and isinstance(state, str) and isinstance(version, str | None) for name, (state, version) in modules.items()):
+        raise RestoreStageError(stage, 'unreadable_answer')
+    return modules
+
+
 def artifact_facts(stack: Stack, artifact_dir: Path, work: Path, *, ai_served: bool) -> CopyFacts:
     """The facts of the artifact at ``artifact_dir``; its rows are read in the private directory ``work``."""
-    with dump_table(stack, artifact_dir, work, MODULE_TABLE, stage='inspect-modules') as script:
-        rows = list(copy_rows(script, MODULE_TABLE, VERSION_COLUMNS))
+    with dump_table(stack, artifact_dir, work, MODULE_TABLE, stage=DUMP_MODULES_STAGE) as script:
+        modules = _module_rows(copy_rows(script, MODULE_TABLE, VERSION_COLUMNS), DUMP_MODULES_STAGE)
     with dump_table(stack, artifact_dir, work, PROFILE_TABLE, stage='inspect-profile') as script:
         profile = any(True for _row in copy_rows(script, PROFILE_TABLE, ('id',), allow_absent=True))
     ai = _dumped_ai_state(stack, artifact_dir) if ai_served else None
-    return CopyFacts({name: (state, version) for name, state, version in rows}, None, ai, profile)
+    return CopyFacts(modules, None, ai, profile)
 
 
 def _dumped_ai_state(stack: Stack, artifact_dir: Path) -> AiState:
@@ -353,10 +383,8 @@ def copy_facts(stack: Stack, database: str, loaded_by: tuple[str, str] | None, *
     """The facts of the copy ``database``, which the release ``loaded_by`` upgraded."""
     try:
         answer = json.loads(stack.psql(COPY_STAGE, ODOO_RUNTIME_ROLE, database, COPY_SQL))
-        rows, profiles = answer['modules'], answer['profiles']
-        modules = {name: (state, version) for name, state, version in rows}
-        readable = type(profiles) is int and len(modules) == len(rows) and all(
-            isinstance(name, str) and isinstance(state, str | None) and isinstance(version, str | None) for name, (state, version) in modules.items())
+        modules, profiles = _module_rows(answer['modules'], COPY_STAGE), answer['profiles']
+        readable = type(profiles) is int
     except (ValueError, TypeError, KeyError):
         readable = False
     if not readable:

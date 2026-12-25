@@ -208,7 +208,7 @@ def _removed_addons(checkout: Path) -> dict[str, str] | None:
         (value,) = (node.value for node in module.body if isinstance(node, ast.Assign)
                     and [getattr(target, 'id', None) for target in node.targets] == [REMOVED_ADDONS_NAME])
         removed = ast.literal_eval(value)
-    except (OSError, ValueError, SyntaxError):
+    except (OSError, ValueError, SyntaxError, TypeError, MemoryError, RecursionError):  # what a malformed literal raises
         return None
     if isinstance(removed, dict) and all(isinstance(name, str) and isinstance(version, str) for name, version in removed.items()):
         return removed

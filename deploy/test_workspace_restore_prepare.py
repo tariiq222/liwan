@@ -25,7 +25,7 @@ import unittest
 import uuid
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
@@ -1167,6 +1167,16 @@ class TestPrepare(PrepareCase):
         self.required.remove('liwan_api')
         self.removed_addons({})
         self.assertEqual(self.assert_refused(CodedRefusalError).CODE, 'artifact_module_unknown')
+
+    def test_a_backup_whose_module_rows_cannot_be_read_is_refused(self):
+        self.addCleanup(self.cluster.sql, LIVE, "DELETE FROM ir_module_module WHERE name IS NULL OR name = 'unread'", ODOO_RUNTIME_ROLE)
+        for minute, row in enumerate(("NULL, 'installed'", "'unread', NULL"), start=1):
+            with self.subTest(row=row):
+                self.cluster.sql(LIVE, f"INSERT INTO ir_module_module (name, state, latest_version) VALUES ({row}, '1.0')", role=ODOO_RUNTIME_ROLE)
+                stamp = NOW + timedelta(minutes=minute)
+                self.capture(self.store, stamp)
+                self.assert_refused('inspect-modules failed: unreadable_answer', captured_at=stamp.strftime(STAMP_FORMAT))
+                self.cluster.sql(LIVE, "DELETE FROM ir_module_module WHERE name IS NULL OR name = 'unread'", role=ODOO_RUNTIME_ROLE)
 
     def test_a_backup_without_a_tenant_profile_is_refused(self):
         self.addCleanup(self.cluster.sql, LIVE, 'INSERT INTO liwan_tenant_profile DEFAULT VALUES', ODOO_RUNTIME_ROLE)

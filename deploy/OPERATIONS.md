@@ -1267,9 +1267,36 @@ backup and with `copy_` for a copy where the table shows `*_`:
 | `ai_state_unsupported` | The AI checkpoints or the state format are older than the service, and nothing brings those forward | Report it: the AI service needs an upgrade path first |
 | `ai_upgrade_failed` (`upgrade` only) | The AI service refused or did not finish. With exit 2 the copy is as it was | Check the AI service of the host and run `upgrade` again; when it repeats, report it. With exit 3: `discard --copy`, then `prepare` |
 
-`isolation_unproven`, `stack_not_served_release` and the `served_release_*` codes are about the host: bring the stack and the records of
-the release command in line (`release.py status`) and run it again. A stage named in a refusal without a code (`copy-ai failed`) could
-not be read: nothing was assumed and nothing changed.
+The other refusals, also before any write:
+
+| Code | What it found | What to do |
+| --- | --- | --- |
+| `no_served_release` | The release command on this host has served no release yet, or its record names no commit | Run a release (`release.py run`), then run it again |
+| `served_release_unreadable` | The configuration or the records of the release command cannot be read | Run it as root; check `release.py status` and repair what it names |
+| `served_release_unknown` | No environment, or more than one, of the release command runs the compose project of `--runtime-config` | Give the `shared-runtime.json` of the stack; give each environment its own project |
+| `served_release_inconsistent` | The served record, the `current` link and the release environment file name different releases | End or repeat the release (`release.py status`), then run it again |
+| `not_served_checkout` | The command runs from another checkout than the one the host serves | Run it from `/opt/liwan/current` |
+| `stack_not_served_release` | The compose file of the stack runs another `odoo` or `ai` image than the served release | Bring the stack in line with a release, then run it again |
+| `tenant_retiring` | The registry marks the tenant `retired` | Nothing is restored for it; `discard --copy` removes what is left |
+| `release_in_progress` | A release of this host is unfinished or halted | End it with `release.py run` or `release.py rollback`, then run it again |
+| `restore_in_progress` | Another run, or a helper a killed one left, may still write | Wait for it to end; `status` finds its tenant, and `discard --copy` removes its remains |
+| `storage_insufficient` | The disk has no room for the copy or for its upgrade | Free disk space (`df -h`), discard copies no longer needed, then run it again |
+| `artifact_stalled` | A stage of `prepare` moved nothing for too long | Check the disk and the store, then run it again |
+| `backup_format_retired` | The backup has a manifest format this release does not read | Choose a newer restore point, or restore with the release that wrote it |
+| `object_storage_unsupported` | The workspace keeps files in a bucket this run has no usable access to | Resolve its storage binding and variables, then run it again |
+| `bucket_objects_altered` | Objects of the bucket differ from what the backup names, or could not be confirmed | Nothing is overwritten: check the bucket, or choose another restore point |
+| `copy_exists` | The tenant already has a finished copy | Use it, or `discard --copy`, then `prepare` |
+| `copy_unproven` | Something has the name of a copy and nothing proves who made it | See **Unproven copy** below |
+| `copy_of_another_tenant` | The copy of this database was made for another tenant | See **Copy of another tenant** below |
+| `no_copy` (`upgrade`) | The tenant has no copy on this host | `prepare` first |
+| `copy_unfinished` (`upgrade`) | The copy was never finished, or is being removed | `discard --copy`, then `prepare` |
+| `copy_half_upgraded` (`upgrade`) | An earlier upgrade did not end well | `discard --copy`, then `prepare` |
+| `copy_in_use` (`upgrade`) | A container of an earlier run of this copy is still there | Wait for it to end and run it again, or `discard --copy` |
+| `isolation_unproven` (`upgrade`) | `docker compose config` does not show that the containers would reach the database alone | Check the compose file and the Compose version (`!override`), then run it again |
+| `storage_unknown` (`upgrade`) | The object storage settings of the copy cannot be read | Check the database server; when it repeats, `discard --copy`, `prepare` again and report it |
+| `storage_routed` (`upgrade`) | The copy sends the attachments of a model, a field or a setting to an object storage by name, which the upgrade cannot hold back | This copy cannot be upgraded here: report it |
+
+A stage named in a refusal without a code (`copy-ai failed`) could not be read: nothing was assumed and nothing changed.
 
 A killed `prepare` or `discard` is finished by running `discard --copy` again, also when the tenant is gone by then; the next
 `prepare` cleans up as well. Each run needs a new `--record` path, outside the state directory and the lock directory: the

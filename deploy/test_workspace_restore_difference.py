@@ -6,12 +6,22 @@ and from a database, is shown by the tests of ``prepare`` and ``upgrade``, which
 """
 from __future__ import annotations
 
+import ast
 import re
+import sys
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from deploy.restore import release_state
+from deploy.backup import errors, tenant_restore
+from deploy.restore import (
+    cli,  # noqa: F401 - imports every module that can refuse
+    release_difference,
+    release_state,
+    upgrade,
+)
 from deploy.restore.release_difference import (
     AI_TABLES,
     ARTIFACT,
@@ -25,6 +35,9 @@ from deploy.restore.release_difference import (
     decide,
 )
 from deploy.restore.stack import CodedRefusalError
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 REPO = Path(__file__).resolve().parents[1]
 SERVED = ('c' * 40, 'd' * 40)
@@ -77,8 +90,7 @@ class TestModules(DecisionCase):
 
     def test_older_module_is_upgraded(self):
         self.assert_upgrade(self.copy(liwan_core='19.0.1.9.0'), self.release(), older=['liwan_core'])
-        self.assert_upgrade(self.copy(liwan_core='19.0.1.24'), self.release(), older=['liwan_core'])
-        self.assert_accepted(self.copy(liwan_core='1.24.0'), self.release())  # Odoo writes the series before a short version
+        self.assert_upgrade(self.copy(liwan_core='1.24.0'), self.release(), older=['liwan_core'])  # Odoo reads a stored version as it is
 
     def test_newer_module_is_refused_as_newer(self):
         self.assert_refused('_newer', self.copy(liwan_core='19.0.1.25.0'), self.release(), 'liwan_core 19.0.1.25.0 (running 19.0.1.24.0)')
@@ -163,6 +175,22 @@ class TestModules(DecisionCase):
                 self.assert_refused('release_modules_inconsistent', self.copy(), release, said)
         self.assert_refused('release_modules_inconsistent', self.copy(website='19.0.1.0'), self.release(), 'nobody asked whether it ships website')
 
+    def test_copy_versions_are_compared_as_odoo_compares_them(self):
+        """Odoo compares ``parse_version`` of the version the database holds, as it is, with that of the manifest's full one."""
+        for installed, shipped, expected in (
+            ('19.0.1.0.0', '19.0.1.0', 'accept'), ('19.0.1.0', '19.0.1.0.0', 'accept'), ('19.0.01.0', '19.0.1.0', 'accept'),
+            ('19.0.0.0', '19.0', 'accept'), ('19.0.1.10', '19.0.1.9', '_newer'), ('19.0.1.9', '19.0.1.10', 'older'),
+            ('1.0', '19.0.1.0', 'older'), ('9.0', '19.0.1.0', 'older'), ('24.0', '19.0.1.0', '_newer'),
+        ):
+            with self.subTest(installed=installed, shipped=shipped):
+                copy, release = self.copy(customer_x_base=installed), self.release(customer_x_base=shipped)
+                if expected == 'older':
+                    self.assert_upgrade(copy, release, older=['customer_x_base'])
+                elif expected == 'accept':
+                    self.assert_accepted(copy, release)
+                else:
+                    self.assert_refused(expected, copy, release)
+
     def test_table_without_base_or_platform_is_refused(self):
         for name in ('base', 'liwan_platform'):
             self.assert_refused('_not_a_workspace', self.copy(without=(name,)), self.release(), name)
@@ -234,6 +262,15 @@ class TestRealRelease(unittest.TestCase):
         removed = release_state._removed_addons(REPO)
         self.assertEqual((removed['liwan_hr_ai'], removed['liwan_sales_payments']), ('19.0.1.5.0', '19.0.1.8.0'))
 
+    def test_every_malformed_list_of_removed_addons_is_one_nobody_can_read(self):
+        with tempfile.TemporaryDirectory() as checkout:
+            path = Path(checkout) / release_state.REMOVED_ADDONS_FILE
+            path.parent.mkdir(parents=True)
+            for value in ("{[1]: '1'}", "{{}: '1'}", "{{}}", "{**1}", "('a',)", "{1: '1'}", "{'a': 1}", 'dict(a=1)', '{', '-' * 100_000 + '1'):
+                with self.subTest(value=value[:20]):
+                    path.write_text(f'{release_state.REMOVED_ADDONS_NAME} = {value}\n', encoding='utf-8')
+                    self.assertIsNone(release_state._removed_addons(Path(checkout)))
+
     def test_the_ai_tables_are_those_of_the_first_schema_version(self):
         store = (REPO / 'apps/ai-service/src/liwan_ai_service/store.py').read_text(encoding='utf-8')
         query = store[store.index('TENANT_TABLES_QUERY = ('):]
@@ -241,6 +278,43 @@ class TestRealRelease(unittest.TestCase):
         self.assertLessEqual(set(AI_TABLES), set(running))  # a later version may have more of them
         self.assertEqual(running[-1], AI_TABLES[-1], 'the marker of the versions is the last one written')
         self.assertIn(f'BASELINE_SCHEMA_VERSION = {FIRST_AI_SCHEMA}\n', store)
+
+
+# Named refusals of the backup that no command of a restore can answer: a capture's, and `restore-original`'s.
+NOT_OF_A_RESTORE = {errors.BackupBusyError, errors.StageCeilingError, errors.CaptureLimitError, tenant_restore.KeptBucketUnprovenError}
+
+
+def refusal_classes(parent: type) -> set[type]:
+    found = {child for child in parent.__subclasses__() if child.__module__.startswith(('deploy.backup.', 'deploy.restore.'))}
+    return found.union(*(refusal_classes(child) for child in found))
+
+
+def coded_refusals(module: ModuleType) -> set[str]:
+    """The codes ``module`` passes to :class:`CodedRefusalError`; a way of writing one that is not read here fails the test."""
+    codes: set[str] = set()
+    for node in ast.walk(ast.parse(Path(module.__file__).read_text(encoding='utf-8'))):
+        if not (isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'CodedRefusalError'):
+            continue
+        match node.args[0]:
+            case ast.Name(id=name):
+                codes.add(getattr(module, name))
+            case ast.JoinedStr(values=[ast.FormattedValue(value=ast.Name(id='subject')), ast.Constant(value='_'), ast.FormattedValue(value=ast.Name(id=name))]):
+                reasons = module.REFUSALS if name == 'reason' else (getattr(module, name),)
+                codes.update(f'*_{reason}' for reason in reasons)
+            case unread:
+                raise AssertionError(f'{module.__name__}:{unread.lineno}: a refusal code this test cannot read')
+    return codes
+
+
+class TestOperatorText(unittest.TestCase):
+    def test_every_refusal_of_the_restore_commands_is_named(self):
+        text = (REPO / 'deploy/OPERATIONS.md').read_text(encoding='utf-8')
+        section = text.split('\n## Restore one workspace on a shared host')[1].split('\n## ')[0]
+        restore = [sys.modules[name] for name in sorted(sys.modules) if name.startswith('deploy.restore.')]
+        codes = {kind.CODE for kind in refusal_classes(errors.NamedRefusalError) - NOT_OF_A_RESTORE if 'CODE' in vars(kind)}
+        codes = codes.union(*(coded_refusals(module) for module in (*restore, tenant_restore)))
+        self.assertLessEqual({'no_copy', 'tenant_retiring', 'copy_exists', '*_newer', upgrade.STORAGE_ROUTED, release_difference.RELEASE_INCONSISTENT}, codes)
+        self.assertEqual(sorted(code for code in codes if f'`{code}`' not in section), [])
 
 
 if __name__ == '__main__':
