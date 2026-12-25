@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 
 from .protected_write import is_marked_write
 
@@ -20,6 +20,8 @@ PARTNER_COMPANY_FIELDS = {
     'image_1920', 'name', 'company_registry', 'vat', 'email', 'phone', 'website',
     'street', 'street2', 'city', 'zip', 'state_id',
 }
+# The identity of a legal establishment, held by its root company alone, and the refusal each branch write of it meets.
+ROOT_IDENTITY_REFUSALS = {'vat': 'vat_is_set_on_the_root', 'country_id': 'country_is_set_on_the_root'}
 # An application's marker never reaches these: the users of a partner are account identity, which only the protected
 # account operations of liwan.access.service change.
 EXTENSION_BLOCKED_FIELDS = frozenset({'user_ids'})
@@ -86,11 +88,56 @@ class LiwanResPartner(models.Model):
 
     def _liwan_fence_merge(self, destination):
         """Extension point: these contacts are about to be merged into DESTINATION, which repoints with raw SQL every row that
-        links to them. An addon that protects such a link asks the fence about its rows, as if they were written."""
+        links to them. An addon that protects such a link asks the fence about its rows, as if they were written.
+
+        A company keeps its partner: the merge would give it another contact's VAT number and country past every check. Its
+        partner also takes in no contact that has a parent: stock hands the parent on and swallows the refusal of
+        ``_check_company_has_no_parent_contact``, with the value already written.
+        """
+        company = self.env['res.company']
+        if company._liwan_has_company_partner(self.ids):
+            raise ValidationError(self.env._('The contact of a company cannot be merged into another contact.'))
+        if self.parent_id and company._liwan_has_company_partner(destination.ids):
+            raise ValidationError(self.env._('A contact that belongs to another contact cannot be merged into the contact of a company.'))
+
+    @api.constrains('vat')
+    def _check_root_vat(self):
+        self._liwan_check_root_identity('vat')
+
+    @api.constrains('country_id')
+    def _check_root_country(self):
+        self._liwan_check_root_identity('country_id')
+
+    def _liwan_check_root_identity(self, name):
+        """Refuse a branch's partner another ``vat`` or ``country_id`` than its root's, whoever writes it.
+
+        The company side of both fields is read from and written through the partner, so this one check covers a write on
+        either record. Each field is checked by its own write, so a branch that lacks both can take them one at a time. Odoo runs
+        constraints elevated: the caller never needs to read the root.
+        """
+        branches = self.env['res.company'].with_context(active_test=False).search([
+            ('partner_id', 'in', self.ids), ('parent_id', '!=', False),
+        ])
+        branches._liwan_check_root_identity(name)
+
+    @api.constrains('parent_id')
+    def _check_company_has_no_parent_contact(self):
+        """The partner of a company stands alone: stock copies a parent contact's address, country included, down to it with
+        ``super().write`` (``_update_address``), which the copy to the branches in ``write`` never sees."""
+        if self.env['res.company']._liwan_has_company_partner(self.filtered('parent_id').ids):
+            raise ValidationError(self.env._('The contact of a company cannot belong to another contact.'))
 
     def write(self, vals):
+        self._liwan_require_write(vals)
+        result = super().write(vals)
+        if not ROOT_IDENTITY_REFUSALS.keys().isdisjoint(vals):
+            self.env['res.company']._liwan_copy_root_identity(self)
+        return result
+
+    def _liwan_require_write(self, vals):
+        """Refuse a write of an institution's identity, or a protected actor's write outside its marked operations."""
         if self.env.is_superuser() or self.env.user.has_group('base.group_system'):
-            return super().write(vals)
+            return
         company = self.env['res.company']
         company_profile_allowed = is_marked_write(
             self, PARTNER_COMPANY_MARKER,
@@ -124,7 +171,6 @@ class LiwanResPartner(models.Model):
                 fields = ','.join(sorted(vals))
                 msg = f'use_protected_liwan_access_operation:res_partner_write:{fields}'
                 raise AccessError(msg)
-        return super().write(vals)
 
 
 class LiwanPartnerMerge(models.TransientModel):
