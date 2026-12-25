@@ -180,7 +180,7 @@ class LiwanSubscriptionIntegration(models.Model):
     def _liwan_settle_delivery_clock(self, now=None):
         """The clock of a failed delivery, ended subscriptions included. It tells the team of the failure (once per
         episode), and when the 72 hours are over marks ``refund_due_at`` once if a payment may be refunded and tells the
-        team, or, when nothing was paid, tells the team once that there is nothing to refund (and stops the clock of an
+        team, or, when no payment is held, tells the team once that there is nothing to refund (and stops the clock of an
         ended subscription, which has nothing left to wait for). A mark that money made after the end does not stop it: the team
         still hears that the failed delivery is due. Nothing without a running clock. True when the mark was made."""
         self.ensure_one()
@@ -193,7 +193,7 @@ class LiwanSubscriptionIntegration(models.Model):
             return False
         if not self._liwan_has_refundable_payment():
             if self._liwan_notify_team('delivery_unpaid', *self._liwan_episode_key(started)):
-                self._liwan_log('alert', 'system', detail='delivery failed for 72 hours and nothing was paid')
+                self._liwan_log('alert', 'system', detail='delivery failed for 72 hours and no payment is left to refund')
             if self.status == 'ended':
                 self._liwan_write({'delivery_failed_at': False})
             return False

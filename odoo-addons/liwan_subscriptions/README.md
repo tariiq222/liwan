@@ -182,18 +182,22 @@ mark; it does not refund (the billing bridge reads the mark).
   act outward (notice audience `team`), and one `alert` row in the log. A delivery that arrives before the timers run leaves no
   alert.
 - The hourly timer (`_liwan_run_timers`, same lock and savepoint) calls `_liwan_settle_delivery_clock` for every live
-  subscription and for every ended one whose clock runs and is not marked: when 72 hours have passed since `delivery_failed_at`
-  (`>=`) and `refund_due_at` is null, with a charge settled `paid` and not refunded, or prepaid money that is held
+  subscription and for every ended one whose clock runs, also when late money marked it already (below): when 72 hours have
+  passed since `delivery_failed_at` (`>=`) and `refund_due_at` is null, with a charge settled `paid` and not refunded, or prepaid money that is held
   (prepaid money, below), it sets `refund_due_at` once, writes a
-  `refund_due` log row and alerts the team (`refund_due`); with none it alerts once that there is nothing to refund
+  `refund_due` log row and alerts the team (`refund_due`); with none it alerts once that no payment is left to refund
   (`delivery_unpaid`) and marks nothing (a payment that arrives later on a live subscription is marked at the next run). An ended subscription with
   nothing to refund stops its clock after that alert.
 - **Money that arrives after the end** is due at once: `refund_due_at` is set (kept when it was set already), one `refund_due` log
   row (trigger `system`) is written and the team is told `payment_on_ended` in the same transaction, once per arrival (the notice
-  key is that log row). It arrives in two ways: an invoice is reported paid (`_liwan_report_invoice_paid()`), or a bridge hands a
+  key is that log row). A mail that cannot be sent is logged and never undoes the payment. It arrives in two ways: an invoice is reported paid (`_liwan_report_invoice_paid()`), or a bridge hands a
   payment over (`_liwan_receive_payment()`, under the lock), which lets the open invoice take it first and is then one arrival with
-  it. While the feature is closed the mark is made and nobody is told; the hourly run tells them of the last arrival when it opens,
-  if that money is still held.
+  it. An invoice that a receipt or a credit completes while a mark stands is not told: the team knows already that this subscription
+  holds money that is due. While the feature is closed the mark is made and nobody is told; when it opens the hourly
+  run sends one notice, for the last arrival, however many there were, if money is still held.
+- **An invoice of a period settled by hand** that is paid after the end is settled money, not late money: no mark, no team notice,
+  only the seller's `double_payment`. When the delivery had failed (`_liwan_delivery_had_failed()`) the period was not delivered, so
+  that payment is late money like any other.
 - **What is owed back** has one definition in two parts. `_liwan_holds_unearned_money()`: prepaid money that is open or on the
   invoice of an unsettled charge, and an invoice paid after the end that is not refunded. `_liwan_holds_settled_money()`: a charge
   paid before the end and not refunded, and prepaid money on the invoice of a period settled by hand. After an end the first part is
@@ -202,6 +206,9 @@ mark; it does not refund (the billing bridge reads the mark).
   when the 72 hours are over although the mark exists already.
 - The hourly run never drops a mark: what an accountant does by hand may be undone. A refund that was recorded
   (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left.
+- A mark that a refund cleared comes back when unearned money is held again, such as a payout the bank rejected: the next hourly run
+  marks it from then on and tells the team (`_liwan_restore_late_mark()`). After a late arrival all such money is due, older money
+  too. A subscription that no payment reached after its end is never marked this way.
 - Nothing is marked or announced when a subscription ends without a failed delivery, whatever money it still holds.
 - `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. A refund that leaves
   nothing to give back clears `refund_due_at`, and `delivery_failed_at` only when the subscription is ended: a live one that is still
@@ -250,8 +257,9 @@ who the caller is, and none uses `sudo()`.
 No report runs the timers first and none raises for a business state; an id that is not a positive integer answers `unknown`.
 
 - **Paid.** Moves the coverage as above. After a manual cover of the same period it only stamps the charge `paid`, moves
-  nothing and rings the seller (`double_payment`). On an ended subscription it stamps the charge `paid_on_ended`, marks the refund
-  as due and tells the team (`payment_on_ended`, see the refund clock; the method answers `ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
+  nothing and rings the seller (`double_payment`). That holds after the end too, unless the delivery had failed. Any
+  other payment on an ended subscription stamps the charge `paid_on_ended`, marks the refund as due and tells the team
+  (`payment_on_ended`, see the refund clock; the method answers `ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
 - **Voided.** An unsettled charge loses its invoice, its invoice day and the grace clock; the voided number stays in the log. A
   settled charge changes nothing and the seller is told.
 - **Refunded.** Only a charge settled `paid` is refunded; any other answers `unknown`, changes nothing and rings the seller. The
@@ -282,8 +290,8 @@ never moves a date already stored.
 
 `_liwan_settle_timers()` performs one step per subscription (so a state's own clock starts on the real day it is reached). The
 hourly cron (`ir.cron`, run as `base.user_root`) locks each live subscription (skipping one another transaction holds), settles
-it and sends its due notices inside a savepoint, and commits in batches. It does the same for two kinds of ended subscriptions: one
-whose delivery clock runs, and one with a refund due. While the feature is off it only holds
+it and sends its due notices inside a savepoint, and commits in batches. It does the same for three kinds of ended subscriptions: one
+whose delivery clock runs, one with a refund due, and one that a payment reached after its end. While the feature is off it only holds
 the delivery clocks. The seller actions call `_liwan_settle_timers()` under the row lock at their start. A subscription that fails is logged and the rest go on.
 
 ## Notices

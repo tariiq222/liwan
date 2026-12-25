@@ -16,7 +16,7 @@ from odoo import api, models
 from . import gate
 from .errors import conflict, invalid
 from .periods import CYCLE_MONTHS, next_period, period_end
-from .subscription_timers import FEATURE
+from .subscription_timers import FEATURE, LATE_ARRIVAL
 
 # What ``_liwan_report_invoice_paid`` answers.
 APPLIED, ALREADY, UNKNOWN, ENDED_PAYMENT, MISMATCH, SETTLED = 'applied', 'already', 'unknown', 'ended_payment', 'mismatch', 'settled'
@@ -245,8 +245,9 @@ class LiwanSubscriptionBilling(models.Model):
     def _liwan_report_invoice_paid(self, invoice_id):
         """An invoice was paid. ``applied``: the coverage moved (or an earlier manual cover took the payment);
         ``already``: reported before; ``ended_payment``: the subscription ended first, so the payment is stamped, marked
-        as due for refund and told to the team; ``unknown``: no charge carries this invoice (a voided one tells the
-        seller); ``mismatch``: the charge is not the next period, stamped and announced. Never raises for business state."""
+        as due for refund and told to the team when no mark stands yet, unless it pays a period that was settled by hand and
+        delivered: that is settled money, ``applied`` as on a live subscription; ``unknown``: no charge carries this invoice (a
+        voided one tells the seller); ``mismatch``: the charge is not the next period, stamped and announced. Never raises for business state."""
         if not _is_invoice_id(invoice_id):
             return UNKNOWN
         charge = self.env['liwan.subscription.charge'].search([('invoice_id', '=', invoice_id)], limit=1)
@@ -259,10 +260,12 @@ class LiwanSubscriptionBilling(models.Model):
         if charge.settlement == 'paid' or charge.refunded_on:
             return ALREADY
         today = subscription._liwan_today(subscription.company_id)
-        if subscription.status == 'ended':
+        if subscription.status == 'ended' and (charge.settlement != 'manual' or subscription._liwan_delivery_had_failed()):
             subscription._liwan_stamp_charge(charge, 'paid', paid_on_ended=True)
             subscription._liwan_log('payment', 'invoice_paid', 'payment on an ended subscription', charge=charge)
-            subscription._liwan_mark_payment_on_ended()
+            # The team knows already that a subscription with a mark holds money that is due.
+            if not subscription.ended_refund_due:
+                subscription._liwan_mark_payment_on_ended()
             return ENDED_PAYMENT
         if charge.settlement == 'manual':
             subscription._liwan_stamp_charge(charge, 'paid', settled_on=charge.settled_on)
@@ -372,10 +375,20 @@ class LiwanSubscriptionBilling(models.Model):
         """Hook: settle the invoice of the unsettled charge with the prepaid money. Nothing here; the bridge that hands payments
         over does it."""
 
+    def _liwan_delivery_had_failed(self):
+        """Whether a failed delivery stands behind the settled periods. Its clock says so while it runs; one that stopped after
+        the end leaves the state, or the notice of the failure when a retry was pending."""
+        self.ensure_one()
+        if self.delivery_state == 'delivered':
+            return False
+        return bool(self.delivery_failed_at) or self.delivery_state == 'failed' or bool(
+            self.env['liwan.subscription.notice'].search_count([('subscription_id', '=', self.id), ('kind', '=', 'delivery_failed')], limit=1),
+        )
+
     def _liwan_receive_payment(self):
         """A payment was just handed to this subscription, under the lock of the caller: the invoice that waits takes what it
-        needs, and after the end all of it is late money. An arrival is told once: when it pays the invoice, the report of that
-        invoice marks and tells it already."""
+        needs, and after the end all of it is late money. An arrival is told once: when it pays the invoice and no mark stood, the
+        report of that invoice marks and tells it already."""
         self.ensure_one()
         before = self._liwan_late_payment()
         self._liwan_apply_prepayment()
@@ -406,6 +419,13 @@ class LiwanSubscriptionBilling(models.Model):
             return Log
         last = Log.search([('subscription_id', '=', self.id), ('kind', '=', 'refund_due')], order='id desc', limit=1)
         return last.filtered(lambda row: row.trigger == 'system')
+
+    def _liwan_restore_late_mark(self):
+        """The mark a refund cleared comes back, and the team hears of it, when money is held again (a payout the bank rejected) on
+        an ended subscription that a payment reached after its end: from then on all its unearned money is due, older money too."""
+        self.ensure_one()
+        if not self.refund_due_at and self.env['liwan.subscription.log'].search_count([('subscription_id', '=', self.id), *LATE_ARRIVAL], limit=1):
+            self._liwan_mark_payment_on_ended()
 
     def _liwan_tell_payment_on_ended(self):
         """Tell the team, once per arrival, of the money that arrived after the end, while it is still to be given back. The mark

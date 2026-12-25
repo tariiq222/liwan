@@ -11,6 +11,7 @@ from markupsafe import Markup, escape
 from psycopg2 import IntegrityError
 
 from odoo import fields, models
+from odoo.exceptions import UserError
 
 from . import gate
 from .access_service import MANAGE
@@ -65,18 +66,18 @@ TEAM_TEXTS = {
     ),
     'delivery_unpaid': (
         'مضت 72 ساعة على فشل تسليم الاشتراك %(reference)s ولا دفعة لاستردادها.',
-        'Delivery of subscription %(reference)s has failed for 72 hours and nothing was paid, so there is nothing to refund.',
+        'Delivery of subscription %(reference)s has failed for 72 hours and no payment is left to refund.',
     ),
     'payment_on_ended': (
-        'وصلت دفعة على الاشتراك %(reference)s بعد انتهائه، ويستحق استردادها.',
-        'A payment arrived on subscription %(reference)s after it ended: it is due for refund.',
+        'انتهى الاشتراك %(reference)s ولديه دفعة يستحق استردادها.',
+        'Subscription %(reference)s has ended and holds a payment that is due for refund.',
     ),
 }
 TEAM_SUBJECTS = {
     'delivery_failed': 'فشل تسليم مساحة العمل / Workspace delivery failed',
     'refund_due': 'استرداد مستحق / Refund due',
-    'delivery_unpaid': 'فشل التسليم بلا دفعة / Delivery failed, nothing paid',
-    'payment_on_ended': 'دفعة على اشتراك منتهٍ / Payment on an ended subscription',
+    'delivery_unpaid': 'فشل التسليم ولا دفعة لاستردادها / Delivery failed, no payment to refund',
+    'payment_on_ended': 'اشتراك منتهٍ ودفعة يستحق استردادها / Ended subscription, payment due for refund',
 }
 # What the seller's bell can say: the customer's kinds plus the events only the seller needs.
 SELLER_EVENTS = (
@@ -153,19 +154,21 @@ class LiwanSubscriptionNotices(models.Model):
             return True
 
     def _liwan_mail_team(self, kind, reference_date, users):
-        """One mail of ``kind`` to the addresses of ``users`` that can be delivered, while the tenant may act outward."""
+        """One mail of ``kind`` to the addresses of ``users`` that can be delivered, while the tenant may act outward. It is
+        sent while a payment is recorded: a mail that cannot be sent is undone and logged, and the payment stays."""
         emails = [email for email in users.mapped('email') if deliverable_email(email)]
         if not emails or not self.env['liwan.entitlement.service']._liwan_may_act_outward():
             return
         arabic, english = TEAM_TEXTS[kind]
         values = {'reference': self.reference, 'date': fields.Date.to_string(reference_date)}
         try:
-            self.env['liwan.mail.send']._liwan_send(
-                self._name, self.id, MAIL_KIND, emails, f'{TEAM_SUBJECTS[kind]}: {self.reference}',
-                Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
-            )
-        except LiwanMailRefused as refusal:
-            _logger.warning('subscription %s team notice %s held: %s', self.id, kind, refusal.code)
+            with self.env.cr.savepoint():
+                self.env['liwan.mail.send']._liwan_send(
+                    self._name, self.id, MAIL_KIND, emails, f'{TEAM_SUBJECTS[kind]}: {self.reference}',
+                    Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
+                )
+        except UserError as error:
+            _logger.warning('subscription %s team notice %s not mailed: %s', self.id, kind, error)
 
     def _liwan_claim_notice(self, kind, reference_date, step, audience):
         """The new sent-log row, or None when this notice was sent before. Run inside the savepoint that undoes it

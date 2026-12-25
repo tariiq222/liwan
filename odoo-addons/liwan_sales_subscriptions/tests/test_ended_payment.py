@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A prepayment captured after its subscription ended: it is due for refund at once, the team is told once and Sales may give
 back what is still open of it."""
-from datetime import timedelta
+from datetime import timedelta, timezone
 from unittest.mock import patch
 
 from odoo import Command, fields
@@ -11,11 +11,12 @@ from .common import DealCase
 from .finance_common import FinanceDealCase
 from .test_adversarial import DealMoves
 from .test_refund_clock import ALLOWED, HOURS, REFUSED, FailedDeliveryMoves
+from odoo.addons.liwan_notify.models.mail_mail import DAILY_CEILING_PARAM
 from odoo.addons.liwan_sales.tests.payment_common import ORDERS
 from odoo.addons.liwan_subscriptions.models.subscription_notice import (
     LiwanSubscriptionNotices,
 )
-from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE
+from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE, SUBSCRIPTIONS
 
 PAYMENT_ON_ENDED = {'allowed': True, 'reason': 'payment_on_ended'}
 
@@ -78,6 +79,10 @@ class LateCaptureMoves(FailedDeliveryMoves, DealMoves):
 
         self.patch(type(self.env['liwan.mail.send']), '_liwan_send', send)
         return mails
+
+    def arrivals(self, subscription):
+        """How many arrivals of late money the log of ``subscription`` holds."""
+        return len(subscription.log_ids.filtered(lambda row: (row.kind, row.trigger) == ('refund_due', 'system')))
 
     def refund_in_sales(self, order, amount, reference='GW-LATE', expect=200):
         response = self.api_as(self.refunder, 'POST', f'{ORDERS}/{order.id}/refunds', {'amount': amount, 'reference': reference})
@@ -181,7 +186,7 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.end_by_route(subscription)
         since = self.capture(tx, 1)
         self.paid_out(tx.payment_id, 300.0)
-        # The hourly run has not dropped the mark yet.
+        # The payout does not drop the mark, and neither does the hourly run.
         self.capture(second, 2)
         self.assert_due(order, subscription, since, 300.0, notices=2)
         self.hourly_run(3)
@@ -240,6 +245,18 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.hourly_run(4)
         self.assert_due(order, subscription, since, 300.0)
 
+    def test_two_captures_while_subscriptions_is_closed_are_told_by_one_notice(self):
+        order, subscription, tx = self.confirmed_with_open_checkout()
+        second = self.checkout(order, 300.0)
+        self.end_by_route(subscription)
+        self.feature('subscriptions.enabled', False)
+        since = self.capture(tx, 1)
+        self.capture(second, 2)
+        self.feature('subscriptions.enabled', True)
+        self.hourly_run(3)
+        self.hourly_run(4)
+        self.assert_due(order, subscription, since, 600.0)
+
     def test_money_given_back_while_subscriptions_is_closed_is_never_announced(self):
         order, subscription, tx = self.confirmed_with_open_checkout()
         self.end_by_route(subscription)
@@ -256,6 +273,7 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.payments(False)
         self.assert_announced(order, subscription, tx, 1)
         self.assertIsNone(self.ask(self.seller, 'GET', f'{ORDERS}/{order.id}')['payment'])
+        self.refund_in_sales(order, 300.0, expect=403)
 
     # ---- what is not a late payment ----
 
@@ -378,6 +396,46 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
                     payout.move_id.line_ids.remove_move_reconcile()
                 self.hourly_run(3)
                 self.assert_due(order, subscription, since, 300.0)
+
+    def test_a_payout_undone_after_a_refund_cleared_the_mark_is_marked_and_told_again(self):
+        for undo in ('unallocated', 'cancelled'):
+            with self.subTest(undo=undo):
+                self.today = self.START
+                order, subscription, first = self.confirmed_with_open_checkout()
+                second = self.checkout(order, 300.0)
+                self.end_by_route(subscription)
+                self.capture(first, 1)
+                self.capture(second, 2)
+                payout = self.paid_out(first.payment_id, 300.0)
+                self.refund_in_sales(order, 300.0)
+                self.hourly_run(3)
+                self.assert_nothing_due(order, subscription, notices=2)
+                if undo == 'cancelled':
+                    payout.action_cancel()
+                else:
+                    payout.move_id.line_ids.remove_move_reconcile()
+                self.hourly_run(4)
+                self.assert_due(order, subscription, self.moment, 300.0, notices=3)
+                since = self.moment
+                self.hourly_run(5)
+                self.assert_due(order, subscription, since, 300.0, notices=3)
+                self.refund_in_sales(order, 300.0, 'GW-REOPENED')
+                self.hourly_run(6)
+                self.assert_nothing_due(order, subscription, notices=3)
+
+    def test_older_money_that_opens_again_after_a_late_payment_is_marked_too(self):
+        order, subscription, early = self.confirmed_with_open_checkout()
+        late = self.checkout(order, 300.0)
+        self.capture(early, 1)
+        self.end_by_route(subscription)
+        self.capture(late, 2)
+        payout = self.paid_out(early.payment_id, 300.0)
+        self.refund_in_sales(order, 300.0)
+        self.hourly_run(3)
+        self.assert_nothing_due(order, subscription, notices=1)
+        payout.move_id.line_ids.remove_move_reconcile()
+        self.hourly_run(4)
+        self.assert_due(order, subscription, self.moment, 300.0, notices=2)
 
     def test_a_late_payment_cancelled_by_mistake_is_due_again_once_it_is_posted(self):
         order, subscription, tx, since = self.late_capture()
@@ -676,9 +734,128 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
                 self.assertEqual((bill.amount_residual, subscription.charge_ids.paid_on_ended), (0.0, True))
                 self.hourly_run(3)
                 self.hourly_run(HOURS + 1)
-                self.assert_due(order, subscription, since, 0.0, notices=2)
+                # The gateway's second payment is told as it is handed over; Finance completes a bill whose mark stands already.
+                arrived = 2 if by == 'checkout' else 1
+                self.assert_due(order, subscription, since, 0.0, notices=arrived)
+                self.assertEqual(self.arrivals(subscription), arrived)
                 self.assertEqual(subscription._liwan_report_invoice_refunded(bill.id), 'applied')
                 self.assertFalse(subscription.refund_due_at)
+
+    def half_prepaid_bill(self, delivery_failed=False):
+        """``(order, subscription, bill)``: half of the first bill of 345 was prepaid when the subscription ended."""
+        order = self.deal('percent', 50, lines=[self.deal_line(self.seats, 3, 115.0)])
+        self.notify(self.checkout(order, 172.5))
+        subscription, bill = self.first_bill(order)
+        if delivery_failed:
+            self.delivery_fails(subscription)
+        self.end_by_route(subscription)
+        self.assertEqual((bill.amount_residual, subscription.charge_ids.settlement), (172.5, False))
+        return order, subscription, bill
+
+    def test_a_credit_on_a_bill_half_paid_before_the_end_is_told_once_and_claims_no_arrival(self):
+        self.seller.email = 'late.seller@example.sa'
+        order, subscription, bill = self.half_prepaid_bill()
+        mails = self.team_mails()
+        self.moment = self.MOMENT + timedelta(hours=1)
+        self.credited(order, bill, 172.5)
+        self.hourly_run(2)
+        self.assert_due(order, subscription, self.MOMENT + timedelta(hours=1), 0.0)
+        [(_recipients, body)] = mails
+        self.assertIn('has ended and holds a payment that is due for refund', body)
+        self.assertNotIn('arrived', body)
+        self.assertNotIn('وصلت', body)
+
+    def test_a_credit_after_the_clock_made_the_mark_is_not_told_as_a_late_payment(self):
+        order, subscription, bill = self.half_prepaid_bill(delivery_failed=True)
+        self.hourly_run(HOURS)
+        self.assertEqual((self.announced(subscription), self.told(subscription)), ((1, 0), 0))
+        since = subscription.refund_due_at
+        self.credited(order, bill, 172.5)
+        self.hourly_run(HOURS + 1)
+        self.assertTrue(subscription.charge_ids.paid_on_ended)
+        self.assert_due(order, subscription, since, 0.0, notices=0)
+
+    # ---- a period settled by hand ----
+
+    def settled_by_hand(self, prepaid, delivery=()):
+        """``(order, subscription, bill)``: the first bill of 345, half ``prepaid`` or not, is open although staff activated the
+        subscription by hand; ``delivery`` is reported before it ends."""
+        order = self.deal('percent', 50, lines=[self.deal_line(self.seats, 3, 115.0)])
+        if prepaid:
+            self.notify(self.checkout(order, 172.5))
+        else:
+            self.act(self.boss, order.id, 'confirm')
+        subscription, bill = self.first_bill(order)
+        self.ask(self.boss, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/activate', {'reason': 'paid at the counter'})
+        self.env.invalidate_all()
+        for number, state in enumerate(delivery):
+            reported = (self.MOMENT + timedelta(minutes=number)).replace(tzinfo=timezone.utc)
+            self.assertTrue(subscription._liwan_apply_delivery(state, reported)['applied'])
+        self.end_by_route(subscription)
+        self.assertEqual((subscription.charge_ids.settlement, bill.amount_residual), ('manual', 172.5 if prepaid else 345.0))
+        return order, subscription, bill
+
+    def test_what_pays_the_bill_of_a_delivered_period_settled_by_hand_is_not_late_money(self):
+        for by, prepaid in (('receipt', True), ('credit', True), ('receipt', False)):
+            with self.subTest(by=by, prepaid=prepaid):
+                self.today, self.moment = self.START, self.MOMENT
+                order, subscription, bill = self.settled_by_hand(prepaid, ('delivered',))
+                (self.receipt if by == 'receipt' else self.credited)(order, bill, bill.amount_residual)
+                charge = subscription.charge_ids
+                self.assertEqual((bill.amount_residual, charge.settlement, charge.paid_on_ended), (0.0, 'paid', False))
+                self.hourly_run(HOURS + 1)
+                self.assert_nothing_due(order, subscription)
+                self.assertEqual(self.arrivals(subscription), 0)
+
+    def test_what_pays_the_bill_of_a_period_settled_by_hand_whose_delivery_failed_is_due(self):
+        for delivery in (('failed',), ('failed', 'pending')):
+            for prepaid, hours in ((True, 1), (False, 1), (False, HOURS + 1)):
+                with self.subTest(delivery=delivery, prepaid=prepaid, hours=hours):
+                    self.today, self.moment = self.START, self.MOMENT
+                    order, subscription, bill = self.settled_by_hand(prepaid, delivery)
+                    self.hourly_run(hours)
+                    # With nothing held the clock stopped after its 72 hours; the delivery had failed all the same.
+                    self.assertEqual(bool(subscription.delivery_failed_at), hours == 1)
+                    self.receipt(order, bill, bill.amount_residual)
+                    self.assert_due(order, subscription, self.moment, 0.0)
+
+    # ---- a payout that comes back ----
+
+    def test_a_payout_the_accountant_unallocates_after_the_mark_was_cleared_is_due_again(self):
+        order, subscription, first = self.confirmed_with_open_checkout()
+        second = self.checkout(order, 300.0)
+        self.end_by_route(subscription)
+        self.capture(first, 1)
+        self.capture(second, 2)
+        payout = self.paid_out(first.payment_id, 300.0)
+        self.refund_in_sales(order, 300.0)
+        self.assert_nothing_due(order, subscription, notices=2)
+        self.ask(self.accountant, 'POST', f'/api/v1/finance/payments/{payout.id}/unallocate', {})
+        self.env.invalidate_all()
+        self.hourly_run(3)
+        self.assert_due(order, subscription, self.moment, 300.0, notices=3)
+
+    # ---- a team mail that cannot be sent ----
+
+    def test_a_team_mail_that_cannot_be_sent_never_undoes_the_payment(self):
+        self.seller.email = 'late.seller@example.sa'
+        self.patch(type(self.env['liwan.subscription']), '_liwan_mail_team', LiwanSubscriptionNotices._liwan_mail_team)
+        self.patch(type(self.env['liwan.entitlement.service']), '_liwan_may_act_outward', lambda service: True)
+        self.patch(type(self.env['liwan.mail.send']), '_liwan_sender', lambda service: 'Liwan <no-reply@example.sa>')
+        for by in ('capture', 'receipt'):
+            with self.subTest(by=by):
+                self.today = self.START
+                self.env['ir.config_parameter'].set_param(DAILY_CEILING_PARAM, '0')
+                order, subscription, tx, bill = self.billed_with_open_checkout(345.0)
+                self.env['ir.config_parameter'].set_param(DAILY_CEILING_PARAM, 'many')
+                self.moment = self.MOMENT + timedelta(hours=1)
+                with self.assertLogs('odoo.addons.liwan_subscriptions.models.subscription_notice', 'WARNING'):
+                    if by == 'capture':
+                        self.capture(tx, 1)
+                    else:
+                        self.receipt(order, bill, 345.0)
+                self.assertEqual(bill.amount_residual, 0.0)
+                self.assert_due(order, subscription, self.moment, 0.0)
 
     def test_a_bill_paid_to_the_accountant_after_the_end_tells_the_team_with_its_mail(self):
         self.seller.email = 'late.seller@example.sa'

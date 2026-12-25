@@ -2,6 +2,7 @@
 """The 72-hour refund clock of a failed delivery: when it starts, stops and marks, and who is told."""
 from datetime import datetime, timedelta, timezone
 
+from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
 from .common import SubscriptionEventsCase
@@ -311,6 +312,53 @@ class TestRefundClock(SubscriptionEventsCase):
         self.holds_open_money()
         subscription._liwan_receive_payment()
         self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), 2)
+
+    def test_the_invoice_of_a_period_settled_by_hand_is_late_money_only_behind_a_failed_delivery(self):
+        for state, answer in (('delivered', 'applied'), ('failed', 'ended_payment')):
+            with self.subTest(state=state):
+                self.today = self.START
+                subscription = self.make(founding_in=0)
+                charge = self.bill(subscription)
+                subscription._liwan_manual_settle('cash', 'activate')
+                self.report(subscription, state)
+                subscription._liwan_end('gone')
+                self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), answer)
+                late = state == 'failed'
+                self.assertEqual((charge.settlement, charge.paid_on_ended, subscription.ended_refund_due), ('paid', late, late))
+                self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), int(late))
+
+    def test_a_mark_a_refund_cleared_comes_back_only_after_a_late_payment(self):
+        subscription, never_late = self.make(), self.make()
+        (subscription | never_late).mapped(lambda record: record._liwan_end('gone'))
+        held = self.holds_open_money()
+        subscription._liwan_mark_payment_on_ended()
+        held[0] = False
+        subscription._liwan_payment_given_back()
+        self.cron(1)
+        self.assertFalse(subscription.refund_due_at)
+        held[0] = True
+        self.cron(3)
+        self.cron(4)
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=3))
+        self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), 2)
+        self.assertEqual((never_late.refund_due_at, len(self.notices(never_late, 'payment_on_ended'))), (False, 0))
+
+    def test_a_team_mail_that_fails_half_way_leaves_the_mark_the_bell_and_no_mail(self):
+        def send(service, *args, **kwargs):
+            service.env['mail.mail'].sudo().create({'subject': 'Half a team mail'})
+            message = 'An email goes to at most 50 recipients.'
+            raise ValidationError(message)
+
+        self.manage_only.partner_id.email = 'manage.only@example.sa'
+        subscription = self.make()
+        subscription._liwan_end('gone')
+        self.holds_open_money()
+        self.patch(type(self.env['liwan.mail.send']), '_liwan_send', send)
+        with self.assertLogs('odoo.addons.liwan_subscriptions.models.subscription_notice', 'WARNING'):
+            subscription._liwan_mark_payment_on_ended()
+        self.assertEqual((subscription.refund_due_at, len(self.notices(subscription, 'payment_on_ended'))), (self.MOMENT, 1))
+        self.assertTrue(self.bell_partners(subscription, 'payment_on_ended'))
+        self.assertFalse(self.env['mail.mail'].search([('subject', '=', 'Half a team mail')]))
 
     def test_the_hourly_run_keeps_the_mark_of_money_that_is_gone_for_now(self):
         subscription = self.active()
