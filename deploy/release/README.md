@@ -479,6 +479,12 @@ before the release passes as the recorded place. A database cluster of such a co
 has written past the recorded one. When you put a volume back from a copy, do not rely on the prune: list the copies by hand on both volumes
 (step 2 of "A damaged grace record") and drop what you find.
 
+**A database service that dies while it copies.** When PostgreSQL itself is killed during a snapshot (a power loss, or the container runs
+out of memory), it can leave a folder `base/<number>` in its data directory that belongs to no database. It holds the files of a workspace that
+were copied so far. PostgreSQL never removes it, and no command of the release sees it. After such a crash compare the numbers under `base/`
+with `SELECT oid FROM pg_database` of the same service: a number that is missing there, while no `CREATE DATABASE` runs, is such a folder. Remove it
+as root only while the service is stopped and after a backup of the volume.
+
 **A link inside the pool state.** `runs` must not be a link out of `<pool state>`: when the disk behind it is not mounted the work folder of a run
 looks removed. A work folder that is not found behind such a link ends as `capture_work_not_removed`. Mount the disk and run the command again; when it is
 mounted and the folder is gone, make an empty one first with the `mkdir` the log prints. Then replace the link by a real folder.
