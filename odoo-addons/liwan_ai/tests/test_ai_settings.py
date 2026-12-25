@@ -102,7 +102,7 @@ class TestAiSettings(AiProbe, LiwanApiCase):
         self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize', {'part': 'key'}).json(), {'ok': True})
         profile = self.env.ref('liwan_platform.tenant_profile')
         profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**(profile.features or {}), 'ai.enabled': False},
+            'features': {**(profile.features or {}), 'ai.enabled': False, 'ai.knowledge': False},
             'retained_read_features': [*(profile.retained_read_features or []), 'ai.enabled'],
         })
         self.assertEqual(self.api('GET', '/api/v1/ai/settings').status_code, 200)

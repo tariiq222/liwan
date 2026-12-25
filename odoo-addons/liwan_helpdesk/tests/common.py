@@ -13,8 +13,12 @@ def set_feature(case, key=FEATURE, enabled=True):
     """Switch one registered Support Desk feature for the length of a test."""
     profile = case.env.ref('liwan_platform.tenant_profile')
     retained = [item for item in (profile.retained_read_features or []) if item != key]
+    features = {**(profile.features or {}), key: enabled}
+    if enabled is False:
+        registry = case.env['liwan.feature.registry']._liwan_feature_map()
+        features.update({child: False for child, item in registry.items() if item.get('parent') == key})
     profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-        'features': {**(profile.features or {}), key: enabled},
+        'features': features,
         'retained_read_features': retained,
     })
 

@@ -654,7 +654,23 @@ class LiwanEntitlementService(models.AbstractModel):
                 'liwan_platform: features payload is missing required keys: %(keys)s',
                 keys=', '.join(missing),
             ))
+        self._liwan_assert_modules_consistent(cleaned, registry)
         return cleaned
+
+    @api.model
+    def _liwan_assert_modules_consistent(self, features, registry):
+        """A module that is on needs its application and every module it requires on; nothing is completed for the caller."""
+        for key, value in features.items():
+            if value is not True:
+                continue
+            definition = registry[key]
+            needed = (definition.get('parent'), *definition.get('requires', ()))
+            closed = [other for other in needed if other and features.get(other) is not True]
+            if closed:
+                raise ValidationError(self.env._(
+                    'liwan_platform: feature %(key)s is on but needs these keys on: %(needed)s',
+                    key=key, needed=', '.join(closed),
+                ))
 
     @api.model
     def _liwan_validate_retained(self, retained, features):

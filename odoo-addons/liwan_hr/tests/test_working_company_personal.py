@@ -106,7 +106,7 @@ class TestPersonalRoutesFollowTheHomeCompany(WorkingCompanyCase):
 
     def setUp(self):
         super().setUp()
-        for feature in ('hr.enabled', 'hr.warnings', 'hr.insurance', 'hr.shifts', 'hr.assets', 'hr.payroll'):
+        for feature in ('hr.leave', 'hr.warnings', 'hr.insurance', 'hr.shifts', 'hr.assets', 'hr.payroll'):
             set_hr_feature(self, feature)
         self.sign_in('wc_hr_worker')
         self.assertEqual(self.switch(self.branch_b).status_code, 200)
@@ -329,7 +329,7 @@ class TestPersonalOnboardingStepsAndShiftSettings(WorkingCompanyCase):
 
     def setUp(self):
         super().setUp()
-        for feature in ('hr.enabled', 'hr.onboarding', 'hr.shifts'):
+        for feature in ('hr.onboarding', 'hr.shifts'):
             set_hr_feature(self, feature)
 
     def _launch_run(self):

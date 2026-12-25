@@ -12,6 +12,7 @@ import {
   settingsPartPath,
   visibleSettingsGroups,
 } from '../../../../../composables/nav/settingsSections'
+import { hrSettingsTextKeys } from '../../../../../modules/hr/settingsTabs'
 import { usePayrollConflict } from '../../../../../composables/usePayrollConflict'
 
 const filename = resolve(import.meta.dirname, '../index.vue')
@@ -82,6 +83,8 @@ async function renderHrSettings(options: { visibleParts: string[]; activeTab?: s
     PayrollGeneralSettingsForm: stubComponent('PayrollGeneralSettingsForm'),
     useI18n: () => ({ t: (key: string) => key }),
     useRoute: () => ({ query: {}, hash: options.hash ?? '' }),
+    useMe: () => ({ me: Vue.ref(null) }),
+    hrSettingsTextKeys,
     useHydrated: () => Vue.ref(true),
     useAccess: () => ({ can: () => true }),
     useSettingsDomain: () => ({
@@ -164,7 +167,7 @@ describe('HR settings domain (Domain #8)', () => {
       { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ])
     expect(settings.parts.map(part => [part.id, part.capability, part.to, part.feature])).toEqual([
-      ['leave', 'hr.leave.config', undefined, undefined],
+      ['leave', 'hr.leave.config', undefined, 'hr.leave'],
       ['payroll', 'hr.payroll.read', undefined, undefined],
       ['audit', 'hr.payroll.audit.read', '/settings/apps/hr/audit', undefined],
       ['shifts', 'hr.shifts.manage', undefined, undefined],

@@ -83,7 +83,7 @@ class TestAiToolPreviewRoute(AiProbe, LiwanApiCase):
     def test_the_assistant_feature_off_refuses_like_the_catalog(self):
         profile = self.env.ref('liwan_platform.tenant_profile')
         profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**(profile.features or {}), 'ai.enabled': False},
+            'features': {**(profile.features or {}), 'ai.enabled': False, 'ai.knowledge': False},
             'retained_read_features': [k for k in (profile.retained_read_features or []) if k != 'ai.enabled'],
         })
         response = self.api('POST', PATH, RENAME)

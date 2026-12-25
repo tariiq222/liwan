@@ -87,6 +87,8 @@ export const selectionSchema = z.strictObject({ app_id: z.string().regex(/^[a-z]
 export const catalogFeatureSchema = z.strictObject({
   key: z.string().regex(dotted), kind: z.enum(['boolean', 'limit']), selectable: z.boolean(),
   requires: z.array(z.string().regex(dotted)), enforcement_refs: z.array(z.string().min(1)),
+  /** The root feature of the application this feature is a module of. Omitted on a root, a limit, and in a catalog that predates modules. */
+  parent: z.string().regex(dotted).optional(),
   ceiling: z.number().int().min(0).max(1_000_000_000).optional(),
 }).refine((feature) => feature.kind === 'limit' || feature.ceiling === undefined, {
   message: 'Only limit features may declare a ceiling', path: ['ceiling'],

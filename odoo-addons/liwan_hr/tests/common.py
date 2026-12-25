@@ -4,23 +4,17 @@ from datetime import date
 from odoo import Command
 from odoo.tests import new_test_user
 
-from odoo.addons.liwan_api.tests.common import LiwanApiCase
+from odoo.addons.liwan_api.tests.common import LiwanApiCase, set_probe_feature
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
-def set_hr_feature(case, key, enabled=True):
-    """Switch one registered HR feature for the length of a test.
+def set_hr_feature(case, key, enabled=True, retained=False):
+    """Switch one HR feature for the length of a test, with what must switch with it.
 
-    The tenant policy is a protected record, so the write runs under the operator
-    context like ``liwan_api.tests.common.set_probe_feature``. The key is dropped from
-    ``retained_read_features`` so switching an area off closes its reads too.
+    Opening a module opens HR and the modules it requires; closing HR or a module closes every module that needs it.
+    The key leaves ``retained_read_features`` unless ``retained``, so switching an area off closes its reads too.
     """
-    profile = case.env.ref('liwan_platform.tenant_profile')
-    retained = [item for item in (profile.retained_read_features or []) if item != key]
-    profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-        'features': {**(profile.features or {}), key: enabled},
-        'retained_read_features': retained,
-    })
+    set_probe_feature(case, key, enabled=enabled, retained=retained)
 
 
 def use_hr_decision_path(case):

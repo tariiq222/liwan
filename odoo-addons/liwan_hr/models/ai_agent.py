@@ -8,27 +8,39 @@ from odoo.addons.liwan_api.models.ai_tool_registry import read_tool
 OWNER = 'liwan_hr'
 FEATURE = 'hr.enabled'
 
-HR_AGENT = {
-    'key': 'hr',
-    'owner': OWNER,
-    'feature_key': FEATURE,
-    'name_ar': 'وكيل الموارد البشرية',
-    'name_en': 'HR agent',
-    'description_ar': 'الملف الوظيفي للمستخدم والإرشاد إلى صفحة الموارد البشرية للإجازات',
-    'description_en': "The user's job profile and directions to the HR page for leave",
-    'instructions_ar': (
-        'أنت وكيل الموارد البشرية. أجب فقط عن الملف الوظيفي للمستخدم نفسه. '
-        'وجّه المستخدم إلى صفحة الموارد البشرية لعرض طلبات الإجازة وأرصدتها أو تقديم طلب. '
-        'لا تتحدث عن رواتب أحد أو بياناته الخاصة.'
-    ),
-    'instructions_en': (
-        "You are the HR agent. Answer only about the user's own job profile. "
-        "Direct the user to the HR page to view leave requests and balances or to submit a request. "
-        "Never discuss anyone's pay or private data."
-    ),
-    'pages': ['hr'],
-    'sensitive_fields': ['contract', 'nationality', 'birthday'],
+# What the agent says about leave, only while the tenant holds the leave module.
+LEAVE_TEXTS = {
+    'description_ar': ' والإرشاد إلى صفحة الموارد البشرية للإجازات',
+    'description_en': ' and directions to the HR page for leave',
+    'instructions_ar': 'وجّه المستخدم إلى صفحة الموارد البشرية لعرض طلبات الإجازة وأرصدتها أو تقديم طلب. ',
+    'instructions_en': 'Direct the user to the HR page to view leave requests and balances or to submit a request. ',
 }
+
+
+def hr_agent(*, leave):
+    """The HR agent's descriptor; ``leave`` says whether it may send the user to the leave pages."""
+    texts = LEAVE_TEXTS if leave else dict.fromkeys(LEAVE_TEXTS, '')
+    return {
+        'key': 'hr',
+        'owner': OWNER,
+        'feature_key': FEATURE,
+        'name_ar': 'وكيل الموارد البشرية',
+        'name_en': 'HR agent',
+        'description_ar': f"الملف الوظيفي للمستخدم{texts['description_ar']}",
+        'description_en': f"The user's job profile{texts['description_en']}",
+        'instructions_ar': (
+            'أنت وكيل الموارد البشرية. أجب فقط عن الملف الوظيفي للمستخدم نفسه. '
+            f"{texts['instructions_ar']}"
+            'لا تتحدث عن رواتب أحد أو بياناته الخاصة.'
+        ),
+        'instructions_en': (
+            "You are the HR agent. Answer only about the user's own job profile. "
+            f"{texts['instructions_en']}"
+            "Never discuss anyone's pay or private data."
+        ),
+        'pages': ['hr'],
+        'sensitive_fields': ['contract', 'nationality', 'birthday'],
+    }
 
 
 HR_AI_TOOLS = (
@@ -49,7 +61,8 @@ class LiwanHrAiAgent(models.AbstractModel):
 
     @api.model
     def _liwan_ai_agent_definitions(self):
-        return (*super()._liwan_ai_agent_definitions(), HR_AGENT)
+        leave = self.env['liwan.entitlement.service']._liwan_leave_readable()
+        return (*super()._liwan_ai_agent_definitions(), hr_agent(leave=leave))
 
 
 class LiwanHrAiTools(models.AbstractModel):

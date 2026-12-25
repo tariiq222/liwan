@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { AUDIT_ACTIONS } from '@liwan/commercial-contracts'
+import { AUDIT_ACTIONS, catalogApplicationSchema, catalogFeatureSchema } from '@liwan/commercial-contracts'
 import { ArchiveAbort, checkJson, secretShape, serializeRow } from '../billing-archive/canonical.js'
 import { runCli } from '../billing-archive/cli.js'
 import { grantStatements } from '../billing-archive/grants.js'
@@ -55,6 +55,12 @@ describe('billing archive registry', () => {
     expect(placed(tree, 'snapshot')).toEqual(Object.keys(subscriptionSnapshotSchema.shape).sort())
     expect(placed(tree.company_profile!, 'snapshot.company_profile')).toEqual(Object.keys(subscriptionSnapshotSchema.shape.company_profile.shape).sort())
     expect(withheld).toEqual(expect.arrayContaining(['snapshot.customer_portal_url', 'snapshot.admin']))
+  })
+
+  it('names every key a stored catalog release may carry, so a key the contract gains cannot stop the export', () => {
+    const tree = tableSpec('catalog_releases').columns.find(c => c.name === 'applications')!.json!.tree as Record<string, Record<string, unknown>>
+    expect(Object.keys(tree).sort()).toEqual(Object.keys(catalogApplicationSchema.shape).sort())
+    expect(Object.keys(tree.features!).sort()).toEqual(Object.keys(catalogFeatureSchema.shape).sort())
   })
 
   it('refuses an unknown or denied JSON key by path and never names the value', () => {
