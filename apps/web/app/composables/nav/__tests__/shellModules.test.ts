@@ -1,11 +1,12 @@
 import { describe, it, expect, vi } from 'vitest'
-import { allNavItems, contextLinksForModule, featureForRailModule, hidePinnedNewProject, shellModuleList, visibleSettingsPages, visibleShellModules, useNav } from '../shellModules'
+import { allNavItems, contextLinksForModule, featureForRailModule, hidePinnedNewProject, shellModuleList, visibleSettingsDomains, visibleSettingsPages, visibleShellModules, useNav } from '../shellModules'
 import { activeManifests, appManifests, withManifests } from '../../../modules/manifests'
 import type { AppManifest } from '../../../modules/types'
 import { activeShellModule } from '../activeRoute'
 import { visibleCommands } from '../paletteModel'
 import { coreCounts } from '../../../modules/surfaces'
 import { canReachPath } from '../../../utils/accessPolicy'
+import { isContextLinkActive } from '../../useShellNavigation'
 
 const employee = { role: 'employee', capabilities: ['pmo.tasks.read', 'pmo.projects.read', 'meetings.read', 'hr.employees.read', 'hr.departments.read', 'documents.items.read'] }
 const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.users.read', 'access.roles.read', 'access.audit.read', 'settings.branding.manage'] }
@@ -57,7 +58,7 @@ describe('capability-based navigation', () => {
     expect(paths).toContain('/settings/team/users')
     expect(paths).toContain('/settings/team/roles')
     expect(paths).not.toContain('/settings/appearance')
-    expect(paths).toContain('/settings/company#branding')
+    expect(paths).toContain('/settings/company?tab=settings#branding')
     expect(visibleShellModules(admin).find(module => module.id === 'settings')?.to).toBe('/settings')
     expect(paths.some(path => path.startsWith('/settings/apps/projects'))).toBe(false)
     // The subscription page is the approved in-workspace commercial surface; the flag is off in tests, and /settings/billing stays absent.
@@ -81,7 +82,26 @@ describe('capability-based navigation', () => {
     expect(new Set(shortcuts).size).toBe(shortcuts.length)
     for (const shortcut of shortcuts) expect(shortcut).toMatch(/^[a-z0-9]$/)
     expect(nav.find(item => item.to === '/settings/apps/projects?tab=basics#project-creation')?.shortcut).toBe('')
-    expect(nav.find(item => item.to === '/settings/company#branding')?.shortcut).toBe('i')
+    expect(nav.find(item => item.to === '/settings/company?tab=settings#branding')?.shortcut).toBe('i')
+  })
+  it('keeps zero duplicate .to paths in allNavItems and useNav across all capabilities (SaaS and non_saas)', () => {
+    const allPaths = allNavItems().map(item => item.to)
+    expect(new Set(allPaths).size).toBe(allPaths.length)
+    const allCaps = [...new Set(allNavItems().flatMap(item => [item.capability, ...(item.anyCapabilities ?? [])]))]
+    const nonSaasNav = useNav({ role: 'admin', is_root_company: true, capabilities: allCaps })
+    expect(new Set(nonSaasNav.map(item => item.to)).size).toBe(nonSaasNav.length)
+    expect(nonSaasNav.map(item => item.to)).not.toContain('/settings/messaging?tab=channels#mail')
+    expect(nonSaasNav.map(item => item.to)).not.toContain('/subscription')
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const saasNav = useNav({ role: 'admin', is_root_company: true, capabilities: allCaps })
+      expect(new Set(saasNav.map(item => item.to)).size).toBe(saasNav.length)
+      expect(saasNav.map(item => item.to)).toContain('/settings/messaging?tab=channels#mail')
+      expect(saasNav.map(item => item.to)).toContain('/subscription')
+      expect(saasNav.find(item => item.to === '/settings/system?tab=settings#maintenance')?.shortcut).toBe('u')
+      expect(saasNav.find(item => item.to === '/settings/integrations#connections')?.shortcut).toBe('w')
+      expect(saasNav.find(item => item.to === '/subscription')?.shortcut).toBe('b')
+    } finally { vi.unstubAllGlobals() }
   })
 })
 
@@ -123,13 +143,15 @@ describe('subscription navigation', () => {
 })
 
 describe('contextual module links', () => {
-  it('keeps a settings page whose only open part serves a second right', () => {
-    // A templates-only manager reaches the inbox settings through the channels card's second capability; the page
-    // link must name the capability it holds, or the sidebar drops the page it just admitted.
+  it('keeps a settings domain whose only open part serves a second right', () => {
+    // A templates-only manager reaches inbox settings through the channels card's second capability; the domain
+    // link must name the capability it holds, or the sidebar drops the domain it just admitted.
     const templatesManager = { capabilities: ['inbox.templates.manage'] }
     const links = contextLinksForModule('settings', templatesManager, '/settings/apps/inbox')
-    expect(links.map(link => link.id)).toContain('settings-inbox')
-    expect(links.find(link => link.id === 'settings-inbox')?.capability).toBe('inbox.templates.manage')
+    expect(links.map(link => link.id)).toContain('settings-customer-support')
+    expect(links.find(link => link.id === 'settings-customer-support')?.capability).toBe('inbox.templates.manage')
+    // Single visible app in paired domain resolves dynamic title to that app's own label.
+    expect(links.find(link => link.id === 'settings-customer-support')?.labelKey).toBe('inbox.title')
     // The palette, search and rail read `useNav`: the same alternative capability must admit the card there, and the
     // card's target is its page anchor, not the administrator-only channels directory.
     expect(useNav(templatesManager).map(item => item.to)).toContain('/settings/apps/inbox?tab=channels#channels')
@@ -166,90 +188,212 @@ describe('contextual module links', () => {
     expect(contextLinksForModule('hr', hrManager, '/hr/departments/7').filter(link => link.pinned).map(link => link.id)).toEqual(['new-department'])
   })
 
-  it('lists the fixed settings pages on top and the open page\'s parts under its heading', () => {
+  it('lists flat settings domain links in Platform and Apps groups with no nested sub-list children', () => {
     expect(contextLinksForModule('settings', employee)).toEqual([])
     const ids = (identity: typeof admin, path?: string) => contextLinksForModule('settings', identity, path).map(link => link.id)
-    expect(ids(admin)).toEqual(['settings-company', 'settings-team'])
-    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'users', 'roles', 'access-policy', 'support-access', 'access-log'])
-    expect(ids(admin, '/settings/company')).toEqual(['settings-company', 'settings-team', 'branding'])
-    expect(ids({ ...admin, capabilities: [...admin.capabilities, 'settings.company.read'] }, '/settings/company#contact')).toEqual(['settings-company', 'settings-team', 'profile', 'address', 'contact', 'tax', 'branding'])
+    // admin holds access.audit.read, which also opens System (audit tab).
+    expect(ids(admin)).toEqual(['settings-company', 'settings-team', 'settings-system'])
+    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'settings-system'])
+    expect(ids(admin, '/settings/company')).toEqual(['settings-company', 'settings-team', 'settings-system'])
+    // Adding settings.company.read never opens Messaging on its own.
+    expect(ids({ ...admin, capabilities: [...admin.capabilities, 'settings.company.read'] }, '/settings/company#contact')).toEqual(['settings-company', 'settings-team', 'settings-system'])
+    // No sub-list section links leak into the flat settings sidebar.
+    expect(contextLinksForModule('settings', admin, '/settings/team/users').some(link => link.section)).toBe(false)
+    // The settings palette/search item still gates tax by `company_tax.enabled`.
     const taxSection = { capabilities: ['settings.company.read'], platform: { readable_features: ['company_tax.enabled'], writable_features: ['company_tax.enabled'] } }
-    expect(contextLinksForModule('settings', taxSection, '/settings/company').map(link => link.id)).toContain('tax')
-    // The sub-list link carries the part's feature, so the filter re-checks it rather than trusting the page list.
-    expect(contextLinksForModule('settings', taxSection, '/settings/company').find(link => link.id === 'tax')?.feature).toBe('company_tax.enabled')
-    // The settings palette/search item is gated the same way: the part carries its feature into the nav item too.
-    expect(useNav(taxSection).map(item => item.to)).toContain('/settings/company#tax')
+    expect(useNav(taxSection).map(item => item.to)).toContain('/settings/company?tab=settings#tax')
     const noTaxSection = { capabilities: ['settings.company.read'], platform: { readable_features: [], writable_features: [] } }
-    expect(useNav(noTaxSection).map(item => item.to)).not.toContain('/settings/company#tax')
-    expect(contextLinksForModule('settings', noTaxSection, '/settings/company').map(link => link.id)).not.toContain('tax')
-    const open = contextLinksForModule('settings', admin, '/settings/team/users').filter(link => link.section)
-    expect(open.every(link => link.section === 'settings.sections.team.title')).toBe(true)
-    // The page link opens its first part; the page is active through its prefix, not its own path.
-    expect(contextLinksForModule('settings', admin).find(link => link.id === 'settings-team')).toMatchObject({ to: '/settings/team', within: '/settings/team' })
-    expect(contextLinksForModule('settings', admin).find(link => link.id === 'settings-company')).toMatchObject({ to: '/settings/company', within: '/settings/company' })
+    expect(useNav(noTaxSection).map(item => item.to)).not.toContain('/settings/company?tab=settings#tax')
+    expect(visibleSettingsPages(taxSection).find(e => e.page.id === 'company')?.parts.map(p => p.id)).toContain('tax')
+    expect(visibleSettingsPages(noTaxSection).find(e => e.page.id === 'company')?.parts.map(p => p.id)).not.toContain('tax')
+    expect(contextLinksForModule('settings', admin).find(link => link.id === 'settings-team')).toMatchObject({ to: '/settings/team', within: '/settings/team', tint: 'indigo', group: 'settings.domains.groups.platform' })
+    expect(contextLinksForModule('settings', admin).find(link => link.id === 'settings-company')).toMatchObject({ to: '/settings/company', within: '/settings/company', tint: 'ink', group: 'settings.domains.groups.platform' })
   })
-  it('scrolls a card of the open page, and a card with a full list page stays lit there', () => {
-    const company = { capabilities: ['settings.company.read', 'settings.branding.manage', 'access.users.read'] }
-    const links = contextLinksForModule('settings', company, '/settings/company')
-    expect(links.find(link => link.id === 'contact')).toMatchObject({ to: { path: '/settings/company', hash: '#contact' }, section: 'settings.sections.company.title' })
-    expect(contextLinksForModule('settings', company, '/settings/team').find(link => link.id === 'users')).toMatchObject({ to: { path: '/settings/team', hash: '#users' }, within: '/settings/team/users' })
+
+  it('groups paired app pages under one domain link with dynamic single-app titles and multi-prefix active matching', () => {
+    const crmOnly = { capabilities: ['crm.settings.read'] }
+    const crmLinks = contextLinksForModule('settings', crmOnly, '/settings/apps/crm')
+    expect(crmLinks.map(link => link.id)).toEqual(['settings-sales-customers'])
+    expect(crmLinks[0]).toMatchObject({
+      labelKey: 'nav.crm',
+      to: '/settings/apps/crm',
+      tint: 'blue',
+      group: 'settings.domains.groups.apps',
+      withinPaths: ['/settings/apps/crm'],
+    })
+    expect(useNav(crmOnly).find(item => item.to === '/settings/apps/crm?tab=workflow#sources')).toMatchObject({ group: 'settings', module: 'settings' })
+
+    const crmAndSales = { capabilities: ['crm.settings.read', 'sales.settings.manage'] }
+    const pairedLinks = contextLinksForModule('settings', crmAndSales, '/settings/apps/sales')
+    expect(pairedLinks.map(link => link.id)).toEqual(['settings-sales-customers'])
+    expect(pairedLinks[0]).toMatchObject({
+      labelKey: 'settings.domains.sales-customers.title',
+      to: '/settings/apps/crm',
+      tint: 'blue',
+    })
+    expect(isContextLinkActive('/settings/apps/sales', pairedLinks[0]!)).toBe(true)
+    expect(isContextLinkActive('/settings/apps/sales/templates', pairedLinks[0]!)).toBe(true)
+    expect(isContextLinkActive('/settings/apps/crm', pairedLinks[0]!)).toBe(true)
   })
-  it('hides the sub-list of a page with tabs, and keeps its top link', () => {
-    const crmAdmin = { capabilities: ['crm.settings.read'] }
-    const links = contextLinksForModule('settings', crmAdmin, '/settings/apps/crm')
-    expect(links.map(link => link.id)).toEqual(['settings-crm'])
-    expect(links.find(link => link.id === 'settings-crm')).toMatchObject({ within: '/settings/apps/crm' })
-    // Another page keeps its sub-list, and a tab page's palette links still name their tab.
-    expect(contextLinksForModule('settings', admin, '/settings/company')).toContainEqual(expect.objectContaining({ id: 'branding' }))
-    expect(useNav(crmAdmin).find(item => item.to === '/settings/apps/crm?tab=workflow#sources')).toMatchObject({ group: 'settings', module: 'settings' })
-  })
-  it('lists one link per application under the Applications heading, gated by capability and feature', () => {
+
+  it('groups work-projects apps together and respects application feature gates', () => {
     const pmoAdmin = { capabilities: ['pmo.settings.manage', 'operations.processes.manage'] }
     const apps = (identity: typeof pmoAdmin, path: string) => contextLinksForModule('settings', identity, path)
-    // Projects uses tabs for its cards, so only its top link appears in the sidebar.
-    expect(apps(pmoAdmin, '/settings/apps/projects').map(link => link.id)).toEqual(['settings-projects', 'settings-operations'])
-    expect(apps(pmoAdmin, '/settings/apps/projects').filter(link => link.group).map(link => link.group)).toEqual(['settings.sections.apps.title', 'settings.sections.apps.title'])
-    expect(apps(pmoAdmin, '/settings/apps/operations/processes').map(link => link.id)).toEqual(['settings-projects', 'settings-operations', 'processes'])
+    // pmo.settings.manage opens Messaging (reminders) and Work & Projects (projects + operations).
+    expect(apps(pmoAdmin, '/settings/apps/projects').map(link => link.id)).toEqual(['settings-messaging', 'settings-work-projects'])
+    expect(apps(pmoAdmin, '/settings/apps/projects').find(link => link.id === 'settings-work-projects')).toMatchObject({
+      group: 'settings.domains.groups.apps',
+      labelKey: 'settings.domains.work-projects.title',
+      to: '/settings/apps/projects',
+    })
+    const opsOnly = { capabilities: ['operations.processes.manage'] }
+    expect(apps(opsOnly, '/settings/apps/operations/processes')).toMatchObject([
+      { id: 'settings-work-projects', labelKey: 'operations.title', to: '/settings/apps/operations/processes', group: 'settings.domains.groups.apps' },
+    ])
     const baseOperations = { ...pmoAdmin, platform: { readable_features: ['pmo.enabled'], writable_features: ['pmo.enabled'] } }
-    expect(apps(baseOperations, '/settings/apps/projects').map(link => link.id)).toEqual(['settings-projects', 'settings-operations'])
-    expect(visibleSettingsPages(pmoAdmin).map(({ page }) => page.id)).toEqual(['projects', 'operations'])
+    expect(visibleSettingsPages(baseOperations).map(({ page }) => page.id)).toEqual(['messaging', 'projects', 'operations'])
     expect(contextLinksForModule('projects', full).map(link => link.id).at(-1)).not.toBe('project-settings')
     expect(contextLinksForModule('projects', employee).map(link => link.id)).not.toContain('project-settings')
   })
-  it('places all core settings (company, team, system, integrations, billing) before app settings in the sidebar', () => {
+
+  it('places all 6 platform domains before app domains in fixed order, with R8 gating for billing and mail', () => {
+    const fullSettings = {
+      role: 'admin',
+      is_root_company: true,
+      capabilities: [
+        'settings.company.read', 'access.users.read', 'settings.maintenance.manage',
+        'integrations.read', 'mail.domain.manage', 'pmo.settings.manage', 'hr.leave.config',
+        'settings.branding.manage',
+      ],
+    }
+    // non_saas: billing domain and mail part are both hidden.
+    const nonSaasLinks = contextLinksForModule('settings', fullSettings, '/settings/apps/projects')
+    expect(nonSaasLinks.map(link => link.id)).toEqual([
+      'settings-company', 'settings-team', 'settings-messaging', 'settings-integrations', 'settings-system',
+      'settings-hr', 'settings-work-projects',
+    ])
+    expect(visibleSettingsPages(fullSettings).find(e => e.page.id === 'messaging')?.parts.map(p => p.id)).not.toContain('mail')
+    expect(visibleSettingsDomains({ capabilities: ['mail.domain.manage'] })).toEqual([])
+
     vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
     try {
-      const fullSettings = {
-        role: 'admin',
-        is_root_company: true,
-        capabilities: ['settings.company.read', 'access.users.read', 'settings.maintenance.manage', 'integrations.read', 'pmo.settings.manage', 'hr.leave.config'],
-      }
-      const links = contextLinksForModule('settings', fullSettings, '/settings/apps/projects')
-      expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-team', 'settings-system', 'settings-integrations', 'settings-billing', 'settings-projects', 'settings-hr'])
-      expect(links.filter(link => !link.group).map(link => link.id)).toEqual(['settings-company', 'settings-team', 'settings-system', 'settings-integrations', 'settings-billing'])
-      expect(links.filter(link => link.group === 'settings.sections.apps.title').map(link => link.id)).toEqual(['settings-projects', 'settings-hr'])
+      const saasLinks = contextLinksForModule('settings', fullSettings, '/settings/apps/projects')
+      expect(saasLinks.map(link => link.id)).toEqual([
+        'settings-company', 'settings-team', 'settings-messaging', 'settings-integrations', 'settings-system', 'settings-billing',
+        'settings-hr', 'settings-work-projects',
+      ])
+      expect(saasLinks.filter(link => link.group === 'settings.domains.groups.platform').map(link => link.id)).toEqual([
+        'settings-company', 'settings-team', 'settings-messaging', 'settings-integrations', 'settings-system', 'settings-billing',
+      ])
+      expect(saasLinks.filter(link => link.group === 'settings.domains.groups.apps').map(link => link.id)).toEqual([
+        'settings-hr', 'settings-work-projects',
+      ])
+      expect(visibleSettingsPages(fullSettings).find(e => e.page.id === 'messaging')?.parts.map(p => p.id)).toContain('mail')
+      expect(visibleSettingsDomains({ capabilities: ['mail.domain.manage'] }).map(d => d.domain.id)).toEqual(['messaging'])
+
+      // Communications lights messaging, never integrations.
+      const messagingLink = saasLinks.find(link => link.id === 'settings-messaging')!
+      const integrationsLink = saasLinks.find(link => link.id === 'settings-integrations')!
+      expect(isContextLinkActive('/settings/integrations/communications', messagingLink)).toBe(true)
+      expect(isContextLinkActive('/settings/integrations/communications', integrationsLink)).toBe(false)
+      expect(isContextLinkActive('/settings/integrations', integrationsLink)).toBe(true)
+      expect(isContextLinkActive('/settings/integrations', messagingLink)).toBe(false)
     } finally { vi.unstubAllGlobals() }
   })
-  it('lists system settings with the server icon and parts in page order (storage, maintenance, export)', () => {
+
+  it('lists system settings with the server icon and keeps its visible parts in page order (storage, maintenance, export)', () => {
     const systemAdmin = {
       role: 'admin',
       is_root_company: true,
       capabilities: ['settings.company.manage', 'settings.maintenance.manage', 'tenant.export'],
     }
     const links = contextLinksForModule('settings', systemAdmin, '/settings/system')
-    expect(links.find(link => link.id === 'settings-system')?.icon).toBe('i-lucide-server')
-    expect(links.filter(link => link.section === 'settings.sections.system.title').map(link => link.id)).toEqual(['storage', 'maintenance', 'export'])
+    expect(links.find(link => link.id === 'settings-system')).toMatchObject({ icon: 'i-lucide-server', tint: 'ink' })
+    expect(visibleSettingsPages(systemAdmin).find(entry => entry.page.id === 'system')?.parts.map(part => part.id)).toEqual(['storage', 'maintenance', 'export'])
   })
-  it('lists the subscription pages in the settings sidebar only where the commercial flag is on', () => {
-    // The settings administrator in the root company: only an explicit `is_root_company: true` buys (owner decision 2026-11-29).
+
+  it('exposes the system domain and audit nav item to audit-only roles without leaking storage or maintenance', () => {
+    const accessAuditOnly = { capabilities: ['access.audit.read'] }
+    expect(contextLinksForModule('settings', accessAuditOnly, '/settings/system').map(link => link.id)).toEqual(['settings-team', 'settings-system'])
+    expect(visibleSettingsPages(accessAuditOnly).find(entry => entry.page.id === 'system')?.parts.map(part => part.id)).toEqual(['audit'])
+    expect(useNav(accessAuditOnly).map(item => item.to)).toContain('/settings/system?tab=audit#audit')
+
+    const financeAuditOnly = {
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
+    }
+    expect(contextLinksForModule('settings', financeAuditOnly, '/settings/system').map(link => link.id)).toEqual(['settings-system', 'settings-finance'])
+    expect(visibleSettingsPages(financeAuditOnly).find(entry => entry.page.id === 'system')?.parts.map(part => part.id)).toEqual(['audit'])
+    expect(useNav(financeAuditOnly).map(item => item.to)).toContain('/settings/system?tab=audit#audit')
+
+    const financeAuditClosed = {
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: [], writable_features: [] },
+    }
+    expect(contextLinksForModule('settings', financeAuditClosed, '/settings/system')).toEqual([])
+  })
+
+  it('tightens messaging domain parts for settings.company.read, integrations.read, and chat.settings.manage', () => {
+    const companyOnly = { capabilities: ['settings.company.read'] }
+    expect(visibleSettingsDomains(companyOnly).map(entry => entry.domain.id)).toEqual(['company'])
+    expect(contextLinksForModule('settings', companyOnly).map(link => link.id)).toEqual(['settings-company'])
+
+    const integrationsOnly = { capabilities: ['integrations.read'] }
+    expect(visibleSettingsPages(integrationsOnly).find(entry => entry.page.id === 'messaging')?.parts.map(part => part.id)).toEqual(['communications'])
+    expect(contextLinksForModule('settings', integrationsOnly).map(link => link.id)).toEqual(['settings-messaging', 'settings-integrations'])
+
+    const chatOnly = { capabilities: ['chat.settings.manage'] }
+    expect(visibleSettingsPages(chatOnly).find(entry => entry.page.id === 'messaging')?.parts.map(part => part.id)).toEqual(['messaging-general'])
+    expect(contextLinksForModule('settings', chatOnly).map(link => link.id)).toEqual(['settings-messaging'])
+  })
+
+  it('keeps read-only tenant finance/hr aggregator capabilities out of messaging and system while keeping access audit open', () => {
+    const readOnlyFinanceSetup = {
+      capabilities: ['finance.setup.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: [], read_only: true },
+    }
+    expect(visibleSettingsPages(readOnlyFinanceSetup)).toEqual([])
+    expect(visibleSettingsDomains(readOnlyFinanceSetup)).toEqual([])
+    expect(contextLinksForModule('settings', readOnlyFinanceSetup)).toEqual([])
+    expect(useNav(readOnlyFinanceSetup).map(item => item.to)).not.toContain('/settings/messaging?tab=reminders#reminders')
+
+    const readOnlyFinanceAudit = {
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: [], read_only: true },
+    }
+    expect(visibleSettingsPages(readOnlyFinanceAudit)).toEqual([])
+    expect(visibleSettingsDomains(readOnlyFinanceAudit)).toEqual([])
+    expect(contextLinksForModule('settings', readOnlyFinanceAudit)).toEqual([])
+    expect(useNav(readOnlyFinanceAudit).map(item => item.to)).not.toContain('/settings/system?tab=audit#audit')
+
+    const readOnlyHrAudit = {
+      capabilities: ['hr.payroll.audit.read'],
+      platform: { readable_features: ['hr.enabled', 'hr.payroll'], writable_features: [], read_only: true },
+    }
+    expect(visibleSettingsPages(readOnlyHrAudit)).toEqual([])
+    expect(visibleSettingsDomains(readOnlyHrAudit)).toEqual([])
+    expect(contextLinksForModule('settings', readOnlyHrAudit)).toEqual([])
+    expect(useNav(readOnlyHrAudit).map(item => item.to)).not.toContain('/settings/system?tab=audit#audit')
+
+    const readOnlyAccessAudit = {
+      capabilities: ['access.audit.read'],
+      platform: { readable_features: [], writable_features: [], read_only: true },
+    }
+    expect(visibleSettingsPages(readOnlyAccessAudit).find(entry => entry.page.id === 'system')?.parts.map(part => part.id)).toEqual(['audit'])
+    expect(visibleSettingsDomains(readOnlyAccessAudit).map(entry => entry.domain.id)).toEqual(['team', 'system'])
+    expect(contextLinksForModule('settings', readOnlyAccessAudit).map(link => link.id)).toEqual(['settings-team', 'settings-system'])
+    expect(useNav(readOnlyAccessAudit).map(item => item.to)).toContain('/settings/system?tab=audit#audit')
+  })
+
+  it('lists the billing domain in the settings sidebar only where the commercial flag is on', () => {
     const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage'], is_root_company: true }
     expect(contextLinksForModule('settings', settingsAdmin, '/subscription').map(link => link.id)).not.toContain('settings-billing')
     vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
     try {
       const links = contextLinksForModule('settings', settingsAdmin, '/subscription/status')
-      expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-billing', 'subscription', 'subscription-change', 'subscription-status', 'subscription-branches', 'subscription-invoices'])
-      expect(links.find(link => link.id === 'subscription')).toMatchObject({ exact: true, section: 'settings.sections.billing.title' })
-      expect(links.find(link => link.id === 'subscription-status')?.exact).toBeUndefined()
+      expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-billing'])
+      expect(links.find(link => link.id === 'settings-billing')).toMatchObject({ to: '/subscription', tint: 'sky', group: 'settings.domains.groups.platform' })
+      expect(isContextLinkActive('/subscription/status', links.find(link => link.id === 'settings-billing')!)).toBe(true)
       expect(activeShellModule('/subscription/invoices')).toBe('settings')
     } finally { vi.unstubAllGlobals() }
   })

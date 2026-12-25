@@ -19,12 +19,14 @@ from odoo.addons.liwan_hr.serializers.payroll.eos import (
     parse_settlement,
 )
 from odoo.addons.liwan_hr.serializers.payroll.revision import (
+    parse_revision_only,
     require_revision,
     split_revision,
 )
 
 EOS_ROUTE = '/api/v1/hr/payroll/eos'
 CASE_CONFLICT = 'the end-of-service case of this reason changed; reload before saving'
+SETTLEMENT_CONFLICT = 'the final settlement of this employee changed; reload it first'
 
 
 def _settlement(employee, *, shown=False):
@@ -72,10 +74,14 @@ class HrPayrollEosController(http.Controller):
     @requires_capability('hr.payroll.manage')
     def put_settlement(self, employee_id, **payload):
         employee = payroll_employee(employee_id)
+        revision, payload = split_revision(payload, minimum=0)
         case, open_deductions = parse_settlement(payload)
         Settlement = request.env['liwan.hr.payroll.eos.settlement']
         Audit = request.env['liwan.hr.audit.event']
-        before = Audit._liwan_policy_snapshot(Settlement._liwan_current(employee))
+        current = Settlement._liwan_current(employee)
+        current._liwan_lock()
+        require_revision(current, revision, SETTLEMENT_CONFLICT)
+        before = Audit._liwan_policy_snapshot(current)
         with unique_conflict('a final settlement was saved for this departure at the same time'):
             settlement = Settlement._liwan_save_draft(employee, case, open_deductions)
             Audit._liwan_log('settlement_saved', settlement, before)
@@ -86,8 +92,11 @@ class HrPayrollEosController(http.Controller):
     @hr_rule_handler
     @requires_feature('hr.enabled', 'hr.payroll', operation='write')
     @requires_capability('hr.payroll.approve')
-    def confirm_settlement(self, employee_id, **_):
+    def confirm_settlement(self, employee_id, **payload):
         settlement = _settlement(payroll_employee(employee_id))
+        revision = parse_revision_only(payload)
+        settlement._liwan_lock()
+        require_revision(settlement, revision, SETTLEMENT_CONFLICT)
         Audit = request.env['liwan.hr.audit.event']
         before = Audit._liwan_policy_snapshot(settlement)
         settlement._liwan_confirm()

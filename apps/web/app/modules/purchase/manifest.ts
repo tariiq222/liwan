@@ -18,6 +18,7 @@ const manifest: AppManifest = {
   // Every reader of the application reads its settings; changing them is `purchase.settings.manage` (the page says so).
   settings: {
     id: 'purchase', labelKey: 'purchase.title', icon: 'i-lucide-shopping-cart', to: '/settings/apps/purchase',
+    domain: 'inventory-purchase', tint: 'amber',
     parts: [
       { id: 'approval', labelKey: 'purchaseSettings.approval.title', icon: 'i-lucide-stamp', capability: READ },
       { id: 'receipt', labelKey: 'purchaseSettings.receipt.title', icon: 'i-lucide-package-check', capability: READ },

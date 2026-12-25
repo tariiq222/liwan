@@ -6,7 +6,7 @@ import { settingsFixture } from './fixtures'
 const meta = {
   title: 'HR/Expenses/ExpenseSettingsForm',
   component: ExpenseSettingsForm,
-  parameters: storyContext('apps/web/app/pages/settings/apps/hr/index.vue:253', 'سياسة المصروفات للشركة: طريقة الاعتماد وحده، والإيصالات، والعهد وحدها لكل موظف.'),
+  parameters: storyContext('apps/web/app/pages/settings/apps/hr/index.vue:304', 'سياسة المصروفات للشركة: طريقة الاعتماد وحده، والإيصالات، والعهد وحدها لكل موظف.'),
   args: { settings: settingsFixture, canEdit: true, processes: [{ id: 21, name: 'اعتماد المصروفات' }], reloadSettings: async () => ({ ...settingsFixture, revision: 3 }) },
 } satisfies Meta<typeof ExpenseSettingsForm>
 

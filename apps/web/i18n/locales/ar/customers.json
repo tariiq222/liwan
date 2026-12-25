@@ -229,8 +229,8 @@
         "valid": "هذه المراجعة صالحة لمدة {minutes} دقائق، ثم تُعاد.",
         "willErase": "سيُمسح",
         "willEraseHint": "تُمحى بياناتها الشخصية ولا يمكن استعادتها.",
-        "willKeep": "سيبقى بحكم القانون",
-        "willKeepHint": "تبقى هذه السجلات مرتبطة بسجل العميل بأرقامها ومبالغها، لأن الأنظمة المحاسبية والنظامية تلزم بحفظها.",
+        "willKeep": "سيبقى",
+        "willKeepHint": "تبقى هذه السجلات بعد المسح، وسبب بقاء كل منها مكتوب تحته.",
         "keptWhyFallback": "يلزم النظام بحفظها.",
         "notCovered": "لن يغيّره المسح",
         "notCoveredHint": "هذه الأماكن خارج نطاق المسح. راجعها يدويًا إن لزم.",
@@ -310,6 +310,8 @@
         "payment_order_signatures": "توقيعات الطلبات",
         "payment_transactions": "عمليات الدفع",
         "payment_tokens": "بطاقات الدفع المحفوظة",
+        "telephony_calls": "مكالمات الهاتف",
+        "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل",
         "payment_statements": "روابط كشف الحساب",
         "integration_events": "أحداث التكامل المحفوظة"
       },
@@ -321,7 +323,8 @@
         "inbox_conversations": "تبقى المحادثة بلا نصوصها لإثبات سير التواصل.",
         "inbox_consent": "إثبات موافقة العميل أو رفضه يجب حفظه.",
         "payment_orders": "طلبات الدفع تدخل في الإقرارات والمستندات المحاسبية.",
-        "payment_order_lines": "بنود الطلبات تتبع طلباتها."
+        "payment_order_lines": "بنود الطلبات تتبع طلباتها.",
+        "telephony_shared_calls": "الرقم مسجّل لأكثر من عميل، فلا يُعرف لمن منهم هذه المكالمات."
       },
       "notCoveredKeys": {
         "chatter_history": "سجل الملاحظات والتغييرات على السجلات",
@@ -330,6 +333,7 @@
         "backups": "النسخ الاحتياطية",
         "accounting_name_copies": "الاسم المنسوخ داخل المستندات المحاسبية",
         "inbox_provider_events": "أحداث مزوّد الرسائل المحفوظة كما وصلت",
+        "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل",
         "integration_receivers": "النسخ التي وصلت إلى الأنظمة المربوطة لا تُمسح"
       },
       "owners": {
@@ -338,6 +342,7 @@
         "liwan_inbox": "رسائل العملاء",
         "liwan_finance": "المالية",
         "liwan_payments_customers": "الدفع الإلكتروني",
+        "liwan_telephony": "الاتصالات",
         "liwan_integrations_customers": "التكاملات"
       }
     }

@@ -8,7 +8,7 @@ const serve = (body: unknown, status = 200) => ({ msw: { handlers: { integration
 
 const meta = {
   title: 'Settings/IntegrationProvidersCard', component: IntegrationProvidersCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:47', 'بطاقة ربط حساب جديد: مزوّد المفاتيح يفتح لوحة الإنشاء، ومزوّد OAuth يفتح صفحة المزوّد. المزوّد الذي يديره تطبيق لا يظهر هنا.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations.vue:87', 'بطاقة ربط حساب جديد: مزوّد المفاتيح يفتح لوحة الإنشاء، ومزوّد OAuth يفتح صفحة المزوّد. المزوّد الذي يديره تطبيق لا يظهر هنا.') },
   render: () => ({ components: { IntegrationProvidersCard }, template: '<div class="max-w-2xl"><IntegrationProvidersCard /></div>' }),
 } satisfies Meta<typeof IntegrationProvidersCard>
 export default meta

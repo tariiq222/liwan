@@ -169,7 +169,8 @@ class AppointmentBookingController(http.Controller):
     def cancel_booking(self, booking_id, **payload):
         booking = get_company_booking(booking_id)
         settings = self._settings()
-        parsed = parse_booking_cancel(payload, settings)
+        required = request.env['liwan.appointment.reason']._liwan_cancel_reason_required(request.env.company, settings)
+        parsed = parse_booking_cancel(payload, required=required)
         require_open_booking(booking)
         self._require_modifiable(booking, None)
         if parsed['reason_id']:

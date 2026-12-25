@@ -322,3 +322,25 @@ function colourDistance(first: string, second: string): number {
   const [a, b] = [channels(first), channels(second)]
   return Math.hypot(...a.map((channel, i) => channel - b[i]!))
 }
+
+describe('soft icon tile tints', () => {
+  const TINTS = ['ink', 'indigo', 'emerald', 'coral', 'blue', 'teal', 'violet', 'amber', 'sky'] as const
+
+  it('keeps every light tint pair at >= 4.5:1 and every dark fg at >= 4.5:1 on #262a33', () => {
+    const light = declarations(ruleBodies(sheet('tokens.css'), ':root'))
+    const dark = declarations(ruleBodies(sheet('tokens.css'), '.dark'))
+    for (const tint of TINTS) {
+      const lightBg = light.get(`--liwan-tint-${tint}-bg`)
+      const lightFg = light.get(`--liwan-tint-${tint}-fg`)
+      expect(lightBg, `light --liwan-tint-${tint}-bg`).toBeDefined()
+      expect(lightFg, `light --liwan-tint-${tint}-fg`).toBeDefined()
+      expect(contrastRatio(lightFg!, lightBg!), `light ${tint} (${lightFg} on ${lightBg})`).toBeGreaterThanOrEqual(4.5)
+
+      const darkBg = dark.get(`--liwan-tint-${tint}-bg`)
+      const darkFg = dark.get(`--liwan-tint-${tint}-fg`)
+      expect(darkBg, `dark --liwan-tint-${tint}-bg`).toBeDefined()
+      expect(darkFg, `dark --liwan-tint-${tint}-fg`).toBeDefined()
+      expect(contrastRatio(darkFg!, '#262a33'), `dark ${tint} (${darkFg} on #262a33)`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+})

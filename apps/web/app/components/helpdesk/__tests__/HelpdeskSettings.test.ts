@@ -214,6 +214,16 @@ describe('Helpdesk settings sections structure', () => {
       { id: 6, name: 'فريق قديم', sequence: 20, active: false, leader_id: null, calendar_id: null, member_ids: [] },
     ]
     const stub = {}
+    const makeDomain = (pages: string[]) => ({
+      title: Vue.computed(() => pages.length > 1 ? 'settings.domains.customer-support.title' : 'nav.helpdesk'),
+      description: Vue.computed(() => 'settings.domains.customer-support.description'),
+      hasPage: (id: string) => pages.includes(id),
+      pageTarget: (id: string) => `/settings/apps/${id}`,
+      buildTabs: (defs: Array<{ id: string; labelKey: string; to: unknown; visible: boolean; active: boolean }>) => {
+        const visible = defs.filter(def => def.visible)
+        return visible.length < 2 ? [] : visible.map(def => ({ key: `settings-domain-tab-${def.id}`, label: def.labelKey, to: def.to, active: def.active }))
+      },
+    })
     const { state, stop } = mountSfc(settingsPageFile, {
       HelpdeskIntakesSection: stub,
       HelpdeskPolicyCard: stub,
@@ -222,7 +232,8 @@ describe('Helpdesk settings sections structure', () => {
       HelpdeskStagesSection: stub,
       HelpdeskTeamsSection: stub,
       HelpdeskValueListSection: stub,
-      useSettingsPage: () => ({ parts: Vue.ref([]) }),
+      useSettingsDomain: () => makeDomain(['inbox', 'helpdesk']),
+      useSettingsPage: () => ({ parts: Vue.ref([]), shows: () => true, tabItems: Vue.ref([]), inTab: () => true }),
       useAccess: () => ({ can: (cap: string) => cap === 'helpdesk.settings.read' && readable }),
       useHelpdeskSettings: (enabled?: () => boolean) => {
         if (enabled) settingsEnabled.push(enabled)
@@ -245,6 +256,14 @@ describe('Helpdesk settings sections structure', () => {
       expect(settingsEnabled[0]!()).toBe(true)
       expect(state.activeStages).toEqual([stages[0]])
       expect(state.activeTeams).toEqual([teams[0]])
+      expect(state.domainTabs).toEqual([
+        { key: 'settings-domain-tab-inbox', label: 'settings.domains.customer-support.tabs.inbox', to: '/settings/apps/inbox', active: false },
+        { key: 'settings-domain-tab-helpdesk', label: 'settings.domains.customer-support.tabs.helpdesk', to: '/settings/apps/helpdesk', active: true },
+      ])
+      expect(source).toContain('v-show="inTab(\'teams\')"')
+      expect(source).toContain('v-show="inTab(\'sla\')"')
+      expect(source).toContain('v-show="inTab(\'policy\')"')
+      expect(source).toContain(':variant="domainTabs.length ? \'pill\' : \'underline\'"')
     } finally {
       stop()
     }

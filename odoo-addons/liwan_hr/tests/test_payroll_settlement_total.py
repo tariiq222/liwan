@@ -66,7 +66,7 @@ class TestSettlementTotal(PayrollCase):
         """The award and encashment of this leaver do not cover the deductions the officer enters."""
         self._login(self.officer)
         res = self.api('PUT', f'{EOS}/{self.leaver.id}/settlement', json={
-            'case': 'resignation', 'open_deductions': 100000,
+            'case': 'resignation', 'open_deductions': 100000, 'revision': self.settlement_revision(self.leaver),
         })
         self.assertEqual(res.status_code, 422, res.text)
         self.assertEqual(res.json()['code'], 'settlement_negative')
@@ -77,11 +77,11 @@ class TestSettlementTotal(PayrollCase):
         """The refusal never leaves a negative row behind: the draft the officer already saved stays as it was."""
         self._login(self.officer)
         saved = self.api('PUT', f'{EOS}/{self.leaver.id}/settlement', json={
-            'case': 'resignation', 'open_deductions': 300,
+            'case': 'resignation', 'open_deductions': 300, 'revision': 0,
         })
         self.assertEqual(saved.status_code, 200, saved.text)
         res = self.api('PUT', f'{EOS}/{self.leaver.id}/settlement', json={
-            'case': 'resignation', 'open_deductions': 100000,
+            'case': 'resignation', 'open_deductions': 100000, 'revision': self.settlement_revision(self.leaver),
         })
         self.assertEqual(res.status_code, 422, res.text)
         stored = self.Settlement.search([('employee_id', '=', self.leaver.id)])

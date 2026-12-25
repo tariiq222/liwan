@@ -110,6 +110,17 @@ def _cancel_reasons(booking):
     return [{'id': reason.id, 'name': reason.name} for reason in reasons]
 
 
+def _cancel_reason_required(booking, settings):
+    return booking.env['liwan.appointment.reason']._liwan_cancel_reason_required(booking.type_id.company_id, settings)
+
+
+def _dump_guest(booking, settings=None):
+    settings = settings or _settings(booking)
+    required = _cancel_reason_required(booking, settings)
+    reasons = _cancel_reasons(booking) if required else []
+    return dump_guest_booking(booking, settings, reasons, fields.Datetime.now(), cancel_reason_required=required)
+
+
 def _require_modifiable(booking, now, field=None):
     if not is_modifiable(booking, now):
         raise ApiError(422, 'invalid', 'the modification deadline of this booking has passed', field=field)
@@ -117,7 +128,7 @@ def _require_modifiable(booking, now, field=None):
 
 @_answered
 def _view_booking(booking):
-    return dump_guest_booking(booking, _settings(booking), _cancel_reasons(booking), fields.Datetime.now())
+    return _dump_guest(booking)
 
 
 @_answered
@@ -148,7 +159,7 @@ def _schedule(booking, payload):
     with slot_conflicts():
         booking.write({'start': start})
     confirm_on_schedule(booking)
-    return dump_guest_booking(booking, settings, _cancel_reasons(booking), fields.Datetime.now())
+    return _dump_guest(booking, settings)
 
 
 @_answered
@@ -158,13 +169,13 @@ def _confirm(booking):
         raise ApiError(422, 'invalid', 'this booking does not wait for your confirmation')
     _require_modifiable(booking, fields.Datetime.now())
     confirm_attendance(booking)
-    return dump_guest_booking(booking, _settings(booking), _cancel_reasons(booking), fields.Datetime.now())
+    return _dump_guest(booking)
 
 
 @_answered
 def _cancel(booking, payload):
     settings = _settings(booking)
-    parsed = parse_guest_cancel(payload, settings)
+    parsed = parse_guest_cancel(payload, required=_cancel_reason_required(booking, settings))
     _require_modifiable(booking, fields.Datetime.now())
     if parsed['reason_id'] is not None:
         reason = booking.env['liwan.appointment.reason'].search([
@@ -175,7 +186,7 @@ def _cancel(booking, payload):
             raise ApiError(422, 'invalid', 'unknown cancel reason for this company', field='reason_id')
         booking.write({'liwan_cancel_reason_id': reason.id})
     booking.action_cancel()
-    return dump_guest_booking(booking, settings, _cancel_reasons(booking), fields.Datetime.now())
+    return _dump_guest(booking, settings)
 
 
 class AppointmentGuestController(http.Controller):
