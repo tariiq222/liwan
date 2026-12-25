@@ -93,6 +93,7 @@ export function useNav(identity: AccessIdentity): NavItem[] {
   const internalAccess = (item: NavItem) => {
     const feature = featureForRailModule(item.module)
     return Array.isArray(identity?.capabilities) && feature !== undefined && hasFeature(identity, feature)
+      && canReachPath(identity, item.to)
   }
   return allNavItems().filter((item) => {
     if (item.rootOnly && !isRootCompanySession(identity)) return false

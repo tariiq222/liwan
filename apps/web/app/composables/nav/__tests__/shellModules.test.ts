@@ -3,6 +3,9 @@ import { allNavItems, contextLinksForModule, featureForRailModule, hidePinnedNew
 import { activeManifests, appManifests, withManifests } from '../../../modules/manifests'
 import type { AppManifest } from '../../../modules/types'
 import { activeShellModule } from '../activeRoute'
+import { visibleCommands } from '../paletteModel'
+import { coreCounts } from '../../../modules/surfaces'
+import { canReachPath } from '../../../utils/accessPolicy'
 
 const employee = { role: 'employee', capabilities: ['pmo.tasks.read', 'pmo.projects.read', 'meetings.read', 'hr.employees.read', 'hr.departments.read', 'documents.items.read'] }
 const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.users.read', 'access.roles.read', 'access.audit.read', 'settings.branding.manage'] }
@@ -14,6 +17,22 @@ describe('capability-based navigation', () => {
     const ids = (role: string) => contextLinksForModule('hr', { role, capabilities }, '/hr/leave').map(link => link.id)
     expect(ids('admin')).toContain('new-allocation')
     expect(ids('vendor')).not.toContain('new-allocation')
+  })
+  it('offers a vendor support account no chat entry, but keeps the chat settings', () => {
+    const capabilities = ['chat.settings.manage']
+    const offered = (role: string) => {
+      const identity = { role, capabilities }
+      return {
+        nav: useNav(identity).filter(item => item.module === 'chat').map(item => item.to),
+        rail: visibleShellModules(identity).map(module => module.id).includes('chat'),
+        links: contextLinksForModule('chat', identity, '/chat').map(link => link.id),
+        commands: visibleCommands(identity).map(command => command.id).filter(id => id.startsWith('chat.')),
+        counts: coreCounts().filter(entry => canReachPath(identity, entry.to)).map(entry => entry.id).includes('chat'),
+        settings: visibleSettingsPages(identity).map(({ page }) => page.id).includes('chat'),
+      }
+    }
+    expect(offered('vendor')).toEqual({ nav: [], rail: false, links: [], commands: [], counts: false, settings: true })
+    expect(offered('employee')).toEqual({ nav: ['/chat'], rail: true, links: ['new-chat', 'chat'], commands: ['chat.new-conversation'], counts: true, settings: true })
   })
   it('has no links before authenticated capabilities arrive', () => {
     expect(useNav(undefined)).toEqual([])
