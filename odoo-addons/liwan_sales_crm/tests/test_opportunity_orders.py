@@ -53,6 +53,13 @@ class TestOpportunityQuotation(SalesCrmCase):
             self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
             self.assertFalse(order.user_id)
 
+    def test_support_follows_no_quotation_of_a_lead(self):
+        support = self.make_support()
+        order = self.env['sale.order'].browse(self.from_lead(support, self.lead(self.seller))['id'])
+        self.assertNotIn(support.partner_id, order.message_partner_ids)
+        self.patch_order(support, order.id, {'customer_id': self.party('Another customer').id})
+        self.assertNotIn(support.partner_id, order.message_partner_ids)
+
     def test_the_quotation_can_then_be_edited_like_any_other(self):
         lead = self.lead(self.seller)
         order_id = self.from_lead(self.seller, lead)['id']

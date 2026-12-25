@@ -86,6 +86,17 @@ class TicketQuotationTest(SalesWriteCase):
             refused = self.api('POST', url, json={**body, 'salesperson_id': salesperson})
             self.assertEqual((refused.status_code, refused.json()['field']), (422, 'salesperson_id'), refused.text)
 
+    def test_support_follows_no_quotation_of_a_ticket(self):
+        support = self.make_support()
+        created = self.as_user(support).api('POST', f'/api/v1/helpdesk/tickets/{self.ticket().id}/quotations', json={
+            'lines': [{'kind': 'product', 'product_id': self.plain.id, 'quantity': 1}],
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        order = self.env['sale.order'].browse(created.json()['id'])
+        self.assertNotIn(support.partner_id, order.message_partner_ids)
+        self.patch_order(support, order.id, {'customer_id': self.party('Another customer').id})
+        self.assertNotIn(support.partner_id, order.message_partner_ids)
+
     def test_a_ticket_without_a_customer_and_a_closed_one_take_no_quotation(self):
         self.as_user(self.agent)
         bare = self.ticket()

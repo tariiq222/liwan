@@ -307,6 +307,15 @@ class TestOpportunityMeetings(LiwanCrmCase):
         self.assertEqual(event.partner_ids, (self.rep | self.rep2 | manager).partner_id)
         self.assertIn(manager.partner_id, event.attendee_ids.partner_id)
 
+    def test_support_follows_no_meeting_of_a_lead_and_no_event_of_it(self):
+        support = self.make_support()
+        self.as_user(support)
+        created = self.create(self.lead, start_datetime='2026-11-20T09:00:00Z', end_datetime='2026-11-20T10:00:00Z')
+        self.assertEqual(created.status_code, 201, created.text)
+        meeting = self.env['liwan.meeting.minute'].browse(created.json()['id'])
+        self.assertTrue(meeting.calendar_event_id)
+        self.assertNotIn(support.partner_id, meeting.message_partner_ids | meeting.calendar_event_id.message_partner_ids)
+
     def test_each_closed_feature_refuses_both_routes(self):
         for key in ('crm.enabled', 'meetings.enabled'):
             with self.subTest(feature=key):

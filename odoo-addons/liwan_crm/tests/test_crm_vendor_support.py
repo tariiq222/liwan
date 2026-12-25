@@ -188,6 +188,34 @@ class TestCrmVendorSupport(CrmSupportCase):
                 )
         self.assertFalse(self.env['liwan.crm.settings'].with_company(self.company)._liwan_current())
 
+    def test_support_follows_no_opportunity(self):
+        for user, phone, follows in ((self.support, '0501234567', False), (self.agent, '0501234568', True)):
+            with self.subTest(user=user.login):
+                created = self.call_as(user, 'POST', URL, {'contact_name': 'Followed', 'phone': phone})
+                self.assertEqual(created.status_code, 200, created.text)
+                lead = self.env['crm.lead'].browse(created.json()['id'])
+                self.assertEqual(user.partner_id in lead.message_partner_ids, follows)
+
+    def test_support_follows_no_customer_it_creates_and_no_opportunity_it_edits(self):
+        lead = self.make_lead(self.agent, phone='+966501234567')
+        self.as_user(self.support)
+        for method, path, body in (
+            ('PATCH', '', {'contact_name': 'Corrected', 'stage_id': self.env['crm.stage'].search([('is_won', '=', False)], limit=1).id}),
+            ('POST', '/assign', {'user_id': self.agent2.id}),
+            ('POST', '/calls', {'outcome_id': self.env.ref('liwan_crm.outcome_no_answer').id}),
+            ('POST', '/customer', {'create_new': True}),
+        ):
+            with self.subTest(path=path or method):
+                answered = self.api(method, f'{URL}/{lead.id}{path}', body)
+                self.assertEqual(answered.status_code, 200, answered.text)
+                self.assertNotIn(self.support.partner_id, lead.message_partner_ids)
+        self.assertTrue(lead.partner_id)
+        self.assertNotIn(self.support.partner_id, lead.partner_id.message_partner_ids)
+        self.assertNotIn(self.support.partner_id, lead.phonecall_ids.message_partner_ids)
+        own = self.make_lead(self.agent, phone='+966501234568')
+        self.assertEqual(self.call_as(self.manager, 'POST', f'{URL}/{own.id}/customer', {'create_new': True}).status_code, 200)
+        self.assertIn(self.manager.partner_id, own.partner_id.message_partner_ids)
+
     def test_without_support_access_the_login_is_refused(self):
         self.set_support_access(False)
         with self.assertRaises(AccessDenied):
