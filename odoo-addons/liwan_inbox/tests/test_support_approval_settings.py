@@ -95,9 +95,13 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
         self.env.flush_all()
         self.assert_approval_refused_in_orm(lambda: as_support.write(leave))
         self.env.invalidate_all()
-        self.assertEqual(self.department.with_context(active_test=False).member_ids, support | self.agent2)
-        self.department.member_ids = support | self.agent
+        everybody = self.department.with_context(active_test=False)
+        self.assertEqual(everybody.member_ids, support | self.agent2)
+        # Without that context the write would leave the disabled member in, and the form below would remove them too.
+        everybody.member_ids = support | self.agent
         self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual(everybody.member_ids, support | self.agent)
         left = self.api('PATCH', path, {'member_ids': self.agent.ids})
         self.assertEqual(left.status_code, 200, left.text)
         self.env.invalidate_all()
