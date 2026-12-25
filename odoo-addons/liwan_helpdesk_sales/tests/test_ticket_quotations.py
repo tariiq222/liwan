@@ -82,8 +82,9 @@ class TicketQuotationTest(SalesWriteCase):
             self.assertFalse(order.user_id)
         named = self.api('POST', url, json={**body, 'salesperson_id': self.agent.id})
         self.assertEqual((named.status_code, named.json()['salesperson']['id']), (200, self.agent.id), named.text)
-        refused = self.api('POST', url, json={**body, 'salesperson_id': support.id})
-        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'salesperson_id'), refused.text)
+        for salesperson in (support.id, str(support.id), [str(support.id)]):
+            refused = self.api('POST', url, json={**body, 'salesperson_id': salesperson})
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, 'salesperson_id'), refused.text)
 
     def test_a_ticket_without_a_customer_and_a_closed_one_take_no_quotation(self):
         self.as_user(self.agent)

@@ -78,8 +78,9 @@ class TicketTasksTest(LiwanHelpdeskCase):
         support = self.make_support()
         self.as_user(self.agent)
         ticket_id = self.ticket_body()['id']
-        refused = self.task(ticket_id, assignees=[self.agent.id, support.id])
-        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
+        for named in ([self.agent.id, support.id], str(support.id), [str(support.id)]):
+            refused = self.task(ticket_id, assignees=named)
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
         self.assertEqual(self.as_user(support).task(ticket_id).status_code, 403)
         self.assertFalse(self.env['project.task'].search([('liwan_helpdesk_ticket_id', '=', ticket_id)]))
 

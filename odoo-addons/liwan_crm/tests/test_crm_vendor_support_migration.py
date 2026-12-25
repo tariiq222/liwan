@@ -139,6 +139,60 @@ class TestCrmVendorSupportMigration(LiwanCrmCase):
         for lead in (self.won_lead, self.lost_lead, self.agents_lead):
             self.assertFalse(self.bell_rows(self.manager, lead, 'crm.needs_manager'))
 
+    def branch(self):
+        """A branch of the superuser's company with a CRM manager who works there alone."""
+        company = self.env['res.company'].create({'name': 'CRM branch', 'parent_id': self.company.id})
+        self.support.company_ids = [Command.link(company.id)]
+        manager = new_test_user(
+            self.env, login='crm_branch_manager', name='Branch manager', groups='liwan_core.group_employee',
+            company_id=company.id, company_ids=[Command.set(company.ids)],
+        )
+        self.env['liwan.access.service']._liwan_replace_assignments(manager, [{
+            'role_id': self.env.ref('liwan_crm.role_crm_manager').id, 'company_id': company.id,
+        }])
+        return company, manager
+
+    def test_the_migration_tells_the_managers_of_the_leads_own_company(self):
+        branch, manager = self.branch()
+        self.set_settings(branch, distribution_mode='manual')
+        lead = self.make_lead(self.support, branch, contact_name='Of the branch')
+        for mode in ('delegated', 'isolated'):
+            with self.subTest(mode=mode):
+                self.company.liwan_branch_access_mode = mode
+                lead.write({'user_id': self.support.id, 'company_id': branch.id})
+                told = self.bell_rows(manager, lead, 'crm.needs_manager')
+                self.migrate()
+                self.assertEqual((lead.user_id.ids, lead.company_id), ([], branch))
+                self.assertEqual(len(self.bell_rows(manager, lead, 'crm.needs_manager') - told), 1)
+                self.assertFalse(self.bell_rows(self.manager, lead, 'crm.needs_manager'))
+
+    def move(self, record):
+        """Give RECORD to another company behind the back of what names it, as a later change of it does."""
+        self.env.flush_all()
+        self.env.cr.execute(f'UPDATE {record._table} SET company_id = %s WHERE id = %s', [self.other_company.id, record.id])
+        self.env.invalidate_all()
+
+    def test_an_opportunity_whose_customer_and_team_moved_never_stops_the_migration(self):
+        customer = self.env['res.partner'].create({'name': 'Moved customer'})
+        team = self.env['crm.team'].create({'name': 'Moved team', 'company_id': self.company.id})
+        lead = self.make_lead(self.support, contact_name='Two companies', partner_id=customer.id, team_id=team.id)
+        # Its creation is over: what the migration changes is logged as a change.
+        self.env.cr.precommit.run()
+        self.move(customer)
+        self.move(team)
+        for _run in range(2):
+            self.migrate()
+            self.assertEqual((lead.user_id.ids, lead.company_id, lead.team_id, lead.partner_id), ([], self.company, team, customer))
+        self.assertIn(self.support.name, lead.message_ids.tracking_value_ids.mapped('old_value_char'))
+
+    def test_an_intake_whose_team_moved_never_stops_the_migration(self):
+        team = self.env['crm.team'].create({'name': 'Moved team', 'company_id': self.company.id})
+        self.intake.team_id = team
+        self.move(team)
+        for _run in range(2):
+            self.migrate()
+            self.assertEqual((self.intake.user_id.ids, self.intake.team_id), ([], team))
+
     def test_a_pool_that_named_support_alone_never_opens_to_every_agent(self):
         self.agent2.active = False
         for pool in (self.support, self.support | self.agent2):

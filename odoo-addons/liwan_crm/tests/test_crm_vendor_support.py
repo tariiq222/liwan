@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from base64 import b64encode
 from datetime import datetime
 from unittest.mock import patch
 
@@ -96,6 +97,32 @@ class TestCrmVendorSupport(CrmSupportCase):
                 assigned = self.api('POST', f'{URL}/{lead.id}/assign', {'user_id': self.support.id})
                 self.assertEqual((assigned.status_code, assigned.json()['field']), (422, 'user_id'), assigned.text)
         self.assertEqual(lead.user_id, self.agent)
+
+    def test_support_named_by_text_is_refused_like_its_id(self):
+        lead = self.make_lead(self.agent)
+        self.set_settings(distribution_mode='on_import')
+        intake = {'name': 'Site', 'source_id': self.env['utm.source'].search([], limit=1).id}
+        batch = {
+            'file_name': 'leads.csv', 'content_base64': b64encode(b'Name,Phone\nSara,0501234567').decode(),
+            'mapping': {'name': 'Name', 'phone': 'Phone'}, 'source_id': intake['source_id'],
+        }
+        settings = self.call_as(self.manager, 'GET', SETTINGS).json()
+        for named in (self.support.id, str(self.support.id), [str(self.support.id)]):
+            pool = named if isinstance(named, list) else [named]
+            for method, path, body, field in (
+                ('POST', URL, {'contact_name': 'Named', 'phone': '0501234567', 'user_id': named}, 'user_id'),
+                ('POST', f'{URL}/{lead.id}/assign', {'user_id': named}, 'user_id'),
+                ('POST', '/api/v1/crm/intakes', {**intake, 'user_id': named}, 'user_id'),
+                ('POST', '/api/v1/crm/imports/preview', {**batch, 'user_id': named}, 'user_id'),
+                ('PATCH', SETTINGS, {
+                    'revision': settings['revision'], 'values': {'distribution_user_ids': pool},
+                }, 'distribution_user_ids'),
+            ):
+                with self.subTest(named=named, method=method, path=path):
+                    refused = self.api(method, path, body)
+                    self.assertEqual((refused.status_code, refused.json().get('field')), (422, field), refused.text)
+        self.assertEqual(lead.user_id, self.agent)
+        self.assertFalse(self.env['crm.lead.intake'].search([('user_id', '=', self.support.id)]))
 
     def test_what_support_creates_goes_to_the_distribution(self):
         self.set_settings(distribution_mode='round_robin', distribution_user_ids=[Command.set(self.agent.ids)])

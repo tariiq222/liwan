@@ -169,12 +169,13 @@ class CrmLeadFlow(models.Model):
     def _liwan_release_agent(self):
         """Take the opportunities back from their agents, to the pool until the distribution assigns them.
 
-        The company is written with the agent: stock blanks the company of an opportunity left
-        without an assignee when its team has no company, or when it has no team and no partner of
-        that company.
+        The company is kept as it is: stock blanks the company of an opportunity left without an
+        assignee when its team has no company, or when it has no team and no partner of that company.
+        It is not written with the agent, because that write also judges the stored customer and team,
+        and fails an opportunity whose customer has moved to another company since.
         """
-        for lead in self.with_context(mail_auto_subscribe_no_notify=True):
-            lead.write({'user_id': False, 'company_id': lead.company_id.id})
+        with self.env.protecting([self._fields['company_id']], self):
+            self.with_context(mail_auto_subscribe_no_notify=True).write({'user_id': False})
 
     def _liwan_first_stage(self):
         """The stage a new or restarted opportunity starts in: the company's chosen start stage when

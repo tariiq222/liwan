@@ -109,6 +109,18 @@ class TestTelephonyVendorSupport(LiwanTelephonyCase):
                 )
         self.assertFalse(self.env['liwan.telephony.extension'].search([('user_id', '=', self.support.id)]))
 
+    def test_support_named_by_text_is_refused_like_its_id(self):
+        self.sign_in(self.manager, MANAGER_PASSWORD)
+        for named in (self.support.id, str(self.support.id), [str(self.support.id)]):
+            with self.subTest(named=named):
+                self.refused(self.api('POST', EXTENSIONS, {'number': '1003', 'userId': named}), 'userId')
+                self.refused(self.api('PATCH', f'{EXTENSIONS}/{self.spare_extension.id}', {'userId': named}), 'userId')
+                recipients = named if isinstance(named, list) else [named]
+                body = {**self.schedule_body(self.manager), 'recipientIds': [self.manager.id, *recipients]}
+                self.refused(self.api('POST', SCHEDULES, body), 'recipientIds')
+        self.assertFalse(self.env['liwan.telephony.extension'].search([('user_id', '=', self.support.id)]))
+        self.assertFalse(self.env['liwan.telephony.report.schedule'].search([]))
+
     def test_support_is_no_report_recipient(self):
         self.sign_in(self.manager, MANAGER_PASSWORD)
         offered = [item['id'] for item in self.api('GET', f'{SCHEDULES}/recipients').json()['items']]

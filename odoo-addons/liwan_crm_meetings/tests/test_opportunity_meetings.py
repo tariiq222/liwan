@@ -85,6 +85,27 @@ class TestOpportunityMeetings(LiwanCrmCase):
             self.assertEqual((refused.status_code, refused.json()['field']), (422, 'organizer_id'), refused.text)
             self.assertFalse(self.env['liwan.meeting.minute'].search([('lead_id', '=', lead.id)]))
 
+    def test_support_named_by_text_is_refused_like_its_id(self):
+        support = self.make_support()
+        named = str(support.id)
+        self.as_rep()
+        for field, value in (
+            ('secretary_id', support.id), ('secretary_id', named), ('secretary_id', [named]),
+            ('attendee_ids', support.id), ('attendee_ids', named), ('attendee_ids', [support.id]),
+            ('attendee_ids', [named]), ('attendee_ids', [str(self.rep2.id), named]),
+        ):
+            with self.subTest(field=field, value=value):
+                refused = self.create(self.lead, **{field: value})
+                self.assertEqual((refused.status_code, refused.json()['field']), (422, field), refused.text)
+                self.assertEqual(refused.json()['details'], {'reason': 'crm_meeting_person_not_eligible'})
+        self.assertFalse(self.env['liwan.meeting.minute'].search([('lead_id', '=', self.lead.id)]))
+        # The meetings application reads text ids, so one of another person still passes, and one that is no id does not.
+        created = self.create(self.lead, secretary_id=str(self.rep2.id), attendee_ids=[str(self.rep2.id)])
+        self.assertEqual(created.status_code, 201, created.text)
+        for field, value in (('secretary_id', 'x'), ('attendee_ids', ['x']), ('attendee_ids', [None])):
+            refused = self.create(self.lead, **{field: value})
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, field), refused.text)
+
     def test_support_takes_no_part_in_a_meeting_of_a_lead(self):
         support = self.make_support()
         for user in (self.rep, support):
@@ -102,6 +123,7 @@ class TestOpportunityMeetings(LiwanCrmCase):
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)
         migration.migrate(self.env.cr, '19.0.1.0.0')
+        self.env.cr.precommit.run()
         self.env.invalidate_all()
 
     def test_the_migration_takes_support_out_of_the_open_meetings_of_a_lead(self):
@@ -128,6 +150,120 @@ class TestOpportunityMeetings(LiwanCrmCase):
             self.assertNotIn(support.partner_id, event.partner_ids | event.message_partner_ids)
             for kept in (done, unlinked):
                 self.assertEqual((kept.secretary_id, kept.attendee_ids), (support, self.rep2 | support), kept.name)
+
+    def held_meeting(self, support, organizer=None, state='draft', company=None, **values):
+        """A meeting of an opportunity where support is the secretary, an attendee and the responsible of a recommendation."""
+        company = company or self.company
+        lead = self.make_lead(company=company)
+        meeting = self.env['liwan.meeting.minute'].with_company(company).create({
+            'name': 'Held', 'meeting_date': '2026-11-20', 'lead_id': lead.id, 'company_id': company.id,
+            'organizer_id': (organizer or self.rep).id, 'secretary_id': support.id,
+            'attendee_ids': [Command.set((self.rep2 | support).ids)],
+            'resolution_ids': [
+                Command.create({'name': name, 'responsible_id': user.id, 'deadline': '2026-12-01'})
+                for name, user in (('Of support', support), ('Of the attendee', self.rep2))
+            ],
+            **values,
+        })
+        for step in {'done': ('confirmed', 'done')}.get(state, (state,)):
+            if step != 'draft':
+                meeting.state = step
+        self.env.cr.precommit.run()
+        return meeting
+
+    def people(self, meeting):
+        """Who organizes, writes and attends MEETING, and who answers for its two recommendations, archived people included."""
+        meeting = meeting.with_context(active_test=False)
+        return (
+            meeting.organizer_id, meeting.secretary_id, meeting.attendee_ids,
+            meeting.resolution_ids.sorted('id').mapped(lambda resolution: resolution.responsible_id.id),
+        )
+
+    def assert_migrated_once(self, meeting, expected):
+        """The migration leaves MEETING with the EXPECTED people, and a second run changes and logs nothing."""
+        self.migrate()
+        self.assertEqual(self.people(meeting), expected)
+        log = meeting.message_ids | meeting.resolution_ids.message_ids
+        self.migrate()
+        self.assertEqual(self.people(meeting), expected)
+        self.assertEqual(meeting.message_ids | meeting.resolution_ids.message_ids, log)
+
+    def test_the_organizer_takes_over_the_recommendations_of_support(self):
+        support, nobody = self.make_support(), self.env['res.users']
+        schedule = {'start_datetime': '2026-11-20 09:00:00', 'end_datetime': '2026-11-20 10:00:00'}
+        for state, values in (('draft', schedule), ('confirmed', {})):
+            with self.subTest(state=state):
+                meeting = self.held_meeting(support, state=state, **values)
+                finished = meeting.resolution_ids.sorted('id')[0]
+                finished.state = 'done'
+                self.assert_migrated_once(meeting, (self.rep, nobody, self.rep2, [self.rep.id, self.rep2.id]))
+                self.assertEqual((meeting.state, finished.state), (state, 'done'))
+                for record in (meeting, finished):
+                    self.assertIn(support.name, record.message_ids.tracking_value_ids.mapped('old_value_char'))
+                event = meeting.calendar_event_id
+                self.assertEqual(event.partner_ids, ((self.rep | self.rep2) if values else nobody).partner_id)
+                self.assertEqual(event.attendee_ids.partner_id, event.partner_ids)
+
+    def test_a_recommendation_of_support_in_a_meeting_it_organizes_stays_with_it(self):
+        support = self.make_support()
+        meeting = self.held_meeting(
+            support, organizer=support, start_datetime='2026-11-20 09:00:00', end_datetime='2026-11-20 10:00:00',
+        )
+        nobody = self.env['res.users']
+        self.assert_migrated_once(meeting, (support, nobody, self.rep2, [support.id, self.rep2.id]))
+        self.assertEqual(meeting.calendar_event_id.partner_ids, (support | self.rep2).partner_id)
+
+    def test_a_recommendation_of_support_in_a_meeting_without_an_organizer_keeps_its_place(self):
+        support, nobody = self.make_support(), self.env['res.users']
+        superuser = self.env.ref('base.user_root')
+        held, free, filled = (self.held_meeting(support) for _index in range(3))
+        free.resolution_ids.filtered(lambda resolution: resolution.responsible_id == support).unlink()
+        self.env.flush_all()
+        # The column refuses it today; a database whose constraint could not be set may still hold one.
+        self.env.cr.execute('ALTER TABLE liwan_meeting_minute ALTER COLUMN organizer_id DROP NOT NULL')
+        self.env.cr.execute('UPDATE liwan_meeting_minute SET organizer_id = NULL WHERE id = ANY(%s)', [(held | free).ids])
+        # What Odoo makes of an empty organizer while it loads the addon, before the script runs.
+        self.env.cr.execute('UPDATE liwan_meeting_minute SET organizer_id = %s WHERE id = %s', [superuser.id, filled.id])
+        self.env.invalidate_all()
+        self.assert_migrated_once(held, (nobody, support, self.rep2 | support, [support.id, self.rep2.id]))
+        self.assert_migrated_once(filled, (superuser, support, self.rep2 | support, [support.id, self.rep2.id]))
+        self.assert_migrated_once(free, (nobody, nobody, self.rep2, [self.rep2.id]))
+
+    def test_a_closed_meeting_keeps_support_and_its_recommendations(self):
+        support = self.make_support()
+        for state in ('done', 'cancelled'):
+            for organizer in (self.rep, support):
+                with self.subTest(state=state, organizer=organizer.login):
+                    meeting = self.held_meeting(support, organizer=organizer, state=state)
+                    self.assert_migrated_once(
+                        meeting, (organizer, support, self.rep2 | support, [support.id, self.rep2.id]),
+                    )
+
+    def test_people_who_left_never_stop_the_migration(self):
+        """An ordinary write of these meetings fails on somebody else: an archived person, one who left the company, a
+        responsible person outside the meeting, a company the superuser does not belong to."""
+        support, nobody = self.make_support(), self.env['res.users']
+        support.company_ids = [Command.link(self.other_company.id)]
+        (self.rep | self.rep2).company_ids = [Command.link(self.other_company.id)]
+        schedule = {'start_datetime': '2026-11-20 09:00:00', 'end_datetime': '2026-11-20 10:00:00'}
+        meetings = self.held_meeting(support, **schedule) | self.held_meeting(support, company=self.other_company, **schedule)
+        outside = self.held_meeting(support, secretary_id=False)
+        self.env.flush_all()
+        self.env.cr.execute(
+            'DELETE FROM liwan_meeting_attendee_rel WHERE meeting_id = %s AND user_id = ANY(%s)',
+            [outside.id, (support | self.rep2).ids],
+        )
+        self.env.cr.execute('UPDATE res_users SET active = false WHERE id = %s', [self.rep2.id])
+        self.env.cr.execute(
+            'DELETE FROM res_company_users_rel WHERE user_id = %s OR (user_id = %s AND cid = %s)',
+            [self.rep.id, self.env.ref('base.user_root').id, self.other_company.id],
+        )
+        self.env.invalidate_all()
+        self.env.registry.clear_cache()
+        for meeting in meetings:
+            self.assert_migrated_once(meeting, (self.rep, nobody, self.rep2, [self.rep.id, self.rep2.id]))
+            self.assertNotIn(support.partner_id, meeting.calendar_event_id.with_context(active_test=False).partner_ids)
+        self.assert_migrated_once(outside, (self.rep, nobody, nobody, [self.rep.id, self.rep2.id]))
 
     def test_each_closed_feature_refuses_both_routes(self):
         for key in ('crm.enabled', 'meetings.enabled'):

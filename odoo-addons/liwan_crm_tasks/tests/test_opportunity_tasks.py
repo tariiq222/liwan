@@ -80,8 +80,9 @@ class TestOpportunityTasks(LiwanCrmCase):
     def test_support_is_no_assignee_of_an_opportunity_task_and_creates_none(self):
         support = self.make_support()
         lead = self.make_lead(self.agent)
-        refused = self.create(self.agent, lead, assignees=[self.agent.id, support.id])
-        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
+        for named in ([self.agent.id, support.id], str(support.id), [str(support.id)]):
+            refused = self.create(self.agent, lead, assignees=named)
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
         self.assertEqual(self.create(support, lead).status_code, 403)
         self.assertFalse(self.env['project.task'].search([('lead_id', '=', lead.id)]))
 

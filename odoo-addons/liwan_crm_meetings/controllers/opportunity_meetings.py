@@ -6,6 +6,7 @@ from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     parse_page,
+    parse_positive_int,
     requires_capability,
     requires_feature,
 )
@@ -26,11 +27,15 @@ PEOPLE_FIELDS = ('secretary_id', 'attendee_ids')
 
 
 def _refuse_support(body):
-    """422 on the first field of BODY that names vendor support; the meetings application checks everything else."""
+    """422 on the first field of BODY that names vendor support; the meetings application checks everything else.
+
+    An id is read as that application reads it, so one sent as text names the same person.
+    """
     support_ids = request.env['liwan.access.service']._liwan_vendor_support_users().ids
     for field in PEOPLE_FIELDS:
         value = body.get(field)
-        if any(user_id in support_ids for user_id in (value if isinstance(value, list) else [value])):
+        named = value if isinstance(value, list) else [value]
+        if any(parse_positive_int(user_id, field) in support_ids for user_id in named if user_id is not None):
             raise ApiError(
                 422, 'invalid', 'vendor support takes no part in a meeting', field=field,
                 details={'reason': 'crm_meeting_person_not_eligible'},

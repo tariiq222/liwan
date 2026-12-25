@@ -16,6 +16,14 @@ def _release_pools(env, support):
     ).write({'distribution_mode': 'manual'})
 
 
+def _release_intakes(env, support):
+    """No intake gives its leads to SUPPORT. Set without the model's check, which judges the stored team of the intake too
+    and fails one whose team has moved to another company since."""
+    intakes = env['crm.lead.intake'].search([('user_id', 'in', support.ids)])
+    with env.protecting([intakes._fields['user_id']], intakes):
+        intakes.user_id = False
+
+
 def _hand_over(leads):
     """Give the open LEADS to their company's round robin when it has an agent; else tell the managers they wait."""
     env = leads.env
@@ -25,7 +33,8 @@ def _hand_over(leads):
         if mode == 'round_robin' and env['liwan.crm.distribution']._liwan_eligible_agents(company):
             awaiting |= waiting
         else:
-            waiting._liwan_notify_managers()
+            # Who may assign is judged in the current company, which on an upgrade is the superuser's own.
+            waiting.with_company(company)._liwan_notify_managers()
     if awaiting:
         awaiting.write({'liwan_awaiting_distribution': True})
         awaiting._liwan_request_distribution()
@@ -44,7 +53,7 @@ def migrate(cr, version):
     support = env['liwan.access.service']._liwan_vendor_support_users()
     release_sales_teams(env)
     _release_pools(env, support)
-    env['crm.lead.intake'].search([('user_id', 'in', support.ids)]).write({'user_id': False})
+    _release_intakes(env, support)
     leads = env['crm.lead'].search([('user_id', 'in', support.ids)])
     leads._liwan_release_agent()
     # The distribution reads people in the ordinary context, which leaves archived users out.

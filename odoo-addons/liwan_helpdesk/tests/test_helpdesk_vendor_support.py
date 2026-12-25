@@ -106,6 +106,23 @@ class TestHelpdeskVendorSupport(LiwanHelpdeskCase):
                 )
         self.assertEqual(self.env['helpdesk.ticket'].browse(ticket_id).user_id, self.agent)
 
+    def test_support_named_by_text_is_refused_like_its_id(self):
+        ticket_id = self.as_user(self.agent).ticket_body()['id']
+        # One who already names support as a member: only the leader check stands between it and the lead.
+        self.team.user_ids = [Command.link(self.support.id)]
+        team = {'id': self.team.id, 'name': self.team.name}
+        self.as_user(self.manager)
+        for named in (self.support.id, str(self.support.id), [str(self.support.id)]):
+            with self.subTest(named=named):
+                self.refused(self.create_ticket(assignee_id=named), 'assignee_id')
+                self.refused(self.api('PATCH', f'{TICKETS}/{ticket_id}', {'assignee_id': named}), 'assignee_id')
+                self.refused(self.api('POST', f'{TICKETS}/{ticket_id}/assign', {'assignee_id': named}), 'assignee_id')
+                self.refused(self.api('POST', TEAMS, {**team, 'leader_id': named}), 'leader_id')
+                members = named if isinstance(named, list) else [named]
+                self.refused(self.api('POST', TEAMS, {**team, 'member_ids': members}), 'member_ids')
+        self.assertEqual(self.env['helpdesk.ticket'].browse(ticket_id).user_id, self.agent)
+        self.assertFalse(self.team.user_id)
+
     def test_support_is_no_team_member_and_no_leader(self):
         members = self.team.user_ids
         for user in (self.manager, self.support):
