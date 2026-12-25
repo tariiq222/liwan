@@ -29,6 +29,10 @@ BOX_A1_4_32 = odoo_sizing.Box(name='VM.Standard.A1.Flex 4 OCPU / 32 GB', ocpu=4,
 
 ROOT = Path(__file__).resolve().parents[1]
 AI_TENANT_STATE = ROOT / 'apps/ai-service/src/liwan_ai_service/tenant_state.py'
+BUFFER_ADMISSION_JS = ROOT / 'apps/web/server/utils/bufferAdmission.mjs'
+TENANT_TRANSPORT_TS = ROOT / 'apps/web/server/utils/tenantTransport.ts'
+SESSION_ADMISSION_TS = ROOT / 'apps/web/server/utils/apiSessionAdmission.ts'
+GUARD_JS = ROOT / 'deploy/shared/guard.mjs'
 SIZING_DOC = ROOT / 'docs/operations/odoo-sizing.md'
 LOCAL_ENV = ROOT / 'deploy/environments/local.env.example'
 
@@ -321,7 +325,8 @@ class TestConnectionChain(unittest.TestCase):
         names = {item['name'] for item in self.sizing.invariants}
         self.assertEqual(names, {'connections_fit_pgbouncer', 'pgbouncer_fits_postgres', 'memory_fits_box',
                                  'databases_fit_in_ram', 'only_non_customer_facing_overcommits',
-                                 'database_outlives_odoo', 'workers_within_cpu_formula', 'workers_at_least_two'})
+                                 'database_outlives_odoo', 'workers_within_cpu_formula', 'workers_at_least_two',
+                                 'guard_buffers_fit', 'web_buffers_fit'})
         self.assertTrue(all(item['holds'] for item in self.sizing.invariants))
 
 
@@ -875,7 +880,8 @@ def scale_rows():
     )
     for label, sizing in plans:
         variables = odoo_sizing.compose_variables(sizing)
-        yield (f'| {label} | {sizing.workers} | {sizing.tenants_served} | {sizing.pgbouncer_max_db_connections} '
+        yield (f'| {label} | {sizing.workers} | {sizing.web_admission.session_active} / {sizing.web_admission.session_queued} '
+               f'| {sizing.tenants_served} | {sizing.pgbouncer_max_db_connections} '
                f'| {variables["LIWAN_DB_MEM_LIMIT"]} | {variables["LIWAN_ODOO_MEM_LIMIT"]} / '
                f'{variables["LIWAN_ODOO_MEM_RESERVATION"]} | {sizing.memory_total_mib} / {sizing.box.memory_gib * 1024} '
                f'| {sizing.overcommit_mib} | {" ".join(sizing.caps_applied) or "-"} |')
@@ -943,11 +949,135 @@ class TestOperationsRecord(unittest.TestCase):
         for service in odoo_sizing.PLAN_SERVICES:
             with self.subTest(limit=service.name):
                 self.assertIn(f'| {service.name} | {getattr(assumptions, service.field)} |', text)
-        for phrase in ('H12', 'غير مقاسة', 'لا شيء يمنع', f'LIMIT_MEMORY_SOFT_MIB // {odoo_sizing.ODOO_REGISTRY_MIB}',
+        for phrase in ('H12', 'deploy/loadtest/README.md', 'غير مقاسة', 'لا شيء يمنع',
+                       f'LIMIT_MEMORY_SOFT_MIB // {odoo_sizing.ODOO_REGISTRY_MIB}',
                        odoo_sizing.SIZING_SERVICES_KEY, 'job-loop.ts',
-                       'liwan-effect.socket', 'set_limit_memory_hard'):
+                       'liwan-effect.socket', 'set_limit_memory_hard',
+                       odoo_sizing.WEB_SESSION_POOL_ACTIVE_KEY, odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY,
+                       '2026-12-25', '1.25 vCPU'):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
+
+
+class TestWebAdmission(unittest.TestCase):
+    def test_one_function_derives_session_pool_and_session_check_concurrency(self):
+        expected = {
+            2: (4, 64, 1),
+            3: (4, 64, 1),
+            5: (4, 64, 2),
+            6: (4, 64, 3),
+            7: (5, 80, 3),
+            8: (6, 96, 4),
+            9: (7, 112, 4),
+        }
+        for workers, (active, queued, checks) in expected.items():
+            with self.subTest(workers=workers):
+                admission = odoo_sizing.compute_web_admission(workers)
+                self.assertEqual((admission.session_active, admission.session_queued, admission.session_check_concurrency),
+                                 (active, queued, checks))
+
+    def test_the_three_profiles_produce_the_planned_session_pool_and_guard_limits(self):
+        cases = (
+            ('e5_6ocpu_48g', 40, 9, 7, 112, 4, 384, 1024),
+            ('jeddah_a1', 40, 3, 4, 64, 1, 384, 1024),
+            ('staging_12g', 10, 2, 4, 64, 1, 256, 512),
+        )
+        for name, tenants, workers, active, queued, checks, guard_mib, web_mib in cases:
+            with self.subTest(profile=name):
+                sizing = odoo_sizing.plan_for_profile(name, tenants=tenants)
+                self.assertEqual(sizing.workers, workers)
+                self.assertEqual(sizing.web_admission, odoo_sizing.WebAdmission(active, queued, checks))
+                self.assertEqual(sizing.as_report()['web_admission'], {
+                    'session_active': active, 'session_queued': queued, 'session_check_concurrency': checks,
+                })
+                variables = odoo_sizing.compose_variables(sizing)
+                self.assertEqual(variables[odoo_sizing.WEB_SESSION_POOL_ACTIVE_KEY], str(active))
+                self.assertEqual(variables[odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY], str(queued))
+                self.assertEqual(variables[odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY], str(checks))
+                self.assertEqual(variables['LIWAN_GUARD_MEM_LIMIT'], f'{guard_mib}m')
+                self.assertEqual(variables['LIWAN_WEB_MEM_LIMIT'], f'{web_mib}m')
+                # The other five pools and the upstream concurrency gate are not sized by the plan.
+                self.assertNotIn('NUXT_ODOO_MAX_CONCURRENCY', variables)
+                for pool in ('PUBLIC', 'BOOKING', 'INTEGRATION', 'HEAVY', 'PDF'):
+                    self.assertNotIn(f'NUXT_ODOO_POOL_{pool}_ACTIVE', variables)
+                    self.assertNotIn(f'NUXT_ODOO_POOL_{pool}_QUEUED', variables)
+
+    def test_guard_buffers_invariant_refuses_an_undersized_guard_container(self):
+        # At 7 credits (e5_6ocpu_48g, 9 workers): 2 * 7 * 16 = 224 MiB buffers + 128 MiB runtime = 352 MiB.
+        # The old 256 MiB limit fails; 352 MiB and the planned 384 MiB pass.
+        e5 = odoo_sizing.BOX_PROFILES['e5_6ocpu_48g']
+        for too_small in (256, 351):
+            with self.subTest(guard_mib=too_small), self.assertRaisesRegex(odoo_sizing.SizingError, 'guard_buffers_fit'):
+                odoo_sizing.compute(e5.box, replace(e5.assumptions, guard_mib=too_small))
+        self.assertEqual(odoo_sizing.compute(e5.box, replace(e5.assumptions, guard_mib=352)).web_admission.session_active, 7)
+
+        # At 4 credits (staging_12g, 2 workers): 2 * 4 * 16 = 128 MiB buffers + 128 MiB runtime = 256 MiB.
+        staging = odoo_sizing.BOX_PROFILES['staging_12g']
+        with self.assertRaisesRegex(odoo_sizing.SizingError, 'guard_buffers_fit'):
+            odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10, guard_mib=255))
+        self.assertEqual(odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10)).assumptions.guard_mib, 256)
+
+    def test_web_buffers_invariant_refuses_an_undersized_web_container(self):
+        # At 7 credits: 7 * (16 + 32) = 336 MiB buffers + 256 MiB runtime = 592 MiB.
+        e5 = odoo_sizing.BOX_PROFILES['e5_6ocpu_48g']
+        for too_small in (512, 591):
+            with self.subTest(web_rss_mib=too_small), self.assertRaisesRegex(odoo_sizing.SizingError, 'web_buffers_fit'):
+                odoo_sizing.compute(e5.box, replace(e5.assumptions, web_rss_mib=too_small))
+        self.assertEqual(odoo_sizing.compute(e5.box, replace(e5.assumptions, web_rss_mib=592)).web_admission.session_active, 7)
+
+        # At 4 credits (staging_12g): 4 * (16 + 32) = 192 MiB buffers + 256 MiB runtime = 448 MiB <= 512 MiB.
+        staging = odoo_sizing.BOX_PROFILES['staging_12g']
+        with self.assertRaisesRegex(odoo_sizing.SizingError, 'web_buffers_fit'):
+            odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10, web_rss_mib=447))
+
+    def test_web_admission_mirrors_the_web_and_guard_sources(self):
+        # `deploy/` imports no web/guard code, so these mirrored defaults and byte bounds are checked directly
+        # against the source files and fail whenever either side drifts.
+        admission_text = BUFFER_ADMISSION_JS.read_text(encoding='utf-8')
+        pools_block = re.search(r'const DEFAULT_POOL_LIMITS = \{(.*?)\n\}', admission_text, re.S).group(1)
+        parsed_pools = {
+            match.group(1): (int(match.group(2)), int(match.group(3)))
+            for match in re.finditer(r'^\s+(\w+):\s*\{\s*active:\s*(\d+),\s*queued:\s*(\d+)\s*\},?$', pools_block, re.M)
+        }
+        self.assertEqual(len(parsed_pools), len([line for line in pools_block.splitlines() if line.strip()]))
+        self.assertEqual(odoo_sizing.WEB_DEFAULT_POOL_LIMITS, parsed_pools)
+
+        active_bounds = re.search(r'^const ACTIVE_BOUNDS = \{\s*min:\s*(\d+),\s*max:\s*(\d+)\s*\}$', admission_text, re.M)
+        queued_bounds = re.search(r'^const QUEUED_BOUNDS = \{\s*min:\s*(\d+),\s*max:\s*(\d+)\s*\}$', admission_text, re.M)
+        active_min, active_max = int(active_bounds.group(1)), int(active_bounds.group(2))
+        queued_min, queued_max = int(queued_bounds.group(1)), int(queued_bounds.group(2))
+
+        transport_text = TENANT_TRANSPORT_TS.read_text(encoding='utf-8')
+        self.assertEqual(odoo_sizing.WEB_MAX_REQUEST_MIB,
+                         int(re.search(r'^const MAX_REQUEST = (\d+) \* 1024 \* 1024$', transport_text, re.M).group(1)))
+        self.assertEqual(odoo_sizing.WEB_MAX_RESPONSE_MIB,
+                         int(re.search(r'^const MAX_RESPONSE = (\d+) \* 1024 \* 1024$', transport_text, re.M).group(1)))
+        self.assertEqual(odoo_sizing.WEB_UPSTREAM_MAX_CONCURRENCY_DEFAULT,
+                         int(re.search(r'^const UPSTREAM_MAX_CONCURRENCY = .*?:\s*(\d+)$', transport_text, re.M).group(1)))
+
+        guard_text = GUARD_JS.read_text(encoding='utf-8')
+        session_queues = re.findall(r"^const (\w+) = createBodyAdmission\('session'\)$", guard_text, re.M)
+        # Two full-body queues (`acquireExternalBody`, `acquireInternalBody`) plus the 8 KiB demo queue (`acquireDemoBody`).
+        self.assertEqual(set(session_queues), {'acquireExternalBody', 'acquireInternalBody', 'acquireDemoBody'})
+        self.assertEqual(odoo_sizing.GUARD_FULL_BODY_QUEUES, len(session_queues) - 1)
+        self.assertEqual(int(re.search(r'^const DEMO_BODY_LIMIT = (\d+)$', guard_text, re.M).group(1)), 8192)
+        self.assertEqual(odoo_sizing.GUARD_MAX_REQUEST_MIB,
+                         int(re.search(r'readBodyBytes\(req, res, publicBodyLimit \?\? (\d+) \* 1024 \* 1024\)',
+                                       guard_text).group(1)))
+
+        session_text = SESSION_ADMISSION_TS.read_text(encoding='utf-8')
+        checks_match = re.search(
+            r"name:\s*'NUXT_SESSION_CHECK_CONCURRENCY',\s*fallback:\s*(\d+),\s*min:\s*(\d+),\s*max:\s*(\d+)",
+            session_text,
+        )
+        checks_min, checks_max = int(checks_match.group(2)), int(checks_match.group(3))
+        for name in odoo_sizing.BOX_PROFILES:
+            tenants = 10 if name == 'staging_12g' else odoo_sizing.DEFAULT_TENANT_CAPACITY
+            admission = odoo_sizing.plan_for_profile(name, tenants=tenants).web_admission
+            with self.subTest(profile=name):
+                self.assertTrue(active_min <= admission.session_active <= active_max)
+                self.assertTrue(queued_min <= admission.session_queued <= queued_max)
+                self.assertTrue(checks_min <= admission.session_check_concurrency <= checks_max)
 
 
 class TestBoxProfiles(unittest.TestCase):
