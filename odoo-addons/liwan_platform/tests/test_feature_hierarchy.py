@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import datetime
+from unittest.mock import patch
 
 from odoo.exceptions import ValidationError
 from odoo.tests import TransactionCase, tagged
@@ -169,10 +170,95 @@ class TestFeatureHierarchyDefinitions(FeatureHierarchyCase):
             _module(BASIC), _module(NEEDS_BASIC, requires=(BASIC,)),
         )
 
+    def test_a_preset_without_a_text_field_is_refused(self):
+        for field, name in (('id', '#1'), ('label_ar', 'small'), ('label_en', 'small')):
+            missing = {other: value for other, value in SMALL.items() if other != field}
+            for preset in (missing, {**SMALL, field: ''}):
+                with self.subTest(preset=preset):
+                    self._assert_refused(
+                        f'preset {name} of {ROOT} needs a text {field}', _boolean(ROOT, presets=(preset,)), _module(BASIC),
+                    )
+
+    def test_a_preset_field_that_is_not_text_is_refused(self):
+        for field, name in (('id', '7'), ('label_ar', 'small'), ('label_en', 'small')):
+            with self.subTest(field=field):
+                self._assert_refused(
+                    f'preset {name} of {ROOT} needs a text {field}',
+                    _boolean(ROOT, presets=({**SMALL, field: 7},)), _module(BASIC),
+                )
+
+    def test_a_preset_without_a_list_of_features_is_refused(self):
+        missing = {name: value for name, value in SMALL.items() if name != 'features'}
+        for preset in (missing, {**SMALL, 'features': BASIC}, {**SMALL, 'features': None}):
+            with self.subTest(preset=preset):
+                self._assert_refused(
+                    f'preset small of {ROOT} needs a list of features', _boolean(ROOT, presets=(preset,)), _module(BASIC),
+                )
+
     def test_a_limit_cannot_carry_the_hierarchy_fields(self):
         self._assert_refused(
             f'{BASIC} is a limit', _boolean(ROOT), _module(BASIC, type='limit'),
         )
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFeatureMapCache(FeatureHierarchyCase):
+    """The definitions are composed and validated once per registry, and nobody can change the kept map."""
+
+    def _count_compositions(self):
+        registry = type(self.features)
+        definitions = registry._liwan_feature_definitions
+        calls = []
+
+        def counted(model):
+            calls.append(model._name)
+            return definitions(model)
+
+        self.patch(registry, '_liwan_feature_definitions', counted)
+        return calls
+
+    def test_the_definitions_are_validated_once_and_reused(self):
+        calls = self._count_compositions()
+        first = self.features._liwan_feature_map()
+        self.env.registry.clear_cache()  # the frequent access-rights invalidation leaves the map in place
+        self.assertIs(self.features._liwan_feature_map(), first)
+        self.assertIs(self.features.with_user(self.env.ref('base.public_user'))._liwan_feature_map(), first)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_model_setup_validates_again(self):
+        # Every module install, upgrade and uninstall sets the models up again.
+        calls = self._count_compositions()
+        first = self.features._liwan_feature_map()
+        calls.clear()
+        self.registry._setup_models__(self.env.cr, [])
+        self.assertIsNot(self.env['liwan.feature.registry']._liwan_feature_map(), first)
+        self.assertTrue(calls)
+
+    def test_patched_definitions_are_seen_only_while_patched(self):
+        registry = type(self.features)
+        definitions = registry._liwan_feature_definitions
+        self.assertNotIn(ROOT, self.features._liwan_feature_map())
+        with patch.object(registry, '_liwan_feature_definitions', lambda model: (*definitions(model), *_application())):
+            self.assertIn(ROOT, self.features._liwan_feature_map())
+        self.assertNotIn(ROOT, self.features._liwan_feature_map())
+
+    def test_a_refused_tree_is_refused_on_every_read(self):
+        self._grow_registry(_module(BASIC))
+        for _attempt in range(2):
+            with self.assertRaisesRegex(ValidationError, 'has an unknown parent'):
+                self.features._liwan_feature_map()
+
+    def test_the_kept_map_cannot_be_changed(self):
+        preset = {**SMALL, 'features': [BASIC]}
+        self._grow_registry(_boolean(ROOT, presets=[preset]), _module(BASIC, requires=[]))
+        kept = self.features._liwan_feature_map()
+        for holder in (kept, kept[ROOT], kept[ROOT]['presets'][0]):
+            with self.assertRaises(NotImplementedError):
+                holder['zz'] = True
+        self.assertEqual(self.features._liwan_feature_requires(BASIC), ())
+        self.assertEqual(kept[ROOT]['presets'][0]['features'], (BASIC,))
+        preset['features'].append('zz_app.missing')
+        self.assertEqual(self.features._liwan_feature_presets(ROOT)[0]['features'], (BASIC,))
 
 
 @tagged('post_install', '-at_install', 'liwan')

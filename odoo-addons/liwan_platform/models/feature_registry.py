@@ -1,10 +1,21 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 from odoo.exceptions import ValidationError
+from odoo.tools import frozendict, ormcache
 
 FEATURE_TYPES = ('boolean', 'limit')
 # Fields that describe an application's modules: they mean nothing on a limit.
 HIERARCHY_FIELDS = ('parent', 'requires', 'presets')
+PRESET_TEXT_FIELDS = ('id', 'label_ar', 'label_en')
+
+
+def _frozen(value):
+    """VALUE as an immutable copy, so no caller can change what the registry cache holds."""
+    if isinstance(value, dict):
+        return frozendict({key: _frozen(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_frozen(item) for item in value)
+    return value
 
 
 class LiwanFeatureRegistry(models.AbstractModel):
@@ -168,7 +179,8 @@ class LiwanFeatureRegistry(models.AbstractModel):
                 key=key,
             ))
         seen = set()
-        for preset in item['presets']:
+        for position, preset in enumerate(item['presets'], start=1):
+            self._liwan_validate_preset_fields(key, position, preset)
             preset_id = preset['id']
             if preset_id in seen:
                 raise ValidationError(self.env._(
@@ -177,6 +189,22 @@ class LiwanFeatureRegistry(models.AbstractModel):
                 ))
             seen.add(preset_id)
             self._liwan_validate_preset_features(key, preset, definitions)
+
+    @api.model
+    def _liwan_validate_preset_fields(self, key, position, preset):
+        name = preset.get('id') or f'#{position}'
+        for field in PRESET_TEXT_FIELDS:
+            value = preset.get(field)
+            if not value or not isinstance(value, str):
+                raise ValidationError(self.env._(
+                    'liwan_platform: preset %(preset)s of %(key)s needs a text %(field)s',
+                    preset=name, key=key, field=field,
+                ))
+        if not isinstance(preset.get('features'), (list, tuple)):
+            raise ValidationError(self.env._(
+                'liwan_platform: preset %(preset)s of %(key)s needs a list of features',
+                preset=name, key=key,
+            ))
 
     @api.model
     def _liwan_validate_preset_features(self, key, preset, definitions):
@@ -195,9 +223,16 @@ class LiwanFeatureRegistry(models.AbstractModel):
                     ))
 
     @api.model
+    @ormcache('type(self)._liwan_feature_definitions', cache='stable')
     def _liwan_feature_map(self):
+        """The validated definitions by key, immutable and kept for the life of the registry.
+
+        Odoo empties the cache on every model setup, so an install, upgrade or uninstall validates again. The key is the
+        method that composes the definitions: a test that patches ``_liwan_feature_definitions`` reads its own map while
+        the patch lasts and the real one after it, with nothing to clear.
+        """
         definitions = self._liwan_feature_definitions()
-        return self._liwan_validate_definitions(definitions, 'feature')
+        return _frozen(self._liwan_validate_definitions(definitions, 'feature'))
 
     @api.model
     def _liwan_module_map(self):
