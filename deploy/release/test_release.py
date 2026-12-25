@@ -7579,7 +7579,7 @@ class ReleaseTest(unittest.TestCase):
         record, real = self.pool.grace.read_bytes(), self.runner.answer
 
         def no_answer(argv, stdin):
-            return (1, 'service "control-db" is not running') if '\\gset' in stdin and release.CONTROL_DB in stdin else real(argv, stdin)
+            return (1, 'service "control-db" is not running') if '\\gset' in stdin and databases.snapshot_name(release.CONTROL_DB) in stdin else real(argv, stdin)
 
         with mock.patch.object(self.runner, 'answer', no_answer):
             self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back snapshot_grace_drop_failed'))
