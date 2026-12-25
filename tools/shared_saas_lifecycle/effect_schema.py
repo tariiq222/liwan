@@ -6,8 +6,9 @@ every identifier. A string reaches the effect only through one of these kinds of
 
 - `pattern`: a full-match regular expression, and never a `/`, a backslash, a NUL, or a `.`/`..` path component, so no
   identifier can steer a path, a container name or a docker argument;
-- `free_text`: a name, a login, a password or an issuer (the explicit free-text fields): bounded length and no control
-  character; these only ever travel as JSON data into a script or a SQL literal;
+- `free_text`: a name, a login, a password, an issuer or a founding profile field (the explicit free-text fields): bounded
+  length and no control character; these only ever travel as JSON data into a script or a SQL literal;
+- `logo_base64`: the founding logo, canonical base64 of a bounded size;
 - `compiler_version`: a bounded ASCII label with at most one slash, carried only as JSON data.
 
 The shapes mirror what the control plane sends (`apps/control-plane/src/shared/odoo-adapter.ts`, `admin-password-runner.ts`,
@@ -16,6 +17,7 @@ keep their own, narrower checks; this layer cannot be bypassed because the gate 
 """
 from __future__ import annotations
 
+import base64
 from datetime import datetime
 import ipaddress
 import re
@@ -167,17 +169,19 @@ def DEMO_EXPIRES_AT(value):
     return value
 
 
-def _demo_email(value):
-    free_text(3, 254)(value)
-    if value != value.strip() or any(c.isspace() for c in value) or value.count('@') != 1:
-        raise SchemaError
-    local, domain = value.split('@', 1)
-    if not local or not domain or '.' not in domain or domain.startswith('.') or domain.endswith('.') or '..' in domain:
-        raise SchemaError
-    return value
+def email(high):
+    def check(value):
+        free_text(3, high)(value)
+        if value != value.strip() or any(c.isspace() for c in value) or value.count('@') != 1:
+            raise SchemaError
+        local, domain = value.split('@', 1)
+        if not local or not domain or '.' not in domain or domain.startswith('.') or domain.endswith('.') or '..' in domain:
+            raise SchemaError
+        return value
+    return check
 
 
-def _demo_display_name(value):
+def _display_name(value):
     free_text(1, 120)(value)
     if not value.strip():
         raise SchemaError
@@ -204,19 +208,71 @@ ATTEMPT = {'attemptId': UUID, 'fence': integer()}
 FIXED = {'businessKey': BUSINESS_KEY, 'payloadDigest': DIGEST}
 
 
-def _job(operation, extra=None):
-    return shape({'schemaVersion': literal(1), 'requestId': UUID, 'binding': BINDING, 'operation': literal(operation), **(extra or {})})
+def _job(operation, extra=None, optional=None):
+    return shape({'schemaVersion': literal(1), 'requestId': UUID, 'binding': BINDING, 'operation': literal(operation), **(extra or {})}, optional)
 
 
 # ---- one schema per effect ----------------------------------------------------------------------------------------
 
 ADMIN = shape({'name': free_text(1, 256), 'login': free_text(1, 256)})
 
-ODOO_EFFECT = shape(
+# What a new workspace is founded with besides its administrator: the team account and the company profile. Only `supportAccount.login`
+# reaches a login, and no key names a group, a role or a company. A profile value Odoo refuses is skipped there; what does not fit here
+# refuses the request before anything is reserved.
+MAX_FOUNDING_LOGO_BYTES = 512 * 1024
+MAX_FOUNDING_LOGO_ENCODED = 4 * ((MAX_FOUNDING_LOGO_BYTES + 2) // 3)
+# The one request line that may exceed the gate's 64 KiB: it carries the founding logo. It holds every request this schema accepts.
+ODOO_EFFECT_MAX_REQUEST = 1024 * 1024
+
+
+def logo_base64(value):
+    """Canonical base64 only, so one logo has one spelling and one digest."""
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_FOUNDING_LOGO_ENCODED:
+        raise SchemaError
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError:
+        raise SchemaError from None
+    if len(raw) > MAX_FOUNDING_LOGO_BYTES or base64.b64encode(raw).decode() != value:
+        raise SchemaError
+    return value
+
+
+def _team_login(value):
+    email(100)(value)
+    if value != value.lower():
+        raise SchemaError
+    return value
+
+
+_FOUNDING_PROFILE = {
+    **{name: free_text(1, 255) for name in ('legalName', 'taxNumber', 'commercialRegistration', 'street', 'street2', 'city', 'zip',
+                                            'phone', 'website')},
+    'email': email(255)}
+# Every name an effect may report as skipped; `vatRegistered` follows `taxNumber` and is never in the request.
+FOUNDING_SKIPPABLE = (*_FOUNDING_PROFILE, 'logo', 'vatRegistered')
+_FOUNDING = shape(
+    {'supportAccount': shape({'name': _display_name, 'login': _team_login})},
+    {'profile': shape({}, _FOUNDING_PROFILE),
+     'logo': shape({'contentType': literal('image/png', 'image/jpeg'), 'dataBase64': logo_base64})})
+_PROVISION = shape(
     {'action': literal('observe', 'apply'), 'businessKey': BUSINESS_KEY, 'payloadDigest': DIGEST, 'admin': ADMIN,
      'companyName': free_text(1, 512), 'host': HOST, 'controlTenantId': UUID,
-     'job': _job('provision', {'catalog': CATALOG, 'policy': POLICY})},
-    ATTEMPT)
+     'job': _job('provision', {'catalog': CATALOG, 'policy': POLICY}, {'foundingSha256': DIGEST})},
+    {**ATTEMPT, 'founding': _FOUNDING})
+
+
+def odoo_effect(request):
+    """`founding` and the job's digest of it travel together, and the team account never takes the administrator's login."""
+    _PROVISION(request)
+    if ('founding' in request) != ('foundingSha256' in request['job']):
+        raise SchemaError
+    if 'founding' in request:
+        team_login = request['founding']['supportAccount']['login']
+        if team_login.casefold() == request['admin']['login'].strip().casefold():
+            raise SchemaError
+    return request
+
 
 _ACTOR = shape({'issuer': free_text(1, 256), 'actorUid': integer(1)})
 _BACKUP_AUTHORITY = shape({'controlTenantId': UUID, 'actor': _ACTOR, 'backupId': UUID}, {'manifestSha256': DIGEST})
@@ -358,7 +414,7 @@ TENANT_BACKUP_EFFECT = shape({'schemaVersion': literal(1), 'tenantId': TENANT_ID
 # Disposable 24h demo lifecycle, strictly regex-locked to `liwan_demo_<12hex>` and matching `demo-<12hex>.<domain>`.
 _DEMO_CLONE = shape(
     {'action': literal('clone'), 'database': DEMO_DATABASE, 'host': DEMO_HOST, 'expires_at': DEMO_EXPIRES_AT},
-    {'login': _demo_email, 'admin_name': _demo_display_name, 'company_name': _demo_display_name},
+    {'login': email(254), 'admin_name': _display_name, 'company_name': _display_name},
 )
 _DEMO_ROTATE = shape({'action': literal('rotate_credentials'), 'database': DEMO_DATABASE})
 _DEMO_EXTEND = shape({'action': literal('extend'), 'database': DEMO_DATABASE, 'expires_at': DEMO_EXPIRES_AT})
@@ -380,7 +436,7 @@ def demo_effect(request):
 
 
 SCHEMAS = {
-    'odoo_effect': ODOO_EFFECT, 'odoo_backup': odoo_backup, 'subscription_effect': subscription_effect,
+    'odoo_effect': odoo_effect, 'odoo_backup': odoo_backup, 'subscription_effect': subscription_effect,
     'admin_password_effect': ADMIN_PASSWORD_EFFECT, 'tenant_status_effect': TENANT_STATUS_EFFECT,
     'tenant_drop_effect': TENANT_DROP_EFFECT, 'tenant_storage_effect': TENANT_STORAGE_EFFECT,
     'tenant_telephony_effect': tenant_telephony_effect, 'tenant_offsite_purge_effect': TENANT_OFFSITE_PURGE_EFFECT,

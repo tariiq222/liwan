@@ -321,8 +321,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   It posts through the finance posting gate with the kinds `expense_entry` and `expense_payment`, defines no model
   of its own and uses no `sudo()`. The claimant never posts or pays their own claim, and the holder of a custody
   never issues, takes back or closes it.
-- `odoo-addons/liwan_appointments` (Appointments, `/api/v1/appointments`, rank 4) depends on the shared service
-  `liwan_payments` and brings OCA `sale_resource_booking` with it. It owns whether a booking type takes online
+- `odoo-addons/liwan_appointments` (Appointments, `/api/v1/appointments`, rank 4) depends on the shared services
+  `liwan_payments` and `liwan_notify` (vendor support follows no record) and brings OCA `sale_resource_booking` with it. It owns whether a booking type takes online
   payment (in full or a deposit) and the product that sells it; a booking of a paying type is held by an online
   order of `liwan.payments.service`, which the engine keeps `scheduled` until the order is paid, then `confirmed`;
   an unpaid order that expires cancels the booking and frees its slot.

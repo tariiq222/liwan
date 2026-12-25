@@ -310,7 +310,7 @@ class LiwanMyTaskService(models.AbstractModel):
 
     @api.model
     def _notify_assigned(self, task, previous):
-        """Tell every user newly added to ``task`` (other than the actor) through the bell.
+        """Tell every user newly added to ``task`` (other than the actor and vendor support) through the bell.
 
         Only real additions notify, and a repeat replaces the user's earlier row (key per task and recipient). The elevated create lives in
         ``liwan.notify.service`` (spec section 7); nothing here uses ``sudo()``.
@@ -319,6 +319,8 @@ class LiwanMyTaskService(models.AbstractModel):
             return
         service = self.env['liwan.notify.service']
         for user in task.user_ids - previous - self.env.user:
+            if self.env['liwan.access.service']._liwan_is_vendor_support(user):
+                continue
             service._liwan_deliver(
                 task._name, task.id, 'tasks.assigned', user.partner_id,
                 self.env._('%(actor)s assigned you the task %(task)s', actor=self.env.user.name, task=task.name),

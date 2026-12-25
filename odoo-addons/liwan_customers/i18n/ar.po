@@ -26,3 +26,9 @@ msgid ""
 msgstr ""
 "لهذا العميل مستندات مالية باسمه، لذلك لا يمكن جعله جهة اتصال تابعة لشركة. "
 "أنشئ جهة اتصال جديدة تحت الشركة بدلًا من ذلك."
+
+#: model:ir.model.fields,field_description:liwan_customers.field_res_company__liwan_legal_name
+#: model:ir.model.fields,field_description:liwan_customers.field_res_partner__liwan_legal_name
+#: model:ir.model.fields,field_description:liwan_customers.field_res_users__liwan_legal_name
+msgid "Legal name"
+msgstr "الاسم النظامي"
