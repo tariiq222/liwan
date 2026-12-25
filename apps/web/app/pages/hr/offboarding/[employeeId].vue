@@ -93,10 +93,15 @@ const eosCase = computed<HrEosCase | null>({
 })
 const saveSettlement = useSaveHrSettlement(computed(() => employeeId.value))
 const confirmSettlement = useConfirmHrSettlement(computed(() => employeeId.value))
-const eosFailure = ref<unknown>(null)
+// A 409 means the settlement changed after it was opened: the section keeps what was typed until the user reloads.
+const { failure: eosFailure, conflict: eosConflict, reloading: eosReloading, reloadFailure: eosReloadFailure, reload: reloadEos } = usePayrollConflict(
+  () => settlementQuery.refetch({ throwOnError: true }),
+  () => { chosenCase.value = null },
+)
 // Confirming one's own settlement is refused with `transition_forbidden`: say that, not the payroll-run wording.
 const eosConfirmRefused = ref(false)
 const eosError = computed(() => {
+  if (eosConflict.value) return t('hrPayroll.eos.conflict')
   const failure = eosFailure.value ?? settlementQuery.error.value ?? estimate.error.value
   if (!failure) return ''
   if (eosConfirmRefused.value && failure instanceof ApiError && failure.code === 'transition_forbidden') {
@@ -110,10 +115,10 @@ async function saveEos(body: HrSettlementWrite) {
   eosConfirmRefused.value = false
   try { await saveSettlement.mutateAsync(body) } catch (error) { eosFailure.value = error }
 }
-async function confirmEos() {
+async function confirmEos(revision: number) {
   eosFailure.value = null
   eosConfirmRefused.value = true
-  try { await confirmSettlement.mutateAsync() } catch (error) {
+  try { await confirmSettlement.mutateAsync(revision) } catch (error) {
     eosFailure.value = error
     if (error instanceof ApiError && error.code === 'transition_forbidden' && error.details?.employee_id === undefined) void settlementQuery.refetch()
   }
@@ -194,8 +199,12 @@ async function confirmEos() {
       :saving="saveSettlement.isPending.value"
       :confirming="confirmSettlement.isPending.value"
       :error="eosError"
+      :conflict="eosConflict"
+      :reloading="eosReloading"
+      :reload-failed="!!eosReloadFailure"
       @save="saveEos"
       @confirm="confirmEos"
+      @reload="reloadEos"
     />
     <DepartureForm v-if="departure && can('hr.offboarding.manage')" :namespace="NAMESPACE" :departure="departure" :back-to="backTo" />
     <template v-if="departure" #aside>
