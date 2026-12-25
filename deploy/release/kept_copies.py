@@ -3,7 +3,8 @@
 A copy is known by its own number (the oid of a snapshot database, the inode of a filestore copy). Its store is known by a token the run
 wrote into it before it made any copy (``databases.write_token_sql``, ``write_token_file``). A copy is dropped only when the number is
 there and the store shows the token, and counts as gone only in a store that shows the token. Everything else is unknown and goes to
-``<pool state>/unsettled-copies.json``, which every ``run`` and every hourly prune looks at again. ``release.py`` runs the SQL.
+``<pool state>/unsettled-copies.json``, which every ``run`` and every hourly prune looks at again. ``release.py`` runs the SQL and tells
+the owner once of each copy that entered the list.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import json
 import os
 import re
 import stat
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -27,6 +28,7 @@ DATABASE, FILES = 'database', 'files'
 OURS, OTHER, GONE, UNKNOWN, WAITING = 'ours', 'other', 'gone', 'unknown', 'waiting'
 NOT_A_FOLDER = 0  # what a link or a file at the name of a filestore copy counts as: no recorded number is 0
 ID_PREFIX = 12  # characters of the token, or of the commit, in the id of a copy
+IDS_IN_ALERT = 20  # an id has up to 80 characters, and Telegram refuses a message above 4096
 TOKEN_BYTES = 16
 TOKEN = re.compile(r'[0-9a-f]{32}')
 
@@ -78,8 +80,10 @@ class Left:
 
 @dataclass(frozen=True)
 class Entry:
+    """``announced`` is when the owner was told; None, and no field in the file, until an alert was delivered."""
     copy: Copy
     since: str
+    announced: str | None = None
 
 
 class NotRemoved(Exception):
@@ -204,12 +208,13 @@ def settle_files(copy: Copy, claimed: frozenset = frozenset()) -> tuple[str, See
 
 # --- the list of what could not be settled -------------------------------------------------------------------------
 def entry_payload(entry: Entry) -> dict:
-    return {'id': entry.copy.id, **asdict(entry.copy), 'since': entry.since}
+    announced = {} if entry.announced is None else {'announced': entry.announced}
+    return {'id': entry.copy.id, **asdict(entry.copy), 'since': entry.since, **announced}
 
 
 def usable_entry(item: object) -> bool:
     """An entry as ``entry_payload`` writes it: root removes what it names, so nothing else may stand in it."""
-    if not isinstance(item, dict) or item.keys() != {'id', *Copy.__dataclass_fields__, 'since'}:
+    if not isinstance(item, dict) or item.keys() - {'announced'} != {'id', *Copy.__dataclass_fields__, 'since'}:
         return False
     try:
         workspace = identifier(item['workspace'])
@@ -223,11 +228,12 @@ def usable_entry(item: object) -> bool:
     return (bool(workspace) and named and isinstance(item['control'], bool) and type(item['identity']) is int and item['identity'] > 0
             and (item['token'] is None or (isinstance(item['token'], str) and bool(TOKEN.fullmatch(item['token']))))
             and isinstance(item['commit'], str) and bool(COMMIT.fullmatch(item['commit'])) and zoned_time(item['since'])
+            and ('announced' not in item or zoned_time(item['announced']))
             and item['id'] == entry_of(item).copy.id)
 
 
 def entry_of(item: dict) -> Entry:
-    return Entry(Copy(**{field: item[field] for field in Copy.__dataclass_fields__}), item['since'])
+    return Entry(Copy(**{field: item[field] for field in Copy.__dataclass_fields__}), item['since'], item.get('announced'))
 
 
 def read_list(path: Path) -> list[Entry]:
@@ -253,9 +259,21 @@ def write_list(path: Path, entries: list[Entry]) -> None:
 
 
 def with_outcome(entries: list[Entry], copies: list[Copy], left: list[Copy], at: str) -> list[Entry]:
-    """``entries`` after a look at ``copies`` of which ``left`` stayed; one that was listed before keeps its time."""
-    since = {entry.copy: entry.since for entry in entries}
-    return [entry for entry in entries if entry.copy not in copies] + [Entry(copy, since.get(copy, at)) for copy in left]
+    """``entries`` after a look at ``copies`` of which ``left`` stayed; one that was listed before keeps its times."""
+    listed = {entry.copy: entry for entry in entries}
+    return [entry for entry in entries if entry.copy not in copies] + [listed.get(copy, Entry(copy, at)) for copy in left]
+
+
+def alert_reason(entered: list[Entry]) -> str:
+    """What the owner reads of the copies that entered the list: their number and the ids the list validated, never a path."""
+    ids = ', '.join(entry.copy.id for entry in entered[:IDS_IN_ALERT])
+    more = f' and {len(entered) - IDS_IN_ALERT} more' if len(entered) > IDS_IN_ALERT else ''
+    return (f'{len(entered)} kept snapshot {"copy" if len(entered) == 1 else "copies"} could not be dropped or shown to be gone: {ids}{more}. '
+            'The log and "release.py status" give the command that settles each')
+
+
+def with_announced(entries: list[Entry], at: str) -> list[Entry]:
+    return [entry if entry.announced else replace(entry, announced=at) for entry in entries]
 
 
 def write_settled(folder: Path, record: dict, at: str) -> None:

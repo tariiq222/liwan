@@ -431,7 +431,8 @@ a copy goes within an hour of the end of its period while the host is up; a star
 
 **Installation.** `bringup.py --environment <environment> --apply` installs the two template units from `deploy/control-plane/` and enables
 the timer (row A6.8 of the bring-up guide, item `snapshot-prune-timer`). A release does not. A host that already runs needs it once, after
-a release that contains these files is served. The units read the release config of their instance and need no env file and no credential.
+a release that contains these files is served. The units read the release config of their instance and need no env file. The
+only credentials the prune uses are the `LIWAN_ALERT_*` channels of that config, for the alert of "A copy that is not settled".
 
 | Outcome of the unit | Exit | `RESULT:` line |
 | --- | --- | --- |
@@ -453,7 +454,8 @@ halted (fix the cause first), done except for the removal of its work folder, or
 with the complete commands that work in that state: `run`, or `rebuild` for a rebuild, unless the run halted, and `rollback` unless the release
 had opened.
 
-**The lock.** The prune takes the lock of the release command, normally for seconds; `TimeoutStartSec=900` ends one that hangs. A `run`
+**The lock.** The prune takes the lock of the release command, normally for seconds, and up to 90 seconds longer while an alert waits for a mail
+relay or Telegram that does not answer; `TimeoutStartSec=900` ends one that hangs. A `run`
 that starts in that window answers `nothing to do: another run holds the lock` and exits 0, so the job is green and **nothing was
 released**: read the result line and trigger the job again. `rollback` and a second `prune-snapshots` answer the same. `rebuild`, `settle-copy` and
 `emergency-restore` are refused `lock_held` (exit 2) and change nothing: start them again. In the other direction, a prune that meets a
@@ -484,7 +486,13 @@ number, the entry waits until that one is dropped, and by itself it fails nothin
 One case ends a release, before anything stops: something that cannot be removed at a name the release needs. That is a copy that is there and cannot be dropped, or anything
 but a folder (a link, a file) at a `<filestore>.pre`, recorded or not. Something else at such a name, a folder or a database, is left alone by `prepare` and replaced by the snapshot of that release.
 
-**Who acts.** Always the operator of the host. No alert is sent: read the log of the unit, the log of the release, or `status`.
+**Who is told.** The owner, once, when a copy enters the list: a `check_failed` alert of the check `kept_copies` at the end of the `run` or prune that listed it, one for all the copies that entered in that command. It
+names the environment, the pool, how many copies and their ids (the first 20). An entry gets the field `announced` once a channel delivered the alert, and is not told again. A failed delivery is logged and
+changes neither the list nor the result of the command. What a killed command or a failed delivery left untold is told by the next `run` or prune, so a command killed between the delivery and the
+field repeats one alert. While the field cannot be written (a full disk, for example) or an alert is ended by its ceiling of 90 seconds after one channel delivered, every `run` and every hourly prune sends the
+alert again: the log says why, and the repetition ends with its cause. An alert that one of two channels delivered counts as told; the log names the other channel.
+
+**Who acts.** Always the operator of the host: the log of the unit, the log of the release and `status` say what to do.
 
 | Case | What to do |
 | --- | --- |
@@ -984,7 +992,7 @@ is started again.
 ## Commands without a ceiling
 
 A command that hangs keeps the run waiting, with the worker or the site stopped once the stop has begun. What only reads or probes has a ceiling:
-the registry listings (10 seconds), the check scripts and the renderer (60 seconds), the drain, the probes and each image pull of `prepare`. These have none, and
+the registry listings (10 seconds), the check scripts and the renderer (60 seconds), an alert (90 seconds; it then counts as not delivered), the drain, the probes and each image pull of `prepare`. These have none, and
 an operator who finds a run standing still looks at the last command of the log:
 
 | Command | Why it has no ceiling |
@@ -994,7 +1002,7 @@ an operator who finds a run standing still looks at the last command of the log:
 | `docker compose config` and `ps`, `docker ps`, `create`, `cp`, `rm`, `tag`, `login` and `image inspect` | short, but answered by the same client and daemon; they can hang only with it |
 | `systemctl start`, `is-active`, and the `show` and `list-units` of a rebuild from pinned approvals | the unit's own start timeout ends the wait of a start; the others only ask systemd, and hang only with it |
 | `git`, the pull of the release document, `tar` and `npm ci` | before the stop: everything still runs, and the job can be ended by hand and started again |
-| `openssl` and `alerts.py` | local signing of one small file; the alert has its own network timeouts |
+| `openssl` | local signing of one small file |
 
 ## State: one directory per pool
 
@@ -1014,7 +1022,7 @@ the permit without listing the state.
 | `run.json` | the unfinished run and its phase; every write is synced before the run acts on it |
 | `failed.json` | the candidate that failed after the stop or in the worker drain; the same commit is answered `nothing to do` (exit 3) until the candidate changes or `rollback` clears it |
 | `grace.json` | the pre-upgrade snapshots kept after the last commit and how to restore them, until their grace period ends ("The snapshot grace period"); read by `status`, `prune-snapshots`, `emergency-restore` and the prune |
-| `unsettled-copies.json` | the copies of earlier releases that were neither dropped nor shown to be gone ("A copy that is not settled"); there only while it holds one |
+| `unsettled-copies.json` | the copies of earlier releases that were neither dropped nor shown to be gone ("A copy that is not settled"), each with the time the owner was told; there only while it holds one |
 | `settled-copies/<id>.<UTC time>.json` | what `settle-copy` recorded; never removed by the release |
 | `halted.json` | set when a rollback failed, the first deploy failed or an unsupported run journal was found; no run proceeds while it exists |
 | `maintenance/active` | this pool's maintenance marker (mode 0644 in a 0755 directory), mounted read-only by its own render at `/srv/liwan-maintenance`: while it exists the pool's edge answers every site with the maintenance 503 ("The fence during a release") |

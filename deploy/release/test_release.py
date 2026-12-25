@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
+from deploy import alerts
 from deploy.backup import lock as backup_lock
 from deploy.backup.errors import BackupHeldError
 from deploy.release import databases, demo_state, demo_template, pools, proof, release
@@ -646,6 +647,9 @@ class FakePoolRelease:
 
     def release_hold(self):
         """Nothing to drop: this double takes no hold."""
+
+    def announce_unsettled(self):
+        """Nothing to tell: this double keeps no copy."""
 
     def finish(self, code, result):
         return code
@@ -7591,7 +7595,7 @@ class ReleaseTest(unittest.TestCase):
         """An entry an earlier release left, for the name the copy of tenant_two has now."""
         copy = release.kept_copies.Copy(kind=kind, control=False, name=self.copy_name(kind), workspace='tenant_two', identity=identity, token=token, commit=ANCIENT,
                                         path=str(self.filestore('tenant_two').resolve()) + '.pre' if kind == 'files' else None)
-        release.kept_copies.write_list(self.pool.unsettled, [release.kept_copies.Entry(copy, self.clock)])
+        release.kept_copies.write_list(self.pool.unsettled, [release.kept_copies.Entry(copy, self.clock, announced=self.clock)])
 
     def assert_a_listed_copy_waits(self, same_number):
         """``same_number``: the freed number of the older copy was given to the newer one, which ext4 and XFS do."""
@@ -7631,6 +7635,7 @@ class ReleaseTest(unittest.TestCase):
         'a path that is not its name': lambda items: items[0].update(path='/srv/other.pre'), 'a path that is relative': lambda items: items[0].update(path='tenant_one.pre'),
         'a number that is none': lambda items: items[0].update(identity='5'), 'a number that is true': lambda items: items[0].update(identity=True),
         'a token that is none': lambda items: items[0].update(token='x'), 'the id of another': lambda items: items[0].update(id='tenant_one.pre@000000000000'),
+        **{f'announced {value!r}': lambda items, value=value: items[0].update(announced=value) for value in (None, 'x', '2026-12-13T10:00:00')},
         'a workspace that is no name': lambda items: items[0].update(workspace="x'; --")}
 
     def damage_the_list(self, damage):
@@ -7652,6 +7657,7 @@ class ReleaseTest(unittest.TestCase):
             self.damage_the_list(damage)
             self.next_release_is_there()
             before = (self.pool.unsettled.read_bytes(), self.kept_snapshot_databases(), self.token_files())
+            self.alerts.clear()
             for argv in (('prune-snapshots', '--environment', 'staging'), ('run', '--environment', 'staging')):
                 with self.subTest(name, command=argv[0]):
                     self.assertEqual((self.main(*argv), self.result()), (release.EXIT_REFUSED, 'refused unsettled_copies_invalid'))
@@ -7659,7 +7665,7 @@ class ReleaseTest(unittest.TestCase):
                     self.assertEqual((self.pool.unsettled.read_bytes(), self.kept_snapshot_databases(), self.token_files()), before)
                     self.assertTrue(self.filestore('tenant_one').with_name('tenant_one.pre').is_dir())
             with self.subTest(name, command='status'):
-                self.assertEqual(list(self.status()['unsettled']), ['invalid'])
+                self.assertEqual((list(self.status()['unsettled']), self.alerts), (['invalid'], []))
 
     def test_a_damaged_list_stops_no_rollback_and_no_emergency_restore_and_makes_a_cleanup_incomplete(self):
         self.committed()
@@ -7717,10 +7723,208 @@ class ReleaseTest(unittest.TestCase):
         with self.removing_entry(hostile, denied):
             self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
             self.assertIn('it is there and could not be removed (denied)', self.log_stream.getvalue())
-            self.assertNotIn('INJECTED', json.dumps(self.status()))
+            self.assertNotIn('INJECTED', json.dumps([self.status(), self.alerts]))
+            self.assertEqual(self.alert_events(), ['check_failed'])
             self.next_release_is_there()
             self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back snapshot_grace_drop_failed'))
         self.assertNotIn('INJECTED', self.log_stream.getvalue())
+
+    # --- the alert for a copy that enters the list ---------------------------------------------------------------
+    def told(self):
+        """What the owner was told of the unsettled copies, one reason for each alert."""
+        return [call[call.index('--reason') + 1] for call in self.alerts if call[3] == 'check_failed']
+
+    def lose_the_disk(self):
+        folder = self.root / 'data/filestore'
+        shutil.rmtree(folder)
+        (folder / 'tenant_one').mkdir(parents=True)
+
+    def test_the_owner_is_told_once_when_a_copy_enters_the_list_and_again_only_for_another_one(self):
+        first = self.with_a_lost_disk()
+        call, = self.alerts
+        self.assertEqual(call[3:-1], ['check_failed', '--check', 'kept_copies', '--target', 'staging pool default', '--reason'])
+        self.assertEqual(call[-1], f'1 kept snapshot copy could not be dropped or shown to be gone: {first}. '
+                                   'The log and "release.py status" give the command that settles each')
+        self.assertEqual(self.unsettled()['tenant_one.pre']['announced'], self.clock)
+        for command, code in ((self.prune_snapshots, release.EXIT_FAILED), (self.main, release.EXIT_OK), (self.prune_snapshots, release.EXIT_FAILED)):
+            self.pass_hours(1)
+            self.assertEqual((command(), len(self.alerts)), (code, 1))
+        self.next_release_is_there()
+        self.assertEqual((self.main(), self.result(), len(self.alerts)), (release.EXIT_OK, f'committed {self.THIRD}', 1))
+        second = f'tenant_one.pre@{self.grace()["copiesToken"][:12]}'
+        self.pass_hours(24)
+        self.lose_the_disk()
+        for _ in range(2):
+            self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        self.assertEqual(len(self.told()), 2)
+        self.assertIn(f' gone: {second}. ', self.told()[1])
+
+    def test_one_run_tells_of_every_copy_that_entered_in_it_once_and_before_its_result(self):
+        """The copy of the last release enters at the start of the run, its own at the cleanup."""
+        self.expired()
+        self.lose_the_disk()
+        self.append_config(f'{release.GRACE_HOURS_KEY}=0')
+        self.next_release_is_there()
+        self.alert_result = (2, 'alerts: no channel')
+        (self.filestore('tenant_one') / 'f').write_text('data')
+        with self.removing_entry('f', self.removal_denied):
+            self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {self.THIRD}'))
+        ids = [item['id'] for item in release.read_json(self.pool.unsettled)['items']]
+        reason, = self.told()
+        self.assertEqual(len(ids), 2)
+        self.assertTrue(reason.startswith('2 kept snapshot copies ') and all(copy_id in reason for copy_id in ids), reason)
+        self.assertIn('alert check_failed was not delivered (exit 2): no channel', self.last_detail())
+
+    def test_a_copy_listed_by_a_command_that_was_killed_before_the_alert_is_told_by_the_next_one(self):
+        self.expired()
+        self.lose_the_disk()
+        with mock.patch.object(release.Releaser, 'send_alert', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.prune_snapshots()
+        self.assertEqual((self.alerts, 'announced' in self.unsettled()['tenant_one.pre']), ([], False))
+        for _ in range(2):
+            self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'nothing to do: serving {NEW}'))
+        self.assertEqual(len(self.told()), 1)
+
+    def test_a_capture_runs_while_the_alert_of_a_rolled_back_run_is_sent(self):
+        self.expired()
+        self.lose_the_disk()
+        self.next_release_is_there()
+        self.fail_upgrade_of = 'tenant_one'
+        met = []
+        self.on_command = lambda argv, _stdin: met.append(self.capture_attempt('tenant_one')) if 'check_failed' in argv else None
+        self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back upgrade_failed'))
+        self.assertEqual(met, ['ran'])
+
+    def test_a_run_that_lists_a_copy_and_ends_by_a_raised_error_tells_the_owner_once(self):
+        self.expired()
+        self.lose_the_disk()
+        self.next_release_is_there()
+        self.on_main = False
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(list(self.unsettled()), ['tenant_one.pre'])
+        self.assertEqual(len(self.told()), 1)
+
+    def test_a_copy_that_is_listed_again_is_not_told_again(self):
+        """``grace.json`` cannot be removed, so every prune drops the kept snapshots again and lists the same copy."""
+        self.expired()
+        removal = release.unlink_synced
+
+        def stuck(path):
+            if path == self.pool.grace:
+                raise OSError(errno.EACCES, 'Permission denied', str(path))
+            removal(path)
+
+        with self.removing_entry('f', self.removal_denied), mock.patch.object(release, 'unlink_synced', stuck):
+            for _ in range(3):
+                self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+                self.assertTrue(self.pool.grace.exists())
+        self.assertEqual(list(self.unsettled()), ['tenant_one.pre'])
+        self.assertEqual(len(self.told()), 1)
+
+    def test_an_alert_that_fails_changes_no_result_keeps_the_copy_listed_and_is_tried_again(self):
+        def no_python(real):
+            def run(argv, stdin):
+                if 'check_failed' in argv:
+                    raise FileNotFoundError(errno.ENOENT, 'No such file or directory')
+                return real(argv, stdin)
+            return run
+
+        def unwritable(real):
+            def write(path, entries):
+                if any(entry.announced for entry in entries):
+                    raise OSError(errno.ENOSPC, 'No space left on device')
+                real(path, entries)
+            return write
+
+        failures = {
+            'refused': (lambda: contextlib.nullcontext(setattr(self, 'alert_result', (2, 'alerts: no channel'))), 'not delivered (exit 2): no channel'),
+            'crashed': (lambda: contextlib.nullcontext(setattr(self, 'alert_result', (1, 'Traceback'))), 'not delivered (exit 1)'),
+            'not started': (lambda: mock.patch.object(self.runner, 'answer', no_python(self.runner.answer)), 'No such file or directory'),
+            'not recorded': (lambda: mock.patch.object(release.kept_copies, 'write_list', unwritable(release.kept_copies.write_list)), 'No space left on device')}
+        for name, (failing, said) in failures.items():
+            with self.subTest(name):
+                self.setUp()
+                self.expired()
+                self.lose_the_disk()
+                with failing():
+                    for command, answer in ((self.prune_snapshots, (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed')),
+                                            (self.main, (release.EXIT_OK, f'nothing to do: serving {NEW}'))):
+                        self.assertEqual((command(), self.result()), answer)
+                        self.assertEqual((list(self.unsettled()), 'announced' in self.unsettled()['tenant_one.pre']), (['tenant_one.pre'], False))
+                self.assertIn(said, self.log_stream.getvalue())
+                self.alert_result, sent = (0, ''), len(self.alerts)
+                for _ in range(2):
+                    self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+                self.assertEqual(len(self.alerts), sent + 1)
+
+    def test_an_alert_that_hangs_is_ended_logged_and_tried_again(self):
+        """A relay that keeps the connection open, for the alert of a copy and for the one of a failed release."""
+        self.expired()
+        self.lose_the_disk()
+        with self.hanging(lambda argv: 'check_failed' in argv) as expired:
+            self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+        self.assertEqual((expired, 'announced' in self.unsettled()['tenant_one.pre']), ([release.ALERT_TIMEOUT_SECONDS], False))
+        self.assertIn('alert check_failed was not delivered (exit 124)', self.log_stream.getvalue())
+        self.assertEqual((self.prune_snapshots(), len(self.told())), (release.EXIT_FAILED, 1))
+        self.setUp()
+        self.free = 0
+        with self.hanging(lambda argv: 'deploy_failed' in argv) as expired:
+            self.main()
+        self.assertIn('insufficient_disk', self.result())
+        self.assertEqual(expired, [release.ALERT_TIMEOUT_SECONDS])
+        self.assertIn('alert deploy_failed was not delivered (exit 124)', self.log_stream.getvalue())
+
+    def test_only_a_run_and_the_prune_tell_the_owner(self):
+        copy_id = self.with_a_lost_disk()
+        self.alerts.clear()
+        record = release.read_json(self.pool.unsettled)
+        del record['items'][0]['announced']
+        release.write_json(self.pool.unsettled, record)
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+        self.assertEqual(self.settle(copy_id), release.EXIT_OK)
+        self.assertEqual(self.alerts, [])
+
+    def sent_by_alerts(self, argv, *, failing=()):
+        """The exit code, output and texts of the real ``deploy/alerts.py`` for one recorded call, with both channels stubbed."""
+        texts = []
+
+        def channel(name, text):
+            if name in failing:
+                raise OSError('refused')
+            texts.append(text)
+
+        transports = alerts.Transports(email=lambda email: channel('email', email.get_content()), telegram=lambda text: channel('telegram', text))
+        env = {alerts.ENV_SMTP_HOST: 'smtp.example', alerts.ENV_SMTP_FROM: 'a@example.com', alerts.ENV_SMTP_TO: 'b@example.com',
+               alerts.ENV_TELEGRAM_BOT_TOKEN: 'bot-secret', alerts.ENV_TELEGRAM_CHAT_ID: '1'}
+        with mock.patch('sys.stdout', new=io.StringIO()) as out, mock.patch('sys.stderr', new=out):
+            code = alerts.main(argv[3:], env=env, transports=transports)
+        return code, out.getvalue(), texts
+
+    def test_alerts_accepts_the_call_and_what_it_prints_says_whether_a_channel_delivered(self):
+        copy_id = self.with_a_lost_disk()
+        call, = self.alerts
+        code, _output, texts = self.sent_by_alerts(call)
+        self.assertEqual((code, len(texts)), (alerts.EXIT_OK, 2))
+        for text in texts:
+            self.assertIn('staging pool default', text)
+            self.assertIn(copy_id, text)
+            self.assertNotIn(str(self.root), text)
+        for failing, told in ((('email',), True), (('telegram',), True), (('email', 'telegram'), False)):
+            with self.subTest(failing=failing):
+                self.setUp()
+                self.alert_result = self.sent_by_alerts(call, failing=failing)[:2]
+                self.assertEqual(self.alert_result[0], alerts.EXIT_DELIVERY_FAILED)
+                self.with_a_lost_disk()
+                self.assertEqual('announced' in self.unsettled()['tenant_one.pre'], told)
+                self.assertIn('alert check_failed was not delivered (exit 1): alert not delivered by', self.log_stream.getvalue())
+
+    def test_the_alert_for_the_copies_of_many_workspaces_fits_a_message(self):
+        copies = [release.kept_copies.Copy('files', False, f'{name}.pre', f'/srv/{name}.pre', name, 7, 'a' * 32, NEW)
+                  for name in (f'{"w" * 60}{number:03}' for number in range(300))]
+        reason = release.kept_copies.alert_reason([release.kept_copies.Entry(copy, release.now()) for copy in copies])
+        self.assertTrue(reason.startswith('300 kept ') and ' and 280 more. ' in reason)
+        _code, _output, texts = self.sent_by_alerts(['', '', '', 'check_failed', '--check', 'kept_copies', '--target', 'x', '--reason', reason])
+        self.assertLess(max(map(len, texts)), 4096)
 
     # --- settle-copy ---------------------------------------------------------------------------------------------
     def settle_command(self, copy_id):
@@ -8304,7 +8508,7 @@ class ReleaseTest(unittest.TestCase):
                 return real(argv, stdin)
             expired.append(self.runner.timeouts[-1])
             with mock.patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired(argv, expired[-1])):
-                return Runner(make_log([], self.log_stream))(argv, timeout=expired[-1])
+                return Runner(make_log([], self.log_stream))(argv, timeout=expired[-1], check=False)  # the fake runner raises for a checked one
 
         with mock.patch.object(self.runner, 'answer', answering):
             yield expired

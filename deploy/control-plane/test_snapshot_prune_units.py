@@ -62,7 +62,8 @@ class SnapshotPruneUnits(unittest.TestCase):
         self.assertTrue(idle_stop.release_running([argv]))
         first, step = map(int, re.fullmatch(r'\*:(\d+)/(\d+)', unit('liwan-idle-stop.timer')['Timer']['OnCalendar']).groups())
         next_look = min(minute for minute in range(first, 60, step) if minute >= 40)
-        self.assertGreaterEqual(next_look - 40, 2)  # the prune starts within the minute of its AccuracySec and takes seconds
+        started_by = 60  # the AccuracySec of the timer
+        self.assertGreaterEqual((next_look - 40) * 60 - started_by - release.ALERT_TIMEOUT_SECONDS, 15)  # what is left for the prune itself, which takes seconds
 
     @unittest.skipUnless(shutil.which('systemd-analyze'), 'systemd-analyze is a Linux host tool')
     def test_an_instance_of_the_units_passes_systemd_analyze_verify(self):
