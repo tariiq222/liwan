@@ -7821,6 +7821,23 @@ class ReleaseTest(unittest.TestCase):
                     self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
                 self.assertEqual(len(self.alerts), sent + 1)
 
+    def test_an_alert_that_hangs_is_ended_logged_and_tried_again(self):
+        """A relay that keeps the connection open, for the alert of a copy and for the one of a failed release."""
+        self.expired()
+        self.lose_the_disk()
+        with self.hanging(lambda argv: 'check_failed' in argv) as expired:
+            self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+        self.assertEqual((expired, 'announced' in self.unsettled()['tenant_one.pre']), ([release.ALERT_TIMEOUT_SECONDS], False))
+        self.assertIn('alert check_failed was not delivered (exit 124)', self.log_stream.getvalue())
+        self.assertEqual((self.prune_snapshots(), len(self.told())), (release.EXIT_FAILED, 1))
+        self.setUp()
+        self.free = 0
+        with self.hanging(lambda argv: 'deploy_failed' in argv) as expired:
+            self.main()
+        self.assertIn('insufficient_disk', self.result())
+        self.assertEqual(expired, [release.ALERT_TIMEOUT_SECONDS])
+        self.assertIn('alert deploy_failed was not delivered (exit 124)', self.log_stream.getvalue())
+
     def test_only_a_run_and_the_prune_tell_the_owner(self):
         copy_id = self.with_a_lost_disk()
         self.alerts.clear()
@@ -8455,7 +8472,7 @@ class ReleaseTest(unittest.TestCase):
                 return real(argv, stdin)
             expired.append(self.runner.timeouts[-1])
             with mock.patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired(argv, expired[-1])):
-                return Runner(make_log([], self.log_stream))(argv, timeout=expired[-1])
+                return Runner(make_log([], self.log_stream))(argv, timeout=expired[-1], check=False)  # the fake runner raises for a checked one
 
         with mock.patch.object(self.runner, 'answer', answering):
             yield expired

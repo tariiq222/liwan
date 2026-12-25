@@ -237,6 +237,9 @@ STACK_RENDERER = 'deploy/stack/render.py'
 # is served builds the template of the release it applies, with that release's naming and install.
 TEMPLATE_SCRIPT = 'deploy/release/tenant_template.py'
 RELEASE_MODULES_SCRIPT = 'tools/catalog_check.py'
+# One alert, sent while the locks are held: email and then Telegram have 30 seconds for each network step, so a silent relay still leaves
+# Telegram its turn, and a prune that starts by :41 has ended before the idle stop looks at :43 (liwan-snapshot-prune@.timer).
+ALERT_TIMEOUT_SECONDS = 90
 CHECK_SCRIPT_TIMEOUT_SECONDS = 60  # ``check_script``: such a script takes a second or two, so a longer one hangs
 TEMPLATE_BUILD_TIMEOUT_SECONDS = 3000  # above the script's own worst case (tenant_template.BUILD_WORST_CASE_SECONDS), so its own timeouts end a build first
 # The golden template of the 24-hour demos (deploy/release/demo_template.py), built and pruned the same way.
@@ -937,8 +940,10 @@ class Releaser:
         self.send_alert(event, '--environment', self.environment, '--release', commit, '--phase', phase, '--reason', reason)
 
     def send_alert(self, event: str, *options: str) -> bool:
-        """Whether a channel delivered the alert; one that did not is logged with the reason alerts gave."""
-        code, output = self.run_command(['python3', '-B', str(ROOT / 'deploy/alerts.py'), event, *options], env=self.child_env, check=False)
+        """Whether a channel delivered the alert; one that did not is logged with the reason alerts gave, and so is an alert that ran past
+        its ceiling, which counts as not delivered."""
+        code, output = self.run_command(['python3', '-B', str(ROOT / 'deploy/alerts.py'), event, *options], env=self.child_env, check=False,
+                                        timeout=ALERT_TIMEOUT_SECONDS)
         if code != 0:
             reasons = [line.removeprefix(ALERT_REASON_PREFIX) for line in output.splitlines()
                        if line.startswith(ALERT_REASON_PREFIX)]

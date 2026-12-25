@@ -27,6 +27,6 @@ PrivateTmp=true
 # missing `filestore` folder to this unit, so the prune fails (exit 4) and names the copy; it never counts it as dropped.
 ProtectHome=true
 # No ProtectSystem: the command runs docker and removes the filestore copies from the volume the release config names.
-# A healthy run takes seconds. It holds the release lock while it runs, and a release that starts then answers "nothing to do", so a
+# A healthy run takes seconds, and an alert at most 90 more. It holds the release lock while it runs, and a release that starts then answers "nothing to do", so a
 # hung one is ended here.
 TimeoutStartSec=900

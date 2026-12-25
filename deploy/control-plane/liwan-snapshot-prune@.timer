@@ -2,7 +2,7 @@
 # off. See the service file for the install steps.
 # Minute 40 is away from the backup timers (:00, :15, :30) and ends before the idle stop of the staging host looks at :43
 # (liwan-idle-stop.timer): deploy/idle_stop.py counts a running release.py, `status` aside, as a deployment, which restarts the idle
-# period, so a prune that was still running at each check would keep that host up for good.
+# period, so a prune that was still running at each check would keep that host up for good. An alert it sends has 90 seconds.
 [Unit]
 Description=Liwan expired release snapshots of %i, every hour
 
