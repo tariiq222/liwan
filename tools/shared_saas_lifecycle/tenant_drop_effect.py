@@ -34,7 +34,7 @@ import unicodedata
 
 from deploy.backup.tenant_restore import WORK_DIRECTORY_PREFIX as RESTORE_WORK_PREFIX
 from deploy.release import databases as release_copies
-from deploy.release.tenant_postgres import session_role
+from deploy.release.tenant_postgres import AI_DATABASE, session_role
 from tools.shared_saas_lifecycle import tenant_drop_files as files
 from tools.shared_saas_lifecycle.odoo_effect import (
     EffectError, MAX_OUTPUT, TENANT_DB_ROLE, TENANT_MARKER_PARAMETER, no_symlink, permit, validate_host,
@@ -48,7 +48,7 @@ TENANT_ID = re.compile(r'^[a-z][a-z0-9_-]{0,62}$')
 UUID = re.compile(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
 SHA256 = re.compile(r'^[a-f0-9]{64}$')
 LIVE_SEGMENT = re.compile(r'(?:^|_)(odoo19|production|prod|postgres|template0|template1)(?:_|$)')
-BLOCKED_DATABASES = frozenset({'postgres', 'template0', 'template1', 'odoo19', 'production', 'liwan_dev', 'liwan_ai'})
+BLOCKED_DATABASES = frozenset({'postgres', 'template0', 'template1', 'odoo19', 'production', 'liwan_dev', AI_DATABASE})
 
 PLAN_KEYS = frozenset({'schemaVersion', 'requestId', 'controlTenantId', 'tenantId', 'database', 'filestore', 'host',
                        'customerName', 'controlPlaneDatabase', 'restoreCopies', 'backupIds'})

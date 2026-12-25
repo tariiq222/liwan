@@ -177,11 +177,11 @@ class FakePostgres:
 
     def look_up(self, script):
         """``look_up_sql`` is one psql script: its branch on the table cannot be split into statements."""
-        token, copy, live = (re.search(pattern, script).group(1) for pattern in (r"token = '([^']*)'", r"datname = '([^']+)'", r"THEN 'copy' WHEN '([^']+)'"))
+        token, copy = (re.search(pattern, script).group(1) for pattern in (r"token = '([^']*)'", r"datname = '([^']+)'"))
+        others = re.search(r"datname ~ '([^']+)'", script)
         oid = int(re.search(r'WHERE oid = ([0-9]+)', script).group(1))
         name = next((name for name in self.databases if self.oid(name) == oid), None)
-        others = dict.fromkeys(re.findall(r"WHEN '([^']+)' THEN 'other'", script), 'other')
-        where = {**others, None: '', copy: 'copy', live: 'live'}.get(name, 'renamed')
+        where = '' if name is None else 'copy' if name == copy else 'other' if others and re.search(others.group(1), name) else 'renamed'
         return f'{int(token in (self.tokens or ()))}\n{self.oid(copy) if copy in self.databases else ""}|{where}\n'
 
     def run(self, script, case):
@@ -7494,7 +7494,9 @@ class ReleaseTest(unittest.TestCase):
 
     def assert_the_next_release_commits(self, row, *, listed, without=()):
         def check(kind, _how):
-            old = self.number_there(kind)
+            old, copy = self.number_there(kind), self.filestore('tenant_two').with_name('tenant_two.pre')
+            if copy.exists():
+                (copy / 'before').write_text('of the release before')
             for hours in self.hours:
                 self.pass_hours(hours)
             self.next_release_is_there()
@@ -7503,7 +7505,10 @@ class ReleaseTest(unittest.TestCase):
             snapshot = self.grace()['snapshots']['tenant_two']
             new = snapshot['oid' if kind == 'database' else 'filestoreInode']
             self.assertEqual(self.number_there(kind), new)  # what stood in the name was replaced by the snapshot of this release
-            self.assertNotEqual(new, old)
+            if kind == 'files':
+                self.assertFalse((copy / 'before').exists())  # its number proves nothing: ext4 gives a freed one to the next folder
+            else:
+                self.assertNotEqual(new, old)
             self.assert_every_copy_is_kept('tenant_one', 'tenant_two')
             if listed:
                 self.assertIn(self.settle_command(self.unsettled()[self.copy_name(kind)]['id']), self.log_stream.getvalue())
@@ -7770,6 +7775,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual((self.settle(copy_id), self.result()), (release.EXIT_OK, f'settled {copy_id}'))
         self.assertIsNone(self.audits()[0]['seen'])
         self.setUp()
+        self.two_tenants()
         self.expired()
         self.list_an_older_copy('database', self.postgres.oid('tenant_two'), None)
         copy_id = self.unsettled()[self.copy_name('database')]['id']
@@ -7828,10 +7834,9 @@ class ReleaseTest(unittest.TestCase):
     def test_a_workspace_that_has_the_number_of_a_lost_copy_does_not_keep_its_entry_for_ever(self):
         """A cluster made anew gives the same numbers again."""
         for token in (True, False):
-            for holder in ('tenant_one', 'tenant_gone'):
+            for holder in ('tenant_one', 'liwan_ai', f'liwan_template_{"a" * 16}_{"b" * 16}', f'liwan_copy_{"c" * 16}'):  # a workspace, or the product's own
                 with self.subTest(token=token, holder=holder):
                     self.setUp()
-                    self.retired_names = ['tenant_gone']  # the registry still binds it
                     entry, line = self.listed_with_its_number_at(holder, token=token)
                     self.assertIn('it was not found', line)
                     for said in ('another name', 'removes it as root', holder):
@@ -7851,6 +7856,23 @@ class ReleaseTest(unittest.TestCase):
                 self.postgres.databases.discard('kept_aside')
                 self.assertEqual(self.settle(entry['id']) if not token else self.prune_snapshots(), release.EXIT_OK, self.result())
                 self.assertNotIn(entry['name'], self.unsettled())
+
+    def test_a_copy_that_was_given_the_name_of_a_deleted_workspace_is_never_forgotten(self):
+        """The deletion dropped the database and the registry row stays, retired: somebody renamed the kept copy back to look into it."""
+        for listed_as in ('retired', 'nothing'):
+            for name in ('tenant_two', 'tenant_gone'):  # its own workspace, or another one
+                with self.subTest(listed_as=listed_as, name=name):
+                    self.setUp()
+                    self.two_tenants()
+                    self.committed()
+                    copy = databases.snapshot_name('tenant_two')
+                    self.delete_tenant_two()
+                    self.retired_names = ['tenant_two', 'tenant_gone'] if listed_as == 'retired' else []
+                    self.postgres.run(f'ALTER DATABASE "{copy}" RENAME TO "{name}";\n', self)
+                    self.pass_hours(24)
+                    self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+                    self.assert_settle_is_refused('copy_still_there', self.unsettled()[copy]['id'])
+                    self.assertIn(name, self.postgres.databases)
 
     def test_the_number_of_a_lost_copy_stays_found_while_the_registry_cannot_be_read(self):
         entry, _line = self.listed_with_its_number_at('tenant_one', token=True)

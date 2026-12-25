@@ -81,7 +81,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from deploy.backup import cli, lock as backup_lock  # noqa: E402 - path set just above
 from deploy.backup.control_drill_report import control_exercise  # noqa: E402
-from deploy.backup.dump import valid_database_oid  # noqa: E402
+from deploy.backup.dump import MAINTENANCE_DATABASE, valid_database_oid  # noqa: E402
 from deploy.backup.errors import BackupError, ObjectStorageUnsupportedError  # noqa: E402
 from deploy import s3_client  # noqa: E402
 from deploy.image_pins import VENDOR_SUFFIX  # noqa: E402 - the rule that names a vendor build; the module runs nothing on import
@@ -97,8 +97,9 @@ from deploy.release.source import (  # noqa: E402
     COMMIT, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, Credential, Source, explicit_tag,
     host_architecture)
 from deploy.release.tenant_postgres import (  # noqa: E402
-    ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, ALL_RULES, RULES_AT_ANY_TIME, RUNTIME_ROLE_RULES, identifier, runtime_role_assertion_sql,
+    AI_DATABASE, ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, ALL_RULES, RULES_AT_ANY_TIME, RUNTIME_ROLE_RULES, identifier, runtime_role_assertion_sql,
     tenant_isolation_statements)
+from deploy.restore import workspace_copy  # noqa: E402 - the rule that names a restored copy; the module runs nothing on import
 
 TENANT_DATABASE = re.compile(r'^[a-z][a-z0-9_]{0,62}$')
 # What psql prints when the host's volume has no usable admin role: the role is missing, its login is refused, or
@@ -123,6 +124,12 @@ CONTROL_PRIVATE_DIR_KEY = 'LIWAN_CONTROL_PRIVATE_DIR'
 OWNER_PASSWORD_FILE, APP_PASSWORD_FILE = 'control-db-owner-password', 'control-db-app-password'
 # Prefix for a new rehearsal database and the old fixed name we still refuse to overwrite.
 CONTROL_REHEARSAL_DB = 'liwan_control_rehearsal'
+# The databases the product itself makes in the tenant cluster and, under True, in the control cluster, besides the live ones and the
+# snapshots: patterns of the names they are given where they are made. One of them with the number of a kept copy is not the copy.
+RESERVED_DATABASES = {
+    False: (MAINTENANCE_DATABASE, AI_DATABASE, tenant_template.TEMPLATE_DATABASE.pattern, demo_template.DEMO_TEMPLATE_DATABASE.pattern,
+            demo_state.DEMO_DATABASE.pattern, workspace_copy.DATABASE_NAME),
+    True: (MAINTENANCE_DATABASE, f'{CONTROL_REHEARSAL_DB}_(?:drop_)?[a-f0-9]{{32}}')}
 # The migration gate refuses an empty database unless its creator declares it fresh (apps/control-plane/src/db.ts). Only a
 # host's first deploy may declare it: it has no control database yet, so an empty one is what that release must migrate.
 CONTROL_ALLOW_EMPTY_DATABASE = 'CONTROL_ALLOW_EMPTY_DATABASE'
@@ -2703,13 +2710,16 @@ class Releaser:
 
     def other_databases(self, copy: kept_copies.Copy) -> frozenset[str]:
         """The databases that are known to be something else than ``copy`` when they have its number: a cluster made anew gives the same
-        numbers again. The kept copies ``grace.json`` and ``run.json`` name with that number, and every database the registry binds."""
+        numbers again. The control database, every workspace the registry lists as not retired, the kept copies ``grace.json`` and
+        ``run.json`` name with that number, and those the product makes for itself. A deleted workspace has no database, so one with
+        its name may be the copy, renamed back."""
         named = {name for kind, control, name, number in self.claimed()
                  if (kind, control, number) == (kept_copies.DATABASE, copy.control, copy.identity)}
-        if copy.control:  # the registry binds the databases of the tenant cluster; the control database is the live one of its own
-            return frozenset(named)
+        named.update(RESERVED_DATABASES[copy.control])
+        if copy.control:  # the registry binds the databases of the tenant cluster
+            return frozenset(named | {CONTROL_DB})
         try:
-            named.update(self.bound_databases(self.pool.current.resolve()))
+            named.update(tenant['database'] for tenant in self.tenants(self.pool.current.resolve()))
         except (ReleaseError, OSError) as error:
             self.log(f'the tenant registry could not be read ({nameless_cause(error)}), so the database with the number of {copy.id} may be the copy')
         return frozenset(named)

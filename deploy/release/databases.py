@@ -25,7 +25,7 @@ COPIES_MARKER_SUFFIX = '.json'
 # How a run marks each place it makes copies in, before it makes any: a file in `filestore/` and a row in the database `postgres`.
 COPIES_TOKEN_PREFIX = '.liwan-copies-'
 COPIES_TOKEN_TABLE = 'public.liwan_release_copies'
-LOOKED_UP = re.compile(r'([01])\n([0-9]*)\|(copy|live|other|renamed|)')
+LOOKED_UP = re.compile(r'([01])\n([0-9]*)\|(copy|other|renamed|)')
 
 
 def literal(value: str) -> str:
@@ -152,27 +152,30 @@ def remove_tree(path: Path, folder: int | None = None) -> None:
 
 
 def write_token_sql(token: str, keep: set[str]) -> str:
-    """Make a cluster show ``token``, and take away every token that ``keep`` does not hold. Only the admin role can read the table."""
+    """Make a cluster show ``token``, and take away every token that ``keep`` does not hold. The identifier of the cluster stands beside it:
+    a dump without the copies carries the table into another cluster. Only the admin role can read the table."""
     kept = ', '.join(literal(value) for value in sorted(keep | {token}))
-    return (f'CREATE TABLE IF NOT EXISTS {COPIES_TOKEN_TABLE} (token text PRIMARY KEY);\n'
-            f'INSERT INTO {COPIES_TOKEN_TABLE} VALUES ({literal(token)}) ON CONFLICT DO NOTHING;\n'
+    return (f'CREATE TABLE IF NOT EXISTS {COPIES_TOKEN_TABLE} (token text PRIMARY KEY, cluster bigint NOT NULL);\n'
+            f'INSERT INTO {COPIES_TOKEN_TABLE} SELECT {literal(token)}, system_identifier FROM pg_control_system() '
+            'ON CONFLICT (token) DO UPDATE SET cluster = EXCLUDED.cluster;\n'
             f'DELETE FROM {COPIES_TOKEN_TABLE} WHERE token NOT IN ({kept});\n')
 
 
 def look_up_sql(database: str, oid: int, token: str | None, others: frozenset[str] = frozenset()) -> str:
     """Two rows from one session: whether the cluster shows ``token``; then the oid of the snapshot of ``database``, and which name the
-    recorded ``oid`` has: the copy's, that of the live database, one of ``others`` or any other. No name of the cluster is printed. A
+    recorded ``oid`` has: the copy's, one that a pattern of ``others`` matches or any other. No name of the cluster is printed. A
     cluster no run has written to has no table."""
     copy = literal(snapshot_name(database))
-    known = ''.join(f' WHEN {literal(name)} THEN \'other\'' for name in sorted(others))
+    known = f" WHEN datname ~ {literal('^(?:' + '|'.join(sorted(others)) + ')$')} THEN 'other'" if others else ''
     return (f"SELECT to_regclass({literal(COPIES_TOKEN_TABLE)}) IS NOT NULL AS written \\gset\n"
             '\\if :written\n'
-            f'SELECT count(*) FROM {COPIES_TOKEN_TABLE} WHERE token = {literal(token or "")};\n'
+            f'SELECT count(*) FROM {COPIES_TOKEN_TABLE} WHERE token = {literal(token or "")} '
+            'AND cluster = (SELECT system_identifier FROM pg_control_system());\n'
             '\\else\n'
             'SELECT 0;\n'
             '\\endif\n'
             f'SELECT (SELECT oid FROM pg_database WHERE datname = {copy}), '
-            f"(SELECT CASE datname WHEN {copy} THEN 'copy' WHEN {literal(database)} THEN 'live'{known} ELSE 'renamed' END "
+            f"(SELECT CASE WHEN datname = {copy} THEN 'copy'{known} ELSE 'renamed' END "
             f'FROM pg_database WHERE oid = {oid});\n')
 
 

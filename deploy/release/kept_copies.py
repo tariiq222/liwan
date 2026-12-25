@@ -60,8 +60,8 @@ class Copy:
 @dataclass(frozen=True)
 class Seen:
     """One look into the store of a copy: whether it shows the token, the number of what has the exact name, the names under which a
-    workspace deletion left the folder with the recorded number, and whether a database with the recorded number has a name that neither
-    the tenant registry nor a record knows."""
+    workspace deletion left the folder with the recorded number, and whether a database with the recorded number has a name nothing
+    knows: no workspace, no record and not one the product gives."""
     token: bool
     at_name: int | None
     deleting: tuple[str, ...] = ()

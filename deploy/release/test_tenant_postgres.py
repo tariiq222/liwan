@@ -8,11 +8,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 from deploy.shared.test_dbselect import load_module  # noqa: E402 - the module of the Odoo listing, loaded by path, as its own test does
-from tools.shared_saas_lifecycle.test_tenant_drop_effect import POSTGRES_AVAILABLE, PostgresCluster  # noqa: E402 - path set above
+from tools.shared_saas_lifecycle.test_tenant_drop_effect import POSTGRES, POSTGRES_AVAILABLE, PostgresCluster  # noqa: E402 - path set above
 
 from deploy.release.common import ReleaseError
 from deploy.release.databases import COPIES_TOKEN_TABLE, drop_snapshot_sql, look_up_sql, looked_up, snapshot_name, snapshot_sql, write_token_sql
-from deploy.release.tenant_postgres import (tenant_create_database_sql, tenant_isolation_sql, tenant_isolation_statements,
+from deploy.release.release import RESERVED_DATABASES
+from deploy.release.tenant_postgres import (AI_DATABASE, tenant_create_database_sql, tenant_isolation_sql, tenant_isolation_statements,
                                             POSTGRES_ADMIN_ROLE, ODOO_RUNTIME_ROLE, RUNTIME_ROLE_RULES,
                                             runtime_role_assertion_sql, tenant_bootstrap_sql, session_role, cluster_connect_grant_sql,
                                             ALL_RULES, BINDING_RULE, RULES_AT_ANY_TIME)
@@ -219,7 +220,8 @@ class RuntimeRoleOnAClusterTests(unittest.TestCase):
             self.assertEqual(self.look('bound_a', oid, mine), (True, None, True))
             named = look_up_sql('bound_a', oid, mine, frozenset({'bound_b', 'kept_aside'}))
             self.assertEqual(looked_up(self.cluster.sql('postgres', named)), (True, None, False))  # known to be something else
-            self.assertEqual(self.look('kept_aside', oid, mine), (True, None, False))  # swapped in: it is the live database now
+            unrelated = look_up_sql('bound_a', oid, mine, frozenset({'bound_b', 'kept', 'aside'}))
+            self.assertEqual(looked_up(self.cluster.sql('postgres', unrelated)), (True, None, True))  # a whole name, never a part of one
             with self.assertRaises(subprocess.CalledProcessError):
                 self.cluster.sql('postgres', drop_snapshot_sql(copy))  # so an exit code of 0 says that the copy was there
             self.cluster.sql('postgres', f'ALTER DATABASE kept_aside RENAME TO {copy}')
@@ -233,11 +235,45 @@ class RuntimeRoleOnAClusterTests(unittest.TestCase):
             with self.subTest(answer), self.assertRaises(ReleaseError):
                 looked_up(answer)
 
+    def test_the_token_of_a_cluster_is_not_shown_by_another_one_that_was_filled_from_its_dump(self):
+        """The copies were left out of the dump, so "gone" would be wrong: they are still in the old cluster."""
+        token, other = 'a' * 32, PostgresCluster()
+        try:
+            self.cluster.sql('postgres', write_token_sql(token, set()))
+            dump = subprocess.run([POSTGRES['pg_dumpall'], '-h', str(self.cluster.socket), '-p', self.cluster.port, '-U', 'postgres',
+                                   '--exclude-database=liwan_pre_*'], capture_output=True, check=True).stdout
+            subprocess.run([*other.argv, '-X', '-q', '-d', 'postgres'], input=dump, capture_output=True, check=True)
+            self.assertEqual(other.sql('postgres', f'SELECT token FROM {COPIES_TOKEN_TABLE}'), token)  # the dump carried the row
+            sql = look_up_sql('bound_a', 4000000000, token)
+            self.assertEqual([looked_up(cluster.sql('postgres', sql))[0] for cluster in (self.cluster, other)], [True, False])
+            other.sql('postgres', write_token_sql(token, set()))  # a run that writes there itself is shown there
+            self.assertTrue(looked_up(other.sql('postgres', sql))[0])
+        finally:
+            other.stop()
+            self.cluster.sql('postgres', f'DROP TABLE IF EXISTS {COPIES_TOKEN_TABLE}')
+
+    def test_a_database_the_product_names_is_told_from_a_stray_one(self):
+        reserved = frozenset(RESERVED_DATABASES[False])
+        names = {AI_DATABASE: False, f'liwan_template_{"a" * 16}_{"b" * 16}': False, f'liwan_template_{"a" * 16}_{"b" * 16}_build': False,
+                 f'liwan_demo_{"c" * 12}': False, f'liwan_copy_{"d" * 16}': False,
+                 'liwan_ai_old': True, 'liwan_template_kept': True, 'x_liwan_ai': True, f'liwan_copy_{"d" * 15}': True}
+        for name, stray in names.items():
+            with self.subTest(name):
+                self.cluster.sql('postgres', f'CREATE DATABASE {name}')
+                try:
+                    oid = int(self.cluster.sql('postgres', f"SELECT oid FROM pg_database WHERE datname = '{name}'"))
+                    self.assertEqual(looked_up(self.cluster.sql('postgres', look_up_sql('bound_a', oid, None, reserved)))[2], stray)
+                finally:
+                    self.cluster.sql('postgres', f'DROP DATABASE {name}')
+
+    def test_the_ai_database_is_the_one_its_init_script_creates(self):
+        self.assertIn(f'CREATE DATABASE {AI_DATABASE} OWNER', (REPO / 'deploy/ai/init-db.sh').read_text(encoding='utf-8'))
+
     def test_the_runtime_role_can_neither_read_nor_write_a_token(self):
         token = 'a' * 32
         self.cluster.sql('postgres', write_token_sql(token, set()))
         try:
-            for statement in (f'SELECT token FROM {COPIES_TOKEN_TABLE}', f"INSERT INTO {COPIES_TOKEN_TABLE} VALUES ('x')",
+            for statement in (f'SELECT token FROM {COPIES_TOKEN_TABLE}', f"INSERT INTO {COPIES_TOKEN_TABLE} VALUES ('x', 1)",
                               f'DELETE FROM {COPIES_TOKEN_TABLE}', f'DROP TABLE {COPIES_TOKEN_TABLE}'):
                 with self.subTest(statement), self.assertRaises(subprocess.CalledProcessError) as refused:
                     self.cluster.sql('postgres', statement, role='odoo')

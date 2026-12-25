@@ -468,7 +468,8 @@ possible. One that jumps back keeps them longer by the size of the jump.
 **How a copy is known.** Each copy has a number in the record: the oid of a snapshot database, the inode number of a `<filestore>.pre` folder. Each place
 that holds copies has a mark: the run chooses one random token, saves it as `copiesToken` in `run.json` and `grace.json`, and writes it at the end of `quiesce`, before any
 copy is made and before anything but the worker stops. In `filestore/` the mark is an empty file `.liwan-copies-<token>`; in the tenant and the control cluster it is
-a row of `public.liwan_release_copies` in the database `postgres`. A run that cannot write it ends there (`copies_token_not_written`).
+a row of `public.liwan_release_copies` in the database `postgres`, with the system identifier of the cluster beside it: a cluster made anew and filled from a dump carries the
+row and does not show the token. A run that cannot write it ends there (`copies_token_not_written`).
 
 - **Dropped:** the copy has its number and its place shows the token. (A record of releases 22 to 27 has no token; there the number is enough.) A folder that a workspace deletion renamed to `<filestore>.pre.deleting-<request id>` is found by its number too.
 - **Gone:** nothing has the name in a place that shows the token, and for a database nothing unknown has its number: only the live database of the workspace, or one that is known to be something else (below).
@@ -512,8 +513,9 @@ python3 -B /opt/liwan/current/deploy/release/release.py settle-copy --environmen
 | `unsettled_copies_invalid`, `grace_record_invalid` | the list or the grace record is damaged: "A damaged grace record" |
 
 **A database with the number of a copy and another name.** The oid of a database is given once in a cluster, but a cluster made anew gives the same oids again, so
-the database that has it can be a workspace of today. One that the tenant registry binds (retired tenants included), or that `grace.json` or `run.json` names with that number, is something else: it is ignored, the
-entry is judged by its place, and `settle-copy` accepts it. Any other one may be the copy, renamed by hand, also where no token is shown, as with a record of releases 22 to 27: the log says `a database
+the database that has it can be a workspace of today. Some are known to be something else: the control database, a workspace the tenant registry lists and has not retired, a copy that `grace.json` or `run.json` names with that number, and a database the product makes
+for itself (`postgres`, `liwan_ai`, the templates, the demos, the copies of `deploy.restore`, the rehearsals of the control migration). Such a one is ignored, the entry is judged by its place, and `settle-copy` accepts it. Any other one
+may be the copy, renamed by hand, back to the name of its deleted workspace for example, also where no token is shown, as with a record of releases 22 to 27: the log says `a database
 with the recorded number has another name`, and `settle-copy` is refused `copy_still_there`. `SELECT datname FROM pg_database WHERE oid = <identity of the entry>` in the container the log names shows its name. Remove it only when it is the copy.
 When the registry is missing or cannot be read the refusal stays: repair the registry first.
 
