@@ -223,16 +223,19 @@ test.describe('message templates settings', () => {
     // Trigger inline confirmation (must NOT open a modal dialog).
     await page.getByTestId('template-reset-trigger').click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(page.getByTestId('template-reset-confirm')).toBeVisible()
+    await expect(page.getByTestId('inline-confirm')).toBeVisible()
+    await expect(page.getByTestId('template-reset-trigger')).toBeDisabled()
+    await expect(page.getByTestId('inline-confirm-action')).toBeVisible()
 
     // Cancel keeps the customized value.
-    await page.getByTestId('template-reset-cancel').click()
-    await expect(page.getByTestId('template-reset-confirm')).toHaveCount(0)
+    await page.getByTestId('inline-confirm-cancel').click()
+    await expect(page.getByTestId('inline-confirm')).toHaveCount(0)
+    await expect(page.getByTestId('template-reset-trigger')).toBeEnabled()
     await expect(subjectInput).toHaveValue('عنوان مخصّص مؤقت {{invoice_ref}}')
 
     // Confirm restores defaults and hides the reset section.
     await page.getByTestId('template-reset-trigger').click()
-    await page.getByTestId('template-reset-confirm').click()
+    await page.getByTestId('inline-confirm-action').click()
     await expect(subjectInput).toHaveValue('تذكير سداد الفاتورة {{invoice_ref}}')
     await expect(editorCard(page)).toContainText('افتراضي')
     await expect(page.getByTestId('template-reset-section')).toHaveCount(0)

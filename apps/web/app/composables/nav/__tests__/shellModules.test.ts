@@ -348,7 +348,8 @@ describe('contextual module links', () => {
 
     const templatesOnly = { capabilities: ['mail.templates.manage'] }
     expect(visibleSettingsPages(templatesOnly).find(entry => entry.page.id === 'messaging')?.parts.map(part => part.id)).toEqual(['templates'])
-    expect(useNav(templatesOnly).map(item => item.to)).toContain('/settings/messaging/templates')
+    expect(useNav(templatesOnly).map(item => item.to)).toContain('/settings/messaging?tab=reminders#templates')
+    expect(useNav(templatesOnly).map(item => item.to)).not.toContain('/settings/messaging/templates')
     const templateLinks = contextLinksForModule('settings', templatesOnly, '/settings/messaging/templates/finance.payment_reminder')
     expect(templateLinks.map(link => link.id)).toEqual(['settings-messaging'])
     expect(isContextLinkActive('/settings/messaging/templates/finance.payment_reminder', templateLinks[0]!)).toBe(true)

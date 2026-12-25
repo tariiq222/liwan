@@ -76,7 +76,7 @@ const MESSAGING: SettingsPage = {
   domain: 'messaging', tint: 'emerald',
   parts: [
     { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', icon: 'i-lucide-bell-ring', capability: 'finance.setup.read', anyCapabilities: MESSAGING_REMINDER_CAPABILITIES, capabilityPaths: { 'finance.setup.read': '/settings/apps/finance' } },
-    { id: 'templates', labelKey: 'settings.messageTemplates.title', icon: 'i-lucide-file-pen-line', capability: 'mail.templates.manage', within: '/settings/messaging/templates' },
+    { id: 'templates', labelKey: 'settings.messageTemplates.title', icon: 'i-lucide-file-pen-line', capability: 'mail.templates.manage' },
     { id: 'mail', labelKey: 'settings.mail.title', icon: 'i-lucide-mail-check', capability: 'mail.domain.manage', saasOnly: true },
     { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', within: '/settings/integrations/communications' },
     { id: 'messaging-general', labelKey: 'settings.domains.messaging.tabs.settings', icon: 'i-lucide-sliders-horizontal', capability: 'chat.settings.manage', anyCapabilities: ['inbox.automation.manage'] },

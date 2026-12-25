@@ -107,7 +107,7 @@ describe('settings pages', () => {
       ['channels', ['mail', 'communications']],
       ['settings', ['messaging-general']],
     ])
-    expect(settingsPartPath(page('messaging'), part('messaging', 'templates'))).toBe('/settings/messaging/templates')
+    expect(settingsPartPath(page('messaging'), part('messaging', 'templates'))).toBe('/settings/messaging?tab=reminders#templates')
 
     expect(page('integrations').to).toBe('/settings/integrations')
     expect(page('integrations').parts.map(p => [p.id, p.capability])).toEqual([

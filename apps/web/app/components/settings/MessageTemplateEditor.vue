@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { SegmentedItem } from '@liwan/ui/app/components/shared/data/SegmentedControl.vue'
 import type {
   MessageTemplate,
   MessageTemplateChannel,
@@ -66,6 +67,19 @@ watch(editableChannels, (channels) => {
 })
 
 const editLang = ref<MessageTemplateLang>(locale.value === 'en' ? 'en' : 'ar')
+const editLangModel = computed<string>({
+  get: () => editLang.value,
+  set: (value) => {
+    if (value === 'ar' || value === 'en') editLang.value = value
+  },
+})
+const langItems = computed<SegmentedItem[]>(() =>
+  LANGS.map(lang => ({
+    value: lang,
+    label: t(`settings.messageTemplates.lang.${lang}`),
+    testId: `template-lang-${lang}`,
+  })),
+)
 const activeField = ref<ActiveField>(activeChannel.value === 'sms' ? 'sms' : 'body')
 const focusedFields = ref<Partial<Record<DraftField, boolean>>>({})
 const editorRoot = useTemplateRef<HTMLElement>('editorRoot')
@@ -228,11 +242,9 @@ const { draft, state, save, revert: formRevert, reload: formReload } = useSettin
     }
   },
   reload: async () => {
-    if (pendingResetAdopted.value) {
-      const restored = pendingResetAdopted.value
-      pendingResetAdopted.value = null
-      return restored
-    }
+    const restored = pendingResetAdopted.value
+    pendingResetAdopted.value = null
+    if (restored) return restored
     return props.reloadTemplate()
   },
 })
@@ -382,22 +394,18 @@ const testPhoneError = ref('')
 const testFeedback = ref<{ tone: 'success' | 'error'; text: string } | null>(null)
 const testBusy = computed(() => !hydrated.value || !props.canEdit || testTemplate.isPending.value)
 
-function buildTestDraftPayload(): MessageTemplateDraft {
+function buildTestDraftPayload(channel: EditableChannel): MessageTemplateDraft {
+  if (channel === 'email') {
+    return {
+      subject_ar: draft.value.subject_ar,
+      subject_en: draft.value.subject_en,
+      body_ar: draft.value.body_ar,
+      body_en: draft.value.body_en,
+    }
+  }
   return {
-    ...(hasEmail.value
-      ? {
-          subject_ar: draft.value.subject_ar,
-          subject_en: draft.value.subject_en,
-          body_ar: draft.value.body_ar,
-          body_en: draft.value.body_en,
-        }
-      : {}),
-    ...(hasSms.value
-      ? {
-          sms_ar: draft.value.sms_ar,
-          sms_en: draft.value.sms_en,
-        }
-      : {}),
+    sms_ar: draft.value.sms_ar,
+    sms_en: draft.value.sms_en,
   }
 }
 
@@ -408,6 +416,7 @@ async function sendTestEmail() {
   const firstEntry = (Object.entries(errors) as [DraftField, string][])[0]
   if (firstEntry) {
     fieldErrors.value = { ...fieldErrors.value, ...errors }
+    revealField(firstEntry[0])
     testFeedback.value = { tone: 'error', text: firstEntry[1] }
     return
   }
@@ -415,7 +424,7 @@ async function sendTestEmail() {
     await testTemplate.mutateAsync({
       channel: 'email',
       lang: editLang.value,
-      draft: buildTestDraftPayload(),
+      draft: buildTestDraftPayload('email'),
     })
     testFeedback.value = {
       tone: 'success',
@@ -449,6 +458,7 @@ async function sendTestSms() {
   const firstEntry = (Object.entries(errors) as [DraftField, string][])[0]
   if (firstEntry) {
     fieldErrors.value = { ...fieldErrors.value, ...errors }
+    revealField(firstEntry[0])
     testFeedback.value = { tone: 'error', text: firstEntry[1] }
     return
   }
@@ -457,7 +467,7 @@ async function sendTestSms() {
       channel: 'sms',
       lang: editLang.value,
       to: phone,
-      draft: buildTestDraftPayload(),
+      draft: buildTestDraftPayload('sms'),
     })
     testFeedback.value = {
       tone: 'success',
@@ -471,34 +481,39 @@ async function sendTestSms() {
   }
 }
 
-// Inline confirmation for reset to default (no modal).
+// Inline confirmation for reset to default (reuses SharedInlineConfirm, never a modal).
 const confirmingReset = ref(false)
 const resetError = ref('')
+const resetLocked = computed(
+  () => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading || resetTemplate.isPending.value,
+)
 
 function openResetConfirm() {
+  if (resetLocked.value) return
   resetError.value = ''
   confirmingReset.value = true
 }
 
-function cancelResetConfirm() {
+function cancelReset() {
   confirmingReset.value = false
   resetError.value = ''
 }
 
-function onResetEscape(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.isComposing) return
-  event.preventDefault()
-  event.stopPropagation()
-  cancelResetConfirm()
-}
-
 async function confirmReset() {
-  if (!hydrated.value || !props.canEdit || resetTemplate.isPending.value) return
+  if (resetLocked.value) return
   resetError.value = ''
+  // Clear unsaved edits before POST /reset updates the query cache so useSettingsForm adopts defaults without a 409 flash.
+  revert()
   try {
     const restored = await resetTemplate.mutateAsync({ revision: props.template.revision })
-    pendingResetAdopted.value = restored
-    await reload()
+    if (state.value.conflict) {
+      pendingResetAdopted.value = restored
+      try {
+        await reload()
+      } finally {
+        pendingResetAdopted.value = null
+      }
+    }
     confirmingReset.value = false
     toast.add({ title: t('settings.messageTemplates.reset.doneToast'), color: 'success' })
   } catch (error) {
@@ -562,28 +577,12 @@ async function confirmReset() {
               </UButton>
             </div>
 
-            <div
-              role="group"
-              :aria-label="t('settings.messageTemplates.test.langLabel')"
-              class="inline-flex items-center gap-1 rounded-control bg-elevated p-1"
-            >
-              <UButton
-                v-for="lang in LANGS"
-                :key="lang"
-                type="button"
-                size="sm"
-                color="neutral"
-                variant="ghost"
-                :aria-pressed="editLang === lang"
-                :disabled="!hydrated"
-                class="rounded-inner"
-                :class="editLang === lang ? 'bg-default font-semibold text-highlighted ring ring-default hover:bg-default' : 'text-muted'"
-                :data-testid="`template-lang-${lang}`"
-                @click="editLang = lang"
-              >
-                {{ t(`settings.messageTemplates.lang.${lang}`) }}
-              </UButton>
-            </div>
+            <SharedSegmentedControl
+              v-model="editLangModel"
+              :items="langItems"
+              :label="t('settings.messageTemplates.test.langLabel')"
+              size="sm"
+            />
           </div>
 
           <UAlert
@@ -595,9 +594,10 @@ async function confirmReset() {
             data-testid="template-manual-sms-hint"
           />
 
-          <div
+          <SharedSubCard
             v-if="props.template.variables.length"
-            class="grid gap-2 rounded-control border border-default bg-elevated/30 p-3"
+            tone="tinted"
+            class="grid gap-2"
           >
             <div class="grid gap-0.5">
               <p class="text-xs font-semibold text-highlighted">
@@ -624,7 +624,7 @@ async function confirmReset() {
                 <code dir="ltr" class="text-xs text-muted">{{ formatPlaceholder(variable.key) }}</code>
               </UButton>
             </div>
-          </div>
+          </SharedSubCard>
 
           <template v-if="activeChannel === 'email'">
             <UFormField
@@ -682,8 +682,9 @@ async function confirmReset() {
               />
             </UFormField>
 
-            <div
-              class="flex flex-wrap items-center gap-2 rounded-control border border-default bg-elevated/30 px-3 py-2 text-xs text-muted"
+            <SharedSubCard
+              tone="tinted"
+              class="flex flex-wrap items-center gap-2 text-xs text-muted"
               data-testid="template-sms-metrics"
             >
               <UBadge
@@ -708,7 +709,7 @@ async function confirmReset() {
                 size="xs"
                 :label="t('settings.messageTemplates.sms.multiSegmentWarning', { segments: liveSmsMetrics.segments })"
               />
-            </div>
+            </SharedSubCard>
           </template>
         </div>
 
@@ -805,7 +806,7 @@ async function confirmReset() {
       data-testid="template-test-section"
     >
       <div class="grid gap-4 text-start">
-        <div v-if="hasEmail" class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-default p-3">
+        <SharedSubCard v-if="hasEmail" class="flex flex-wrap items-center justify-between gap-3">
           <div class="grid min-w-0 gap-0.5">
             <p class="text-sm font-medium text-highlighted">
               {{ t('settings.messageTemplates.channels.email') }}
@@ -829,9 +830,9 @@ async function confirmReset() {
             data-testid="template-test-send-email"
             @click="sendTestEmail"
           />
-        </div>
+        </SharedSubCard>
 
-        <div v-if="hasSms" class="grid gap-3 rounded-control border border-default p-3">
+        <SharedSubCard v-if="hasSms" class="grid gap-3">
           <div class="flex flex-wrap items-end gap-3">
             <UFormField
               name="test-sms-phone"
@@ -863,7 +864,7 @@ async function confirmReset() {
               @click="sendTestSms"
             />
           </div>
-        </div>
+        </SharedSubCard>
 
         <UAlert
           v-if="testFeedback"
@@ -876,7 +877,7 @@ async function confirmReset() {
       </div>
     </SharedRecordSection>
 
-    <!-- Reset to default section (inline confirmation, no modal) -->
+    <!-- Reset to default section (SharedInlineConfirm, no modal) -->
     <SharedRecordSection
       v-if="props.template.is_customized && props.canEdit"
       id="reset"
@@ -887,51 +888,31 @@ async function confirmReset() {
       data-testid="template-reset-section"
     >
       <div class="grid gap-3 text-start">
-        <div v-if="!confirmingReset">
+        <div>
           <UButton
             type="button"
             color="error"
             variant="outline"
             icon="i-lucide-rotate-ccw"
-            :disabled="!hydrated || resetTemplate.isPending.value"
+            :disabled="resetLocked || confirmingReset"
             :label="t('settings.messageTemplates.reset.action')"
             data-testid="template-reset-trigger"
             @click="openResetConfirm"
           />
         </div>
 
-        <UAlert
-          v-else
-          role="alert"
+        <SharedInlineConfirm
+          v-if="confirmingReset"
           color="warning"
-          variant="subtle"
           :title="t('settings.messageTemplates.reset.title')"
           :description="t('settings.messageTemplates.reset.confirmMessage')"
-          @keydown.capture="onResetEscape"
-        >
-          <template #actions>
-            <div class="flex w-full flex-wrap justify-end gap-2">
-              <UButton
-                type="button"
-                color="neutral"
-                variant="outline"
-                :disabled="!hydrated || resetTemplate.isPending.value"
-                :label="t('settings.messageTemplates.reset.cancelAction')"
-                data-testid="template-reset-cancel"
-                @click="cancelResetConfirm"
-              />
-              <UButton
-                type="button"
-                color="error"
-                :loading="resetTemplate.isPending.value"
-                :disabled="!hydrated || resetTemplate.isPending.value"
-                :label="t('settings.messageTemplates.reset.confirmAction')"
-                data-testid="template-reset-confirm"
-                @click="confirmReset"
-              />
-            </div>
-          </template>
-        </UAlert>
+          :confirm-label="t('settings.messageTemplates.reset.confirmAction')"
+          :cancel-label="t('settings.messageTemplates.reset.cancelAction')"
+          :pending="resetTemplate.isPending.value"
+          :disabled="resetLocked"
+          @confirm="confirmReset"
+          @cancel="cancelReset"
+        />
 
         <UAlert
           v-if="resetError"

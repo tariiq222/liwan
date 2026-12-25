@@ -489,7 +489,6 @@
       "allApps": "All apps",
       "customized": "Customized",
       "default": "Default",
-      "backToMessaging": "Back to Messaging & Communications",
       "apps": {
         "finance": "Finance",
         "subscriptions": "Subscriptions",
@@ -500,7 +499,6 @@
       "channels": {
         "email": "Email",
         "sms": "SMS",
-        "whatsapp": "WhatsApp",
         "autoBadge": "Automatic",
         "manualSmsHint": "SMS is used when triggered manually or when SMS delivery is enabled for this flow."
       },

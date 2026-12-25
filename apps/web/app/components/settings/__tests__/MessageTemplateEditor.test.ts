@@ -228,6 +228,67 @@ async function mountEditor(options: MountOptions = {}) {
         return () => Vue.h('span', { ...attrs, 'data-tone': props.tone }, props.label)
       },
     }),
+    SharedSubCard: Vue.defineComponent({
+      inheritAttrs: false,
+      props: ['tone', 'selected', 'as'],
+      setup(props, { attrs, slots }) {
+        return () => Vue.h(props.as ?? 'div', { ...attrs, 'data-slot': 'sub-card', 'data-tone': props.tone ?? 'default' }, slots.default?.())
+      },
+    }),
+    SharedSegmentedControl: Vue.defineComponent({
+      inheritAttrs: false,
+      props: ['modelValue', 'items', 'label', 'disabled', 'size'],
+      emits: ['update:modelValue'],
+      setup(props, { attrs, emit }) {
+        return () => Vue.h(
+          'div',
+          { ...attrs, role: 'group', 'aria-label': props.label, 'data-slot': 'segmented-control' },
+          ((props.items as Array<{ value: string; label: string; testId?: string; disabled?: boolean }>) ?? []).map(item =>
+            Vue.h('button', {
+              type: 'button',
+              disabled: Boolean(props.disabled || item.disabled),
+              'aria-pressed': item.value === props.modelValue,
+              'data-value': item.value,
+              'data-testid': item.testId,
+              onClick: () => {
+                if (!props.disabled && !item.disabled) emit('update:modelValue', item.value)
+              },
+            }, item.label),
+          ),
+        )
+      },
+    }),
+    SharedInlineConfirm: Vue.defineComponent({
+      inheritAttrs: false,
+      props: ['title', 'description', 'confirmLabel', 'cancelLabel', 'pending', 'disabled', 'color'],
+      emits: ['confirm', 'cancel'],
+      setup(props, { attrs, emit }) {
+        return () => Vue.h(
+          'div',
+          { ...attrs, role: 'alert', 'data-testid': 'inline-confirm', 'data-color': props.color },
+          [
+            Vue.h('p', props.title),
+            props.description ? Vue.h('p', props.description) : null,
+            Vue.h('button', {
+              type: 'button',
+              disabled: Boolean(props.pending),
+              'data-testid': 'inline-confirm-cancel',
+              onClick: () => {
+                if (!props.pending) emit('cancel')
+              },
+            }, props.cancelLabel ?? 'app.cancel'),
+            Vue.h('button', {
+              type: 'button',
+              disabled: Boolean(props.disabled),
+              'data-testid': 'inline-confirm-action',
+              onClick: () => {
+                if (!props.disabled) emit('confirm')
+              },
+            }, props.confirmLabel),
+          ],
+        )
+      },
+    }),
     UFormField: Vue.defineComponent({
       inheritAttrs: false,
       props: ['name', 'label', 'error'],
@@ -474,7 +535,7 @@ describe('MessageTemplateEditor', () => {
     expect(editor.text('template-sms-metrics')).toContain('settings.messageTemplates.sms.multiSegmentWarning')
   })
 
-  it('uses an inline reset confirmation without a modal and restores default values on confirm', async () => {
+  it('uses SharedInlineConfirm without a modal and restores default values on confirm', async () => {
     const customized = makeTemplate(
       { ...DEFAULT_VALUES, subject_ar: 'عنوان مخصّص {{invoice_ref}}' },
       { is_customized: true, revision: 2, updated_at: '2026-12-25T09:00:00Z' },
@@ -483,22 +544,25 @@ describe('MessageTemplateEditor', () => {
 
     expect(editor.has('template-reset-section')).toBe(true)
     expect(editor.has('template-reset-trigger')).toBe(true)
-    expect(editor.has('template-reset-confirm')).toBe(false)
+    expect(editor.has('inline-confirm')).toBe(false)
 
-    // Opening confirmation renders inline warning alert (never a modal dialog).
+    // Opening confirmation renders SharedInlineConfirm (never a modal dialog) and disables the trigger.
     await editor.click('template-reset-trigger')
-    expect(editor.has('template-reset-confirm')).toBe(true)
-    expect(editor.has('template-reset-cancel')).toBe(true)
+    expect(editor.has('inline-confirm')).toBe(true)
+    expect(editor.has('inline-confirm-action')).toBe(true)
+    expect(editor.has('inline-confirm-cancel')).toBe(true)
+    expect(byTestId(editor.root, 'template-reset-trigger')?.props.disabled).toBe(true)
     expect(findNodes(editor.root, node => node.props.role === 'dialog')).toEqual([])
 
-    // Cancel closes the inline confirmation without calling reset.
-    await editor.click('template-reset-cancel')
-    expect(editor.has('template-reset-confirm')).toBe(false)
+    // Cancel closes the inline confirmation without calling reset and re-enables the trigger.
+    await editor.click('inline-confirm-cancel')
+    expect(editor.has('inline-confirm')).toBe(false)
+    expect(byTestId(editor.root, 'template-reset-trigger')?.props.disabled).toBe(false)
     expect(editor.resetCalls).toEqual([])
 
     // Confirm calls POST /reset with the current revision, adopts defaults, hides reset section, and toasts.
     await editor.click('template-reset-trigger')
-    await editor.click('template-reset-confirm')
+    await editor.click('inline-confirm-action')
     expect(editor.resetCalls).toEqual([{ revision: 2 }])
     expect(editor.valueOf('template-subject-input')).toBe(DEFAULT_VALUES.subject_ar)
     expect(editor.has('template-reset-section')).toBe(false)
@@ -506,6 +570,66 @@ describe('MessageTemplateEditor', () => {
       title: 'settings.messageTemplates.reset.doneToast',
       color: 'success',
     })
+  })
+
+  it('resets while dirty without flashing a 409 conflict and disables reset while saving', async () => {
+    const customized = makeTemplate(
+      { ...DEFAULT_VALUES, subject_ar: 'عنوان مخصّص {{invoice_ref}}' },
+      { is_customized: true, revision: 2, updated_at: '2026-12-25T09:00:00Z' },
+    )
+    const conflictsSeen: boolean[] = []
+    let releaseSave!: (saved: MessageTemplate) => void
+    const editor = await mountEditor({
+      template: customized,
+      updateImpl: () => new Promise<MessageTemplate>((resolvePromise) => {
+        releaseSave = resolvePromise
+      }),
+    })
+
+    // Dirty the draft, open inline confirm, and track any transient conflict flag during reset.
+    await editor.setInput('template-subject-input', 'مسودة غير محفوظة {{invoice_ref}}')
+    expect(editor.card().props.dirty).toBe(true)
+
+    const stopWatch = Vue.watch(() => editor.card().props.conflict, (value) => {
+      conflictsSeen.push(Boolean(value))
+    }, { flush: 'sync' })
+
+    await editor.click('template-reset-trigger')
+    await editor.click('inline-confirm-action')
+    stopWatch()
+
+    expect(conflictsSeen).not.toContain(true)
+    expect(editor.card().props.conflict).toBe(false)
+    expect(editor.card().props.message).toBe('')
+    expect(editor.valueOf('template-subject-input')).toBe(DEFAULT_VALUES.subject_ar)
+    expect(editor.has('template-reset-section')).toBe(false)
+
+    // While a save is in flight, reset trigger and inline confirm action stay disabled.
+    const savingEditor = await mountEditor({
+      template: customized,
+      updateImpl: () => new Promise<MessageTemplate>((resolvePromise) => {
+        releaseSave = resolvePromise
+      }),
+    })
+    await savingEditor.setInput('template-subject-input', 'تعديل قيد الحفظ {{invoice_ref}}')
+    await savingEditor.click('template-reset-trigger')
+    const savePromise = savingEditor.save()
+    await Vue.nextTick()
+
+    expect(byTestId(savingEditor.root, 'template-reset-trigger')?.props.disabled).toBe(true)
+    expect(byTestId(savingEditor.root, 'inline-confirm-action')?.props.disabled).toBe(true)
+    await savingEditor.click('inline-confirm-action')
+    expect(savingEditor.resetCalls).toEqual([])
+
+    const nextSaved = makeTemplate(
+      { ...DEFAULT_VALUES, subject_ar: 'تعديل قيد الحفظ {{invoice_ref}}' },
+      { is_customized: true, revision: 3, updated_at: '2026-12-25T12:15:00Z' },
+    )
+    savingEditor.templateRef.value = nextSaved
+    releaseSave(nextSaved)
+    await savePromise
+    await Vue.nextTick()
+    expect(byTestId(savingEditor.root, 'inline-confirm-action')?.props.disabled).toBe(false)
   })
 
   it('hides the reset section when the template is default or read-only', async () => {
@@ -563,6 +687,58 @@ describe('MessageTemplateEditor', () => {
     await failingEditor.click('template-test-send-email')
     expect(failingEditor.text('template-test-feedback')).toContain('settings.messageTemplates.errors.unverifiedDomain')
     expect(byTestId(failingEditor.root, 'template-test-feedback')?.props['data-alert-color']).toBe('error')
+  })
+
+  it('scopes test-send draft payloads per channel and reveals the invalid field on validation failure', async () => {
+    const editor = await mountEditor()
+
+    // Poison body_ar with an invalid placeholder: test SMS still succeeds and sends ONLY sms_ar/sms_en.
+    await editor.setInput('template-body-input', 'مرحبًا {{bad}}')
+    await editor.setInput('template-test-phone', '+966500000001')
+    await editor.click('template-test-send-sms')
+
+    expect(editor.testCalls).toHaveLength(1)
+    expect(editor.testCalls[0]).toEqual({
+      channel: 'sms',
+      lang: 'ar',
+      to: '+966500000001',
+      draft: {
+        sms_ar: DEFAULT_VALUES.sms_ar,
+        sms_en: DEFAULT_VALUES.sms_en,
+      },
+    })
+    expect(editor.text('template-test-feedback')).toContain('settings.messageTemplates.test.smsSent')
+
+    // Fix body_ar and poison sms_ar with a stray '{{': test email succeeds and sends ONLY email fields.
+    await editor.setInput('template-body-input', DEFAULT_VALUES.body_ar)
+    await editor.click('template-channel-sms')
+    await editor.setInput('template-sms-input', 'رسالة {{ غير مكتملة')
+    await editor.click('template-test-send-email')
+
+    expect(editor.testCalls).toHaveLength(2)
+    expect(editor.testCalls[1]).toEqual({
+      channel: 'email',
+      lang: 'ar',
+      draft: {
+        subject_ar: DEFAULT_VALUES.subject_ar,
+        subject_en: DEFAULT_VALUES.subject_en,
+        body_ar: DEFAULT_VALUES.body_ar,
+        body_en: DEFAULT_VALUES.body_en,
+      },
+    })
+    expect(editor.text('template-test-feedback')).toContain('settings.messageTemplates.test.emailSent')
+
+    // When test email fails validation in the inactive language tab (body_en while viewing ar), revealField surfaces it.
+    await editor.click('template-channel-email')
+    await editor.click('template-lang-en')
+    await editor.setInput('template-body-input', 'Hello {{unknown_en}}')
+    await editor.click('template-lang-ar')
+    await editor.click('template-test-send-email')
+
+    expect(editor.testCalls).toHaveLength(2)
+    expect(editor.fieldError('body_en')).toContain('{{unknown_en}}')
+    expect(byTestId(editor.root, 'template-lang-en')?.props['aria-pressed']).toBe(true)
+    expect(byTestId(editor.root, 'template-test-feedback')?.props['data-alert-color']).toBe('error')
   })
 
   it('handles 409 conflict by locking the card until reloaded with current server values', async () => {
