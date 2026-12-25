@@ -65,6 +65,25 @@ class TestSupportFollowsNothing(TransactionCase):
                     self.assertEqual(user.partner_id in contact.message_partner_ids, follows)
                     self.assertLessEqual((self.bystander | self.other).partner_id, contact.message_partner_ids)
 
+    def test_support_does_not_follow_a_record_whose_activity_it_is_given(self):
+        for user, follows in ((self.support, False), (self.person, True)):
+            with self.subTest(user=user.login):
+                created, reassigned = self.Partner.create([{'name': 'Created'}, {'name': 'Reassigned'}])
+                activity = created.activity_schedule('mail.mail_activity_data_todo', user_id=user.id)
+                self.assertEqual(activity.user_id, user)
+                self.assertEqual(user.partner_id in created.message_partner_ids, follows)
+                activity = reassigned.activity_schedule('mail.mail_activity_data_todo', user_id=self.other.id)
+                activity.user_id = user
+                self.assertEqual(user.partner_id in reassigned.message_partner_ids, follows)
+                self.assertIn(self.other.partner_id, reassigned.message_partner_ids)
+        # An activity of no record, which stock allows, names nothing to unfollow.
+        self.assertTrue(self.env['mail.activity'].create({'summary': 'Free', 'user_id': self.support.id}))
+
+    def test_support_does_not_follow_a_record_it_plans_its_own_activity_on(self):
+        contact = self.Partner.create({'name': 'Own activity'})
+        contact.with_user(self.support).sudo().activity_schedule('mail.mail_activity_data_todo', user_id=self.support.id)
+        self.assertNotIn(self.support.partner_id, contact.message_partner_ids)
+
     def test_a_branch_administrator_unsubscribes_the_support_account_they_cannot_read(self):
         root = self.env.company
         branch = self.env['res.company'].create({'name': 'Follow branch', 'parent_id': root.id})

@@ -75,7 +75,7 @@ def dump_project_detail(project):
         'privacy_visibility': VISIBILITY_TO_API.get(project.privacy_visibility, 'employees'),
         'date_start': fields.Date.to_string(project.date_start) if project.date_start else None,
         'tags': [{'id': t.id, 'name': t.name, 'color': t.color} for t in project.tag_ids],
-        'followers_count': len(project._liwan_shown_followers()),
+        'followers_count': len(project._liwan_followers()),
         'tools': project._liwan_tool_state(),
         'can_read_finance': project._liwan_can_read_finance(),
         'objectives': [{'id': row.id, 'goal': row.goal, 'metric': row.metric or '', 'target': row.target or ''}

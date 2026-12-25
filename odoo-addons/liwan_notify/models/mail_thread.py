@@ -5,6 +5,9 @@ told of every step, and Liwan's own account is neither one of the customer's peo
 from odoo import api, models
 from odoo.fields import Command
 
+# Context key: the contacts of the support accounts a stock method is about to subscribe by contact.
+NOT_FOLLOWING = 'liwan_support_not_following'
+
 
 class MailThread(models.AbstractModel):
     """Why these stock methods are overridden (R9): stock makes a person a follower from inside them, and offers no hook
@@ -38,10 +41,13 @@ class MailThread(models.AbstractModel):
         return result
 
     def _message_subscribe(self, partner_ids=None, subtype_ids=None, customer_ids=None):
-        """Stock comes here for the caller's own contact when they post a comment or create a task."""
+        """Stock comes here for the caller's own contact when they post a comment or create a task, and for the person an
+        activity is given to (``mail_activity`` names the support accounts among them in the context)."""
+        left_out = set(self.env.context.get(NOT_FOLLOWING, ()))
         if self._liwan_support_among(self.env.user):
-            own_id = self.env.user.partner_id.id
-            partner_ids = [partner_id for partner_id in partner_ids or [] if partner_id != own_id]
+            left_out.add(self.env.user.partner_id.id)
+        if left_out:
+            partner_ids = [partner_id for partner_id in partner_ids or [] if partner_id not in left_out]
             if not partner_ids:
                 return True
         return super()._message_subscribe(partner_ids, subtype_ids, customer_ids=customer_ids)
@@ -76,6 +82,10 @@ class MailThread(models.AbstractModel):
     def _liwan_unfollow_support(self, support):
         """End what the SUPPORT accounts still read by following this record; an application adds the records under it."""
         if support:
-            # Asked from the contact, which every colleague reads: a branch administrator may not read the account itself.
-            contacts = self.env['res.partner'].with_context(active_test=False).search([('user_ids', 'in', support.ids)])
-            self.message_unsubscribe(partner_ids=contacts.ids)
+            self.message_unsubscribe(partner_ids=self._liwan_support_contacts(support).ids)
+
+    @api.model
+    def _liwan_support_contacts(self, support):
+        """The contacts of the SUPPORT accounts, asked from the contact, which every colleague reads: a branch administrator
+        may not read the account itself."""
+        return self.env['res.partner'].with_context(active_test=False).search([('user_ids', 'in', support.ids)])
