@@ -290,10 +290,12 @@ def snapshots_identified(snapshots: object) -> bool:
 
 
 def stores_identified(stores: object) -> bool:
-    """The identities ``copy_stores`` records, each only where a copy was seen: an inode number and two cluster identifiers."""
+    """The identities ``copy_stores`` records, each only where a copy was seen: an inode number, and for either cluster its identifier
+    and the position of its write-ahead log."""
     return isinstance(stores, dict) and all(
         (type(value) is int and value > 0) if name == FILESTORE_STORE
-        else name in (TENANT_STORE, CONTROL_STORE) and isinstance(value, str) and bool(re.fullmatch(r'-?[0-9]+', value))
+        else (name in (TENANT_STORE, CONTROL_STORE) and isinstance(value, dict) and type(value.get('wal')) is int
+              and bool(re.fullmatch(r'-?[0-9]+', str(value.get('cluster')))))
         for name, value in stores.items())
 
 
@@ -2565,8 +2567,8 @@ class Releaser:
         unlink_synced(self.pool.grace)
 
     def copy_stores(self, run: dict, checkout: Path) -> dict:
-        """The identity of each store that holds copies of ``run``: the inode number of the ``filestore`` folder and the identifier
-        of both database clusters. Read while the copies are there, and only from a store a recorded copy is seen in, because a
+        """The identity of each store that holds copies of ``run``: the inode number of the ``filestore`` folder and the identifier and
+        log position of both database clusters. Read while the copies are there, and only from a store a recorded copy is seen in, because a
         later drop takes a copy it does not find for gone in that store alone."""
         stores = {}
         for item in self.databases(run):
@@ -2581,14 +2583,14 @@ class Releaser:
                     stores[FILESTORE_STORE] = folder
         return stores
 
-    def look_up_copy(self, checkout: Path, item: dict) -> tuple[str, int | None]:
+    def look_up_copy(self, checkout: Path, item: dict) -> tuple[dict, int | None]:
         return databases.looked_up(self.psql(checkout, databases.look_up_sql(databases.snapshot_name(item['database'])),
                                              control=item['control']))
 
-    def drop_snapshot_database(self, checkout: Path, item: dict, store: str | None) -> None:
+    def drop_snapshot_database(self, checkout: Path, item: dict, store: dict | None) -> None:
         cluster, oid = self.look_up_copy(checkout, item)
         if oid is None:
-            databases.require_same_store(cluster, store, 'the database cluster')
+            databases.require_same_cluster(cluster, store)
             return
         self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} WITH (FORCE);\n',
                   control=item['control'])

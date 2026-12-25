@@ -136,6 +136,7 @@ class FakePostgres:
         self.restored = set()  # the tenant databases a restore made: it grants the runtime role CONNECT on each (tenant_isolation_sql)
         self.closed = set()  # databases that accept no connection
         self.identifier = 7300000000000000001  # of the cluster; both services answer from this one
+        self.wal = 1000  # how far its write-ahead log is stored
         self.oids = {}
         self.next_oid = 100
         isolated = lambda: {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},  # noqa: E731
@@ -196,6 +197,7 @@ class FakePostgres:
         return None
 
     def apply(self, statement, case, output):
+        self.wal += 1
         names = re.findall(r'"([^"]+)"', statement)
         if statement.startswith('CREATE DATABASE'):
             if case.stop_at_create:
@@ -262,7 +264,7 @@ class FakePostgres:
                 output.append(str(self.SIZES['liwan_control']))
         elif statement.startswith('SELECT system_identifier'):
             name = re.search(r"datname = '([^']+)'", statement).group(1)
-            output.append(f'{self.identifier}|{self.oid(name) if name in self.databases else ""}')
+            output.append(f'{self.identifier}|{self.wal}|{self.oid(name) if name in self.databases else ""}')
         elif statement.startswith('SELECT oid FROM pg_database'):
             name = re.search(r"datname = '([^']+)'", statement).group(1)
             if name in self.databases:
@@ -5850,8 +5852,10 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(sorted(record), ['access', 'bound', 'commit', 'committedAt', 'expiresAt', 'previous',
                                           'previousReleaseEnv', 'ref', 'snapshots', 'stores', 'tenants'])
         self.assertEqual(record['bound'], [tenant['database'] for tenant in record['tenants']])  # what an emergency restore's role check needs, read from the registry once
+        positions = [record['stores'][name].pop('wal') for name in ('tenants', 'control')]
+        self.assertTrue(all(1000 < position <= self.postgres.wal for position in positions), positions)
         self.assertEqual(record['stores'], {'filestore': (self.root / 'data/filestore').stat().st_ino,
-                                            'tenants': str(self.postgres.identifier), 'control': str(self.postgres.identifier)})
+                                            'tenants': {'cluster': str(self.postgres.identifier)}, 'control': {'cluster': str(self.postgres.identifier)}})
         self.assertEqual((record['commit'], record['ref']), (NEW, 'refs/tags/release/19.0.1.0.7'))
         self.assertEqual(record['previous']['commit'], OLD)
         self.assertEqual(record['previousReleaseEnv'], release.release_env_text(OLD, 'e' * 40))
@@ -6259,6 +6263,15 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
         self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
 
+    def test_an_older_copy_of_the_cluster_does_not_prove_that_a_snapshot_database_is_gone(self):
+        """The volume of the database service was replaced by a copy made before the release: it has the same identifier."""
+        self.expired()
+        before, self.postgres = self.postgres, FakePostgres()
+        self.assert_nothing_is_forgotten(rf'{databases.snapshot_name("tenant_one")} .*the database cluster is older than the recorded one')
+        self.postgres = before
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
+
     def test_a_database_service_that_refuses_or_says_nothing_forgets_no_copy(self):
         real = self.runner.answer
         for answer in ((1, 'Error response from daemon: container is not running'), (0, ''), (0, 'warning: no answer')):
@@ -6352,6 +6365,27 @@ class ReleaseTest(unittest.TestCase):
         away.rename(runs)
         self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
         self.assertFalse((runs / NEW / 'backup').exists())
+
+    def test_a_capture_folder_behind_a_link_out_of_the_state_is_not_taken_for_a_removed_one(self):
+        """``runs`` is a link to the mount point of a disk that is not mounted when the run ends: the plain dump is on the disk."""
+        self.seed_run_folder()
+        runs, disk, point = self.state / 'runs', self.root / 'disk', self.root / 'mount-point'
+
+        def lose_the_disk(_argv, _stdin):
+            if self.phase_record().get('phase') == 'cleanup' and not disk.exists():
+                runs.rename(disk)
+                point.mkdir()
+                runs.symlink_to(point)
+        self.on_command = lose_the_disk
+        for _attempt in range(2):
+            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, f'incomplete {NEW} capture_work_not_removed'))
+            self.assertIn(f'{runs} is a link out of {self.state}', self.log_stream.getvalue())
+        self.assertTrue((self.state / 'run.json').exists() and (disk / NEW / 'backup').exists())
+        self.on_command = None
+        point.rmdir()
+        disk.rename(point)
+        self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'committed {NEW}'))
+        self.assertFalse((point / NEW / 'backup').exists() or (self.state / 'run.json').exists())
 
     def test_a_data_root_that_moved_without_a_link_loses_its_expired_copies_once_the_old_path_is_linked(self):
         self.committed()

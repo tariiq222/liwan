@@ -379,7 +379,7 @@ What is kept: every `liwan_pre_*` snapshot database of the run (each tenant and 
 the previous release's checkout, images and env. `cleanup` writes `<pool state>/grace.json` (atomic) with the commit and ref
 that was applied, the `previous` record, `previousReleaseEnv`, `tenants`, `snapshots` (database oid and filestore inode),
 `access` (owner and grants), `stores` (the identity of each place that holds copies: the inode number of the `filestore` folder and
-the system identifier of both database clusters), `committedAt` and `expiresAt`. The snapshots are kept only when the free space on
+the system identifier and write-ahead log position of both database clusters), `committedAt` and `expiresAt`. The snapshots are kept only when the free space on
 `LIWAN_RELEASE_DISK_PATH`, with them kept, still covers the disk requirement of the next release (the check of `prepare`:
 1.5 times the snapshots plus the capture of the largest database); otherwise they are dropped at the commit and the log says
 `the snapshots are dropped at the commit: <free> bytes are free with them kept, the next release needs <required>`. The
@@ -449,9 +449,18 @@ possible. One that jumps back keeps them longer by the size of the jump.
 "Not found" is not "gone": a disk that is not mounted, a link that leads elsewhere or a database service on an empty volume shows
 nothing either. A copy that is not found counts as dropped only in the place the release recorded while the copy was there (`stores` in
 `grace.json`): the `filestore` folder has the same inode number, is no link and can be read, or the database cluster has the same
-system identifier. Everything else keeps the record and ends as `snapshot_grace_drop_failed`; the log names the copy and says
+system identifier and its write-ahead log has reached at least the recorded position. Everything else keeps the record and ends as `snapshot_grace_drop_failed`; the log names the copy and says
 `copy_not_proven_gone` or the error. The inode number is all the proof there is for a folder. Mount a separate disk at the data folder or
 at Docker's data root, not at the `filestore` folder itself: that layout is not supported.
+
+**An older copy of a volume is not always recognized.** A block copy of a disk keeps the inode numbers, so the `filestore` folder of one made
+before the release passes as the recorded place. A database cluster of such a copy is recognized by its log position, but only until it
+has written past the recorded one. When you put a volume back from a copy, do not rely on the prune: list the copies by hand on both volumes
+(step 2 of "A damaged grace record") and drop what you find.
+
+**A link inside the pool state.** `runs` must not be a link out of `<pool state>`: when the disk behind it is not mounted the work folder of a run
+looks removed. A work folder that is not found behind such a link ends as `capture_work_not_removed`. Mount the disk and run the command again; when it is
+mounted and the folder is gone, make an empty one first with the `mkdir` the log prints. Then replace the link by a real folder.
 
 First bring the place back: mount the disk, repair the link, start the right database service. The next prune or run then finishes.
 Absence cannot be proven at all when the volume or the cluster is lost or was made anew, when its files were copied to another disk

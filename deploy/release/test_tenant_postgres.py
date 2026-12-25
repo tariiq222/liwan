@@ -199,7 +199,9 @@ class RuntimeRoleOnAClusterTests(unittest.TestCase):
     def test_the_look_up_of_a_copy_always_names_its_cluster_and_tells_an_absent_database_from_no_answer(self):
         cluster, oid = looked_up(self.cluster.sql('postgres', look_up_sql('bound_a').strip()))
         self.assertEqual(oid, int(self.cluster.sql('postgres', "SELECT oid FROM pg_database WHERE datname = 'bound_a'")))
-        self.assertEqual((cluster, None), looked_up(self.cluster.sql('postgres', look_up_sql('not_there').strip())))
+        again, absent = looked_up(self.cluster.sql('postgres', look_up_sql('not_there').strip()))
+        self.assertEqual((again['cluster'], absent), (cluster['cluster'], None))
+        self.assertGreaterEqual(again['wal'], cluster['wal'])
         with self.assertRaises(ReleaseError):
             looked_up('')
 

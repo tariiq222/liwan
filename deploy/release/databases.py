@@ -109,20 +109,37 @@ def require_same_store(seen: int | str, recorded: int | str | None, store: Path 
             'deploy/release/README.md, "A copy that is not found"'))
 
 
+def require_same_cluster(seen: dict, recorded: dict | None) -> None:
+    """``require_same_store`` for a database cluster. A copy of its volume has the same identifier; one whose write-ahead log ends
+    before the recorded position is older than the copies, so it cannot say that they are gone."""
+    if recorded and seen['cluster'] == recorded['cluster'] and seen['wal'] < recorded['wal']:
+        raise ReleaseError('copy_not_proven_gone', detail=(
+            f'it was not found, but the database cluster is older than the recorded one (log position {seen["wal"]}, recorded '
+            f'{recorded["wal"]}); deploy/release/README.md, "A copy that is not found"'))
+    require_same_store(seen['cluster'], recorded and recorded['cluster'], 'the database cluster')
+
+
 def proven_absent(path: Path, store: Path, recorded: int | None) -> bool:
     """Whether nothing is at ``path``, below the folder ``store`` whose inode number was ``recorded``. False: something is there, a
-    link included. True needs proof: the store is the recorded one, it can be read, and no folder on the way is a dangling link.
-    Everything else is unknown and raises."""
+    link included. True needs proof: the store is the recorded one, it can be read, and no folder on the way is a dangling link or a
+    link out of the store. Everything else is unknown and raises."""
+    outside = None
     for part in (*reversed(path.relative_to(store).parents[:-1]), path.relative_to(store)):
         entry = store / part
         try:
             linked = stat.S_ISLNK(entry.lstat().st_mode)
         except FileNotFoundError:
             os.listdir(entry.parent)
+            if outside is not None:
+                raise ReleaseError('copy_not_proven_gone', detail=(
+                    f'it was not found, but {outside} is a link out of {store}, and a disk that is not mounted there looks the same: '
+                    f"mount it, or when it is mounted make an empty folder in its place, mkdir -p -- '{path}'")) from None
             require_same_store(store.stat().st_ino, recorded, store)
             return True
         if linked and entry != path:
             entry.stat()
+            if not entry.resolve().is_relative_to(store.resolve()):
+                outside = entry
     return False
 
 
@@ -136,17 +153,18 @@ def store_of(copy: Path, inode: int) -> int | None:
 
 
 def look_up_sql(database: str) -> str:
-    """One row whether ``database`` exists or not: the identifier of the cluster that answers, and the oid of the database or nothing."""
-    return (f'SELECT system_identifier, (SELECT oid FROM pg_database WHERE datname = {literal(database)}) '
-            'FROM pg_control_system();\n')
+    """One row whether ``database`` exists or not: the identifier of the cluster that answers, the position up to which its write-ahead
+    log is stored (it only grows), and the oid of the database or nothing."""
+    return ("SELECT system_identifier, pg_wal_lsn_diff(pg_current_wal_flush_lsn(), '0/0'), "
+            f'(SELECT oid FROM pg_database WHERE datname = {literal(database)}) FROM pg_control_system();\n')
 
 
-def looked_up(answer: str) -> tuple[str, int | None]:
-    """The answer to ``look_up_sql``. No row is no answer, never a database that does not exist."""
-    row = re.fullmatch(r'(-?[0-9]+)\|([0-9]*)', answer)
+def looked_up(answer: str) -> tuple[dict, int | None]:
+    """The answer to ``look_up_sql``: the identity of the cluster and the oid. No row is no answer, never a database that does not exist."""
+    row = re.fullmatch(r'(-?[0-9]+)\|([0-9]+)\|([0-9]*)', answer)
     if row is None:
         raise ReleaseError('copy_not_proven_gone', detail=f'the database service gave no usable answer: {answer[:200]!r}')
-    return row.group(1), int(row.group(2)) if row.group(2) else None
+    return {'cluster': row.group(1), 'wal': int(row.group(2))}, int(row.group(3)) if row.group(3) else None
 
 
 def remove_filestore_copy(filestore: Path, store: int | None) -> None:
