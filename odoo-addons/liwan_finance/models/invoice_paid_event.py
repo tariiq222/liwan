@@ -89,7 +89,7 @@ class AccountMove(models.Model):
         announcements = claimed.env['liwan.finance.paid.announcement'].with_context(clean_context(self.env.context))
         for announcement in announcements.create([move._liwan_paid_announcement_values() for move in claimed]):
             events = announcement.env['liwan.integration.event'].with_company(announcement.company_id)
-            events._liwan_emit(EVENT_TYPE, dump_paid_invoice_data(announcement))
+            events._liwan_emit(EVENT_TYPE, dump_paid_invoice_data(announcement), announcement.commercial_partner_id)
 
     def _liwan_billed_lines(self):
         """The product lines with a quantity above zero, in document order."""
