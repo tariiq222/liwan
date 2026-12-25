@@ -134,7 +134,7 @@ const withWinFlags = row => Object.defineProperties(row, {
   can_quote: { get: () => salesCrmWinByOrder() && salesCrmCanQuote(), enumerable: true },
 })
 const seedOpportunities = () => {
-  const base = { email: '', notes: '', lost_reason: null, customer: null, package: null, list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, status: 'pending', references: [] }
+  const base = { email: '', notes: '', lost_reason: null, customer: null, package: null, list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, status: 'pending', won_at: null, references: [] }
   const row = (id, contact_name, phone, stageId, userId, sourceId, extra = {}) => withWinFlags({
     ...base, id, contact_name, phone, stage: ref(seedLists().stages, stageId), user: mockUserRef(userId), source: ref(seedLists().sources, sourceId),
     properties: propertiesOf(SEED_PROPERTIES), created_at: seededCreatedAt(id), ...extra,
@@ -147,7 +147,7 @@ const seedOpportunities = () => {
     }),
     row(3, 'محمد الدوسري', '0551112233', 3, 3, 1, { next_call_at: iso(48), probability: 75 }),
     row(4, 'نورة الزهراني', '0559988776', 1, null, 2),
-    row(5, 'فهد الحربي', '0533344556', 4, 2, 1, { status: 'won', package: { id: 1, name: 'باقة أساسية' }, list_price: 120, discount_percent: 10, final_price: 108, expected_revenue: 108 }),
+    row(5, 'فهد الحربي', '0533344556', 4, 2, 1, { status: 'won', package: { id: 1, name: 'باقة أساسية' }, list_price: 120, discount_percent: 10, final_price: 108, expected_revenue: 108, won_at: iso(0) }),
     row(6, 'ريم السبيعي', '0544455667', 1, 3, 1, { status: 'lost', active: false, lost_reason: { id: 1, name: 'غير مهتم' }, attempt_count: 1 }),
     row(7, 'عبدالله المطيري', '0566677889', 2, 4, 2, { attempt_count: 3, needs_manager: true }),
     row(8, 'هند الشهري', '0522200111', 3, 4, 1, { next_call_at: iso(-30) }),
@@ -166,9 +166,6 @@ let opportunities = seedOpportunities()
 let calls = seedCalls()
 let batches = []
 let mappings = []
-// When a won record was closed (the contract's opportunity has no such field); the seeded sale closed today, so the month figures hold on the first of a month.
-const seedClosedAt = () => new Map([[5, iso(0)]])
-let closedAt = seedClosedAt()
 let linkedConversations = new Map()
 const resetListeners = new Set()
 
@@ -208,8 +205,7 @@ export const crmPreviewLead = id => opportunities.find(item => item.id === id)
 export function crmPreviewWin(id, amount) {
   const lead = crmPreviewLead(id)
   if (!lead || !lead.active || lead.status === 'lost') return false
-  if (lead.status === 'pending') closedAt.set(lead.id, iso(0))
-  Object.assign(lead, { status: 'won', stage: ref(lists.stages, wonStage().id), package: null, list_price: 0, discount_percent: 0, final_price: amount, expected_revenue: amount, next_call_at: null, needs_manager: false })
+  Object.assign(lead, { status: 'won', won_at: lead.won_at ?? iso(0), stage: ref(lists.stages, wonStage().id), package: null, list_price: 0, discount_percent: 0, final_price: amount, expected_revenue: amount, next_call_at: null, needs_manager: false })
   return true
 }
 
@@ -330,7 +326,6 @@ export function crmPreviewWrite(method, path, body) {
     calls = seedCalls()
     batches = []
     mappings = []
-    closedAt = seedClosedAt()
     linkedConversations = new Map()
     for (const cb of resetListeners) cb()
     setSalesCrmPlan(false)
@@ -403,9 +398,8 @@ function sell(lead, body) {
   const discount = body.final_price < pack.price ? Math.round(((pack.price - body.final_price) * 100) / pack.price * 100) / 100 : 0
   if (body.discount_percent != null && Math.round(body.discount_percent * 100) / 100 !== discount) return invalid('discount_percent', 'the discount does not match the prices')
   if (discount > settings.values.discount_max_percent) return { status: 403, body: { code: 'forbidden', message: 'crm.discount.approve capability is required' } }
-  closedAt.set(lead.id, iso(0))
   Object.assign(lead, {
-    status: 'won', stage: ref(lists.stages, wonStage().id), package: { id: pack.id, name: pack.name }, list_price: pack.price,
+    status: 'won', won_at: iso(0), stage: ref(lists.stages, wonStage().id), package: { id: pack.id, name: pack.name }, list_price: pack.price,
     discount_percent: discount, final_price: body.final_price, expected_revenue: body.final_price, next_call_at: null, needs_manager: false,
   })
   return undefined
@@ -429,7 +423,7 @@ function crmOpportunityWrite(method, path, body) {
       id: Math.max(0, ...opportunities.map(item => item.id)) + 1, contact_name: body.contact_name, phone, email: body.email ?? '', notes: '',
       stage: ref(lists.stages, firstStage().id), user: mockUserRef('user_id' in body ? body.user_id : 2), source: ref(lists.sources, body.source_id),
       package: null, lost_reason: null, customer: null, status: 'pending', list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0,
-      next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0), properties: propertiesOf(settings.values.lead_properties), references: [],
+      next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0), won_at: null, properties: propertiesOf(settings.values.lead_properties), references: [],
     })
     opportunities.unshift(created)
     return { status: 200, body: created }
@@ -505,7 +499,7 @@ function dashboard() {
   const due = item => item.status === 'pending' && item.next_call_at !== null && Date.parse(item.next_call_at) <= now
   const thisMonth = item => Date.parse(item.created_at) >= startOfMonth
   const wonThisMonth = rows => {
-    const won = rows.filter(item => item.status === 'won' && Date.parse(closedAt.get(item.id) ?? item.created_at) >= startOfMonth)
+    const won = rows.filter(item => item.status === 'won' && Date.parse(item.won_at) >= startOfMonth)
     return { count: won.length, value: won.reduce((sum, item) => sum + item.final_price, 0) }
   }
   const mine = opportunities.filter(item => item.user?.id === 2)
@@ -598,7 +592,7 @@ function commitImport(body, checked) {
     opportunities.unshift(withWinFlags({
       id: nextId, contact_name: item.name, phone: item.phone, email: item.email, notes: item.notes, stage: ref(lists.stages, firstStage().id), user: mockUserRef(agentId),
       source: ref(lists.sources, body.source_id), package: null, lost_reason: null, customer: null, status: 'pending', list_price: 0, discount_percent: 0, final_price: 0,
-      expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0),
+      expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0), won_at: null,
       properties: propertiesOf(settings.values.lead_properties), references: [],
     }))
   }

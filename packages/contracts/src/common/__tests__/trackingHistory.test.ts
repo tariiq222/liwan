@@ -10,6 +10,15 @@ describe('TrackingHistoryPageSchema', () => {
     expect(TrackingHistoryPageSchema.parse(page)).toEqual(page)
   })
 
+  it('takes the numbers and booleans Odoo formats for numeric and boolean fields', () => {
+    const changes = [
+      { ...CHANGE, field: 'expected_revenue', old: 0, new: 1250.5, old_id: null },
+      { ...CHANGE, field: 'active', old: true, new: false, old_id: null },
+    ]
+    const page = { items: [{ ...ITEM, changes }], total: 1 }
+    expect(TrackingHistoryPageSchema.parse(page)).toEqual(page)
+  })
+
   it('requires both record ids and refuses an unknown key or a time that is not UTC', () => {
     const { new_id: _newId, ...withoutId } = CHANGE
     expect(TrackingHistoryPageSchema.safeParse({ items: [{ ...ITEM, changes: [withoutId] }], total: 1 }).success).toBe(false)
