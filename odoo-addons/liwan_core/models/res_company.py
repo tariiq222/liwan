@@ -3,7 +3,12 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import reset_cached_properties
 
-from .access_service import SELF_GRANT_POLICY_MARKER, VAT_PERMISSION, LiwanAccessRule
+from .access_service import (
+    ACCESS_POLICY_FIELDS,
+    ACCESS_POLICY_MARKER,
+    VAT_PERMISSION,
+    LiwanAccessRule,
+)
 from .protected_write import is_marked_write, marked
 from .res_partner import (
     PARTNER_BRANDING_MARKER,
@@ -27,8 +32,9 @@ VAT_REGISTRATION_ROOT_ONLY = 'vat_registration_is_set_on_the_root'
 
 class ResCompany(models.Model):
     _inherit = 'res.company'
-    # Who belongs to the company, and the two policies that decide which roles its people hold.
-    _liwan_account_fields = frozenset({'user_ids', 'liwan_branch_access_mode', 'liwan_self_grant_policy'})
+    # Who belongs to the company, the two policies that decide which roles its people hold, and the switch that would
+    # let vendor support change approval settings: support never turns it on, or off, itself.
+    _liwan_account_fields = frozenset({'user_ids', 'liwan_branch_access_mode'}) | ACCESS_POLICY_FIELDS
 
     secondary_color = fields.Char()
 
@@ -59,6 +65,10 @@ class ResCompany(models.Model):
         [('restricted', 'Restricted'), ('allowed', 'Allowed')],
         default='restricted', required=True, readonly=True,
     )
+
+    # Whether the vendor support account may change approval settings (``approval_fence``). Only the value of the root
+    # company counts, and only liwan.access.service._liwan_set_support_approval_settings writes it.
+    liwan_support_approval_settings = fields.Boolean(default=False, readonly=True, copy=False)
 
     font = fields.Selection(
         selection_add=[('IBM_Plex_Sans_Arabic', 'IBM Plex Sans Arabic')],
@@ -126,8 +136,8 @@ class ResCompany(models.Model):
                 'The VAT registration is one decision for the establishment, set on its root company.',
             )
             raise LiwanAccessRule(VAT_REGISTRATION_ROOT_ONLY, message, status=403)
-        policy_allowed = is_marked_write(self, SELF_GRANT_POLICY_MARKER, {'liwan_self_grant_policy'}, vals)
-        if 'liwan_self_grant_policy' in vals and not self.env.is_superuser() and not policy_allowed:
+        policy_allowed = is_marked_write(self, ACCESS_POLICY_MARKER, ACCESS_POLICY_FIELDS, vals)
+        if ACCESS_POLICY_FIELDS.intersection(vals) and not self.env.is_superuser() and not policy_allowed:
             msg = 'use_protected_liwan_access_operation'
             raise AccessError(msg)
         profile_allowed = is_marked_write(

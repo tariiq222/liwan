@@ -233,6 +233,7 @@
         "not_active": "Covering by hand is for an active subscription only.",
         "nothing_due": "No payment is due now.",
         "period_mismatch": "The charge is not the period after the coverage. Refresh the page and check the charges.",
+        "period_changed": "The subscription changed since this page was opened. The period to settle now is {start} to {end}. Review it, then open the action again if you still want it.",
         "external_ref_taken": "Another live subscription uses the same external reference.",
         "customer_has_live_subscription": "This customer already has a live subscription, and the setting allows one live subscription per customer.",
         "charge_invoiced": "The first charge already has an invoice, so this change is not possible.",
@@ -261,6 +262,8 @@
         "prices": "Enter a new price for every line and add no other product.",
         "reason": "The reason is required."
       },
+      "requestedPeriod": "Your request was for the period {start} to {end} and changed nothing for it.",
+      "noSettlePeriod": "This subscription has no period to settle now. Refresh the page.",
       "featureNotIncluded": "This application is not included in your plan.",
       "forbidden": "You do not have permission for this action.",
       "notFound": "The subscription does not exist."

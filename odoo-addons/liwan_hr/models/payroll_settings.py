@@ -32,6 +32,7 @@ class LiwanHrPayrollSettings(models.Model):
     _name = 'liwan.hr.payroll.settings'
     _description = 'LiwanOS HR payroll settings'
     _liwan_scope = 'company'
+    _liwan_approval_exempt = 'How pay is calculated: the approval of a run is not a setting.'
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     day_divisor = fields.Integer(default=30)

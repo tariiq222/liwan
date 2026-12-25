@@ -298,6 +298,23 @@ class LiwanAccessHrService(models.AbstractModel):
             )
 
     @api.model
+    def _liwan_keep_employee_account(self, employee_id, user):
+        """Vendor support archives EMPLOYEE_ID: record that the open account USER stays as it is.
+
+        Its holder signs in until an administrator of the customer acts, so the entry goes to the log of the root company,
+        where the administrators who are told read it.
+        """
+        self._liwan_require_capability('hr.employees.archive')
+        self._liwan_assert_user_scope(user)
+        if not user.active:
+            return
+        kept = {'active': True, 'employee_id': employee_id}
+        self.env['liwan.access.audit']._liwan_log(
+            'employee.archived_access_kept', user, before=kept, after=kept, company=self._liwan_policy_company(),
+        )
+        self._liwan_support_kept_account(user)
+
+    @api.model
     def _liwan_disable_employee_account(
         self, employee_id, user_id, expected_user_version,
     ):
