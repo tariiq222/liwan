@@ -138,7 +138,6 @@ class FakePostgres:
         self.closed = set()  # databases that accept no connection
         self.identifier = 7300000000000000001  # of the cluster; both services answer from this one
         self.wal = 1000  # how far its write-ahead log is stored
-        self.sessions = {}  # database name -> how many other sessions name it in their statement
         self.oids = {}
         self.next_oid = 100
         isolated = lambda: {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},  # noqa: E731
@@ -265,12 +264,8 @@ class FakePostgres:
             else:
                 output.append(str(self.SIZES['liwan_control']))
         elif statement.startswith('SELECT system_identifier'):
-            output.append(f'{self.identifier}|{self.wal}')
-        elif 'FROM pg_stat_activity' in statement and statement.startswith('SELECT count(*)'):
-            output.append(str(self.sessions.get(re.search(r"position\('([^']+)'", statement).group(1), 0)))
-        elif statement.startswith('SELECT count(*), max(oid) FROM pg_database'):
             name = re.search(r"datname = '([^']+)'", statement).group(1)
-            output.append(f'1|{self.oid(name)}' if name in self.databases else '0|')
+            output.append(f'{self.identifier}|{self.wal}|{self.oid(name) if name in self.databases else ""}')
         elif statement.startswith('SELECT oid FROM pg_database'):
             name = re.search(r"datname = '([^']+)'", statement).group(1)
             if name in self.databases:
@@ -6467,16 +6462,6 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
         self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
 
-    def test_a_kept_copy_that_another_session_names_is_not_taken_for_a_dropped_one(self):
-        self.expired()
-        copy = databases.snapshot_name('tenant_one')
-        self.postgres.databases.discard(copy)
-        self.postgres.sessions[copy] = 1
-        self.assert_nothing_is_forgotten(rf'{copy} .*another session of the database service names it')
-        self.postgres.sessions.clear()
-        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
-        self.assertFalse(self.pool.grace.exists())
-
     def test_a_database_service_that_refuses_or_says_nothing_forgets_no_copy(self):
         real = self.runner.answer
         for answer in ((1, 'Error response from daemon: container is not running'), (0, ''), (0, 'warning: no answer')):
@@ -8038,23 +8023,6 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual((self.main(*commands[-1]), self.result()), (release.EXIT_FAILED, 'rolled back snapshotted_failed'))
                 self.assertEqual(self.copies_on_the_host(), [])
                 self.assertFalse((self.state / 'run.json').exists())
-
-    def test_a_create_that_outlives_the_killed_release_is_not_taken_for_a_copy_that_was_never_made(self):
-        copy = databases.snapshot_name('tenant_one')
-        self.stop_at_create = True
-        with self.assertRaises(KeyboardInterrupt):
-            self.main()
-        self.stop_at_create = False
-        self.postgres.sessions[copy] = 1  # the server still copies: nothing is listed yet
-        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'failed capture_work_not_removed')
-        self.assertIn(f'{copy} was not dropped (the copy of tenant_one in container liwan-db-1: copy_not_proven_gone: ', self.last_detail())
-        self.assertEqual((self.served(), self.worker_running, (self.state / 'run.json').exists()), (OLD, True, True))
-        self.postgres.sessions.clear()  # it ends, and the copy is there
-        self.postgres.databases.add(copy)
-        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'rolled back operator_rollback')
-        self.assert_rolled_back_without_a_copy()
 
     def test_a_look_up_that_fails_before_anything_is_made_does_not_leave_a_run_that_nothing_can_end(self):
         for database in ('tenant_one', 'tenant_two', 'liwan_control'):

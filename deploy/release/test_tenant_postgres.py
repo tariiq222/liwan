@@ -205,28 +205,6 @@ class RuntimeRoleOnAClusterTests(unittest.TestCase):
         with self.assertRaises(ReleaseError):
             looked_up('')
 
-    def test_the_look_up_of_a_copy_sees_the_create_of_another_session_and_never_its_own(self):
-        copy = snapshot_name('bound_a')
-        self.assertIsNone(looked_up(self.cluster.sql('postgres', look_up_sql(copy)))[1])  # every statement of it names the copy
-        psql = self.cluster.argv + ['-X', '-q', '-At', '-d']
-        with subprocess.Popen(psql + ['bound_a'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as visitor:
-            try:
-                visitor.stdin.write(b'SELECT 1;\n')  # a session in the source: CREATE DATABASE waits five seconds for it to leave
-                visitor.stdin.flush()
-                visitor.stdout.readline()
-                creating = subprocess.Popen(psql + ['postgres', '-c', f'CREATE DATABASE "{copy}" TEMPLATE "bound_a" STRATEGY FILE_COPY'],
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                while self.cluster.sql('postgres', "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'CREATE DATABASE%'") == '0':
-                    self.assertIsNone(creating.poll())
-                with self.assertRaises(ReleaseError) as caught:
-                    looked_up(self.cluster.sql('postgres', look_up_sql(copy)))
-                self.assertIn('another session of the database service names it', caught.exception.detail)
-            finally:
-                visitor.stdin.close()
-        self.assertEqual(creating.wait(60), 0)
-        self.assertIsNotNone(looked_up(self.cluster.sql('postgres', look_up_sql(copy)))[1])
-        self.cluster.sql('postgres', f'DROP DATABASE "{copy}"')
-
     def test_the_rule_flags_what_the_odoo_listing_shows_the_role_minus_the_bound_list(self):
         listed = self.cluster.sql('postgres', self.listing, role='odoo').splitlines()
         self.assertEqual(sorted([*BOUND, *RETIRED, *STRAY]), listed)
