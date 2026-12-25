@@ -10,6 +10,8 @@ services:
       - "127.0.0.1:55439:5432"
     volumes:
       - outage_pg:/var/lib/postgresql/data
+    # The log keeps the error line and no value of the statement (deploy/OPERATIONS.md, "What the database log keeps").
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U liwan_fixture -d postgres"]
       interval: 2s

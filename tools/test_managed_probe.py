@@ -84,7 +84,9 @@ class DockerProbeCase(unittest.TestCase):
         self.compose = {
             'name': PROJECT,
             'services': {
-                'db': {'image': IMAGES[3], 'environment': {
+                'db': {'image': IMAGES[3], 'command': [
+                    'postgres', '-c', 'log_min_error_statement=panic', '-c', 'log_error_verbosity=terse'],
+                    'environment': {
                     'POSTGRES_DB': DATABASE, 'POSTGRES_USER': 'odoo',
                     'POSTGRES_PASSWORD': '${POSTGRES_PASSWORD}'},
                     'ports': ['127.0.0.1:25431:5432'],
@@ -270,6 +272,12 @@ class DockerProbeCase(unittest.TestCase):
             lambda c: c['services']['odoo'].update(build='.'),
             lambda c: c['services']['odoo'].update(entrypoint=['sh']),
             lambda c: c['services']['odoo'].update(command=['odoo']),
+            lambda c: c['services']['odoo'].update(command=c['services']['db']['command']),
+            lambda c: c['services']['web'].update(command=None),
+            lambda c: c['services']['db'].pop('command'),
+            lambda c: c['services']['db'].update(command=['postgres']),
+            lambda c: c['services']['db'].update(command=' '.join(c['services']['db']['command'])),
+            lambda c: c['services']['db']['command'].extend(['-c', 'log_statement=all']),
             lambda c: c['services']['odoo'].update(env_file='.env'),
             lambda c: c['services']['odoo'].update(image=IMAGES[1]),
             lambda c: c['services']['db'].update(image='postgres:17'),
