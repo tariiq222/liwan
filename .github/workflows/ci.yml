@@ -293,7 +293,7 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo')
     runs-on: ubuntu-24.04
-    # A heavy module is divided by test file; the limit is kept until the new shard times are measured.
+    # A heavy module is divided by test file; the limit is kept until the times of the twelve shards are measured.
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -327,7 +327,8 @@ jobs:
           extra: ${{ matrix.shard }}/${{ matrix.total }}|${{ needs.scope.outputs.odoo-modules }}
 
   # The rank-4 applications and rank-5 bridges of tools/arch_layers.json, packed into a few jobs by
-  # tools/app_isolation.py matrix: each run installs only its part of the product on a fresh scratch database.
+  # tools/app_isolation.py matrix: each run installs only its part of the product on a fresh scratch database. An
+  # application too heavy for one job runs as parts (module:k/N): each installs it alone and runs its share of the files.
   # A job runs every module of its group and fails at the end, so a red run reports every module that does
   # not stand on its own; fail-fast is off for the same reason.
   odoo-app-standalone:
@@ -336,7 +337,8 @@ jobs:
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo-app-standalone')
     runs-on: ubuntu-24.04
     # A group of five apps installs and tests five modules in one job, and overran thirty minutes on a slower runner.
-    # liwan_finance alone passed 60 minutes with vendor withholding (run 50193793196).
+    # liwan_finance alone passed 60 minutes with vendor withholding (run 50193793196); it is two parts now, and the limit
+    # is kept until their times are measured.
     timeout-minutes: 90
     strategy:
       fail-fast: false

@@ -5,8 +5,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import app_isolation
+import odoo_shards
 
 RANKS = {'liwan_core': 0, 'liwan_platform': 1, 'liwan_api': 2, 'liwan_directory': 3, 'liwan_ai': 3,
          'app_a': 4, 'app_b': 4, 'app_c': 4, 'a_b': 5, 'b_ai': 5, 'api_c': 5, 'dir_ai': 5, 'api_stock': 5,
@@ -158,6 +160,65 @@ class AffectedTest(Fixture):
                          ['a_b', 'a_b_sale', 'api_c', 'api_stock', 'b_ai', 'b_stock', 'dir_ai'])
 
 
+class PartsTest(Fixture):
+    """An application heavier than the mean job is cut into runs of whole test files."""
+    LOADER = 'from odoo.addons.liwan_core.testing import import_all_tests\n\nimport_all_tests(__name__)\n'
+
+    def setUp(self):
+        super().setUp()
+        for module, files in {'app_a': {'test_a.py': 40, 'test_b.py': 30, 'test_c.py': 10}, 'app_b': {'test_a.py': 20},
+                              'app_c': {'test_a.py': 20}, 'liwan_api': {'test_a.py': 10}}.items():
+            tests = self.addons / module / 'tests'
+            tests.mkdir()
+            (tests / '__init__.py').write_text(self.LOADER)
+            for name, count in files.items():
+                self.add_test_file(tests / name, count)
+
+    def add_test_file(self, path, count):
+        path.write_text('class T(Case):\n' + ''.join('    def test_%d(self): pass\n' % n for n in range(count)))
+
+    def runs(self, *only):
+        return [run for group in app_isolation.matrix('apps', self.layers, self.addons, only=list(only) or None) for run in group.split()]
+
+    def files_of(self, runs):
+        return sorted(tag for run in runs for tag in app_isolation.test_tags(run, self.layers, self.addons).split(','))
+
+    def test_the_parts_run_every_test_file_once_and_the_others_stay_whole(self):
+        runs = self.runs()
+        parts = [run for run in runs if run.startswith('app_a')]
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(sorted(parts), ['app_a:%d/%d' % (k, len(parts)) for k in range(1, len(parts) + 1)])
+        self.assertEqual(self.files_of(parts), ['/app_a/tests/test_%s.py' % name for name in 'abc'])
+        self.assertEqual(sorted(set(runs) - set(parts)), ['app_b', 'app_c', 'liwan_api'])
+
+    def test_a_new_test_file_joins_a_part_without_being_listed(self):
+        self.add_test_file(self.addons / 'app_a/tests/test_new.py', 1)
+        parts = [run for run in self.runs() if run.startswith('app_a')]
+        self.assertEqual(self.files_of(parts), ['/app_a/tests/test_%s.py' % name for name in ('a', 'b', 'c', 'new')])
+
+    def test_the_parts_do_not_depend_on_the_other_affected_modules(self):
+        parts = sorted(run for run in self.runs() if run.startswith('app_a'))
+        self.assertEqual(sorted(self.runs('app_a')), parts)
+
+    def test_a_light_change_gets_fewer_jobs_than_modules(self):
+        with mock.patch.dict(app_isolation.GROUP_COUNT, {'apps': 3}):
+            self.assertEqual(app_isolation.matrix('apps', self.layers, self.addons, only=['app_b', 'app_c']), ['app_b app_c'])
+
+    def test_the_foundation_run_is_never_cut(self):
+        self.add_test_file(self.addons / 'liwan_api/tests/test_b.py', 200)
+        self.assertIn('liwan_api', self.runs())
+        with self.assertRaisesRegex(app_isolation.IsolationError, 'liwan_api .* no parts'):
+            app_isolation.test_tags('liwan_api:1/2', self.layers, self.addons)
+
+    def test_a_bridge_has_no_parts_and_a_part_without_a_file_is_refused(self):
+        with self.assertRaisesRegex(app_isolation.IsolationError, 'a_b .* no parts'):
+            app_isolation.test_tags('a_b:1/2', self.layers, self.addons)
+        with self.assertRaisesRegex(app_isolation.IsolationError, 'app_a:4/4 has no test file'):
+            app_isolation.test_tags('app_a:4/4', self.layers, self.addons)
+        with self.assertRaises(odoo_shards.ShardError):
+            app_isolation.test_tags('app_a:3/2', self.layers, self.addons)
+
+
 class CheckTest(Fixture):
     def test_an_application_with_its_foundation_and_engines_is_isolated(self):
         self.check('app_b', ['liwan_core', 'liwan_api', 'liwan_directory', 'app_b'])
@@ -228,8 +289,28 @@ class RepositoryTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 groups = json.loads(self.output('matrix', kind))
                 self.assertLessEqual(len(groups), app_isolation.GROUP_COUNT[kind])
-                packed = [module for group in groups for module in group.split()]
-                self.assertEqual(sorted(packed), sorted(modules))
+                packed = [run for group in groups for run in group.split()]
+                self.assertEqual(sorted({run.partition(':')[0] for run in packed}), sorted(modules))
+                self.assertEqual(len(packed), len(set(packed)))
+
+    def test_the_standalone_runs_test_every_file_of_every_application_once(self):
+        """The runs of the full matrix, resolved to test files, against the files on disk."""
+        tested = [tag for group in json.loads(self.output('matrix', 'apps')) for run in group.split()
+                  for tag in self.output('tags', run).split(',')]
+        resolved = []
+        for tag in tested:
+            module, _, file = tag[1:].partition('/')
+            resolved += [tag] if file else ['/%s/tests/%s' % (module, path.name) for path in odoo_shards.test_files(module)]
+        applications = [*app_isolation.foundation(), *app_isolation.modules_of_rank(app_isolation.APP_RANK)]
+        self.assertEqual(sorted(resolved), sorted('/%s/tests/%s' % (module, path.name)
+                                                  for module in applications for path in odoo_shards.test_files(module)))
+
+    def test_finance_is_divided_over_two_jobs_that_each_install_it_alone(self):
+        groups = json.loads(self.output('matrix', 'apps'))
+        parts = [[run for run in group.split() if run.startswith('liwan_finance')] for group in groups]
+        self.assertEqual(sorted(run for part in parts for run in part), ['liwan_finance:1/2', 'liwan_finance:2/2'])
+        self.assertLessEqual(max(map(len, parts)), 1)
+        self.assertEqual(self.output('install', 'liwan_finance'), 'liwan_finance')
 
     def test_modules_narrow_the_matrix_and_a_bad_list_is_refused(self):
         self.assertEqual(json.loads(self.output('matrix', 'apps', '--modules', 'liwan_hr,liwan_hr_finance')), ['liwan_hr'])
