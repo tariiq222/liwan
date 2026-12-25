@@ -74,6 +74,18 @@ def _safe_name(name):
     return f'{stem[:NAME_MAX - len(extension) - 1]}.{extension}'
 
 
+def exported_files(root):
+    """Every file that belongs to the archive: all under ``root`` but a killed step's temporary.
+
+    A file that goes after it was seen stays listed, so whoever reads it next raises instead of leaving it out.
+    """
+    return [path for path in sorted(root.rglob('*')) if path.suffix != TEMPORARY_SUFFIX and not path.is_dir()]
+
+
+def total_size(paths):
+    return sum(path.stat().st_size for path in paths)
+
+
 def _atomic_write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + TEMPORARY_SUFFIX)
@@ -205,11 +217,9 @@ def verify_complete(root, progress):
     if missing:
         msg = f'tenant export: {len(missing)} written workbook(s) are missing, the first is {missing[0]}'
         raise ValueError(msg)
-    copied = [
-        item for item in (root / 'files').rglob('*') if item.is_file() and item.suffix != TEMPORARY_SUFFIX
-    ] if (root / 'files').is_dir() else []
+    copied = exported_files(root / 'files') if (root / 'files').is_dir() else []
     expected = (sum(progress['files'].values()), sum(progress['files_bytes'].values()))
-    if (len(copied), sum(item.stat().st_size for item in copied)) != expected:
+    if (len(copied), total_size(copied)) != expected:
         msg = 'tenant export: the copied files on the disk do not match what the progress counts'
         raise ValueError(msg)
 

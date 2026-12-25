@@ -4,7 +4,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from .tenant_export_archive import TEMPORARY_SUFFIX
+from .tenant_export_archive import exported_files, total_size
 
 CHUNK = 1 << 20
 FILE_MODE = 0o644
@@ -44,23 +44,19 @@ def entry_info(root, path):
     return info
 
 
-def _listed(root):
-    """Every file under ``root`` except a killed step's temporary; one that goes after it was seen stays listed."""
-    paths = [path for path in sorted(root.rglob('*')) if path.suffix != TEMPORARY_SUFFIX and not path.is_dir()]
-    if not paths:
-        msg = f'tenant export: no file under {root}'
-        raise FileNotFoundError(msg)
-    return paths
+def iter_zip(root, size):
+    """The bytes of a zip of every file of the archive under ``root``, listed now, before the first byte.
 
-
-def iter_zip(root):
-    """The bytes of a zip of every file under ``root``, listed now, before the first byte.
-
-    An archive that is replaced or expires while it streams raises ``FileNotFoundError``, so the download breaks instead of
-    ending as a valid zip with files missing.
+    ``size`` is the size stored when the export finished. An archive that is replaced or expires raises
+    ``FileNotFoundError``: here when the files no longer add up to it, later when a listed file is gone, so the download
+    breaks instead of ending as a valid zip with files missing.
     """
     root = Path(root)
-    return _stream(root, _listed(root))
+    paths = exported_files(root)
+    if total_size(paths) != size:
+        msg = f'tenant export: the files under {root} do not add up to the stored size'
+        raise FileNotFoundError(msg)
+    return _stream(root, paths)
 
 
 def _stream(root, paths):

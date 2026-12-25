@@ -164,7 +164,7 @@ class LiwanTenantExport(models.Model):
 
     @api.model
     def _liwan_download(self, export_id):
-        """``(directory, filename)`` of a downloadable export for the caller, logged; 404 ``not_found`` otherwise.
+        """``(directory, size, filename)`` of a downloadable export for the caller, logged; 404 ``not_found`` otherwise.
 
         An export past ``expires_at`` is refused even when the expiry cron has not run yet.
         """
@@ -174,7 +174,7 @@ class LiwanTenantExport(models.Model):
         if not export or export.state != STATE_DONE or export._liwan_is_expired() or not path or not path.is_dir():
             refuse('not_found', 'the export is not available', 404)
         self._liwan_log(export, KIND_DOWNLOAD, export.counts)
-        return path, f'liwan-export-{fields.Date.to_string(export.finished_at)}.zip'
+        return path, export.size_bytes, f'liwan-export-{fields.Date.to_string(export.finished_at)}.zip'
 
     def unlink(self):
         self._liwan_delete_files()
@@ -303,8 +303,7 @@ class LiwanTenantExport(models.Model):
         return self.env['ir.cron']._commit_progress(1)
 
     def _liwan_archive_size(self):
-        """The bytes of every file of this export's directory."""
-        return sum(item.stat().st_size for item in self._liwan_path().rglob('*') if item.is_file())
+        return archive.total_size(archive.exported_files(self._liwan_path()))
 
     def _liwan_finish(self, progress):
         """Publish this export and expire the previous one; the answer is the directories to delete once that is committed."""
