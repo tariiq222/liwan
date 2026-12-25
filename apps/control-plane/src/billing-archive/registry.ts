@@ -93,7 +93,7 @@ const PAID_THROUGH: Tree = { '*': { quantity: true, through: true } }
 const KEPT_LEDGER: Tree = {
   kept: { bundle_revision_ids: true, paid_users: true, paid_storage_gb: true, paid_extra_branches: true }, paid_through: PAID_THROUGH, order_ids: true,
 }
-const CATALOG_FEATURE: Tree = { key: true, kind: true, selectable: true, requires: true, enforcement_refs: true, ceiling: true }
+const CATALOG_FEATURE: Tree = { key: true, kind: true, selectable: true, requires: true, enforcement_refs: true, parent: true, ceiling: true }
 const CATALOG_APPLICATION: Tree = {
   id: true, name_ar: true, name_en: true, modules: true, requires_apps: true, conflicts_with_apps: true, selectable: true, sellable: true, features: CATALOG_FEATURE,
 }

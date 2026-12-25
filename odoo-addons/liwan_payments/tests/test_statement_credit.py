@@ -10,7 +10,7 @@ from odoo.exceptions import LockError, UserError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
-from .common import LiwanOrderCase
+from .common import PAYMOB_CREDENTIALS, LiwanOrderCase, branch_values
 from .test_payer import INVOICE_KEYS
 from .test_refunds import LiwanRefundCase
 from .test_statement import StatementBooksCase
@@ -474,6 +474,68 @@ class TestStatementCreditApplied(StatementCreditCase):
         self.assert_paid(self.invoice)
         self.assertEqual([self.open_on(move) for move in credits], [0.0, 0.0, 0.0])
         self.assertEqual(self.open_on(transaction.payment_id.move_id), 0.0)
+
+    def gateway_of(self, branch):
+        """A live Paymob gateway of ``branch``: Finance records an online payment only in the company of its invoice."""
+        gateway = self.paymob.sudo().copy({'company_id': branch.id})
+        gateway.write({
+            **PAYMOB_CREDENTIALS, 'paymob_account_country_id': self.env.ref('base.sa').id, 'state': 'enabled', 'is_published': True,
+            'journal_id': self.books[branch]['bank'].id,
+        })
+        lines = gateway.journal_id.inbound_payment_method_line_ids
+        lines.filtered(lambda line: line.payment_provider_id == gateway).payment_account_id = self.books[branch]['asset_current']
+        return gateway
+
+    def closing_branch(self):
+        """A branch on the chart of its root: stock posts nothing on an account that belongs to an archived company alone."""
+        branch = self.env['res.company'].create(branch_values('Statement closing branch', self.root))
+        books = self.open_books(branch, chart_of=self.root, series='48')
+        receivable = self.invoice.line_ids.account_id.filtered(lambda account: account.account_type == 'asset_receivable')
+        self.books = {**self.books, branch: {**books, 'asset_receivable': receivable}}
+        return branch
+
+    def net_checkout_of(self, branch):
+        """An invoice of ``branch`` due before the root's, and its open checkout: 65 with the customer's credit of 50 left out."""
+        invoice = self.invoice_in(branch, self.customer)
+        invoice.invoice_date_due = '2026-10-29'
+        started = self.start(invoice, provider_id=self.gateway_of(branch).id)
+        self.assertEqual(started.status_code, 200, started.text)
+        transaction = invoice.transaction_ids
+        self.assertEqual((transaction.amount, transaction.liwan_statement_credit), (65.0, 50.0))
+        return invoice, transaction
+
+    def test_the_credit_of_an_archived_branch_pays_an_invoice_of_the_root(self):
+        branch = self.closing_branch()
+        receipt = self.receipt(50.0, company=branch)
+        branch.active = False
+        transaction = self.charged(self.invoice)
+        self.assertEqual((transaction.amount, transaction.liwan_statement_credit), (65.0, 50.0))
+        self.settle(transaction)
+        self.assert_paid(self.invoice)
+        self.assertEqual(self.open_on(receipt.move_id), 0.0)
+
+    def test_a_credit_reserved_in_a_branch_archived_since_is_not_offered_again(self):
+        branch = self.closing_branch()
+        receipt = self.receipt(50.0)
+        invoice, transaction = self.net_checkout_of(branch)
+        branch.active = False
+        self.assert_account(115.0, 50.0)
+        root_payment = self.charged(self.invoice)
+        self.assertEqual((root_payment.amount, root_payment.liwan_statement_credit), (115.0, 0.0))
+        self.settle(root_payment)
+        self.settle(transaction)
+        self.assert_paid(self.invoice | invoice)
+        self.assertEqual(self.open_on(receipt.move_id), 0.0)
+
+    def test_a_payment_open_when_its_branch_is_archived_is_recorded_with_its_credit(self):
+        branch = self.closing_branch()
+        receipt = self.receipt(50.0, company=branch)
+        invoice, transaction = self.net_checkout_of(branch)
+        branch.active = False
+        self.settle(transaction)
+        self.assertTrue(transaction.payment_id)
+        self.assert_paid(invoice)
+        self.assertEqual(self.open_on(receipt.move_id), 0.0)
 
     def test_the_oldest_credit_is_applied_first_and_never_more_than_was_deducted(self):
         newer = self.receipt(50.0, date='2026-11-05')

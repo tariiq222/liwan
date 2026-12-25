@@ -88,9 +88,34 @@ class LiwanSalesDocument(models.AbstractModel):
         return notes
 
     @api.model
+    def _liwan_render_template(self, order, kind):
+        return self.env['liwan.message.template.registry']._liwan_render_email(
+            kind,
+            {
+                'customer': order.partner_id.name or '',
+                'company': order.company_id.name or '',
+                'number': order.name or '',
+            },
+            company=order.company_id,
+        )
+
+    @api.model
     def _liwan_queue_mail(self, order):
         """Queue the e-mail that sends ``order`` to its customer: Arabic then English, the link of its public page, any
         notes and the PDF."""
+        attachments = [(self._liwan_filename(order), self._liwan_pdf(order))]
+        rendered = self._liwan_render_template(order, MAIL_KIND_QUOTATION)
+        if rendered is not None:
+            return self._liwan_mail(
+                order,
+                MAIL_KIND_QUOTATION,
+                rendered['subject'],
+                None,
+                None,
+                attachments=attachments,
+                body_ar_html=rendered['body_ar_html'],
+                body_en_html=rendered['body_en_html'],
+            )
         customer, company = order.partner_id.name, order.company_id.name
         return self._liwan_mail(
             order,
@@ -98,13 +123,24 @@ class LiwanSalesDocument(models.AbstractModel):
             f'عرض سعر {order.name} / Quotation {order.name}',
             f'مرحبًا {customer}، أرسلت لك {company} عرض السعر {order.name}. افتح الرابط لقراءته.',
             f'Hello {customer}, {company} sent you quotation {order.name}. Open the link to read it.',
-            attachments=[(self._liwan_filename(order), self._liwan_pdf(order))],
+            attachments=attachments,
         )
 
     @api.model
     def _liwan_queue_confirmation_mail(self, order):
         """Queue the e-mail that tells the customer ``order`` is confirmed, with the link of its public page; False when
         the customer has no usable address or the tenant has no sender or may not send now (nothing is queued, the caller decides what that means)."""
+        rendered = self._liwan_render_template(order, MAIL_KIND_CONFIRMATION)
+        if rendered is not None:
+            return self._liwan_mail(
+                order,
+                MAIL_KIND_CONFIRMATION,
+                rendered['subject'],
+                None,
+                None,
+                body_ar_html=rendered['body_ar_html'],
+                body_en_html=rendered['body_en_html'],
+            )
         customer, company = order.partner_id.name, order.company_id.name
         return self._liwan_mail(
             order,
@@ -115,20 +151,38 @@ class LiwanSalesDocument(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_mail(self, order, kind, subject, ar, en, attachments=()):
+    def _liwan_mail(
+        self, order, kind, subject, ar, en, attachments=(), *, body_ar_html=None, body_en_html=None,
+    ):
         """Queue one bilingual e-mail of ``kind`` about ``order`` to its customer through the tenant mail contract: ``ar``
         then ``en``, each followed by the link of the order's public page (never an Odoo portal link) and the notes.
         ``attachments`` are ``(name, bytes)`` pairs; the row comes back empty when the customer has no usable address or the tenant may not send now."""
         link = f'{order.get_base_url()}/quote/{order.id}?access_token={order.access_token}'
         notes = self._liwan_payment_notes(order)
-        body = Markup(
-            '<div dir="rtl"><p>{ar}</p><p><a href="{link}">{link}</a></p>{ar_notes}</div><hr/>'
-            '<div dir="ltr"><p>{en}</p><p><a href="{link}">{link}</a></p>{en_notes}</div>',
-        ).format(
-            ar=ar, en=en, link=link,
-            ar_notes=self._liwan_note_markup(notes, 'ar'),
-            en_notes=self._liwan_note_markup(notes, 'en'),
-        )
+        if body_ar_html is not None or body_en_html is not None:
+            sections = []
+            if body_ar_html and str(body_ar_html).strip():
+                sections.append(Markup(
+                    '<div dir="rtl">{body}<p><a href="{link}">{link}</a></p>{notes}</div>',
+                ).format(body=body_ar_html, link=link, notes=self._liwan_note_markup(notes, 'ar')))
+            if body_en_html and str(body_en_html).strip():
+                sections.append(Markup(
+                    '<div dir="ltr">{body}<p><a href="{link}">{link}</a></p>{notes}</div>',
+                ).format(body=body_en_html, link=link, notes=self._liwan_note_markup(notes, 'en')))
+            if not sections:
+                sections.append(Markup(
+                    '<div dir="rtl"><p><a href="{link}">{link}</a></p>{notes}</div>',
+                ).format(link=link, notes=self._liwan_note_markup(notes, 'ar')))
+            body = Markup('<hr/>').join(sections)
+        else:
+            body = Markup(
+                '<div dir="rtl"><p>{ar}</p><p><a href="{link}">{link}</a></p>{ar_notes}</div><hr/>'
+                '<div dir="ltr"><p>{en}</p><p><a href="{link}">{link}</a></p>{en_notes}</div>',
+            ).format(
+                ar=ar, en=en, link=link,
+                ar_notes=self._liwan_note_markup(notes, 'ar'),
+                en_notes=self._liwan_note_markup(notes, 'en'),
+            )
         send = self.env['liwan.mail.send']
         if not deliverable_email(order.partner_id.email) or not send._liwan_sender_or_refusal()[0]:
             return send.env['mail.mail']
