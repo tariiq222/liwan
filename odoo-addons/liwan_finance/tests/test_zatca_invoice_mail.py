@@ -23,12 +23,15 @@ class TestZatcaInvoiceMail(LiwanZatcaCase):
         cls.b2b_buyer.email = 'buyer@example.test'
 
     def paid_online(self, move):
-        """The gateway transaction that paid ``move``; its context asks for the real PDF pipeline, which tests skip."""
+        """The gateway transaction that paid ``move`` for a confirmed order; its context asks for the real PDF pipeline, which tests skip."""
         provider = self.env['payment.provider'].search([('code', '=', 'paymob')], limit=1).copy({'company_id': self.company.id})
+        order = self.env['sale.order'].with_company(self.company).create({
+            'company_id': self.company.id, 'partner_id': move.partner_id.id, 'state': 'sale',
+        })
         return self.env['payment.transaction'].with_context(force_report_rendering=True).create({
             'provider_id': provider.id, 'payment_method_id': self.env.ref('payment.payment_method_card').id,
             'reference': 'ZATCA-MAIL-1', 'amount': move.amount_total, 'currency_id': move.currency_id.id,
-            'partner_id': move.partner_id.id, 'invoice_ids': [Command.set(move.ids)],
+            'partner_id': move.partner_id.id, 'invoice_ids': [Command.set(move.ids)], 'sale_order_ids': [Command.set(order.ids)],
         })
 
     def send(self, transaction):
