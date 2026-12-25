@@ -5,11 +5,13 @@ from odoo.fields import Domain
 
 from odoo.addons.liwan_customers.models.privacy_hooks import (
     ACTION_ERASE,
+    ACTION_RETAIN,
     refuse_incomplete,
 )
 
 OWNER = 'liwan_telephony'
 CALL_KEY = 'telephony_calls'
+SHARED_CALL_KEY = 'telephony_shared_calls'
 MANAGE_CAPABILITY = 'telephony.manage'
 EXPORT_HEADER = (
     'id', 'linkedid', 'customer_id', 'direction', 'state', 'remote_number',
@@ -18,25 +20,42 @@ EXPORT_HEADER = (
 )
 
 
+def unlinked_call_domains(partners):
+    """``(own, shared)``: the domains of the unlinked calls carrying a normalized phone number of ``partners``.
+
+    Each party's calls stay within that party's own company (or any company when that party is tenant-wide shared,
+    ``company_id=False``), so a parent and child belonging to different companies never cross-match unlinked calls.
+    A call is ``shared``, and nobody's, when a customer outside ``partners`` (archived included) has the same number in
+    the call's scope: that customer has no company, or the call's company. Every other call is the parties' ``own``.
+    """
+    held = {(party.phone_sanitized, party.company_id.id) for party in partners if party.phone_sanitized}
+    holders = partners.env['res.partner'].with_context(active_test=False).search([
+        ('liwan_party', '=', True), ('id', 'not in', partners.ids),
+        ('phone_sanitized', 'in', sorted({number for number, _company_id in held})),
+    ])
+    holder_companies = {}
+    for holder in holders:
+        holder_companies.setdefault(holder.phone_sanitized, set()).add(holder.company_id.id)
+    own, shared = Domain.FALSE, Domain.FALSE
+    for number, company_id in sorted(held):
+        calls = Domain('partner_id', '=', False) & Domain('remote_number', '=', number)
+        if company_id:
+            calls &= Domain('company_id', '=', company_id)
+        others = holder_companies.get(number, set())
+        taken = Domain.TRUE if False in others else Domain('company_id', 'in', sorted(others))
+        shared |= calls & taken
+        own |= calls & ~taken
+    return own, shared
+
+
 def call_domain(partners):
-    """The calls linked to ``partners``, plus unlinked calls carrying one of their normalized phone numbers.
+    """The calls linked to ``partners``, plus the unlinked calls that carry a phone number only they have.
 
     Unlinked calls match strictly when ``partner_id`` is unset, so a call explicitly linked to another customer who
-    happens to share a phone number is never touched. Each party's unlinked-number clause stays within that party's
-    own company (or any company when that party is tenant-wide shared, ``company_id=False``), so a parent and child
-    belonging to different companies never cross-match unlinked calls.
+    happens to share a phone number is never touched.
     """
-    domain = Domain('partner_id', 'in', partners.ids)
-    numbers_by_company = {}
-    for partner in partners:
-        if partner.phone_sanitized:
-            numbers_by_company.setdefault(partner.company_id.id or False, set()).add(partner.phone_sanitized)
-    for company_id, numbers in sorted(numbers_by_company.items(), key=lambda item: item[0] or 0):
-        unlinked = Domain('partner_id', '=', False) & Domain('remote_number', 'in', sorted(numbers))
-        if company_id:
-            unlinked &= Domain('company_id', '=', company_id)
-        domain |= unlinked
-    return domain
+    own, _shared = unlinked_call_domains(partners)
+    return Domain('partner_id', 'in', partners.ids) | own
 
 
 class LiwanTelephonyPrivacyHooks(models.AbstractModel):
@@ -45,6 +64,9 @@ class LiwanTelephonyPrivacyHooks(models.AbstractModel):
     Erasing runs ``_liwan_anonymise`` on each matched call: it clears ``remote_number`` and ``partner_id``, marks
     ``anonymised_at``, preserves the call row and its append-only recording listen trail (``ondelete='restrict'``), and
     triggers the recording retention job so any audio file on the agent is deleted without waiting for retention expiry.
+
+    An unlinked call whose number another customer has too belongs to nobody: it is neither exported nor erased, and the
+    preview says how many of them stay. Once one customer is left with the number, the call is that customer's.
 
     Reads and writes run as the caller. A caller without ``telephony.calls.read_all`` misses other users' calls and
     unlinked calls, so the privacy service marks ``telephony_calls`` incomplete; a caller who can read the calls but
@@ -57,15 +79,31 @@ class LiwanTelephonyPrivacyHooks(models.AbstractModel):
         return {
             **super()._liwan_subject_coverage(),
             CALL_KEY: ('liwan.telephony.call', call_domain),
+            SHARED_CALL_KEY: ('liwan.telephony.call', self._liwan_shared_call_domain),
         }
 
     @api.model
-    def _liwan_telephony_calls(self, partners):
-        """The calls of ``partners`` visible to the caller; none when the caller holds no read ACL."""
+    def _liwan_search_calls(self, domain):
+        """The calls of ``domain`` visible to the caller; none when the caller holds no read ACL."""
         try:
-            return self.env['liwan.telephony.call'].with_context(active_test=False).search(call_domain(partners))
+            return self.env['liwan.telephony.call'].search(domain)
         except AccessError:
             return self.env['liwan.telephony.call']
+
+    @api.model
+    def _liwan_telephony_calls(self, partners):
+        return self._liwan_search_calls(call_domain(partners))
+
+    @api.model
+    def _liwan_shared_calls(self, partners):
+        _own, shared = unlinked_call_domains(partners)
+        return self._liwan_search_calls(shared)
+
+    @api.model
+    def _liwan_shared_call_domain(self, partners):
+        """The shared calls the caller sees, and only those: they are not the parties' data, so one the caller cannot
+        reach never makes the erase incomplete."""
+        return [('id', 'in', self._liwan_shared_calls(partners).ids)]
 
     @api.model
     def _liwan_subject_export(self, partners):
@@ -89,11 +127,17 @@ class LiwanTelephonyPrivacyHooks(models.AbstractModel):
 
     @api.model
     def _liwan_subject_erase_preview(self, partners):
-        calls = self._liwan_telephony_calls(partners)
-        return [
+        items = [
             *super()._liwan_subject_erase_preview(partners),
-            {'key': CALL_KEY, 'owner': OWNER, 'action': ACTION_ERASE, 'count': len(calls)},
+            {
+                'key': CALL_KEY, 'owner': OWNER, 'action': ACTION_ERASE,
+                'count': len(self._liwan_telephony_calls(partners)),
+            },
         ]
+        shared = self._liwan_shared_calls(partners)
+        if shared:
+            items.append({'key': SHARED_CALL_KEY, 'owner': OWNER, 'action': ACTION_RETAIN, 'count': len(shared)})
+        return items
 
     @api.model
     def _liwan_subject_erase(self, partners):

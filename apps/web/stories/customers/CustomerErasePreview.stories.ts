@@ -8,6 +8,7 @@ const preview = {
   items: [
     item('customer', 'erase', 2), item('bank_accounts', 'erase', 1), item('crm_leads', 'erase', 4, 'liwan_crm'), item('inbox_messages', 'erase', 38, 'liwan_inbox'),
     item('finance_documents', 'retain', 6, 'liwan_finance'), item('inbox_consent', 'retain', 1, 'liwan_inbox'),
+    item('telephony_calls', 'erase', 5, 'liwan_telephony'), item('telephony_shared_calls', 'retain', 2, 'liwan_telephony'),
   ],
   incomplete: [],
   empty_models: [],
@@ -22,7 +23,7 @@ const meta = {
   component: CustomerErasePreview,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/customers/[id]/privacy.vue:118', 'مراجعة المسح بلغة بسيطة: ما سيُمسح مع أعداده، وما يبقى بحكم القانون وسببه، وما لا يغيّره المسح. وحين يمنع شيء المسح يذكر لكل عنصر سببه والإجراء المطلوب.'),
+    ...storyContext('apps/web/app/pages/customers/[id]/privacy.vue:118', 'مراجعة المسح بلغة بسيطة: ما سيُمسح مع أعداده، وما يبقى وسببه، وما لا يغيّره المسح. وحين يمنع شيء المسح يذكر لكل عنصر سببه والإجراء المطلوب.'),
   },
   args: { preview },
 } satisfies Meta<typeof CustomerErasePreview>

@@ -290,6 +290,12 @@ class TestTelephonyCalls(LiwanTelephonyCase):
         self.env['res.partner'].create({'name': 'Supplier', 'phone': PARTNER_NUMBER})
         self.assertEqual(self.api('GET', f'{LOOKUP}?number=0500000000').json()['partner']['id'], self.partner.id)
 
+    def test_the_lookup_reads_a_national_number_in_the_companys_country(self):
+        self.company.country_id = self.env.ref('base.sa')
+        self.env['liwan.customers.settings']._liwan_current().phone_country_id = self.env.ref('base.ae')
+        card = self.api('GET', f'{LOOKUP}?number=0500000000').json()
+        self.assertEqual((card['number'], card['partner']['id']), (PARTNER_NUMBER, self.partner.id))
+
     def test_a_use_only_user_reads_no_customer_name_and_a_customers_reader_does(self):
         """The number, the call and its times are the telephony log's own; the customer behind the number is the
         customers application's, so it is named only for a holder of ``customers.read``."""
