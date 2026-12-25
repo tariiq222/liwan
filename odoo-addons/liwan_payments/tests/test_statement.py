@@ -43,7 +43,7 @@ STATEMENT_INVOICE_KEYS = {
     'id', 'number', 'date', 'due_date', 'currency', 'amount_total', 'credit', 'amount_due', 'status', 'overdue',
 }
 STATEMENT_PAYMENT_KEYS = {'reference', 'date', 'kind', 'amount', 'currency', 'online', 'invoice_numbers'}
-LINK_KEYS = {'customer_id', 'issued_at', 'path'}
+LINK_KEYS = {'customer_id', 'issued_at', 'path', 'can_issue'}
 LOGGERS = ('odoo.addons.liwan_payments', 'odoo.addons.liwan_api', 'odoo.addons.payment')
 UNKNOWN_ID = 999999999
 
@@ -275,15 +275,19 @@ class StatementBooksCase(StatementCase):
         cls.books = {company: cls.open_books(company) for company in (cls.branch, cls.second_root)}
 
     @classmethod
-    def open_books(cls, company):
-        """The accounts and journals an invoice and a payment of ``company`` need."""
+    def open_books(cls, company, chart_of=None, series='49'):
+        """The accounts and journals an invoice and a payment of ``company`` need.
+
+        The accounts are ``chart_of``'s, or its own; ``series`` starts their codes, which are unique in an establishment.
+        """
         env = cls.env['res.company'].with_company(company).env
+        chart = chart_of or company
         accounts = {
-            kind: env['account.account'].create({
-                'name': f'Statement {kind}', 'code': code, 'account_type': kind, 'reconcile': kind == 'asset_receivable',
-                'company_ids': [Command.set(company.ids)],
+            kind: env['account.account'].with_company(chart).create({
+                'name': f'Statement {kind}', 'code': f'{series}{code}', 'account_type': kind, 'reconcile': kind == 'asset_receivable',
+                'company_ids': [Command.set(chart.ids)],
             })
-            for kind, code in (('income', '490100'), ('asset_receivable', '490200'), ('asset_cash', '490300'), ('asset_current', '490400'))
+            for kind, code in (('income', '0100'), ('asset_receivable', '0200'), ('asset_cash', '0300'), ('asset_current', '0400'))
         }
         env['account.journal'].create({'name': 'Statement sales', 'code': 'SSTM', 'type': 'sale', 'company_id': company.id})
         bank = env['account.journal'].create({
@@ -462,6 +466,31 @@ class TestStatementContents(StatementBooksCase):
                         if cell != (customer, root):
                             self.assert_error(self.send(f'/cards/{card.id}/remove', link), 404, 'not_found')
         self.assertTrue(all(card.active for card in cards.values()))
+
+    def test_the_rows_of_an_archived_branch_leave_the_statement(self):
+        invoice, payment = self.invoice_in(self.branch, self.customer), self.payment_in(self.branch, self.customer)
+        invoice._portal_ensure_token()
+        self.assertEqual({item['id'] for item in self.items('/invoices')}, {self.invoice.id, invoice.id})
+        self.assertIn(payment.name, [item['reference'] for item in self.items('/payments')])
+        self.assertEqual(self.portal().json()['balances'], [{'currency': 'SAR', 'credit': 50.0, 'amount_due': 180.0}])
+        self.branch.active = False
+        for query in ({}, {'open': 'true'}):
+            self.assertEqual({item['id'] for item in self.items('/invoices', **query)}, {self.invoice.id})
+        self.assertEqual(self.items('/payments'), [])
+        # The credit is one net of the whole establishment: only the archived branch's invoice is no longer asked for.
+        self.assertEqual(self.portal().json()['balances'], [{'currency': 'SAR', 'credit': 50.0, 'amount_due': 65.0}])
+        for response in (self.portal(f'/invoices/{invoice.id}'), self.start(invoice), self.settle_by_credit(invoice)):
+            self.assert_error(response, 404, 'not_found')
+        self.assertFalse(invoice.transaction_ids)
+        own_link = self.api('GET', self.summary_url(invoice))
+        self.assertEqual((own_link.status_code, own_link.json()['amount_due']), (200, 115.0), own_link.text)
+
+    def test_a_debt_in_an_archived_branch_still_reduces_the_credit(self):
+        self.payment_in(self.root, self.customer)
+        self.customer.with_company(self.branch).property_account_receivable_id = self.books[self.branch]['asset_receivable']
+        self.payment_in(self.branch, self.customer, payment_type='outbound', amount=20.0)
+        self.branch.active = False
+        self.assertEqual(self.portal().json()['balances'], [{'currency': 'SAR', 'credit': 30.0, 'amount_due': 85.0}])
 
     def test_a_contact_that_moved_takes_no_invoice_payment_or_card_to_its_new_customer(self):
         contact = self.env['res.partner'].create({'name': 'Moving contact', 'parent_id': self.other_customer.id})
@@ -720,13 +749,22 @@ class TestStatementLinks(StatementCase):
                 'company_id': company.id, 'branch_id': inherits.id, 'inherit': True, 'role_ids': [Command.set((role or self.links_role).ids)],
             })
 
-    def assert_told(self, told):
-        """Whether every route that tells the link's address answers it, or all of them refuse."""
+    def assert_told(self, told, in_root=True):
+        """Whether every route that tells the link's address answers it, or none does.
+
+        ``in_root``: whether the caller holds the right in the root, and so reads that a link is issued without its address.
+        """
         for method, suffix in (('POST', ''), ('GET', ''), ('POST', '/rotate')):
             response = self.link(method, self.customer, suffix)
             if told:
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertTrue(response.json()['path'])
+                self.assertIs(response.json()['can_issue'], True)
+            elif method == 'GET' and in_root:
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(set(response.json()), LINK_KEYS)
+                self.assertTrue(response.json()['issued_at'])
+                self.assertEqual((response.json()['path'], response.json()['can_issue']), (None, False))
             else:
                 self.assert_error(response, 403, 'link_access_required')
                 self.assertEqual(response.json()['details'], {'capability': 'finance.invoices.read'})
@@ -752,7 +790,7 @@ class TestStatementLinks(StatementCase):
 
     def test_a_link_is_issued_once_replaced_and_revoked(self):
         self.staff('statement_staff', self.everywhere(self.links_role))
-        empty = {'customer_id': self.other_customer.id, 'issued_at': None, 'path': None}
+        empty = {'customer_id': self.other_customer.id, 'issued_at': None, 'path': None, 'can_issue': True}
         self.assertEqual(self.link().json(), empty)
         issued = self.link('POST')
         self.assertEqual(issued.status_code, 200, issued.text)
@@ -815,7 +853,28 @@ class TestStatementLinks(StatementCase):
             for login in people:
                 with self.subTest(mode=mode, inherits=bool(inherits), login=login):
                     self.authenticate(login, f'{login}_pass_123')
-                    self.assert_told(login in told)
+                    self.assert_told(login in told, in_root=login != 'statement_branch_only')
+
+    def test_a_scope_kept_out_of_the_inheritance_refuses(self):
+        self.staff('statement_strict', {self.root: self.links_role, self.branch: self.env.ref('liwan_core.role_employee')})
+        self.set_policy('inherited', inherits=self.branch)
+        self.assert_told(True)
+        # The scope of liwan_finance, which a standalone install lacks.
+        service = type(self.env['liwan.access.service'])
+        definitions = service._liwan_branch_strict_definitions
+        self.patch(service, '_liwan_branch_strict_definitions', lambda model: {**definitions(model), 'finance': ('finance.', ())})
+        self.env['liwan.access.branch.strict'].create({'company_id': self.root.id, 'scope': 'finance'})
+        self.assert_told(False)
+
+    def test_the_right_in_one_of_two_branches_is_not_enough(self):
+        sibling = self.env['res.company'].create(branch_values('Links sibling branch', self.root))
+        employee = self.env.ref('liwan_core.role_employee')
+        self.staff('statement_one_branch', {**self.everywhere(self.links_role), sibling: employee})
+        self.assert_told(False)
+        self.set_policy('inherited', inherits=self.branch)
+        self.assert_told(False)
+        self.staff('statement_both_branches', {**self.everywhere(self.links_role), sibling: self.links_role})
+        self.assert_told(True)
 
     def test_a_branch_of_a_branch_counts_by_the_policy_of_the_branch_above_it(self):
         lower = self.env['res.company'].create(branch_values('Links lower branch', self.branch))
@@ -837,14 +896,15 @@ class TestStatementLinks(StatementCase):
         self.staff('statement_revoker', {self.root: self.links_role})
         response = self.link('DELETE', self.customer)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {'customer_id': self.customer.id, 'issued_at': None, 'path': None})
+        self.assertEqual(response.json(), {'customer_id': self.customer.id, 'issued_at': None, 'path': None, 'can_issue': False})
+        self.assertEqual(self.link(customer=self.customer).json(), response.json())
         self.assertFalse(self.statement.exists())
 
     def test_a_system_administrator_is_told_the_address_only_where_every_company_allows_it(self):
         admin = self.env.ref('liwan_core.role_system_admin')
         self.staff('statement_root_admin', {self.root: admin})
         self.staff('statement_admin', self.everywhere(admin))
-        self.assert_told(False)
+        self.assert_told(False, in_root=False)
         self.set_options(system_admin_links=True)
         self.assert_told(False)
         self.env['liwan.payments.settings'].create({'company_id': self.branch.id, 'system_admin_links': True})

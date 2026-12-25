@@ -347,6 +347,7 @@
       "title": "Statement link",
       "none": "No link has been created for this customer yet.",
       "issuedAt": "Created {date}. Send it to the customer to see and pay invoices without an account.",
+      "addressHidden": "A link was created {date}. Its address is not shown to you because it opens the invoices of every branch: seeing it needs the capabilities to manage links and read invoices in every active branch.",
       "issue": "Create link",
       "copy": "Copy link",
       "rotate": "Replace link",
@@ -356,7 +357,7 @@
       "revokeConfirm": "Withdraw the statement link?",
       "stopsAtOnce": "The old link stops working at once.",
       "errors": {
-        "accessRequired": "Managing the link needs the capabilities to manage links and read invoices in the root company and every active branch, or the system administrator links setting in each of them.",
+        "accessRequired": "Creating and seeing the link needs the capabilities to manage links and read invoices in the root company and every active branch, or the system administrator links setting in each of them.",
         "off": "Statement links are turned off in the payment settings.",
         "conflict": "The link changed in another session. Try again."
       }

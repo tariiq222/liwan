@@ -27,8 +27,9 @@ export type StatementLinkAction = 'issue' | 'rotate' | 'revoke'
 /**
  * A customer's statement link as staff manage it. `shown` is for a user who holds `payments.links.manage` with the
  * payments feature on, until the server refuses the read for lack of access; `writable` adds that both are open for
- * writing. The server has the last word (it asks for the right to manage links and read invoices, or the system
- * administrator setting, in the root company and in every active branch).
+ * writing. The server has the last word: the right to manage links and read invoices, or the system administrator setting,
+ * is needed in the root company, and in every active branch to issue or replace the link and be told its address
+ * (`can_issue`). Without the latter an issued link can only be withdrawn.
  */
 export function useStatementLink(customerId: MaybeRefOrGetter<number>) {
   const { $api } = useApi()

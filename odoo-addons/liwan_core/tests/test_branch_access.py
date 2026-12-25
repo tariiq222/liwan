@@ -154,6 +154,34 @@ class TestBranchAccess(TransactionCase):
         ])
         self.assertEqual(result['mode'], 'inherited')
 
+    def test_a_right_in_every_branch_is_judged_company_by_company(self):
+        def held(service):
+            return service._liwan_holds_in_every_branch(
+                lambda access, company: access._liwan_has_capability(access.env.user, 'probe.items.manage', company=company),
+            )
+        in_branch = self.service.with_context(allowed_company_ids=[self.branch.id])
+        self.assertFalse(held(self.service), 'the right is missing in the branch')
+        self.parent.liwan_branch_access_mode = 'inherited'
+        rule = self.env['liwan.access.branch.rule'].create({
+            'company_id': self.parent.id, 'branch_id': self.branch.id, 'inherit': True, 'role_ids': [Command.set(self.writer.ids)],
+        })
+        self.assertTrue(held(self.service), 'the branch inherits the role')
+        self.assertTrue(held(in_branch), 'the session company changes nothing')
+        rule.unlink()
+        self.parent.liwan_branch_access_mode = 'isolated'
+        self.assertFalse(held(self.service))
+        self.grant(self.writer)
+        self.assertTrue(held(self.service), 'a role held in the branch counts though the root session is denied it')
+        self.assertTrue(held(in_branch))
+        unjoined = self.env['res.company'].create({'name': 'Unjoined branch', 'parent_id': self.parent.id})
+        self.assertFalse(held(self.service), 'a branch the caller is no member of refuses')
+        unjoined.active = False
+        self.assertTrue(held(self.service), 'an archived branch does not count')
+        outsider = new_test_user(self.env, login='branch_outsider', groups='base.group_user', company_id=self.branch.id,
+                                 company_ids=[Command.set(self.branch.ids)])
+        self.env['liwan.access.assignment'].create({'user_id': outsider.id, 'role_id': self.writer.id, 'company_id': self.branch.id})
+        self.assertFalse(held(in_branch.with_user(outsider)), 'the root counts too')
+
     def test_nonmember_descendant_is_invalid_policy_input(self):
         self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
         branch = self.env['res.company'].create({'name': 'Nonmember branch', 'parent_id': self.parent.id})
