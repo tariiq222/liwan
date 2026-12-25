@@ -280,8 +280,36 @@
     },
     {
       "addon": "liwan_core",
+      "file": "odoo-addons/liwan_core/models/res_company.py",
+      "line": 112,
+      "class": "ResCompany",
+      "model": "res.company",
+      "method": "_get_company_root_delegated_field_names",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/company.py",
+          "line": 311,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c06d880fa2b84d63"
+        },
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/res_company.py",
+          "line": 111,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "9e79e0420f291475"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_partner.py",
-      "line": 133,
+      "line": 179,
       "class": "LiwanPartnerMerge",
       "model": "base.partner.merge.automatic.wizard",
       "method": "_merge",

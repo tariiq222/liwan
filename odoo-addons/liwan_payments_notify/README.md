@@ -57,5 +57,5 @@ exception classes only.
 
 ## Removal
 
-The override is a local workaround (entry 8 of section 9 in `docs/odoo-update-assessment.md`): `liwan_notify` cancels
+The override is a local workaround (entry 9 of section 9 in `docs/odoo-update-assessment.md`): `liwan_notify` cancels
 mail stock builds (owner decision 2026-12-06). Remove it when that block is lifted.
