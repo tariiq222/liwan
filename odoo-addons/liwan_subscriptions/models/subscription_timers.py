@@ -7,11 +7,18 @@ the money that arrived after an end, ``subscription_billing.py``).
 performs it (one hop per call, so a state's own clock starts on the real day it is reached). The hourly cron runs both
 for every live subscription, each in its own savepoint and skipping a row another transaction holds; the seller actions
 run the settle at their start, under the row lock. Reads never write.
+
+``_liwan_visit_in_turn`` is the walk of the hourly runs, the billing bridge's too: the subscription that waited longest comes
+first, so one pass reaches every subscription however many calls of the cron it takes.
 """
 import logging
 from datetime import timedelta
 
+from psycopg2.errors import SerializationFailure
+
 from odoo import api, models
+from odoo.fields import Domain
+from odoo.tools import SQL
 
 from .subscription_log import SERVED_PERIOD_PAID
 
@@ -167,11 +174,15 @@ class LiwanSubscriptionTimers(models.Model):
                     subscription._liwan_notify('suspension_ending', subscription.suspension_ends_on, step)
 
     @api.model
+    def _liwan_ended_notices_domain(self):
+        """The subscriptions that ended in the last days."""
+        since = self._liwan_today() - timedelta(days=ENDED_NOTICE_DAYS)
+        return [('status', '=', 'ended'), ('ended_on', '>=', since)]
+
     def _liwan_send_ended_notices(self):
         """The customer's ``ended`` mail of the last days that a closed outward door held back: sent now, once (the sent
         log decides)."""
-        since = self._liwan_today() - timedelta(days=ENDED_NOTICE_DAYS)
-        for subscription in self.search([('status', '=', 'ended'), ('ended_on', '>=', since)]):
+        for subscription in self.search([('id', 'in', self.ids), *self._liwan_ended_notices_domain()]):
             try:
                 with self.env.cr.savepoint():
                     subscription._liwan_notify('ended', subscription.ended_on, seller=False)
@@ -179,15 +190,19 @@ class LiwanSubscriptionTimers(models.Model):
                 _logger.exception('subscription %s ended notice failed', subscription.id)
 
     @api.model
-    def _liwan_restore_late_marks(self):
-        """The refund mark is made, and the team hears of it, when money is held again (a payout the bank rejected, a payment taken
-        off the served period it had paid) on an ended subscription that a payment reached after its end: all it owes is
-        due, older money too. Only one that holds money is locked, and it is judged again under the lock."""
+    def _liwan_late_marks_domain(self):
+        """The ended subscriptions without a refund mark that a payment reached after their end."""
         arrived = [
             '|', '&', ('kind', '=', 'refund_due'), ('trigger', '=', 'system'),
             '&', ('kind', '=', 'payment'), ('detail', '=', SERVED_PERIOD_PAID),
         ]
-        for subscription in self.search([('status', '=', 'ended'), ('refund_due_at', '=', False), ('log_ids', 'any', arrived)]):
+        return [('status', '=', 'ended'), ('refund_due_at', '=', False), ('log_ids', 'any', arrived)]
+
+    def _liwan_restore_late_marks(self):
+        """The refund mark is made, and the team hears of it, when money is held again (a payout the bank rejected, a payment taken
+        off the served period it had paid) on an ended subscription that a payment reached after its end: all it owes is
+        due, older money too. Only one that holds money is locked, and it is judged again under the lock."""
+        for subscription in self.search([('id', 'in', self.ids), *self._liwan_late_marks_domain()]):
             try:
                 with self.env.cr.savepoint():
                     if subscription._liwan_refund_owed_now() and subscription._liwan_try_lock() and not subscription.refund_due_at:
@@ -207,35 +222,131 @@ class LiwanSubscriptionTimers(models.Model):
         self.invalidate_recordset()
         return True
 
+    # ---- the turns of the hourly runs ----
+
+    @api.model
+    def _liwan_pass_start(self):
+        """The moment the current pass over the subscriptions began. Odoo calls a cron again while it reports rows ``remaining``
+        and keeps one ``ir.cron.progress`` row per call: a pass begins with the first call after one that left none. Outside a
+        cron every call is a pass of its own."""
+        call = self.env['ir.cron.progress'].browse(self.env.context.get('ir_cron_progress_id'))
+        if not call:
+            self.env.cr.execute("SELECT clock_timestamp() AT TIME ZONE 'UTC'")
+            return self.env.cr.fetchone()[0]
+        earlier = [('cron_id', '=', call.cron_id.id), ('id', '<', call.id)]
+        finished = call.search([*earlier, ('remaining', '=', 0)], order='id desc', limit=1)
+        first = call.search([*earlier, ('id', '>', finished.id or 0)], order='id', limit=1)
+        return (first or call).create_date
+
+    @api.model
+    def _liwan_due_turns(self, stamp, domain, since, held=()):
+        """The query of the subscriptions of ``domain`` not visited since ``since``, without the ``held`` ones. ``stamp`` is
+        compared in SQL because a search rounds a moment down to the second."""
+        visited = SQL.identifier(self._table, stamp)
+        query = self._search(domain)
+        query.add_where(SQL('(%s IS NULL OR %s < %s)', visited, visited, since))
+        if held:
+            query.add_where(SQL('%s != ALL(%s)', SQL.identifier(self._table, 'id'), list(held)))
+        return query
+
+    def _liwan_stamp_turn(self, stamp, since):
+        """Record in ``stamp`` that this subscription was visited, or answer False when another transaction holds the row or just
+        changed it. Plain SQL on that column alone: no revision, no log, and ``write_date`` stays."""
+        self.ensure_one()
+        table, column = SQL.identifier(self._table), SQL.identifier(stamp)
+        try:
+            with self.env.cr.savepoint():
+                self.env.cr.execute(SQL(
+                    "UPDATE %s SET %s = GREATEST(clock_timestamp() AT TIME ZONE 'UTC', %s)"
+                    " WHERE id IN (SELECT id FROM %s WHERE id = %s FOR NO KEY UPDATE OF %s SKIP LOCKED)",
+                    table, column, since, table, self.id, table,
+                ), log_exceptions=False)
+                return bool(self.env.cr.rowcount)
+        except SerializationFailure:
+            return False
+
+    def _liwan_visit_first(self, stamp):
+        """Give these subscriptions the first turns of the run that keeps ``stamp``, one they had in the pass that goes on
+        now included."""
+        if self:
+            self.env.cr.execute(SQL(
+                'UPDATE %s SET %s = NULL WHERE id IN %s', SQL.identifier(self._table), SQL.identifier(stamp), tuple(self.ids),
+            ))
+
+    @api.model
+    def _liwan_visit_in_turn(self, stamp, queues):
+        """Visit every subscription of ``queues`` once per pass, however many calls of the cron the pass takes. ``queues`` is
+        ``[(domain, visit)]``, walked in order; no subscription is in two of them. Each queue starts with the subscriptions
+        that waited longest by ``stamp``, the never visited first.
+
+        ``visit(subscription)`` works in a savepoint and answers False when another transaction holds the row. Such a row
+        is passed over, costs the others no time and keeps its place at the front. Any other row is stamped, a failing one
+        too, and committed before the next. The pass ends when only held rows are left; they are the first of the next one."""
+        cron = self.env['ir.cron']
+        since = self._liwan_pass_start()
+        longest_unvisited = SQL('%s NULLS FIRST, %s', SQL.identifier(self._table, stamp), SQL.identifier(self._table, 'id'))
+        held = []
+
+        def remaining():
+            return sum(len(self._liwan_due_turns(stamp, domain, since)) for domain, _visit in queues)
+
+        cron._commit_progress(remaining=remaining())
+        for domain, visit in queues:
+            while True:
+                query = self._liwan_due_turns(stamp, domain, since, held)
+                query.order, query.limit = longest_unvisited, BATCH
+                ids = query.get_result_ids()
+                if not ids:
+                    break
+                # One record at a time: the commit after each empties the cache, so a shared prefetch would be read again for every row.
+                for subscription in map(self.browse, ids):
+                    try:
+                        with self.env.cr.savepoint():
+                            taken = visit(subscription)
+                    except Exception:
+                        _logger.exception('subscription %s hourly run failed', subscription.id)
+                        taken = True
+                    if not taken or not subscription._liwan_stamp_turn(stamp, since):
+                        held.append(subscription.id)
+                    elif cron._commit_progress(1) <= 0:
+                        cron._commit_progress(remaining=remaining())
+                        return
+        cron._commit_progress(remaining=0)
+
+    # ---- the hourly run of the timers ----
+
+    def _liwan_run_row_timers(self):
+        """Lock this subscription and do what is due on it; False when another transaction holds it."""
+        if not self._liwan_try_lock():
+            return False
+        self._liwan_refresh_clock()
+        self._liwan_settle_timers()
+        if self.status != 'ended':
+            self._liwan_send_reminders()
+        self._liwan_tell_payment_on_ended()
+        self._liwan_settle_delivery_clock()
+        return True
+
+    def _liwan_run_ended_row(self):
+        """What the run still does on an ended subscription. One with no running clock and no refund mark is not locked."""
+        self._liwan_send_ended_notices()
+        self._liwan_restore_late_marks()
+        return not (self.delivery_failed_at or self.refund_due_at) or self._liwan_run_row_timers()
+
     @api.model
     def _liwan_run_timers(self):
-        """The hourly run: every live subscription settles its due step and sends its due notices, every running delivery
-        clock is judged, an ended subscription's too, and money that arrived after an end is announced if nobody was told yet,
-        each inside a savepoint (a failing one is
-        logged and the rest still run), and the progress is committed in batches. While the feature is closed it only holds
-        the delivery clocks."""
+        """The hourly run: every live subscription settles its due step and sends its due notices. On an ended one the held-back
+        mail goes out, a lost refund mark comes back, a running delivery clock is judged and money that arrived after the end is
+        announced if nobody was told yet. ``_liwan_visit_in_turn`` gives each its turn. While the feature is closed it only
+        holds the delivery clocks."""
         if not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
             self._liwan_hold_delivery_clocks()
             return
-        cron = self.env['ir.cron']
-        self._liwan_send_ended_notices()
-        self._liwan_restore_late_marks()
-        ids = self.search([
-            '|', '|', ('status', '!=', 'ended'), ('delivery_failed_at', '!=', False), ('refund_due_at', '!=', False),
-        ], order='id').ids
-        cron._commit_progress(remaining=len(ids))
-        for start in range(0, len(ids), BATCH):
-            for subscription in self.browse(ids[start:start + BATCH]):
-                try:
-                    with self.env.cr.savepoint():
-                        if subscription._liwan_try_lock():
-                            subscription._liwan_refresh_clock()
-                            subscription._liwan_settle_timers()
-                            if subscription.status != 'ended':
-                                subscription._liwan_send_reminders()
-                            subscription._liwan_tell_payment_on_ended()
-                            subscription._liwan_settle_delivery_clock()
-                except Exception:
-                    _logger.exception('subscription %s timers failed', subscription.id)
-            if cron._commit_progress(len(ids[start:start + BATCH])) <= 0:
-                return
+        ended = Domain('status', '=', 'ended') & (
+            Domain('delivery_failed_at', '!=', False) | Domain('refund_due_at', '!=', False)
+            | Domain(self._liwan_ended_notices_domain()) | Domain(self._liwan_late_marks_domain())
+        )
+        self._liwan_visit_in_turn('timers_visited_at', [
+            (ended, lambda subscription: subscription._liwan_run_ended_row()),
+            ([('status', '!=', 'ended')], lambda subscription: subscription._liwan_run_row_timers()),
+        ])
