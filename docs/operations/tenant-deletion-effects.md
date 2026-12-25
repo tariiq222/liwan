@@ -30,7 +30,7 @@ A mutating stage asks for a permit (`{"permit": "<stage>"}` on stdout, `{"procee
 
 | Stage | What it does |
 | --- | --- |
-| `verify` | Cheap and read-only (one maintenance query plus one identity query). Returns one verdict, `ok`, `refused` or `absent`, with the facts that decided it. A refusal is returned (`verdict: refused`, `code`), not raised, so the control plane can log every fact; plan and name errors still raise. Use it as the pre-commit gate: proceed only on `ok`. On `absent` it also returns `remaining`, the copies this host still holds; `finish` uses that as the last proof (see "The copies a release leaves"). |
+| `verify` | Cheap and read-only (one maintenance query plus one identity query). Returns one verdict, `ok`, `refused` or `absent`, with the facts that decided it. A refusal is returned (`verdict: refused`, `code`), not raised, so the control plane can log every fact; plan and name errors still raise. Use it as the pre-commit gate: proceed only on `ok`. On `absent` it also returns `remaining`, the copies this host still holds of the kinds listed in [`verify` output](#verify-output); `finish` uses that as the last proof, for those kinds only (see "The copies a release leaves"). |
 | `stamp_marker` | Backfills `liwan.control.tenant_id` for a tenant provisioned before the marker existed. See "The tenant marker". |
 | `drop_database` | Proves identity (below), asks the permit `drop-database`, proves it again, then writes the **stamp** (`COMMENT ON DATABASE` carrying `liwan-drop <request id> <plan digest>`), closes the database the way provisioning closes it (`REVOKE CONNECT` from `PUBLIC` and the application role, `ALLOW_CONNECTIONS false`, terminate sessions), then drops the release's snapshot of the database and then the database itself, each with `DROP DATABASE ... WITH (FORCE)`, and observes that both are gone. When the database is already absent the snapshot is still dropped, under the same permit. A refused identity leaves the snapshot alone. **Resume:** a database that refuses connections whose stamp equals this request and plan digest was fenced by an earlier run after identity was proven; identity is not read again (it cannot be) and the run continues to the drop. A fenced database with no stamp or another stamp is refused (`database_fence_unproven`); a stamp on a database that still accepts connections is ignored and identity is read as usual. The stamp is read from the maintenance database (`shobj_description`), never from inside the tenant database. |
 | `remove_filestore` | Refuses while the database still exists. Handles three directories under one permit: `<dataDir>/filestore/<database>` and its copies `<database>.pre` and `<database>.failed`. All three are observed first, so a link, an ambiguous name or a missing `filestore/` refuses before anything is removed. Resolves each strictly (`dataDir` is `/var/lib/odoo` inside the container, see below), renames it to `<database>.deleting-<request id>`, removes it, observes. A leftover renamed directory from a crashed run is finished (`state: resumed`). The tenant export archive lives inside the filestore and goes with it (counted as `exportFiles`). |
@@ -82,7 +82,7 @@ Any other failure is reported as `tenant_drop_failed` with no detail.
   fenced?: bool,               // a database that already refuses connections
   checks?: { baseUrl: bool, baseUrlFrozen: bool, profileCount: int, profile: bool,
              company: bool, marker: 'match' | 'missing' | 'mismatch' },
-  remaining?: [word] }         // on absent only, and always there then: what this host still holds
+  remaining?: [word] }         // on absent only, and always there then: the kinds listed below that this host still holds
 ```
 
 `remaining` holds any of these words. An empty list is the only answer that means none of the kinds listed here is left. It says nothing about the kinds under "Not covered yet" ([below](#the-copies-a-release-leaves)):
@@ -155,7 +155,13 @@ Left by decision, and not in `remaining`:
 - `/var/lib/liwan-tenant-backup/work` (`LIWAN_TENANT_BACKUP_WORK_ROOT`), the work folder of the backup timer: a capture that was killed can leave a plain dump there in `capture-*`, and nothing removes it but an operator;
 - `<pool state>/runs/<commit>/backup` of a run that was captured by a release tool older than the copies marker, if that run could not remove it: `finish` sees only the marker, and there is none. The list below finds it.
 
-For both cases of `deploy.restore`, run `python3 -B -m deploy.restore status`. A row with `orphan: true` is a copy whose workspace is deleted or being deleted; remove it with `discard --copy` for the tenant the row names. A row in state `unproven` has no known owner and is looked into by hand. The commands and the states are in [Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore). The step to take before a deletion completes is in the [runbook](saas-commercial-runbook.md), under `finish`.
+For both cases of `deploy.restore`, run `python3 -B -m deploy.restore status`. `orphan: true` means only that the registry no longer binds the tenant to the database the copy was made from. Read `tenant_state` in the same row before you remove anything:
+
+- `retired`: the workspace is deleted or being deleted. Remove the copy with `discard --copy` for the tenant the row names;
+- `unbound`: the registry does not hold the tenant, for example after `tenant-hosting --to dedicated`. The workspace can still live on another host;
+- `bound_to_another_database`: the workspace lives, in another database.
+
+In the last two, find out first whether the copy is still needed. A killed `prepare` shows as `preparing`, like one that is still running. A row in state `unproven` is not proven to be a copy these commands made and is looked into by hand. The commands and the states are in [Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore). The two checks to make before a deletion completes are in the [runbook](saas-commercial-runbook.md), under `finish`.
 
 ### Workspaces deleted before this check existed
 
@@ -181,7 +187,7 @@ ls -A <LIWAN_CONTROL_STATE_DIR>
 python3 -B -m deploy.restore status --runtime-config <config dir>/shared-runtime.json
 ```
 
-A name of a deleted workspace in the first two lists is a copy of its data. A `backup` folder without a run in progress can hold a dump of any workspace of that release, and a `.restore-original-<database>-*` folder holds one of that database. A row of the last command with `orphan: true` is a restored copy of a deleted workspace, finished or not. Removing what is found is a separate, authorized action.
+A name of a deleted workspace in the first two lists is a copy of its data. A `backup` folder without a run in progress can hold a dump of any workspace of that release, and a `.restore-original-<database>-*` folder holds one of that database. A row of the last command with `tenant_state: retired` is a restored copy of a deleted workspace, finished or not; `orphan: true` alone does not say that ([above](#the-copies-a-release-leaves)). Removing what is found is a separate, authorized action.
 
 ## Off-site backups
 
