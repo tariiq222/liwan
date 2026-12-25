@@ -7,13 +7,16 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 
 // The payments settings of the online orders customers pay: how long an unpaid order waits before it is cancelled (this
-// company) and whether a paid order is invoiced at once (the whole account). A save carries the revision of the latest
+// company), whether a paid order is invoiced at once (the whole account), and whether customers' statement links open and
+// may save a card (the root company; a branch sees them switched off from editing). A save carries the revision of the latest
 // settings; when another session saved first the server answers 409 and the card locks until the manager reloads. The
 // tax does not belong here: one establishment-wide choice lives in the company settings.
 const props = defineProps<{ settings: PaymentSettings; canEdit: boolean; reloadSettings: () => Promise<PaymentSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
+const { me } = useMe()
+const rootCompany = computed(() => me.value?.is_root_company === true)
 const { mutateAsync: saveSettings } = useSavePaymentSettings()
 
 // What the server refused about the expiry on the last save.
@@ -25,7 +28,7 @@ const { draft, state, save, revert, reload } = useSettingsForm<PaymentSettings, 
   save: async (values, latest) => {
     expiryRefusal.value = null
     try {
-      const saved = await saveSettings(settingsUpdate(latest, values))
+      const saved = await saveSettings(settingsUpdate(latest, values, rootCompany.value))
       toast.add({ title: t('payments.orders.saved'), color: 'success' })
       return saved
     } catch (error) {
@@ -62,6 +65,12 @@ const submit = () => { if (validExpiry.value) return save() }
     </div>
     <SharedSettingRow :label="t('payments.orders.systemAdminLinks.label')" :description="t('payments.orders.systemAdminLinks.hint')">
       <USwitch id="payments-system-admin-links" v-model="draft.system_admin_links" :disabled="locked" :aria-label="t('payments.orders.systemAdminLinks.label')" />
+    </SharedSettingRow>
+    <SharedSettingRow :label="t('payments.orders.statementPortal.label')" :description="t('payments.orders.statementPortal.hint')">
+      <USwitch id="payments-statement-portal" v-model="draft.statement_portal" :disabled="locked || !rootCompany" :aria-label="t('payments.orders.statementPortal.label')" />
+    </SharedSettingRow>
+    <SharedSettingRow :label="t('payments.orders.statementCards.label')" :description="t('payments.orders.statementCards.hint')">
+      <USwitch id="payments-statement-cards" v-model="draft.statement_cards" :disabled="locked || !rootCompany" :aria-label="t('payments.orders.statementCards.label')" />
     </SharedSettingRow>
     <SharedSettingRow :label="t('payments.orders.invoiceWhenPaid.label')" :description="t('payments.orders.invoiceWhenPaid.hint')">
       <USwitch id="payments-order-invoice-when-paid" v-model="draft.invoice_when_paid" :disabled="locked" :aria-label="t('payments.orders.invoiceWhenPaid.label')" />

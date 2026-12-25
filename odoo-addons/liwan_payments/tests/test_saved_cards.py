@@ -742,12 +742,12 @@ class TestOffSessionCharge(SavedCardCase):
                     self.assertEqual((result['reason'], attempt.liwan_charge_reason), ('gateway_refused', 'gateway_refused'))
                 self.gateway.on('POST', '/payments', lambda _path, body: (201, payment_for(body)))
 
-    def assert_not_resent(self, change):
+    def assert_not_resent(self, change, partner=None):
         """An open attempt the gateway does not know, after ``change(document, attempt)``: ended, nothing sent."""
-        self.save_card()
+        self.save_card(partner)
         self.gateway.on('GET', '/payments/', lambda _path, _body: (404, {}))
         self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
-        document = self.fresh_invoice()
+        document = self.invoice_for(partner) if partner else self.fresh_invoice()
         attempt = self.open_attempt(document)
         self.age(attempt, FRESH_ATTEMPT + timedelta(seconds=1))
         change(document, attempt)
@@ -757,6 +757,11 @@ class TestOffSessionCharge(SavedCardCase):
         self.env.invalidate_all()
         self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('error', 'not_resent'))
         self.assertEqual(len(self.gateway.posts()), 1, 'nothing was sent again')
+
+    def test_an_open_attempt_is_not_resent_after_the_contact_moved(self):
+        old, new = self.env['res.partner'].create([{'name': name, 'is_company': True} for name in ('Old', 'New')])
+        contact = self.env['res.partner'].create({'name': 'Moving contact', 'parent_id': old.id})
+        self.assert_not_resent(lambda _document, _attempt: contact.write({'parent_id': new.id}), contact)
 
     def test_a_resend_is_refused_when_the_invoice_was_paid_meanwhile(self):
         self.assert_not_resent(lambda document, _attempt: self.patch(type(document), '_liwan_pay_state', lambda _move: 'paid'))
@@ -915,6 +920,23 @@ class TestOffSessionCharge(SavedCardCase):
         self.assertEqual(self.charge(invoice_y)['state'], 'paid', "the invoice partner's commercial partner owns it")
         self.assertEqual(self.gateway.posts()[0]['source']['token'], OTHER_TOKEN_ID)
         self.assertEqual(self.attempts(invoice_y).token_id, card_company)
+
+    def test_a_charge_takes_only_a_card_of_the_customer_the_invoice_is_booked_on(self):
+        old, new = self.env['res.partner'].create([{'name': name, 'is_company': True} for name in ('Old', 'New')])
+        contact = self.env['res.partner'].create({'name': 'Moving contact', 'parent_id': old.id})
+        contacts_card = self.save_card(partner=contact)
+        paid, document = self.invoice_for(contact), self.invoice_for(contact)
+        self.assertEqual(self.charge(paid, contacts_card)['state'], 'paid', 'the contact still belongs to the customer')
+        self.gateway.sent.clear()
+        contact.parent_id = new
+        new_card = self.save_card(partner=new, token_id=OTHER_TOKEN_ID)
+        self.assertEqual(self.charge(document)['reason'], 'no_card')
+        for card in (contacts_card, new_card):
+            self.assertEqual(self.charge(document, card)['reason'], 'token_other_owner')
+        self.assertFalse(self.gateway.sent)
+        old_card = self.save_card(partner=old, token_id='token_old_customer')
+        self.assertEqual(self.charge(document)['state'], 'paid')
+        self.assertEqual(self.attempts(document).token_id, old_card)
 
     def test_a_card_of_a_contact_later_moved_under_a_company_is_not_the_companys(self):
         loner = self.env['res.partner'].create({'name': 'Loner'})

@@ -46,8 +46,8 @@ const columns = computed<TableColumn<FinanceAuditEvent>[]>(() => [
 const dash = computed(() => t('app.notAvailable'))
 const time = (event: FinanceAuditEvent) => formatAuditTime(event.created_at, locale.value)
 const recordLabel = (event: FinanceAuditEvent) => t(`financeGovernance.audit.records.${auditRecordKey(event)}`)
-function outcomeLabel(outcome: string) {
-  const shaped = auditOutcome(outcome)
+function outcomeLabel(outcome: string, action: FinanceAuditEvent['action']) {
+  const shaped = auditOutcome(outcome, action)
   if (shaped) {
     const params = { ...shaped.params }
     if (shaped.key === 'lockChange') for (const side of ['old', 'new'] as const) params[side] ||= t('financeGovernance.audit.outcomeShapes.lockNone')
@@ -89,7 +89,7 @@ function outcomeLabel(outcome: string) {
             </span>
             <span v-else class="text-muted">{{ dash }}</span>
           </template>
-          <template #outcome-cell="{ row }"><bdi v-if="row.original.outcome">{{ outcomeLabel(row.original.outcome) }}</bdi><span v-else class="text-muted">{{ dash }}</span></template>
+          <template #outcome-cell="{ row }"><bdi v-if="row.original.outcome">{{ outcomeLabel(row.original.outcome, row.original.action) }}</bdi><span v-else class="text-muted">{{ dash }}</span></template>
           <template #mobile-row="{ row }">
             <div class="flex min-w-0 flex-col gap-2">
               <span class="flex items-center justify-between gap-2">
@@ -101,7 +101,7 @@ function outcomeLabel(outcome: string) {
               <span v-if="row.fields_written.length" class="flex flex-wrap gap-1">
                 <SharedStatusBadge v-for="field in row.fields_written" :key="field" size="sm" tone="neutral" variant="outline" :label="field" />
               </span>
-              <bdi v-if="row.outcome" class="text-sm text-muted">{{ outcomeLabel(row.outcome) }}</bdi>
+              <bdi v-if="row.outcome" class="text-sm text-muted">{{ outcomeLabel(row.outcome, row.action) }}</bdi>
             </div>
           </template>
         </SharedDataTable>

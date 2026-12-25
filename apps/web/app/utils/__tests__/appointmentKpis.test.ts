@@ -5,6 +5,8 @@ import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared
 import * as formatDate from '@liwan/ui/app/utils/formatDate'
 import * as safeReturnTo from '@liwan/ui/app/utils/safeReturnTo'
 import * as statusTone from '@liwan/ui/app/utils/statusTone'
+import * as appointmentReasons from '../../composables/appointments/useAppointmentReasons'
+import * as appointmentSettings from '../../composables/appointments/useAppointmentSettings'
 import * as useApi from '../../composables/useApi'
 import * as appointmentKpis from '../appointmentKpis'
 import {
@@ -88,64 +90,95 @@ describe('appointmentAttendanceOptions & record actions', () => {
     expect(appointmentAttendanceOptions('canceled', null)).toEqual([])
   })
 
-  it('offers Mark arrived on a confirmed no_show booking and hides invitation on a canceled booking', async () => {
-    const pageFile = resolve(import.meta.dirname, '../../pages/appointments/[id].vue')
-    const renderRecord = (overrides: Record<string, unknown>) => {
-      const record = {
-        id: 12,
-        reference: 'APT-0012',
-        state: 'confirmed',
-        attendance: 'no_show',
-        is_modifiable: true,
-        start: '2026-11-25T10:00:00Z',
-        type_name: 'استشارة',
-        duration_minutes: 30,
-        requester_name: 'منى العتيبي',
-        requester: { name: 'منى العتيبي', phone: null, email: null },
-        national_id: null,
-        notes: null,
-        visit_reason: null,
-        cancel_reason: null,
-        ...overrides,
-      }
-      return renderShared(pageFile, {}, {}, {
-        stubs: {
-          ...DEFAULT_STUBS,
-          SharedRecordPage: Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', [slots.actions?.(), slots.default?.()]) }),
-          SharedRowActions: Vue.defineComponent({
-            props: { actions: { type: Array, default: () => [] } },
-            setup: props => () => Vue.h('div', { 'data-testid': 'secondary-actions' }, (props.actions as Array<{ label: string }>).map(action => action.label).join('|')),
-          }),
-          SharedRecordHero: Vue.defineComponent({ setup: () => () => null }),
-          SharedRecordSection: Vue.defineComponent({ setup: () => () => null }),
-          SharedPropertiesPanel: Vue.defineComponent({ setup: () => () => null }),
-          SharedPropertyRow: Vue.defineComponent({ setup: () => () => null }),
-          SharedMetricTile: Vue.defineComponent({ setup: () => () => null }),
-          SharedEmptyState: Vue.defineComponent({ setup: () => () => null }),
-          SharedInlineConfirm: Vue.defineComponent({ setup: () => () => null }),
-          SharedRecordNumber: Vue.defineComponent({ setup: () => () => null }),
-          NuxtPage: Vue.defineComponent({ setup: () => () => null }),
-        },
-        globals: {
-          useRoute: () => ({ path: '/appointments/12', params: { id: '12' }, query: {}, fullPath: '/appointments/12' }),
-          useAccess: () => ({ can: () => true }),
-          useToast: () => ({ add: () => {} }),
-          useRecentRecords: () => ({ remember: () => {} }),
-        },
-        modules: {
-          '@liwan/ui/app/utils/formatDate': formatDate,
-          '@liwan/ui/app/utils/safeReturnTo': safeReturnTo,
-          '@liwan/ui/app/utils/statusTone': statusTone,
-          '@/composables/useApi': useApi,
-          '@/utils/appointmentKpis': appointmentKpis,
-          '@/composables/appointments/useAppointments': {
-            useAppointmentBooking: () => ({ data: Vue.ref(record), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: () => {} }),
-            useAppointmentBookingMutation: () => ({ mutateAsync: async () => ({}), isPending: Vue.ref(false) }),
-          },
-        },
-      })
+  const pageFile = resolve(import.meta.dirname, '../../pages/appointments/[id].vue')
+  type Read = { data?: unknown; isError?: boolean }
+  const answeredSettings: Read = { data: { cancel_reason_required: false } }
+  const answeredReasons: Read = { data: { items: [], total: 0 } }
+  const query = ({ data, isError = false }: Read) => () => ({
+    data: Vue.ref(data), isError: Vue.ref(isError), error: Vue.ref(null), refetch: () => {},
+  })
+  const blank = Vue.defineComponent({ setup: () => () => null })
+  const marker = (testId: string) => Vue.defineComponent({ setup: () => () => Vue.h('div', { 'data-testid': testId }) })
+  // `openCancel` picks the cancel action while rendering, since a server render has no click to open the confirmation with.
+  const renderRecord = (
+    overrides: Record<string, unknown>,
+    { openCancel = false, settings = answeredSettings, reasons = answeredReasons } = {},
+  ) => {
+    const record = {
+      id: 12,
+      reference: 'APT-0012',
+      state: 'confirmed',
+      attendance: 'no_show',
+      is_modifiable: true,
+      start: '2026-11-25T10:00:00Z',
+      type_name: 'استشارة',
+      duration_minutes: 30,
+      requester_name: 'منى العتيبي',
+      requester: { name: 'منى العتيبي', phone: null, email: null },
+      national_id: null,
+      notes: null,
+      visit_reason: null,
+      cancel_reason: null,
+      ...overrides,
     }
+    return renderShared(pageFile, {}, {}, {
+      stubs: {
+        ...DEFAULT_STUBS,
+        // The body renders after the actions, so it sees the confirmation the action menu stub opened.
+        SharedRecordPage: Vue.defineComponent({
+          setup: (_, { slots }) => () => Vue.h('div', [slots.actions?.(), Vue.h(Vue.defineComponent({ setup: () => () => slots.default?.() }))]),
+        }),
+        SharedRowActions: Vue.defineComponent({
+          props: { actions: { type: Array, default: () => [] } },
+          setup: (props) => {
+            const actions = props.actions as Array<{ label: string; onSelect?: () => void }>
+            if (openCancel) actions.find(action => action.label === 'appointments.record.cancel')?.onSelect?.()
+            return () => Vue.h('div', { 'data-testid': 'secondary-actions' }, actions.map(action => action.label).join('|'))
+          },
+        }),
+        SharedRecordHero: Vue.defineComponent({ setup: () => () => null }),
+        SharedRecordSection: Vue.defineComponent({ setup: () => () => null }),
+        SharedPropertiesPanel: Vue.defineComponent({ setup: () => () => null }),
+        SharedPropertyRow: Vue.defineComponent({ setup: () => () => null }),
+        SharedMetricTile: Vue.defineComponent({ setup: () => () => null }),
+        SharedEmptyState: Vue.defineComponent({ setup: () => () => null }),
+        SharedInlineConfirm: Vue.defineComponent({
+          props: { disabled: Boolean },
+          setup: (props, { slots }) => () => Vue.h('div', { 'data-blocked': String(props.disabled) }, slots.default?.()),
+        }),
+        SharedLoadingSkeleton: marker('cancel-loading'),
+        SharedErrorState: marker('cancel-failed'),
+        UFormField: Vue.defineComponent({
+          props: { required: Boolean },
+          setup: props => () => Vue.h('div', { 'data-testid': props.required ? 'reason-required' : 'reason-optional' }),
+        }),
+        USelect: blank,
+        SharedRecordNumber: Vue.defineComponent({ setup: () => () => null }),
+        NuxtPage: Vue.defineComponent({ setup: () => () => null }),
+      },
+      globals: {
+        useRoute: () => ({ path: '/appointments/12', params: { id: '12' }, query: {}, fullPath: '/appointments/12' }),
+        useAccess: () => ({ can: () => true }),
+        useToast: () => ({ add: () => {} }),
+        useRecentRecords: () => ({ remember: () => {} }),
+      },
+      modules: {
+        '@liwan/ui/app/utils/formatDate': formatDate,
+        '@liwan/ui/app/utils/safeReturnTo': safeReturnTo,
+        '@liwan/ui/app/utils/statusTone': statusTone,
+        '@/composables/useApi': useApi,
+        '@/utils/appointmentKpis': appointmentKpis,
+        '@/composables/appointments/useAppointmentReasons': { ...appointmentReasons, useAppointmentReasons: query(reasons) },
+        '@/composables/appointments/useAppointmentSettings': { ...appointmentSettings, useAppointmentSettings: query(settings) },
+        '@/composables/appointments/useAppointments': {
+          useAppointmentBooking: () => ({ data: Vue.ref(record), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: () => {} }),
+          useAppointmentBookingMutation: () => ({ mutateAsync: async () => ({}), isPending: Vue.ref(false) }),
+        },
+      },
+    })
+}
 
+  it('offers Mark arrived on a confirmed no_show booking and hides invitation on a canceled booking', async () => {
     const noShowHtml = await renderRecord({ state: 'confirmed', attendance: 'no_show' })
     expect(noShowHtml).toContain('data-testid="appointments-attendance-arrived"')
     expect(noShowHtml).toContain('appointments.record.invitation')
@@ -154,5 +187,26 @@ describe('appointmentAttendanceOptions & record actions', () => {
     expect(canceledHtml).not.toContain('appointments.record.invitation')
     expect(canceledHtml).not.toContain('appointments.record.reschedule')
     expect(canceledHtml).not.toContain('appointments.record.cancel')
+  })
+
+  it('holds the cancel confirmation until the reads answer and a required reason is chosen', async () => {
+    const open = (reads: { settings?: Read; reasons?: Read }) => renderRecord({ attendance: null }, { openCancel: true, ...reads })
+
+    const loading = await open({ reasons: {} })
+    expect(loading).toContain('data-blocked="true"')
+    expect(loading).toContain('data-testid="cancel-loading"')
+
+    const failed = await open({ settings: { isError: true } })
+    expect(failed).toContain('data-blocked="true"')
+    expect(failed).toContain('data-testid="cancel-failed"')
+
+    const required = await open({
+      settings: { data: { cancel_reason_required: true } },
+      reasons: { data: { items: [{ id: 41, name: 'تغيّر الموعد' }], total: 1 } },
+    })
+    expect(required).toContain('data-blocked="true"')
+    expect(required).toContain('data-testid="reason-required"')
+
+    expect(await open({})).toContain('data-blocked="false"')
   })
 })

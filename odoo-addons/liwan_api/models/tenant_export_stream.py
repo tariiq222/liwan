@@ -4,6 +4,8 @@ import time
 import zipfile
 from pathlib import Path
 
+from .tenant_export_archive import exported_files, total_size
+
 CHUNK = 1 << 20
 FILE_MODE = 0o644
 # Already compressed (a spreadsheet is a zip) or incompressible content is stored, so the stream spends no CPU on it.
@@ -42,14 +44,25 @@ def entry_info(root, path):
     return info
 
 
-def iter_zip(root):
-    """Yield the bytes of a zip of every file under ``root`` (a ``.part`` temporary is never part of it)."""
+def iter_zip(root, size):
+    """The bytes of a zip of every file of the archive under ``root``, listed now, before the first byte.
+
+    ``size`` is the size stored when the export finished. An archive that is replaced or expires raises
+    ``FileNotFoundError``: here when the files no longer add up to it, later when a listed file is gone, so the download
+    breaks instead of ending as a valid zip with files missing.
+    """
     root = Path(root)
+    paths = exported_files(root)
+    if total_size(paths) != size:
+        msg = f'tenant export: the files under {root} do not add up to the stored size'
+        raise FileNotFoundError(msg)
+    return _stream(root, paths)
+
+
+def _stream(root, paths):
     sink = _Sink()
     with zipfile.ZipFile(sink, 'w', zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
-        for path in sorted(root.rglob('*')):
-            if not path.is_file() or path.suffix == '.part':
-                continue
+        for path in paths:
             with path.open('rb') as source, archive.open(entry_info(root, path), 'w', force_zip64=True) as target:
                 while chunk := source.read(CHUNK):
                     target.write(chunk)

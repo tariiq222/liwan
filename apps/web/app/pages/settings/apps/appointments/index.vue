@@ -1,16 +1,37 @@
 <script setup lang="ts">
 import AppointmentBookingCard from '@/components/appointments/settings/AppointmentBookingCard.vue'
+import AppointmentCancelPolicyCard from '@/components/appointments/settings/AppointmentCancelPolicyCard.vue'
+import AppointmentCancelReasonsCard from '@/components/appointments/settings/AppointmentCancelReasonsCard.vue'
 import AppointmentPresetCard from '@/components/appointments/settings/AppointmentPresetCard.vue'
 import AppointmentRequesterCard from '@/components/appointments/settings/AppointmentRequesterCard.vue'
+import { mergeReasonRows, useAppointmentReasons } from '@/composables/appointments/useAppointmentReasons'
 import { useAppointmentSettings } from '@/composables/appointments/useAppointmentSettings'
 
-// The appointment policy of the company: a sector preset, the booking timing rules and what the requester is asked for.
-// Every part is shown to the holder of `appointments.bookings.manage` only.
+// The appointment policy of the company: a sector preset, the booking timing rules, requester fields and cancel reasons.
+// Only a holder of `appointments.bookings.manage` edits; others read.
 const { t } = useI18n()
 const { can } = useAccess()
 const { parts, shows } = useSettingsPage('appointments')
-const settings = useAppointmentSettings(() => parts.value.length > 0)
+const enabled = computed(() => parts.value.length > 0)
+const settings = useAppointmentSettings(enabled)
+const activeCancelReasons = useAppointmentReasons({ kind: 'cancel', active: 'true', limit: 200 }, enabled)
+const archivedCancelReasons = useAppointmentReasons({ kind: 'cancel', active: 'false', limit: 200 }, enabled)
 const canEdit = computed(() => can('appointments.bookings.manage'))
+const cancelReasonRows = computed(() => mergeReasonRows(
+  { items: activeCancelReasons.data.value?.items ?? [], updatedAt: activeCancelReasons.dataUpdatedAt.value },
+  { items: archivedCancelReasons.data.value?.items ?? [], updatedAt: archivedCancelReasons.dataUpdatedAt.value },
+))
+const hasActiveCancelReasons = computed(() => (activeCancelReasons.data.value?.items.length ?? 0) > 0)
+const cancelReasonsLoading = computed(() => activeCancelReasons.isLoading.value || archivedCancelReasons.isLoading.value)
+const cancelReasonsError = computed(() =>
+  activeCancelReasons.data.value && archivedCancelReasons.data.value
+    ? null
+    : (activeCancelReasons.error.value ?? archivedCancelReasons.error.value),
+)
+function retryCancelReasons() {
+  void activeCancelReasons.refetch()
+  void archivedCancelReasons.refetch()
+}
 async function reloadSettings() {
   const result = await settings.refetch()
   if (result.isError) throw result.error
@@ -35,6 +56,21 @@ async function reloadSettings() {
           <AppointmentPresetCard v-if="shows('preset')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
           <AppointmentBookingCard v-if="shows('booking')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
           <AppointmentRequesterCard v-if="shows('requester')" :settings="settings.data.value" :can-edit="canEdit" :reload-settings="reloadSettings" />
+          <AppointmentCancelPolicyCard
+            v-if="shows('cancellation')"
+            :settings="settings.data.value"
+            :can-edit="canEdit"
+            :has-active-reasons="hasActiveCancelReasons"
+            :reload-settings="reloadSettings"
+          />
+          <AppointmentCancelReasonsCard
+            v-if="shows('cancel-reasons')"
+            :rows="cancelReasonRows"
+            :loading="cancelReasonsLoading"
+            :error="cancelReasonsError"
+            :can-edit="canEdit"
+            @retry="retryCancelReasons"
+          />
         </template>
       </SharedPageState>
     </template>

@@ -166,6 +166,7 @@ function makeBill(id: number, over: { name: string | null; state: 'draft' | 'pos
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
     zatca: null,
     schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
     lines: over.lines ?? [],
@@ -312,7 +313,7 @@ function jsonFor(pathname: string): unknown {
   const paymentMatch = /^\/api\/v1\/finance\/payments\/(\d+)$/.exec(pathname)
   if (paymentMatch) return payments[Number(paymentMatch[1])] ?? null
   if (pathname === '/api/v1/finance/invoices') {
-    const summaryOf = ({ lines: _l, allowed_actions: _a, blocked_actions: _b, fiscal_position: _f, debit_origin: _d, credit_origin: _c, zatca: _z, ref: _r, approval, ...rest }: FinanceInvoiceDetail) => ({
+    const summaryOf = ({ lines: _l, allowed_actions: _a, blocked_actions: _b, fiscal_position: _f, debit_origin: _d, credit_origin: _c, reminder_email_missing: _reminder, zatca: _z, ref: _r, approval, ...rest }: FinanceInvoiceDetail) => ({
       ...rest,
       approval: { required: approval.required, status: approval.status, frozen: approval.frozen, request_id: approval.request_id, revision: approval.revision, document_revision: approval.document_revision, allowed_actions: approval.allowed_actions, blocked_actions: approval.blocked_actions },
     })

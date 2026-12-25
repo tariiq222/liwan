@@ -147,6 +147,19 @@
           "optional": "Optional",
           "hidden": "Hidden"
         }
+      },
+      "cancellation": {
+        "title": "Cancellation",
+        "hint": "Policy for asking for a reason when cancelling a booking.",
+        "required": "Require a reason to cancel",
+        "requiredHint": "Staff and requesters must pick a reason when cancelling a booking.",
+        "needsReasonHint": "Takes effect after the first active cancel reason is added."
+      },
+      "cancelReasons": {
+        "title": "Cancel reasons",
+        "hint": "The list staff and requesters pick from when cancelling.",
+        "newName": "Cancel reason name",
+        "failed": "Could not save the cancel reason."
       }
     },
     "list": {
@@ -222,6 +235,8 @@
       "attendanceStatus": "Attendance",
       "visitReason": "Visit reason",
       "cancelReason": "Cancellation reason",
+      "cancelReasonPlaceholder": "Choose a cancel reason",
+      "noCancelReason": "No reason",
       "time": "Time",
       "confirmTitle": "Confirm the appointment? It joins the day schedule.",
       "cancelTitle": "Cancel the appointment? The requester is told.",

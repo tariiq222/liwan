@@ -590,6 +590,9 @@ class FinanceInvoiceController(http.Controller):
         require_nonempty(payload)
         require_state(invoice, 'draft', 'not_draft')
         parsed = parse_invoice_patch(payload, invoice.company_id)
+        if parsed.get('partner_id') == invoice.partner_id.id:
+            # A form resends every field; writing the same customer again would derive the document from it once more.
+            del parsed['partner_id']
         if 'lines' in parsed:
             require_plain_distributions(invoice.invoice_line_ids)
             if invoice.invoice_line_ids.asset_profile_id:
