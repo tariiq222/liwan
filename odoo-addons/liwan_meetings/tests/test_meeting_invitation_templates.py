@@ -268,6 +268,7 @@ class TestMeetingInvitationTemplates(LiwanMeetingEngineCase):
             moved = start + timedelta(days=1)
             parent_session = meeting.with_user(branch_org).with_context(
                 allowed_company_ids=[self.company.id, branch.id],
+                liwan_capability_scope=((('meetings.read',), 'all'),),
             )
             self.assertEqual(parent_session.env.company, self.company)
             parent_session.write({
