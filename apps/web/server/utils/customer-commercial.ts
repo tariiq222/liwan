@@ -12,7 +12,7 @@ import { isDemoTarget } from './tenantHostResolver'
 import { readSessionMe } from './sessionMe'
 import { boundedTenantBody, tenantTransport, withTenantBody } from './tenantTransport'
 import { FIND_WORKSPACE_API, HUMAN_CHECK_API, isProspectRequest, PROSPECT_TENANT, PUBLIC_SITE_API } from './prospectHost'
-import { deriveCustomerCapabilities, type CustomerCommercialCapability } from '../../app/utils/customerCapabilities'
+import { deriveCustomerCapabilities, isVendorSupportSession, type CustomerCommercialCapability } from '../../app/utils/customerCapabilities'
 
 type CustomerConfig = {
   customerCommercialEnabled?: boolean | string
@@ -238,11 +238,13 @@ export async function customerPrincipal(event: H3Event, config: CustomerConfig, 
     fail(503, 'commercial_unavailable', 'The company session could not be verified temporarily')
   }
   const me = session.me
+  // Support reads the customer's subscription and never writes it, whatever else the account holds and whichever company it works in.
+  if (write && isVendorSupportSession(me)) fail(403, 'support_cannot_decide', 'The vendor support account cannot change the customer subscription')
   // A demo workspace has no subscription: /api/commercial/v1/** does not exist inside it.
   if (me.platform?.is_demo === true) fail(404, 'not_found', 'Not found')
   if (write && me.read_only) fail(403, 'user_read_only', 'This account has read-only access')
   if (write && needs && ROOT_COMPANY_CAPABILITIES.has(needs) && !me.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
-  return { actor_id: String(me.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(me.capabilities) }
+  return { actor_id: String(me.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(me) }
 }
 
 export async function forwardCustomerRequest(event: H3Event): Promise<unknown> {
@@ -690,6 +692,8 @@ async function forwardDemoQuote(event: H3Event, config: CustomerConfig): Promise
     fail(503, 'unavailable', 'Service unavailable')
   }
   if (session.me.platform?.is_demo !== true) fail(404, 'not_found', 'Not found')
+  // Support asks for nothing in the visitor's name.
+  if (isVendorSupportSession(session.me)) fail(403, 'support_cannot_decide', 'The vendor support account cannot request a quote for the visitor')
   const ip = visitorAddress(event)
   if (!ip) fail(503, 'unavailable', 'Service unavailable')
   const body = await readDemoObject(event, 'session')

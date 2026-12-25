@@ -10,6 +10,7 @@ from .res_partner import (
     PARTNER_COMPANY_FIELDS,
     PARTNER_COMPANY_MARKER,
 )
+from .res_users import COMPANY_CREATION_MARKER
 
 BRANDING_COMPANY_MARKER = 'liwan_core.branding_company_ids'
 BRANDING_COMPANY_FIELDS = {'primary_color', 'secondary_color'}
@@ -26,6 +27,8 @@ VAT_REGISTRATION_ROOT_ONLY = 'vat_registration_is_set_on_the_root'
 
 class ResCompany(models.Model):
     _inherit = 'res.company'
+    # Who belongs to the company, and the two policies that decide which roles its people hold.
+    _liwan_account_fields = frozenset({'user_ids', 'liwan_branch_access_mode', 'liwan_self_grant_policy'})
 
     secondary_color = fields.Char()
 
@@ -99,7 +102,8 @@ class ResCompany(models.Model):
     def create(self, vals_list):
         if not self.env.is_system():
             raise AccessError(self.env._('Only Odoo system administrators can create institutions.'))
-        companies = super().create(vals_list)
+        with marked(self.env, {COMPANY_CREATION_MARKER: {self.env.uid, self.env.ref('base.user_root').id}}):
+            companies = super().create(vals_list)
         # A root created already registered is a registration change too: from the default, not registered. A new
         # branch shows its root's answer through the derived field and records nothing of its own.
         roots = companies.filtered(lambda company: not company.parent_id and company.liwan_vat_registered)

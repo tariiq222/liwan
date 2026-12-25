@@ -34,8 +34,12 @@ class LiwanDirectory(models.AbstractModel):
         ]
 
     @api.model
-    def _liwan_search_people(self, query=None, limit=20, offset=0):
+    def _liwan_search_people(self, query=None, limit=20, offset=0, deciders=False):
+        """The people offered to choose from; ``deciders`` leaves out vendor support, which decides no approval."""
         domain = self._liwan_people_domain()
+        if deciders:
+            support = self.env['liwan.access.service']._liwan_vendor_support_users()
+            domain.append(('id', 'not in', support.ids))
         if query:
             domain.append(('name', 'ilike', query))
         return self.env['res.users'].search(domain, order='name, id', limit=limit, offset=offset)

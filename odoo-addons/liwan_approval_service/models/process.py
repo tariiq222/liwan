@@ -168,7 +168,9 @@ class OperationProcess(models.Model):
     def _ineligible_reviewers(self, users):
         service = self.env['liwan.access.service']
         capability = self._operations_named_review_capability()
-        return users.filtered(lambda user: not service._liwan_has_capability(user, capability, company=self.company_id))
+        return users.filtered(lambda user: (
+            service._liwan_is_vendor_support(user) or not service._liwan_has_capability(user, capability, company=self.company_id)
+        ))
 
     def action_publish(self, revision):
         self.ensure_one()

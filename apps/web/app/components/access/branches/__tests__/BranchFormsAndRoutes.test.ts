@@ -223,6 +223,7 @@ describe('branch routes', () => {
       useRoute: () => ({ path: '/settings/team/branches/7/edit', query: {}, hash: '' }),
       useAccess: () => ({ can: () => true }),
       useMe: () => ({ me: Vue.ref({ id: 7, company: { id: 1 }, read_only: false }) }),
+      useCustomerCapabilities: () => ({ vendorSupport: Vue.ref(false) }),
       useBranchSeats: (enabled: Vue.Ref<boolean>) => { enabledStates.seats = Vue.unref(enabled); return { data: Vue.ref(null), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: vi.fn() } },
       useBranchPolicy: (enabled: Vue.Ref<boolean>) => { enabledStates.policy = Vue.unref(enabled); return { data: Vue.ref(undefined), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: vi.fn() } },
       useMembershipBranches: (enabled: Vue.Ref<boolean>) => { enabledStates.branches = Vue.unref(enabled); return { data: Vue.ref(undefined), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: vi.fn() } },

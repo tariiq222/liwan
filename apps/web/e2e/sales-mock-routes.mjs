@@ -233,7 +233,7 @@ function opportunityOf(order) {
 /** The invoicing of the order as the Finance bridge reports it; absent while Finance is not in the plan, and `invoicing` is part of the shape only then. */
 const invoicingPart = (order, caps) => salesFinancePlan() ? { invoicing: invoicingOf(order, dumpItem(order).amount_total, caps, requestCookie, settings, own(order, caps)) } : {}
 
-const dump = (order, caps) => ({ ...dumpItem(order), lines: order.lines.map(dumpLine), actions: actionsOf(order, caps), resend_refused: sendOpen(order, caps) && resendRefused(order), payment: staffPayment(order, caps), opportunity: opportunityOf(order), ...invoicingPart(order, caps) })
+const dump = (order, caps) => ({ ...dumpItem(order), lines: order.lines.map(dumpLine), actions: actionsOf(order, caps), resend_refused: sendOpen(order, caps) && resendRefused(order), support_refused: false, payment: staffPayment(order, caps), opportunity: opportunityOf(order), ...invoicingPart(order, caps) })
 
 /** Under `own` a reader sees their documents and the online orders; the assign holder and `all` see every one. */
 const visible = (order, caps) => settings.visibility === 'all' || caps.includes('sales.documents.assign') || order.salesperson === null || order.salesperson.id === ME.id

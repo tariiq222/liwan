@@ -36,6 +36,7 @@ function mountPage(options: { caps?: string[]; policyData?: unknown; policyError
       '@/components/access/branches/BranchPresetCard.vue': { __esModule: true, default: stub },
       '@/components/access/branches/BranchMembersCard.vue': { __esModule: true, default: card },
       '@/composables/useApi': { ApiError: class extends Error {} },
+      '@/composables/useSubscription': { useCustomerCapabilities: () => ({ vendorSupport: Vue.ref(false) }) },
       '@/composables/useAdminRoles': { useAdminRoles: (_params: unknown, enabled: Vue.Ref<boolean>) => { rolesEnabled(enabled); return { data: Vue.ref({ items: roles, total: 1 }) } } },
       '@/composables/useMemberships': { useMembershipBranches: (enabled: Vue.Ref<boolean>) => { branchesEnabled(enabled); return branchQuery } },
       '@/composables/useBranchAccess': {

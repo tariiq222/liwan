@@ -186,6 +186,19 @@ class LiwanHrCustody(models.Model):
             self._liwan_check_limit(self.employee_id, vals['amount'], exclude=self)
         return self._liwan_save(revision, vals)
 
+    def _liwan_for_decider(self):
+        """The custody itself, for one step (issue, return, close, cancel) that only the customer's own people decide."""
+        self.env['liwan.access.service']._liwan_require_decider()
+        return self
+
+    def _liwan_can_handle(self):
+        """Whether the caller may issue, take back or close this custody: a manager of it, neither its holder nor vendor support."""
+        self.ensure_one()
+        return (
+            self._liwan_can('hr.custody.manage', self.company_id) and self.employee_user_id != self.env.user
+            and self.env['liwan.access.service']._liwan_may_decide()
+        )
+
     def _liwan_require_other_than_holder(self):
         """The employee who holds a custody never issues, takes back or closes it, whatever else they hold."""
         if self.employee_user_id == self.env.user:
@@ -234,7 +247,7 @@ class LiwanHrCustody(models.Model):
 
     def action_cancel(self, revision):
         """Cancel a draft custody at ``revision``; an issued one is closed, never cancelled."""
-        self._liwan_require_draft()
+        self._liwan_for_decider()._liwan_require_draft()
         self._liwan_lock()
         # Existence only: a draft claim is its claimant's own, so the custody manager's record rules never show it.
         self.env['liwan.hr.expense.claim'].flush_model(['custody_id', 'state'])
@@ -253,7 +266,7 @@ class LiwanHrCustody(models.Model):
         """What the caller may do with this custody now; the finance bridge appends issue, return and close."""
         self.ensure_one()
         if self.state == 'draft' and self._liwan_can('hr.custody.manage', self.company_id):
-            return ['edit', 'cancel']
+            return ['edit', 'cancel'] if self.env['liwan.access.service']._liwan_may_decide() else ['edit']
         return []
 
     def _liwan_finance_view(self):

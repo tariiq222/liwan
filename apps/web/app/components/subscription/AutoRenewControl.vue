@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CARD_CONSENT_KEY } from '@/utils/cardPayment'
-const props = defineProps<{ enabled: boolean; canManage: boolean; pending?: boolean; hydrated?: boolean; needsCard?: boolean }>()
+const props = defineProps<{ enabled: boolean; canManage: boolean; vendorSupport?: boolean; pending?: boolean; hydrated?: boolean; needsCard?: boolean }>()
 const emit = defineEmits<{ change: [enabled: boolean] }>()
 const { t } = useI18n()
 const consent = ref(false)
@@ -8,7 +8,7 @@ const consent = ref(false)
 <template>
   <div class="space-y-3" data-slot="auto-renew">
     <p><SharedStatusBadge :tone="enabled ? 'success' : 'neutral'" variant="subtle" :label="t(enabled ? 'subscription.autoRenew.on' : 'subscription.autoRenew.off')" /></p>
-    <p v-if="!canManage" class="text-sm text-muted">{{ t('subscription.autoRenew.readOnly') }}</p>
+    <p v-if="!canManage" class="text-sm text-muted">{{ t(vendorSupport ? 'subscription.support.title' : 'subscription.autoRenew.readOnly') }}</p>
     <template v-else-if="needsCard && !enabled">
       <UButton disabled data-testid="auto-renew-needs-card">{{ t('subscription.autoRenew.enable') }}</UButton>
       <p class="text-sm text-muted" data-slot="needs-card">{{ t('subscription.autoRenew.needsCard') }}</p>

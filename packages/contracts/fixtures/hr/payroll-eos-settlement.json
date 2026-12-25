@@ -1,5 +1,6 @@
 {
   "award": 6266.44,
+  "can_confirm": true,
   "case": "resignation",
   "currency": "SAR",
   "departure_date": "2027-06-30",

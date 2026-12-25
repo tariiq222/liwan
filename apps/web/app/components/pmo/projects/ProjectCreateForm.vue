@@ -98,7 +98,7 @@ async function submit() {
     <form v-else class="liwan-form" data-testid="project-create-form" novalidate @submit.prevent="submit">
       <UAlert v-if="error" color="error" variant="subtle" :title="error" role="alert" data-testid="project-create-error" />
       <UBadge v-if="aiDraft" color="primary" variant="subtle">{{ t('projects.create.aiBadge') }}</UBadge>
-      <ProjectBasicsFields v-model="draft" :errors="fieldErrors" :disabled="!defaults || creating" :require-manager="defaults?.require_manager_on_create" :require-end-date="defaults?.require_end_date_on_create" :manager-name="defaultManagerName" />
+      <ProjectBasicsFields v-model="draft" :errors="fieldErrors" :disabled="!defaults || creating" :require-manager="defaults?.require_manager_on_create" :manager-decides="defaults?.default_completion_approval === 'project_manager'" :require-end-date="defaults?.require_end_date_on_create" :manager-name="defaultManagerName" />
       <UCheckbox v-if="aiDraft" v-model="attested" :disabled="!hydrated || creating" :label="t('projects.create.aiAttest')" data-testid="project-create-attestation" />
       <SharedFormActions>
         <UButton type="button" color="neutral" variant="outline" :disabled="!hydrated || creating" :label="t('app.cancel')" @click="emit('cancel')" />

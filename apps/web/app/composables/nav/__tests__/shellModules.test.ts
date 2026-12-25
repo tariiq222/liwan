@@ -9,6 +9,12 @@ const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.
 const full = { role: 'admin', capabilities: ['liwan.internal', 'pmo.projects.read', 'pmo.projects.create', 'pmo.tasks.read', 'meetings.read', 'meetings.create', 'hr.employees.read', 'hr.departments.read', 'documents.items.read', 'pmo.settings.manage', 'access.users.read', 'access.roles.read', 'access.audit.read'] }
 
 describe('capability-based navigation', () => {
+  it('hides the leave grant action from a vendor support account that holds the capability', () => {
+    const capabilities = ['hr.leave.read', 'hr.leave.manage']
+    const ids = (role: string) => contextLinksForModule('hr', { role, capabilities }, '/hr/leave').map(link => link.id)
+    expect(ids('admin')).toContain('new-allocation')
+    expect(ids('vendor')).not.toContain('new-allocation')
+  })
   it('has no links before authenticated capabilities arrive', () => {
     expect(useNav(undefined)).toEqual([])
     expect(useNav({ role: 'admin' })).toEqual([])
@@ -84,6 +90,14 @@ describe('subscription navigation', () => {
       // The root company buys; the branch reads the plan, its invoices and its branches, and quotes branch changes.
       expect(root).toEqual(expect.arrayContaining(['/subscription', '/subscription/change', '/subscription/branches']))
       expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches']))
+      expect(paths).not.toContain('/subscription/change')
+    } finally { vi.unstubAllGlobals() }
+  })
+  it('gives vendor support the reads and no purchase step, in the root company too', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const paths = useNav({ ...settingsAdmin, role: 'vendor', is_root_company: true }).map(i => i.to)
+      expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches', '/subscription/invoices']))
       expect(paths).not.toContain('/subscription/change')
     } finally { vi.unstubAllGlobals() }
   })

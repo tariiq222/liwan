@@ -15,7 +15,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     msw: { handlers: { api: [manager, feedbackConfig(true), feedbackAccepted] } },
-    ...storyContext('apps/web/app/pages/subscription/index.vue:197', 'طلب إلى فريق ليوان من مكانه: زر واحد يفتح النموذج في الموضع نفسه. يظهر في صفحة الاشتراك (تغيير أو إلغاء) وفي صفحة التطبيق المقفل (طلب تجربة).'),
+    ...storyContext('apps/web/app/pages/subscription/index.vue:198', 'طلب إلى فريق ليوان من مكانه: زر واحد يفتح النموذج في الموضع نفسه. يظهر في صفحة الاشتراك (تغيير أو إلغاء) وفي صفحة التطبيق المقفل (طلب تجربة).'),
   },
   args: { kinds: ['subscription_change', 'subscription_cancel'] },
 } satisfies Meta<typeof TeamRequestEntry>

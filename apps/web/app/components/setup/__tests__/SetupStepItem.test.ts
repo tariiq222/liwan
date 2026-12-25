@@ -40,6 +40,12 @@ const render = (props: {
 })
 
 describe('SetupStepItem', () => {
+  it('tells vendor support why a purchase step has no link, not who else holds the permission', async () => {
+    const html = await render({ outcome: null, access: { kind: 'support' } })
+    expect(html).toMatch(/data-testid="setup-step-note"[^>]*>subscription\.support\.title</)
+    expect(html).not.toContain('setup-step-open'); expect(html).not.toContain('أضف زملاءك')
+  })
+
   it('shows the step number, purpose, state, link to the owning page, and done/skip while open', async () => {
     const html = await render({ outcome: null, access: { kind: 'open', to: '/settings/team/users' } })
     expect(html).toContain('data-testid="setup-step-indicator"')

@@ -20,7 +20,7 @@
         <field name="implied_ids" eval="[Command.link(ref('project.group_project_user'))]"/>
     </record>
     <record id="liwan_core.group_vendor_support" model="res.groups">
-        <field name="implied_ids" eval="[Command.link(ref('group_cap_pmo_settings_manage'))]"/>
+        <field name="implied_ids" eval="[Command.link(ref('group_cap_pmo_projects_read')), Command.link(ref('group_cap_pmo_projects_create')), Command.link(ref('group_cap_pmo_projects_manage')), Command.link(ref('group_cap_pmo_finance_read')), Command.link(ref('group_cap_pmo_settings_manage')), Command.link(ref('group_cap_pmo_tasks_read')), Command.link(ref('group_cap_pmo_tasks_create')), Command.link(ref('group_cap_pmo_tasks_write')), Command.link(ref('group_cap_pmo_tasks_approve'))]"/>
     </record>
 
     <!-- Stock project adds base.user_admin (the vendor support account) to its manager group; only the superuser keeps it. -->

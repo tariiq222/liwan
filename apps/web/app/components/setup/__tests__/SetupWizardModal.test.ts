@@ -446,6 +446,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             isSaas: Vue.ref(false),
             canRead: Vue.ref(false),
             canManage: Vue.ref(false),
+            vendorSupport: Vue.ref(false),
             catalog: Vue.ref(null),
             loading: Vue.ref(false),
             failed: Vue.ref(false),
@@ -505,6 +506,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             isSaas: Vue.ref(true),
             canRead: Vue.ref(true),
             canManage: Vue.ref(true),
+            vendorSupport: Vue.ref(false),
             catalog: Vue.ref({ plans: [livePlan], bundles: [liveBundle] }),
             loading: Vue.ref(false),
             failed: Vue.ref(false),
@@ -535,6 +537,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             isSaas: Vue.ref(false),
             canRead: Vue.ref(false),
             canManage: Vue.ref(false),
+            vendorSupport: Vue.ref(false),
             catalog: Vue.ref(null),
             subscription: Vue.ref(null),
             plan: Vue.ref(null),
@@ -571,6 +574,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
               isSaas: Vue.ref(true),
               canRead: Vue.ref(true),
               canManage: Vue.ref(true),
+              vendorSupport: Vue.ref(false),
               catalog: Vue.ref(failed ? null : { plans: [], bundles: [] }),
               subscription: Vue.ref(null),
               plan: Vue.ref(null),
@@ -606,6 +610,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             isSaas: Vue.ref(true),
             canRead: Vue.ref(true),
             canManage: Vue.ref(true),
+            vendorSupport: Vue.ref(false),
             catalog: Vue.ref({ plans: [livePlan], bundles: [liveBundle] }),
             subscription: Vue.ref({
               id: 'sub-1',
@@ -654,6 +659,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             isSaas: Vue.ref(true),
             canRead: Vue.ref(true),
             canManage: Vue.ref(true),
+            vendorSupport: Vue.ref(false),
             catalog: Vue.ref({ plans: [livePlan], bundles: [liveBundle] }),
             subscription: Vue.ref(null),
             plan: Vue.ref(livePlan),
@@ -678,6 +684,49 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
     // Every button or link the step offers: editing the apps, skipping and continuing.
     const actions = [...html.matchAll(/<(?:button|a)\b[^>]*>([^<]*)</g)].map(match => match[1])
     expect(actions).toEqual(['تعديل التطبيقات', 'تخطَّ', 'حفظ والمتابعة'])
+  })
+})
+
+describe('the purchase steps for the vendor support account', () => {
+  const price = (unit: 'month' | 'year') => ({ cadence: { unit, count: 1 }, amount: { currency: 'SAR', exponent: 2, minor: 100 } })
+  const plan = { id: 'plan-1', name: 'Growth', included_users: 5, included_storage_mb: 0, included_extra_branches: 0, prices: [price('month')], user_prices: [], storage_prices: [], extra_branch_prices: [] }
+  const addon = { bundleId: 'bundle-crm', appId: 'crm', icon: 'i-lucide-briefcase', labelKey: null, descriptionKey: null, nameAr: 'إدارة العملاء', nameEn: 'CRM', fallbackDescription: '', primaryPrice: price('month'), secondaryPrice: null }
+  const SubscriptionSupportNotice = Vue.defineComponent({ setup: () => () => Vue.h('i', { 'data-support-notice': '' }) })
+  const step = (file: string, vendorSupport: boolean, applied = false) => renderShared(file, {}, {}, {
+    stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedErrorState, SubscriptionSupportNotice },
+    globals: { useHydrated: () => Vue.ref(true) },
+    modules: {
+      '@/utils/subscription': subscriptionUtils,
+      '@/composables/useAppCards': { useAppCards: () => ({ cards: Vue.ref([]) }) },
+      '@/composables/useRailPins': { useRailPins: () => ({ pins: Vue.ref([]), toggle: vi.fn() }) },
+      '@/composables/useAvailableAddons': { useAvailableAddons: () => ({ addons: Vue.ref([addon]), loading: Vue.ref(false), failed: Vue.ref(false), refetch: vi.fn() }) },
+      '@/composables/setup/useSetupWizard': {
+        useSetupCatalog: () => ({
+          isSaas: Vue.ref(true), canRead: Vue.ref(true), canManage: Vue.ref(false), vendorSupport: Vue.ref(vendorSupport), catalog: Vue.ref({ plans: [plan], bundles: [] }),
+          subscription: Vue.ref(null), plan: Vue.ref(plan), hasAppliedSubscription: Vue.ref(applied), loading: Vue.ref(false), failed: Vue.ref(false), refetch: vi.fn(),
+        }),
+        useSetupWizard: () => ({ requestedUsers: Vue.ref(null), requestedStorageMb: Vue.ref(null), requestedExtraBranches: Vue.ref(null) }),
+        findCadencePrice: () => null,
+      },
+      '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SharedSubCard },
+    },
+  })
+
+  it('says why on each application, and keeps the ask-your-administrator line for a customer reader', async () => {
+    const support = await step(appsFile, true)
+    expect(support).toContain('subscription.support.title'); expect(support).not.toContain('subscription.addons.readOnlyHint')
+    expect(support).not.toContain('href="/subscription/change'); expect(support).not.toContain('setup.apps.addonsSubtitle')
+    const reader = await step(appsFile, false)
+    expect(reader).toContain('subscription.addons.readOnlyHint'); expect(reader).toContain('setup.apps.addonsSubtitle')
+  })
+  it.each([false, true])('says why the capacity cannot be chosen (applied subscription: %s)', async (applied) => {
+    const support = await step(capacityFile, true, applied)
+    expect(support).toContain('data-support-notice'); expect(support).not.toContain('setup.capacity.existingSubDescription')
+    expect(support).not.toContain('setup-capacity-open-billing'); expect(support).toContain('data-testid="setup-capacity-summary"')
+    const reader = await step(capacityFile, false, applied)
+    expect(reader).not.toContain('data-support-notice')
+    for (const buying of ['setup.steps.capacity.purpose', 'setup.capacity.noSelectedApps']) { expect(support).not.toContain(buying); expect(reader).toContain(buying) }
+    expect(support).not.toContain('setup.capacity.editApps'); expect(reader.includes('setup.capacity.editApps')).toBe(!applied)
   })
 })
 

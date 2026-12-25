@@ -9,8 +9,9 @@
     # http_routing redirects a request by language prefix inside its own ``_match``; ours must run first.
     # web provides the stock Session controller overridden in controllers/session.py; bus provides the websocket that
     # models/ir_websocket.py closes for a suspended tenant.
+    # auth_passkey (stock, auto-installed with web) owns the sign-in keys that models/auth_passkey_key.py fences.
     # fs_attachment_s3 pulls the pinned OCA fs_storage and fs_attachment engines every tenant gets.
-    'depends': ['liwan_core', 'web', 'bus', 'http_routing', 'fs_attachment_s3'],
+    'depends': ['liwan_core', 'web', 'bus', 'http_routing', 'auth_passkey', 'fs_attachment_s3'],
     'data': [
         'security/maintenance_security.xml',
         'security/ir.model.access.csv',

@@ -4,7 +4,7 @@ import DepartmentForm from '@/components/hr/DepartmentForm.vue'
 import { useHrDepartments } from '@/composables/useHrDepartments'
 import { useHrEmployees } from '@/composables/useHrEmployees'
 const route = useRoute()
-const router = useRouter(); const { t } = useI18n(); const { can } = useAccess(); const departments = useHrDepartments(); const employees = useHrEmployees({})
+const router = useRouter(); const { t } = useI18n(); const { can } = useAccess(); const departments = useHrDepartments(); const employees = useHrEmployees({ managers: true })
 const canManage = computed(() => can('hr.departments.manage'))
 const initialDataReady = computed(() => Boolean(departments.data.value && employees.data.value))
 const dependencyError = computed(() => departments.error.value || employees.error.value)

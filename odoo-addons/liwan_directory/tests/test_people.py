@@ -71,6 +71,20 @@ class TestPeopleDirectory(LiwanApiCase):
             [{'id': kept.id, 'name': 'Dir kept', 'user_id': kept.id}],
         )
 
+    def test_only_the_choice_of_a_decider_leaves_vendor_support_out(self):
+        kept = self._user('dir_member', name='Dir member')
+        support = self._user('dir_support', groups='liwan_core.group_vendor_support', name='Dir support')
+        directory = self.env['liwan.directory']
+        self.assertEqual(directory._liwan_search_people('Dir ', limit=10), kept + support)
+        self.assertEqual(directory._liwan_search_people('Dir ', limit=10, deciders=True), kept)
+        self.assertEqual(directory._liwan_people([kept.id, support.id]), kept + support)
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        member, vendor = ({'id': user.id, 'name': user.name, 'user_id': user.id} for user in (kept, support))
+        self.assertEqual(self.api('GET', '/api/v1/people?q=Dir%20').json(), [member, vendor])
+        self.assertEqual(self.api('GET', '/api/v1/people?q=Dir%20&deciders=1').json(), [member])
+        invalid = self.api('GET', '/api/v1/people?deciders=yes')
+        self.assertEqual((invalid.status_code, invalid.json()['field']), (422, 'deciders'))
+
     def test_route_is_closed_without_a_registered_feature(self):
         self.patch(type(self.env['liwan.directory']), '_liwan_directory_feature_keys', lambda model: ())
         self.authenticate('api_emp', 'api_emp_pass_123')

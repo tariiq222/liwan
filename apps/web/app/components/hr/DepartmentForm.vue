@@ -95,6 +95,7 @@ async function submit() {
         <UFormField :label="t('hr.depts.manager')" name="hr-dept-manager" data-field="manager_id" class="min-w-0" :error="fieldError('manager_id')">
           <EmployeeSearchSelect
             id="hr-dept-manager"
+            managers
             :model-value="managerId"
             :any-label="t('hr.depts.none')"
             :placeholder="t('hr.depts.none')"

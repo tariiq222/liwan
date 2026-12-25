@@ -224,6 +224,8 @@ class LiwanEntitlementSeats(models.AbstractModel):
     @api.model
     def _liwan_set_branch_seat(self, company_id, read_only=None, priority=None):
         """Make a branch full or read-only, or set its reopening priority; the headquarters company is never a branch."""
+        # The seat is written under the settle marker below, which the account fence lets through.
+        self.env['liwan.access.service']._liwan_require_account_administrator()
         self._liwan_assert_branch_admin()
         profile = self._liwan_profile()
         profile._liwan_lock()
