@@ -93,7 +93,7 @@ The `cp-*` stack is stopped. Reference only: tags `archive/2026-12-21-cp-tenant-
   its own addon. The bridge `liwan_subscriptions_finance` is only the link: it creates the cycle
   invoice through Finance and tells Subscriptions when that invoice is paid. It has no model and stays
   under 700 lines (R3). `liwan_sales_subscriptions` links an accepted quotation. It is its own sellable
-  application with its own price (decision E). What is sold stays a product in the Products application
+  application, sold like every other one and priced per customer by sales (decision E). What is sold stays a product in the Products application
   (digital now, physical later); Subscriptions only repeats the billing of a product each cycle.
 - **Events and integration keys** live in `liwan_integrations_sa`. Applications register event types
   and key scopes through its registry. The owner of a fact emits it: `liwan_subscriptions` emits
@@ -385,8 +385,8 @@ administration while it is on), the 72-hour rule (automatic refund, team alerted
 `liwan_payments`, OTP only, F (2026-12-21: a dedicated `integration_key` auth method with its own identity and
 ACLs and no `sudo()`, namespace `/api/v1/integration/*`, every refusal the same 404), G (2026-12-21: the
 website form posts browser-direct to the CRM intake with a publishable key, an origin allowlist and a human
-check as a per-intake setting), E (2026-12-21: Subscriptions is its own sellable application with its own
-price; what is sold stays a product in Products, and Subscriptions only repeats its billing each cycle), N5
+check as a per-intake setting), E (2026-12-21: Subscriptions is its own sellable application, sold like every other
+one and priced per customer by sales; what is sold stays a product in Products, and Subscriptions only repeats its billing each cycle), N5
 (2026-12-21: the unified team account includes payroll and compensation by an explicit grant, only while
 the customer's switch is on, and the switch text says so), D (2026-12-21: both activation ways from the
 start; a paid invoice, by card online or a bank transfer the team records in Finance, activates
