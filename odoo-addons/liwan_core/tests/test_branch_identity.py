@@ -10,12 +10,12 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 ROOT_VAT = '300000000000003'
 NEW_VAT = '310000000000003'
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.26.0' / 'end-branch-identity.py'
+MIGRATIONS = Path(__file__).parents[1] / 'migrations' / '19.0.1.26.0'
 BEFORE = '19.0.1.25.0'
 
 
-def load_migration():
-    spec = importlib.util.spec_from_file_location('end_branch_identity', MIGRATION)
+def load_migration(stage='end'):
+    spec = importlib.util.spec_from_file_location(f'{stage}_branch_identity', MIGRATIONS / f'{stage}-branch-identity.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -200,7 +200,12 @@ class TestBranchIdentity(BranchIdentityCase):
             with self.subTest(company=company.name), self.assertRaises(ValidationError), self.cr.savepoint():
                 merge((partner | contact).ids, contact)
             self.assertEqual(company.partner_id, partner)
-        # The other way round the company keeps its partner.
+        # The other way round the company keeps its partner, but stock would hand it the parent of the merged contact.
+        holding = self.env['res.partner'].create({'name': 'Identity holding', 'is_company': True, 'country_id': self.emirates.id})
+        child = self.env['res.partner'].create({'name': 'Identity child', 'parent_id': holding.id})
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            merge((self.root.partner_id | child).ids, self.root.partner_id)
+        self.assertTrue(child.exists())
         merge((self.root.partner_id | contact).ids, self.root.partner_id)
         self.assertFalse(contact.exists())
         self.assert_identity(self.root | self.active)
@@ -240,12 +245,13 @@ class TestBranchIdentityMigration(BranchIdentityCase):
         self.store(self.active, None, None)
         self.store(self.archived, None, self.saudi)
         for _run in range(2):  # A rerun changes nothing.
-            load_migration().migrate(self.env.cr, BEFORE)
+            for stage in ('pre', 'end'):
+                load_migration(stage).migrate(self.env.cr, BEFORE)
             self.assert_identity(self.root | self.active | self.archived)
         self.assertFalse(self.archived.active)
 
-    def test_the_migration_writes_both_on_the_company_for_the_hooks_of_the_addons(self):
-        self.store(self.active, None, None)
+    def company_writes(self):
+        """The fields of every company write from here on, by company."""
         written = []
         Company = type(self.env['res.company'])
         original = Company.write
@@ -255,8 +261,28 @@ class TestBranchIdentityMigration(BranchIdentityCase):
             return original(companies, vals)
 
         self.patch(Company, 'write', write)
+        return written
+
+    def test_the_migration_writes_the_country_on_the_company_for_the_hooks_of_the_addons(self):
+        self.store(self.active, None, None)
+        written = self.company_writes()
         load_migration().migrate(self.env.cr, BEFORE)
-        self.assertEqual([entry for entry in written if entry[1] & {'vat', 'country_id'}], [(self.active.ids, {'vat', 'country_id'})])
+        self.assertEqual([entry for entry in written if 'country_id' in entry[1]], [(self.active.ids, {'country_id'})])
+        self.assert_identity(self.active)
+
+    def test_a_branch_archived_before_the_root_changed_another_delegated_field_upgrades(self):
+        """Stock compares every delegated field with the root's: the write of the country brings the others along."""
+        before = self.root.currency_id
+        other = self.env['res.currency'].search([('id', '!=', before.id)], limit=1)
+        self.root.write({'currency_id': other.id})
+        for country, currency in ((self.saudi, before), (None, other)):
+            with self.subTest(country=country):
+                self.store(self.archived, None, country)
+                self.assertEqual(self.archived.currency_id, before)
+                for stage in ('pre', 'end'):
+                    load_migration(stage).migrate(self.env.cr, BEFORE)
+                self.assert_identity(self.root | self.active | self.archived)
+                self.assertEqual(self.archived.currency_id, currency)
 
     def test_a_branch_with_another_number_or_country_stops_the_upgrade_by_name(self):
         for branch, vat, country in (
@@ -267,11 +293,14 @@ class TestBranchIdentityMigration(BranchIdentityCase):
                 self.store(self.archived, None, None)
                 self.store(branch, vat, country)
                 with self.assertRaises(ValidationError) as raised:
-                    load_migration().migrate(self.env.cr, BEFORE)
+                    load_migration('pre').migrate(self.env.cr, BEFORE)
                 self.assertIn(branch.name, str(raised.exception))
                 self.assertIn(self.root.name, str(raised.exception))
                 other = (self.active | self.archived) - branch
                 self.assertNotIn(other.name, str(raised.exception))
 
     def test_a_fresh_install_has_nothing_to_migrate(self):
-        self.assertIsNone(load_migration().migrate(self.env.cr, False))
+        self.store(self.active, NEW_VAT, self.emirates)
+        for stage in ('pre', 'end'):
+            self.assertIsNone(load_migration(stage).migrate(self.env.cr, False))
+        self.assertEqual(self.active.vat, NEW_VAT)

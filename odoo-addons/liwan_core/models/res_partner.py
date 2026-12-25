@@ -90,22 +90,35 @@ class LiwanResPartner(models.Model):
         """Extension point: these contacts are about to be merged into DESTINATION, which repoints with raw SQL every row that
         links to them. An addon that protects such a link asks the fence about its rows, as if they were written.
 
-        A company keeps its partner: the merge would give it another contact's VAT number and country past every check.
+        A company keeps its partner: the merge would give it another contact's VAT number and country past every check. Its
+        partner also takes in no contact that has a parent: stock hands the parent on and swallows the refusal of
+        ``_check_company_has_no_parent_contact``, with the value already written.
         """
-        if self.env['res.company']._liwan_has_company_partner(self.ids):
+        company = self.env['res.company']
+        if company._liwan_has_company_partner(self.ids):
             raise ValidationError(self.env._('The contact of a company cannot be merged into another contact.'))
+        if self.parent_id and company._liwan_has_company_partner(destination.ids):
+            raise ValidationError(self.env._('A contact that belongs to another contact cannot be merged into the contact of a company.'))
 
-    @api.constrains(*ROOT_IDENTITY_REFUSALS)
-    def _check_root_identity(self):
-        """Refuse a branch's partner another VAT number or country than its root's, whoever writes it.
+    @api.constrains('vat')
+    def _check_root_vat(self):
+        self._liwan_check_root_identity('vat')
+
+    @api.constrains('country_id')
+    def _check_root_country(self):
+        self._liwan_check_root_identity('country_id')
+
+    def _liwan_check_root_identity(self, name):
+        """Refuse a branch's partner another ``vat`` or ``country_id`` than its root's, whoever writes it.
 
         The company side of both fields is read from and written through the partner, so this one check covers a write on
-        either record. Odoo runs constraints elevated: the caller never needs to read the root.
+        either record. Each field is checked by its own write, so a branch that lacks both can take them one at a time. Odoo runs
+        constraints elevated: the caller never needs to read the root.
         """
         branches = self.env['res.company'].with_context(active_test=False).search([
             ('partner_id', 'in', self.ids), ('parent_id', '!=', False),
         ])
-        branches._check_root_identity()
+        branches._liwan_check_root_identity(name)
 
     @api.constrains('parent_id')
     def _check_company_has_no_parent_contact(self):

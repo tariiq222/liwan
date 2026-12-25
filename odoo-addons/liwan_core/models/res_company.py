@@ -244,11 +244,13 @@ class ResCompany(models.Model):
 
     @api.constrains('partner_id')
     def _check_root_identity(self):
+        for name in ROOT_IDENTITY_REFUSALS:
+            self._liwan_check_root_identity(name)
+
+    def _liwan_check_root_identity(self, name):
         for branch in self.filtered('parent_id'):
-            own, root = branch.partner_id, branch.root_id.partner_id
-            for name in ROOT_IDENTITY_REFUSALS:
-                if own[name] != root[name]:
-                    self._liwan_refuse_root_identity(name)
+            if branch.partner_id[name] != branch.root_id.partner_id[name]:
+                self._liwan_refuse_root_identity(name)
 
     def _liwan_require_root_vat(self, vat):
         """Refuse a branch a VAT number other than the one it carries, which is its root's; the root is not read."""
