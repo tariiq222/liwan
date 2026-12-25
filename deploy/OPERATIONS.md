@@ -1144,8 +1144,9 @@ not a complete way back; the final artifact, captured after the old copy was loc
 
 `python3 -B -m deploy.restore` works on one tenant while every other one, and the tenant itself, goes on: no command stops,
 restarts or recreates a service. Today it builds, shows and removes a restored copy beside the live database. Putting the
-copy in the place of the live workspace is not built yet. It is **not yet drilled on a host**. Never use `restore-original` for a
-workspace that still exists.
+copy in the place of the live workspace is not built yet: never swap the databases by hand. What can still work in a workspace that is
+closed for maintenance is in [Before the database is switched](control-plane/OPERATIONS.md#before-the-database-is-switched).
+`deploy.restore` is **not yet drilled on a host**. Never use `restore-original` for a workspace that still exists.
 
 ```sh
 python3 -B -m deploy.restore prepare --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
