@@ -168,6 +168,8 @@ def _run_prepare(args: argparse.Namespace, runner: Callable[..., object]) -> int
         refusal = record['earlier_copy']['refusal']
         if refusal is not None:
             _say(f'prepare would be refused: {refusal}')
+        elif record['storage'] != prepare.STORAGE_SUFFICIENT:
+            _say(f'{record["storage"]} as the disk is now: prepare first removes what an earlier run left, then asks again')
         return EXIT_OK if refusal is None else EXIT_REFUSED
     if record['rollback_incomplete']:
         _say('not everything this run made could be removed or confirmed: '

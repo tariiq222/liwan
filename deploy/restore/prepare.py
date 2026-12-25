@@ -29,6 +29,7 @@ from deploy.backup.errors import (
     BackupError,
     NamedRefusalError,
     ObjectStorageUnsupportedError,
+    StorageInsufficientError,
     require,
 )
 from deploy.backup.lock import lock_directory, prepare_run
@@ -104,6 +105,7 @@ if TYPE_CHECKING:
 
 LIWAN_MODULE_PREFIX = 'liwan_'
 STARTED, PREPARED, FAILED, DRY_RUN = 'started', 'prepared', 'failed', 'dry_run'
+STORAGE_SUFFICIENT = 'sufficient'
 # The stages of a run that are more than one container, as a failure names them.
 VERIFY, BINDING_CHECK, PUT_BACK = 'verify', 'binding-check', 'put-back'
 # Parts of a failed run that stay, as its record names them.
@@ -235,11 +237,23 @@ class _Prepare:
         return self.finish(failure)
 
     def dry_run(self) -> dict[str, object]:
-        """Every check that needs no fetch, and what a run would find; nothing is created, written or removed."""
+        """Every check that needs no fetch, and what a run would find; nothing is created, written or removed.
+
+        The earlier copy is answered first, as a run does: when it refuses the run, the disk is not asked and ``storage`` is None.
+        A run asks the disk after it removed what a killed one left, so with such remains a full disk is reported, not refused.
+        """
         self.require_live_database()
         earlier = self.copy.survey()
-        require_disk_room(self.stack, self.manifest, fetched=False, kept=True)
-        return {**self._record(DRY_RUN, None), 'earlier_copy': earlier, 'record_written': False}
+        storage = None
+        if earlier['refusal'] is None:
+            try:
+                require_disk_room(self.stack, self.manifest, fetched=False, kept=True)
+                storage = STORAGE_SUFFICIENT
+            except StorageInsufficientError as refusal:
+                if not any(earlier.values()):
+                    raise
+                storage = refusal.CODE
+        return {**self._record(DRY_RUN, None), 'earlier_copy': earlier, 'storage': storage, 'record_written': False}
 
     # -- refusals: nothing is created before they have all passed ----------------------------------------------------------
 

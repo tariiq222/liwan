@@ -1146,9 +1146,11 @@ Run it as root with the variables `restore-original` needs; `status` and `discar
   the shared Odoo see it. Captures go on meanwhile, and no release starts on this host, whichever tenant the run is for; the same holds
   for `discard`. One `prepare` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. It is
   refused (`storage_insufficient`, also with `--dry-run`) when the finished copy would bring the Docker disk to the default level of
-  the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. It is also
-  refused while a release of this host is unfinished or halted (`release.py status` shows a `run` or `halted` record): end that
-  first, with `release.py run` or `release.py rollback`. A bucket object the backup names and the bucket
+  the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. No
+  timer measures the disk, so watch it yourself (`df -h`) for as long as a copy is kept. A dry run names a finished copy before it
+  asks about the disk; beside the remains of a killed run it reports a full disk in `storage` and exits 0, because the run removes
+  them first and asks again. `prepare` is also refused while a release of this host is unfinished or halted (`release.py status`
+  shows a `run` or `halted` record): end that first, with `release.py run` or `release.py rollback`. A bucket object the backup names and the bucket
   lacks is put back; none is overwritten. The record holds the capture time, the data-loss window and `report`: the rows of every
   table that has any, live and in the copy, and how many of the live ones were created since the capture (null for a relation
   table, which carries no time). A live database that cannot be read leaves its numbers null, named in `report.unavailable`, and

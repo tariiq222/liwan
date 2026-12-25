@@ -72,7 +72,8 @@ def require_restore_storage(work: Disk, docker: Disk, manifest: BackupManifest, 
     second moment adds up. ``fetched`` says the opened artifact is already there, so it is no longer part of what is free.
 
     ``kept`` says the target stays for days beside live databases that go on writing: with it, and without the artifact, the
-    Docker disk must stay below the level at which the host raises its disk alert.
+    Docker disk must stay below the default threshold of the ``disk_high`` alert. No timer measures the disk: that alert is sent
+    only when somebody runs ``deploy/alerts.py`` with a percentage.
     """
     files = space_for(manifest.contents_object_bytes, manifest.contents_object_count)
     artifact = space_for(manifest.plaintext_bytes, manifest.contents_object_count)

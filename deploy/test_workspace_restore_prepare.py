@@ -848,9 +848,6 @@ class TestPrepare(PrepareCase):
         self.record_path.unlink()
         self.prepare()
         self.assertEqual(self.prepare(dry_run=True, record_path=self.root / 'records' / 'dry.json')['earlier_copy']['refusal'], 'copy_exists')
-        self.host.docker_free = [0]
-        with self.assertRaises(StorageInsufficientError):
-            self.prepare(dry_run=True, record_path=self.root / 'records' / 'dry.json')
 
     # -- who else works on the tenant ------------------------------------------------------------------------------------
 
@@ -1551,6 +1548,28 @@ class TestCommands(CommandCase):
         record = self.assert_changes_nothing(lambda: self.run_discard('--dry-run'), 0)
         self.assertEqual((record['status'], record['copy_status'], record['found']),
                          ('dry_run', 'ready', {'database': True, 'filestore': True, 'containers': 0, 'work_directory': 0}))
+
+    def test_a_dry_run_names_a_finished_copy_before_a_full_disk_as_the_run_does(self):
+        self.make_copy()
+        self.host.docker_free = [0]
+        record = self.assert_changes_nothing(lambda: self.run_prepare('--dry-run'), 2, message='copy_exists')
+        self.assertEqual((record['earlier_copy']['refusal'], record['storage']), ('copy_exists', None))
+        self.assert_changes_nothing(self.run_prepare, 2, 'copy_exists')
+
+    def test_a_dry_run_reports_a_full_disk_beside_remains_the_run_removes_first(self):
+        self.host.docker_free = [0]
+        self.assert_changes_nothing(lambda: self.run_prepare('--dry-run'), 2, 'storage_insufficient')
+        self.host.docker_free = [1 << 50]
+        self.assertEqual(self.assert_changes_nothing(lambda: self.run_prepare('--dry-run'), 0)['storage'], 'sufficient')
+        self.run_killed('unpack', 'after', self.run_prepare)
+        self.record_path.unlink()
+        self.host.docker_free = [0]
+        record = self.assert_changes_nothing(lambda: self.run_prepare('--dry-run'), 0, message='storage_insufficient')
+        self.assertEqual((record['status'], record['earlier_copy']['status'], record['storage']), ('dry_run', 'preparing', 'storage_insufficient'))
+        self.host.after['drop'] = lambda: self.host.docker_free.__setitem__(0, 1 << 50)
+        code, record, _stderr = self.run_prepare()
+        self.assertEqual(code, 0)
+        self.assert_ready(record)
 
     # -- status --------------------------------------------------------------------------------------------------------------
 
