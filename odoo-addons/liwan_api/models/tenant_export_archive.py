@@ -38,6 +38,8 @@ NAME_UNSAFE = re.compile(r'[^\w.\- ]+')
 # The suffix of a file that is still being written. ``_safe_name`` replaces its ``~``, so no exported file can carry it.
 TEMPORARY_SUFFIX = '.part~'
 NAME_MAX = 120
+# The directory of the copied files.
+FILES = 'files'
 EXTENSION_MAX = 16
 OWNER_MODULE_PREFIXES = ('liwan_', 'customer_')
 # Stock models that hold no business data of the tenant, each with the reason it is left out without being listed.
@@ -74,23 +76,26 @@ def _safe_name(name):
     return f'{stem[:NAME_MAX - len(extension) - 1]}.{extension}'
 
 
-def exported_files(root):
-    """Every file that belongs to the archive: all under ``root`` but a killed step's temporary.
+def exported_files(root, after=''):
+    """``(path, size)`` of every file that belongs to the archive: all under ``root`` but a killed step's temporary.
 
-    They come in the order of their path segments, one directory listed at a time, so a caller that stops early reads no
-    further. A file that goes after it was seen is still given, so whoever reads it next raises instead of leaving it out.
+    They come in the order of their path as text, one directory listed at a time and by name only, so a caller that stops
+    early reads no further and a tree of any size is walked in little memory. ``after`` is the relative path of a file: only
+    those that follow it are given, without a look into the directories before it. A file that goes after it was listed
+    raises instead of being left out.
     """
     with os.scandir(root) as listing:
-        entries = sorted(listing, key=lambda entry: entry.name)
-    for entry in entries:
-        if entry.is_dir():
-            yield from exported_files(Path(entry.path))
-        elif not entry.name.endswith(TEMPORARY_SUFFIX):
-            yield Path(entry.path)
-
-
-def total_size(paths):
-    return sum(path.stat().st_size for path in paths)
+        names = sorted(entry.name + '/' * entry.is_dir() for entry in listing)
+    for name in names:
+        path = root / name
+        if name.endswith('/') and after.startswith(name):
+            yield from exported_files(path, after[len(name):])
+        elif name <= after:
+            continue
+        elif name.endswith('/'):
+            yield from exported_files(path)
+        elif not name.endswith(TEMPORARY_SUFFIX):
+            yield path, path.stat().st_size
 
 
 def _atomic_write(path, data):
@@ -134,8 +139,8 @@ def steps_done(progress):
 
 
 def steps_total(progress):
-    """The parts of the zip are known once the manifest is written; until then they count as one."""
-    return len(progress['plan']) + 1 + (progress['pack']['steps'] if progress['pack'] else 1)
+    """The parts of the zip are known once the packing is planned; until then they count as one."""
+    return len(progress['plan']) + 1 + (progress['pack']['steps'] if progress['pack'] and progress['pack']['planned'] else 1)
 
 
 def _part_name(key, part, suffix=''):
@@ -199,7 +204,7 @@ def _files_step(root, progress, dataset):
     rows = []
     for record_id, attachment in pairs:
         raw = attachment.raw or b''
-        relative = Path('files') / app / key / str(record_id) / f'{attachment.id}_{_safe_name(attachment.name)}'
+        relative = Path(FILES) / app / key / str(record_id) / f'{attachment.id}_{_safe_name(attachment.name)}'
         _atomic_write(root / relative, raw)
         rows.append([key, record_id, relative.as_posix(), attachment.name, len(raw), hashlib.sha256(raw).hexdigest()])
         attachment.invalidate_recordset(['raw', 'datas'])
@@ -220,15 +225,15 @@ def verify_complete(root, progress):
     """Raise unless every workbook and every copied file the progress counts is on the disk.
 
     The progress survives a lost directory or a missing chunk, and the next steps would recreate the directory and
-    carry on; without this check the archive would be marked successful with part of its content gone.
+    carry on; without this check the archive would be marked successful with part of its content gone. The copied files were
+    counted while the packing was planned.
     """
     missing = [name for name in progress['workbooks'] if not (root / name).is_file()]
     if missing:
         msg = f'tenant export: {len(missing)} written workbook(s) are missing, the first is {missing[0]}'
         raise ValueError(msg)
-    copied = list(exported_files(root / 'files')) if (root / 'files').is_dir() else []
-    expected = (sum(progress['files'].values()), sum(progress['files_bytes'].values()))
-    if (len(copied), total_size(copied)) != expected:
+    found = (progress['pack']['copied_files'], progress['pack']['copied_bytes'])
+    if found != (sum(progress['files'].values()), sum(progress['files_bytes'].values())):
         msg = 'tenant export: the copied files on the disk do not match what the progress counts'
         raise ValueError(msg)
 
