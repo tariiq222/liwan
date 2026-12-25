@@ -48,6 +48,9 @@ no application.
   company scope (no company, or the channel's company) has that phone. Zero, or two or more, match nothing. It applies
   to contacts that arrive after the change. The reader is `liwan.customers.service._liwan_authenticated_single_match`,
   which runs only for the superuser (the events cron).
+- `liwan.customers.service._liwan_single_match(number, company)` is the one search behind it: the single active party
+  of the company scope with that E.164 number, or none when no party or more than one has it. It reads with the
+  caller's rights and does not depend on `auto_link_single_match`; Telephony names a caller with it.
 - Custom fields are stock `res.partner.properties`: one definition per database in `properties.base.definition`,
   written through `PATCH /api/v1/customers/settings` (`fields`, the whole definition in display order; a field left
   out is removed) and parsed by `liwan_api/serializers/properties.py`. Values are `properties` on the customer wire

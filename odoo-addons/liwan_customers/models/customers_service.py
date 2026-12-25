@@ -226,13 +226,26 @@ class LiwanCustomersService(models.AbstractModel):
         return self.env['res.partner'].with_context(active_test=False).search(domain, order=ORDER)
 
     @api.model
+    def _liwan_single_match(self, number, company):
+        """The one active party in the scope of ``company`` (no company, or ``company``) whose phone is the E.164
+        ``number``; no party when none or more than one matches, so a shared number never names the wrong customer.
+
+        Searched with the caller's own rights and not gated: the consuming application authorizes the caller.
+        """
+        found = self.env['res.partner'].search([
+            ('liwan_party', '=', True), ('active', '=', True), ('phone_sanitized', '=', number),
+            ('company_id', 'in', [False, company.id]),
+        ], limit=2)
+        return found if len(found) == 1 else found.browse()
+
+    @api.model
     def _liwan_authenticated_single_match(self, address, company):
         """The one active party in the scope of ``company`` whose phone is the channel address ``address``, when the
         tenant enabled automatic linking and exactly one matches; otherwise no party.
 
         For a channel that authenticates the number (3.4: an inbound WhatsApp message), run by the system on a new
-        contact. The scope is the parties with no company or ``company``, searched with the caller's own rights, so the
-        caller must be the superuser: a staff request goes through ``_liwan_resolve`` and its candidates.
+        contact. ``_liwan_single_match`` searches with the caller's own rights, so the caller must be the superuser: a
+        staff request goes through ``_liwan_resolve`` and its candidates.
         """
         if not self.env.is_superuser():
             msg = 'use_liwan_customers_resolve: automatic linking runs in the system, never as a user'
@@ -241,12 +254,7 @@ class LiwanCustomersService(models.AbstractModel):
         if not self.env['liwan.customers.settings']._liwan_current().auto_link_single_match:
             return none
         number = self._liwan_phone_or_none(address, channel=True)
-        if not number:
-            return none
-        found = none.search([
-            ('liwan_party', '=', True), ('phone_sanitized', '=', number), ('company_id', 'in', [False, company.id]),
-        ], limit=2)
-        return found if len(found) == 1 else none
+        return self._liwan_single_match(number, company) if number else none
 
     @api.model
     def _liwan_phone_or_none(self, raw, country=None, channel=False):
