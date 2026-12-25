@@ -121,6 +121,8 @@ describe('catalogFeatureDefinitions', () => {
   it('extracts boolean keys with parent and requires from catalog tiers and ignores limits', () => {
     const defs = catalogFeatureDefinitions([
       {
+        id: 'people',
+        name: 'People',
         features: ['limit:users.limit', 'boolean:hr.enabled', 'boolean:hr.expenses', 'boolean:hr.custody'],
         feature_modules: {
           'hr.expenses': { parent: 'hr.enabled' },
@@ -128,6 +130,8 @@ describe('catalogFeatureDefinitions', () => {
         },
       },
       {
+        id: 'sales',
+        name: 'Sales',
         features: ['boolean:sales.enabled'],
       },
     ])

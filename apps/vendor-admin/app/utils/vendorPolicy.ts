@@ -1,3 +1,5 @@
+import type { CatalogVersionTier } from './vendorCatalogVersions'
+
 export type VendorFeatureValue = boolean | number | null
 export type VendorFeatureKind = 'boolean' | 'limit'
 
@@ -7,13 +9,8 @@ export interface VendorFeatureDefinition {
   requires?: readonly string[]
 }
 
-export interface VendorCatalogTierLike {
-  features?: readonly string[]
-  feature_modules?: Readonly<Record<string, { parent?: string; requires?: readonly string[] }>>
-}
-
 /** Extracts boolean feature definitions (key, parent, requires) from catalog tiers. */
-export function catalogFeatureDefinitions(tiers: readonly VendorCatalogTierLike[] | undefined): VendorFeatureDefinition[] {
+export function catalogFeatureDefinitions(tiers: readonly CatalogVersionTier[] | undefined): VendorFeatureDefinition[] {
   const byKey = new Map<string, VendorFeatureDefinition>()
   for (const tier of tiers ?? []) {
     const modules = tier.feature_modules ?? {}
@@ -26,14 +23,6 @@ export function catalogFeatureDefinitions(tiers: readonly VendorCatalogTierLike[
         key,
         ...(meta?.parent ? { parent: meta.parent } : {}),
         ...(meta?.requires?.length ? { requires: [...meta.requires] } : {}),
-      })
-    }
-    for (const [key, meta] of Object.entries(modules)) {
-      if (byKey.has(key)) continue
-      byKey.set(key, {
-        key,
-        ...(meta.parent ? { parent: meta.parent } : {}),
-        ...(meta.requires?.length ? { requires: [...meta.requires] } : {}),
       })
     }
   }
