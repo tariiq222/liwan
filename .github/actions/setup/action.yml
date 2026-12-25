@@ -7,6 +7,9 @@ inputs:
   npm-ci:
     description: Run npm ci --ignore-scripts (needs node). Stage scripts that install on their own set this to false.
     default: 'true'
+  npm-cache:
+    description: Restore the npm download cache and save it on a miss (needs node). A job that never runs npm ci sets this to false, or it could save an empty cache under the lockfile's key.
+    default: 'true'
   playwright:
     description: Install Chromium and its system libraries (needs npm-ci).
     default: 'false'
@@ -24,7 +27,7 @@ runs:
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
         node-version-file: .nvmrc
-        cache: npm
+        cache: ${{ inputs.npm-cache == 'true' && 'npm' || '' }}
     - name: Silence the npm update notice
       if: inputs.node == 'true'
       shell: bash
