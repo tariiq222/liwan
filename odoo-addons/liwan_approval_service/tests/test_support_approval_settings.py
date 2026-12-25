@@ -8,6 +8,16 @@ from odoo.addons.liwan_api.tests.support_settings import (
     allow_support_approvals,
 )
 
+# liwan_operations links these capability groups to vendor support; the test gives them so the ACL lets the calls
+# through to the fence in an install without that application.
+SUPPORT_GROUPS = (
+    'liwan_core.group_vendor_support',
+    'liwan_approval_service.group_cap_operations_requests_read',
+    'liwan_approval_service.group_cap_operations_requests_create',
+    'liwan_approval_service.group_cap_operations_monitoring_read',
+    'liwan_approval_service.group_cap_operations_processes_manage',
+)
+
 
 class TestProcessSupportApprovalSettings(SupportApprovalAsserts, ApprovalCase):
     """A process, its stages and its published definitions say who approves, whichever application owns them."""
@@ -16,7 +26,7 @@ class TestProcessSupportApprovalSettings(SupportApprovalAsserts, ApprovalCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.support = new_test_user(
-            cls.env, login='apr_process_support', groups='liwan_core.group_vendor_support',
+            cls.env, login='apr_process_support', groups=','.join(SUPPORT_GROUPS),
             company_id=cls.company.id, company_ids=[Command.set(cls.company.ids)],
         )
 
