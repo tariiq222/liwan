@@ -56,7 +56,9 @@ The three roles are `liwan_helpdesk.role_helpdesk_agent` (`helpdesk_agent`), `ro
 the built-in `liwan_core.role_employee`: every employee reads and answers the requests they opened.
 
 The vendor support account (`liwan_core.group_vendor_support`) holds every key while the tenant keeps support access
-on: it changes the settings and reads and corrects the tickets. It is never one of the desk's people
+on: it changes the settings and reads and corrects the tickets. The visibility policy and the members, leader and
+archiving of a team wait for the tenant's switch (`_liwan_approval_fields`, the approval fence of `liwan_core`). It is
+never one of the desk's people
 (`liwan.helpdesk.service._liwan_staff`): naming it as an assignee, a team member or a leader answers 422, a ticket it
 opens waits unassigned, and it receives no notice. Its reply is not the ticket's first response.
 The upgrade to `19.0.1.5.0` takes it out of the teams, tickets and followers that already name it.

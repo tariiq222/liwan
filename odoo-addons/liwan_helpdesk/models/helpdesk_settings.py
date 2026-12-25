@@ -79,7 +79,6 @@ class LiwanHelpdeskSettings(models.Model):
     _description = 'Support Desk settings'
     _liwan_scope = 'company'
     _rec_name = 'company_id'
-    # The fields whose change by vendor support waits for the tenant's approval; that step reads it, nothing here does yet.
     _liwan_approval_fields = frozenset({'visibility'})
 
     company_id = fields.Many2one(

@@ -13,7 +13,6 @@ class LiwanAiToolSetting(models.Model):
     _description = 'LiwanOS AI tool setting'
     _liwan_scope = 'tenant'
     _order = 'tool_name'
-    # The fields whose change by vendor support waits for the tenant's approval; that step reads it, nothing here does yet.
     _liwan_approval_fields = frozenset({'mode'})
 
     tool_name = fields.Char(required=True)
