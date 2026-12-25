@@ -26,22 +26,14 @@ export interface SettingsDomain {
 
 const APPS_GROUP = 'settings.sections.apps.title'
 
-// Real reminder and messaging settings capabilities across finance, subscriptions, pmo, appointments, inbox,
-// integrations, and chat. Tenant mail domain (`mail.domain.manage`) is declared on its own `saasOnly` part so it stays
-// hidden in `non_saas` deployments (R8).
+// Alternative reminder-bearing application capabilities paired with `finance.setup.read` on the Messaging reminders
+// part (matching the 5 reminder rows in `/settings/messaging`). Tenant mail domain (`mail.domain.manage`) is declared
+// on its own `saasOnly` part so it stays hidden in `non_saas` deployments (R8).
 const MESSAGING_REMINDER_CAPABILITIES = [
-  'finance.setup.read',
-  'finance.setup.manage',
   'subscriptions.settings.manage',
   'pmo.settings.manage',
   'appointments.bookings.manage',
-  'inbox.settings.manage',
   'inbox.automation.manage',
-  'inbox.channels.manage',
-  'inbox.campaigns.manage',
-  'integrations.read',
-  'integrations.manage',
-  'chat.settings.manage',
 ]
 
 const COMPANY: SettingsPage = {
@@ -83,10 +75,10 @@ const MESSAGING: SettingsPage = {
   id: 'messaging', labelKey: 'settings.domains.messaging.title', icon: 'i-lucide-mail', to: '/settings/messaging', within: '/settings/messaging',
   domain: 'messaging', tint: 'emerald',
   parts: [
-    { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', icon: 'i-lucide-bell-ring', capability: 'settings.company.read', anyCapabilities: MESSAGING_REMINDER_CAPABILITIES },
+    { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', icon: 'i-lucide-bell-ring', capability: 'finance.setup.read', anyCapabilities: MESSAGING_REMINDER_CAPABILITIES },
     { id: 'mail', labelKey: 'settings.mail.title', icon: 'i-lucide-mail-check', capability: 'mail.domain.manage', saasOnly: true },
     { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', within: '/settings/integrations/communications' },
-    { id: 'messaging-general', labelKey: 'settings.domains.messaging.tabs.settings', icon: 'i-lucide-sliders-horizontal', capability: 'settings.company.read', anyCapabilities: MESSAGING_REMINDER_CAPABILITIES },
+    { id: 'messaging-general', labelKey: 'settings.domains.messaging.tabs.settings', icon: 'i-lucide-sliders-horizontal', capability: 'chat.settings.manage', anyCapabilities: ['inbox.automation.manage'] },
   ],
   groups: [
     { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', parts: ['reminders'] },
@@ -118,9 +110,12 @@ const SYSTEM: SettingsPage = {
     { id: 'maintenance', labelKey: 'settings.maintenance.title', icon: 'i-lucide-calendar-clock', capability: 'settings.maintenance.manage' },
     // The export belongs to the root company: a branch session never sees the entry (`rootOnly`) and a direct link shows why.
     { id: 'export', labelKey: 'settings.tenantExport.title', icon: 'i-lucide-archive', capability: 'tenant.export', within: '/settings/system/export', rootOnly: true },
+    // Kept after `maintenance` so maintenance booking sub-routes continue resolving their required capability to `settings.maintenance.manage`.
+    { id: 'audit', labelKey: 'settings.domains.system.tabs.audit', icon: 'i-lucide-scroll-text', capability: 'access.audit.read', anyCapabilities: ['finance.audit.read', 'hr.payroll.audit.read'] },
   ],
   groups: [
     { id: 'storage', labelKey: 'settings.domains.system.tabs.storage', parts: ['storage', 'export'] },
+    { id: 'audit', labelKey: 'settings.domains.system.tabs.audit', parts: ['audit'] },
     { id: 'settings', labelKey: 'settings.domains.system.tabs.settings', parts: ['maintenance'] },
   ],
 }

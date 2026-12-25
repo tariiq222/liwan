@@ -26,7 +26,7 @@ interface SystemAuditRow {
 const route = useRoute()
 const hydrated = useHydrated()
 const { t } = useI18n()
-const { parts, shows } = useSettingsPage('system')
+const { shows } = useSettingsPage('system')
 const { title, description, icon, buildTabs } = useSettingsDomain('system')
 const { can } = useAccess()
 const { me } = useMe()
@@ -44,6 +44,7 @@ async function reloadSnapshot() {
 
 const hasStorageTab = computed(() => shows('storage') || shows('export'))
 const auditRows = computed<SystemAuditRow[]>(() => {
+  if (!shows('audit')) return []
   const rows: SystemAuditRow[] = []
   if (can('access.audit.read')) {
     rows.push({
@@ -80,8 +81,9 @@ const auditRows = computed<SystemAuditRow[]>(() => {
   }
   return rows
 })
-const hasAuditTab = computed(() => auditRows.value.length > 0)
+const hasAuditTab = computed(() => shows('audit') && auditRows.value.length > 0)
 const hasSettingsTab = computed(() => shows('maintenance'))
+const hasAnySystemTab = computed(() => hasStorageTab.value || hasAuditTab.value || hasSettingsTab.value)
 
 const visibleTabIds = computed<SystemTabId[]>(() => [
   ...(hasStorageTab.value ? (['storage'] as const) : []),
@@ -159,7 +161,7 @@ const exportTz = computed(() => me.value?.tz || 'Asia/Riyadh')
 <template>
   <SharedSettingsPage v-if="!isSubPage">
     <SharedPageHeader :title="title" :description="description" :icon="icon" />
-    <SharedForbiddenState v-if="!parts.length && !hasAuditTab" :description="t('settings.forbidden')" />
+    <SharedForbiddenState v-if="!hasAnySystemTab" :description="t('settings.forbidden')" />
     <template v-else>
       <SharedRouteTabs v-if="systemTabItems.length" :items="systemTabItems" :ariaLabel="t('settings.domains.system.title')" />
 

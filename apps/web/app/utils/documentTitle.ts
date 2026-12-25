@@ -1,6 +1,6 @@
 // Relative imports: unit-tested directly under plain vitest.
 import { activeShellModule, contextModuleFor } from '../composables/nav/activeRoute'
-import { allNavItems, LAUNCHER_MODULE, moduleContextLinks, shellModuleList } from '../composables/nav/shellModules'
+import { allNavItems, LAUNCHER_MODULE, moduleContextLinks, shellModuleList, type ShellContextLink } from '../composables/nav/shellModules'
 import { isNavPathActive } from './accessPolicy'
 
 const normalize = (path: string) => path.replace(/\/+$/, '') || '/'
@@ -12,6 +12,33 @@ const STATIC_ROUTE_LABELS: Readonly<Record<string, string>> = {
   '/notifications': 'notifications.title',
   '/apps': 'nav.allApps',
   '/account': 'nav.account',
+}
+
+function matchedPrefixLength(path: string, link: ShellContextLink): number {
+  if (link.excludeWithin?.some(prefix => isNavPathActive(path, prefix))) return -1
+  if (link.withinPaths?.length) {
+    let best = -1
+    for (const prefix of link.withinPaths) {
+      if (isNavPathActive(path, prefix) && prefix.length > best) best = prefix.length
+    }
+    return best
+  }
+  const linkTarget = target(link.to)
+  return linkTarget && isNavPathActive(path, linkTarget) ? linkTarget.length : -1
+}
+
+function bestMatchingSection(path: string, links: readonly ShellContextLink[]): ShellContextLink | undefined {
+  let best: ShellContextLink | undefined
+  let bestLength = -1
+  for (const link of links) {
+    if (link.pinned) continue
+    const length = matchedPrefixLength(path, link)
+    if (length > bestLength) {
+      best = link
+      bestLength = length
+    }
+  }
+  return best
 }
 
 function resolveRouteLabel(input: {
@@ -30,12 +57,12 @@ function resolveRouteLabel(input: {
   const module = input.activeModule ?? activeShellModule(path)
   const contextModule = contextModuleFor(module)
   if (contextModule) {
-    const section = moduleContextLinks(contextModule, path)
-      .filter(link => !link.pinned && isNavPathActive(path, target(link.to)))
-      .sort((a, b) => target(b.to).length - target(a.to).length)[0]
+    const section = bestMatchingSection(path, moduleContextLinks(contextModule, path))
     if (section) {
       const sectionPath = target(section.to)
-      const labelKey = allNavItems().find(item => normalize(item.to) === normalize(sectionPath))?.labelKey ?? section.labelKey
+      const labelKey = contextModule === 'settings'
+        ? section.labelKey
+        : allNavItems().find(item => normalize(item.to) === normalize(sectionPath))?.labelKey ?? section.labelKey
       return input.t(labelKey)
     }
   }

@@ -47,7 +47,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:213', 'بطاقة تذكيرات الدفع في تبويب أقسام إعدادات المالية: مفتاح التشغيل وجدول أيام التذكير بالنسبة لتاريخ الاستحقاق، بجانب بطاقة الشيكات المؤجلة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:255', 'بطاقة تذكيرات الدفع في تبويب أقسام إعدادات المالية: مفتاح التشغيل وجدول أيام التذكير بالنسبة لتاريخ الاستحقاق، بجانب بطاقة الشيكات المؤجلة.'),
   },
   render: args => ({
     components: { FinancePaymentRemindersCard },

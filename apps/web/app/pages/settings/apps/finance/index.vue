@@ -29,7 +29,10 @@ import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 
 const { t } = useI18n()
 const { can } = useAccess()
-const { parts, activeTab, shows, tabItems, inTab } = useSettingsPage('finance')
+const route = useRoute()
+const router = useRouter()
+const hydrated = useHydrated()
+const { parts, groups, activeTab: pageActiveTab, shows, tabItems: pageTabItems, inTab: pageInTab } = useSettingsPage('finance')
 const domain = useSettingsDomain('finance')
 const canManage = computed(() => can('finance.setup.manage'))
 const setup = useFinanceSetup(computed(() => can('finance.setup.read')))
@@ -68,12 +71,51 @@ const FINANCE_LIST_ROWS: readonly FinanceListRowMeta[] = [
   { id: 'currencies', icon: 'i-lucide-coins', tint: 'emerald', labelKey: 'financeCurrency.title', summaryKey: 'financeCurrency.description' },
 ]
 
+// Sub-cards rendered on this page under a parent manifest part (they own their own DOM id, while the parent manifest
+// part id such as `#approvals` or `#modules` is already owned by a sibling card). Mapping each sub-card anchor to its
+// owning manifest part lets both direct `#<card>` links and `SharedSettingsSaveBar` cross-tab failure reveal
+// (`revealSettingsCard`) open the owning tab without introducing duplicate DOM ids.
+const FINANCE_SUBCARD_PART: ReadonlyMap<string, string> = new Map([
+  ['setup-fiscal', 'setup'],
+  ['setup-hard-lock', 'setup'],
+  ['vendor-withholding', 'approvals'],
+  ['bank-import', 'approvals'],
+  ['bank-reconcile', 'approvals'],
+  ['locked-period', 'approvals'],
+  ['cheques', 'approvals'],
+  ['payment-reminders', 'approvals'],
+  ['branch-strict-finance', 'modules'],
+])
+
 const visibleListRows = computed(() => FINANCE_LIST_ROWS.flatMap((row) => {
   if (!shows(row.id)) return []
   const part = parts.value.find(candidate => candidate.id === row.id)
   return part?.to ? [{ ...row, to: part.to }] : []
 }))
+const subCardTab = computed<string | null>(() => {
+  if (!hydrated.value || !route.hash) return null
+  const raw = route.hash.replace(/^#/, '')
+  let id = raw
+  try { id = decodeURIComponent(raw) } catch { /* malformed escape matches no card */ }
+  const owningPart = FINANCE_SUBCARD_PART.get(id)
+  if (!owningPart) return null
+  return groups.value.find(group => group.parts.includes(owningPart))?.id ?? null
+})
+const activeTab = computed(() => subCardTab.value ?? pageActiveTab.value)
+const tabItems = computed(() => !subCardTab.value
+  ? pageTabItems.value
+  : pageTabItems.value.map(item => ({ ...item, active: item.key === `settings-tab-${subCardTab.value}` })))
+const inTab = (partId: string) => {
+  if (!subCardTab.value) return pageInTab(partId)
+  const group = groups.value.find(candidate => candidate.parts.includes(partId))
+  return !group || group.id === subCardTab.value
+}
 const isTabActive = (tabId: 'accounts' | 'compliance' | 'settings') => !activeTab.value || activeTab.value === tabId
+// Keep `query.tab` aligned when a sub-card hash switches tabs so `useSettingsScrollSpy` and reloads follow the open tab.
+watch([subCardTab, () => route.query.tab, () => groups.value.length], ([target, currentTab, count]) => {
+  if (!target || count < 2 || currentTab === target) return
+  void router.replace({ query: { ...route.query, tab: target }, hash: route.hash })
+}, { immediate: true, flush: 'post' })
 const pageTitle = computed(() => domain.title.value || t('settings.domains.finance.title'))
 const pageDescription = computed(() => domain.description.value || t('settings.domains.finance.description'))
 

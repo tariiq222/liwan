@@ -96,10 +96,10 @@ describe('settings pages', () => {
 
     expect(page('messaging').to).toBe('/settings/messaging')
     expect(page('messaging').parts.map(p => [p.id, p.capability, p.saasOnly ?? false])).toEqual([
-      ['reminders', 'settings.company.read', false],
+      ['reminders', 'finance.setup.read', false],
       ['mail', 'mail.domain.manage', true],
       ['communications', 'integrations.read', false],
-      ['messaging-general', 'settings.company.read', false],
+      ['messaging-general', 'chat.settings.manage', false],
     ])
     expect(page('messaging').groups?.map(g => g.id)).toEqual(['reminders', 'channels', 'settings'])
 
@@ -116,8 +116,9 @@ describe('settings pages', () => {
 
     expect(page('system').to).toBe('/settings/system')
     expect(page('system').icon).toBe('i-lucide-server')
-    expect(page('system').parts.map(p => p.id)).toEqual(['storage', 'maintenance', 'export'])
-    expect(page('system').groups?.map(g => g.id)).toEqual(['storage', 'settings'])
+    expect(page('system').parts.map(p => p.id)).toEqual(['storage', 'maintenance', 'export', 'audit'])
+    expect(page('system').groups?.map(g => g.id)).toEqual(['storage', 'audit', 'settings'])
+    expect(settingsPartPath(page('system'), part('system', 'audit'))).toBe('/settings/system?tab=audit#audit')
   })
 
   it('prefers the longest matching prefix so /settings/integrations/communications resolves to messaging', () => {
@@ -143,8 +144,10 @@ describe('settings pages', () => {
 
     expect(canReachPath({ capabilities: [] }, '/settings/messaging')).toBe(false)
     expect(canReachPath({ capabilities: ['pmo.tasks.read'] }, '/settings/messaging')).toBe(false)
+    // settings.company.read and inbox.settings.manage alone never open /settings/messaging.
+    expect(canReachPath({ capabilities: ['settings.company.read'] }, '/settings/messaging')).toBe(false)
+    expect(canReachPath({ capabilities: ['inbox.settings.manage'] }, '/settings/messaging')).toBe(false)
     for (const cap of [
-      'settings.company.read',
       'integrations.read',
       'chat.settings.manage',
       'finance.setup.read',
@@ -164,6 +167,31 @@ describe('settings pages', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('opens /settings/system for audit-only roles while keeping storage, export and maintenance booking routes denied', () => {
+    const accessAuditOnly = { capabilities: ['access.audit.read'] }
+    expect(canReachPath(accessAuditOnly, '/settings/system')).toBe(true)
+    expect(canReachPath(accessAuditOnly, '/settings/system/storage')).toBe(false)
+    expect(canReachPath(accessAuditOnly, '/settings/system/export')).toBe(false)
+    expect(canReachPath(accessAuditOnly, '/settings/system/maintenance/new')).toBe(false)
+    expect(canReachPath(accessAuditOnly, '/settings/system/maintenance/3/edit')).toBe(false)
+
+    const financeAuditOn = {
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
+    }
+    expect(canReachPath(financeAuditOn, '/settings/system')).toBe(true)
+    expect(canReachPath(financeAuditOn, '/settings/system/storage')).toBe(false)
+    expect(canReachPath(financeAuditOn, '/settings/system/maintenance/new')).toBe(false)
+    expect(canReachPath({ capabilities: ['finance.audit.read'], platform: { readable_features: [], writable_features: [] } }, '/settings/system')).toBe(false)
+
+    const hrPayrollAuditOn = {
+      capabilities: ['hr.payroll.audit.read'],
+      platform: { readable_features: ['hr.enabled', 'hr.payroll'], writable_features: ['hr.enabled', 'hr.payroll'] },
+    }
+    expect(canReachPath(hrPayrollAuditOn, '/settings/system')).toBe(true)
+    expect(canReachPath({ capabilities: ['hr.payroll.audit.read'], platform: { readable_features: ['hr.enabled'], writable_features: ['hr.enabled'] } }, '/settings/system')).toBe(false)
   })
 
   it('registers the storage page as a company-administration system part', () => {

@@ -172,11 +172,12 @@ describe('contextual module links', () => {
   it('lists flat settings domain links in Platform and Apps groups with no nested sub-list children', () => {
     expect(contextLinksForModule('settings', employee)).toEqual([])
     const ids = (identity: typeof admin, path?: string) => contextLinksForModule('settings', identity, path).map(link => link.id)
-    expect(ids(admin)).toEqual(['settings-company', 'settings-team'])
-    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team'])
-    expect(ids(admin, '/settings/company')).toEqual(['settings-company', 'settings-team'])
-    // Adding settings.company.read also opens the Messaging domain (reminders).
-    expect(ids({ ...admin, capabilities: [...admin.capabilities, 'settings.company.read'] }, '/settings/company#contact')).toEqual(['settings-company', 'settings-team', 'settings-messaging'])
+    // admin holds access.audit.read, which also opens System (audit tab).
+    expect(ids(admin)).toEqual(['settings-company', 'settings-team', 'settings-system'])
+    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'settings-system'])
+    expect(ids(admin, '/settings/company')).toEqual(['settings-company', 'settings-team', 'settings-system'])
+    // Adding settings.company.read never opens Messaging on its own.
+    expect(ids({ ...admin, capabilities: [...admin.capabilities, 'settings.company.read'] }, '/settings/company#contact')).toEqual(['settings-company', 'settings-team', 'settings-system'])
     // No sub-list section links leak into the flat settings sidebar.
     expect(contextLinksForModule('settings', admin, '/settings/team/users').some(link => link.section)).toBe(false)
     // The settings palette/search item still gates tax by `company_tax.enabled`.
@@ -290,6 +291,41 @@ describe('contextual module links', () => {
     const links = contextLinksForModule('settings', systemAdmin, '/settings/system')
     expect(links.find(link => link.id === 'settings-system')).toMatchObject({ icon: 'i-lucide-server', tint: 'ink' })
     expect(visibleSettingsPages(systemAdmin).find(entry => entry.page.id === 'system')?.parts.map(part => part.id)).toEqual(['storage', 'maintenance', 'export'])
+  })
+
+  it('exposes the system domain and audit nav item to audit-only roles without leaking storage or maintenance', () => {
+    const accessAuditOnly = { capabilities: ['access.audit.read'] }
+    expect(contextLinksForModule('settings', accessAuditOnly, '/settings/system').map(link => link.id)).toEqual(['settings-team', 'settings-system'])
+    expect(visibleSettingsPages(accessAuditOnly).find(entry => entry.page.id === 'system')?.parts.map(part => part.id)).toEqual(['audit'])
+    expect(useNav(accessAuditOnly).map(item => item.to)).toContain('/settings/system?tab=audit#audit')
+
+    const financeAuditOnly = {
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
+    }
+    expect(contextLinksForModule('settings', financeAuditOnly, '/settings/system').map(link => link.id)).toEqual(['settings-system', 'settings-finance'])
+    expect(visibleSettingsPages(financeAuditOnly).find(entry => entry.page.id === 'system')?.parts.map(part => part.id)).toEqual(['audit'])
+    expect(useNav(financeAuditOnly).map(item => item.to)).toContain('/settings/system?tab=audit#audit')
+
+    const financeAuditClosed = {
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: [], writable_features: [] },
+    }
+    expect(contextLinksForModule('settings', financeAuditClosed, '/settings/system')).toEqual([])
+  })
+
+  it('tightens messaging domain parts for settings.company.read, integrations.read, and chat.settings.manage', () => {
+    const companyOnly = { capabilities: ['settings.company.read'] }
+    expect(visibleSettingsDomains(companyOnly).map(entry => entry.domain.id)).toEqual(['company'])
+    expect(contextLinksForModule('settings', companyOnly).map(link => link.id)).toEqual(['settings-company'])
+
+    const integrationsOnly = { capabilities: ['integrations.read'] }
+    expect(visibleSettingsPages(integrationsOnly).find(entry => entry.page.id === 'messaging')?.parts.map(part => part.id)).toEqual(['communications'])
+    expect(contextLinksForModule('settings', integrationsOnly).map(link => link.id)).toEqual(['settings-messaging', 'settings-integrations'])
+
+    const chatOnly = { capabilities: ['chat.settings.manage'] }
+    expect(visibleSettingsPages(chatOnly).find(entry => entry.page.id === 'messaging')?.parts.map(part => part.id)).toEqual(['messaging-general'])
+    expect(contextLinksForModule('settings', chatOnly).map(link => link.id)).toEqual(['settings-messaging'])
   })
 
   it('lists the billing domain in the settings sidebar only where the commercial flag is on', () => {

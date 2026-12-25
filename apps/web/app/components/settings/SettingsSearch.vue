@@ -111,7 +111,8 @@ const results = computed<SettingsSearchResult[]>(() => {
 })
 
 const panelOpen = computed(() => trimmedQuery.value.length > 0 && open.value)
-const activeOptionId = computed(() => (panelOpen.value && results.value[activeIndex.value] ? `${listboxId}-option-${activeIndex.value}` : undefined))
+const listboxOpen = computed(() => panelOpen.value && results.value.length > 0)
+const activeOptionId = computed(() => (listboxOpen.value && results.value[activeIndex.value] ? `${listboxId}-option-${activeIndex.value}` : undefined))
 
 watch(trimmedQuery, (value) => {
   activeIndex.value = 0
@@ -183,11 +184,12 @@ onBeforeUnmount(() => {
       v-model="query"
       size="sm"
       icon="i-lucide-search"
+      role="combobox"
       :placeholder="t('settings.search.placeholder')"
       :aria-label="t('settings.search.label')"
-      :aria-expanded="panelOpen ? 'true' : 'false'"
+      :aria-expanded="listboxOpen ? 'true' : 'false'"
       aria-autocomplete="list"
-      :aria-controls="panelOpen ? listboxId : undefined"
+      :aria-controls="listboxOpen ? listboxId : undefined"
       :aria-activedescendant="activeOptionId"
       :disabled="!hydrated"
       data-testid="settings-search-input"
@@ -211,20 +213,13 @@ onBeforeUnmount(() => {
     </UInput>
 
     <div
-      v-if="panelOpen"
+      v-if="listboxOpen"
       :id="listboxId"
       role="listbox"
       :aria-label="t('settings.search.label')"
       data-testid="settings-search-results"
       class="absolute inset-x-0 top-full z-40 mt-1.5 max-h-80 overflow-y-auto rounded-control ring ring-default bg-default p-1.5 shadow-lg"
     >
-      <p
-        v-if="!results.length"
-        data-testid="settings-search-empty"
-        class="px-3 py-4 text-center text-sm text-muted"
-      >
-        {{ t('settings.search.empty') }}
-      </p>
       <NuxtLink
         v-for="(item, index) in results"
         :id="`${listboxId}-option-${index}`"
@@ -246,6 +241,20 @@ onBeforeUnmount(() => {
           <span v-if="item.subtitle" class="block truncate text-xs text-muted">{{ item.subtitle }}</span>
         </span>
       </NuxtLink>
+    </div>
+
+    <div
+      v-else-if="panelOpen"
+      role="status"
+      data-testid="settings-search-results"
+      class="absolute inset-x-0 top-full z-40 mt-1.5 rounded-control ring ring-default bg-default p-1.5 shadow-lg"
+    >
+      <p
+        data-testid="settings-search-empty"
+        class="px-3 py-4 text-center text-sm text-muted"
+      >
+        {{ t('settings.search.empty') }}
+      </p>
     </div>
   </div>
 </template>

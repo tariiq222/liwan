@@ -211,6 +211,45 @@ describe('settings/messaging page', () => {
     expect(limitedInbox).not.toContain('data-testid="messaging-row-finance-reminders"')
   })
 
+  it('denies settings.company.read-only and lands integrations.read-only on channels and chat.settings.manage-only on settings without an empty reminders tab', async () => {
+    const companyOnlyHtml = await renderMessaging({
+      identity: { capabilities: ['settings.company.read'] },
+      saas: true,
+    })
+    expect(companyOnlyHtml).toContain('data-testid="forbidden"')
+    expect(companyOnlyHtml).not.toContain('data-testid="messaging-tab-reminders"')
+    expect(companyOnlyHtml).not.toContain('data-testid="messaging-tab-channels"')
+    expect(companyOnlyHtml).not.toContain('data-testid="messaging-tab-settings"')
+
+    const integrationsOnlyHtml = await renderMessaging({
+      identity: {
+        capabilities: ['integrations.read'],
+        platform: { readable_features: ['integrations.enabled'], writable_features: ['integrations.enabled'] },
+      },
+      saas: false,
+    })
+    expect(integrationsOnlyHtml).not.toContain('data-testid="forbidden"')
+    expect(integrationsOnlyHtml).not.toContain('data-testid="route-tabs"')
+    expect(integrationsOnlyHtml).not.toContain('data-testid="messaging-tab-reminders"')
+    expect(integrationsOnlyHtml).not.toContain('data-testid="messaging-tab-settings"')
+    expect(integrationsOnlyHtml).toContain('data-testid="messaging-tab-channels"')
+    expect(integrationsOnlyHtml).toContain('data-testid="messaging-row-communications"')
+
+    const chatOnlyHtml = await renderMessaging({
+      identity: {
+        capabilities: ['chat.settings.manage'],
+        platform: { readable_features: ['chat.enabled'], writable_features: ['chat.enabled'] },
+      },
+      saas: false,
+    })
+    expect(chatOnlyHtml).not.toContain('data-testid="forbidden"')
+    expect(chatOnlyHtml).not.toContain('data-testid="route-tabs"')
+    expect(chatOnlyHtml).not.toContain('data-testid="messaging-tab-reminders"')
+    expect(chatOnlyHtml).not.toContain('data-testid="messaging-tab-channels"')
+    expect(chatOnlyHtml).toContain('data-testid="messaging-tab-settings"')
+    expect(chatOnlyHtml).toContain('data-testid="messaging-row-chat"')
+  })
+
   it('shows forbidden state when the user has no messaging capabilities', async () => {
     const html = await renderMessaging({ identity: { capabilities: [] }, saas: true })
     expect(html).toContain('data-testid="forbidden"')

@@ -23,7 +23,7 @@ const hydrated = useHydrated()
 const { t } = useI18n()
 const { me } = useMe()
 const { can } = useAccess()
-const { parts, shows } = useSettingsPage('messaging')
+const { shows } = useSettingsPage('messaging')
 const { title, description, buildTabs } = useSettingsDomain('messaging')
 
 const visiblePages = computed(() => visibleSettingsPages(me.value))
@@ -39,7 +39,7 @@ const hasWorkingHours = computed(() => hasVisiblePart('inbox', 'working-hours'))
 
 const reminderRows = computed<MessagingRow[]>(() => {
   const rows: MessagingRow[] = []
-  if (hasVisiblePart('finance', 'modules')) {
+  if (hasVisiblePart('finance', 'approvals')) {
     rows.push({
       id: 'finance-reminders',
       titleKey: 'settings.domains.messaging.rows.financeReminders.title',
@@ -97,9 +97,36 @@ const reminderRows = computed<MessagingRow[]>(() => {
   return rows
 })
 
-const hasRemindersTab = computed(() => shows('reminders') || reminderRows.value.length > 0)
+const generalRows = computed<MessagingRow[]>(() => {
+  const rows: MessagingRow[] = []
+  if (hasChat.value) {
+    rows.push({
+      id: 'chat',
+      titleKey: 'settings.domains.messaging.rows.chat.title',
+      summaryKey: 'settings.domains.messaging.rows.chat.summary',
+      icon: 'i-lucide-messages-square',
+      tint: 'indigo',
+      to: '/settings/apps/chat',
+      testId: 'messaging-row-chat',
+    })
+  }
+  if (hasWorkingHours.value) {
+    rows.push({
+      id: 'working-hours',
+      titleKey: 'settings.domains.messaging.rows.workingHours.title',
+      summaryKey: 'settings.domains.messaging.rows.workingHours.summary',
+      icon: 'i-lucide-clock',
+      tint: 'teal',
+      to: '/settings/apps/inbox/working-hours',
+      testId: 'messaging-row-working-hours',
+    })
+  }
+  return rows
+})
+
+const hasRemindersTab = computed(() => reminderRows.value.length > 0)
 const hasChannelsTab = computed(() => mailShown.value || shows('communications') || hasInboxChannels.value)
-const hasSettingsTab = computed(() => shows('messaging-general') && (hasChat.value || hasWorkingHours.value))
+const hasSettingsTab = computed(() => generalRows.value.length > 0)
 const hasAnyMessagingEntry = computed(() => hasRemindersTab.value || hasChannelsTab.value || hasSettingsTab.value)
 
 const visibleTabIds = computed<MessagingTabId[]>(() => [
@@ -144,13 +171,12 @@ const messagingTabItems = computed(() => buildTabs([
 <template>
   <SharedSettingsPage>
     <SharedPageHeader :title="title" :description="description" icon="i-lucide-mail" />
-    <SharedForbiddenState v-if="!parts.length && !hasAnyMessagingEntry" :description="t('settings.forbidden')" />
+    <SharedForbiddenState v-if="!hasAnyMessagingEntry" :description="t('settings.forbidden')" />
     <template v-else>
       <SharedRouteTabs v-if="messagingTabItems.length" :items="messagingTabItems" :ariaLabel="t('settings.domains.messaging.title')" />
 
       <div v-if="hasRemindersTab" v-show="activeTab === 'reminders'" class="grid gap-(--liwan-gap-section)" data-testid="messaging-tab-reminders">
         <SharedSettingsNavList
-          v-if="reminderRows.length"
           id="reminders"
           :title="t('settings.domains.messaging.sections.remindersTitle')"
           :description="t('settings.domains.messaging.sections.remindersDescription')"
@@ -166,7 +192,6 @@ const messagingTabItems = computed(() => buildTabs([
             :test-id="row.testId"
           />
         </SharedSettingsNavList>
-        <span v-else id="reminders" class="liwan-settings-anchor block h-0" />
         <UAlert
           color="info"
           variant="subtle"
@@ -212,22 +237,14 @@ const messagingTabItems = computed(() => buildTabs([
           :description="t('settings.domains.messaging.sections.generalDescription')"
         >
           <SharedSettingsNavRow
-            v-if="hasChat"
-            :label="t('settings.domains.messaging.rows.chat.title')"
-            :summary="t('settings.domains.messaging.rows.chat.summary')"
-            icon="i-lucide-messages-square"
-            tint="indigo"
-            to="/settings/apps/chat"
-            test-id="messaging-row-chat"
-          />
-          <SharedSettingsNavRow
-            v-if="hasWorkingHours"
-            :label="t('settings.domains.messaging.rows.workingHours.title')"
-            :summary="t('settings.domains.messaging.rows.workingHours.summary')"
-            icon="i-lucide-clock"
-            tint="teal"
-            to="/settings/apps/inbox/working-hours"
-            test-id="messaging-row-working-hours"
+            v-for="row in generalRows"
+            :key="row.id"
+            :label="t(row.titleKey)"
+            :summary="t(row.summaryKey)"
+            :icon="row.icon"
+            :tint="row.tint"
+            :to="row.to"
+            :test-id="row.testId"
           />
         </SharedSettingsNavList>
       </div>

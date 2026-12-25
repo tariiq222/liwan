@@ -160,18 +160,22 @@ function mountSearch(identity: AccessIdentity, navigateToSpy = vi.fn()) {
 }
 
 describe('SettingsSearch', () => {
-  it('disables the search input before hydration and hides results when empty', async () => {
+  it('disables the search input before hydration, sets combobox ARIA attributes, and hides results when empty', async () => {
     const ssrHtml = await renderSearch({ identity: adminIdentity, hydrated: false })
     expect(ssrHtml).toContain('data-testid="settings-search"')
-    expect(ssrHtml).toMatch(/<input[^>]*data-testid="settings-search-input"[^>]*\bdisabled\b/)
+    expect(ssrHtml).toMatch(/<input[^>]*role="combobox"[^>]*aria-expanded="false"[^>]*aria-autocomplete="list"[^>]*data-testid="settings-search-input"[^>]*\bdisabled\b/)
+    expect(ssrHtml).not.toContain('aria-controls=')
+    expect(ssrHtml).not.toContain('aria-activedescendant=')
     expect(ssrHtml).not.toContain('data-testid="settings-search-results"')
   })
 
-  it('matches Arabic folded terms and case-insensitive English labels with tinted icon tiles', async () => {
+  it('matches Arabic folded terms and case-insensitive English labels with tinted icon tiles and listbox ARIA semantics', async () => {
     // Arabic folding: «شركه» matches «الشركة والهوية».
     const arHtml = await renderSearch({ identity: adminIdentity, query: 'شركه' })
-    expect(arHtml).toContain('data-testid="settings-search-results"')
+    expect(arHtml).toMatch(/<input[^>]*role="combobox"[^>]*aria-expanded="true"[^>]*aria-autocomplete="list"[^>]*aria-controls="[^"]+"[^>]*aria-activedescendant="[^"]+-option-0"/)
+    expect(arHtml).toMatch(/<div[^>]*role="listbox"[^>]*data-testid="settings-search-results"/)
     expect(arHtml).toContain('data-testid="settings-search-result-domain-company"')
+    expect(arHtml).toContain('role="option"')
     expect(arHtml).toContain('liwan-icon-tile liwan-icon-tile--sm')
     expect(arHtml).toContain('data-tint="ink"')
 
@@ -181,14 +185,27 @@ describe('SettingsSearch', () => {
     expect(enHtml).toContain('data-tint="coral"')
   })
 
-  it('enforces capability isolation and R8 non_saas hiding for billing and mail domain', async () => {
-    // Employee without HR capability never sees HR results.
+  it('uses role="status" (never role="listbox") for empty results and enforces capability + R8 isolation', async () => {
+    // Employee without HR capability never sees HR results; empty state renders role="status", not role="listbox".
     const limitedHtml = await renderSearch({
       identity: { capabilities: ['settings.company.read'] },
       query: 'leave policies',
     })
+    expect(limitedHtml).toMatch(/<input[^>]*role="combobox"[^>]*aria-expanded="false"/)
+    expect(limitedHtml).not.toContain('aria-controls=')
+    expect(limitedHtml).not.toContain('aria-activedescendant=')
+    expect(limitedHtml).toMatch(/<div[^>]*role="status"[^>]*data-testid="settings-search-results"/)
+    expect(limitedHtml).not.toContain('role="listbox"')
     expect(limitedHtml).toContain('data-testid="settings-search-empty"')
     expect(limitedHtml).not.toContain('settings-search-result-part-hr-leave')
+
+    // settings.company.read alone never surfaces the Messaging domain in search.
+    const companyOnlyMessaging = await renderSearch({
+      identity: { capabilities: ['settings.company.read'] },
+      query: 'الرسائل والتواصل',
+    })
+    expect(companyOnlyMessaging).toContain('data-testid="settings-search-empty"')
+    expect(companyOnlyMessaging).not.toContain('settings-search-result-domain-messaging')
 
     // non_saas: neither billing nor mail domain appear in search results.
     const nonSaasBilling = await renderSearch({ identity: adminIdentity, query: 'الفواتير' })

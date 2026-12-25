@@ -600,12 +600,6 @@
         "apps": "Applications"
       },
       "common": {
-        "open": "Open",
-        "manage": "Manage",
-        "configured": "Configured",
-        "enabled": "Enabled",
-        "disabled": "Disabled",
-        "backToDomain": "Back to {domain}",
         "branchIsolationTitle": "Branch data isolation by application",
         "branchIsolationDescription": "Choose which sensitive applications require explicit delegation instead of inheriting general branch access.",
         "auditSectionTitle": "Audit logs across the platform",
@@ -718,12 +712,7 @@
       },
       "billing": {
         "title": "Subscription & Billing",
-        "description": "Current plan, usage, branches, and invoices.",
-        "tabs": {
-          "plan": "Plan & Usage",
-          "invoices": "Invoices",
-          "settings": "Settings"
-        }
+        "description": "Current plan, usage, branches, and invoices."
       },
       "finance": {
         "title": "Finance",
@@ -757,8 +746,7 @@
         "description": "Customer messaging channels, routing, SLAs, and helpdesk.",
         "tabs": {
           "inbox": "Customer Messaging",
-          "helpdesk": "Helpdesk",
-          "settings": "Settings"
+          "helpdesk": "Helpdesk"
         }
       },
       "telephony-appointments": {

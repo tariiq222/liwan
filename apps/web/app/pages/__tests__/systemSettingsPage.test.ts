@@ -3,6 +3,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { canReach, type AccessIdentity } from '../../utils/accessPolicy'
+import { visibleSettingsPages } from '../../composables/nav/shellModules'
 
 const file = resolve(import.meta.dirname, '../settings/system.vue')
 const section = (tag: string) => Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h(tag, attrs, [slots.actions?.(), slots.default?.()]) })
@@ -56,7 +57,7 @@ function render({
   storage = query(),
   list = query(),
   maintenance = query(),
-  visibleParts = ['storage', 'export', 'maintenance'],
+  visibleParts = ['storage', 'export', 'maintenance', 'audit'],
   identity = { id: 1, company: { id: 1 }, tz: 'Asia/Riyadh', capabilities: [] } as AccessIdentity & { id: number; company: { id: number }; tz: string },
   path = '/settings/system',
   routeQuery = {} as Record<string, string>,
@@ -186,5 +187,36 @@ describe('settings system page summaries and tabs', () => {
     const subPageHtml = await render({ path: '/settings/system/storage' })
     expect(subPageHtml).toContain('data-testid="nuxt-page"')
     expect(subPageHtml).not.toContain('data-testid="page-header"')
+  })
+
+  it('lands audit-only roles directly on the audit tab with real visibleSettingsPages parts', async () => {
+    const accessAuditIdentity = { id: 1, company: { id: 1 }, tz: 'Asia/Riyadh', capabilities: ['access.audit.read'] }
+    const accessParts = visibleSettingsPages(accessAuditIdentity).find(({ page }) => page.id === 'system')?.parts.map(part => part.id) ?? []
+    expect(accessParts).toEqual(['audit'])
+    const accessHtml = await render({ identity: accessAuditIdentity, visibleParts: accessParts })
+    expect(accessHtml).not.toContain('data-testid="forbidden"')
+    expect(accessHtml).not.toContain('data-testid="route-tabs"')
+    expect(accessHtml).not.toContain('data-testid="system-tab-storage"')
+    expect(accessHtml).not.toContain('data-testid="system-tab-settings"')
+    expect(accessHtml).toContain('data-testid="system-tab-audit"')
+    expect(accessHtml).toContain('data-testid="system-audit-access-log"')
+    expect(accessHtml).not.toContain('data-testid="system-audit-finance"')
+    expect(accessHtml).not.toContain('data-testid="system-audit-hr"')
+
+    const financeAuditIdentity = {
+      id: 1, company: { id: 1 }, tz: 'Asia/Riyadh',
+      capabilities: ['finance.audit.read'],
+      platform: { readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
+    }
+    const financeParts = visibleSettingsPages(financeAuditIdentity).find(({ page }) => page.id === 'system')?.parts.map(part => part.id) ?? []
+    expect(financeParts).toEqual(['audit'])
+    const financeHtml = await render({ identity: financeAuditIdentity, visibleParts: financeParts })
+    expect(financeHtml).not.toContain('data-testid="forbidden"')
+    expect(financeHtml).toContain('data-testid="system-tab-audit"')
+    expect(financeHtml).toContain('data-testid="system-audit-finance"')
+    expect(financeHtml).not.toContain('data-testid="system-audit-access-log"')
+
+    const noAccessHtml = await render({ identity: { id: 1, company: { id: 1 }, tz: 'Asia/Riyadh', capabilities: [] }, visibleParts: [] })
+    expect(noAccessHtml).toContain('data-testid="forbidden"')
   })
 })
