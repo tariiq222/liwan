@@ -824,7 +824,7 @@ Each run writes the tenant's duration, `database_bytes` (the encrypted database 
 run) and `object_bytes` (the total size of all the tenant's objects at the last capture, not what the run copied) to
 `<work-root>/tenant-runs/<tenant>.json` (the latest run only; records of tenants no longer in the registry are removed);
 `python3 -B -m deploy.backup status --record <drill record> --work-root <work root>` lists them under `tenant_runs`, so a growing capture time
-shows before it fills the hour between two runs.
+shows before a whole run outgrows the 30 minutes between two starts.
 
 Run capture from this checkout with the repository's Node version on PATH. The CLI
 uses the tenant's published registry binding to derive the database and filestore.
@@ -1420,7 +1420,7 @@ back, not refunded automatically.
 | RPO | Decided: 1 hour. Proven by a drill only when the drill record exists. |
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |
 | Compose volume export procedure | Not implemented; operator must present host paths. |
-| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). Hourly full snapshots can exceed the one-hour target during upload. Monitor measured gaps. |
+| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). Full snapshots start every 30 minutes; a run that takes longer than that loses the next start and can exceed the one-hour target. Monitor measured gaps. |
 | Routing of the gateway reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Gateway checkout reconciliation](#gateway-checkout-reconciliation). |
 
 ## Verification of these files
