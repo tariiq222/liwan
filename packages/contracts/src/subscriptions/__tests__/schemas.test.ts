@@ -10,10 +10,14 @@ import {
   SubscriptionEditSchema,
   SubscriptionNoticeEventSchema,
   SubscriptionLineSchema,
+  SubscriptionReasonBodySchema,
   SubscriptionSchema,
   SubscriptionPullQuerySchema,
   SubscriptionPullResponseSchema,
+  SubscriptionSettleBodySchema,
+  SubscriptionSettleRefusalDetailsSchema,
   SubscriptionSnapshotSchema,
+  SubscriptionSummarySchema,
   SubscriptionUsageWriteSchema,
   SubscriptionWriteAnswerSchema,
   SubscriptionsSettingsUpdateSchema,
@@ -116,6 +120,50 @@ describe('session bodies', () => {
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly', prices: [{ product_id: 1, unit_price: 10 }] }).success).toBe(true)
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly' }).success).toBe(false)
   })
+
+  it('a manual settlement names the first and last day of the period, and no other reason body takes them', () => {
+    const body = { reason: 'cheque', period_start: '2027-02-24', period_end: '2027-03-23' }
+    expect(SubscriptionSettleBodySchema.parse(body)).toEqual(body)
+    for (const key of ['reason', 'period_start', 'period_end'] as const) {
+      const { [key]: _removed, ...rest } = body
+      expect(SubscriptionSettleBodySchema.safeParse(rest).success, key).toBe(false)
+    }
+    for (const key of ['period_start', 'period_end']) {
+      for (const value of [null, '', '2027-2-4', '2027-02-30', '2027-02-24T00:00:00Z', 20270224]) {
+        expect(SubscriptionSettleBodySchema.safeParse({ ...body, [key]: value }).success, `${key} ${value}`).toBe(false)
+      }
+    }
+    expect(SubscriptionSettleBodySchema.safeParse({ ...body, amount: 700 }).success).toBe(false)
+    expect(SubscriptionReasonBodySchema.safeParse(body).success).toBe(false)
+  })
+
+  it('every refusal of a manual settlement names the requested period and the one it would cover', () => {
+    const details = {
+      reason: 'period_changed', requested_period_start: '2027-01-24', requested_period_end: '2027-02-23',
+      period_start: '2027-02-24', period_end: '2027-03-23',
+    }
+    for (const reason of ['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed']) {
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason }).success, reason).toBe(true)
+    }
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason: 'ended' }).success).toBe(false)
+    const none = { ...details, period_start: null, period_end: null }
+    for (const reason of ['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch']) {
+      expect(SubscriptionSettleRefusalDetailsSchema.parse({ ...none, reason })).toEqual({ ...none, reason })
+      for (const key of ['period_start', 'period_end']) {
+        expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason, [key]: null }).success, `${reason} ${key}`).toBe(false)
+      }
+    }
+    for (const nulls of [none, { ...details, period_start: null }, { ...details, period_end: null }]) {
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse(nulls).success).toBe(false)
+    }
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...none, reason: 'nothing_due', extra: 1 }).success).toBe(false)
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, requested_period_start: null }).success).toBe(false)
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, extra: 1 }).success).toBe(false)
+    for (const key of Object.keys(details)) {
+      const { [key as keyof typeof details]: _removed, ...rest } = details
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse(rest).success, key).toBe(false)
+    }
+  })
 })
 
 describe('the session record', () => {
@@ -134,6 +182,15 @@ describe('the session record', () => {
       expect(field.safeParse('2027-01-10T09:00:00Z').success).toBe(true)
       expect(field.safeParse('2027-01-10').success).toBe(false)
     }
+  })
+
+  it('carries the period a manual settlement acts on, in the detail alone', () => {
+    const field = SubscriptionSchema.shape.settle_period
+    expect(field.safeParse({ period_start: '2027-02-24', period_end: '2027-03-23' }).success).toBe(true)
+    expect(field.safeParse(null).success).toBe(true)
+    expect(field.safeParse(undefined).success).toBe(false)
+    expect(field.safeParse({ period_start: '2027-02-24' }).success).toBe(false)
+    expect(Object.keys(SubscriptionSummarySchema.shape)).not.toContain('settle_period')
   })
 
   it('names the nineteen events a seller\'s bell can carry', () => {

@@ -22,6 +22,7 @@ from odoo.addons.liwan_subscriptions.serializers.parsing import (
     parse_founding_end,
     parse_reason,
     parse_set_lines,
+    parse_settle,
 )
 from odoo.addons.liwan_subscriptions.serializers.subscription import (
     dump_log_row,
@@ -131,14 +132,16 @@ class SubscriptionsController(http.Controller):
     @requires_feature(FEATURE, operation='write')
     @requires_capability(ACTIVATE)
     def activate(self, subscription_id, **payload):
-        return dump_subscription(_subscription(subscription_id)._liwan_manual_settle(parse_reason(payload), 'activate'))
+        start, end, reason = parse_settle(payload)
+        return dump_subscription(_subscription(subscription_id)._liwan_manual_settle(reason, 'activate', start, end))
 
     @http.route(f'{ITEM}/cover', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature(FEATURE, operation='write')
     @requires_capability(ACTIVATE)
     def cover(self, subscription_id, **payload):
-        return dump_subscription(_subscription(subscription_id)._liwan_manual_settle(parse_reason(payload), 'cover'))
+        start, end, reason = parse_settle(payload)
+        return dump_subscription(_subscription(subscription_id)._liwan_manual_settle(reason, 'cover', start, end))
 
     @http.route(f'{ITEM}/end', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

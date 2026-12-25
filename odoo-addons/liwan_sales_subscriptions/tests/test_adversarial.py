@@ -17,7 +17,12 @@ from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
 from odoo.addons.liwan_sales.tests.common import FAKE_PDF, Scope
 from odoo.addons.liwan_sales.tests.payment_common import ORDERS, PUBLIC
-from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE, SUBSCRIPTIONS
+from odoo.addons.liwan_subscriptions.tests.common import (
+    MANAGER_ROLE,
+    SUBSCRIPTIONS,
+    billing_period,
+    period_json,
+)
 
 REFUNDER_KEYS = [
     'sales.read', 'sales.quotations.manage', 'sales.orders.confirm', 'sales.documents.assign', 'payments.orders.read',
@@ -716,7 +721,9 @@ class TestAdversarialRefundClock(FailedDeliveryMoves, DealMoves, DealCase):
                 if marked_first:
                     self.assertTrue(self.clock_at(subscription, HOURS))
                 self.today = subscription.founding_ends_on + timedelta(days=1)
-                self.ask(self.boss, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/activate', {'reason': 'the rest at the counter'})
+                self.ask(self.boss, 'POST', f'{SUBSCRIPTIONS}/{subscription.id}/activate', {
+                    'reason': 'the rest at the counter', **period_json(billing_period(subscription.founding_ends_on)),
+                })
                 self.env.invalidate_all()
                 self.assertEqual(
                     (subscription.status, subscription.charge_ids.settlement, move.amount_residual), ('active', 'manual', 150.0),
