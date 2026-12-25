@@ -14,7 +14,11 @@ from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.models import credit_limit as f_cl
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 from odoo.addons.liwan_payments.models.order_service import OrderHeld
-from odoo.addons.liwan_payments.tests.receipt_common import LOGGER, ReceiptMoves
+from odoo.addons.liwan_payments.tests.receipt_common import (
+    LOGGER,
+    RECEIPT_LOGGER,
+    ReceiptMoves,
+)
 from odoo.addons.liwan_sales.models.sale_order import ConfirmationHeld
 from odoo.addons.liwan_sales_finance.models import credit_limit as sf_cl
 
@@ -728,6 +732,26 @@ class TestExemptPaidCreditLimit(ReceiptMoves, GatewayBillingCase):
         self.assertEqual((order.state, tx.liwan_invoice_cause, tx.invoice_ids), ('sale', False, invoice))
         self.assertEqual((invoice.state, invoice.amount_total, invoice.amount_residual), ('posted', 34.5, 0.0))
         self.assertEqual(self._payer_status(order), 'paid')
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_deposit_of_a_staff_quotation_captured_above_the_limit_confirms_it_once_the_limit_is_raised(self):
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        order = self.staff_order(percent=0.3)
+        partner = order.partner_id.with_company(self.fin)
+        partner.write({'credit_limit': 5000.0})
+        reference = self.start_checkout(order).reference
+        partner.write({'credit_limit': 10.0})
+        tx = self.settle(30.0, reference)
+        order.invalidate_recordset()
+        self.assert_recorded(tx, 30.0)
+        self.assertEqual((order.state, tx.liwan_invoice_cause, self._payer_status(order)), ('sent', 'order_held', 'not_payable'))
+        self.finish_due()
+        self.assertEqual((order.state, tx.liwan_invoice_cause), ('sent', 'order_held'))
+        partner.write({'credit_limit': 5000.0})
+        self.finish_due()
+        invoice = order.invoice_ids
+        self.assertEqual((order.state, tx.liwan_invoice_cause, tx.invoice_ids), ('sale', False, invoice))
+        self.assertEqual((invoice.state, invoice.amount_total, invoice.amount_residual), ('posted', 30.0, 0.0))
 
     def test_the_rest_paid_after_the_contact_left_exempts_before_it_is_recorded(self):
         _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)

@@ -1,8 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import timedelta
+
 from odoo import Command, fields
 from odoo.exceptions import UserError
 
 LOGGER = 'odoo.addons.liwan_payments.models.payment_transaction'
+# What a refused step after the capture is logged by.
+RECEIPT_LOGGER = 'odoo.addons.liwan_payments.models.payment_receipt'
 
 
 class ReceiptMoves:
@@ -35,7 +39,11 @@ class ReceiptMoves:
         return self.refuse('account.move', 'action_post', lambda moves: any(move.is_invoice() for move in moves))
 
     def finish_due(self):
-        """Run the cron once; its commits are no-ops inside the test transaction."""
+        """Run the cron an hour after the last run; its commits are no-ops inside the test transaction."""
+        earlier = fields.Datetime.now() - timedelta(hours=1)
+        self.env['payment.transaction'].search([
+            ('liwan_invoice_tried_at', '>', earlier), '|', ('liwan_invoice_cause', '!=', False), ('is_post_processed', '=', False),
+        ]).liwan_invoice_tried_at = earlier
         self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
         self.env['liwan.payments.service']._liwan_cron_finish_due_invoices()
         self.env.invalidate_all()

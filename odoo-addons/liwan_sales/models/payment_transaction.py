@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
 
-from .sale_order import ConfirmationHeld
+from .sale_order import QUOTATION_STATES, ConfirmationHeld
 
 ORDER_HELD = 'order_held'
 
@@ -34,6 +34,14 @@ class PaymentTransaction(models.Model):
             order._liwan_mail_confirmed()
         else:
             super()._liwan_mail_confirmation(orders)
+
+    def _liwan_after_receipt(self):
+        """The payment a quotation asked for is the customer's acceptance, also when its confirmation was refused: the refusal
+        undid the record of it."""
+        super()._liwan_after_receipt()
+        order = self._liwan_staff_order()
+        if order.state in QUOTATION_STATES and order._liwan_reached() and not order._liwan_held_reason():
+            order._liwan_record_payment_answer()
 
     def _liwan_make_order_invoices(self):
         """Bill a staff order once, through the Sales billing plan instead of stock's automatic invoicing.

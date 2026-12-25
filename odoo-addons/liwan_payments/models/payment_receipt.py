@@ -9,7 +9,7 @@ from odoo import Command, fields, models
 from odoo.exceptions import AccessError, ConcurrencyError, LockError
 
 from .order_service import OPEN_STATES
-from .sale_order import MAIL_AFTER_CONFIRMATION
+from .sale_order import FOLLOW_UP, MAIL_AFTER_CONFIRMATION
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 _logger = logging.getLogger(__name__)
@@ -18,13 +18,16 @@ _logger = logging.getLogger(__name__)
 class PaymentTransaction(models.Model):
     _inherit = 'payment.transaction'
 
-    # Why what this recorded receipt is owed was not made yet: the confirmation of its order or its invoice. Empty when
-    # nothing waits. ``pending`` was not tried yet, or could not be tried where the payment arrived. Other addons add theirs.
+    # Why what this recorded receipt is owed was not done yet: the confirmation of its order, its invoice, or what listens to it.
+    # Empty when nothing waits. ``pending`` was not tried yet, or could not be tried where the payment arrived. Other addons add theirs.
     liwan_invoice_cause = fields.Selection(
-        [('pending', "Not tried yet"), ('order_refused', "The order could not be confirmed"), ('other', "Refused")],
+        [
+            ('pending', "Not tried yet"), ('order_refused', "The order could not be confirmed"),
+            (FOLLOW_UP, "What follows the payment was refused"), ('other', "Refused"),
+        ],
         copy=False, readonly=True, index='btree_not_null',
     )
-    # When a run last tried to finish this receipt: each run takes the longest untried first.
+    # When a run last tried to finish this receipt: each run takes the longest untried first. Empty while nobody tried.
     liwan_invoice_tried_at = fields.Datetime(copy=False, readonly=True)
 
     def _post_process(self):
@@ -32,12 +35,11 @@ class PaymentTransaction(models.Model):
         fresh = self.filtered(lambda tx: tx._liwan_is_receipt() and not tx.is_post_processed)
         # The order rows first, then the transactions: the order every finish takes them in.
         fresh.sale_order_ids._liwan_take()
-        unconfirmed = fresh.sale_order_ids.filtered(lambda order: order.state in OPEN_STATES)
         super()._post_process()
         for tx in fresh:
             for order in tx.sale_order_ids:
                 order._liwan_due_receipts()._liwan_wait(tx.liwan_invoice_cause or 'pending')
-            tx._liwan_tell_recorded((tx.sale_order_ids & unconfirmed).filtered(lambda order: order.state == 'sale'))
+            tx._liwan_tell_recorded()
 
     # ---- the steps of recording ----
 
@@ -95,17 +97,23 @@ class PaymentTransaction(models.Model):
         except Exception as error:  # noqa: BLE001 - whatever was refused, the payment entry stays
             if getattr(error, 'status', None) == 409:
                 raise
-            # The class only: a message can name the customer.
-            _logger.error('A step after the capture of payment transaction %s was refused (%s); the payment stays', self.reference, type(error).__name__)
+            # The class only: a message can name the customer. What was refused before is known: it is no new error.
+            level = logging.WARNING if self.liwan_invoice_cause not in (False, 'pending') else logging.ERROR
+            _logger.log(level, 'A step after the capture of payment transaction %s was refused (%s); the payment stays', self.reference, type(error).__name__)
             return None, error
 
     def _liwan_wait(self, cause):
         """Leave ``cause`` on these receipts: they wait for the finishing cron, which runs now for a ``pending`` one."""
         if not self:
             return
-        self.write({'liwan_invoice_cause': cause, 'liwan_invoice_tried_at': fields.Datetime.now()})
-        if cause == 'pending':
-            self.env['liwan.payments.service']._liwan_retry_due_invoices()
+        pending = cause == 'pending'
+        self.write({'liwan_invoice_cause': cause, 'liwan_invoice_tried_at': False if pending else fields.Datetime.now()})
+        if pending:
+            self.env['liwan.payments.service']._liwan_finish_soon()
+
+    def _liwan_stop_waiting(self):
+        """Nothing is owed to these receipts any more. The moment is kept: the late invoices of a finished receipt are mailed by it."""
+        self.write({'liwan_invoice_cause': False, 'liwan_invoice_tried_at': fields.Datetime.now()})
 
     def _liwan_confirm_paid_order(self):
         """Confirm the order this payment paid for; the orders it confirmed. An application takes its own orders over."""
@@ -120,8 +128,16 @@ class PaymentTransaction(models.Model):
     def _liwan_make_order_invoices(self):
         """Make and post what the order owes this payment. An application takes its own orders over."""
         self.ensure_one()
+        self._liwan_make_if_owed(lambda _owed: super(PaymentTransaction, self)._invoice_sale_orders())
+
+    def _liwan_make_if_owed(self, make):
+        """Run ``make`` with what the order owes an invoice for, then post what it made: the one step every invoice of an online
+        order goes through. Nothing is made of an order that owes none (``sale.order._liwan_invoice_owed``)."""
+        owed = min(order._liwan_invoice_owed() for order in self.sale_order_ids)
+        if self.currency_id.compare_amounts(owed, 0.0) <= 0:
+            return
         known = self.invoice_ids
-        super()._invoice_sale_orders()
+        make(owed)
         self._liwan_post_made_invoices(known)
 
     def _liwan_post_made_invoices(self, known):
@@ -136,14 +152,18 @@ class PaymentTransaction(models.Model):
             invoice.transaction_ids = self if invoice._is_downpayment() else self | earlier
             self.env['liwan.payments.service']._liwan_post_order_documents(self.sale_order_ids, invoice)
 
-    def _liwan_after_receipt(self, confirmed):
-        """Extension point: this payment is recorded, and it just confirmed the orders ``confirmed``. It may run again."""
+    def _liwan_after_receipt(self):
+        """Extension point: this payment is recorded. It runs again: after a refusal, and when the order is confirmed or finished."""
 
-    def _liwan_tell_recorded(self, confirmed):
-        """Run what listens to a recorded payment. A refusal while the money is still open on a confirmed order is retried."""
-        _told, error = self._liwan_attempt(lambda: self._liwan_after_receipt(confirmed))
-        if error and self._liwan_awaits_invoice() and 'sale' in self.sale_order_ids.mapped('state'):
-            self._liwan_wait(self.env['liwan.payments.service']._liwan_invoice_cause_of(error))
+    def _liwan_tell_recorded(self):
+        """Run what listens to this recorded payment. A refusal is retried while the payment holds money, also once the order is
+        cancelled; an order that is still open is told again with its confirmation."""
+        _told, error = self._liwan_attempt(self._liwan_after_receipt)
+        holds_money = self.currency_id.compare_amounts(self._liwan_net_amount(), 0.0) > 0
+        if error and holds_money and self.sale_order_ids.filtered(lambda order: order.state not in OPEN_STATES):
+            self._liwan_wait(FOLLOW_UP)
+        elif self.liwan_invoice_cause == FOLLOW_UP:
+            self._liwan_stop_waiting()
 
     # ---- finishing a recorded receipt ----
 
@@ -174,23 +194,22 @@ class PaymentTransaction(models.Model):
 
     def _liwan_make_due_invoice(self):
         """Make and post the invoice this recorded receipt waits for: a deposit invoice, or the final one when the receipts
-        up to this one pay the order whole. A draft of the order is someone's work in progress: nothing is made beside it."""
+        up to this one pay the order whole."""
         self.ensure_one()
-        order = self.sale_order_ids.with_company(self.sale_order_ids.company_id)
-        if order.invoice_ids.filtered(lambda move: move.state == 'draft'):
-            return
+        order = self.sale_order_ids
         paid = sum(receipt._liwan_net_amount() for receipt in order._liwan_receipts() if receipt.id <= self.id)
         if self.currency_id.compare_amounts(paid, order.amount_total) >= 0:
             self._liwan_make_order_invoices()
-            return
-        amount = min(self._liwan_net_amount(), order._liwan_invoice_owed())
-        if self.currency_id.compare_amounts(amount, 0.0) <= 0:
-            return
-        known = self.invoice_ids
+        else:
+            self._liwan_make_if_owed(self._liwan_draft_deposit)
+
+    def _liwan_draft_deposit(self, owed):
+        """Draft the deposit invoice of this recorded receipt, for no more than the order owes."""
+        order = self.sale_order_ids.with_company(self.sale_order_ids.company_id)
+        amount = min(self._liwan_net_amount(), owed)
         deposit = order.with_context(downpayment_fixed_amount=amount)._generate_downpayment_invoices()
         deposit._portal_ensure_token()
         self.invoice_ids |= deposit
-        self._liwan_post_made_invoices(known)
 
     def _liwan_stamp_try(self):
         """Stamp the start of a try of this receipt; False when another transaction holds it, which leaves it to that one."""

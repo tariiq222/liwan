@@ -197,6 +197,9 @@
         "label": "Invoice when paid",
         "hint": "The invoice is created and posted once payment is confirmed. It applies to the whole account, not one company."
       },
+      "errors": {
+        "invoiceWhenPaidRequired": "Invoice when paid cannot be turned off while a company in this account is registered for VAT, because every payment it receives needs a tax invoice."
+      },
       "saved": "The order settings were saved",
       "systemAdminLinks": {
         "label": "Payment links for system administrators",

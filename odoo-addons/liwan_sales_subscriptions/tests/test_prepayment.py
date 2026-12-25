@@ -87,9 +87,9 @@ class TestPrepayment(ReceiptMoves, DealCase):
         tx = self.pay(order, 300.0)
         subscription = self.opened(order)
         self.assert_recorded(tx, 300.0)
-        self.assertEqual((self.left(subscription), tx.liwan_invoice_cause), (0.0, 'other'))
+        self.assertEqual((self.left(subscription), tx.liwan_invoice_cause), (0.0, 'follow_up'))
         self.finish_due()
-        self.assertEqual((self.left(subscription), tx.liwan_invoice_cause), (0.0, 'other'))
+        self.assertEqual((self.left(subscription), tx.liwan_invoice_cause), (0.0, 'follow_up'))
         refusal['on'] = False
         self.finish_due()
         self.assertEqual((self.left(subscription), tx.liwan_invoice_cause), (300.0, False))

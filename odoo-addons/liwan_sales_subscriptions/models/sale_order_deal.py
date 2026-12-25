@@ -144,6 +144,10 @@ class SaleOrder(models.Model):
             return {'reason': error.details['reason'], 'message': error.message}
         return None
 
+    def _liwan_confirmation_held(self):
+        """Also while its subscription could not open: no payment of it is offered then."""
+        return super()._liwan_confirmation_held() or bool(self._liwan_subscription_problem())
+
     def _liwan_open_subscription(self):
         """Open the subscription of this order, just confirmed in the same transaction; nothing when it has one. The person
         who confirms creates it when they hold ``subscriptions.manage``, else the salesperson. A refusal is a

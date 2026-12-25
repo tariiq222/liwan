@@ -17,6 +17,8 @@ _logger = logging.getLogger(__name__)
 PAY_PATH = '/pay/order/%s'
 # Context key of a confirmation by payment: its e-mail is sent by ``_liwan_mail_confirmation`` once it can not be undone.
 MAIL_AFTER_CONFIRMATION = 'liwan_payments_mail_after_confirmation'
+# The cause of a receipt whose listeners refused it (``payment.transaction._liwan_after_receipt``).
+FOLLOW_UP = 'follow_up'
 
 
 class SaleOrder(models.Model):
@@ -159,7 +161,11 @@ class SaleOrder(models.Model):
         ).sorted('id')
 
     def _liwan_invoice_owed(self):
-        """What this order received and must invoice, less what it invoiced and has not credited."""
+        """What this order received and must invoice, less what it invoiced and has not credited.
+
+        Extension point: every step of this service that makes an invoice of an order asks it first, at the payment and in the
+        cron. An addon that invoices its orders itself answers zero for them: the money is recorded and stays open.
+        """
         self.ensure_one()
         kept = self.liwan_retained_amount if self.state == 'cancel' else self.amount_total
         return self.currency_id.round(min(self._liwan_net_received(), kept) - self._liwan_open_invoiced())
@@ -169,7 +175,8 @@ class SaleOrder(models.Model):
         self.ensure_one()
         if self.state != 'sale':
             return None
-        if self.transaction_ids.filtered('liwan_invoice_cause'):
+        waiting = self.transaction_ids.filtered(lambda tx: tx.liwan_invoice_cause not in (False, FOLLOW_UP))
+        if waiting and self.currency_id.compare_amounts(self._liwan_invoice_owed(), 0.0) > 0:
             return 'preparing'
         return 'issued' if self.invoice_ids.filtered(lambda move: move.state == 'posted' and move.move_type == 'out_invoice') else None
 
@@ -189,14 +196,16 @@ class SaleOrder(models.Model):
             lambda tx: tx._liwan_is_receipt() and tx.payment_id and tx.sale_order_ids == self,
         ).sorted('id')
 
-    def _liwan_due_receipts(self):
-        """The open receipts of this confirmed online order that nothing waits for yet, although the order owes an invoice or
-        one of its invoices is unpaid. A draft of the order is someone's work in progress, so nothing is due beside it."""
+    def _liwan_invoices_receipts(self):
+        """Extension point: whether each receipt of this order gets its invoice here, as those of an online order do."""
         self.ensure_one()
-        if (
-            self.state != 'sale' or not self.liwan_payment_deadline or self.invoice_ids.filtered(lambda move: move.state == 'draft')
-            or not self.env['liwan.payments.settings']._liwan_invoices_when_paid()
-        ):
+        return bool(self.liwan_payment_deadline)
+
+    def _liwan_due_receipts(self):
+        """The open receipts of this confirmed order that nothing waits for yet, although the order owes an invoice or one of its
+        invoices is unpaid."""
+        self.ensure_one()
+        if self.state != 'sale' or not self._liwan_invoices_receipts() or not self.env['liwan.payments.settings']._liwan_invoices_when_paid():
             return self.env['payment.transaction']
         waiting = self._liwan_receipts().filtered(lambda tx: not tx.liwan_invoice_cause and tx._liwan_awaits_invoice())
         owes = waiting and (self.currency_id.compare_amounts(self._liwan_invoice_owed(), 0.0) > 0 or self._liwan_unpaid_invoices())
@@ -208,7 +217,7 @@ class SaleOrder(models.Model):
         return super()._send_order_confirmation_mail()
 
     def _action_cancel(self):
-        """A cancelled order owes no invoice: its receipts stop waiting."""
+        """A cancelled order owes no invoice: its receipts stop waiting for one."""
         result = super()._action_cancel()
         self._liwan_drop_causes()
         return result

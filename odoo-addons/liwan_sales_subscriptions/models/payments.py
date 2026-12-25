@@ -24,10 +24,10 @@ class AccountPayment(models.Model):
 class PaymentTransaction(models.Model):
     _inherit = 'payment.transaction'
 
-    def _liwan_after_receipt(self, confirmed):
+    def _liwan_after_receipt(self):
         """Hand the recorded payment to the subscription its order opened: the order is confirmed before stock creates the
         payment, so the opening itself found none."""
-        super()._liwan_after_receipt(confirmed)
+        super()._liwan_after_receipt()
         for order in self.sale_order_ids:
             order._liwan_prepay_subscription()
 

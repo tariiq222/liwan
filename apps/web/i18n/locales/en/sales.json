@@ -536,7 +536,7 @@
       },
       "attention": {
         "title": "A payment needs attention",
-        "payment_not_recorded": "Money was received but was not recorded on the order. Check it in payments.",
+        "payment_not_recorded": "Money was received but is not recorded on the order, or its invoice is still waiting. Check it in payments.",
         "payment_reversed": "A payment that counted toward confirming the order was voided, so the order now holds less than it asked. Check it in payments.",
         "payment_awaits_confirmation": "The required amount arrived and the quotation is waiting to be confirmed. Confirm the order to complete it."
       }

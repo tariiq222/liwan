@@ -200,6 +200,33 @@ class TestFinanceReceipts(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
         invoice.action_post()
         self.assertEqual((invoice.amount_residual, self.left_open(tx)), (0.0, 0.0))
 
+    @mute_logger(LOGGER)
+    def test_the_refund_of_a_receipt_whose_staff_draft_was_cancelled_with_the_order_is_recorded(self):
+        order = self.online_order()
+        tx = self.pay(order, 115.0)
+        self.assert_waiting(order, tx, 115.0)
+        order._force_lines_to_invoice_policy_order()
+        draft = order._create_invoices(final=True)
+        tx.invoice_ids |= draft
+        service = self.env['liwan.payments.service']
+        service._liwan_request_cancel(order)
+        self.assertEqual((order.state, draft.state, tx.invoice_ids, order.liwan_refund_due_amount), ('cancel', 'cancel', draft, 115.0))
+        refunder = self.user_with('receipt_refunder', ['payments.orders.read', 'payments.refund'])
+        refund = service.with_user(refunder)._liwan_record_refund(order, 115.0, 'FIN-R-1').sudo()
+        self.assertEqual((refund.payment_id.amount, refund.payment_id.payment_type, order.liwan_refund_due_amount), (115.0, 'outbound', 0.0))
+
+    def test_a_refund_is_refused_while_an_invoice_of_its_payment_is_a_draft(self):
+        self.sale_journal.edi_format_ids = False
+        invoice = self.make_move()
+        tx = self.receipt(invoice.amount_total, invoice_ids=[Command.set(invoice.ids)])
+        tx._post_process()
+        invoice.button_draft()
+        refund = tx._create_child_transaction(tx.amount, is_refund=True)
+        refund._set_done()
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            refund._post_process()
+        self.assertFalse(refund.payment_id)
+
     def test_a_refund_still_waits_for_its_credit_note(self):
         self.sale_journal.edi_format_ids = False
         invoice = self.make_move()

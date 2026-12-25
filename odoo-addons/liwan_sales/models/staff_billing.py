@@ -97,6 +97,15 @@ class SaleOrder(models.Model):
             'to_invoice': money(to_invoice), 'paid': money(max(paid, 0.0)),
         }
 
+    def _liwan_invoice_owed(self):
+        """A staff order follows its billing plan: it owes the room the plan has, whatever the gateway received of it, since
+        finance may have billed it, and been paid, another way."""
+        return self._liwan_invoice_figures()['to_invoice'] if self.liwan_staff_document else super()._liwan_invoice_owed()
+
+    def _liwan_invoices_receipts(self):
+        """The receipts of a staff order are billed by its plan, one that came before the confirmation included."""
+        return self.liwan_staff_document or super()._liwan_invoices_receipts()
+
     def _liwan_open_receivables(self, currency):
         """The posted customer invoices of this order that still owe something, in ``currency``, oldest first.
 
@@ -202,7 +211,7 @@ class LiwanSalesBilling(models.AbstractModel):
     def _liwan_settle(self, transactions):
         """Bill each staff order of ``transactions`` once for the receipt that just settled it.
 
-        The stock invoicing hook of ``payment.transaction._invoice_sale_orders`` calls it (with ``sale.automatic_invoice``
+        The invoicing hook ``payment.transaction._liwan_make_order_invoices`` calls it (with ``sale.automatic_invoice``
         on) instead of stock's own decision for these orders, which bills again what an invoice already carries. The order
         row is locked before any figure is read, then its invoices in id order. The receipt settles the posted
         receivables first; a draft invoice reserves its amount and is left as it is; what is left uncovered may become a
@@ -225,7 +234,7 @@ class LiwanSalesBilling(models.AbstractModel):
         if currency.compare_amounts(receipt, 0.0) <= 0:
             return self.env['account.move']
         invoices, uncovered = self._liwan_settle_receivables(order, transaction, receipt)
-        room = order._liwan_invoice_figures()['to_invoice']
+        room = order._liwan_invoice_owed()
         if currency.compare_amounts(room, 0.0) <= 0:
             # A draft invoice claims the room; linking it would post an invoice finance has not reviewed, so the
             # receipt stays unapplied until finance posts that invoice and reconciles it there.

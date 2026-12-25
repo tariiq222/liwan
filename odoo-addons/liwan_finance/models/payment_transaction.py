@@ -73,9 +73,14 @@ class PaymentTransaction(models.Model):
     )
 
     def _liwan_check_collection(self, *, refund_links=()):
+        """Refuse to settle on a document that is not posted, except the new credit notes a refund was given (``refund_links``),
+        which are returned. A refund gives money back whatever became of the invoices of its payment: a cancelled one is
+        no obstacle, a draft of them still is."""
         credits = set()
         for tx in self:
-            for invoice in tx.invoice_ids | tx.source_transaction_id.invoice_ids:
+            paid = tx.source_transaction_id.invoice_ids
+            cancelled = paid.filtered(lambda move: move.state == 'cancel') if tx.operation == 'refund' else paid.browse()
+            for invoice in (tx.invoice_ids | paid) - cancelled:
                 if invoice.company_id == tx.company_id:
                     if invoice.state == 'posted':
                         continue

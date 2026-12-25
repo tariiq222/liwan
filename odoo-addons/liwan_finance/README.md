@@ -988,7 +988,8 @@ requires a new approval. Payroll documents are resumed only through the originat
 Recording a completed gateway refund requires `payments.refund` in the order's company. The refund service locks
 the order and checks the amount and replay rules before generating any credits. Only those new credit notes linked
 to its completed refund children use that authorization instead of manual invoice posting and approval. Accounting
-locks, VAT and ZATCA checks still apply. A gateway callback cannot adopt a draft invoice or a manual credit note.
+locks, VAT and ZATCA checks still apply. A gateway callback cannot adopt a draft invoice or a manual credit note. A refund is
+recorded although an invoice of its payment was cancelled; one that is a draft again refuses it (`not_posted`).
 
 A captured gateway payment is always recorded, whatever became of the invoice it was paid for. One that was cancelled or went
 back to a draft meanwhile is never posted by the payment; the payment stays open on the customer that

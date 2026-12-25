@@ -5,6 +5,7 @@ from lxml import html
 
 from odoo import api, fields, models
 from odoo.exceptions import LockError, UserError
+from odoo.fields import Domain
 
 WAITING_STATES = ('pending', 'authorized')
 # How long a started checkout blocks another one for the same document: two open gateway pages
@@ -31,7 +32,8 @@ RECONCILE_BATCH = 50
 # 50-row batch that is the 40 recent / 10 overdue split, and it holds for any batch size.
 RECONCILE_OVERDUE_EVERY = 5
 RECONCILE_OVERDUE_INTERVAL = timedelta(hours=1)
-# A received payment not recorded on its document after this long needs a person (spec 5.2).
+# A received payment not recorded on its document after this long needs a person (spec 5.2), and so does a recorded one whose
+# order still owes it something.
 STUCK_AFTER = timedelta(hours=1)
 
 
@@ -54,6 +56,14 @@ def payment_on_its_way(transactions, now):
 def payment_stuck(transactions, now):
     """Whether money was received but has not been recorded on its document for ``STUCK_AFTER``."""
     return any(_unrecorded(tx) and tx.last_state_change < now - STUCK_AFTER for tx in transactions)
+
+
+def needs_a_person(now):
+    """The payments received more than ``STUCK_AFTER`` ago that are not recorded yet, or that still wait for the confirmation of
+    their order, its invoice or what follows them."""
+    return Domain('state', '=', 'done') & Domain('last_state_change', '<', now - STUCK_AFTER) & (
+        Domain('is_post_processed', '=', False) | Domain('liwan_invoice_cause', '!=', False)
+    )
 
 
 def awaiting_gateway(transactions, now):

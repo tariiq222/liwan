@@ -53,26 +53,41 @@ Applications take their own orders over through `_liwan_confirm_paid_order`, `_l
 
 | `liwan_invoice_cause` of a receipt | The order | What the payer reads |
 | --- | --- | --- |
-| empty | nothing waits | `paid`, invoice `issued` (null when the tenant invoices by hand) |
+| empty | nothing waits | `paid`, invoice `issued` (null when none is made: the tenant invoices by hand, or the order owes none) |
 | `pending`: not tried yet, or not by whoever brought the payment | confirmed | `paid`, invoice `preparing` |
 | `not_linked` of `liwan_finance`: the sales journal is not linked to ZATCA | confirmed | `paid`, invoice `preparing` |
-| `other`: the invoice, or what listens to the payment, was refused | confirmed | `paid`, invoice `preparing` |
+| `other`: the invoice was refused | confirmed | `paid`, invoice `preparing` |
+| `follow_up`: what listens to the payment (`_liwan_after_receipt`) refused it | confirmed, or cancelled with money due back | `paid`, invoice `issued` or null; `cancelled` |
 | `order_refused`, and `order_held` of `liwan_sales` | open until its deadline | `under_review` |
 
 The payer never reads the cause. The cron `ir_cron_finish_due_invoices` (hourly, and at once for a `pending` receipt) records
-every captured payment that has no entry yet and finishes every receipt with a cause, the longest untried first, each once a run
-and in a transaction of its own, without an age limit. Stock's own retry stops after four days; this one does not.
+every captured payment that has no entry yet and finishes every receipt with a cause, the longest untried first (a new one before
+all), each once a run and in a transaction of its own, without an age limit. Stock's own retry stops after four days; this one does
+not. A receipt tried less than `RETRY_AFTER` (55 minutes) ago rests until the next run: Odoo calls a cron again at once while records
+remain, so a backlog that only fails would never let it end. Only the first refusal of a receipt is logged as an error.
+
+`needs_attention` of an order, and its list filter, name both kinds once the money is an hour old: not recorded yet, or recorded and
+still waiting for a cause (`needs_a_person`).
 
 `liwan.payments.service._liwan_finish_order(order)` is that finish: it matches the open receipts of the order with its open
 invoices, confirms the order if it is still open, and gives each receipt that waits its invoice, the oldest first: a deposit
 invoice linked to that receipt alone, or the final one when the receipts up to it pay the order whole. The first refusal stops
 the rest and is the cause of all of them. A draft invoice of the order is someone's work in progress: nothing is posted or made
-beside it. Every recording and every finish changes the order's row first (`liwan_finish_revision`), so of two at once the second
+beside it, and the receipts keep their cause until it is posted, cancelled or deleted.
+
+An order is invoiced only for what `sale.order._liwan_invoice_owed()` answers: by default what it received and must invoice, less
+what it invoiced and has not credited. The two steps that make an invoice, at the payment and in the cron, go through
+`_liwan_make_if_owed`, which asks it. An addon that invoices its orders itself overrides it to answer zero for them: the payment is
+recorded and stays open, the order is confirmed, and nothing waits or is tried again. A staff order of `liwan_sales` answers with the
+room of its own billing plan, which asks the same question before it makes an invoice.
+
+Every recording and every finish changes the order's row first (`liwan_finish_revision`), so of two at once the second
 waits, fails serialization and runs again on what the first one left. The invoices a finish issued are mailed by the same cron
 once they may be sent, because stock mails an invoice only within two days of the payment.
 
 While the confirmation is held (`_liwan_confirmation_held`) no run tries it; the first run after it is released does. An order that
-received what it asks and is still open at its deadline is finished once more, then cancelled, and the money is due back. A cancelled order owes no invoice, so its causes are cleared; `order_held` stays until nothing is due back.
+received what it asks and is still open at its deadline is finished once more, then cancelled, and the money is due back. A cancelled order owes no invoice, so its causes are cleared; `order_held` and `follow_up` stay until nothing is due back. The
+cron leaves the first alone and tries the second again, so what listens to the payment of a cancelled order hears of it once it can.
 
 ## Gateway keys
 
@@ -613,7 +628,7 @@ Settings, behind `payments.enabled` and `payments.settings.manage` (granted to `
 Online orders of the current company, behind `payments.enabled`:
 
 - `GET /api/v1/payments/orders` (`payments.orders.read`, granted to `system_admin`) — `{items, total}`,
-  newest first; filters `refund_due` and `needs_attention` (`true`/`false`), `state` (`open`, `confirmed`,
+  newest first; filters `refund_due` and `needs_attention` (`true`/`false`, "A receipt is always recorded"), `state` (`open`, `confirmed`,
   `cancelled`), `limit`, `offset`.
 - `GET /api/v1/payments/orders/<id>` — the order with its lines, every payment and refund, and whether
   partial refunds are allowed. Another company's order and an order that is not online answer 404.

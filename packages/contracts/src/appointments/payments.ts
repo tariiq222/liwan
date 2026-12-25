@@ -43,7 +43,7 @@ export const AppointmentTypePaymentUpdateSchema = z.object({
  * `paid`, `not_payable`) plus `none` (no order: a free type, or a tenant without online payments) and
  * `cancelled` (the order expired or the booking was cancelled). `amount_received` is what the order
  * received less its refunds, `amount_to_refund` what it must give back (staff refund it). `needs_attention`:
- * money was received but has not been recorded on the order for an hour, so a person must look at it.
+ * money received an hour ago is not recorded on the order, or its confirmation or invoice still waits.
  */
 export const AppointmentBookingPaymentStatusSchema = z.enum(['none', 'payable', 'processing', 'under_review', 'paid', 'not_payable', 'cancelled'])
 

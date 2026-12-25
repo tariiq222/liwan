@@ -270,8 +270,8 @@ export type RefundRules = z.infer<typeof RefundRulesSchema>
 /**
  * An online order as the company's payments staff see it (`payments.orders.read`). `status` is the
  * payer's status, or `cancelled`. `amount_received` is what it received less its refunds;
- * `amount_to_refund` what it must give back. `needs_attention`: money was received but has not been
- * recorded on the order for an hour, so a person must look at it.
+ * `amount_to_refund` what it must give back. `needs_attention`: money was received more than an hour ago and
+ * is not recorded on the order, or its confirmation or invoice still waits, so a person must look at it.
  */
 export const PaymentOrderStatusSchema = z.enum([...PayableOrderStatusSchema.options, 'cancelled'])
 

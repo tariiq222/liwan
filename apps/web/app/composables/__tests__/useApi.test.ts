@@ -6,6 +6,7 @@ import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles'
 import { ApiError } from '../useApi'
 import { useApi } from '../useApi'
 import arCommon from '../../../i18n/locales/ar/common.json'
+import enCommon from '../../../i18n/locales/en/common.json'
 import arOffboarding from '../../../i18n/locales/ar/hr-offboarding.json'
 
 // `me` is not loaded unless a test states it.
@@ -200,6 +201,13 @@ describe('localized server refusals', () => {
     ar['errors.reasons.departure_needs_customer_hr'] = arOffboarding.errors.reasons.departure_needs_customer_hr
     const error = await fail(403, { code: 'support_cannot_decide', message: 'x', details: { reason: 'departure_needs_customer_hr' } })
     expect(error.message).toBe(arOffboarding.errors.reasons.departure_needs_customer_hr)
+  })
+
+  it('says why no payment of an order that cannot be confirmed is offered', async () => {
+    ar['errors.codes.order_held'] = arCommon.errors.codes.order_held
+    const error = await fail(422, { code: 'order_held', message: 'This order cannot be confirmed now, so no payment of it is taken.' })
+    expect(error.message).toBe(arCommon.errors.codes.order_held)
+    expect(enCommon.errors.codes.order_held).toBeTruthy()
   })
 
   it('shows a server message already written in the UI language', async () => {

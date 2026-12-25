@@ -3,7 +3,7 @@ from odoo import Command, api, fields, models
 from odoo.exceptions import AccessError, LockError, UserError
 
 from .access_service import ORDERS_READ, REFUND, SYSTEM_ADMIN
-from .payer_service import STUCK_AFTER, payment_stuck
+from .payer_service import needs_a_person
 from odoo.addons.liwan_core.models.protected_write import marked
 
 OPEN_STATES = ('draft', 'sent')
@@ -221,11 +221,7 @@ class LiwanPaymentsService(models.AbstractModel):
         if refund_due is not None:
             domain.append(('liwan_refund_due_amount', '>' if refund_due else '=', 0))
         if needs_attention is not None:
-            stuck = ('transaction_ids', 'any', [
-                ('state', '=', 'done'), ('is_post_processed', '=', False),
-                ('last_state_change', '<', fields.Datetime.now() - STUCK_AFTER),
-            ])
-            domain.append(stuck if needs_attention else ('transaction_ids', 'not any', stuck[2]))
+            domain.append(('transaction_ids', 'any' if needs_attention else 'not any', needs_a_person(fields.Datetime.now())))
         if states:
             domain.append(('state', 'in', states))
         Order = self._liwan_elevated(self.env['sale.order'])
@@ -273,14 +269,14 @@ class LiwanPaymentsService(models.AbstractModel):
 
         ``status`` is the payer's status, or ``cancelled``; ``expires_at`` is the payment deadline;
         ``amount_received`` is what it received less its refunds, ``amount_to_refund`` what it must give back.
-        ``needs_attention``: money was received but has not been recorded on the order for an hour
-        (its post-processing keeps failing), so a person must look at it.
+        ``needs_attention``: money was received more than an hour ago and is not recorded on the order yet, or still
+        waits for the order's confirmation, its invoice or what follows it (``needs_a_person``).
         """
         order = self._liwan_elevated(order)
         cancelled = order.state == 'cancel'
         return {
             'status': 'cancelled' if cancelled else self.env['liwan.payments.payer']._liwan_status(order),
-            'needs_attention': payment_stuck(order.transaction_ids, fields.Datetime.now()),
+            'needs_attention': bool(order.transaction_ids.filtered_domain(needs_a_person(fields.Datetime.now()))),
             'currency': order.currency_id.name,
             'amount_total': order.amount_total,
             'amount_due': 0.0 if cancelled else order._liwan_pay_amount(),

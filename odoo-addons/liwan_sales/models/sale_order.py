@@ -15,6 +15,7 @@ from .sales_settings import (
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments.models.access_service import REFUND
+from odoo.addons.liwan_payments.models.payer_service import payment_stuck
 from odoo.addons.liwan_products.models.products_service import is_number
 
 # The wire kind of each stock display type; a subsection is reported as a section.
@@ -379,13 +380,17 @@ class SaleOrder(models.Model):
         return 'awaiting_signature' if self._liwan_reached() and self._has_to_be_signed() else None
 
     def _liwan_attention(self, summary):
-        """Why a person must look at this order's money, or None: ``payment_not_recorded`` (money received but not recorded
-        on the order for an hour), ``payment_reversed`` (confirmed, then a payment it counted was voided, so it holds less
-        than it asked) or ``payment_awaits_confirmation`` (sent again without an answer mode, it holds what it asks and only
-        staff confirm it: a send never confirms)."""
+        """Why a person must look at this order's money, or None: ``payment_not_recorded`` (money received an hour ago that is
+        not recorded on the order, or whose invoice still waits), ``payment_reversed`` (confirmed, then a payment it counted
+        was voided, so it holds less than it asked) or ``payment_awaits_confirmation`` (it holds what it asks and its
+        confirmation was refused for an hour, or it was sent again without an answer mode and only staff confirm it: a send
+        never confirms)."""
         self.ensure_one()
         if summary['needs_attention']:
-            return 'payment_not_recorded'
+            if self.state == 'sale' or payment_stuck(self._liwan_own_payments(('done',)), fields.Datetime.now()):
+                return 'payment_not_recorded'
+            if self.state in QUOTATION_STATES:
+                return 'payment_awaits_confirmation'
         if (
             self.state == 'sent' and not self.is_expired and self.liwan_answer_mode == 'none' and self._liwan_reached()
         ):
@@ -478,8 +483,14 @@ class SaleOrder(models.Model):
     # ---- confirmation by payment ----
 
     def _liwan_confirm_by_payment(self, transaction=None):
-        """``_liwan_confirm_received``, then the confirmation e-mail: what the customer's acceptance of a paid quotation runs."""
-        confirmed = self._liwan_confirm_received(transaction)
+        """``_liwan_confirm_received``, then the confirmation e-mail: what the customer's acceptance of a paid quotation runs. A
+        policy that holds the confirmation leaves the acceptance recorded and the quotation as it is."""
+        try:
+            with self.env.cr.savepoint():
+                confirmed = self._liwan_confirm_received(transaction)
+        except ConfirmationHeld:
+            self.invalidate_recordset()
+            return self.browse()
         if confirmed:
             confirmed._liwan_mail_confirmed()
         return confirmed
@@ -492,8 +503,9 @@ class SaleOrder(models.Model):
         nothing is asked or received yet, the customer still has to sign (the signature confirms it later), or it cannot be
         confirmed now (expired, back to a draft or cancelled). In the last case the payment stays recorded on the order, a
         note per ``transaction`` says the money is due back, and sending the quotation again confirms it. A confirmed order
-        is left as it is. In ``accept`` mode the payment is also the customer's acceptance and is recorded as one. The
-        caller mails the confirmation (``_liwan_mail_confirmed``).
+        is left as it is. In ``accept`` mode the payment is also the customer's acceptance and is recorded as one. A policy
+        that holds the confirmation raises ``ConfirmationHeld``: a payment keeps it as the cause ``order_held`` and tries again.
+        The caller mails the confirmation (``_liwan_mail_confirmed``).
         """
         self.ensure_one()
         nothing = self.browse()
@@ -511,12 +523,7 @@ class SaleOrder(models.Model):
         if not order._liwan_reached() or reason:
             return nothing
         order._liwan_record_payment_answer()
-        try:
-            with self.env.cr.savepoint():
-                self.env['liwan.sales.service'].with_company(order.company_id)._liwan_move(order, 'confirm')
-        except ConfirmationHeld:
-            order.invalidate_recordset()
-            return nothing
+        self.env['liwan.sales.service'].with_company(order.company_id)._liwan_move(order, 'confirm')
         return self
 
     def _liwan_mail_confirmed(self):
@@ -525,6 +532,12 @@ class SaleOrder(models.Model):
         order = self.with_company(self.company_id)
         if not self.env['liwan.sales.document']._liwan_queue_confirmation_mail(order):
             order.message_post(body=NO_MAIL_NOTE, subtype_xmlid='mail.mt_note')
+
+    def _liwan_forget_answer(self, snapshot=None):
+        """Leave no answer of an earlier send, under the answer settings ``snapshot`` of a new one. The money received before may
+        have paid other terms, so it no longer waits to confirm the order: the next answer, payment or staff confirm does."""
+        self.write({**ANSWER_RESET, **(snapshot or {})})
+        self._liwan_own_payments(('done',)).filtered('liwan_invoice_cause')._liwan_stop_waiting()
 
     def _liwan_note_held(self, reason, transaction):
         """Say once per ``transaction`` why its payment did not confirm the order; nothing without a transaction."""

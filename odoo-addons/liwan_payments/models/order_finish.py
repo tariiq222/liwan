@@ -10,14 +10,18 @@ from odoo import api, fields, models
 from odoo.fields import Domain
 
 from .order_service import OPEN_STATES
+from .sale_order import FOLLOW_UP
 
 _logger = logging.getLogger(__name__)
 
 FINISH_BATCH = 50
+# How long a receipt that was just tried rests: less than the hour between two runs, so every run tries it, and only once.
+RETRY_AFTER = timedelta(minutes=55)
 FINISH_ORDER = 'liwan_invoice_tried_at asc nulls first, id'
-# A captured payment without its entry, or a recorded one whose order still owes it something.
+# A captured payment without its entry, a recorded one whose order still owes it something, or one whose listeners refused it.
 TO_FINISH = Domain('state', '=', 'done') & (
     Domain('is_post_processed', '=', False)
+    | Domain('liwan_invoice_cause', '=', FOLLOW_UP)
     | Domain('liwan_invoice_cause', '!=', False) & Domain('sale_order_ids', 'any', [('state', '!=', 'cancel')])
 )
 # How long after its last try a finished receipt's invoice is still offered to the mail: ZATCA may clear it later, and
@@ -35,11 +39,16 @@ class LiwanPaymentsService(models.AbstractModel):
         """Do what the recorded receipts of ``order`` still wait for; running it again changes nothing.
 
         The open receipts are matched with the open invoices of the order, the order is confirmed if it is still open, and
-        each receipt gets its invoice, the oldest first. The first refusal stops the rest and is the cause of all of them.
+        each receipt gets its invoice, the oldest first. The first refusal stops the rest and is the cause of all of them. A
+        cancelled order owes its receipts only what listens to them.
         """
         order = self._liwan_elevated(order).with_company(order.company_id)
         order._liwan_take()
         order.invalidate_recordset()
+        if order.state == 'cancel':
+            for receipt in order._liwan_receipts().filtered(lambda tx: tx.liwan_invoice_cause == FOLLOW_UP):
+                receipt._liwan_tell_recorded()
+            return
         for step in (self._liwan_match_receipts, self._liwan_confirm_received, self._liwan_issue_invoices):
             cause = step(order)
             if cause:
@@ -66,28 +75,37 @@ class LiwanPaymentsService(models.AbstractModel):
             return None
         if order._liwan_confirmation_held() and not order._liwan_past_deadline():
             return receipts.filtered('liwan_invoice_cause')[-1:].liwan_invoice_cause
-        receipts.liwan_invoice_cause = False
         receipt = receipts[-1]
-        confirmed = receipt._check_amount_and_confirm_order()
-        if not confirmed:
-            return receipt.liwan_invoice_cause
-        receipt._liwan_tell_recorded(confirmed)
-        receipts.filtered(lambda tx: tx._liwan_awaits_invoice()).liwan_invoice_cause = 'pending'
+        confirmed, error = receipt._liwan_attempt(receipt._liwan_confirm_paid_order)
+        if error:
+            return self._liwan_invoice_cause_of(error, 'order_refused')
+        receipts.liwan_invoice_cause = False
+        if confirmed:
+            receipt._liwan_mail_confirmation(confirmed)
+            receipts.filtered(lambda tx: tx._liwan_awaits_invoice()).liwan_invoice_cause = 'pending'
+            receipt._liwan_tell_recorded()
         return None
 
     @api.model
     def _liwan_issue_invoices(self, order):
-        """Give each receipt that waits its invoice, the oldest first; the cause of the first refusal, if any."""
+        """Give each receipt that waits its invoice, the oldest first; the cause of the first refusal, if any.
+
+        A draft of the order is someone's work in progress: nothing is made beside it, and the receipts wait until it is
+        posted, cancelled or deleted.
+        """
         if order.state != 'sale':
             return None
         invoicing = self.env['liwan.payments.settings']._liwan_invoices_when_paid()
         for receipt in order._liwan_receipts().filtered('liwan_invoice_cause') | order._liwan_due_receipts():
             if invoicing and receipt._liwan_awaits_invoice():
+                if order.invoice_ids.filtered(lambda move: move.state == 'draft'):
+                    continue
                 _made, error = receipt._liwan_attempt(receipt._liwan_make_due_invoice)
                 if error:
                     return self._liwan_invoice_cause_of(error)
-            receipt.liwan_invoice_cause = False
-            receipt._liwan_tell_recorded(order.browse())
+            if receipt.liwan_invoice_cause != FOLLOW_UP:
+                receipt._liwan_stop_waiting()
+            receipt._liwan_tell_recorded()
         return None
 
     @api.model
@@ -105,13 +123,13 @@ class LiwanPaymentsService(models.AbstractModel):
     @api.model
     def _liwan_causes_outliving_cancel(self):
         """The causes a cancelled order keeps until nothing of its money is due back; the others end with the order."""
-        return ()
+        return (FOLLOW_UP,)
 
     # ---- the hourly run ----
 
     @api.model
-    def _liwan_retry_due_invoices(self):
-        """Run the finishing cron now: a receipt waits that nobody tried yet, or what refused the others was put right."""
+    def _liwan_finish_soon(self):
+        """Run the finishing cron now: a receipt waits that nobody tried yet."""
         self.env.ref('liwan_payments.ir_cron_finish_due_invoices')._trigger()
 
     @api.model
@@ -119,13 +137,16 @@ class LiwanPaymentsService(models.AbstractModel):
         """Record every captured payment that has no entry yet and finish every order that owes a receipt something.
 
         Each receipt is tried once a run, the longest untried first, and in a transaction of its own that starts by stamping
-        it, so one that never succeeds holds nothing back. There is no age limit.
+        it, so one that never succeeds holds nothing back. There is no age limit. Odoo calls again at once while receipts
+        remain: one tried less than ``RETRY_AFTER`` ago is none of them, so a backlog that only fails lets the run end.
         """
         Transaction = self.env['payment.transaction']
         Cron = self.env['ir.cron']
-        time_left = Cron._commit_progress(remaining=Transaction.search_count(TO_FINISH))
+        rested = Domain('liwan_invoice_tried_at', '=', False) | Domain('liwan_invoice_tried_at', '<', fields.Datetime.now() - RETRY_AFTER)
+        waiting = TO_FINISH & rested
+        time_left = Cron._commit_progress(remaining=Transaction.search_count(waiting))
         tried = []
-        while time_left and (batch := Transaction.search(TO_FINISH & Domain('id', 'not in', tried), order=FINISH_ORDER, limit=FINISH_BATCH)):
+        while time_left and (batch := Transaction.search(waiting & Domain('id', 'not in', tried), order=FINISH_ORDER, limit=FINISH_BATCH)):
             for tx in batch:
                 tried.append(tx.id)
                 if tx._liwan_stamp_try():
@@ -143,7 +164,7 @@ class LiwanPaymentsService(models.AbstractModel):
             with self.env.cr.savepoint():
                 tx._liwan_post_process_now()
                 if tx.is_post_processed and tx.liwan_invoice_cause:
-                    for order in tx.sale_order_ids.filtered(lambda order: order.state != 'cancel'):
+                    for order in tx.sale_order_ids:
                         self._liwan_finish_order(order)
         except Exception as error:  # noqa: BLE001 - one receipt must not stop the run, whatever it was
             # The class only: a message can name the customer.
@@ -153,7 +174,7 @@ class LiwanPaymentsService(models.AbstractModel):
     def _liwan_mail_late_invoices(self):
         """Mail the invoices this cron issued, once they may be sent: stock's own run looks only at recent payments."""
         for tx in self.env['payment.transaction'].search([
-            ('state', '=', 'done'), ('liwan_invoice_cause', '=', False),
+            ('state', '=', 'done'), ('liwan_invoice_cause', 'in', (False, FOLLOW_UP)),
             ('liwan_invoice_tried_at', '>=', fields.Datetime.now() - LATE_INVOICE_MAIL),
             ('invoice_ids', 'any', [('state', '=', 'posted'), ('is_move_sent', '=', False)]),
             ('sale_order_ids', 'any', [('state', '=', 'sale')]),

@@ -1928,7 +1928,7 @@
       },
       "priceChanged": "Prices changed since the cart was sent: it was {cart} and is now {now}.",
       "refundDue": "Money was received that must be given back to the customer.",
-      "needsAttention": "The money was received but not recorded on the order. Check the payment.",
+      "needsAttention": "The money was received but is not recorded on the order, or the order’s confirmation or invoice is still waiting. Check the payment.",
       "expired": "The payment time has run out",
       "expiresIn": "The order expires in {minutes} minutes",
       "linkSentAt": "Pay link sent {time}",

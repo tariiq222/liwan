@@ -18,6 +18,7 @@ from odoo.addons.liwan_inbox.tests import whatsapp_payloads as wa
 from odoo.addons.liwan_inbox.tests.test_outbox import response as provider_response
 from odoo.addons.liwan_payments.models.order_service import NotPayable
 from odoo.addons.liwan_payments.tests.common import TAX_INCLUDED
+from odoo.addons.liwan_payments.tests.receipt_common import RECEIPT_LOGGER, ReceiptMoves
 
 
 def cart_line(retailer_id, quantity=1, price=1.0, currency='SAR'):
@@ -445,7 +446,7 @@ class TestCheckoutCustomer(OrderCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestOrderStatus(OrderCase):
+class TestOrderStatus(ReceiptMoves, OrderCase):
 
     def ordered(self):
         order = self.deliver_cart([cart_line('SHIRT-1')])
@@ -497,6 +498,20 @@ class TestOrderStatus(OrderCase):
         tx = sale_order.transaction_ids
         self.assertEqual((sale_order.state, tx.is_post_processed, tx.payment_id.amount), ('sale', True, 200.0))
         self.assertIn(sale_order.invoice_ids.payment_state, ('paid', 'in_payment'))
+
+    def test_a_notice_whose_first_try_failed_is_sent_once_by_a_later_run(self):
+        order = self.ordered()
+        sale_order = order._liwan_sale_orders().sudo()
+        refusal = self.refuse('liwan.inbox.order', '_liwan_on_paid')
+        with mute_logger(RECEIPT_LOGGER):
+            self.pay(sale_order, 200.0)
+        self.assertEqual((sale_order.transaction_ids.liwan_invoice_cause, sale_order.invoice_ids.payment_state in ('paid', 'in_payment')), ('follow_up', True))
+        refusal['on'] = False
+        self.finish_due()
+        self.finish_due()
+        self.assertFalse(sale_order.transaction_ids.liwan_invoice_cause)
+        self.assertEqual(self.notes().count(f'تم دفع الطلب {order.reference}'), 1)
+        self.assertEqual(len(self.conversation.message_ids.filtered(lambda m: m.automated and m.direction == 'out')), 1)
 
     def test_a_second_payment_of_a_paid_order_says_nothing_again(self):
         order = self.ordered()

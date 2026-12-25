@@ -3,6 +3,7 @@
 import importlib.util
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from psycopg2.errors import LockNotAvailable, SerializationFailure
 
@@ -12,7 +13,7 @@ from odoo.tests import tagged
 from odoo.tools import mute_logger
 
 from .common import LiwanOrderCase
-from .receipt_common import LOGGER, ReceiptMoves
+from .receipt_common import LOGGER, RECEIPT_LOGGER, ReceiptMoves
 from .test_refunds import LiwanRefundCase
 from .test_saved_cards import CommittedChargeCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -158,8 +159,8 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
         order = self.online_order()
         tx = self.captured(order, 115.0)
         self.assert_recorded(tx, 115.0)
-        self.assertEqual(order.state, 'sale')
-        self.assert_settled(order, tx, 115.0)
+        self.assertEqual((order.state, order.invoice_ids.amount_residual, tx.liwan_invoice_cause), ('sale', 0.0, 'follow_up'))
+        self.assertEqual(self.payer(order)['invoice'], 'issued')
 
     @mute_logger(LOGGER)
     def test_a_conflict_is_no_refusal_and_undoes_the_whole_recording(self):
@@ -250,15 +251,40 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
         self.assertEqual(len(order.invoice_ids), 2)
 
     @mute_logger(LOGGER)
-    def test_a_staff_draft_of_the_order_is_never_posted_nor_doubled(self):
+    def test_a_staff_draft_of_the_order_is_never_posted_nor_doubled_and_the_receipt_waits_for_its_end(self):
+        for ending in ('cancel', 'delete', 'post'):
+            with self.subTest(ending=ending):
+                order = self.online_order()
+                refusal = self.refuse_invoices()
+                tx = self.captured(order, 115.0)
+                order._force_lines_to_invoice_policy_order()
+                draft = order._create_invoices(final=True)
+                refusal['on'] = False
+                self.finish_due()
+                self.assertEqual((order.invoice_ids, draft.state, tx.liwan_invoice_cause, self.left_open(tx)), (draft, 'draft', 'other', 115.0))
+                self.assertEqual(self.cron_runs(budget=5)[1:], (0, []))
+                if ending == 'cancel':
+                    draft.button_cancel()
+                elif ending == 'delete':
+                    draft.unlink()
+                else:
+                    draft.action_post()
+                self.finish_due()
+                invoice = order.invoice_ids.filtered(lambda move: move.state == 'posted')
+                self.assertEqual((len(invoice), invoice.amount_total, invoice.amount_residual), (1, 115.0, 0.0))
+                self.assertEqual((invoice == draft, tx.liwan_invoice_cause, self.left_open(tx)), (ending == 'post', False, 0.0))
+
+    def test_a_payment_that_arrives_beside_a_draft_waits_for_its_end(self):
         order = self.online_order()
-        refusal = self.refuse_invoices()
-        tx = self.captured(order, 115.0)
+        order.action_confirm()
         order._force_lines_to_invoice_policy_order()
         draft = order._create_invoices(final=True)
-        refusal['on'] = False
+        tx = self.captured(order, 115.0)
         self.finish_due()
-        self.assertEqual((order.invoice_ids, draft.state, tx.liwan_invoice_cause, self.left_open(tx)), (draft, 'draft', False, 115.0))
+        self.assertEqual((draft.state, tx.liwan_invoice_cause, self.left_open(tx)), ('draft', 'pending', 115.0))
+        draft.unlink()
+        self.finish_due()
+        self.assertEqual((order.invoice_ids.state, self.left_open(tx), tx.liwan_invoice_cause), ('posted', 0.0, False))
 
     @mute_logger(LOGGER)
     def test_every_finish_changes_the_order_row(self):
@@ -287,6 +313,154 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
         self.assertEqual([tx for tx in tried if tx in [receipt.id for receipt in receipts]],
                          [receipts[1].id, receipts[2].id, receipts[0].id])
         self.assertTrue(all(tx.liwan_invoice_tried_at >= now for tx in receipts))
+
+    # ---- the time budget of Odoo ----
+
+    def cron_runs(self, budget):
+        """Call the cron as ``ir.cron._run_job`` does, again while receipts remain and ``budget`` receipts a call:
+        ``(calls, what remains at the end, the receipts tried in order)``."""
+        progress = {'remaining': 0, 'left': 0}
+        tried = []
+
+        def commit(_cron, processed=0, remaining=None, **_):
+            progress['remaining'] = max(progress['remaining'] - processed, 0) if remaining is None else remaining
+            progress['left'] -= processed
+            return max(progress['left'], 0)
+
+        Service = type(self.env['liwan.payments.service'])
+        finish = Service._liwan_finish_receipt
+        with (
+            patch.object(type(self.env['ir.cron']), '_commit_progress', commit),
+            patch.object(Service, '_liwan_finish_receipt', lambda service, tx: tried.append(tx.id) or finish(service, tx)),
+        ):
+            for calls in range(1, 11):
+                progress['left'] = budget
+                self.env['liwan.payments.service']._liwan_cron_finish_due_invoices()
+                if not progress['remaining']:
+                    break
+        self.env.invalidate_all()
+        return calls, progress['remaining'], tried
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_backlog_that_only_fails_lets_the_run_end_and_a_new_receipt_goes_first(self):
+        refusal = self.refuse_invoices()
+        backlog = [self.captured(self.online_order(), 115.0) for _ in range(5)]
+        for tx in backlog:
+            tx.liwan_invoice_tried_at = fields.Datetime.now() - timedelta(hours=1)
+        calls, remaining, tried = self.cron_runs(budget=2)
+        self.assertEqual((calls, remaining, sorted(tried)), (3, 0, sorted(tx.id for tx in backlog)))
+        self.assertEqual(self.cron_runs(budget=2), (1, 0, []), 'tried a moment ago: the next hour tries them')
+
+        refusal['on'] = False
+        self.refuse('payment.transaction', '_liwan_make_order_invoices', error=AccessError)
+        new = self.captured(self.online_order(), 115.0)
+        self.assertEqual((new.liwan_invoice_cause, new.liwan_invoice_tried_at), ('pending', False))
+        for tx in backlog:
+            tx.liwan_invoice_tried_at = fields.Datetime.now() - timedelta(days=3)
+        self.assertEqual(self.cron_runs(budget=2)[2][0], new.id)
+
+    def test_only_the_first_refusal_is_logged_as_an_error(self):
+        self.refuse_invoices()
+        order = self.online_order()
+        with self.assertLogs(RECEIPT_LOGGER, 'WARNING') as first:
+            self.captured(order, 115.0)
+        with self.assertLogs(RECEIPT_LOGGER, 'WARNING') as again:
+            self.finish_due()
+        self.assertEqual(([line.levelname for line in first.records], [line.levelname for line in again.records]), (['ERROR'], ['WARNING']))
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_the_late_invoice_of_a_receipt_finished_with_another_one_is_mailed(self):
+        """The run finishes the order of the first receipt, which gives the second its invoice too."""
+        self.patch(type(self.env['account.move']), '_is_ready_to_be_sent', lambda move: True)
+        refusal = self.refuse_invoices()
+        order = self.online_order(prepayment_percent=0.3)
+        first, second = self.captured(order, 34.5), self.captured(order, 40.0)
+        for tx in (first, second):
+            self.age(tx, days=9)
+        second.write({'liwan_invoice_cause': 'pending', 'liwan_invoice_tried_at': False})
+        refusal['on'] = False
+        self.env['liwan.payments.service']._liwan_finish_order(order)
+        self.finish_due()
+        self.assertEqual(sorted(self.mailed), sorted(order.invoice_ids.ids))
+
+    # ---- what staff and the payer read ----
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_staff_find_a_receipt_that_waits_for_an_hour(self):
+        refusal = self.refuse_invoices()
+        order = self.online_order()
+        tx = self.captured(order, 115.0)
+        self.login_admin()
+
+        def listed(value):
+            items = self.api('GET', f'/api/v1/payments/orders?needs_attention={value}').json()['items']
+            return {item['id']: item['needs_attention'] for item in items}.get(order.id)
+        self.assertEqual((listed('true'), listed('false')), (None, False))
+        self.age(tx, hours=2)
+        self.assertEqual((listed('true'), listed('false')), (True, None))
+        refusal['on'] = False
+        self.finish_due()
+        self.assertEqual((listed('true'), listed('false')), (None, False))
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_no_invoice_is_announced_that_is_not_owed(self):
+        self.refuse_invoices()
+        order = self.online_order()
+        self.captured(order, 115.0)
+        self.assertEqual(self.payer(order)['invoice'], 'preparing')
+        self.owe_nothing()
+        self.assertIsNone(self.payer(order)['invoice'])
+
+    # ---- an order whose money this service does not invoice ----
+
+    def assert_not_invoiced(self, order, tx, amount):
+        """``tx`` is recorded and open, its order confirmed, and nothing was made of it, waits for it or tries it again."""
+        self.assert_recorded(tx, amount)
+        self.assertEqual((order.state, tx.liwan_invoice_cause, self.left_open(tx)), ('sale', False, amount))
+        self.assertFalse(tx.invoice_ids | order.invoice_ids)
+        tried = tx.liwan_invoice_tried_at
+        self.finish_due()
+        self.assertEqual((tx.liwan_invoice_tried_at, order.invoice_ids.ids, self.left_open(tx)), (tried, [], amount))
+        self.assertIsNone(self.payer(order)['invoice'])
+
+    def owe_nothing(self):
+        """The answer of an addon that invoices these orders itself."""
+        self.patch(type(self.env['sale.order']), '_liwan_invoice_owed', lambda order: 0.0)
+
+    def test_an_order_that_owes_no_invoice_gets_none_when_it_is_paid(self):
+        self.owe_nothing()
+        for percent, amount in ((0.3, 34.5), (1.0, 115.0)):
+            with self.subTest(amount=amount):
+                order = self.online_order(prepayment_percent=percent)
+                self.assert_not_invoiced(order, self.captured(order, amount), amount)
+
+    @mute_logger(LOGGER)
+    def test_an_order_that_owes_no_invoice_gets_none_from_the_cron(self):
+        self.owe_nothing()
+        for percent, amount in ((0.3, 34.5), (1.0, 115.0)):
+            with self.subTest(amount=amount):
+                refusal = self.refuse('sale.order', 'action_confirm')
+                order = self.online_order(prepayment_percent=percent)
+                tx = self.captured(order, amount)
+                self.assertEqual((order.state, tx.liwan_invoice_cause), ('draft', 'order_refused'))
+                refusal['on'] = False
+                self.finish_due()
+                self.assert_not_invoiced(order, tx, amount)
+
+    @mute_logger(LOGGER)
+    def test_a_receipt_stops_waiting_once_its_order_owes_no_invoice(self):
+        refusal = self.refuse_invoices()
+        waiting = []
+        for percent, amount in ((0.3, 34.5), (1.0, 115.0)):
+            order = self.online_order(prepayment_percent=percent)
+            waiting.append((order, self.captured(order, amount), amount))
+            self.assert_due(*waiting[-1])
+        refusal['on'] = False
+        self.owe_nothing()
+        self.finish_due()
+        for order, tx, amount in waiting:
+            with self.subTest(amount=amount):
+                self.assert_not_invoiced(order, tx, amount)
 
     # ---- invoice when paid ----
 
@@ -365,6 +539,30 @@ class TestCauseOfACancelledOrder(ReceiptMoves, LiwanRefundCase):
         self.finish_due()
         self.record(order, 115.0, 'PAY1-R-1')
         self.assertEqual((order.liwan_refund_due_amount, order.invoice_ids.ids), (0.0, []))
+
+    @mute_logger(LOGGER)
+    def test_what_follows_a_payment_of_a_cancelled_order_is_retried_while_its_money_is_open(self):
+        order = self.online_order()
+        self.service_api._liwan_request_cancel(order)
+        refusal = self.refuse('payment.transaction', '_liwan_after_receipt')
+        tx = self.captured(order, 115.0)
+        self.assert_recorded(tx, 115.0)
+        self.assertEqual((order.state, tx.liwan_invoice_cause, order.liwan_refund_due_amount), ('cancel', 'follow_up', 115.0))
+        self.finish_due()
+        self.assertEqual(tx.liwan_invoice_cause, 'follow_up')
+        refusal['on'] = False
+        self.finish_due()
+        self.assertEqual((order.state, tx.liwan_invoice_cause, order.invoice_ids.ids), ('cancel', False, []))
+
+    @mute_logger(LOGGER)
+    def test_money_given_back_ends_what_follows_the_payment(self):
+        order = self.online_order()
+        self.service_api._liwan_request_cancel(order)
+        self.refuse('payment.transaction', '_liwan_after_receipt')
+        tx = self.captured(order, 115.0)
+        self.assertEqual(tx.liwan_invoice_cause, 'follow_up')
+        self.record(order, 115.0, 'PAY1-R-2')
+        self.assertEqual((order.liwan_refund_due_amount, tx.liwan_invoice_cause), (0.0, False))
 
 
 @tagged('post_install', '-at_install', 'liwan')

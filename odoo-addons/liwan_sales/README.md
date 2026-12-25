@@ -89,7 +89,8 @@ invoices and credit notes, names neither Finance nor the payment service, and ke
   the deposit on the ledger, and once it is posted a second final invoice is refused.
 - **The room for a new down payment** is the order total less its posted and drafted invoices, never below zero
   (`_liwan_invoice_figures()['to_invoice']`). A draft reserves its amount until it is posted or cancelled, and a credit note
-  does not open the order again.
+  does not open the order again. It is also what a staff order answers to `_liwan_invoice_owed()` of `liwan_payments`: the plan bills
+  by its room, not by what the gateway received, because finance may have billed the order and been paid another way.
 - **The open receivables** are the posted customer invoices with a residual, in the settlement's currency, oldest first. A
   receipt settles them before anything may be billed from it.
 
@@ -117,6 +118,8 @@ so the route answers before finance ever posts.
 The gateway settlement (`_liwan_settle`) reads the posted receivables first and links them; a draft invoice of the order is
 left as it is and reserves its amount; what the receipt leaves uncovered may become a down payment within the room, and an
 order the receipt pays whole gets the final invoice when stock still has a quantity to invoice and no draft deposit stands.
+The settlement reads the room through `_liwan_invoice_owed()`, so an addon that answers zero there stops the invoice of a payment and
+not the settling of a posted one. The finance bridge's invoice route is a person's decision and reads the plan's figures only.
 A settlement that arrives after the order was billed in full therefore adds no invoice. Every other order, online orders
 included, is stock's, and with `sale.automatic_invoice` off stock calls no settlement hook, so nothing is linked.
 
@@ -403,9 +406,10 @@ quotation gets one chatter note. Sending it again does not confirm it (see "Send
   status or `cancelled`. `link` is `none` (nothing asked, paid, being paid or confirmed), `ready`, `no_gateway` (payable but
   no live gateway, the check the pay page makes), `awaiting_signature` or `unavailable`. `held` says why money that reached
   what the quotation asks did not confirm it: `expired`, `reopened`, `cancelled` (any amount held) or `awaiting_signature`.
-  `attention` is `payment_not_recorded` (money received but not recorded for an hour), `payment_reversed` (confirmed, then a
-  payment it counted was voided, so it holds less than it asked), `payment_awaits_confirmation` (sent again without an
-  answer mode, it holds what it asks and waits for a staff confirm) or null; `needs_attention` is true exactly when it is set.
+  `attention` is `payment_not_recorded` (money received an hour ago that is not recorded, or whose invoice still waits),
+  `payment_reversed` (confirmed, then a payment it counted was voided, so it holds less than it asked),
+  `payment_awaits_confirmation` (it holds what it asks: its confirmation was refused for an hour, or it was sent again without an
+  answer mode and waits for a staff confirm) or null; `needs_attention` is true exactly when it is set.
   `amount_to_refund` is what must go back (all the money of an expired, reopened or cancelled quotation that holds what it
   asks, or what a confirmed order received beyond its total); `amount_refundable` is the most one refund may record now;
   `can_refund` is true when the reader may change the quotation in Sales, holds `payments.refund` in its company, the
@@ -447,7 +451,11 @@ Every other order, online orders and transactions shared by several orders inclu
 
 A confirmation that fails for another reason never undoes the payment: it stays recorded with the cause `order_refused` and is
 tried again every hour (`liwan_payments`, "A receipt is always recorded"). `liwan_sales` adds the cause `order_held` for a
-confirmation that a policy holds (`ConfirmationHeld`): an online order keeps it until its deadline, when it is tried once more.
+confirmation that a policy holds (`ConfirmationHeld`): the first run after the policy lets it go confirms the quotation, and an
+online order keeps the cause until its deadline, when it is tried once more. The customer's acceptance, which the payment is, stays
+recorded meanwhile. Reopening or sending the quotation again drops the cause: that money confirms nothing by itself any more.
+
+A payment that came before the one that confirms a quotation gets its own document too, within the room of the billing plan.
 
 A payment for a quotation that cannot be confirmed now (expired, reopened to a draft, or cancelled) is never refused and
 never confirms the order, as `liwan_payments` does for its own late payments: the transaction stays recorded on the order,
