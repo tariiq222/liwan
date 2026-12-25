@@ -130,10 +130,11 @@ first hourly run after it opens sends one notice, for the last arrival, unless t
   when a receipt, a credit or a second checkout pays that invoice after the end, whoever recorded it.
 - Every arrival is told once, to the whole team, the seller included; the arrivals of a time when `subscriptions.enabled` was closed
   are told together, by one notice. A payment that pays the invoice is one arrival. When a receipt or a credit in Finance completes the
-  invoice, it marks and tells unless a mark stands and money due was held already, on that invoice or beside it: then the team knows.
+  invoice, it marks and tells unless a mark stands and money due was held already, on that invoice or beside it: then the team knows
+  and only the seller is rung. The same goes for a payment from the invoice's own pay link.
   After an accountant returned that money by hand the mark is only left over, and the receipt or the credit is told.
 - The 72-hour clock of a failed delivery stops, unless money is held for a period that was settled before the end: the failed
-  delivery owes that one too. The clock then goes on and `refund_due` is sent when it is over. The mark stays until the late money
+  delivery owes that one too. The clock then goes on and `refund_due` is sent when it is over, unless that period was refunded before. The mark stays until the late money
   and that period are both given back, in any order.
 - Money on the invoice of a period settled by hand is not owed back when the subscription ended without a failed delivery: that
   period was delivered. The same goes for a receipt or a credit that pays that invoice after the end. After a failed delivery it is

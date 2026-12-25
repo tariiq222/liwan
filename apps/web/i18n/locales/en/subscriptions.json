@@ -136,7 +136,7 @@
         "payment_on_ended": "The subscription has ended and holds a payment that is due for refund.",
         "within_founding": "It is before the first billing day, so what was paid can be refunded.",
         "delivery_failed": "The workspace could not be delivered, so what was paid is refunded.",
-        "after_founding": "The founding period is over, and no payment is due for refund now."
+        "after_founding": "The founding period is over, and this page has no payment to refund. Open customer credit is in Finance."
       }
     },
     "log": {

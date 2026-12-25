@@ -606,6 +606,10 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
                 self.assertEqual(subscription._liwan_report_invoice_refunded(subscription.charge_ids.invoice_id), 'applied')
                 self.hourly_run(HOURS + 2)
                 self.assertEqual((bool(subscription.refund_due_at), order.liwan_refund_due_amount), (True, 300.0))
+                # Refunded before the 72 hours, that period is nothing the failed delivery still owes: only the late money is.
+                early = refunded_at < HOURS
+                self.assertEqual(self.announced(subscription), (int(not early), 0))
+                self.assertEqual(self.facts(order, subscription)['refund'], PAYMENT_ON_ENDED if early else ALLOWED)
                 self.refund_in_sales(order, 300.0)
                 self.assertEqual((self.clock_of(subscription), self.told(subscription)), ((False, False), 1))
 
@@ -743,6 +747,8 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
                 arrived = 2 if by == 'checkout' else 1
                 self.assert_due(order, subscription, since, 0.0, notices=arrived)
                 self.assertEqual(self.arrivals(subscription), arrived)
+                # The seller is one of the team, and hears alone of what the team is not told again.
+                self.assertEqual(self.told(subscription, 'seller'), 2 - arrived)
                 self.assertEqual(subscription._liwan_report_invoice_refunded(bill.id), 'applied')
                 self.assertFalse(subscription.refund_due_at)
 
@@ -756,6 +762,32 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
         self.end_by_route(subscription)
         self.assertEqual((bill.amount_residual, subscription.charge_ids.settlement), (172.5, False))
         return order, subscription, bill
+
+    def paid_by_link(self, bill, hours):
+        """The customer pays what is left of ``bill`` from its own pay link, ``hours`` after ``MOMENT``."""
+        self.capture(self.paymob_transaction(bill.amount_residual, invoice_ids=[Command.set(bill.ids)], partner_id=bill.partner_id.id), hours)
+        self.assertEqual(bill.amount_residual, 0.0)
+
+    def test_the_other_half_of_a_bill_paid_late_from_its_own_link_is_told_to_the_seller_once(self):
+        order, subscription, tx, bill = self.billed_with_open_checkout(172.5)
+        since = self.capture(tx, 1)
+        self.assertEqual((self.told(subscription), self.told(subscription, 'seller')), (1, 0))
+        self.paid_by_link(bill, 2)
+        self.hourly_run(3)
+        self.run_billing()
+        self.assert_due(order, subscription, since, 0.0)
+        self.assertEqual(self.told(subscription, 'seller'), 1)
+
+    def test_a_bill_paid_from_its_own_link_after_the_72_hours_is_told_to_the_seller_once(self):
+        order, subscription, bill = self.half_prepaid_bill(delivery_failed=True)
+        self.hourly_run(HOURS)
+        since = subscription.refund_due_at
+        self.assertEqual((self.announced(subscription), self.told(subscription, 'seller')), ((1, 0), 0))
+        self.paid_by_link(bill, HOURS + 1)
+        self.hourly_run(HOURS + 2)
+        self.run_billing()
+        self.assert_due(order, subscription, since, 0.0, notices=0)
+        self.assertEqual((self.announced(subscription), self.told(subscription, 'seller')), ((1, 0), 1))
 
     def test_a_credit_on_a_bill_half_paid_before_the_end_is_told_once_and_claims_no_arrival(self):
         self.seller.email = 'late.seller@example.sa'

@@ -354,8 +354,8 @@ class TestRefundClock(SubscriptionEventsCase):
         self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=1))
         self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), 2)
 
-    def test_an_invoice_paid_while_a_mark_stands_is_told_unless_money_is_held_already(self):
-        for still_held, told in ((True, 1), (False, 2)):
+    def test_an_invoice_paid_while_a_mark_stands_is_told_to_the_seller_alone_when_money_is_held_already(self):
+        for still_held, told in ((True, ['team', 'seller']), (False, ['team', 'team'])):
             with self.subTest(still_held=still_held):
                 self.today = self.START
                 subscription = self.make(founding_in=0)
@@ -365,7 +365,8 @@ class TestRefundClock(SubscriptionEventsCase):
                 subscription._liwan_mark_payment_on_ended()
                 held[0] = still_held
                 self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'ended_payment')
-                self.assertEqual((subscription.refund_due_at, len(self.notices(subscription, 'payment_on_ended'))), (self.MOMENT, told))
+                self.assertEqual(subscription.refund_due_at, self.MOMENT)
+                self.assertEqual(self.notices(subscription, 'payment_on_ended').sorted('id').mapped('audience'), told)
 
     def test_an_old_failure_before_a_delivery_does_not_make_a_period_settled_by_hand_late_money(self):
         for states, answer in ((('failed', 'delivered', 'pending'), 'applied'), (('failed', 'pending'), 'ended_payment')):

@@ -21,6 +21,8 @@ from .subscription_timers import FEATURE
 
 # What ``_liwan_report_invoice_paid`` answers.
 APPLIED, ALREADY, UNKNOWN, ENDED_PAYMENT, MISMATCH, SETTLED = 'applied', 'already', 'unknown', 'ended_payment', 'mismatch', 'settled'
+# Context key: the payment that settles the invoice is being handed over, and the team, the seller included, is told of it.
+PAYMENT_HANDED_OVER = 'liwan_subscriptions_payment_handed_over'
 
 
 def _is_invoice_id(invoice_id):
@@ -259,7 +261,7 @@ class LiwanSubscriptionBilling(models.Model):
     def _liwan_report_invoice_paid(self, invoice_id):
         """An invoice was paid. ``applied``: the coverage moved (or an earlier manual cover took the payment);
         ``already``: reported before; ``ended_payment``: the subscription ended first, so the payment is stamped, marked
-        as due for refund and told to the team, unless it knows already that such money is held; a payment of a period that was
+        as due for refund and told to the team, or only to the seller when the team knows already that such money is held; a payment of a period that was
         settled by hand and delivered is settled money, ``applied`` as on a live subscription; ``unknown``: no charge carries this invoice (a
         voided one tells the seller); ``mismatch``: the charge is not the next period, stamped and announced. Never raises for business state."""
         if not _is_invoice_id(invoice_id):
@@ -283,6 +285,8 @@ class LiwanSubscriptionBilling(models.Model):
             subscription._liwan_log('payment', 'invoice_paid', 'payment on an ended subscription', charge=charge)
             if not known:
                 subscription._liwan_mark_payment_on_ended()
+            elif not self.env.context.get(PAYMENT_HANDED_OVER):
+                subscription._liwan_notify('payment_on_ended', today, step=charge.id)
             return ENDED_PAYMENT
         if charge.settlement == 'manual':
             subscription._liwan_stamp_charge(charge, 'paid', settled_on=charge.settled_on)
@@ -364,7 +368,8 @@ class LiwanSubscriptionBilling(models.Model):
         return APPLIED
 
     def _liwan_clear_refund_mark(self):
-        """After a refund, under the lock of the caller: drop the refund mark when nothing is left to refund."""
+        """After a refund, under the lock of the caller: drop the refund mark when nothing is left to refund. While the mark is that
+        of late money, the clock of the failed delivery stops once no settled period is left for it to announce."""
         self.ensure_one()
         if not self._liwan_refund_left():
             # Nothing is left to refund, so the mark goes; a live subscription that is still failed keeps its clock.
@@ -372,6 +377,8 @@ class LiwanSubscriptionBilling(models.Model):
             if self.status == 'ended':
                 values['delivery_failed_at'] = False
             self._liwan_write(values)
+        elif self._liwan_late_payment() and not self._liwan_holds_settled_money():
+            self._liwan_write({'delivery_failed_at': False})
 
     def _liwan_payment_given_back(self):
         """Money no charge counts was refunded, under the lock of the caller: a refund mark with nothing left goes. Without a
@@ -413,7 +420,7 @@ class LiwanSubscriptionBilling(models.Model):
         report of that invoice marks and tells it already."""
         self.ensure_one()
         before = self._liwan_late_payment()
-        self._liwan_apply_prepayment()
+        self.with_context(**{PAYMENT_HANDED_OVER: True})._liwan_apply_prepayment()
         if self._liwan_late_payment() == before:
             self._liwan_mark_payment_on_ended()
 
