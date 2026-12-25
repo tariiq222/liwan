@@ -297,6 +297,7 @@
         "finance_payments": "Payments",
         "finance_statement_lines": "Statement lines",
         "finance_draft_copies": "Finance draft copies",
+        "finance_paid_announcements": "Paid invoice announcement records",
         "inbox_contacts": "Customer messages contacts",
         "inbox_conversations": "Customer messages conversations",
         "inbox_messages": "Message texts",

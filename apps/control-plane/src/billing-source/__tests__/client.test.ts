@@ -24,6 +24,15 @@ describe('source client requests', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal)
   })
 
+  it('pulls one page of paid invoices from its own route with the same query', async () => {
+    const send = vi.fn(async () => json({ items: [{ announced_at: 'x' }], total: 3 }))
+    expect(await clientWith(send as unknown as typeof fetch).pullPaidInvoices({ updatedSince: '2026-12-20T10:00:00Z', afterId: 7781, limit: 200 })).toEqual({ items: [{ announced_at: 'x' }], total: 3 })
+    const [url, init] = send.mock.calls[0] as unknown as [string, RequestInit]
+    expect(new URL(url).pathname).toBe('/api/v1/integration/finance/paid-invoices')
+    expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ updated_since: '2026-12-20T10:00:00Z', after_id: '7781', limit: '200' })
+    expect(init).toMatchObject({ method: 'GET', redirect: 'manual', headers: { Authorization: `Bearer ${KEY}` } })
+  })
+
   it('keeps a path on the source URL', async () => {
     const send = vi.fn(async () => json({ items: [], total: 0 }))
     await clientWith(send as unknown as typeof fetch, 'https://liwan.example.com/base').pullPage({ updatedSince: 'x', afterId: 0, limit: 1 })

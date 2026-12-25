@@ -110,7 +110,7 @@ suite('AI balance of a workspace without a billing subscription', () => {
 
   /** The event receiver with this source's handlers, called as the Liwan instance calls it. */
   function receiver() {
-    const config = { billingSource: { sourceUrl: 'https://liwan.example.com', mapping: MAPPING, pullIntervalMs: 300_000, alertAfterMs: 1_800_000 } } as unknown as Config
+    const config = { billingSource: { sourceUrl: 'https://liwan.example.com', mapping: MAPPING, pullIntervalMs: 300_000, alertAfterMs: 1_800_000, invoicesFrom: new Date('2027-01-01T00:00:00Z') } } as unknown as Config
     const paid = fixture('finance.invoice.paid')
     const receive = createEventReceiver({ pool, secret: FIXTURE_SECRET, handlers: billingSourceHandlers({ pool, config }), now: () => paid.signed.t })
     return (envelopeId: string, invoiceId: number, ref: string) => {

@@ -15,10 +15,19 @@ and `apps/control-plane/src/shared/admin-password-runner.ts`.
 | `tenant_storage_effect.py` | Provision one tenant's object storage: bucket, IAM user, policy and secret key on OCI, wired into the tenant's `fs.storage` record (see "Tenant storage effect"). Its `drop` removes the same resources of a tenant being deleted. `oci_provision.py` is the OCI side, run only inside the one-shot `tenant-storage` container. |
 | `tenant_deletion_arm_effect.py` | `arm`, `disarm` and `status` of the gate's own deletion ledger (`deletion_ledger.py`, `<stateDir>/deletion-ledger/<tenantId>.json`): the gate's record that one tenant's deletion may run, written with the gate's clock, in the local instance only. |
 | `demo_effect.py` | `clone`, `rotate_credentials`, `extend` and `drop` of one disposable 24-hour demo database (`liwan_demo_<12 hex>`), cloned from the sealed golden demo template (`deploy/release/demo_template.py`). A missing template is built lazily under an advisory lock on `<stateDir>/demo-template.lock`, which only `init-host.sh` creates (shared with `deploy/release/demo_template.py build`), and writes `{"progress":true}` lines meanwhile; a missing base tenant template is refused with `demo_template_failed`, never built here. It never takes `runtime-gate` and refuses `runtime_busy` while another effect holds it. |
+| `tenant_backup_effect.py` | The scheduled hourly capture (`deploy.backup.schedule`) of one workspace, run now: request `{schemaVersion: 1, tenantId, requestId}`, `{"progress":true}` lines while it moves, then `{"state":"captured","capturedAt"}` or one `error_code`: `workspace_held`, `backup_in_progress`, `workspace_not_bound`, `workspace_retired`, `storage_insufficient`, `artifact_stalled`, `stage_ceiling`, `artifact_limit`, `object_storage_unsupported`, `provider_unavailable` or `backup_failed`. Same settings, store, class and locks as the scheduled run; no prune, no schedule state or report. A stop ends the capture and its upload and removes `<work root>/on-demand`. Only in the gate's `backup` scope (`deploy/OPERATIONS.md`, "On-demand backup of one workspace"). |
 | `effect_gate.py` | The only entry to the effects above (see below). |
 | `effect_schema.py` | The gate's per-effect request schemas: allowed keys, exact types, strict identifier patterns. |
 | `scratch_effect.py` | Scratch-only driver used by the plans acceptance test. |
 | `catalog_source.py` | Re-export of the registered catalog source resolver from `tools/liwan_cli`. |
+
+## On-demand tenant backup: known limit
+
+`tenant_backup_effect` reports progress for every block it copies, hashes or dumps, every uploaded part and every file downloaded from an external
+bucket. The archive step reports only after each whole file, so one file stays silent until it is written. The worker ends a capture that says nothing for
+30 minutes (`CAPTURE_SILENCE_MS` in `apps/control-plane/src/shared/odoo-adapter.ts`), before the gate's own 45 (`SILENCE_LIMIT`). At an assumed local disk
+speed of 100 MiB/s, only a single file above about 175 GiB takes that long. The operator then sees `shared_effect_timeout`; the scheduled copy has no
+silence limit and still covers the workspace.
 
 ## Tenant storage effect
 
@@ -95,7 +104,7 @@ never the tenancy root: each tenant's policy is created there, and a tenancy-lev
 
 `python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate` supervises one effect per connection, so the networked
 worker needs no docker access. systemd starts it per socket connection as the `liwan-effect` account; local stacks and
-tests spawn it with `--scope local|network` and their own stdin and stdout. Wire protocol, JSON lines on stdin and stdout:
+tests spawn it with `--scope` and their own stdin and stdout. Wire protocol, JSON lines on stdin and stdout:
 
 - in line 1 `{"effect": "<module name>"}` from the fixed map of the effects (`EFFECTS` in `effect_gate.py`); in line 2 the request (at most 65536
   bytes, no `config` field, matching the effect's schema in `effect_schema.py`: only the keys the control plane sends,
@@ -103,7 +112,8 @@ tests spawn it with `--scope local|network` and their own stdin and stdout. Wire
   value outside the named free-text fields (names, logins, the password, the issuer) and the data-only
   `compiler_version`, which is an integer or an ASCII label of at most 64 characters with at most one `/` and
   every `/`-separated part starting with a letter or digit; anything else is `request_invalid`
-  and no effect starts). The gate adds `config` from the file named by its own `LIWAN_SHARED_RUNTIME_CONFIG`.
+  and no effect starts). The gate adds `config` from the file named by its own `LIWAN_SHARED_RUNTIME_CONFIG`, except in the `backup` scope,
+  whose effect uses none of it.
   Later lines, such as `{"proceed": true}`, go to the effect.
   The peer keeps the connection open until the final line: stdin EOF means it hung up.
 - out: the effect's lines unchanged, then `{"exit": <code>}` (128 plus the signal number when a signal ended it).
@@ -134,17 +144,19 @@ tests spawn it with `--scope local|network` and their own stdin and stdout. Wire
   it removes any: a copy whose database exists must carry this tenant's marker; a copy whose database is gone is finished by name only when the
   gate's own record `restore-effects/<name>.json` names (by `backupId`, the one fact it holds) a local backup of this tenant, or when nothing of it
   is left; anything else is `restore_copy_unbound`. The record is removed last so a resumed run still has it.
-- scope: `--scope local|network` on the gate's command line says which effects this instance serves (never the environment, which an
+- scope: `--scope local|network|backup` on the gate's command line says which effects this instance serves (never the environment, which an
   `EnvironmentFile=` line could override). `network` serves only `tenant_offsite_purge_effect` and the `purge` operation of
   `tenant_telephony_effect` (the two that need the network and hold their own secrets) and trusts only the `tenant-telephony` and
-  `offsite-drill` state directories (a link or a foreign owner there is `runtime_untrusted`); `local` serves everything else and refuses to run while its
-  environment holds one of those secrets with a non-empty value (`network_secrets_present`); no argument is `local` (the unit installed before the scopes
+  `offsite-drill` state directories (a link or a foreign owner there is `runtime_untrusted`); `backup` serves only `tenant_backup_effect` and reads no
+  runtime config; `local` serves everything else. `local` and `backup` refuse to run while their
+  environment holds one of the network purges' secrets with a non-empty value (`network_secrets_present`); no argument is `local` (the unit installed before the scopes
   existed has none, and it is the docker unit), whatever stdin is: a gate the worker spawns gets `--scope` explicitly from `effect-channel.ts`, and no
   mode serves every effect; any other value serves nothing. A request outside the scope is refused with `effect_scope_refused` after the schema check and before the deletion flag.
-  systemd runs the two scopes as two socket-activated instances, `liwan-effect@.service` (docker, loopback only) and
-  `liwan-effect-network@.service` (no docker). The two purges' secrets pass from the gate's environment to their own effect only (`EFFECT_ENV`).
+  systemd runs the scopes as three socket-activated instances, `liwan-effect@.service` (docker, loopback only),
+  `liwan-effect-network@.service` (no docker) and `liwan-tenant-backup-now@.service` (root without docker, one connection at a time). The two purges'
+  secrets and the backup's settings pass from the gate's environment to their own effect only (`EFFECT_ENV`).
 - the effect runs with an explicit minimal environment in its own process group; on hang-up or SIGTERM the group gets
-  SIGTERM, then SIGKILL after 20 seconds.
+  SIGTERM, then SIGKILL after 60 seconds.
 
 Run the unit tests from the repository root:
 

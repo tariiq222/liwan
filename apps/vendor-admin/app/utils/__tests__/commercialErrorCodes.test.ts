@@ -50,8 +50,8 @@ describe('commercial error codes', () => {
     expect(RELEASE1_BILLING_CODES.filter(code => commercialErrorKey({ data: { code } }) === GENERIC)).toEqual([])
   })
 
-  it('names the refusals of a retiring workspace and of an invitation that was already accepted', () => {
-    for (const code of ['tenant_retiring', 'invitation_accepted']) expect(commercialErrorKey({ data: { code } }), code).toBe(`vendor.pricing.errors.${code}`)
+  it('names the refusals of a retiring workspace and of an invitation that cannot be sent again', () => {
+    for (const code of ['tenant_retiring', 'invitation_accepted', 'tenant_hosted_elsewhere', 'not_ready']) expect(commercialErrorKey({ data: { code } }), code).toBe(`vendor.pricing.errors.${code}`)
   })
 
   it('has a non-empty message for each mapped key in both languages, with identical key sets', async () => {

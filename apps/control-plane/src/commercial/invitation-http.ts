@@ -8,8 +8,8 @@ import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { controlTenantForSigned, isSignedTenantFormat } from './signed-tenant.js'
 import { actorLabel } from '../admin-auth/grants.js'
 import {
-  acceptInvitation, isInvitationUsable, issueInvitation, DEFAULT_INVITATION_TTL_SECONDS, InvitationError,
-  MIN_PASSWORD_LENGTH, MAX_TOKEN_LENGTH, type AcceptedInvitation, type SetPassword,
+  acceptInvitation, assertManagerReachable, isInvitationUsable, issueInvitation, DEFAULT_INVITATION_TTL_SECONDS, InvitationError,
+  MIN_PASSWORD_LENGTH, MAX_TOKEN_LENGTH, type AcceptedInvitation, type InvitationAudit, type SetPassword,
 } from './invitations.js'
 
 /** Setter/acceptance failure -> [public code, HTTP status]. Anything not listed is a generic 503. */
@@ -70,7 +70,29 @@ export async function invitationPublicHttp(pool: Pool, i: { method: string; path
   return { status: 200, data: { ok: true, login: accepted.admin_login } }
 }
 
-/** Vendor: POST /v1/commercial/customers/:id/invitations (vendor.subscriptions.manage). Requires an applied first fulfillment. */
+/** What issuing refuses -> the caller's refusal. Anything else is a failure. */
+const RESEND_REFUSALS: Record<string, [string, number, string?]> = {
+  no_address: ['invalid', 422, 'admin_login'],
+  accepted: ['invitation_accepted', 409],
+}
+
+/** Sends the customer's admin a new invitation and revokes the earlier links, for the vendor route and the platform API alike. The workspace
+ *  is ready once its first entitlement release is applied, whatever source feeds it, and its manager can accept (`assertManagerReachable`). */
+export async function resendInvitation(pool: Pool, input: { customer_id: string; ttl_seconds: number; audit: InvitationAudit }): Promise<{ id: string; expires_at: Date }> {
+  const { customer_id, ttl_seconds, audit } = input
+  const row = (await pool.query(
+    'SELECT c.tenant_id, e.applied_release_id FROM customers c LEFT JOIN entitlement_state e ON e.control_tenant_id=c.tenant_id WHERE c.id=$1', [customer_id])).rows[0]
+  if (!row) throw new CommercialHttpError('not_found', 404)
+  await assertCustomerNotRetiring(pool, customer_id)
+  if (!row.tenant_id || !row.applied_release_id) throw new CommercialHttpError('not_ready', 409)
+  try { return await issueInvitation(pool, { customer_id, tenant_id: row.tenant_id, ttl_seconds, audit }, c => assertManagerReachable(c, row.tenant_id, true)) }
+  catch (e) {
+    const refusal = e instanceof InvitationError ? RESEND_REFUSALS[e.code] : undefined
+    throw refusal ? new CommercialHttpError(...refusal) : e
+  }
+}
+
+/** Vendor: POST /v1/commercial/customers/:id/invitations (vendor.subscriptions.manage). */
 export async function invitationVendorHttp(pool: Pool, input: CommercialInput) {
   const m = /^\/v1\/commercial\/customers\/([^/]+)\/invitations$/.exec(input.pathname)
   if (!m) return null
@@ -78,17 +100,9 @@ export async function invitationVendorHttp(pool: Pool, input: CommercialInput) {
   need(input, 'vendor.subscriptions.manage')
   needStepUp(input)
   if (!z.uuid().safeParse(m[1]).success) throw new CommercialHttpError('not_found', 404)
-  await assertCustomerNotRetiring(pool, m[1])
   const body = parseBody(input.raw || '{}', z.strictObject({ ttl_seconds: z.number().int().min(300).max(7 * 86400).optional() }))
-  const r = await pool.query(
-    `SELECT s.tenant_id, s.applied_revision_id, c.admin_login FROM customers c JOIN subscriptions s ON s.customer_id=c.id WHERE c.id=$1`, [m[1]])
-  const row = r.rows[0]
-  if (!row) throw new CommercialHttpError('not_found', 404)
-  if (!row.tenant_id || !row.applied_revision_id) throw new CommercialHttpError('not_ready', 409)
-  if (!row.admin_login) throw new CommercialHttpError('invalid', 422, 'admin_login')
-  const inv = await issueInvitation(pool, { customer_id: m[1], tenant_id: row.tenant_id, admin_login: row.admin_login, ttl_seconds: body.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS,
+  const inv = await resendInvitation(pool, { customer_id: m[1], ttl_seconds: body.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS,
     audit: { actor: actorLabel({ issuer: input.issuer, actorUid: input.actor }), reason: 'Vendor resent the invitation', metadata: { source: 'vendor' } } })
-    .catch(e => { throw e instanceof InvitationError && e.code === 'accepted' ? new CommercialHttpError('invitation_accepted', 409) : e })
   return { status: 202, data: { id: inv.id, expires_at: inv.expires_at.toISOString(), delivery_status: 'queued' } }
 }
 

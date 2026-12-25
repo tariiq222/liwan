@@ -47,14 +47,19 @@ import { createServer as createHttpsServer } from 'node:https'
 import { isIP } from 'node:net'
 import { clientAddressBucket } from './client-address-bucket.js'
 import { isPublicSiteEndpoint, PUBLIC_CONTACT_BODY_LIMIT, publicSiteHandler } from './public-site/http.js'
+import { DEMO_BODY_LIMIT, demoHandler, isDemoEndpoint } from './demo/http.js'
+import { createCrmClient } from './demo/crm-client.js'
+import { DEMO_MAIL_TIMEOUT_MS } from './demo/mail.js'
+import { mailAdapterFromEnv, type MailAdapter } from './commercial/mail-adapter.js'
 import type { Pool, PoolClient } from 'pg'
 import { abandonJobRequestSchema, auditListQuerySchema, operationListStatusSchema, operationRequestSchema, operationsGrantSchema, operationStatusesOf, reasonRequestSchema, retryRequestSchema, sharedBackupListSchema, sharedRestoreApprovalRequestSchema, sharedRestoreApprovalSchema, tenantCreateSchema, type VendorCapability } from '@liwan/commercial-contracts'
 import { readServiceAssertion, verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from './config.js'
 import { hasUnresolvedMutation, transaction } from './db.js'
+import { disabledRouteRefusal } from './entitlements/source.js'
 import { claimServiceNonce } from './service-nonces.js'
 import { publishRegistryMutation, recoverRegistry, RegistryError, registryMutationSchema } from './shared/registry-store.js'
-import { logText } from './log-text.js'
+import { logCode, logText } from './log-text.js'
 import { LIWAN_EVENTS_BODY_LIMIT, LIWAN_EVENTS_PATH, liwanEventReceiver, type EventReceiverDeps } from './events/receiver.js'
 
 // No shared durable publisher/fenced adapter is wired. Never fall back to the
@@ -420,6 +425,14 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
   const workspaceLookup = workspaceLookupHandler(pool, { service: bffService, humanCheck, overLimit, bucket: clientAddressBucket })
   const liwanEvents = liwanEventReceiver(pool, config, deps)
   const publicSite = publicSiteHandler(pool, { service: bffService, humanCheck, widget: humanCheckSettings, notifyEmail: config.contactNotifyEmail, overLimit, bucket: clientAddressBucket })
+  // The disposable demo answers 404 unless configured. A wrong mail configuration keeps every accepted form a lead and sends no code.
+  let demo: ReturnType<typeof demoHandler> | undefined
+  if (config.demo) {
+    let mail: MailAdapter | undefined
+    try { mail = mailAdapterFromEnv(process.env, DEMO_MAIL_TIMEOUT_MS) } catch (e) { console.error('demo mail adapter unavailable: %s', logCode(e)) }
+    demo = demoHandler(pool, { service: bffService, settings: config.demo, domainSuffix: () => loadSharedRuntimeConfig(config.sharedRuntimeConfigPath!).domainSuffix,
+      crm: createCrmClient({ url: config.demo.crmUrl }), mail, humanCheck, overLimit, bucket: clientAddressBucket })
+  }
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const method = req.method ?? ''
@@ -468,6 +481,11 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       }
       if (isPublicSiteEndpoint(pathname)) {
         const answer = await publicSite(pathname, method, await bodyBytes(req, PUBLIC_CONTACT_BODY_LIMIT), req.headers)
+        return respond(res, answer.status, answer.data)
+      }
+      if (isDemoEndpoint(pathname)) {
+        if (!demo) throw new ApiError(404, 'not_found', 'Endpoint not found')
+        const answer = await demo(pathname, method, await bodyBytes(req, DEMO_BODY_LIMIT), req.headers)
         return respond(res, answer.status, answer.data)
       }
       let upload: { content: Buffer; media_type: string | undefined } | undefined
@@ -699,6 +717,10 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
             if ((await client.query('SELECT 1 FROM tenants WHERE id=$1', [grantMatch[1]])).rowCount) throw new ApiError(409, 'tenant_retiring', 'The workspace is being deleted')
             throw new ApiError(404, 'not_found', 'Installation not found')
           }
+          // Read after the update took the row, so a hand-over that landed first is seen; the refusal rolls the update back.
+          // A route that is only off (a workspace still onboarding has one) keeps its switch, as `setOperationsSwitch` does.
+          const refusal = await disabledRouteRefusal(client, grantMatch[1]!)
+          if (refusal === 'tenant_hosted_elsewhere') throw new ApiError(409, refusal, 'The workspace is hosted elsewhere')
           await audit(client, auth.actor, input.enabled ? 'tenant.operations.enabled' : 'tenant.operations.disabled', grantMatch[1], input.reason)
           return row.rows[0]
         })

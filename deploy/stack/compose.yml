@@ -51,6 +51,10 @@ services:
       # The operator allowlist for the console (`client_ip` syntax). Deliberately no default: unset or empty answers 404 for
       # everyone, so the console is never exposed by omission.
       LIWAN_ADMIN_ALLOW: ${LIWAN_ADMIN_ALLOW:-}
+      # Host of the site the Liwan instance calls the control plane through, with its own reserved address while unset.
+      CONTROL_PLATFORM_DOMAIN: ${CONTROL_PLATFORM_DOMAIN:-control-platform.invalid}
+      # The public address of the Liwan host (`client_ip` syntax). Deliberately no default: unset or empty answers 404 for everyone.
+      LIWAN_PLATFORM_ALLOW: ${LIWAN_PLATFORM_ALLOW:-}
       # @endif
     # Non-root image user; the binary's file capability is the only way it binds 80/443.
     cap_drop: [ALL]
@@ -82,6 +86,11 @@ services:
       - type: bind
         source: ./vendor-admin/Caddyfile.snippet
         target: /etc/caddy/commercial/vendor-admin.caddy
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./control-plane/Caddyfile.platform.snippet
+        target: /etc/caddy/commercial/control-platform.caddy
         read_only: true
         bind: { create_host_path: false }
       # @endif
@@ -174,7 +183,7 @@ services:
       - guard_web
       # @if LIWAN_STACK_COMMERCIAL_EDGE
       - commercial_control
-      - feedback_egress
+      - web_egress
       # @endif
     environment:
       NUXT_ODOO_URL: http://guard:8080
@@ -231,8 +240,14 @@ services:
       NUXT_CUSTOMER_COMMERCIAL_SERVICE_KEY: ${CUSTOMER_COMMERCIAL_SERVICE_KEY:?set CUSTOMER_COMMERCIAL_SERVICE_KEY}
       NUXT_CUSTOMER_COMMERCIAL_ISSUER: ${CUSTOMER_COMMERCIAL_ISSUER:?set CUSTOMER_COMMERCIAL_ISSUER}
       NODE_EXTRA_CA_CERTS: /etc/liwan-control/control-ca.pem
-      # The one way to the feedback intake: web's networks are internal, and only this request names the proxy.
-      NUXT_FEEDBACK_INTAKE_PROXY_URL: "http://feedback-egress:3128"
+      # The one way to the feedback intake: web's networks are internal, and only the requests that name this proxy leave.
+      NUXT_FEEDBACK_INTAKE_PROXY_URL: "http://web-egress:3128"
+      # The platform center of the Liwan instance (vendor/web-layer), empty everywhere else. The proxy URL is `http://web-egress:3128` when
+      # the control plane is on another host; empty means a direct call, which only a control API on this host answers.
+      NUXT_PLATFORM_CENTER_CONTROL_URL: "${NUXT_PLATFORM_CENTER_CONTROL_URL:-}"
+      NUXT_PLATFORM_SERVICE_ISSUER: "${NUXT_PLATFORM_SERVICE_ISSUER:-}"
+      NUXT_PLATFORM_SERVICE_KEY: "${NUXT_PLATFORM_SERVICE_KEY:-}"
+      NUXT_PLATFORM_CENTER_PROXY_URL: "${NUXT_PLATFORM_CENTER_PROXY_URL:-}"
       # @endif
     volumes:
       - ${LIWAN_TENANT_REGISTRY_DIR:?set LIWAN_TENANT_REGISTRY_DIR}:/etc/liwan:ro
@@ -267,7 +282,7 @@ services:
     depends_on:
       odoo: { condition: service_healthy }
       # @if LIWAN_STACK_COMMERCIAL_EDGE
-      feedback-egress: { condition: service_started }
+      web-egress: { condition: service_started }
       # @endif
 
   odoo:
@@ -606,9 +621,9 @@ services:
     networks: [tenant_storage, edge]
 
   # @if LIWAN_STACK_COMMERCIAL_EDGE
-  # The web tier's only route to the vendor's Helpdesk intake (the in-product feedback form): CONNECT to port 443 of that
-  # one host. An unset host denies everything.
-  feedback-egress:
+  # The web tier's only route off the host: CONNECT to port 443 of the vendor's Helpdesk intake (the in-product feedback form)
+  # and, on the Liwan instance, of the platform center's control host. render.py takes both hosts from their URLs; none denies everything.
+  web-egress:
     image: liwan-ai-egress:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     build: { context: ./ai-egress }
     restart: unless-stopped
@@ -622,11 +637,11 @@ services:
     tmpfs: ["/run:uid=13,gid=13,mode=0750", "/var/spool/squid:uid=13,gid=13,mode=0750", "/var/log/squid:uid=13,gid=13,mode=0750"]
     expose: ["3128"]
     environment:
-      AI_EGRESS_HOSTS: "${LIWAN_FEEDBACK_INTAKE_HOST:-}"
+      AI_EGRESS_HOSTS: "${LIWAN_WEB_EGRESS_HOSTS:-}"
       EGRESS_DENY_PRIVATE: "yes"
       AI_TENANT_EGRESS_DIR: ""
-    # The one routed network is the edge; feedback_egress is internal and holds only web and this proxy.
-    networks: [feedback_egress, edge]
+    # The one routed network is the edge; web_egress is internal and holds only web and this proxy.
+    networks: [web_egress, edge]
   # @endif
 
   db:
@@ -864,7 +879,7 @@ networks:
   # on loopback arrives from the network's gateway, not from 127.0.0.1) is a known address for LIWAN_TRUSTED_PROXIES.
   # Docker gives the gateway the first address of the subnet, so LIWAN_TRUSTED_PROXIES is that address as a /32.
   # A second stack from this file on the same Docker host needs a different LIWAN_EDGE_SUBNET (overlapping pools fail).
-  # 172.29.40.0/24 is the control plane's `control_egress`.
+  # 172.29.40.0/24 is the control plane's `control_egress` and 172.29.41.0/24 its `control_api_edge_pinned`.
   edge:
     ipam:
       config:
@@ -889,7 +904,7 @@ networks:
   # @if LIWAN_STACK_COMMERCIAL_EDGE
   # Three external networks, each created by the control project (deploy/control-plane/compose.production.yml), so it starts first:
   #   commercial_control  joins `web` to the control API's private HTTPS ingress (the customer BFF);
-  #   control_edge        joins the edge (`proxy`) to the same ingress for the payment webhook route only;
+  #   control_edge        joins the edge (`proxy`) to the same ingress for the payment webhook and the Liwan instance's calls only;
   #   admin_edge          joins the edge to the vendor console (`vendor-console`, plain HTTP on that network).
   # The edge and `web` therefore share no network: the guard stays the only path between the edge and the web tier.
   commercial_control:
@@ -897,12 +912,12 @@ networks:
     name: ${LIWAN_COMMERCIAL_CONTROL_NETWORK:?set LIWAN_COMMERCIAL_CONTROL_NETWORK}
   control_edge:
     external: true
-    name: ${LIWAN_CONTROL_EDGE_NETWORK:?set LIWAN_CONTROL_EDGE_NETWORK}
+    name: ${LIWAN_CONTROL_EDGE_NETWORK:?set LIWAN_CONTROL_EDGE_NETWORK}-pinned
   admin_edge:
     external: true
     name: ${LIWAN_ADMIN_EDGE_NETWORK:?set LIWAN_ADMIN_EDGE_NETWORK}
-  # `web` reaches the vendor's Helpdesk intake over this network, through `feedback-egress`; nothing else is on it.
-  feedback_egress: { internal: true }
+  # `web` leaves the host over this network alone, through `web-egress`; nothing else is on it.
+  web_egress: { internal: true }
   # @endif
   # @if LIWAN_STACK_DB_HOST_LINK
   # The bridge routes `db` to the internet, which the internal `database` network denied. Two layers close that:

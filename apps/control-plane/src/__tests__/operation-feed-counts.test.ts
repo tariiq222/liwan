@@ -87,4 +87,13 @@ describe.skipIf(!url)('operation counters and lists agree', () => {
     expect((await recoverSharedJob(pool, id, operator, 'Operator verified externally', present)).state).toBe('verified')
     expect(await view()).toEqual({ counter: 0, listed: 0 })
   })
+  it('lists a failed on-demand backup without counting it, and counts any other failed job', async () => {
+    const failed = (operation: string) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
+      VALUES($1::uuid,$2,$1::text,$3,$4,'counts-test',7,'Fixture','failed')`, [randomUUID(), tenant, { operation, requestId: randomUUID() }, 'a'.repeat(64)])
+    const before = await view()
+    await failed('capture')
+    expect(await view()).toEqual({ counter: before.counter, listed: before.listed + 1 })
+    await failed('backup')
+    expect(await view()).toEqual({ counter: before.counter + 1, listed: before.listed + 2 })
+  })
 })

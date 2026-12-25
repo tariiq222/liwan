@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { findEventGaps } from './event-gaps.js'
 import { openIssue, resolveIssue, type IssueKind } from './issues.js'
+import { PULL_ISSUE_SUBJECT, type PullFeed } from './pull.js'
 
 // The issues that wait before they open (README sections 7 and 10): a hold, a held credit, a failing pull or write-back opens its
 // issue only after `alertAfterMs`, a persistent event gap after 25 hours. For each kind one query lists every row the condition holds
@@ -20,18 +21,22 @@ async function sync(pool: Pool, kind: IssueKind, facts: Fact[]): Promise<void> {
   for (const { subject } of open) if (!holding.has(subject)) await resolveIssue(pool, kind, subject)
 }
 
-async function pullFacts(pool: Pool, afterSeconds: number): Promise<{ failing: Fact[]; coverage: Fact[] }> {
-  const row = (await pool.query(`SELECT consecutive_failures, last_error, last_success_at,
-      consecutive_failures>0 AND (last_success_at IS NULL OR last_success_at < clock_timestamp() - make_interval(secs => $1)) AS due,
-      (SELECT count(*)::int FROM billing_source_subscriptions s WHERE s.control_tenant_id IS NOT NULL AND s.status <> 'ended'
-        AND (s.snapshot->>'covered_until')::date <= (clock_timestamp() AT TIME ZONE 'UTC')::date
-        AND (p.last_success_at IS NULL OR (s.snapshot->>'covered_until')::date >= (p.last_success_at AT TIME ZONE 'UTC')::date)) AS uncovered
-    FROM billing_source_pull_state p`, [afterSeconds])).rows[0]
-  if (!row || row.consecutive_failures === 0) return { failing: [], coverage: [] }
-  const failing: Fact = { subject: 'pull', due: row.due, detail: { error: row.last_error ?? 'unknown', failures: row.consecutive_failures, since: row.last_success_at?.toISOString() ?? 'never' } }
-  // How many subscriptions passed their covered_until while the pull could not confirm anything.
-  return { failing: [failing], coverage: row.due && row.uncovered > 0 ? [{ subject: 'pull', due: true, detail: { count: row.uncovered } }] : [] }
-}
+/** A feed that fails now and has not succeeded for the alert delay ($1, seconds). */
+const PULL_DUE = 'consecutive_failures>0 AND (last_success_at IS NULL OR last_success_at < clock_timestamp() - make_interval(secs => $1))'
+
+/** Each failing feed by itself: a success of one never resolves the other's issue. */
+const pullFacts = async (pool: Pool, afterSeconds: number): Promise<Fact[]> =>
+  (await pool.query(`SELECT feed, consecutive_failures, last_error, last_success_at, ${PULL_DUE} AS due
+    FROM billing_source_pull_state WHERE consecutive_failures>0`, [afterSeconds])).rows
+    .map(row => ({ subject: PULL_ISSUE_SUBJECT[row.feed as PullFeed], due: row.due, detail: { error: row.last_error ?? 'unknown', failures: row.consecutive_failures, since: row.last_success_at?.toISOString() ?? 'never' } }))
+
+/** How many subscriptions passed their covered_until while the subscriptions feed could not confirm anything. */
+const coverageFacts = async (pool: Pool, afterSeconds: number): Promise<Fact[]> =>
+  (await pool.query(`SELECT count(*)::int AS uncovered FROM billing_source_pull_state p JOIN billing_source_subscriptions s
+      ON s.control_tenant_id IS NOT NULL AND s.status <> 'ended' AND (s.snapshot->>'covered_until')::date <= (clock_timestamp() AT TIME ZONE 'UTC')::date
+        AND (p.last_success_at IS NULL OR (s.snapshot->>'covered_until')::date >= (p.last_success_at AT TIME ZONE 'UTC')::date)
+    WHERE p.feed='subscriptions' AND ${PULL_DUE} HAVING count(*)>0`, [afterSeconds])).rows
+    .map(row => ({ subject: PULL_ISSUE_SUBJECT.subscriptions, due: true, detail: { count: row.uncovered } }))
 
 const writebackFacts = async (pool: Pool, afterSeconds: number): Promise<Fact[]> =>
   (await pool.query(`SELECT subscription_id::text AS id, kind, last_error, attempts, reported_at < clock_timestamp() - make_interval(secs => $1) AS due
@@ -54,9 +59,8 @@ const gapFacts = async (pool: Pool, now: Date): Promise<Fact[]> =>
 /** One pass of the delayed issues, in a fixed order; the first failing query stops it and the next pass starts again. */
 export async function syncDelayedIssues(pool: Pool, input: { alertAfterMs: number; now: Date }): Promise<void> {
   const afterSeconds = input.alertAfterMs / 1000
-  const pull = await pullFacts(pool, afterSeconds)
-  await sync(pool, 'pull_failing', pull.failing)
-  await sync(pool, 'coverage_unknown', pull.coverage)
+  await sync(pool, 'pull_failing', await pullFacts(pool, afterSeconds))
+  await sync(pool, 'coverage_unknown', await coverageFacts(pool, afterSeconds))
   await sync(pool, 'writeback_failing', await writebackFacts(pool, afterSeconds))
   await sync(pool, 'subscription_held', await holdFacts(pool, afterSeconds))
   await sync(pool, 'credit_held', await creditFacts(pool, afterSeconds))

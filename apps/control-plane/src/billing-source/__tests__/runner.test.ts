@@ -138,12 +138,16 @@ describe('pull backoff', () => {
 describe('createBillingSourceRunner', () => {
   const mapping = {} as BillingSourceMapping
   const options = (billingSource: Config['billingSource']) => ({ pool: {} as Pool, config: { billingSource } as Config, signal: never, log: vi.fn() })
+  const key = `liwan_sk_${'k'.repeat(43)}`
+  it('refuses to be created without the paid-invoices cutoff, naming its variable', () => {
+    expect(() => createBillingSourceRunner(options({ sourceUrl: 'https://liwan.example.com', mapping, key, pullIntervalMs: 300_000, alertAfterMs: 1_800_000 }))).toThrow(/^LIWAN_BILLING_SOURCE_INVOICES_FROM is required/)
+  })
   it('refuses to be created without the billing source configured, or without the key', () => {
     expect(() => createBillingSourceRunner(options(undefined))).toThrow('billing_source_not_configured')
     expect(() => createBillingSourceRunner(options({ sourceUrl: 'https://liwan.example.com', mapping, pullIntervalMs: 300_000, alertAfterMs: 1_800_000 }))).toThrow(/^LIWAN_BILLING_SOURCE_KEY is required/)
   })
   it('is created with the key and does nothing until it is ticked', () => {
-    const runner = createBillingSourceRunner(options({ sourceUrl: 'https://liwan.example.com', mapping, key: `liwan_sk_${'k'.repeat(43)}`, pullIntervalMs: 300_000, alertAfterMs: 1_800_000 }))
+    const runner = createBillingSourceRunner(options({ sourceUrl: 'https://liwan.example.com', mapping, key, pullIntervalMs: 300_000, alertAfterMs: 1_800_000, invoicesFrom: new Date('2026-12-24T00:00:00Z') }))
     expect(typeof runner.tick).toBe('function')
     return expect(runner.idle()).resolves.toBeUndefined()
   })

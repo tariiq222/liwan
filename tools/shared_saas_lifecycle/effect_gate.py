@@ -8,16 +8,18 @@ own stdio (a pipe or a socketpair) and gives it `--scope` itself. One wire proto
     in   line 2  the effect request, at most MAX_REQUEST bytes, without a `config` field, matching the effect's schema
              in effect_schema.py (known keys only, strict identifier patterns; refusal code `request_invalid`); an effect
              this instance's `--scope` does not serve is refused with `effect_scope_refused`
-    in   later   lines the effect reads itself, such as {"proceed": true}; the peer keeps the connection open
+    in   later   lines the effect reads itself, such as {"proceed": true} (dropped by the `backup` instance, whose effect reads
+             none); the peer keeps the connection open
     out  lines   the effect's own lines, relayed unchanged
     out  last    {"exit": <code>}          a socket carries no exit status
 
 A real deletion (`is_real_deletion`) is refused unless the gate's own flag is set (`deletion_disabled`) and its own deletion ledger holds a
 matching, matured entry for the tenant (`deletion_unarmed`, `deletion_binding_mismatch`, `deletion_arm_maturing`; `deletion_ledger.py`).
 The gate reads `config` from the file named by its own LIWAN_SHARED_RUNTIME_CONFIG, so the worker never
-chooses the compose file. A refusal is `{"error_code": <code>}` followed by `{"exit": 2}`; it never echoes the
-request, the config or an environment value. When the peer hangs up (stdin EOF before the effect finishes, or an
-output write fails) or the gate gets SIGTERM, the effect's process group gets SIGTERM, then SIGKILL after the grace.
+chooses the compose file; the `backup` instance uses none of the files it names, so it reads and adds no `config`.
+A refusal is `{"error_code": <code>}` followed by `{"exit": 2}`; it never echoes the request, the config or an
+environment value. When the peer hangs up (stdin EOF before the effect finishes, or an output write fails) or the
+gate gets SIGTERM, the effect's process group gets SIGTERM, then SIGKILL after the grace.
 """
 from __future__ import annotations
 
@@ -36,7 +38,8 @@ from tools.shared_saas_lifecycle.effect_schema import SchemaError, validate
 
 EFFECTS = {name: 'tools.shared_saas_lifecycle.' + name for name in (
     'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect',
-    'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect', 'demo_effect')}
+    'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect', 'demo_effect',
+    'tenant_backup_effect')}
 
 MAX_REQUEST = 65536
 MAX_HEAD_LINE = 1024
@@ -54,18 +57,21 @@ CONFIG_ENV = 'LIWAN_SHARED_RUNTIME_CONFIG'
 DELETION_ENV = 'LIWAN_TENANT_DELETION_ENABLED'
 LOCAL_SCOPE = 'local'
 NETWORK_SCOPE = 'network'
-# A gate gets its scope from its own command line (`--scope local|network`), never from the environment: an `EnvironmentFile=`
-# shared by both units would otherwise change both, and never from the type of its stdin (a spawned child's pipe is a socketpair).
+BACKUP_SCOPE = 'backup'
+SCOPES = (LOCAL_SCOPE, NETWORK_SCOPE, BACKUP_SCOPE)
+# A gate gets its scope from its own command line (`--scope local|network|backup`), never from the environment: an `EnvironmentFile=`
+# shared by two units would otherwise change both, and never from the type of its stdin (a spawned child's pipe is a socketpair).
 # No argument is the `local` instance (the unit installed before the scopes existed is the docker unit, and `local` is the safe side:
-# it refuses the two purges); an unknown value serves nothing. No mode serves every effect.
+# it refuses the two purges and the backup); an unknown value serves nothing. No mode serves every effect.
 INVALID_SCOPE = 'invalid'
-# The secrets of the two network purges. They belong to the network instance alone; the local instance refuses to run when it holds one.
+# The secrets of the two network purges. They belong to the network instance alone; the other instances refuse to run when they hold one.
 NETWORK_ONLY_ENV = ('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN')
 DROP_EFFECT = 'tenant_drop_effect'
 STORAGE_EFFECT = 'tenant_storage_effect'
 TELEPHONY_EFFECT = 'tenant_telephony_effect'
 OFFSITE_EFFECT = 'tenant_offsite_purge_effect'
 ARM_EFFECT = 'tenant_deletion_arm_effect'
+BACKUP_EFFECT = 'tenant_backup_effect'
 # The drop effect and the off-site purge have no operation that removes nothing. The other effects with an `operation` list the operations
 # that remove nothing, and every other operation they accept is a deletion: an operation added to effect_schema.py is destructive until it
 # is listed here on purpose (test_effect_gate.DestructiveClassificationTests keeps every effect and operation classified).
@@ -80,17 +86,26 @@ CHILD_ENV = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_
              'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID')
 # The per-database backup locks (deploy/backup/lock.py) of this account, which is no root party: a directory of its own under the
 # state directory the gate has already checked, never a value the unit or the caller supplies. Only the `local` scope gets it: the
-# network instance neither checks that directory (NETWORK_STATE_DIRS) nor can see it (its unit hides it).
+# network instance neither checks that directory (NETWORK_STATE_DIRS) nor can see it (its unit hides it), and the backup instance is
+# root and locks where the scheduled backup does (EFFECT_ENV).
 BACKUP_LOCK_DIR_ENV = 'LIWAN_BACKUP_LOCK_DIR'
 BACKUP_LOCK_DIR_NAME = 'backup-locks'
 # What only one effect may read from the gate's own environment (/etc/liwan/effect.env). The control-plane worker never holds these:
 # the effect that uses them runs here, behind the deletion flag. The off-site purge gets the bucket, the prune key (the only key that
-# can delete a completed object) and the drill store root; the telephony effect gets its cell agent's address and admin token.
+# can delete a completed object) and the drill store root; the telephony effect gets its cell agent's address and admin token. The
+# on-demand backup gets what the scheduled capture reads from the same file (/etc/liwan/tenant-backup.env): the capture settings, the
+# capture key, and the lock directory if the operator moved it, so both lock in one place. Never the prune key, a report directory or
+# an alert channel.
 EFFECT_ENV = {
     OFFSITE_EFFECT: ('LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION', 'LIWAN_BACKUP_S3_BUCKET',
                      'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT'),
     TELEPHONY_EFFECT: ('LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN'),
     ARM_EFFECT: deletion_ledger.SETTINGS_ENV,
+    BACKUP_EFFECT: ('LIWAN_TENANT_REGISTRY_PATH', 'LIWAN_TENANT_BACKUP_WORK_ROOT', 'LIWAN_TENANT_BACKUP_DATA_DIR',
+                    'LIWAN_TENANT_BACKUP_PG_DUMP', 'LIWAN_TENANT_BACKUP_PG_HOST', 'LIWAN_TENANT_BACKUP_PG_PORT',
+                    'LIWAN_TENANT_BACKUP_PG_USER', 'LIWAN_TENANT_BACKUP_STORE_ROOT', 'LIWAN_TENANT_BACKUP_STORAGE_CONFIG', 'PGPASSFILE',
+                    'LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION', 'LIWAN_BACKUP_S3_BUCKET',
+                    'LIWAN_BACKUP_S3_ACCESS_KEY', 'LIWAN_BACKUP_S3_SECRET_KEY', BACKUP_LOCK_DIR_ENV),
 }
 DEFAULT_PATH = '/usr/bin:/bin'
 EFFECT_STATE_DIRS = ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
@@ -275,14 +290,20 @@ def check_request_schema(effect, request, validator=validate):
 
 
 def check_effect_scope(effect, request, scope, env):
-    """Which effects this instance of the gate may serve, given by its own command line: the instance with docker (`local`)
-    refuses the two purges that need the network, and the instance with the network (`network`) has no docker and serves only
-    those two. Any other value refuses everything. The `local` instance also refuses to run at all while its environment
-    carries a (non-empty) secret of the network purges, the same test as the control-plane worker's own."""
-    if scope == LOCAL_SCOPE and any(env.get(name) for name in NETWORK_ONLY_ENV):
+    """Which effects this instance of the gate may serve, given by its own command line: the instance with the network (`network`)
+    has no docker and serves only the two purges that need the network, the instance with the host's backup settings (`backup`)
+    serves only the on-demand backup, and the instance with docker (`local`) serves everything else. Any other value refuses
+    everything. The `local` and `backup` instances also refuse to run at all while their environment carries a (non-empty) secret
+    of the network purges, the same test as the control-plane worker's own."""
+    if scope in (LOCAL_SCOPE, BACKUP_SCOPE) and any(env.get(name) for name in NETWORK_ONLY_ENV):
         raise Refusal('network_secrets_present')
-    network_effect = effect == OFFSITE_EFFECT or (effect == TELEPHONY_EFFECT and request.get('operation') == 'purge')
-    if scope not in (LOCAL_SCOPE, NETWORK_SCOPE) or (scope == NETWORK_SCOPE) != network_effect:
+    if effect == BACKUP_EFFECT:
+        serving = BACKUP_SCOPE
+    elif effect == OFFSITE_EFFECT or (effect == TELEPHONY_EFFECT and request.get('operation') == 'purge'):
+        serving = NETWORK_SCOPE
+    else:
+        serving = LOCAL_SCOPE
+    if scope != serving:
         raise Refusal('effect_scope_refused')
 
 
@@ -391,14 +412,17 @@ def stop_group(child, grace):
     child.wait()
 
 
-def relay(child, reader, in_fd, out_fd, stop, grace, silence):
-    """Two-way relay until the effect ends. Returns the effect's exit code, or None when the peer is gone."""
+def relay(child, reader, in_fd, out_fd, stop, grace, silence, takes_input):
+    """Two-way relay until the effect ends. Returns the effect's exit code, or None when the peer is gone. What the peer sends to an
+    effect that takes no input after its request is read and dropped: a pipe nobody empties would block the relay for good."""
     child_in, child_out = child.stdin.fileno(), child.stdout.fileno()
     pending = b''
     peer_gone = silent = False
     heard = time.monotonic()
 
     def forward(data):
+        if not takes_input:
+            return
         try:
             _write_all(child_in, data)
         except OSError:
@@ -489,11 +513,14 @@ def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_
         check_request_schema(effect, request, validator)
         check_effect_scope(effect, request, scope, env)
         check_deletion_switch(effect, request, env)
-        request['config'] = load_config(env, euid, lstat, scope)
-        check_deletion_armed(effect, request, env, request['config']['stateDir'], euid, int(clock()))
+        state_dir = None
+        if scope != BACKUP_SCOPE:  # its one effect reads the settings of the scheduled backup and nothing of the shared runtime
+            request['config'] = load_config(env, euid, lstat, scope)
+            state_dir = request['config']['stateDir']
+            check_deletion_armed(effect, request, env, state_dir, euid, int(clock()))
         try:
             child = subprocess.Popen(argv(effects[effect]), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, env=child_env(env, effect, request['config']['stateDir'], scope),
+                                     stderr=subprocess.DEVNULL, env=child_env(env, effect, state_dir, scope),
                                      start_new_session=True)
         except OSError:
             raise Refusal('effect_start_failed') from None
@@ -510,7 +537,7 @@ def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_
         child.stdin.flush()
     except OSError:
         pass  # the effect ended before reading; its exit shows below
-    code = relay(child, reader, in_fd, out_fd, stop, grace, silence)
+    code = relay(child, reader, in_fd, out_fd, stop, grace, silence, takes_input=scope != BACKUP_SCOPE)
     for stream in (child.stdin, child.stdout):
         try:
             stream.close()
@@ -520,12 +547,12 @@ def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_
 
 
 def scope_from(argv):
-    """The scope of this process: `--scope local|network` gives it. No argument is `local` (a unit installed before the scopes
-    existed has no argument and is the docker unit, and `local` refuses the two network purges), whatever stdin is. Any other
+    """The scope of this process: `--scope local|network|backup` gives it. No argument is `local` (a unit installed before the scopes
+    existed has no argument and is the docker unit, and `local` refuses what the other two serve), whatever stdin is. Any other
     argument serves nothing."""
     if not argv:
         return LOCAL_SCOPE
-    if len(argv) == 2 and argv[0] == '--scope' and argv[1] in (LOCAL_SCOPE, NETWORK_SCOPE):
+    if len(argv) == 2 and argv[0] == '--scope' and argv[1] in SCOPES:
         return argv[1]
     return INVALID_SCOPE
 

@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The platform center capabilities of the signed-in person (the Platform API names, without the namespace).
 
-The route needs the feature on and at least one of the nine capabilities; it answers the ones the caller holds, in the
+The route needs the feature on and at least one of the eleven capabilities; it answers the ones the caller holds, in the
 platform list order. It reads nothing else and calls no control plane.
 """
 from odoo import http
