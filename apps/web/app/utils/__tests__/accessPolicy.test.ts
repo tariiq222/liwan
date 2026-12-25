@@ -127,6 +127,10 @@ describe('access policy navigation', () => {
     expect(requiredCapabilityForPath('/settings/integrations')).toBe('integrations.read')
     expect(requiredCapabilityForPath('/settings/integrations/new')).toBe('integrations.manage')
     expect(firstAllowedPath({ capabilities: ['settings.maintenance.manage'] })).toBe('/settings/system')
+    expect(firstAllowedPath({ capabilities: ['mail.templates.manage'] })).toBe('/settings/messaging')
+    expect(canReachPath({ capabilities: ['mail.templates.manage'] }, '/settings/messaging')).toBe(true)
+    expect(canReachPath({ capabilities: ['mail.templates.manage'] }, '/settings/messaging/templates/finance.payment_reminder')).toBe(true)
+    expect(requiredCapabilityForPath('/settings/messaging/templates/finance.payment_reminder')).toBe('mail.templates.manage')
   })
   it('keeps /chat for internal LiwanOS identities and rejects portal or role-only objects', () => {
     const internal = { capabilities: ['access.users.read'] }
