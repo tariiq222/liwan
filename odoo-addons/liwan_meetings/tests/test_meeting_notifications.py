@@ -5,6 +5,7 @@ from odoo import fields
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanMeetingsCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 MEETING_KINDS = [
     'meeting_invite', 'meeting_series_invite', 'meeting_resolution', 'meeting_converted', 'meeting_changed',
@@ -78,17 +79,16 @@ class TestMeetingNotificationTypes(LiwanMeetingsCase):
         )
         self.assertFalse(bells(alone))
 
-    def test_a_branch_administrator_rings_no_support_they_cannot_read(self):
+    def test_no_caller_reaches_the_team_account_not_even_one_who_cannot_read_it(self):
         root = self.env.company
         branch = self.env['res.company'].create({'name': 'Meeting bell branch', 'parent_id': root.id})
-        support = new_test_user(
-            self.env, login='meeting_branch_support', groups='liwan_core.group_vendor_support',
-            company_id=root.id, company_ids=[(6, 0, [root.id, branch.id])],
-        )
-        native, admin = (
+        operator = self.env['liwan.tenant.profile'].with_context(**{OPERATOR_CONTEXT: True})
+        team = operator._liwan_ensure_support_account('Meeting team', 'meeting_team@vendor.example')
+        self.assertIn(branch, team.company_ids)
+        organizer, colleague, admin = (
             new_test_user(
                 self.env, login=login, groups='liwan_core.group_employee', company_id=branch.id, company_ids=[(6, 0, branch.ids)],
-            ) for login in ('meeting_branch_native', 'meeting_branch_admin')
+            ) for login in ('meeting_branch_organizer', 'meeting_branch_colleague', 'meeting_branch_admin')
         )
         manage = self.env['liwan.access.role'].with_company(branch).create({
             'name_ar': 'إدارة الاجتماعات', 'company_id': branch.id,
@@ -96,21 +96,25 @@ class TestMeetingNotificationTypes(LiwanMeetingsCase):
                 ('key', 'in', ['meetings.read', 'meetings.create', 'meetings.manage']),
             ]).ids)],
         })
-        for role in (manage, self.env.ref('liwan_core.role_system_admin')):
-            self.env['liwan.access.assignment'].create({'user_id': admin.id, 'role_id': role.id, 'company_id': branch.id})
+        for user, role in ((organizer, manage), (admin, manage), (admin, self.env.ref('liwan_core.role_system_admin'))):
+            self.env['liwan.access.assignment'].create({'user_id': user.id, 'role_id': role.id, 'company_id': branch.id})
         start = fields.Datetime.now() + timedelta(days=2)
         meeting = self.env['liwan.meeting.minute'].with_company(branch).create({
-            'name': 'Branch meeting', 'organizer_id': native.id, 'attendee_ids': [(6, 0, support.ids)],
+            'name': 'Branch meeting', 'organizer_id': organizer.id, 'attendee_ids': [(6, 0, (team | colleague).ids)],
             'start_datetime': start, 'end_datetime': start + timedelta(hours=1),
         })
-        self.env.invalidate_all()
-        seen = meeting.with_user(admin).with_company(branch)
-        self.assertFalse(support.with_user(admin).with_company(branch).has_access('read'))
-        seen.write({'location': 'Room 3'})
-        seen.write({'state': 'cancelled'})
+        meeting.with_user(organizer).with_company(branch).write({'location': 'Room 3'})
+        # The administrator of a branch reads only the accounts homed there; the organizer reads every colleague.
+        for caller, reads in ((organizer, True), (admin, False)):
+            with self.subTest(caller=caller.login):
+                self.env.invalidate_all()
+                self.assertEqual(team.with_user(caller).with_company(branch).has_access('read'), reads)
+                seen = meeting.with_user(caller).with_company(branch)
+                seen._liwan_notify_partners((team | colleague).partner_id.with_env(seen.env), 'meeting_changed', 'Handed in')
         bells = self.env['mail.message'].search([('liwan_meeting_id', '=', meeting.id), ('liwan_notification', '=', True)])
-        self.assertEqual(bells.partner_ids, native.partner_id)
-        self.assertLessEqual({'meeting_changed', 'meeting_cancelled'}, set(bells.mapped('liwan_notification_kind')))
+        self.assertFalse(bells.filtered(lambda row: team.partner_id in row.partner_ids))
+        told = bells.filtered(lambda row: colleague.partner_id in row.partner_ids and row.liwan_notification_kind == 'meeting_changed')
+        self.assertEqual(len(told), 3)
 
 
 @tagged('post_install', '-at_install', 'liwan')

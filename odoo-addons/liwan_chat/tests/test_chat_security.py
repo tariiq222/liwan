@@ -103,6 +103,10 @@ class TestChatSecurity(LiwanApiCase):
         self.env['liwan.access.service'].with_company(other)._liwan_replace_assignments(
             managed_elsewhere, [{'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': other.id}],
         )
+        # An account that holds the employee group beside the support one: the employee group must not bring it back.
+        employed_support = new_test_user(
+            self.env, login='eq_employed_support', groups='liwan_core.group_employee,liwan_core.group_vendor_support',
+        )
 
         service = self.env['liwan.chat.service'].with_user(self.employee)
         visible = service.env['res.users'].with_context(active_test=False).search([('id', '!=', self.employee.id)])
@@ -112,6 +116,7 @@ class TestChatSecurity(LiwanApiCase):
         self.assertLessEqual({self.peer.id, self.managed_empty.id, legacy.id}, by_domain)
         self.assertFalse(by_domain & {
             no_access.id, portal.id, outside.id, legacy_elsewhere.id, managed_elsewhere.id, self.support.id,
+            employed_support.id,
         })
 
     def test_recipient_search_never_offers_vendor_support(self):

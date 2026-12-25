@@ -33,10 +33,15 @@ DELIVERIES = frozenset({
     ('liwan.account.mail', '_liwan_send_notice'),
     ('liwan.meeting.invitation', '_liwan_send'),
     ('liwan.meeting.minute', '_liwan_notify_partners'),
+    # Stock senders, whatever model they are asked on.
+    (None, 'message_notify'),
+    (None, 'send_mail'),
+    (None, 'activity_schedule'),
 })
 # Rows a person receives without any of those methods. Only a receiver known to be the model counts: everything has a `create`.
-DIRECT_ROWS = frozenset({('mail.mail', 'create'), ('mail.notification', 'create')})
-BELL_FIELD = 'liwan_notification'
+DIRECT_ROWS = frozenset({('mail.mail', 'create'), ('mail.notification', 'create'), ('sms.sms', 'create')})
+# The values that make a row a bell or a mail that leaves (stock mail without a kind is cancelled), whatever writes them.
+DELIVERY_FIELDS = frozenset({'liwan_notification', 'liwan_kind'})
 # Methods of ours that answer another model than the one they are asked on.
 ANSWERS = {'_liwan_outbox': 'mail.mail'}
 # What reads the vendor support group: a declared exclusion must still name one of these.
@@ -94,7 +99,7 @@ DECLARED = {
     'liwan_core/models/access_service.py::LiwanAccessService._liwan_request_password_reset': Declared(AT_CALL),
     # liwan_notify
     'liwan_notify/models/notify_service.py::LiwanNotifyService._liwan_deliver': Declared(FORWARDS, count=2),
-    'liwan_notify/models/mail_send.py::LiwanMailSend._liwan_send': Declared(FORWARDS),
+    'liwan_notify/models/mail_send.py::LiwanMailSend._liwan_send': Declared(FORWARDS, count=2),
     'liwan_notify/models/notify_mail.py::LiwanNotifyMail._liwan_send': Declared(FORWARDS),
     'liwan_notify/models/storage_limit_notification.py::LiwanNotifyStorageLimit._liwan_warn': Declared(
         AT_SOURCE, guard='_liwan_administrators', count=2),
@@ -111,6 +116,9 @@ DECLARED = {
     'liwan_operations/models/notification_types.py::LiwanOperationsNotificationDelivery._notify_current_reviewers': Declared(
         AT_SOURCE, guard='_operations_eligible_reviewers', where='liwan_approval_service/models/operation_request.py'),
     'liwan_operations/models/notification_types.py::LiwanOperationsNotificationDelivery._notify_requester': Declared(AT_CALL),
+    'base_tier_validation/models/tier_review.py::TierReview._schedule_review_reminder_activity': Declared(
+        AT_SOURCE, 'the engine reminds the reviewers LiwanOS resolved for the stage',
+        guard='_operations_eligible_reviewers', where='liwan_approval_service/models/operation_request.py'),
     # projects, tasks and meetings
     'liwan_pmo/models/task_notifications.py::ProjectTaskNotifications._liwan_create_notification': Declared(FORWARDS),
     'liwan_pmo/models/task_notifications.py::ProjectTaskNotifications._liwan_create_digest_notification': Declared(FORWARDS),
@@ -145,6 +153,7 @@ DECLARED = {
     'liwan_hr/models/hr_plan_run.py::LiwanHrPlanRun._liwan_notify_step_assignees': Declared(AT_CALL),
     'liwan_hr/models/insurance_plan.py::LiwanHrInsurancePlan._liwan_alert_company': Declared(
         AT_SOURCE, guard='_liwan_alert_recipients'),
+    'liwan_hr/models/leave_approver_recipients.py::HrLeave.message_notify': Declared(AT_CALL),
     'liwan_hr/models/hr_leave.py::HrLeave._liwan_notify_approvers': Declared(
         AT_SOURCE, 'HR approvers when there is no direct manager come from _liwan_hr_approvers, which leaves support out too',
         guard='_liwan_direct_manager', where='liwan_hr/models/hr_leave.py'),
@@ -299,19 +308,28 @@ def addon_modules(root):
                 yield rel.as_posix(), ast.parse(path.read_text(encoding='utf-8'))
 
 
-def writes_a_bell(node):
-    """Whether a node gives a row the bell flag: a dict entry, a keyword or an assigned key. A search domain does not."""
+def writes_a_delivery(node):
+    """Whether a node gives a row one of the `DELIVERY_FIELDS`: a dict entry, a keyword or an assigned key. A domain does not."""
     def on(value):
         return not (isinstance(value, ast.Constant) and not value.value)
     if isinstance(node, ast.Dict):
-        return any(isinstance(key, ast.Constant) and key.value == BELL_FIELD and on(value)
+        return any(isinstance(key, ast.Constant) and key.value in DELIVERY_FIELDS and on(value)
                    for key, value in zip(node.keys, node.values))
     if isinstance(node, ast.keyword):
-        return node.arg == BELL_FIELD and on(node.value)
+        return node.arg in DELIVERY_FIELDS and on(node.value)
     return (
         isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store)
-        and isinstance(node.slice, ast.Constant) and node.slice.value == BELL_FIELD
+        and isinstance(node.slice, ast.Constant) and node.slice.value in DELIVERY_FIELDS
     )
+
+
+def accessed(node, known):
+    """``(receiver, method)`` of an attribute read or of a `getattr` with a written name; None for anything else."""
+    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+        return node.value, node.attr
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'getattr' and len(node.args) > 1:
+        return node.args[0], text(node.args[1], known)
+    return None
 
 
 def census(root, declared):
@@ -332,11 +350,12 @@ def census(root, declared):
     sites = Counter()
     for function, known in scanned:
         for node in ast.walk(function.node):
-            sites[function.key] += writes_a_bell(node)
-            if isinstance(node, ast.Attribute) and node.attr in names | direct and isinstance(node.ctx, ast.Load):
-                model = receiver_model(node.value, function, known)
-                sites[function.key] += (model, node.attr) in DIRECT_ROWS or (
-                    node.attr in names and (model is None or bool({(model, node.attr), (None, node.attr)} & watched))
+            sites[function.key] += writes_a_delivery(node)
+            receiver, method = accessed(node, known) or (None, None)
+            if method in names | direct:
+                model = receiver_model(receiver, function, known)
+                sites[function.key] += (model, method) in DIRECT_ROWS or (
+                    method in names and (model is None or bool({(model, method), (None, method)} & watched))
                 )
     return +sites, by_key
 
@@ -428,13 +447,18 @@ class SupportDeliveryCensusTest(unittest.TestCase):
             'constant': "self.env[SERVICE]._liwan_deliver('m', 1, 'k', partner, 'b')",
             'variable': "notify = self.env['liwan.notify.service']\n        notify._liwan_deliver('m', 1, 'k', partner, 'b')",
             'passed on': "self.run(self.env['liwan.notify.service']._liwan_deliver)",
+            'getattr': "getattr(self.env['liwan.notify.service'], '_liwan_deliver')('m', 1, 'k', partner, 'b')",
+            'getattr of a constant': "getattr(self.env['liwan.notify.service'], METHOD)('m', 1, 'k', partner, 'b')",
+            'stock notice': "self.env['res.partner'].message_notify(partner_ids=ids, body='b')",
+            'stock template': "template.send_mail(1)",
+            'stock activity': "self.activity_schedule('x', user_id=user.id)",
             'unknown receiver': "self._bell()._liwan_deliver('m', 1, 'k', partner, 'b')",
             'mail': "self.env['liwan.notify.mail']._liwan_send(user, 's', 'k', ())",
         }
         for name, line in spellings.items():
             for folder in ADDON_ROOTS:
                 with self.subTest(spelling=name, folder=folder):
-                    source = f"SERVICE = 'liwan.notify.service'\nclass Probe:\n    _inherit = 'probe'\n    def ring(self):\n        {line}\n"
+                    source = f"SERVICE = 'liwan.notify.service'\nMETHOD = '_liwan_deliver'\nclass Probe:\n    _inherit = 'probe'\n    def ring(self):\n        {line}\n"
                     (problem,) = self.check(source, {}, folder)
                     self.assertIn('Probe.ring: delivers to a person and does not declare', problem)
 
@@ -476,6 +500,8 @@ class SupportDeliveryCensusTest(unittest.TestCase):
             'inbox row': "self.env['mail.notification'].create({'res_partner_id': 1})",
             'mail': "self.env['mail.mail'].sudo().create({'email_to': 'a'})",
             'mail variable': "Mail = self.env['mail.mail']\n        Mail.create({'email_to': 'a'})",
+            'text message': "self.env['sms.sms'].create({'number': '1'})",
+            'mail kind': "rows.create({'email_to': 'a', 'liwan_kind': 'probe.kind'})",
             'mail outbox': "self.env['liwan.mail.send']._liwan_outbox().create({'email_to': 'a'})",
         }
         for name, line in spellings.items():
@@ -484,7 +510,9 @@ class SupportDeliveryCensusTest(unittest.TestCase):
                 self.assertIn('Probe.ring: delivers to a person', problem)
         quiet = (
             "self.env['mail.message'].search([('liwan_notification', '=', True)])",
+            "self.env['mail.mail'].search([('liwan_kind', '=', 'probe.kind')])",
             "self.env['res.partner'].create({'name': 'a'})",
+            "getattr(self, 'name')",
         )
         for line in quiet:
             with self.subTest(quiet=line):

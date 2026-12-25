@@ -6,6 +6,7 @@ from odoo import fields
 from odoo.tests import tagged
 
 from .common import LiwanMeetingEngineCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SENDER = 'odoo.addons.liwan_notify.models.mail_send.LiwanMailSend._liwan_sender'
 
@@ -166,6 +167,27 @@ class TestMeetingInvitationMail(LiwanMeetingEngineCase):
         with patch(SENDER, return_value='no-reply@example.com'):
             meeting.with_user(self.organizer).write({'attendee_ids': [(4, self.outsider.id)]})
         self.assertEqual(self.env['mail.mail'].sudo().search([('liwan_kind', 'like', 'meetings.')]), before)
+
+    def test_a_branch_administrator_mails_no_team_account_they_cannot_read(self):
+        operator = self.env['liwan.tenant.profile'].with_context(**{OPERATOR_CONTEXT: True})
+        team = operator._liwan_ensure_support_account('Mail team', 'mail_team@vendor.example')
+        # The account has no address of its own; the filter must not count on that.
+        team.partner_id.email = 'mail_team@vendor.example'
+        branch = self.env['res.company'].create({'name': 'Mail branch', 'parent_id': self.company.id})
+        admin = self._user('engine_branch_admin', [], company=branch)
+        self.env['liwan.access.assignment'].create({
+            'user_id': admin.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': branch.id,
+        })
+        meeting = self._schedule()
+        invitation = self.env['liwan.meeting.invitation'].with_user(admin).with_company(branch)
+        partners = (team | self.attendee).partner_id.with_env(invitation.env)
+        self.assertFalse(team.with_env(invitation.env).has_access('read'))
+        with patch(SENDER, return_value='no-reply@example.com'):
+            rows = invitation._liwan_send(
+                meeting.with_env(invitation.env).sudo(), meeting.calendar_event_id.with_env(invitation.env).sudo(), partners,
+                'meetings.invitation',
+            )
+        self.assertEqual(rows.sudo().mapped('email_to'), ['attendee@example.com'])
 
     def test_no_invitation_mail_for_vendor_support(self):
         support = self._user('engine_support', [], groups='liwan_core.group_vendor_support')
