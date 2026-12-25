@@ -1876,6 +1876,20 @@
       "handler": "list_calls",
       "no_capability_reason": null
     },
+    "GET /api/v1/crm/opportunities/{lead_id}/history": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.leads.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "get_opportunity_history",
+      "no_capability_reason": null
+    },
     "GET /api/v1/crm/opportunities/{lead_id}/orders": {
       "addon": "liwan_sales_crm",
       "auth": "user",
@@ -2122,6 +2136,20 @@
         "registry:liwan.customers.service"
       ],
       "handler": "get_customer",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/customers/{customer_id}/history": {
+      "addon": "liwan_customers",
+      "auth": "user",
+      "capability_keys": [
+        "customers.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.customers.service"
+      ],
+      "handler": "list_history",
       "no_capability_reason": null
     },
     "GET /api/v1/document-contexts/{kind}/{subject_id}": {
