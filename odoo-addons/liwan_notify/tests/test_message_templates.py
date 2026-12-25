@@ -461,8 +461,9 @@ class TestMessageTemplateRoutes(DomainFixture, LiwanApiCase):
         self.assertEqual((extra_reset.status_code, extra_reset.json()['field']), (422, 'force'))
 
     def test_runtime_line_breaks_in_rendered_subjects_are_sanitized_for_smtp(self):
+        company = self.env.company
         self.env['liwan.message.template'].create({
-            'company_id': self.company.id,
+            'company_id': company.id,
             'template_key': 'probe.welcome',
             'subject_ar': 'أهلاً {{customer_name}}',
             'subject_en': 'Welcome {{customer_name}}',
@@ -472,7 +473,7 @@ class TestMessageTemplateRoutes(DomainFixture, LiwanApiCase):
         })
         poisoned = 'Board\r\nBcc: evil@example.com\u2028Next\u2029Line\vTab\fForm\x85Nel'
         rendered = self.env['liwan.message.template.registry']._liwan_render_email(
-            'probe.welcome', {'customer_name': poisoned, 'ref': 'R-1'}, company=self.company,
+            'probe.welcome', {'customer_name': poisoned, 'ref': 'R-1'}, company=company,
         )
         self.assertIsNotNone(rendered)
         for ch in ('\r', '\n', '\v', '\f', '\x85', '\u2028', '\u2029'):

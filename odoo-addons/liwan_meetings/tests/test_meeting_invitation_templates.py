@@ -6,7 +6,8 @@ from unittest.mock import patch
 from markupsafe import Markup
 
 from odoo import fields
-from odoo.tests import tagged
+from odoo.fields import Command
+from odoo.tests import new_test_user, tagged
 
 from .common import LiwanMeetingEngineCase
 from odoo.addons.liwan_meetings.models.meeting_invitation import (
@@ -207,13 +208,32 @@ class TestMeetingInvitationTemplates(LiwanMeetingEngineCase):
 
     def test_branch_meeting_edited_from_parent_company_uses_branch_template(self):
         branch = self.env['res.company'].create({'name': 'Meetings Branch Co', 'parent_id': self.company.id})
-        branch_org = self._user('branch_tpl_org', ['meetings.read', 'meetings.create', 'meetings.manage'], company=branch)
-        branch_org.write({'company_ids': [(4, self.company.id)]})
+        both = [Command.set((self.company | branch).ids)]
+        branch_org = new_test_user(
+            self.env, login='branch_tpl_org', groups='liwan_core.group_employee',
+            company_id=branch.id, company_ids=both,
+        )
         branch_org.partner_id.email = 'branch-org@example.com'
-        branch_att = self._user('branch_tpl_att', ['meetings.read'], company=branch)
+        branch_att = new_test_user(
+            self.env, login='branch_tpl_att', groups='liwan_core.group_employee',
+            company_id=branch.id, company_ids=[Command.set([branch.id])],
+        )
         branch_att.partner_id.email = 'branch-att@example.com'
-        branch_sec = self._user('branch_tpl_sec', ['meetings.read'], company=branch)
+        branch_sec = new_test_user(
+            self.env, login='branch_tpl_sec', groups='liwan_core.group_employee',
+            company_id=branch.id, company_ids=[Command.set([branch.id])],
+        )
         branch_sec.partner_id.email = 'branch-sec@example.com'
+        perms = self.env['liwan.access.permission'].search([('key', 'in', ['meetings.read', 'meetings.create', 'meetings.manage'])])
+        role = self.env['liwan.access.role'].create({
+            'key': 'meeting_tpl_branch_manage', 'type': 'built_in', 'name_ar': 'مدير اجتماعات فرع اختبار',
+            'permission_ids': [Command.set(perms.ids)],
+        })
+        self.env['liwan.access.assignment'].create([
+            {'user_id': branch_org.id, 'role_id': role.id, 'company_id': branch.id},
+            {'user_id': branch_att.id, 'role_id': role.id, 'company_id': branch.id},
+            {'user_id': branch_sec.id, 'role_id': role.id, 'company_id': branch.id},
+        ])
 
         self.env['liwan.message.template'].create({
             'company_id': self.company.id,
