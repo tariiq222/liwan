@@ -539,6 +539,48 @@ class CatalogCase(CatalogFixture, unittest.TestCase):
         }
         self.assertTrue(named.issubset(set(features)), sorted(named - set(features)))
 
+    def write_modules(self, feature_modules):
+        (self.root / 'odoo-addons' / 'demo_pmo' / 'models' / 'feature_registry.py').write_text(REGISTRY % {'features': (
+            """            {'key': 'pmo.enabled', 'type': 'boolean', 'owner': 'demo_pmo', 'module': 'demo_pmo',
+             'presets': ({'id': 'small', 'label_ar': 'a', 'label_en': 'b', 'features': ('pmo.evm',)},)},
+            {'key': 'pmo.baselines', 'type': 'boolean', 'owner': 'demo_pmo', 'module': 'demo_pmo',
+             'parent': 'pmo.enabled'},
+            {'key': 'pmo.evm', 'type': 'boolean', 'owner': 'demo_pmo', 'module': 'demo_pmo',
+             'parent': 'pmo.enabled', 'requires': ('pmo.baselines',)},
+"""
+        )})
+        self.data['tiers'][0]['features'] = ['boolean:pmo.enabled', 'boolean:pmo.baselines', 'boolean:pmo.evm']
+        self.data['tiers'][0]['feature_modules'] = feature_modules
+        self.write('solutions/demo.json', self.data)
+        return catalog_check.check_catalog(self.root)
+
+    def test_nested_preset_dicts_are_not_read_as_definitions(self):
+        errors = self.write_modules({
+            'pmo.baselines': {'parent': 'pmo.enabled'},
+            'pmo.evm': {'parent': 'pmo.enabled', 'requires': ['pmo.baselines']},
+        })
+        self.assertEqual(errors, [])
+        features, _ = catalog_check.read_registry(self.root)
+        self.assertEqual(features['pmo.enabled']['presets'][0]['features'], ('pmo.evm',))
+
+    def test_a_parent_or_requires_mismatch_is_rejected(self):
+        errors = self.write_modules({
+            'pmo.baselines': {'parent': 'pmo.evm'},
+            'pmo.evm': {'parent': 'pmo.enabled'},
+        })
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("parent must be 'pmo.enabled'", errors[0])
+        self.assertIn("requires must be ['pmo.baselines']", errors[1])
+
+    def test_a_missing_or_stray_module_entry_is_rejected(self):
+        errors = self.write_modules({
+            'pmo.baselines': {'parent': 'pmo.enabled'},
+            'pmo.enabled': {'parent': 'pmo.baselines'},
+        })
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn('is not a module feature', errors[0])
+        self.assertIn('is missing', errors[1])
+
     def test_solution_files_exist(self):
         self.assertTrue((REAL_CATALOG / 'solutions' / 'platform_v5.json').is_file())
         self.assertTrue((REAL_CATALOG / 'industries' / 'none.json').is_file())

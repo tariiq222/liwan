@@ -153,7 +153,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   account when an employee is archived (the foundation account routes `/api/v1/admin/users` know no HR);
   the employee and department documents context of `/api/v1/document-contexts` over
   `liwan_document_service`; and leave approval on the central workflow of `liwan_approval_service`.
-  Leave routes check the HR feature and the acting user's rights, review notifications link to the HR
+  Leave routes check the leave module (`hr.leave`) and the acting user's rights, review notifications link to the HR
   leave record when the recipient can read it, archiving the published leave process stops new requests
   entering it, open requests retain their submitted stage snapshots, and HR settings reuse the process
   form to edit and republish the process. Submitting a leave whose stage uses the HR leave officers

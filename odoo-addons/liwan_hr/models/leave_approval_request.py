@@ -45,7 +45,7 @@ class HrOperationsRequest(models.Model):
     def _operations_prepare_submission(self, process):
         if process.execution_kind != KIND:
             return super()._operations_prepare_submission(process)
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+        self.env['liwan.entitlement.service']._liwan_require_leave()
         leave = self._operations_leave(self.hr_leave_id.id)
         if leave.state != 'confirm':
             raise ValidationError(self.env._('Only a pending leave request can be submitted for approval.'))
@@ -65,7 +65,7 @@ class HrOperationsRequest(models.Model):
 
     def _hr_leave_for_decision(self, *, rejecting=False):
         """The leave, still waiting and unchanged since it was requested, in the decider's identity."""
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+        self.env['liwan.entitlement.service']._liwan_require_leave()
         target = self.target_ref or {}
         env_self = self.with_context(**{REJECTING_CONTEXT: (LEAVE_APPROVAL_TOKEN, self.id)}) if rejecting else self
         leave = env_self._operations_leave(self.hr_leave_id.id)

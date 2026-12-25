@@ -14,7 +14,7 @@ def dump_partner_credit_limit(partner, company, can_manage, open_cheque_amount):
 
     ``open_cheque_amount`` is the uncollected incoming cheque amount of the main company and its branches that the exposure
     adds on top of the receivable; it is 0 when no credit check applies to the partner and ``null`` unless the caller holds
-    ``finance.payments.read`` in the main company.
+    ``finance.payments.read`` in the main company and in every active branch.
     """
     partner.ensure_one()
     company.ensure_one()

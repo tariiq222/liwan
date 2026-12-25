@@ -5,9 +5,9 @@ from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
+from .common import set_hr_feature
 from odoo.addons.liwan_document_service.tests.common import DocumentCase
 from odoo.addons.liwan_hr.rules import LiwanHrRule
-from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -100,10 +100,7 @@ class TestHrDocumentLinks(DocumentCase):
 
     def test_provider_feature_is_required_for_link_and_options(self):
         self.assertIn('department_id', self.env['liwan.document']._fields)
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        profile.with_context(**{OPERATOR_CONTEXT: True}).write(
-            {'features': {**profile.features, 'hr.enabled': False}},
-        )
+        set_hr_feature(self, 'hr.enabled', False, retained=True)
         with self.assertRaises(AccessError):
             self.model(self.linker).create(
                 {'name': 'Disabled HR', 'department_id': self.department.id},
@@ -144,11 +141,7 @@ class TestHrDocumentLinks(DocumentCase):
         visible._liwan_set_active(False, 2)
         self.assertEqual(report._liwan_additional_expiring(30), [])
         visible._liwan_set_active(True, 3)
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**profile.features, 'hr.enabled': False},
-            'retained_read_features': [key for key in profile.retained_read_features if key != 'hr.enabled'],
-        })
+        set_hr_feature(self, 'hr.enabled', False)
         self.assertEqual(report._liwan_additional_expiring(30), [])
 
     def test_an_expiring_employee_document_names_its_employee(self):

@@ -68,7 +68,8 @@ async function seed(client: Client) {
   await q('INSERT INTO commercial_bundles(id) VALUES($1)', [ID.bundle])
   await q("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,'fixture-1','published','{}',$2)", [randomUUID(), sha256('x')])
   await q(`INSERT INTO catalog_releases(id,catalog_version,applications,base_modules,source_digest,artifact_digest) VALUES($1,'fixture-1',$2,'["liwan_core"]',$3,$3)`,
-    [ID.release, JSON.stringify([{ id: 'crm', name_ar: 'ع', name_en: 'CRM', modules: ['liwan_crm'], requires_apps: [], conflicts_with_apps: [], selectable: true, sellable: true, features: [{ key: 'crm.enabled', kind: 'boolean', selectable: false, requires: [], enforcement_refs: ['x'] }] }]), sha256('r')])
+    [ID.release, JSON.stringify([{ id: 'crm', name_ar: 'ع', name_en: 'CRM', modules: ['liwan_crm'], requires_apps: [], conflicts_with_apps: [], selectable: true, sellable: true, features: [{ key: 'crm.enabled', kind: 'boolean', selectable: false, requires: [], enforcement_refs: ['x'] },
+      { key: 'crm.import', kind: 'boolean', selectable: true, requires: [], enforcement_refs: [], parent: 'crm.enabled' }] }]), sha256('r')])
   const price = [{ cadence: { unit: 'month', count: 1 }, amount: { currency: 'SAR', exponent: 2, minor: 10000 } }]
   const planCols = `id,plan_id,version,name,audience,term_months,currency,prices,platform_limits,included_bundle_revision_ids,optional_bundle_revision_ids,included_extra_branches,extra_branch_prices,policy_revision_id,trial_days,grace_days,auto_suspend,auto_renew_allowed,content_digest,status,validated_digest,published_at,available`
   const planValues = (id: string, version: number, status: string) => [id, ID.plan, version, 'Fixture plan', JSON.stringify({ kind: 'public' }), 12, 'SAR', JSON.stringify(price), JSON.stringify({ 'users.limit': 5 }), '[]', '[]', 0, '[]', ID.policy, 14, 7, true, true, 'd'.repeat(64),

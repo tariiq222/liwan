@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import new_test_user, tagged
 
-from .common import LiwanHrCase
+from .common import LiwanHrCase, set_hr_feature
 
 TODO = 'mail.mail_activity_data_todo'
 STEPS = '/api/v1/hr/self/onboarding-steps'
@@ -90,6 +90,13 @@ class TestOnboardingOwnSteps(LiwanHrCase):
         self._login('own_steps_hr')
         manager_rows = [row for row in self.api('GET', '/api/v1/notifications').json()['items'] if row['kind'] == 'hr.onboarding_step']
         self.assertEqual(manager_rows, [])
+
+    def test_the_bell_row_goes_with_the_onboarding_module(self):
+        self._launch()
+        set_hr_feature(self, 'hr.onboarding', False)
+        self._login(self.employee.login)
+        rows = [row for row in self.api('GET', '/api/v1/notifications').json()['items'] if row['kind'] == 'hr.onboarding_step']
+        self.assertEqual(rows, [])
 
     def _plain_manager_run(self):
         """A run whose manager step goes to a plain employee: no onboarding capability, not the new employee."""
