@@ -82,9 +82,8 @@ def dump_company_profile(company):
         'vat_registration_editable': company._liwan_vat_registration_editable() and session_may_write(company),
         # Why a branch session shows the registration read-only: it is set on the root, not on this company.
         'is_root_company': not company.parent_id,
-        # The number the establishment registered under; a branch keeps its own number, and only the root's is the
-        # registration's. The form offers it only while the company is registered, and only then does any
-        # document, price or pay page show a tax.
+        # The number the establishment registered under: a branch carries its root's and cannot change it. The form offers
+        # it only while the company is registered, and only then does any document, price or pay page show a tax.
         'vat': company.vat or None,
         'address': {
             'street': company.street or None,
@@ -157,8 +156,7 @@ def check_vat_registration(company, vals):
     """A registered establishment needs a valid VAT number: the payload's own or the saved one.
 
     The registration and the number are one decision for the establishment, held on its root company, so the rule
-    is enforced there. A branch shows its establishment's answer and cannot change it, and its own partner holds no
-    number of its own; the root's check is the one that matters.
+    is enforced there. A branch shows both and can change neither, so the root's check is the one that matters.
     """
     if company.parent_id or not vals.get('vat_registered', company._liwan_vat_registered()):
         return
@@ -192,6 +190,8 @@ def parse_company_profile_vals(payload, company):
     if state and state.country_id != company.country_id:
         raise ApiError(422, 'invalid', 'state_id does not belong to the company country', field='state_id')
     if 'vat' in vals:
+        # Before the number is checked: a branch may only resend its establishment's own.
+        company._liwan_require_root_vat(vals['vat'])
         check_vat(company.country_id, vals['vat'], vals.get('name', company.name))
     check_vat_registration(company, vals)
     return {ORM_FIELDS.get(field, field): value for field, value in vals.items()}

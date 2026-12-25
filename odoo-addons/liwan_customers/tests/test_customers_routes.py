@@ -71,7 +71,6 @@ class TestCustomersRoutes(CustomersCase):
         self.assertEqual(self.env['res.partner'].search_count([('liwan_party', '=', True)]), before)
 
     def test_every_form_of_the_number_finds_the_same_customer(self):
-        self.branch_b.country_id = self.env.ref('base.ae')
         self.sign_in('cu_a_staff')
         customer = self.created({'name': 'One number', 'phone': PHONE_LOCAL})
         self.sign_in('cu_b_staff')
