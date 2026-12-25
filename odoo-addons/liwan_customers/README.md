@@ -150,10 +150,15 @@ contact under the company instead. A customer without documents is attached as a
   contact between companies, detaching it, renaming and archiving are not concerned.
 - `res.partner._liwan_owns_documents()` answers whether a customer of the recordset has such a document. This addon answers
   no; the owner of a kind of document extends it through `super()`: `liwan_finance` for invoices, bills, credit notes,
-  receipts and payments, `liwan_payments_customers` for quotations, sales orders and online transactions. A document made
-  with a contact under the customer is the customer's, and a cancelled one does not count.
+  receipts, payments and every other journal item (manual entries, bank statement lines), `liwan_payments_customers` for
+  quotations, sales orders and online transactions. A document made with a contact under the customer is the customer's, and
+  a cancelled one does not count. A received or authorized online transaction always counts; a pending one or an open
+  checkout only while it may still be paid, by the windows of `liwan_payments/models/payer_service.py`.
 - An answer looks with `sudo()` in every company, because the caller may not see the document. The message therefore names
   no document, number or amount.
 - The `res.partner` write override refuses, superuser writes included, so every ORM write is covered (a company's
   `child_ids` too). The service refuses before it asks for the company identity to be cleared. The SQL updates of the stock
   merge wizard are not covered; no LiwanOS route opens it.
+- Not covered, so the customer is attached: a subscription that has no order or invoice yet; a vendor's purchase order that
+  has no bill yet; a document created at the same moment as the attach, which neither transaction sees in the other; and a
+  document that is cancelled, then set back to draft after the attach.

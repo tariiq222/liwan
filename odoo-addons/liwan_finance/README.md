@@ -289,8 +289,10 @@ The save of the contact is refused, and nothing is written, with:
 This works around stock Odoo; the removal rule is in `docs/odoo-update-assessment.md`, section 9.
 
 A customer with documents of its own is never attached to a company: 422 `customer_has_documents`
-(`res.partner._liwan_owns_documents` of `liwan_customers`, extended in `models/res_partner.py`). Its posted and draft
-invoices, bills, credit notes, receipts and payments count, in every company; a cancelled one does not. A customer that was
+(`res.partner._liwan_owns_documents` of `liwan_customers`, extended in `models/res_partner.py`). Every
+uncancelled journal item that names it or a contact under it counts, in every company: an invoice, bill, credit note,
+receipt or payment, and a manual entry (an opening balance) or a bank statement line too. What the refusal does not cover is
+in [liwan_customers](../liwan_customers/README.md#when-a-customer-becomes-a-contact). A customer that was
 attached before this refusal existed keeps the old result: stock re-booked its journal items on the company then, and its
 documents stay with that company when it is detached.
 

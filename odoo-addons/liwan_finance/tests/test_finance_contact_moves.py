@@ -355,6 +355,26 @@ class TestFinanceContactMoves(LiwanZatcaCase):
             payment.action_post()
         return payment
 
+    def entry(self, partner, cancel=False):
+        """A posted opening balance of 1,000 that ``partner`` owes, or a cancelled one."""
+        receivable = partner.with_company(self.company).property_account_receivable_id
+        entry = self.env['account.move'].create({
+            'move_type': 'entry', 'journal_id': self._journal(self.company, 'general').id, 'line_ids': [
+                Command.create({'account_id': receivable.id, 'partner_id': partner.id, 'debit': 1000.0}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'credit': 1000.0}),
+            ],
+        })
+        entry.action_post()
+        if cancel:
+            entry.button_draft()
+            entry.button_cancel()
+        return entry
+
+    def statement_line(self, partner):
+        return self.env['account.bank.statement.line'].create({
+            'journal_id': self.bank.id, 'date': '2026-11-01', 'payment_ref': 'Transfer', 'amount': 40.0, 'partner_id': partner.id,
+        })
+
     def test_a_customer_with_documents_never_becomes_a_contact(self):
         mover = self.env['res.users'].search([('login', '=', MOVER)])
         self.assertNotIn(self.other_company, mover.company_ids)
@@ -371,6 +391,9 @@ class TestFinanceContactMoves(LiwanZatcaCase):
             'posted payment': self.payment,
             'invoice of its contact': lambda partner: self.document(partner=self.party('Below', parent_id=partner.id)),
             'payment of its archived contact': lambda partner: self.payment(self.party('Gone', parent_id=partner.id, active=False)),
+            'journal entry': self.entry,
+            'journal entry of its contact': lambda partner: self.entry(self.party('Below', parent_id=partner.id)),
+            'bank statement line': self.statement_line,
             'invoice of another company': lambda partner: self.document(partner=partner, company=self.other_company),
         }
         for kind, make in kinds.items():
@@ -390,6 +413,7 @@ class TestFinanceContactMoves(LiwanZatcaCase):
             'cancelled invoice': lambda partner: self.document(partner=partner).button_cancel(),
             'cancelled draft': lambda partner: self.document(partner=partner, post=False).button_cancel(),
             'cancelled payment': lambda partner: self.payment(partner).action_cancel(),
+            'cancelled journal entry': lambda partner: self.entry(partner, cancel=True),
             'a delivery of another customer': lambda partner: self.document(
                 partner=self.customer, partner_shipping_id=partner.id, post=False,
             ),
