@@ -1282,10 +1282,9 @@ workspace is not involved. The record names the `stage` and `reason`; Odoo's out
 `<state dir>/.restore-copy-<digest>-*` until the discard, and it holds customer values: read it on the host and do not copy it out.
 
 **Workspace that is being deleted.** `prepare` and `upgrade` are refused (`tenant_retiring`, exit 2, also with `--dry-run`) once the published
-registry marks the tenant `retired`, which the deletion's `stop_access` step does before anything is removed. They read it at the start,
-and again before `prepare` makes a database and before `upgrade` changes the copy; a registry that cannot be read refuses too. Until
-`stop_access` the customer can still withdraw the deletion, the registry does not show it, and neither command refuses: do not start one for
-such a workspace. When `stop_access` comes while they run, `prepare` fails and removes its copy; `upgrade` goes on, and the copy is an orphan.
+registry marks the tenant `retired`. They read it at the start, and again before `prepare` makes a database and before `upgrade` changes the
+copy; a registry that cannot be read refuses too. What the deletion's `stop_access` step changes for a run before, during and after it, and
+the two checks for a copy, are in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish).
 
 **Workspace that is closed for maintenance.** `workspace-maintenance --on` disables the workspace's route and leaves its database
 where it is. No command here reads that state: `prepare`, `upgrade`, `status` and `discard` work the same with the workspace open or closed, and

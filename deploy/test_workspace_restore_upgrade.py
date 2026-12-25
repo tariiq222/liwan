@@ -1111,6 +1111,9 @@ class TestUpgradeWithAi(UpgradeCase):
         available = cls.cluster.sql('postgres', "SELECT count(*) FROM pg_available_extensions WHERE name IN ('vector', 'pgcrypto')")
         if available != '2':
             message = 'the extensions of the AI schema, vector and pgcrypto, are not installed'
+            if os.environ.get('GITHUB_ACTIONS') == 'true':  # there the run must not pass without these tests
+                message = f'{message}: the workflow step "Postgres extensions" installs them'
+                raise AssertionError(message)
             raise unittest.SkipTest(message)
         cls.cluster.sql('postgres', 'CREATE ROLE liwan_ai LOGIN')
         super().make_live_database()

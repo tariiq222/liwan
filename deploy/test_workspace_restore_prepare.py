@@ -124,6 +124,53 @@ def shared_dbselect():
     return module
 
 
+class SessionCluster(PostgresCluster):
+    """The throwaway server, asked about itself over one ``psql`` a role that stays open: starting one a question is most of what a test
+    would wait for. Only the maintenance database is asked that way, so no database a test drops or looks for sessions on has one.
+    """
+
+    ANSWERED = 'the-question-is-answered'
+
+    def __init__(self) -> None:
+        self.sessions: dict[tuple[int, str | None], tuple[subprocess.Popen, object]] = {}  # by process: a forked run opens its own
+        super().__init__()
+
+    def sql(self, database, statement, role=None):
+        if database != 'postgres':
+            return super().sql(database, statement, role=role)
+        key = (os.getpid(), role)
+        if key not in self.sessions:
+            argv = list(self.argv)
+            if role:
+                argv[argv.index('-U') + 1] = role
+            errors = tempfile.TemporaryFile()  # noqa: SIM115 -- lives as long as the session, closed by close()
+            self.sessions[key] = (subprocess.Popen([*argv, '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-d', database],
+                                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors), errors)
+        session, errors = self.sessions[key]
+        session.stdin.write(f'{statement}\n;\n\\echo {self.ANSWERED}\n'.encode())
+        session.stdin.flush()
+        lines = []
+        while (line := session.stdout.readline().decode()) != f'{self.ANSWERED}\n':
+            if not line:  # psql stopped at an error
+                code, said = self.close(*self.sessions.pop(key))
+                raise subprocess.CalledProcessError(code, session.args, ''.join(lines).encode(), said)
+            lines.append(line)
+        return ''.join(lines).strip()
+
+    @staticmethod
+    def close(session: subprocess.Popen, errors) -> tuple[int, bytes]:
+        """Its exit code and what it said on stderr."""
+        with errors:
+            session.communicate()
+            errors.seek(0)
+            return session.returncode, errors.read()
+
+    def stop(self):
+        for key in [key for key in self.sessions if key[0] == os.getpid()]:
+            self.close(*self.sessions.pop(key))
+        super().stop()
+
+
 class TestSharedHold(test_backup.PipelineCase):
     def exclusive(self) -> ReleaseHold:
         hold = ReleaseHold(lock_directory())
@@ -243,7 +290,7 @@ class TestCopyDatabase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cluster = PostgresCluster()
+        cls.cluster = SessionCluster()
         cls.addClassCleanup(cls.cluster.stop)
         cls.listing = shared_dbselect().CONNECTABLE_DATABASES_SQL.replace('%s', "('postgres', 'template0')")
         cls.cluster.sql('postgres', f'CREATE DATABASE {cls.LIVE}')
@@ -620,7 +667,7 @@ class PrepareCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cluster = PostgresCluster()
+        cls.cluster = SessionCluster()
         cls.addClassCleanup(cls.cluster.stop)
         cls.listing = shared_dbselect().CONNECTABLE_DATABASES_SQL.replace('%s', "('postgres', 'template0')")
         directory = tempfile.TemporaryDirectory()
@@ -1480,7 +1527,8 @@ class CommandCase(PrepareCase):
 
     def environment(self) -> dict[str, str]:
         return {REGISTRY_ENVIRONMENT_VARIABLE: str(self.registry_path), KEYRING_ENVIRONMENT_VARIABLE: str(self.fixture / 'keyring'),
-                KEY_ID_ENVIRONMENT_VARIABLE: 'k1'}
+                KEY_ID_ENVIRONMENT_VARIABLE: 'k1',
+                'NODE_COMPILE_CACHE': str(self.fixture / 'node-cache')}  # the registry reader strips its types on every start otherwise
 
     def publish(self, *, retired: tuple[str, ...] = (), closed: tuple[str, ...] = (), unbound: tuple[str, ...] = (), databases=None) -> None:
         """The registry as the control plane publishes it, with both tenants bound unless said otherwise; ``closed`` ones are under maintenance."""
