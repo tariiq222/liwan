@@ -27,7 +27,7 @@ PENDING = {'requested', 'queued', 'pending', 'waiting', 'in_progress'}
 NON_BINDING = {'main-alert'}
 SHARD_STAGES = {'odoo', 'e2e-mock', 'rtl-stories'}
 FIXED_MATRICES = {
-    'static': ('policies', 'tests'),
+    'static': ('policies', 'deploy', 'deploy-restore', 'deploy-slow', 'tests'),
     'contract-fixtures-record': tuple(f'shard {n}' for n in range(1, 5)),
 }
 
