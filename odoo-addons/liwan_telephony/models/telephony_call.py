@@ -11,9 +11,6 @@ import re
 from datetime import datetime, timezone
 
 from odoo import api, fields, models
-from odoo.exceptions import UserError
-
-from odoo.addons.phone_validation.tools.phone_validation import phone_format
 
 DIRECTIONS = (('in', 'Incoming'), ('out', 'Outgoing'), ('internal', 'Internal'))
 STATES = (
@@ -44,8 +41,6 @@ E164 = re.compile(r'^\+[1-9][0-9]{6,14}$')
 LINKEDID_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
 # The daily run that deletes recordings; an anonymisation asks for it right away.
 RETENTION_CRON = 'liwan_telephony.ir_cron_liwan_telephony_recording_retention'
-# The country a number without a country prefix is read in, when the call's company names none.
-DEFAULT_PHONE_COUNTRY = 'base.sa'
 TIMESTAMP_FIELDS = ('started_at', 'answered_at', 'ended_at')
 
 
@@ -130,22 +125,14 @@ class LiwanTelephonyCall(models.Model):
 
     @api.model
     def _liwan_e164(self, number, company):
-        """``number`` in E.164 as the phone library reads it in the country of ``company`` (Saudi Arabia when the
-        company names none), or None for a number it refuses.
+        """``number`` in E.164 as the customers service reads it in the country of ``company`` (the tenant's phone
+        country when the company names none), or None for a number it refuses.
 
         None is also what a deployment without the phone library gets: its tool hands the text back as it came,
         which is not E.164, so nothing is stored rather than a plus put in front of raw digits.
         """
-        if not isinstance(number, str) or not number.strip():
-            return None
-        country = company.country_id or self.env.ref(DEFAULT_PHONE_COUNTRY)
-        try:
-            formatted = phone_format(
-                number.strip(), country.code, country.phone_code, force_format='E164', raise_exception=True,
-            )
-        except UserError:
-            return None
-        return formatted if E164.fullmatch(formatted) else None
+        formatted = self.env['liwan.customers.service']._liwan_phone_or_none(number, country=company.country_id)
+        return formatted if formatted and E164.fullmatch(formatted) else None
 
     @api.model
     def _liwan_parties(self, event, direction):
@@ -277,13 +264,14 @@ class LiwanTelephonyCall(models.Model):
         self.env.ref(RETENTION_CRON)._trigger()
 
     def _liwan_link_participants(self):
-        """Bind the call, each once, to the extension the event named, to that extension's user and to the partner
-        behind the call's number.
+        """Bind the call, each once, to the extension the event named, to that extension's user and to the one customer
+        behind the call's number: a number that several customers share, or none has, links nobody.
 
         The extension is searched strictly inside ``call.company_id`` so a call can never link another branch's
         extension.
         """
         Extension = self.env['liwan.telephony.extension']
+        customers = self.env['liwan.customers.service']
         for call in self:
             if not call.extension_id and call.extension_number:
                 extension = Extension.with_company(call.company_id).search([
@@ -293,14 +281,7 @@ class LiwanTelephonyCall(models.Model):
                 if extension:
                     call.write({'extension_id': extension.id, 'user_id': extension.user_id.id or False})
             if not call.partner_id and call.remote_number:
-                partner = self._liwan_partner(call.remote_number, call.company_id)
+                partner = customers._liwan_single_match(call.remote_number, call.company_id)
                 if partner:
                     call.write({'partner_id': partner.id})
         return self
-
-    @api.model
-    def _liwan_partner(self, number, company):
-        """The partner of ``company``, or a shared one, whose sanitized phone is the E.164 ``number``, or none."""
-        return self.env['res.partner'].search(
-            [('phone_sanitized', '=', number), ('company_id', 'in', [False, company.id])], limit=1, order='id',
-        )

@@ -20,10 +20,13 @@ const manifest: AppManifest = {
   landing: [{ path: '/appointments', capability: 'appointments.bookings.read' }],
   settings: {
     id: 'appointments', labelKey: 'appointments.title', icon: 'i-lucide-calendar-cog', to: '/settings/apps/appointments',
+    domain: 'telephony-appointments', tint: 'violet',
     parts: [
       { id: 'preset', labelKey: 'appointments.settings.preset.title', icon: 'i-lucide-wand-sparkles', capability: 'appointments.bookings.manage' },
       { id: 'booking', labelKey: 'appointments.settings.booking.title', icon: 'i-lucide-clock', capability: 'appointments.bookings.manage' },
       { id: 'requester', labelKey: 'appointments.settings.requester.title', icon: 'i-lucide-user-round-check', capability: 'appointments.bookings.manage' },
+      { id: 'cancellation', labelKey: 'appointments.settings.cancellation.title', icon: 'i-lucide-calendar-x', capability: 'appointments.bookings.manage' },
+      { id: 'cancel-reasons', labelKey: 'appointments.settings.cancelReasons.title', icon: 'i-lucide-list', capability: 'appointments.bookings.manage' },
     ],
   },
   routeCapabilities: [

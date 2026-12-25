@@ -24,7 +24,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('switching the valuation is refused with stock held, and allowed once the closing is posted', async ({ page }) => {
-  await page.goto('/settings/apps/inventory')
+  await page.goto('/settings/apps/inventory?tab=settings')
+  await expect(page.getByTestId('settings-domain-tab-settings')).toHaveAttribute('aria-current', 'page')
   const valuation = page.getByTestId('inventory-valuation')
   await expect(valuation.getByRole('radio', { name: /دوري/ })).toBeChecked()
   await shot(page, 'valuation-settings')
@@ -51,7 +52,7 @@ test('switching the valuation is refused with stock held, and allowed once the c
   await expect(page.getByTestId('inventory-closing-post')).toBeDisabled()
   await shot(page, 'closing-posted')
 
-  await page.goto('/settings/apps/inventory')
+  await page.goto('/settings/apps/inventory?tab=settings')
   await page.getByTestId('inventory-valuation').locator('label', { hasText: /^\s*لحظي/ }).click()
   await page.getByRole('button', { name: 'حفظ التغييرات' }).click()
   await expect(page.getByTestId('inventory-valuation').getByRole('radio', { name: /لحظي/ })).toBeChecked()

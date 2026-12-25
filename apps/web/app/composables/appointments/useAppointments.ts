@@ -2,7 +2,7 @@ import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   AppointmentBookingListSchema, AppointmentBookingSchema, AppointmentInvitationSchema,
-  type AppointmentBookingCreate, type AppointmentBookingListQuery,
+  type AppointmentBookingCancel, type AppointmentBookingCreate, type AppointmentBookingListQuery,
 } from '@liwan/contracts'
 
 /**
@@ -40,7 +40,7 @@ export function useAppointmentBooking(id: MaybeRefOrGetter<number | null>, enabl
 }
 
 /**
- * Every write on a booking: create, schedule, confirm, cancel, edit, attendance and invitation. One mutation, because
+ * Every write on a booking: create, schedule, confirm, cancel, attendance and invitation. One mutation, because
  * they all answer with the booking and all invalidate the same two keys, so a change of state never leaves the list and
  * the record disagreeing.
  */
@@ -48,15 +48,13 @@ export type AppointmentBookingAction =
   | { action: 'create'; body: AppointmentBookingCreate }
   | { action: 'schedule'; id: number; body: { start: string } }
   | { action: 'confirm'; id: number }
-  | { action: 'cancel'; id: number; body: { cancel_reason_id?: number | null; notes?: string | null } }
-  | { action: 'update'; id: number; body: Record<string, unknown> }
+  | { action: 'cancel'; id: number; body: AppointmentBookingCancel }
   | { action: 'attendance'; id: number; body: { outcome: 'arrived' | 'in_service' | 'done' | 'no_show' } }
   | { action: 'invitation'; id: number }
 
 export function useAppointmentBookingMutation() {
   const { $api } = useApi()
   const qc = useQueryClient()
-  const { me } = useMe()
   return useMutation({
     mutationFn: async (command: AppointmentBookingAction) => {
       switch (command.action) {
@@ -68,8 +66,6 @@ export function useAppointmentBookingMutation() {
           return $api(`/api/v1/appointments/bookings/${command.id}/confirm`, { method: 'POST', body: {}, schema: AppointmentBookingSchema })
         case 'cancel':
           return $api(`/api/v1/appointments/bookings/${command.id}/cancel`, { method: 'POST', body: command.body, schema: AppointmentBookingSchema })
-        case 'update':
-          return $api(`/api/v1/appointments/bookings/${command.id}`, { method: 'PATCH', body: command.body, schema: AppointmentBookingSchema })
         case 'attendance':
           return $api(`/api/v1/appointments/bookings/${command.id}/attendance`, { method: 'POST', body: command.body, schema: AppointmentBookingSchema })
         case 'invitation':
@@ -81,7 +77,6 @@ export function useAppointmentBookingMutation() {
       // Both keys, always: a state change moves a booking between the list's filters and rewrites its record.
       await qc.invalidateQueries({ queryKey: ['appointments', 'bookings'] })
       await qc.invalidateQueries({ queryKey: ['appointments', 'booking'] })
-      void me.value?.company?.id
     },
   })
 }

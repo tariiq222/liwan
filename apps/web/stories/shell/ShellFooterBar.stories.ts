@@ -6,7 +6,7 @@ import { storyContext } from '../support/context'
 const meta = {
   title: 'Shell/ShellFooterBar',
   component: ShellFooterBar,
-  parameters: storyContext('apps/web/app/components/shell/AppSidebar.vue:116'),
+  parameters: storyContext('apps/web/app/components/shell/AppSidebar.vue:118'),
   args: { label: 'اختصارات عامة', tools: footerTools },
   render: args => ({
     components: { ShellFooterBar },

@@ -117,15 +117,46 @@ describe('team settings overview page', () => {
           SharedPageHeader: passthrough,
           SharedForbiddenState: passthrough,
           SharedPageState: passthrough,
+          SharedRouteTabs: Vue.defineComponent({
+            inheritAttrs: false,
+            props: ['items'],
+            setup: props => () => Vue.h('nav', { 'data-testid': 'route-tabs', 'data-count': String(props.items?.length ?? 0) }),
+          }),
+          SharedSettingsNavList: Vue.defineComponent({
+            inheritAttrs: false,
+            props: ['title', 'description', 'id', 'testId'],
+            setup: (props, { attrs, slots }) => () => Vue.h('section', { ...attrs, id: props.id, 'data-testid': props.testId, 'data-title': props.title, 'data-slot': 'settings-nav-list' }, slots.default?.()),
+          }),
+          SharedSettingsNavRow: Vue.defineComponent({
+            inheritAttrs: false,
+            props: ['label', 'summary', 'icon', 'tint', 'to', 'testId'],
+            setup: props => () => Vue.h('a', { 'data-slot': 'settings-nav-row', 'data-testid': props.testId, 'data-tint': props.tint, to: props.to }, props.label),
+          }),
+          SharedSettingsSection: passthrough,
         },
         globals: {
-          useAccess: () => ({ can: (cap: string) => capabilities.includes(cap) }),
+          useAccess: () => ({
+            can: (cap: string) => capabilities.includes(cap),
+            canView: (cap: string) => capabilities.includes(cap),
+          }),
+          useSettingsDomain: () => ({
+            title: Vue.computed(() => 'settings.domains.team.title'),
+            description: Vue.computed(() => 'settings.domains.team.description'),
+            icon: Vue.computed(() => 'i-lucide-users'),
+          }),
           useSettingsPage: () => ({
             parts: Vue.ref(['users', 'roles', 'branches', 'access-policy', 'support-access', 'access-log'].map(id => ({ id }))),
             shows: () => true,
+            tabItems: Vue.ref([
+              { key: 'settings-tab-people', label: 'settings.domains.team.tabs.people', to: { query: { tab: 'people' }, hash: '' }, active: true },
+              { key: 'settings-tab-branches', label: 'settings.domains.team.tabs.branches', to: { query: { tab: 'branches' }, hash: '' }, active: false },
+              { key: 'settings-tab-settings', label: 'settings.domains.team.tabs.settings', to: { query: { tab: 'settings' }, hash: '' }, active: false },
+            ]),
+            inTab: () => true,
           }),
         },
         modules: {
+          '@/components/access/branches/BranchStrictCard.vue': { __esModule: true, default: passthrough },
           '@/components/settings/SettingsPreviewCard.vue': { __esModule: true, default: PreviewCard },
           '@/components/settings/SettingsPreviewList.vue': { __esModule: true, default: passthrough },
           '@/components/access/SelfGrantPolicyCard.vue': { __esModule: true, default: passthrough },
@@ -163,7 +194,7 @@ describe('team settings overview page', () => {
     expect(html).toContain('data-testid="team-roles-search"')
     expect(html).toMatch(/id="users"[\s\S]*data-slot="actions">(?:<!--\[-->)?<a[^>]*data-testid="team-user-new"[^>]*><\/a>(?:<!--\]-->)?<\/div>(?:<!--\[-->)?<div class="border-b border-default px-\(--liwan-card-pad\) py-2\.5"[\s\S]*placeholder="Search by name or username across 12 users…"[\s\S]*data-testid="team-users-search"/)
     expect(html).toMatch(/id="roles"[\s\S]*data-slot="actions">(?:<!--\[-->)?<a[^>]*data-testid="team-role-new"[^>]*><\/a>(?:<!--\]-->)?<\/div>(?:<!--\[-->)?<div class="border-b border-default px-\(--liwan-card-pad\) py-2\.5"[\s\S]*placeholder="Search by role name across 8 roles…"[\s\S]*data-testid="team-roles-search"/)
-    expect(html).toMatch(/id="branches"[\s\S]*data-slot="actions"[\s\S]*data-testid="team-branches-configure"/)
+    expect(html).toMatch(/id="branches"[\s\S]*data-slot="settings-nav-list"[\s\S]*data-slot="settings-nav-row"[^>]*data-testid="team-branches-configure"[^>]*to="\/settings\/team\/branches"/)
   })
 
   it('falls back to generic search placeholders when totals are zero', async () => {
