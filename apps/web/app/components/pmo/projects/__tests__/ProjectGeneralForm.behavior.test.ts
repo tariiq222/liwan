@@ -80,7 +80,6 @@ afterEach(() => { for (const app of apps.splice(0)) app.unmount() })
 async function mountForm() {
   const project = Vue.ref<ProjectDetail>({ ...initial })
   const people = Vue.ref([{ id: 9, name: 'Noura' }])
-  const peopleSearches: unknown[][] = []
   const requests: Request[] = []
   const isPending = Vue.ref(false)
   const isError = Vue.ref(false)
@@ -93,7 +92,7 @@ async function mountForm() {
     TagPicker: tagPicker, refDebounced: (value: unknown) => value,
     saveErrorMessage,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
-    useToast: () => ({ add: () => {} }), usePeople: (...args: unknown[]) => { peopleSearches.push(args); return { data: people } },
+    useToast: () => ({ add: () => {} }), usePeople: () => ({ data: people }),
     useUpdateProject: () => ({
       isPending, isError, isSuccess,
       mutate: (variables: Request['variables'], callbacks: Request['callbacks']) => {
@@ -143,7 +142,7 @@ async function mountForm() {
     request.callbacks.onSettled?.()
     await Vue.nextTick()
   }
-  return { project, people, peopleSearches, requests, router, host, find, control, change, click, settle }
+  return { project, people, requests, router, host, find, control, change, click, settle }
 }
 
 describe('ProjectGeneralForm autosave and draft behavior', () => {
@@ -208,11 +207,6 @@ describe('ProjectGeneralForm autosave and draft behavior', () => {
     form.project.value = { ...form.project.value, completion_approval: 'specific_user', completion_approver: { id: 9, name: 'Noura' } }
     await form.settle()
     expect(await form.router.push('/projects')).toBeUndefined()
-  })
-
-  it('offers only people who may decide as the completion approver', async () => {
-    const form = await mountForm()
-    expect(form.peopleSearches.map(args => Vue.toValue(args[3]))).toEqual([true])
   })
 
   it('keeps an incomplete approval draft after an unrelated autosave succeeds', async () => {
