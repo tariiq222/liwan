@@ -10,15 +10,17 @@ from odoo.tools import SQL
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 WORK_CAPABILITY = 'crm.leads.work'
+# `details.reason` of the 422 for someone who cannot be an agent; the UI words it (`errors.reasons`).
+AGENT_NOT_ELIGIBLE = 'crm_agent_not_eligible'
 # A competing transaction committed the company's rotation row after this snapshot opened; Odoo replays the request.
 ROTATION_RACE = 'the CRM rotation was created concurrently; retry in a fresh snapshot'
 
 
 def agent_not_eligible():
-    """The 422 for an agent who cannot take opportunities; `reason` is the locale key the UI shows."""
+    """The 422 for an agent who cannot take opportunities."""
     return ApiError(
         422, 'invalid', 'the chosen agent cannot take opportunities', field='user_id',
-        details={'reason': 'crm_agent_not_eligible'},
+        details={'reason': AGENT_NOT_ELIGIBLE},
     )
 
 
@@ -29,8 +31,17 @@ class LiwanCrmDistribution(models.AbstractModel):
     _description = 'LiwanOS CRM distribution'
 
     @api.model
+    def _liwan_may_own(self, user, company):
+        """Whether ``user`` may be the agent of an opportunity of ``company``: a holder of ``crm.leads.work`` there who is
+        not vendor support, which administers CRM and works no customer."""
+        service = self.env['liwan.access.service']
+        return not service._liwan_is_vendor_support(user) and service._liwan_has_capability(
+            user, WORK_CAPABILITY, company=company,
+        )
+
+    @api.model
     def _liwan_eligible_agents(self, company):
-        """Active company users, ordered by id, who hold ``crm.leads.work`` in ``company``.
+        """Active company users, ordered by id, who may own an opportunity of ``company`` (``_liwan_may_own``).
 
         The company's pool narrows the candidates; an empty pool means every user of the company.
         The search itself guarantees active and company membership on both paths. The capability is
@@ -41,9 +52,9 @@ class LiwanCrmDistribution(models.AbstractModel):
         domain = [('company_ids', 'in', company.id), ('share', '=', False)]
         if pool:
             domain.append(('id', 'in', pool))
-        service = scoped['liwan.access.service']
+        distribution = scoped['liwan.crm.distribution']
         return scoped['res.users'].search(domain, order='id').filtered(
-            lambda user: service._liwan_has_capability(user, WORK_CAPABILITY, company=company),
+            lambda user: distribution._liwan_may_own(user, company),
         )
 
     @api.model

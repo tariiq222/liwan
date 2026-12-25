@@ -2,6 +2,7 @@
 import type { HelpdeskTeamResource } from '@liwan/contracts'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useSaveHelpdeskResource } from '@/composables/helpdesk/useHelpdeskResources'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // The support teams and their members. Creating opens the route-backed slideover, editing opens the edit page;
@@ -10,11 +11,12 @@ const props = defineProps<{ rows: HelpdeskTeamResource[]; canEdit: boolean }>()
 const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const save = useSaveHelpdeskResource('teams')
 const failure = ref<string | null>(null)
 
 async function archive(row: HelpdeskTeamResource, active: boolean) {
-  if (!hydrated.value || !props.canEdit || save.isPending.value) return
+  if (!hydrated.value || !props.canEdit || supportLocked.value || save.isPending.value) return
   failure.value = null
   try {
     await save.mutateAsync({ id: row.id, name: row.name, active })
@@ -50,6 +52,7 @@ const leaderName = (row: HelpdeskTeamResource) => row.member_ids.find(member => 
       :description="failure"
       data-testid="helpdesk-teams-error"
     />
+    <UAlert v-if="props.canEdit && supportReason" color="info" variant="subtle" icon="i-lucide-info" class="mb-2" :title="supportReason" data-testid="helpdesk-teams-locked" />
     <ul class="flex flex-col divide-y divide-default">
       <li v-for="row in props.rows" :key="row.id" class="flex flex-wrap items-center justify-between gap-2 py-2" :data-testid="`helpdesk-team-${row.id}`">
         <div class="min-w-0">
@@ -75,7 +78,7 @@ const leaderName = (row: HelpdeskTeamResource) => row.member_ids.find(member => 
             v-if="props.canEdit"
             :model-value="row.active"
             :aria-label="t('helpdesk.settings.resources.active')"
-            :disabled="!hydrated || save.isPending.value"
+            :disabled="!hydrated || supportLocked || save.isPending.value"
             @update:model-value="value => archive(row, value === true)"
           />
         </div>

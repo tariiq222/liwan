@@ -80,6 +80,8 @@ no application.
   tax number, commercial registration, address and state in the same write. A tax number refused by the stock VAT check (base_vat, when installed) is `422 invalid` on
   `tax_number`. The service writes them under its marker; liwan_finance may write the tax, registry and address
   fields under its own.
+- The company profile (`/api/v1/admin/company`) shows and edits the legal name of the tenant's own company as an extension:
+  `res.company.liwan_legal_name` is related to the same field of the company's partner, so the value is stored once.
 - A non-empty `external_ref` is unique among parties, archived included, of the same company or when either party is
   shared (`422 invalid` on `external_ref`). The service checks what the caller sees before writing, a constraint on
   `res.partner` checks every branch, and the unique index `res_partner_liwan_party_ref_unique` covers the same

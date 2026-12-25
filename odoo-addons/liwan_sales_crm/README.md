@@ -26,6 +26,7 @@ hidden, foreign or missing one, and for one of another company or branch).
   quotation of the caller with no line, for the opportunity's linked customer, answered in the Sales order shape. 422
   `invalid` with `details.reason` `crm_opportunity_closed` for a lost or archived opportunity (a won one takes more
   orders), and `crm_opportunity_without_customer` on `customer_id` when the opportunity has no customer the caller sees.
+  A quotation vendor support writes has no salesperson.
   The customer is the opportunity's, so a quotation for another customer is written in Sales by hand and carries no link.
 
 The staff order shape gains `opportunity`: `{id, contact_name, status, active}` only for a caller who reads that opportunity

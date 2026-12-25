@@ -11,6 +11,9 @@ Authorization is:
 1. The caller is active, internal (`share=False`), and belongs to the current
    company. LiwanOS access comes from the legacy employee group, capability keys,
    or an explicit current-company role assignment (including an empty role).
+   A vendor support account is not a chat user: it administers the chat settings and
+   neither reads, posts, nor is offered or added. A conversation that already has it as
+   a member stays readable to the customer.
 2. The caller is an **explicit channel member**. LiwanOS administrators and
    `base.group_system` users are not exempt. Current code uses `sudo()` in the
    reaction paths (mutation after checking channel and message membership, and

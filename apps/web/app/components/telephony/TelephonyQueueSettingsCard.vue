@@ -2,6 +2,7 @@
 import { useQueryClient } from '@tanstack/vue-query'
 import { TelephonySettingsSchema, type TelephonyAgentStatusPolicy, type TelephonyQueueStrategy, type TelephonySettings } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import {
   rangeOf,
@@ -20,6 +21,7 @@ const props = defineProps<{ id: string; canEdit: boolean }>()
 const { t } = useI18n()
 const { $api } = useApi()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const queryClient = useQueryClient()
 const settings = useTelephonySettingsQuery()
 const optionsQuery = useTelephonyOptionsQuery()
@@ -41,9 +43,11 @@ const denied = ref(false)
 const { draft, state, save, revert, reload } = useSettingsForm<TelephonySettings, ReturnType<typeof read>>({
   source: () => settings.data.value ?? UNREAD_TELEPHONY_SETTINGS,
   read,
-  save: async (values) => {
+  save: async ({ agentStatusPolicy, ...values }) => {
+    // A locked save leaves the policy out: these settings carry no revision, so an old page would send its old value back.
+    const body = supportLocked.value ? values : { ...values, agentStatusPolicy }
     try {
-      const saved = await $api('/api/v1/telephony/settings', { method: 'PATCH', body: { ...values }, schema: TelephonySettingsSchema })
+      const saved = await $api('/api/v1/telephony/settings', { method: 'PATCH', body, schema: TelephonySettingsSchema })
       queryClient.setQueryData(TELEPHONY_SETTINGS_KEY, saved)
       return saved
     } catch (error) {
@@ -110,12 +114,12 @@ const NUMBER_FIELDS = [
           @update:model-value="draft.queueDefaultStrategy = $event as TelephonyQueueStrategy"
         />
       </SharedSettingRow>
-      <SharedSettingRow stacked :label="t('telephony.settings.agentStatusPolicyLabel')" :description="t('telephony.settings.agentStatusPolicyDescription')">
+      <SharedSettingRow stacked :label="t('telephony.settings.agentStatusPolicyLabel')" :description="t('telephony.settings.agentStatusPolicyDescription')" :disabled-reason="supportReason">
         <SharedOptionCards
           :model-value="draft.agentStatusPolicy"
           :options="policyOptions"
           :label="t('telephony.settings.agentStatusPolicyLabel')"
-          :disabled="locked"
+          :disabled="locked || supportLocked"
           data-testid="telephony-agent-status-policy"
           @update:model-value="draft.agentStatusPolicy = $event as TelephonyAgentStatusPolicy"
         />

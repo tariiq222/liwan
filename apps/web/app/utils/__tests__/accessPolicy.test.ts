@@ -147,6 +147,16 @@ describe('access policy navigation', () => {
     expect(postLoginPath({ capabilities: [] }, '/chat')).toBe('/chat')
     expect(isNavPathActive('/chat/42/info', '/chat')).toBe(true)
   })
+  it('closes the chat routes, and only them, to the vendor support account', () => {
+    const vendor = { role: 'vendor', capabilities: ['chat.settings.manage'] }
+    for (const path of ['/chat', '/chat/new', '/chat/42', '/chat/42/info']) {
+      expect(canReachPath(vendor, path), path).toBe(false)
+      expect(canReachPath({ ...vendor, role: 'employee' }, path), path).toBe(true)
+    }
+    expect(postLoginPath(vendor, '/chat/42')).toBe('/')
+    expect(canReachPath(vendor, '/settings/apps/chat')).toBe(true)
+    expect(canReachPath(vendor, '/')).toBe(true)
+  })
   it("reaches a newer application's capability through its own feature, without navigation", () => {
     const unregistered = (readable: string[], writable: string[]) => ({
       capabilities: ['zz_unregistered.orders.read', 'zz_unregistered.orders.write'],

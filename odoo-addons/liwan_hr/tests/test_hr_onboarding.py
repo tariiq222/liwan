@@ -232,6 +232,23 @@ class TestHrOnboarding(LiwanHrCase):
         again = self.api('POST', f"/api/v1/hr/onboarding/runs/{run['id']}/steps/{step_id}/done", json={})
         self.assertEqual((again.status_code, again.json()['code']), (422, 'invalid'))
 
+    def test_a_step_assigned_to_support_rings_nobody(self):
+        support = new_test_user(self.env, login='hr_onboarding_support', groups='liwan_core.group_vendor_support')
+        plan = self.env['mail.activity.plan'].create({
+            'name': 'Support plan', 'res_model': 'hr.employee', 'hr_purpose': 'onboarding', 'company_id': self.company.id,
+            'template_ids': [(0, 0, {
+                'summary': user.name, 'activity_type_id': self.env.ref(TODO).id, 'responsible_type': 'other',
+                'responsible_id': user.id, 'delay_count': 0, 'delay_unit': 'days', 'delay_from': 'before_plan_date',
+            }) for user in (support, self.reader)],
+        })
+        self._as_manager()
+        run = self._launch(plan)
+        self.assertEqual({step['assignee']['id'] for step in run['steps']}, {support.id, self.reader.id})
+        rows = self.env['mail.message'].search([
+            ('liwan_notification_kind', '=', 'hr.onboarding_step'), ('res_id', '=', run['id']),
+        ])
+        self.assertEqual(rows.partner_ids, self.reader.partner_id)
+
     def test_assignee_completes_their_own_step_without_manage(self):
         plan = self.env['mail.activity.plan'].create({
             'name': 'Reader plan', 'res_model': 'hr.employee', 'hr_purpose': 'onboarding',

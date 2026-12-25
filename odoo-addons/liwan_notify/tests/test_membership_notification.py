@@ -51,6 +51,9 @@ class TestMembershipNotification(MembershipCase):
             {login: count for login, count in self.counts(ACCESS_MEMBERSHIP).items() if count},
             dict.fromkeys(readers, 1),
         )
+        # Vendor support homed there reads the accounts of the company too, and is not one of its readers to tell.
+        self.assertTrue(self.support.has_group('liwan_core.group_cap_access_users_read'))
+        self.assertFalse(self.rows(self.support, ACCESS_MEMBERSHIP))
         body = self.rows(self.a_admin, ACCESS_MEMBERSHIP).mail_message_id.body
         for name in (self.member.name, self.branch_b.name, self.b_admin.name, self.branch_a.name):
             self.assertIn(name, body)

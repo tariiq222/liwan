@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { HelpdeskTeamResource, RequestType, RequestTypeUpdate } from '@liwan/contracts'
 import { useUpdateHelpdeskRequestType } from '@/composables/helpdesk/useHelpdeskIntake'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // Form for one request type: the team its tickets go to (none means the intake's or the settings' team) and the next step
@@ -9,6 +10,7 @@ const props = defineProps<{ requestType: RequestType; teams: readonly Pick<Helpd
 const emit = defineEmits<{ done: []; cancel: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const save = useUpdateHelpdeskRequestType()
 
 const NONE = 'none'
@@ -28,6 +30,8 @@ const dirty = computed(() => !submitted.value && (
   teamId.value !== baseline.teamId || nextStepAr.value !== baseline.nextStepAr || nextStepEn.value !== baseline.nextStepEn
 ))
 const disabled = computed(() => !hydrated.value || save.isPending.value)
+// Naming the first team stays part of the setup; changing it routes the new tickets to other people.
+const teamLocked = computed(() => supportLocked.value && Boolean(props.requestType.team))
 
 // Only what differs from the loaded request type is sent: a team-only change must not write the default texts as overrides.
 function changes(): RequestTypeUpdate {
@@ -66,8 +70,8 @@ async function submit() {
       data-testid="helpdesk-request-type-error"
     />
     <div class="liwan-auto-grid">
-      <UFormField :label="t('helpdesk.settings.requestTypes.team')" name="helpdesk-request-type-team" :help="t('helpdesk.settings.requestTypes.teamHint')" class="liwan-span-full">
-        <USelect id="helpdesk-request-type-team" v-model="teamId" :items="teamItems" class="w-full" :disabled="disabled" data-testid="helpdesk-request-type-team" />
+      <UFormField :label="t('helpdesk.settings.requestTypes.team')" name="helpdesk-request-type-team" :help="(teamLocked && supportReason) || t('helpdesk.settings.requestTypes.teamHint')" class="liwan-span-full">
+        <USelect id="helpdesk-request-type-team" v-model="teamId" :items="teamItems" class="w-full" :disabled="disabled || teamLocked" data-testid="helpdesk-request-type-team" />
       </UFormField>
       <UFormField :label="t('helpdesk.settings.requestTypes.nextStepAr')" name="helpdesk-request-type-ar" required :help="t('helpdesk.settings.requestTypes.nextStepHint')" :error="nextStepError(nextStepAr)">
         <UTextarea id="helpdesk-request-type-ar" v-model="nextStepAr" :rows="3" :maxlength="NEXT_STEP_MAX" class="w-full" :disabled="disabled" data-testid="helpdesk-request-type-ar" />

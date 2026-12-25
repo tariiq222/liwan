@@ -13,6 +13,7 @@ from . import (
     helpdesk_service,
     helpdesk_settings,
     helpdesk_sla,
+    helpdesk_team,
     helpdesk_ticket,
     key_scopes,
     mail_message,

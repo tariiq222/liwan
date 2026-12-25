@@ -1181,6 +1181,18 @@ msgstr "ملف الشركة مفقود أو ليس سجلًا مفردًا."
 
 #. module: liwan_platform
 #. odoo-python
+#: code:addons/liwan_platform/models/support_account.py:0
+msgid "liwan_platform: support_account is not a vendor support account."
+msgstr "مُعرّف حساب الفريق يشير إلى حساب ليس حساب دعم المورّد."
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/support_account.py:0
+msgid "liwan_platform: the support account login belongs to another account."
+msgstr "اسم الدخول المحدد لحساب الفريق مستخدم في حساب آخر."
+
+#. module: liwan_platform
+#. odoo-python
 #: code:addons/liwan_platform/models/tenant_profile.py:0
 msgid "liwan_platform: tenant_profile xmlid points at a different record."
 msgstr "مُعرّف ملف الشركة يشير إلى سجل مختلف."

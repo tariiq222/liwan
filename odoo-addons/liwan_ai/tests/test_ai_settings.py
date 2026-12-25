@@ -67,7 +67,7 @@ class TestAiSettings(AiProbe, LiwanApiCase):
             ('PATCH', '/api/v1/ai/settings', {'provider_mode': 'tenant_key', 'revision': 1}),
             ('POST', '/api/v1/ai/consent', SIGNATURE),
             ('GET', '/api/v1/ai/monitoring', None),
-            ('POST', '/api/v1/ai/config/authorize', None),
+            ('POST', '/api/v1/ai/config/authorize', {'part': 'key'}),
         ):
             with self.subTest(path=path, method=method):
                 response = self.api(method, path, body)
@@ -83,23 +83,30 @@ class TestAiSettings(AiProbe, LiwanApiCase):
             ('PATCH', '/api/v1/ai/settings', {'provider_mode': 'tenant_key', 'revision': 1}),
             ('POST', '/api/v1/ai/consent', SIGNATURE),
             ('POST', '/api/v1/ai/consent/revoke', None),
-            ('POST', '/api/v1/ai/config/authorize', None),
+            ('POST', '/api/v1/ai/config/authorize', {'part': 'key'}),
         ):
             with self.subTest(path=path, method=method):
                 response = self.api(method, path, body)
                 self.assertEqual(response.status_code, 403, response.text)
         self.assertFalse(self.env['liwan.ai.consent'].search([]))
 
+    def test_a_config_change_names_its_part(self):
+        self._as_manager()
+        self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize', {'part': 'retention'}).json(), {'ok': True})
+        for body in ({}, {'part': 'base_url'}, {'part': None}, {'part': 'retention', 'key': True}):
+            with self.subTest(body=body):
+                self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize', body).status_code, 422)
+
     def test_a_config_change_needs_the_write_level_of_the_feature(self):
         self._as_manager()
-        self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize').json(), {'ok': True})
+        self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize', {'part': 'key'}).json(), {'ok': True})
         profile = self.env.ref('liwan_platform.tenant_profile')
         profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
             'features': {**(profile.features or {}), 'ai.enabled': False, 'ai.knowledge': False},
             'retained_read_features': [*(profile.retained_read_features or []), 'ai.enabled'],
         })
         self.assertEqual(self.api('GET', '/api/v1/ai/settings').status_code, 200)
-        self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize').status_code, 403)
+        self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize', {'part': 'key'}).status_code, 403)
 
     def test_a_revocation_revokes_every_live_row(self):
         Consent = self.env['liwan.ai.consent']

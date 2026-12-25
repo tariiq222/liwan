@@ -91,6 +91,7 @@
               "role.enabled",
               "role.deleted",
               "support.approval_settings_changed",
+              "support.line_credentials_issued",
               "migration.legacy_admin_preserved"
             ],
             "type": "string"
@@ -257,6 +258,7 @@
                     "role.enabled",
                     "role.deleted",
                     "support.approval_settings_changed",
+                    "support.line_credentials_issued",
                     "migration.legacy_admin_preserved"
                   ],
                   "type": "string"
@@ -396,6 +398,7 @@
               "role.enabled",
               "role.deleted",
               "support.approval_settings_changed",
+              "support.line_credentials_issued",
               "migration.legacy_admin_preserved"
             ],
             "type": "string"
@@ -9298,6 +9301,7 @@
           "role.enabled",
           "role.deleted",
           "support.approval_settings_changed",
+          "support.line_credentials_issued",
           "migration.legacy_admin_preserved"
         ],
         "type": "string"
@@ -174262,7 +174266,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Answers whether the caller may change the tenant's AI configuration in the AI service (its own key and the",
+        "summary": "Answers whether the caller may change a ``part`` of the tenant's AI configuration in the AI service (its own key or the",
         "tags": [
           "liwan_ai"
         ],
