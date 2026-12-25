@@ -180,18 +180,28 @@ def store_of(copy: Path, inode: int) -> int | None:
 
 
 def look_up_sql(database: str) -> str:
-    """One row whether ``database`` exists or not: the identifier of the cluster that answers, the position up to which its write-ahead
-    log is stored (it only grows), and the oid of the database or nothing."""
-    return ("SELECT system_identifier, pg_wal_lsn_diff(pg_current_wal_flush_lsn(), '0/0'), "
-            f'(SELECT oid FROM pg_database WHERE datname = {literal(database)}) FROM pg_control_system();\n')
+    """Three rows whether ``database`` exists or not: the identifier of the cluster that answers and the position up to which its
+    write-ahead log is stored (it only grows); how many other sessions run, or ran last, a statement that names the database; and
+    whether it exists, with its oid. In this order, each with its own view: a ``CREATE DATABASE`` that is no longer among the sessions
+    has ended, so the last row shows what it made."""
+    name = literal(database)
+    return ("SELECT system_identifier, pg_wal_lsn_diff(pg_current_wal_flush_lsn(), '0/0') FROM pg_control_system();\n"
+            f'SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND position({name} IN query) > 0;\n'
+            f'SELECT count(*), max(oid) FROM pg_database WHERE datname = {name};\n')
 
 
 def looked_up(answer: str) -> tuple[dict, int | None]:
-    """The answer to ``look_up_sql``: the identity of the cluster and the oid. No row is no answer, never a database that does not exist."""
-    row = re.fullmatch(r'(-?[0-9]+)\|([0-9]+)\|([0-9]*)', answer)
-    if row is None:
+    """The answer to ``look_up_sql``: the identity of the cluster and the oid. A missing row is no answer, never a database that does not
+    exist, and neither is one that another session names: a ``CREATE DATABASE`` outlives a killed release and shows nothing until it ends."""
+    rows = re.fullmatch(r'(-?[0-9]+)\|([0-9]+)\n([0-9]+)\n(?:0\||1\|([0-9]+))', answer)
+    if rows is None:
         raise ReleaseError('copy_not_proven_gone', detail=f'the database service gave no usable answer: {answer[:200]!r}')
-    return {'cluster': row.group(1), 'wal': int(row.group(2))}, int(row.group(3)) if row.group(3) else None
+    cluster, wal, sessions, oid = rows.groups()
+    if oid is None and int(sessions):
+        raise ReleaseError('copy_not_proven_gone', detail=(
+            'it was not found, but another session of the database service names it and may still be making it (pg_stat_activity shows it): '
+            'wait until that statement or session has ended'))
+    return {'cluster': cluster, 'wal': int(wal)}, int(oid) if oid else None
 
 
 def remove_filestore_copy(filestore: Path, store: int | None) -> None:
