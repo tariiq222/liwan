@@ -26724,6 +26724,34 @@
         ],
         "type": "object"
       },
+      "FeaturePresetSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label_ar": {
+            "type": "string"
+          },
+          "label_en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label_ar",
+          "label_en",
+          "features"
+        ],
+        "type": "object"
+      },
       "FinanceAccountCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -137572,6 +137600,192 @@
         ],
         "type": "string"
       },
+      "PlatformFeatureListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label_ar": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "label_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "parent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "presets": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "features": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "label_ar": {
+                        "type": "string"
+                      },
+                      "label_en": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label_ar",
+                      "label_en",
+                      "features"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "requires": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "enum": [
+                    "boolean",
+                    "limit"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "type",
+                "owner",
+                "parent",
+                "requires",
+                "label_ar",
+                "label_en",
+                "presets"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PlatformFeatureSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "presets": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "features": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "label_ar": {
+                  "type": "string"
+                },
+                "label_en": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label_ar",
+                "label_en",
+                "features"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "requires": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "enum": [
+              "boolean",
+              "limit"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "owner",
+          "parent",
+          "requires",
+          "label_ar",
+          "label_en",
+          "presets"
+        ],
+        "type": "object"
+      },
       "ProductCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -199715,7 +199929,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "list_allocations",
@@ -199753,7 +199968,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "create_allocation",
@@ -199806,7 +200022,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "get_allocation",
@@ -199857,7 +200074,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "update_allocation",
@@ -199910,7 +200128,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "revoke_allocation",
@@ -199950,7 +200169,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": null,
           "handler": "archive_process",
@@ -199988,7 +200208,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "get_approval_process",
@@ -200028,7 +200249,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": null,
           "handler": "create_default_process",
@@ -200068,7 +200290,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "approval_editor",
@@ -200106,7 +200329,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": null,
           "handler": "save_approval_editor",
@@ -200146,7 +200370,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "approval_edit_resolvers",
@@ -200186,7 +200411,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "list_balances",
@@ -200239,7 +200465,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "get_own_request",
@@ -200279,7 +200506,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "list_requests",
@@ -200317,7 +200545,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "create_request",
@@ -200370,7 +200599,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "get_request",
@@ -200423,7 +200653,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "get_approval",
@@ -200474,7 +200705,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": null,
           "handler": "decide_approval",
@@ -200527,7 +200759,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "approve_request",
@@ -200580,7 +200813,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "cancel_request",
@@ -200633,7 +200867,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "approve_cancellation",
@@ -200686,7 +200921,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "refuse_cancellation",
@@ -200739,7 +200975,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "refuse_request",
@@ -200779,7 +201016,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "get_leave_settings",
@@ -200817,7 +201055,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "write",
           "handler": "patch_leave_settings",
@@ -200857,7 +201096,8 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled"
+            "hr.enabled",
+            "hr.leave"
           ],
           "feature_operation": "read",
           "handler": "list_leave_types",
@@ -222445,6 +222685,44 @@
           ],
           "feature_operation": "read",
           "handler": "list_people",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/platform/features": {
+      "get": {
+        "operationId": "liwan_api.PlatformFeaturesController.platform_features.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "platform_features",
+        "tags": [
+          "liwan_api"
+        ],
+        "x-liwan": {
+          "addon": "liwan_api",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "PlatformFeaturesController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "platform_features",
           "readonly": true,
           "route_type": "json2"
         }
