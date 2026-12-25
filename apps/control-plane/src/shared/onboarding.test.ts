@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { sharedOnboardingRequestSchema } from '@liwan/commercial-contracts'
-import { onboardingIdentity, assertOnboardingReplay, provisionAdmin } from './onboarding.js'
+import { onboardingIdentity, assertOnboardingReplay, generatedWorkspaceSlug, provisionAdmin } from './onboarding.js'
 import { parseSharedRuntimeConfig } from './runtime-config.js'
 const input = {request_id:'ba91699b-c25b-4a01-8c84-b2d39dc4b873',name:'Example',catalog_version:'v1',catalog_tier:'projects',admin_name:'Administrator',admin_login:'admin@example.test',slug:'acme-co',reason:'Create first customer'}
 const actor={issuer:'vendor:vendor-account',actorUid:7}
@@ -29,6 +29,10 @@ it('keeps the replay digest of a request without a mobile the bytes it had befor
 it('sends the effect only the administrator name and login, and refuses an administrator mobile',()=>{
   expect(provisionAdmin({admin_name:'A',admin_login:'a@example.test'})).toEqual({name:'A',login:'a@example.test'})
   expect(sharedOnboardingRequestSchema.safeParse({...input,admin_mobile:'+966555000111'}).success).toBe(false)
+})
+it('derives the generated address from the request alone, and it is one the onboarding accepts',()=>{
+  expect(generatedWorkspaceSlug(input.request_id)).toBe('wba91699bc25b')
+  expect(sharedOnboardingRequestSchema.shape.slug.safeParse(generatedWorkspaceSlug(input.request_id)).success).toBe(true)
 })
 it('requires explicit validated local runtime paths and bounded project identity',()=>{
   const value={schemaVersion:1,projectName:'liwan-saas-acceptance',composeFile:'/scratch/compose.yml',envFile:'/scratch/runtime.env',stateDir:'/scratch/state',domainSuffix:'local.test'}
@@ -90,7 +94,7 @@ describe('shared onboarding replay',()=>{
       sql.push(text)
       if(text.includes('FROM vendor_accounts WHERE id'))return {rowCount:1,rows:[{}]}
       if(text.includes('FROM vendor_account_roles'))return {rowCount:2,rows:[{role:'sales_manager'},{role:'operations'}]}
-      if(text.includes('SELECT * FROM shared_onboardings'))return {rowCount:existing.length,rows:existing}
+      if(text.includes('FROM shared_onboardings WHERE request_id=$1 FOR UPDATE'))return {rowCount:existing.length,rows:existing}
       return {rowCount:1,rows:[{tenant_id:input.request_id,job_id:'job-1',status:'provisioning',host:'h.local.test'}]}
     }
     const client={query:vi.fn(reply),release:vi.fn()}
@@ -98,7 +102,7 @@ describe('shared onboarding replay',()=>{
   }
   it('replays an already accepted catalog request without inserting a duplicate tenant',async()=>{
     const identity=onboardingIdentity(input,'local.test')
-    const {pool,sql}=fakePool([{issuer:actor.issuer,actor_uid:actor.actorUid,request_digest:identity.digest}])
+    const {pool,sql}=fakePool([{issuer:actor.issuer,actor_uid:actor.actorUid,request_digest:identity.digest,founding_sha256:null}])
     await expect(onboardSharedTenant(pool,config,actor,input)).resolves.toMatchObject({replay:true,tenant_id:input.request_id})
     expect(sql.some(text=>text.includes('INSERT INTO tenants'))).toBe(false)
   })
