@@ -759,7 +759,7 @@ LIWAN_TENANT_REGISTRY_PATH # absolute path to the trusted shared tenant registry
 
 ### Scheduled tenant backups
 
-The default `liwan-tenant-backup.timer` starts a run at minute 15 of every UTC hour. The same
+The default `liwan-tenant-backup.timer` starts a run at minutes 15 and 45 of every UTC hour. The same
 `python3 -B -m deploy.backup.schedule` module serves control captures and checks
 ([control runbook](../docs/operations/control-plane-backup-restore.md)). Keep their service accounts, environment files,
 timeouts and independent checks separate. A tenant's binding comes from the published registry. Suspension keeps it in
@@ -773,21 +773,38 @@ is reported separately. Freshness is measured after an attempt even when capture
 
 **One hour is a target.** The prior copy must cover the interval until a new upload completes. The scheduler measures
 that gap, including time spent waiting behind other tenants, and reports a breach even if the new copy is fresh by then.
-It cannot claim a measured gap without the previous observation. An hourly timer can exceed 3600 seconds by the duration
-of a capture. There is no continuous WAL archive or point-in-time recovery. Keep checking independent observations after
+It cannot claim a measured gap without the previous observation. An hourly timer exceeds 3600 seconds by the duration
+of a capture, so the timer starts every 30 minutes. There is no continuous WAL archive or point-in-time recovery. Keep checking independent observations after
 a missed cycle. A short drill on a single tenant cannot establish whole-host RTO.
 
-For a shorter cadence after checking capacity, set a timer drop-in for `liwan-tenant-backup.timer`:
+**The cadence rule.** Twice the largest interval between two timer starts must fit in the RPO of 3600 seconds
+(`deploy/backup/cadence.py`), so the calendar may not pass 30 minutes between starts. Bring-up reads the loaded timers,
+drop-ins included: `tenant-backup-cadence` and `control-backup-cadence`. A drop-in may shorten the cadence; write its
+calendar as a minute list (`*-*-* *:15,45:00 UTC`), because bring-up refuses a form it cannot read. A tick during an active
+service does not start a parallel run and is lost, so a whole run over all tenants must end within 30 minutes. Size the
+host for that: add up `duration_seconds` in `<work-root>/tenant-runs/<tenant>.json`. Keep the size-based service limits.
+For the control database the rule judges `liwan-control-backup.timer` alone, the one that keeps the RPO; the daily timer
+neither fails nor satisfies it. The two items parse `systemctl show --property=TimersCalendar`, one
+`{ OnCalendar=... ; next_elapse=... }` line per entry, as captured on staging (systemd 255). No captured host has a timer with
+several entries; that case follows systemd's documented form.
 
-```ini
-[Timer]
-OnCalendar=
-OnCalendar=*-*-* *:15,45:00 UTC
-```
+**Storage cost.** Every copy is full and the 7-day and 30-day windows do not thin it, so copies kept per tenant rise from
+198 (168 of the `hourly` kind and 30 daily) to 366 (336 and 30), and upload traffic doubles. This stays so until a
+thinning follow-up exists.
 
-Reload systemd and restart the timer after changing its drop-in. Keep the size-based service limits.
-A tick during an active service does not start a parallel run. Inspect the effective service, next two trigger times and elapsed time through upload.
-To return to the hourly default, remove just these overrides and reload. Budget the additional uploads and storage first.
+**A host that already runs the hourly timer.** No `init-host.sh` run and no env file change is needed.
+
+1. Check that the capture durations in `<work-root>/tenant-runs/*.json` sum well under 30 minutes. If they do not, stop:
+   the host cannot meet the RPO with any calendar.
+2. Reinstall the timer:
+   `install -m 0644 /opt/liwan/current/deploy/control-plane/liwan-tenant-backup.timer /etc/systemd/system/`.
+3. Look for an old drop-in with `systemctl cat liwan-tenant-backup.timer` and remove it. This includes the stopgap
+   `liwan-tenant-backup.timer.d/30min.conf`: it is harmless if left, but it would hide a later change of the shipped cadence.
+4. `systemctl daemon-reload && systemctl restart liwan-tenant-backup.timer && systemctl reset-failed liwan-tenant-backup.service`.
+   The restart itself starts a capture (the timer is `Persistent=true`), so do not start a second one by hand.
+5. `systemctl list-timers liwan-tenant-backup.timer` shows the next start at minute 15 or 45. The first run may still
+   report `backup_stale` once, because the previous copy can be up to an hour old. After two starts the service exits 0.
+
 The 7-day periodic and 30-day daily windows remain unchanged. A single complete inventory feeds each prune. With the
 separate prune identity, only the expired, recognized members are eligible. The newest complete copy of each kind is
 retained. Before the first deletion, authenticate each affected survivor and verify the listing, size and
@@ -833,7 +850,7 @@ no-overwrite condition against the selected provider before scheduling captures.
 ### On-demand backup of one workspace
 
 A person with the grant can ask the control plane for a backup of one workspace now. The shared worker passes the request to
-`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled hourly capture for that workspace alone
+`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled capture for that workspace alone
 (`tools/shared_saas_lifecycle/tenant_backup_effect.py`, behind the effect gate with `--scope backup`). It reads the environment file of the scheduled
 backup, writes to the same store as an `hourly` copy and takes the same locks. The scheduled run prunes the copy by the same 7-day rule.
 It prunes nothing, writes no run record, daily state or report, and never holds the prune key. Installation: A6.4b in
