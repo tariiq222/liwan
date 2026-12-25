@@ -20,6 +20,7 @@ IDENTIFIER_RE = re.compile(r'^[a-z][a-z0-9_]*$')
 PLACEHOLDER_RE = re.compile(r'\{\{\s*([a-z][a-z0-9_]*)\s*\}\}')
 RAW_BRACE_RE = re.compile(r'\{\{([^}]*)\}\}')
 BLANK_LINE_RE = re.compile(r'\r?\n\s*\r?\n')
+LINE_BREAK_RE = re.compile(r'[\r\n\v\f\x85\u2028\u2029]+')
 CONTENT_SID_RE = re.compile(r'^HX[0-9a-fA-F]{32}$')
 
 ALLOWED_CHANNELS = ('email', 'sms', 'whatsapp')
@@ -97,6 +98,11 @@ def render_text(template_str, values):
         return '' if value is None else str(value)
 
     return PLACEHOLDER_RE.sub(replace, template_str)
+
+
+def sanitize_subject(text):
+    """Collapse any RFC2822/Unicode line-break sequence in a rendered email subject to a single space."""
+    return LINE_BREAK_RE.sub(' ', text or '').strip()
 
 
 def text_to_safe_html(text):
@@ -265,6 +271,12 @@ class LiwanMessageTemplateRegistry(models.AbstractModel):
                     'liwan_notify: message template %(key)s has invalid or duplicate variable %(var)s',
                     key=key, var=var_key,
                 ))
+            for sample_field in ('sample_ar', 'sample_en'):
+                if LINE_BREAK_RE.search(var[sample_field]):
+                    raise ValidationError(self.env._(
+                        'liwan_notify: message template %(key)s variable %(var)s %(field)s cannot contain line breaks',
+                        key=key, var=var_key, field=sample_field,
+                    ))
             seen.add(var_key)
             normalized.append({name: var[name] for name in REQUIRED_VARIABLE_TEXT})
         return tuple(normalized)
@@ -284,7 +296,7 @@ class LiwanMessageTemplateRegistry(models.AbstractModel):
                 raise ValidationError(self.env._(
                     'liwan_notify: message template %(key)s %(field)s exceeds maximum length', key=key, field=default_key,
                 ))
-            if name in SUBJECT_FIELDS and ('\r' in value or '\n' in value):
+            if name in SUBJECT_FIELDS and LINE_BREAK_RE.search(value):
                 raise ValidationError(self.env._(
                     'liwan_notify: message template %(key)s %(field)s cannot contain line breaks',
                     key=key, field=default_key,
@@ -374,7 +386,7 @@ class LiwanMessageTemplateRegistry(models.AbstractModel):
             limit = TEXT_LIMITS[name]
             if len(value) > limit:
                 raise MessageTemplateInputError(f'{name} must be at most {limit} characters', field=name)
-            if name in SUBJECT_FIELDS and ('\r' in value or '\n' in value):
+            if name in SUBJECT_FIELDS and LINE_BREAK_RE.search(value):
                 raise MessageTemplateInputError(f'{name} cannot contain line breaks', field=name)
             _check_placeholders(value, allowed_vars, name)
             cleaned[name] = value
@@ -403,8 +415,8 @@ class LiwanMessageTemplateRegistry(models.AbstractModel):
         if not row:
             return None
         effective = self._liwan_effective_values(descriptor, row)
-        subject_ar = render_text(effective['subject_ar'], values).strip()
-        subject_en = render_text(effective['subject_en'], values).strip()
+        subject_ar = sanitize_subject(render_text(effective['subject_ar'], values))
+        subject_en = sanitize_subject(render_text(effective['subject_en'], values))
         subject = f'{subject_ar} / {subject_en}' if (subject_ar and subject_en) else (subject_ar or subject_en)
         body_ar_text = render_text(effective['body_ar'], values)
         body_en_text = render_text(effective['body_en'], values)
@@ -440,8 +452,8 @@ class LiwanMessageTemplateRegistry(models.AbstractModel):
         sample_ar = {var['key']: var['sample_ar'] for var in descriptor['variables']}
         sample_en = {var['key']: var['sample_en'] for var in descriptor['variables']}
         preview = {
-            'subject_ar': render_text(effective['subject_ar'], sample_ar),
-            'subject_en': render_text(effective['subject_en'], sample_en),
+            'subject_ar': sanitize_subject(render_text(effective['subject_ar'], sample_ar)),
+            'subject_en': sanitize_subject(render_text(effective['subject_en'], sample_en)),
             'body_ar': render_text(effective['body_ar'], sample_ar),
             'body_en': render_text(effective['body_en'], sample_en),
             'sms_ar': render_text(effective['sms_ar'], sample_ar),

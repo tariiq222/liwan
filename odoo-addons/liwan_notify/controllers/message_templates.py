@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from markupsafe import Markup
+from psycopg2 import IntegrityError
+from psycopg2.errors import UniqueViolation
 
 from odoo import http
 from odoo.http import request
@@ -19,6 +21,7 @@ from odoo.addons.liwan_notify.models.message_template import (
     MessageTemplateInputError,
     MessageTemplateUnavailableError,
     render_text,
+    sanitize_subject,
     sms_metrics,
     text_to_safe_html,
 )
@@ -61,8 +64,8 @@ def _resolve_template(template_key, *, write=False):
 
 
 def _build_bilingual_email(effective, sample_ar, sample_en):
-    subject_ar = render_text(effective['subject_ar'], sample_ar).strip()
-    subject_en = render_text(effective['subject_en'], sample_en).strip()
+    subject_ar = sanitize_subject(render_text(effective['subject_ar'], sample_ar))
+    subject_en = sanitize_subject(render_text(effective['subject_en'], sample_en))
     subject = f'{subject_ar} / {subject_en}' if (subject_ar and subject_en) else (subject_ar or subject_en)
     body_ar_html = text_to_safe_html(render_text(effective['body_ar'], sample_ar))
     body_en_html = text_to_safe_html(render_text(effective['body_en'], sample_en))
@@ -157,11 +160,18 @@ class MessageTemplateController(http.Controller):
         if row:
             row.write(vals)
         else:
-            row = request.env['liwan.message.template'].create({
-                'company_id': request.env.company.id,
-                'template_key': template_key,
-                **vals,
-            })
+            try:
+                with request.env.cr.savepoint():
+                    row = request.env['liwan.message.template'].create({
+                        'company_id': request.env.company.id,
+                        'template_key': template_key,
+                        **vals,
+                    })
+            except IntegrityError as error:
+                constraint = getattr(getattr(error, 'diag', None), 'constraint_name', '') or ''
+                if isinstance(error, UniqueViolation) or 'company_key_unique' in constraint:
+                    raise ApiError(409, 'conflict', CONFLICT_MESSAGE) from None
+                raise
         return registry._liwan_dump(descriptor, row)
 
     @http.route(f'{ROUTE}/<string:template_key>/reset', type='json2', auth='user', methods=['POST'], readonly=False)

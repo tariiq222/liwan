@@ -1,9 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from email.policy import SMTP
 from unittest.mock import patch
 
 from markupsafe import Markup
 from psycopg2 import IntegrityError
+from psycopg2.errors import UniqueViolation
 
 from odoo import Command
 from odoo.exceptions import AccessError, ValidationError
@@ -443,6 +446,12 @@ class TestMessageTemplateRoutes(DomainFixture, LiwanApiCase):
             ({'revision': 0, 'extra': 1}, 'extra'),
             ({'revision': 0, 'body_ar': 'مرحباً {{unknown}}'}, 'body_ar'),
             ({'revision': 0, 'subject_ar': 'a\nb'}, 'subject_ar'),
+            ({'revision': 0, 'subject_ar': 'a\rb'}, 'subject_ar'),
+            ({'revision': 0, 'subject_en': 'a\u2028b'}, 'subject_en'),
+            ({'revision': 0, 'subject_en': 'a\u2029b'}, 'subject_en'),
+            ({'revision': 0, 'subject_en': 'a\vb'}, 'subject_en'),
+            ({'revision': 0, 'subject_en': 'a\fb'}, 'subject_en'),
+            ({'revision': 0, 'subject_en': 'a\x85b'}, 'subject_en'),
             ({'revision': 0, 'whatsapp_template_sid': 'bad'}, 'whatsapp_template_sid'),
         ):
             with self.subTest(payload=payload):
@@ -450,6 +459,39 @@ class TestMessageTemplateRoutes(DomainFixture, LiwanApiCase):
                 self.assertEqual((response.status_code, response.json()['code'], response.json()['field']), (422, 'invalid', field))
         extra_reset = self.api('POST', f'{ROUTE}/probe.welcome/reset', {'revision': 0, 'force': True})
         self.assertEqual((extra_reset.status_code, extra_reset.json()['field']), (422, 'force'))
+
+    def test_runtime_line_breaks_in_rendered_subjects_are_sanitized_for_smtp(self):
+        self.env['liwan.message.template'].create({
+            'company_id': self.company.id,
+            'template_key': 'probe.welcome',
+            'subject_ar': 'أهلاً {{customer_name}}',
+            'subject_en': 'Welcome {{customer_name}}',
+            'body_ar': 'نص {{customer_name}}',
+            'body_en': 'Body {{customer_name}}',
+            'revision': 1,
+        })
+        poisoned = 'Board\r\nBcc: evil@example.com\u2028Next\u2029Line\vTab\fForm\x85Nel'
+        rendered = self.env['liwan.message.template.registry']._liwan_render_email(
+            'probe.welcome', {'customer_name': poisoned, 'ref': 'R-1'}, company=self.company,
+        )
+        self.assertIsNotNone(rendered)
+        for ch in ('\r', '\n', '\v', '\f', '\x85', '\u2028', '\u2029'):
+            self.assertNotIn(ch, rendered['subject'])
+            self.assertNotIn(ch, rendered['subject_ar'])
+            self.assertNotIn(ch, rendered['subject_en'])
+        msg = EmailMessage(policy=SMTP)
+        msg['Subject'] = rendered['subject']
+        self.assertEqual(msg['Subject'], rendered['subject'])
+
+    def test_concurrent_initial_patch_unique_violation_returns_409_conflict(self):
+        self._login_admin()
+        with patch.object(
+            type(self.env['liwan.message.template']),
+            'create',
+            side_effect=UniqueViolation('duplicate key value violates unique constraint "liwan_message_template_company_key_unique"'),
+        ):
+            response = self.api('PATCH', f'{ROUTE}/probe.welcome', {'revision': 0, 'subject_ar': 'أول تعديل'})
+        self.assertEqual((response.status_code, response.json()['code']), (409, 'conflict'))
 
     def test_email_test_send_draft_escaping_and_refusals(self):
         self._login_admin()

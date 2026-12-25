@@ -204,3 +204,57 @@ class TestMeetingInvitationTemplates(LiwanMeetingEngineCase):
             self.assertIn('Room 1', body)
             self.assertIn(f'/meetings/{meeting.id}', body)
             self.assertEqual([att.name for att in row.attachment_ids], ['invitation.ics'])
+
+    def test_branch_meeting_edited_from_parent_company_uses_branch_template(self):
+        branch = self.env['res.company'].create({'name': 'Meetings Branch Co', 'parent_id': self.company.id})
+        branch_org = self._user('branch_tpl_org', ['meetings.read', 'meetings.create', 'meetings.manage'], company=branch)
+        branch_org.write({'company_ids': [(4, self.company.id)]})
+        branch_org.partner_id.email = 'branch-org@example.com'
+        branch_att = self._user('branch_tpl_att', ['meetings.read'], company=branch)
+        branch_att.partner_id.email = 'branch-att@example.com'
+        branch_sec = self._user('branch_tpl_sec', ['meetings.read'], company=branch)
+        branch_sec.partner_id.email = 'branch-sec@example.com'
+
+        self.env['liwan.message.template'].create({
+            'company_id': self.company.id,
+            'template_key': MAIL_KIND_UPDATE,
+            'subject_ar': 'تحديث الشركة الأم: {{name}}',
+            'subject_en': 'Parent update: {{name}}',
+            'body_ar': 'قالب الشركة الأم.',
+            'body_en': 'Parent template body.',
+            'revision': 1,
+        })
+        self.env['liwan.message.template'].create({
+            'company_id': branch.id,
+            'template_key': MAIL_KIND_UPDATE,
+            'subject_ar': 'تحديث الفرع: {{name}}',
+            'subject_en': 'Branch update: {{name}}',
+            'body_ar': 'قالب الفرع المخصص.',
+            'body_en': 'Branch template body.',
+            'revision': 1,
+        })
+        start = fields.Datetime.now() + timedelta(days=7)
+        with patch(SENDER, return_value='no-reply@example.com'):
+            meeting = self.Meeting.with_user(branch_org).with_company(branch).create(self._meeting_vals(
+                name='Branch Review',
+                company_id=branch.id,
+                organizer_id=branch_org.id,
+                secretary_id=branch_sec.id,
+                attendee_ids=[(6, 0, [branch_att.id])],
+                start_datetime=start,
+                end_datetime=start + timedelta(hours=1),
+            ))
+            # Act from a session whose working company is the parent company while editing the branch meeting.
+            moved = start + timedelta(days=1)
+            meeting.with_user(branch_org).with_company(self.company).write({
+                'start_datetime': moved,
+                'end_datetime': moved + timedelta(hours=1),
+            })
+        updates = self._rows(MAIL_KIND_UPDATE, meeting)
+        self.assertEqual(sorted(updates.mapped('email_to')), ['branch-att@example.com', 'branch-sec@example.com'])
+        for row in updates:
+            body = str(row.body_html)
+            self.assertIn('تحديث الفرع: Branch Review', row.subject)
+            self.assertIn('Branch update: Branch Review', row.subject)
+            self.assertIn('Branch template body.', body)
+            self.assertNotIn('Parent template body.', body)

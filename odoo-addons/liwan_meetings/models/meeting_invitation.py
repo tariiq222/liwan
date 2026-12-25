@@ -79,7 +79,7 @@ class LiwanMeetingInvitation(models.AbstractModel):
                     'organizer': event.user_id.name or '',
                     'when': when,
                 },
-                company=self.env.company,
+                company=meeting.company_id,
             )
             subject = rendered['subject'] if rendered is not None else self._liwan_subject(event, kind)
             body = self._liwan_body(meeting, event, partner, kind, link, rendered=rendered, when=when)
