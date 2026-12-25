@@ -77,6 +77,12 @@ def halted_entry(record: dict | None) -> dict | None:
 
 
 def grace_entry(record: dict | None) -> dict | None:
+    """The contract has no word for a damaged record or for a state that records nothing, and ``null`` would say that nothing is kept:
+    the report is refused by name."""
+    if record and 'invalid' in record:
+        raise ReleaseError('grace_record_invalid', EXIT_FAILED)
+    if record and 'unknown' in record:
+        raise ReleaseError('no_release_recorded', EXIT_FAILED)
     return record and {'commit': matching(COMMIT, record['commit']), 'previous': matching(COMMIT, record['previous']),
                        'committedAt': instant(record['committedAt']), 'expiresAt': instant(record['expiresAt'])}
 
@@ -99,7 +105,7 @@ def build_report(status: dict, host_id: str, observed_at: datetime) -> dict:
 def read_status(environment: str, paths: Paths) -> dict:
     try:
         config = load_config(paths, environment)
-        return status_report(pools.plan(config, environment, paths.state_root))
+        return status_report(environment, pools.plan(config, environment, paths.state_root))
     except ReleaseError:
         raise
     except (OSError, ValueError, KeyError, TypeError) as error:  # json.JSONDecodeError is a ValueError

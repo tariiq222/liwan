@@ -14,6 +14,8 @@ def identifier(value):
 # extensions, dump, restore); the runtime role is what Odoo, its release run and pgbouncer connect as.
 POSTGRES_ADMIN_ROLE = 'postgres'
 ODOO_RUNTIME_ROLE = 'odoo'
+# The service database of LiwanOS AI on the same cluster, which deploy/ai/init-db.sh creates; a test ties the two.
+AI_DATABASE = 'liwan_ai'
 
 # What a runtime role must never be. Each rule is (reason, SQL scalar that names what violates it and is NULL when the rule
 # holds); %(role)s and %(databases)s are the only parameters. runtime_role_assertion_sql renders them into a raising script
