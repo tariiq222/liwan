@@ -23,6 +23,7 @@ from pbx_agent.tenants import RecordingBucketConfig, validate_s3_prefix
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
 EMPTY_PAYLOAD_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -37,6 +38,7 @@ __all__ = [
     "RECORDING_CONTENT_TYPE",
     "ObjectStorageError",
     "RecordingBucketConfig",
+    "RecordingDeletions",
     "RecordingObjectStore",
     "S3RecordingStore",
     "object_key",
@@ -186,6 +188,16 @@ class RecordingObjectStore(Protocol):
     def delete(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
         """Delete the recording from ``bucket_cfg``; returns ``True`` if it existed and was deleted, ``False`` if missing."""
 
+    def deletions(self) -> AbstractContextManager[RecordingDeletions]:
+        """The same ``delete`` for many recordings in a row, over one connection."""
+
+
+class RecordingDeletions(Protocol):
+    """The deletion of recordings; every ``RecordingObjectStore`` is one."""
+
+    def delete(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
+        """See ``RecordingObjectStore.delete``."""
+
 
 class _S3ResponseStream:
     """Closeable chunk iterator over an open ``http.client`` S3 response with deterministic socket cleanup."""
@@ -230,6 +242,80 @@ class _S3ResponseStream:
     def __del__(self) -> None:
         with contextlib.suppress(Exception):
             self.close()
+
+
+class _S3Connection:
+    """Bodyless S3 requests over one kept-alive connection, for one thread."""
+
+    def __init__(self, store: S3RecordingStore) -> None:
+        self._store = store
+        self._conn: http.client.HTTPConnection | None = None
+        self._endpoint: str | None = None
+
+    def __enter__(self) -> _S3Connection:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    def exists(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
+        status = self._status("HEAD", bucket_cfg, call_id)
+        if status == 200:
+            return True
+        if status == 404:
+            return False
+        raise ObjectStorageError(f"object storage HEAD failed with HTTP {status}")
+
+    def delete(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
+        # S3 answers 204 whether or not the key existed, so only the HEAD tells a deleted recording from a missing one.
+        if not self.exists(bucket_cfg, call_id):
+            return False
+        status = self._status("DELETE", bucket_cfg, call_id)
+        if status in (200, 204):
+            return True
+        if status == 404:
+            return False
+        raise ObjectStorageError(f"object storage DELETE failed with HTTP {status}")
+
+    def _status(self, method: str, bucket_cfg: RecordingBucketConfig, call_id: str) -> int:
+        if self._endpoint != bucket_cfg.endpoint:
+            self.close()
+            self._endpoint = bucket_cfg.endpoint
+        reused = self._conn is not None
+        try:
+            return self._send(method, bucket_cfg, call_id)
+        except (http.client.HTTPException, OSError) as exc:
+            self.close()
+            # The storage may close an idle connection at any time, and both methods are safe to repeat. A timeout is not
+            # repeated: it is the storage being slow, which a new connection does not cure.
+            if reused and isinstance(exc, (ConnectionError, ssl.SSLError)):
+                return self._status(method, bucket_cfg, call_id)
+            raise ObjectStorageError(f"object storage {method} failed: {type(exc).__name__}") from None
+
+    def _send(self, method: str, bucket_cfg: RecordingBucketConfig, call_id: str) -> int:
+        store = self._store
+        raw_path = store._object_path(bucket_cfg, call_id)
+        headers = sign_s3_request(
+            method=method,
+            endpoint=bucket_cfg.endpoint,
+            region=bucket_cfg.region,
+            access_key=bucket_cfg.access_key,
+            secret_key=bucket_cfg.secret_key,
+            path=raw_path,
+            payload_sha256=EMPTY_PAYLOAD_SHA256,
+            now=store._clock(),
+        )
+        if self._conn is None:
+            self._conn = store._connect(bucket_cfg)
+        store._send_headers(self._conn, method, raw_path, headers)
+        resp = self._conn.getresponse()
+        resp.read()  # An unread body would keep the connection from taking the next request.
+        return resp.status
 
 
 class S3RecordingStore:
@@ -343,33 +429,8 @@ class S3RecordingStore:
             raise ObjectStorageError(f"object storage PUT failed with HTTP {status}")
 
     def exists(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
-        raw_path = self._object_path(bucket_cfg, call_id)
-        headers = sign_s3_request(
-            method="HEAD",
-            endpoint=bucket_cfg.endpoint,
-            region=bucket_cfg.region,
-            access_key=bucket_cfg.access_key,
-            secret_key=bucket_cfg.secret_key,
-            path=raw_path,
-            payload_sha256=EMPTY_PAYLOAD_SHA256,
-            now=self._clock(),
-        )
-        conn = self._connect(bucket_cfg)
-        try:
-            self._send_headers(conn, "HEAD", raw_path, headers)
-            resp = conn.getresponse()
-            status = resp.status
-            resp.close()
-        except (http.client.HTTPException, OSError) as exc:
-            raise ObjectStorageError(f"object storage HEAD failed: {type(exc).__name__}") from None
-        finally:
-            conn.close()
-
-        if status == 200:
-            return True
-        if status == 404:
-            return False
-        raise ObjectStorageError(f"object storage HEAD failed with HTTP {status}")
+        with _S3Connection(self) as connection:
+            return connection.exists(bucket_cfg, call_id)
 
     def open_stream(
         self,
@@ -417,32 +478,8 @@ class S3RecordingStore:
         return _S3ResponseStream(resp, conn, chunk_size=self._chunk_size), content_length
 
     def delete(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
-        if not self.exists(bucket_cfg, call_id):
-            return False
-        raw_path = self._object_path(bucket_cfg, call_id)
-        headers = sign_s3_request(
-            method="DELETE",
-            endpoint=bucket_cfg.endpoint,
-            region=bucket_cfg.region,
-            access_key=bucket_cfg.access_key,
-            secret_key=bucket_cfg.secret_key,
-            path=raw_path,
-            payload_sha256=EMPTY_PAYLOAD_SHA256,
-            now=self._clock(),
-        )
-        conn = self._connect(bucket_cfg)
-        try:
-            self._send_headers(conn, "DELETE", raw_path, headers)
-            resp = conn.getresponse()
-            status = resp.status
-            resp.close()
-        except (http.client.HTTPException, OSError) as exc:
-            raise ObjectStorageError(f"object storage DELETE failed: {type(exc).__name__}") from None
-        finally:
-            conn.close()
+        with self.deletions() as deletions:
+            return deletions.delete(bucket_cfg, call_id)
 
-        if status in (200, 204):
-            return True
-        if status == 404:
-            return False
-        raise ObjectStorageError(f"object storage DELETE failed with HTTP {status}")
+    def deletions(self) -> AbstractContextManager[RecordingDeletions]:
+        return _S3Connection(self)

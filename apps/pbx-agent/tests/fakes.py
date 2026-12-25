@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 import time
@@ -705,6 +706,9 @@ class FakeObjectStore:
         self._record("delete", bucket_cfg, call_id)
         self._check_fail("delete", bucket_cfg)
         return self.objects.pop(self._key(bucket_cfg, call_id), None) is not None
+
+    def deletions(self) -> contextlib.AbstractContextManager[FakeObjectStore]:
+        return contextlib.nullcontext(self)
 
 
 def make_bucket(

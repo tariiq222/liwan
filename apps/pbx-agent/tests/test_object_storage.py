@@ -15,6 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from fakes import make_tenant  # noqa: E402
+
 from pbx_agent.object_storage import (  # noqa: E402
     EMPTY_PAYLOAD_SHA256,
     ObjectStorageError,
@@ -23,6 +25,7 @@ from pbx_agent.object_storage import (  # noqa: E402
     object_key,
     sign_s3_request,
 )
+from pbx_agent.odoo_routes import _delete_recordings  # noqa: E402
 
 
 class _FakeS3State:
@@ -33,12 +36,18 @@ class _FakeS3State:
         self.endpoint = ""
         self.objects: dict[str, tuple[bytes, str]] = {}
         self.requests: list[tuple[str, str, dict[str, str]]] = []
+        self.connections: list[tuple[str, int]] = []
+        self.close_after: int | None = None
         self.force_status: dict[str, int] = {}
 
 
 def _make_s3_handler(state: _FakeS3State):
     class _Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+
+        def setup(self) -> None:
+            super().setup()
+            state.connections.append(self.client_address)
 
         def log_message(self, format: str, *args: object) -> None:
             return None
@@ -71,6 +80,9 @@ def _make_s3_handler(state: _FakeS3State):
             self.send_response(status)
             self.send_header("Content-Length", "0")
             self.end_headers()
+            if state.close_after == len(state.requests):
+                # Hangs up without announcing it, as a storage does to a connection it considers idle.
+                self.close_connection = True
 
         def do_PUT(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
@@ -340,6 +352,49 @@ class S3RecordingStoreIntegrationTest(unittest.TestCase):
         self.assertTrue(self.store.delete(self.bucket_cfg, "call-1"))
         self.assertFalse(self.store.exists(self.bucket_cfg, "call-1"))
         self.assertFalse(self.store.delete(self.bucket_cfg, "call-1"))
+
+    def _store_objects(self, *call_ids: str) -> None:
+        for call_id in call_ids:
+            self.state.objects[f"/liwan-acme-recordings/telephony/recordings/{call_id}.wav"] = (b"RIFF", "audio/wav")
+
+    def test_deletions_share_one_connection_and_tell_deleted_from_missing(self) -> None:
+        self._store_objects("call-1", "call-3")
+        with self.store.deletions() as deletions:
+            removed = [deletions.delete(self.bucket_cfg, call_id) for call_id in ("call-1", "call-2", "call-3")]
+        self.assertEqual(removed, [True, False, True])
+        self.assertEqual(self.state.objects, {})
+        self.assertEqual([request[0] for request in self.state.requests], ["HEAD", "DELETE", "HEAD", "HEAD", "DELETE"])
+        self.assertEqual(len(self.state.connections), 1)
+
+    def test_a_delete_request_uses_one_connection_for_all_its_recordings(self) -> None:
+        call_ids = [f"call-{index}" for index in range(20)]
+        self._store_objects(*call_ids)
+        tenant = make_tenant("acme", recording_storage=self.bucket_cfg)
+        deleted, missing, failed = _delete_recordings(
+            self.root, tenant, [*call_ids, "call-gone", "call-live"], lambda _tenant, call_id: call_id == "call-live", self.store, None,
+        )
+        self.assertEqual((deleted, missing, failed), (call_ids, ["call-gone"], []))
+        self.assertEqual(self.state.objects, {})
+        self.assertEqual(len(self.state.connections), 1)
+
+    def test_deletions_reopen_a_connection_the_storage_closed(self) -> None:
+        self._store_objects("call-1", "call-2")
+        self.state.close_after = 2
+        with self.store.deletions() as deletions:
+            self.assertTrue(deletions.delete(self.bucket_cfg, "call-1"))
+            self.assertTrue(deletions.delete(self.bucket_cfg, "call-2"))
+        self.assertEqual(self.state.objects, {})
+        self.assertEqual(len(self.state.connections), 2)
+
+    def test_deletions_go_on_after_a_refused_object(self) -> None:
+        self._store_objects("call-1", "call-2")
+        with self.store.deletions() as deletions:
+            self.state.force_status["DELETE"] = 500
+            with self.assertRaises(ObjectStorageError) as refused:
+                deletions.delete(self.bucket_cfg, "call-1")
+            self.assertIn("500", str(refused.exception))
+            self.state.force_status.clear()
+            self.assertTrue(deletions.delete(self.bucket_cfg, "call-2"))
 
     def test_errors_fail_closed_and_never_leak_credentials(self) -> None:
         bad_cfg = RecordingBucketConfig(

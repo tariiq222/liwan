@@ -1,7 +1,9 @@
 # Part of Odoo. See LICENSE file for copyright and licensing details.
 """The daily retention run (design 4.4): which recordings the agent is asked to delete, what the answer expires, and
 what stays available for the next run."""
+import itertools
 import json
+import urllib.error
 from datetime import timedelta, timezone
 
 from odoo import fields
@@ -9,15 +11,20 @@ from odoo.tests import tagged
 
 from .common import AGENT_KEY, AGENT_URL, LiwanTelephonyCase, set_feature
 from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
+from odoo.addons.liwan_telephony.models.telephony_call import RETENTION_CRON
 from odoo.addons.liwan_telephony.models.telephony_cron import (
     DELETE_RECORDINGS_PATH,
+    FAILED_REQUESTS_LIMIT,
     LOST_END_GRACE,
     RETENTION_BATCH,
+    RETRY_DELAY,
     SWEEP_RECORDINGS_PATH,
+    WALK_PARAMETER,
 )
 
 RETENTION_DAYS = 30
 CRON_LOGGER = 'odoo.addons.liwan_telephony.models.telephony_cron'
+AGENT_LOGGER = 'odoo.addons.liwan_telephony.models.agent_client'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -80,23 +87,16 @@ class TestRecordingRetention(LiwanTelephonyCase):
         self.assertEqual(self.expire(), 0)
         self.assertEqual(len(self.sent), 1)
 
-    def test_one_run_asks_about_one_bounded_batch_however_many_recordings_are_past_retention(self):
-        """A database with more expired recordings than one batch keeps each request small: the rest wait a day."""
-        oldest = self.recorded_call('1764200100.1', days_ago=RETENTION_DAYS + 400)
-        for index in range(2, RETENTION_BATCH + 6):
-            self.recorded_call(f'1764200100.{index}', days_ago=RETENTION_DAYS + 1)
-        self.assertEqual(self.expire(), RETENTION_BATCH)
-        self.assertEqual(len(self.sent), 1)
-        self.assertEqual(len(self.sent[0][2]), RETENTION_BATCH)
-        # The oldest is in the batch: the run is ordered by end time, so nothing expires ahead of older rows.
-        self.assertIn(oldest.linkedid, self.sent[0][2])
-        self.assertEqual(self.env['liwan.telephony.call'].search_count([
-            ('recording_state', '=', 'available'),
-        ]), 5)
-        self.assertEqual(self.expire(), 5)
-        self.assertEqual(self.sent[-1][2], [
-            f'1764200100.{index}' for index in range(RETENTION_BATCH + 1, RETENTION_BATCH + 6)
-        ])
+    def test_a_run_asks_in_bounded_batches_until_nothing_is_due(self):
+        """A database with more expired recordings than one batch keeps each request small and still catches up."""
+        linkedids = [f'1764200100.{index}' for index in range(1, 2 * RETENTION_BATCH + 6)]
+        for linkedid in linkedids:
+            self.recorded_call(linkedid)
+        self.assertEqual(self.expire(), len(linkedids))
+        self.assertEqual([len(asked) for _method, _url, asked in self.sent], [RETENTION_BATCH, RETENTION_BATCH, 5])
+        self.assertEqual([linkedid for _method, _url, asked in self.sent for linkedid in asked], linkedids)
+        self.assertEqual(len(self.sweeps), 1)
+        self.assertFalse(self.stored_walk())
 
     def test_every_company_expires_on_the_database_retention_window(self):
         """The one policy binds the database: the branch's call expires in the same batch as the root company's."""
@@ -239,3 +239,178 @@ class TestRecordingRetention(LiwanTelephonyCase):
             self.assertEqual(self.expire(), 0)
         self.assertEqual(call.recording_state, 'available')
         self.assertEqual(self.sent, [])
+
+    # --- a walk over several requests and runs ---
+
+    def stored_walk(self):
+        return self.env['ir.config_parameter'].get_param(WALK_PARAMETER)
+
+    def run_cron(self, *seconds_left):
+        """One run as Odoo's cron starts it, whose commits answer ``seconds_left`` in turn, the last one for good.
+
+        Returns the expired count, and the ``(processed, remaining)`` of every commit is kept in ``self.commits``.
+        """
+        self.commits = []
+        answers = itertools.chain(seconds_left, itertools.repeat(seconds_left[-1]))
+
+        def commit(_cron, processed=0, *, remaining=None):
+            self.env.flush_all()
+            self.commits.append((processed, remaining))
+            return next(answers)
+
+        self.patch(type(self.env['ir.cron']), '_commit_progress', commit)
+        return self.env['liwan.telephony.cron'].with_context(ir_cron_progress_id=1)._liwan_expire_recordings()
+
+    def fail_requests_naming(self, linkedids, error=TimeoutError):
+        """The agent answers no request that names one of ``linkedids`` and deletes the others."""
+        self.asked = []
+
+        def answer(method, url, payload, headers):
+            asked = json.loads(payload)['linkedids']
+            self.asked.append(asked)
+            if set(asked) & set(linkedids):
+                raise error
+            return {'deleted': asked, 'missing': []}
+
+        self.patch_batch(answer)
+
+    def retention_triggers(self):
+        return self.env['ir.cron.trigger'].search([('cron_id', '=', self.env.ref(RETENTION_CRON).id)])
+
+    def test_every_batch_is_committed_before_the_next_request(self):
+        calls = [self.recorded_call(f'1764200200.{index}') for index in range(RETENTION_BATCH + 1)]
+        settled = []
+
+        def answer(method, url, payload, headers):
+            settled.append(sum(call.recording_state == 'expired' for call in calls))
+            settled.append(len(self.commits))
+            return self.answer_deleted(method, url, payload, headers)
+
+        self.patch_batch(answer)
+        self.assertEqual(self.run_cron(9), len(calls))
+        self.assertEqual(settled, [0, 1, RETENTION_BATCH, 2])
+        self.assertEqual(self.commits, [(0, len(calls)), (RETENTION_BATCH, None), (1, None), (0, 0)])
+
+    def test_a_run_out_of_time_reports_what_is_left_and_the_next_one_finishes(self):
+        for index in range(2 * RETENTION_BATCH + 1):
+            self.recorded_call(f'1764200201.{index}')
+        self.assertEqual(self.run_cron(9, 0), RETENTION_BATCH)
+        self.assertEqual(len(self.sent), 1)
+        # Work left and work done: Odoo runs the cron again right after the other due jobs.
+        self.assertEqual(self.commits[-1], (0, RETENTION_BATCH + 1))
+        self.assertEqual(self.sweeps, [])
+        self.assertEqual(self.run_cron(9), RETENTION_BATCH + 1)
+        self.assertEqual(self.commits[-1], (0, 0))
+        self.assertEqual(len(self.sweeps), 1)
+
+    def test_a_run_started_without_time_left_asks_nothing(self):
+        self.recorded_call('1764200202.1')
+        self.assertEqual(self.run_cron(0), 0)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.commits, [(0, 1), (0, 1)])
+
+    def test_a_timeout_in_the_middle_expires_nothing_and_the_next_run_finishes(self):
+        """The agent went on deleting after Odoo stopped waiting: the repeat finds those recordings missing."""
+        calls = [self.recorded_call(f'1764200203.{index}') for index in range(2 * RETENTION_BATCH)]
+        gone = set()
+
+        def answer(method, url, payload, headers):
+            asked = json.loads(payload)['linkedids']
+            self.sent.append((method, url, asked))
+            missing = [linkedid for linkedid in asked if linkedid in gone]
+            gone.update(asked)
+            if len(self.sent) == 2:
+                raise TimeoutError
+            return {'deleted': [linkedid for linkedid in asked if linkedid not in missing], 'missing': missing}
+
+        self.patch_batch(answer)
+        with self.assertLogs(CRON_LOGGER, level='WARNING'), self.assertLogs(AGENT_LOGGER, level='WARNING'):
+            self.assertEqual(self.run_cron(9, 5, 0), RETENTION_BATCH)
+        self.assertEqual(
+            [call.recording_state for call in calls],
+            ['expired'] * RETENTION_BATCH + ['available'] * RETENTION_BATCH,
+        )
+        self.assertEqual(self.run_cron(9), RETENTION_BATCH)
+        self.assertEqual({call.recording_state for call in calls}, {'expired'})
+        # The repeat asked about half as many: the timeout said the full batch was too much.
+        self.assertEqual(len(self.sent[2][2]), RETENTION_BATCH // 2)
+        self.assertFalse(self.stored_walk())
+
+    def test_a_call_that_always_fails_does_not_stop_the_calls_behind_it(self):
+        stuck = self.recorded_call('1764200204.0', days_ago=RETENTION_DAYS + 90)
+        others = [self.recorded_call(f'1764200204.{index}') for index in range(1, RETENTION_BATCH + 6)]
+        self.fail_requests_naming([stuck.linkedid], error=urllib.error.HTTPError(AGENT_URL, 502, 'bad', {}, None))
+        for _day in range(2):
+            with self.assertLogs(CRON_LOGGER, level='WARNING') as logs, self.assertLogs(AGENT_LOGGER, level='WARNING'):
+                self.expire()
+            self.assertIn(f'the recording of call {stuck.linkedid} is passed over', '\n'.join(logs.output))
+            self.assertEqual(stuck.recording_state, 'available')
+            self.assertEqual({call.recording_state for call in others}, {'expired'})
+        # Every walk asks about it again: nothing is given up on.
+        self.assertEqual(self.asked[-1], [stuck.linkedid])
+
+    def test_the_next_run_goes_on_behind_the_calls_it_could_not_settle(self):
+        """Calls that use up a whole run cannot do so again in the next one."""
+        stuck = [self.recorded_call(f'1764200205.{index}') for index in range(2)]
+        behind = self.recorded_call('1764200205.9')
+        self.fail_requests_naming([call.linkedid for call in stuck])
+        with self.assertLogs(CRON_LOGGER, level='WARNING'), self.assertLogs(AGENT_LOGGER, level='WARNING'):
+            # Two timeouts a run: the batch of three, then the first call alone; the second call alone.
+            self.assertEqual(self.run_cron(9, 5, 0), 0)
+            self.assertEqual(self.run_cron(9, 0), 0)
+            self.assertEqual(self.run_cron(9), 1)
+        self.assertEqual(self.asked, [
+            [*(call.linkedid for call in stuck), behind.linkedid],
+            [stuck[0].linkedid], [stuck[1].linkedid], [behind.linkedid],
+        ])
+        self.assertEqual(behind.recording_state, 'expired')
+
+    def test_a_recording_the_agent_keeps_is_asked_about_once_a_walk(self):
+        kept = self.recorded_call('1764200206.0')
+        for index in range(1, RETENTION_BATCH + 1):
+            self.recorded_call(f'1764200206.{index}')
+
+        def answer(method, url, payload, headers):
+            asked = json.loads(payload)['linkedids']
+            self.sent.append((method, url, asked))
+            return {'deleted': [linkedid for linkedid in asked if linkedid != kept.linkedid], 'missing': []}
+
+        self.patch_batch(answer)
+        with self.assertLogs(CRON_LOGGER, level='WARNING'):
+            self.assertEqual(self.run_cron(9, 0), RETENTION_BATCH - 1)
+        self.assertTrue(self.stored_walk())
+        self.assertEqual(self.run_cron(9), 1)
+        self.assertEqual(self.sent[-1][2], [f'1764200206.{RETENTION_BATCH}'])
+        self.assertEqual(kept.recording_state, 'available')
+
+    def test_an_agent_that_answers_nothing_is_left_alone_for_an_hour(self):
+        for index in range(3 * RETENTION_BATCH):
+            self.recorded_call(f'1764200207.{index}')
+        self.fail_requests_naming([f'1764200207.{index}' for index in range(3 * RETENTION_BATCH)])
+        before = self.retention_triggers()
+        with self.assertLogs(CRON_LOGGER, level='WARNING'), self.assertLogs(AGENT_LOGGER, level='WARNING'):
+            self.assertEqual(self.run_cron(9), 0)
+        self.assertEqual(len(self.asked), FAILED_REQUESTS_LIMIT)
+        # Nothing reported as left: Odoo must not start the cron again at once.
+        self.assertEqual(self.commits[-1][1], 0)
+        trigger = self.retention_triggers() - before
+        self.assertEqual(len(trigger), 1)
+        self.assertAlmostEqual(trigger.call_at, fields.Datetime.now() + RETRY_DELAY, delta=timedelta(minutes=1))
+        self.patch_batch(self.answer_deleted)
+        # The five calls that failed alone are passed over in this walk and asked about in the next.
+        self.assertEqual(self.run_cron(9), 3 * RETENTION_BATCH - 5)
+        self.assertEqual(self.run_cron(9), 5)
+
+    def test_an_erasure_during_a_walk_comes_before_the_rest_of_the_backlog(self):
+        backlog = [self.recorded_call(f'1764200208.{index}') for index in range(3 * RETENTION_BATCH)]
+        erased = self.recorded_call('1764200208.99', days_ago=1)
+
+        def answer(method, url, payload, headers):
+            if not self.sent:
+                # Nothing of the second batch was asked about yet.
+                (backlog[RETENTION_BATCH] | erased).write({'anonymised_at': fields.Datetime.now()})
+            return self.answer_deleted(method, url, payload, headers)
+
+        self.patch_batch(answer)
+        self.assertEqual(self.run_cron(9), len(backlog) + 1)
+        self.assertEqual(self.sent[1][2], [backlog[RETENTION_BATCH].linkedid, erased.linkedid])

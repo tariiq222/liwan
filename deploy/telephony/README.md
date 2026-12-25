@@ -80,18 +80,22 @@ FreeSWITCH module is needed: the existing `mod_dptools`, `mod_commands` and `mod
 ## Recording retention, sweep, and anonymisation
 
 - **Retention.** The database's `recording_retention_days` (1 to 3650 days) is enforced by Odoo: a daily
-  `liwan.telephony.cron` run asks `pbx-agent` (`POST /recordings/delete`) to delete bounded batches of calls past their
-  window and marks `recording_state = expired` for calls reported `deleted`, or `missing` when the row said a recording
-  existed. A local file in `failed` could not be removed: its row stays due and Odoo logs it; an OCI Object Storage
+  `liwan.telephony.cron` walk asks `pbx-agent` (`POST /recordings/delete`) to delete the recordings of calls past their
+  window, 10 calls per request, and marks `recording_state = expired` for calls reported `deleted`, or `missing` when the
+  row said a recording existed. Each answer is committed before the next request, and a walk longer than one cron run goes
+  on in the next one, right after it, until nothing is due. A request that fails expires nothing and is repeated with half
+  its calls; a call that fails alone is passed over until the next walk. After 8 failed requests in a row the walk waits an
+  hour and goes on from where it stopped (system parameter `liwan.telephony.retention_walk`, absent when no walk is under
+  way). A local file in `failed` could not be removed: its row stays due and Odoo logs it; an OCI Object Storage
   delete error fails closed with `502` without cancelling the pending upload or deleting the local copy. The agent skips
   calls its ESL stream observed within the last 12 hours (`LIVE_LEG_WINDOW_SECONDS`), and empties that live set on ESL
   reconnect so a lost hang-up event never pins retention indefinitely. Recorded calls stuck in a non-terminal state
   past both retention and the 24-hour grace window (`LOST_END_GRACE`) are also asked about via `POST /recordings/delete`,
   so OCI-stored recordings never leak after their local staging file is unlinked. Finished anonymised calls are asked
-  for ahead of the retention backlog regardless of age; an anonymised call whose hang-up event was lost is asked about
-  in a request of its own 24 hours after its first event.
-- **The sweep.** A local recording file whose call never reached Odoo is named by no batch, so each daily run also sends
-  `POST /recordings/sweep` with the retention cutoff (`older_than`): the agent deletes up to 500 local `<call_id>.wav`
+  for ahead of the retention backlog regardless of age, also when the call is anonymised during a walk; an anonymised call
+  whose hang-up event was lost is asked about 24 hours after its first event.
+- **The sweep.** A local recording file whose call never reached Odoo is named by no request, so each daily walk ends with a
+  `POST /recordings/sweep` carrying the retention cutoff (`older_than`): the agent deletes up to 500 local `<call_id>.wav`
   files in that tenant's directory last written before it (deleting any OCI bucket object first when configured, and
   failing closed into `failed` on `ObjectStorageError` without unlinking the local copy), skipping calls its ESL stream
   observes AND files still queued or in-flight for OCI upload (`pending_uploads`), and answers

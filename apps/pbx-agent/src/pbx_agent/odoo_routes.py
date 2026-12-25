@@ -495,21 +495,22 @@ def _delete_recordings(
     deleted: list[str] = []
     missing: list[str] = []
     failed: list[str] = []
-    for linkedid in linkedids:
-        if live_call(tenant.tenant_id, linkedid):
-            log.info("recording kept: tenant %s call %s is live", tenant.tenant_id, linkedid)
-            continue
-        try:
-            removed = delete_tenant_recording(root, tenant, linkedid, object_store=object_store, queue=queue)
-        except OSError:
-            log.warning("recording not deleted: tenant %s call %s cannot be removed", tenant.tenant_id, linkedid)
-            failed.append(linkedid)
-            continue
-        if removed:
-            log.info("recording deleted: tenant %s call %s", tenant.tenant_id, linkedid)
-            deleted.append(linkedid)
-        else:
-            missing.append(linkedid)
+    with object_store.deletions() as deletions:
+        for linkedid in linkedids:
+            if live_call(tenant.tenant_id, linkedid):
+                log.info("recording kept: tenant %s call %s is live", tenant.tenant_id, linkedid)
+                continue
+            try:
+                removed = delete_tenant_recording(root, tenant, linkedid, object_store=deletions, queue=queue)
+            except OSError:
+                log.warning("recording not deleted: tenant %s call %s cannot be removed", tenant.tenant_id, linkedid)
+                failed.append(linkedid)
+                continue
+            if removed:
+                log.info("recording deleted: tenant %s call %s", tenant.tenant_id, linkedid)
+                deleted.append(linkedid)
+            else:
+                missing.append(linkedid)
     return deleted, missing, failed
 
 
