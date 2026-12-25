@@ -10,7 +10,7 @@ class ReleasePipelineTests(unittest.TestCase):
         release = "python3 -B -m unittest discover -s deploy/release -t . -p 'test_*.py'"
         self.assertIn(release, script)
         self.assertIn('DEPLOY_TESTS=(deploy/test_*.py)', script)
-        for files in ('DEPLOY_TESTS', 'DEPLOY_RESTORE_TESTS', 'DEPLOY_SLOW_TESTS'):
+        for files in ('DEPLOY_TESTS', 'DEPLOY_RESTORE_TESTS', 'DEPLOY_RESTORE_UPGRADE_TESTS', 'DEPLOY_SLOW_TESTS'):
             self.assertIn(f'PYTHONPATH=deploy python3 -B -m unittest "${{{files}[@]}}"', script)
         self.assertLess(script.index('npm ci --ignore-scripts'), script.index('deploy/shared/*.test.mjs'))
         self.assertNotIn("discover -s deploy -p 'test_*.py'", script)
