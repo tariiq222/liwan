@@ -19,13 +19,14 @@ const process = { id: 2, name: 'Leave approval', revision: 1, steps: [
 const withProcess: HrLeaveApprovalProcess = { process, href: '/settings/apps/operations/processes/2', can_manage: true }
 const without: HrLeaveApprovalProcess = { process: null, href: '/settings/apps/operations/processes', can_manage: true }
 
-function card(approval: HrLeaveApprovalProcess, createDefault = vi.fn().mockResolvedValue(undefined)) {
+function card(approval: HrLeaveApprovalProcess, createDefault = vi.fn().mockResolvedValue(undefined), supportLocked = false) {
+  const archive = vi.fn()
   const bindings = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
-    useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(supportLocked ? 'support-locked' : undefined) }),
     useCreateDefaultLeaveApprovalProcess: () => ({ mutateAsync: createDefault, isPending: Vue.ref(false) }),
-    useArchiveLeaveApprovalProcess: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+    useArchiveLeaveApprovalProcess: () => ({ mutateAsync: archive, isPending: Vue.ref(false) }),
     joinList: (items: string[]) => items.join(', '), saveErrorMessage: (error: Error) => error.message,
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
@@ -48,7 +49,7 @@ function card(approval: HrLeaveApprovalProcess, createDefault = vi.fn().mockReso
     app.component('UButton', Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('button', { 'data-testid': attrs['data-testid'], 'data-to': attrs.to }, String(attrs.label)) } }))
     return renderToString(app)
   }
-  return { state, html, createDefault }
+  return { state, html, createDefault, archive }
 }
 
 describe('leave approval settings card', () => {
@@ -92,5 +93,18 @@ describe('leave approval settings card', () => {
     const c = card({ ...without, can_manage: false })
     await c.state.useDefault()
     expect(c.createDefault).not.toHaveBeenCalled()
+  })
+  it('offers a locked support account no process action, and says why', async () => {
+    const c = card(withProcess, undefined, true)
+    const html = await c.html()
+    expect(html).toContain('data-description="support-locked"')
+    expect(html).not.toContain('hr-leave-approval-edit')
+    expect(html).not.toContain('hr.leaveApproval.disable')
+    await c.state.archiveProcess()
+    expect(c.archive).not.toHaveBeenCalled()
+    const empty = card(without, undefined, true)
+    expect(await empty.html()).not.toContain('hr-leave-approval-default')
+    await empty.state.useDefault()
+    expect(empty.createDefault).not.toHaveBeenCalled()
   })
 })

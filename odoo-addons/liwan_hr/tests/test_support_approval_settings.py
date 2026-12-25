@@ -2,28 +2,138 @@
 from odoo.fields import Command
 from odoo.tests import tagged
 
-from .common import LiwanHrCase
+from .common import LiwanHrCase, live_support_user
+from .leave_approval_case import PROCESS, STAGE_OFFICERS
 from odoo.addons.liwan_api.tests.support_settings import (
     PASSWORD,
+    SupportApprovalAsserts,
     SupportSettingsMixin,
     allow_support_approvals,
 )
 
 CATEGORY = 'liwan.hr.expense.category'
 CATEGORIES = '/api/v1/hr/expenses/categories'
+EMPLOYEES = '/api/v1/hr/employees'
 
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestLeaveApprovalSettings(SupportSettingsMixin, LiwanHrCase):
-    """Who agrees to the cancellation of a leave belongs to the customer; the form holds nothing else."""
+    """Who approves a leave and who agrees to its cancellation belong to the customer; the form holds nothing else."""
 
     settings_path = '/api/v1/hr/leave/settings'
     settings_model = 'liwan.hr.leave.settings'
     manage_capability = 'hr.leave.config'
-    protected_settings = {'cancellation_policy': 'direct_employee'}
+    protected_settings = {'cancellation_policy': 'direct_employee', 'approval_mode': 'hr_only'}
+
+    def settings_body(self, values, state):
+        """The route takes the cancellation policy with every change."""
+        return {'cancellation_policy': state['cancellation_policy'], **values, 'revision': state['revision']}
 
     def settings_vals(self, record, values):
-        return values if record.env.su else {**values, 'revision': record.revision}
+        return values if record.env.su else self.settings_body(values, record)
+
+    def test_the_first_save_by_support_carries_no_other_approval_mode(self):
+        model = self.env[self.settings_model]
+        self.assertFalse(model._liwan_current())
+        self.assert_approval_refused(self.save_settings(self.settings_support, {'approval_mode': 'hr_only'}))
+        self.assertFalse(model._liwan_current())
+        saved = self.save_settings(self.settings_support, {'approval_mode': 'manager_then_hr'})
+        self.assertEqual((saved.status_code, saved.json().get('revision')), (200, 1), saved.text)
+        self.assertFalse(self.support_entries())
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestLeaveApprovers(SupportApprovalAsserts, LiwanHrCase):
+    """Who approves a leave, through its approval process or as the employee's manager, belongs to the customer."""
+
+    use_native_leave_policy = False
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.support = live_support_user(cls.env, 'leave_approvers_support')
+        # liwan_operations links this group to vendor support; the test gives it so the ACL lets the calls through to the
+        # fence in an install without that application.
+        cls.support.group_ids = [Command.link(cls.env.ref('liwan_approval_service.group_cap_operations_processes_manage').id)]
+        cls.env.company._hr_leave_seed_default_process()
+
+    def setUp(self):
+        super().setUp()
+        self.authenticate(self.support.login, f'{self.support.login}_pass_123')
+
+    def governing_process(self):
+        self.env.invalidate_all()
+        return self.env['liwan.operation.process']._hr_leave_governing_process(self.env.company)
+
+    def edit_process(self):
+        process = self.governing_process()
+        return self.api('PATCH', f'{PROCESS}/editor', {
+            'process_id': process.id, 'revision': process.revision, 'name': 'By support', 'steps': [STAGE_OFFICERS],
+        })
+
+    def archive_process(self):
+        return self.api('DELETE', PROCESS, {'revision': self.governing_process().revision})
+
+    def create_default_process(self):
+        return self.api('POST', f'{PROCESS}/default', {})
+
+    def test_support_changes_no_leave_approval_process_while_the_switch_is_off(self):
+        def state():
+            process = self.governing_process()
+            return process.id, process.name, process.revision, process.step_ids.ids
+        before = state()
+        self.assertTrue(before[0])
+        self.assertEqual(self.api('GET', PROCESS).status_code, 200)
+        for change in (self.edit_process, self.archive_process):
+            with self.subTest(refused=change.__name__):
+                self.assert_approval_refused(change())
+                self.assertEqual(state(), before)
+        # Without a process of its own the company may be given the default one.
+        self.governing_process().write({'state': 'archived'})
+        self.env.flush_all()
+        self.assert_approval_refused(self.create_default_process())
+        self.assertFalse(self.governing_process())
+        self.assertFalse(self.support_entries())
+
+    def test_support_changes_the_leave_approval_process_while_the_switch_is_on(self):
+        allow_support_approvals(self.env)
+        whole_process = {'liwan.operation.process', 'liwan.operation.process.step', 'tier.definition'}
+        for change, status, models in (
+            (self.edit_process, 200, whole_process),
+            (self.archive_process, 200, {'liwan.operation.process'}),
+            (self.create_default_process, 201, whole_process),
+        ):
+            with self.subTest(allowed=change.__name__):
+                known = self.support_entries()
+                response = change()
+                self.assertEqual(response.status_code, status, response.text)
+                entries = self.support_entries() - known
+                self.assertEqual(entries.actor_id, self.support)
+                self.assertLessEqual(models, {(entry.after or entry.before)['model'] for entry in entries})
+        self.assertTrue(self.governing_process())
+
+    def test_support_names_its_own_employee_record_as_no_manager(self):
+        """Support never decides a leave, so as somebody's manager it would leave both approvals to HR."""
+        own, employee = self.env['hr.employee'].create([
+            {'name': 'Vendor support', 'user_id': self.support.id, 'company_id': self.env.company.id},
+            {'name': 'Managed by nobody', 'company_id': self.env.company.id},
+        ])
+        self.env.flush_all()
+        named = {'parent_id': own.id}
+        new = {'name': 'Added by support', 'company_id': self.env.company.id, **named}
+        self.assert_approval_refused(self.api('PATCH', f'{EMPLOYEES}/{employee.id}', named))
+        self.assert_approval_refused(self.api('POST', EMPLOYEES, {'name': new['name'], **named}))
+        for su in (False, True):
+            env = self.env(user=self.support.id, su=su)
+            with self.subTest(path='write', sudo=su):
+                self.assert_approval_refused_in_orm(lambda: employee.with_env(env).write(named))
+            with self.subTest(path='create', sudo=su):
+                self.assert_approval_refused_in_orm(lambda: env['hr.employee'].create(new))
+        self.env.invalidate_all()
+        self.assertFalse(employee.parent_id)
+        self.assertFalse(employee.leave_manager_id)
+        self.assertFalse(self.env['hr.employee'].search([('name', '=', new['name'])]))
+        self.assertFalse(self.support_entries())
 
 
 @tagged('post_install', '-at_install', 'liwan')

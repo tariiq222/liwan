@@ -54,11 +54,16 @@ describe('leave policy draft', () => {
     expect(form.locked.value).toBe(true)
     form.draft.value.cancellation_policy = 'manager_only'
     await form.submit()
+    expect(form.approvalLocked.value).toBe(true)
+    form.approvalDraft.value.approval_mode = 'hr_only'
+    await form.submitApproval()
     expect(save).not.toHaveBeenCalled()
   })
 
   it('offers all three policies as option cards with hints and saves the draft with the revision it read', async () => {
     const { form, save } = load()
+    expect(form.locked.value).toBe(false)
+    expect(form.approvalLocked.value).toBe(false)
     expect(form.options.value).toEqual([
       { value: 'manager_approval', label: 'hr.leaveSettings.managerApproval', description: 'hr.leaveSettings.managerApprovalHint' },
       { value: 'direct_employee', label: 'hr.leaveSettings.directEmployee', description: 'hr.leaveSettings.directEmployeeHint' },
