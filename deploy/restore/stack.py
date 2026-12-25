@@ -24,7 +24,7 @@ from deploy.backup.errors import (
     StorageInsufficientError,
     require,
 )
-from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE
+from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -33,12 +33,13 @@ if TYPE_CHECKING:
 DB_SERVICE = 'db'
 RESTORE_DB_SERVICE = 'restore-db'
 DB_SERVICES = (DB_SERVICE, RESTORE_DB_SERVICE)
+ODOO_SERVICE, AI_SERVICE = 'odoo', 'ai'
 FILESTORE_ROOT = '/var/lib/odoo/filestore'
 RUNTIME_CONFIG_KEYS = frozenset({'schemaVersion', 'projectName', 'composeFile', 'envFile', 'stateDir', 'domainSuffix'})
 PROJECT_NAME_RE = re.compile(r'^liwan-(?:saas|shared)-[a-z0-9-]{3,48}$')
 # Services whose container, in any state that can run, means somebody may be served from, or writing into, the tenant:
 # the shared Odoo picks its databases from `CONNECT` grants, not from the registry, so a disabled tenant is no protection.
-SERVING_SERVICES = ('odoo', 'proxy')
+SERVING_SERVICES = (ODOO_SERVICE, 'proxy')
 COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
 COMPOSE_SERVICE_LABEL = 'com.docker.compose.service'
 # Every other container state (running, restarting, paused, created, removing) is one that can run or come back.
@@ -49,6 +50,10 @@ STAGE_TIMEOUT_SECONDS = RTO_SECONDS
 # The PostgreSQL clients run inside a `db` container, so the password reaches libpq through the service environment only.
 ADMIN_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
 RUNTIME_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$ODOO_DB_PASSWORD"; exec "$@"'
+AI_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$AI_DB_PASSWORD"; exec "$@"'
+# The role that owns the schema of the same name in every tenant database; Odoo's role cannot read it.
+AI_ROLE = 'liwan_ai'
+CLIENT_SCRIPTS = {POSTGRES_ADMIN_ROLE: ADMIN_CLIENT_SCRIPT, ODOO_RUNTIME_ROLE: RUNTIME_CLIENT_SCRIPT, AI_ROLE: AI_CLIENT_SCRIPT}
 # What the CREATE of a copy says when the server refused it: no database was made (``create_database_script``).
 CREATE_REFUSED = 'create_refused'
 # The only stderr words that reach a record: what a stage says on purpose, never the text around them.
@@ -198,12 +203,11 @@ class Stack:
         return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', script, 'liwan-restore', database], stdin=stdin)
 
     def odoo_script(self, stage: str, script: str, *, input: str | None = None, stdin=None) -> str:
-        return self.helper('odoo', stage, '/opt/venv/bin/python', ['-c', script], input=input, stdin=stdin)
+        return self.helper(ODOO_SERVICE, stage, '/opt/venv/bin/python', ['-c', script], input=input, stdin=stdin)
 
     def psql(self, stage: str, role: str, database: str, sql: str) -> str:
-        client = ADMIN_CLIENT_SCRIPT if role == POSTGRES_ADMIN_ROLE else RUNTIME_CLIENT_SCRIPT
         argv = ['psql', '-h', DB_SERVICE, '-U', role, '-d', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql]
-        return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', client, 'sh', *argv])
+        return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', CLIENT_SCRIPTS[role], 'sh', *argv])
 
     def containers(self) -> list[tuple[str, str, str]]:
         """``(name, compose service, state)`` of every container of the project, in any state."""

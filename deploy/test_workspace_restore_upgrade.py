@@ -11,7 +11,6 @@ import errno
 import hashlib
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -29,15 +28,16 @@ from deploy.backup.lock import (
     database_lock,
     lock_directory,
 )
+from deploy.backup.tenant_restore import AI_TENANT_SCHEMA
 from deploy.backup.verify import expected_modules
-from deploy.ci.lib.release_manifest import module_versions
-from deploy.release import release, tenant_upgrade
+from deploy.release import tenant_upgrade
 from deploy.release.tenant_postgres import (
     ODOO_RUNTIME_ROLE,
     tenant_isolation_statements,
 )
 from deploy.restore import record as record_files
-from deploy.restore import release_state, upgrade, workspace_copy
+from deploy.restore import release_difference, release_state, upgrade, workspace_copy
+from deploy.restore.release_difference import AI_TABLES, AiVersions
 from deploy.restore.stack import RestoreStageError, RuntimeConfig, Stack
 from deploy.restore.workspace_copy import (
     CopyNames,
@@ -50,21 +50,30 @@ from deploy.stack import render as stack_render
 DEPLOY = Path(__file__).resolve().parent
 REPO = DEPLOY.parent
 LIVE, OTHER, OTHER_TENANT, PROJECT, TENANT = prepared.LIVE, prepared.OTHER, prepared.OTHER_TENANT, prepared.PROJECT, prepared.TENANT
-COMMIT, ODOO_COMMIT = 'c' * 40, 'd' * 40
+COMMIT, ODOO_COMMIT = prepared.COMMIT, prepared.ODOO_COMMIT
 # What the host runs: one module newer than in the backup, one the backup does not have, the others as they were.
 RUNNING = {**prepared.RUNNING, 'liwan_core': '19.0.2.0.0', 'liwan_hr': '19.0.1.0.0'}
-# The addon folders of the release; the last one is loaded by the server and never installed, so no copy ever has it.
-ADDONS = {**{name: {'version': RUNNING[name]} for name in ('liwan_api', 'liwan_core', 'liwan_hr')},
-          'liwan_shared_dbselect': {'version': '19.0.1.0.0', 'installable': False}}
-STACK_ENVIRONMENT = {'HTTP_PROXY': 'http://odoo-egress:3128', 'HTTPS_PROXY': 'http://odoo-egress:3128', 'NO_PROXY': 'db', 'ODOO_SMTP_SERVER': 'odoo-mail',
-                     'LIWAN_SENTRY_DSN': 'https://sentry', 'LIWAN_TIKTOK_RELAY_URL': 'http://tiktok-relay:8090', 'LIWAN_AUTHENTICA_API_KEY': 'a-key',
-                     'PASSWORD': 'hunter2'}
-STACK_NETWORKS = ('guard_odoo', 'database', 'relay_odoo', 'odoo_egress', 'odoo_mail')
+REQUIRED = [*prepared.RELEASE_MODULES, 'liwan_hr']
+# What the copy of every test needs.
+PLAN = {**prepared.RELOAD, 'older': ['liwan_core'], 'missing': ['liwan_hr']}
 CUSTOMER_VALUE = 'the salary of Huda'
 # The stages that work on the copy itself once its state says `upgrading`.
-CHANGING_STAGES = ('upgrade-odoo', 'upgrade-log', 'upgrade-smoke')
+CHANGING_STAGES = ('upgrade-ai', 'upgrade-odoo', 'upgrade-log', 'upgrade-smoke')
 STORAGE_STAGES = ('suspend-storage', 'resume-storage')
 FINGERPRINT_SQL = "SELECT json_build_array((SELECT json_agg(m ORDER BY id) FROM ir_module_module m), (SELECT json_agg(a ORDER BY id) FROM ir_attachment a))"
+# The tables an AI state has, the versions of its marker, and what the service's `--initialize-tenant` does to one.
+AI_VERSION_SQL = "SELECT json_build_array(state_version, checkpoint_version, to_jsonb(m) -> 'schema_version') FROM liwan_ai.ai_tenant_schema m"
+
+
+def ai_state_sql(state: str, checkpoint: int, schema: int) -> str:
+    """A finished AI state: every table, with columns only where a version is read."""
+    plain = [table for table in AI_TABLES if table not in ('checkpoint_migrations', 'ai_tenant_schema')]
+    return (''.join(f'CREATE TABLE liwan_ai.{table} (id integer);' for table in plain)
+            + 'CREATE TABLE liwan_ai.checkpoint_migrations (v integer PRIMARY KEY);'
+            f'INSERT INTO liwan_ai.checkpoint_migrations SELECT generate_series(0, {checkpoint});'
+            'CREATE TABLE liwan_ai.ai_tenant_schema (singleton boolean PRIMARY KEY DEFAULT true, state_version text NOT NULL, '
+            'checkpoint_version integer NOT NULL, schema_version integer NOT NULL);'
+            f"INSERT INTO liwan_ai.ai_tenant_schema VALUES (true, '{state}', {checkpoint}, {schema});")
 
 
 class UpgradeHost(prepared.Host):
@@ -73,10 +82,11 @@ class UpgradeHost(prepared.Host):
     def __init__(self, *arguments) -> None:
         super().__init__(*arguments)
         self.odoo_runs: list[tuple[list[str], bytes]] = []  # each with the override it ran under
-        self.renders: list[str] = []
-        self.rendered = lambda document: document  # what a test makes of the answer of `compose config`
+        self.ai_runs: list[tuple[list[str], bytes]] = []
+        self.renders: list[str] = []  # the overrides compose was asked to show
         self.upgraded_sql = ''  # what the release's migrations do beside raising the versions
         self.odoo_log = f'INFO {CUSTOMER_VALUE}\n'
+        self.ai_sql = ''  # what `--initialize-tenant` does in place of bringing the state to the running versions
         self.smoke_answer = 'UPGRADE_SMOKE_SEALED inspected=0\nUPGRADE_SMOKE_OK installed=3\n'
         self.calls = 0
         self.lie: tuple[int, str] | None = None  # the number of a command, and how its answer is a lie
@@ -96,32 +106,33 @@ class UpgradeHost(prepared.Host):
         return done
 
     def answer(self, argv: list[str], kwargs) -> subprocess.CompletedProcess:
-        if 'config' in argv:
-            return self.on_the_host(argv, 'isolation', lambda: self.render(argv, kwargs['input']))
         if argv[0] == 'python3':
             return self.on_the_host(argv, 'upgrade-log', lambda: subprocess.run([sys.executable, *argv[1:]], check=kwargs.pop('check'), **kwargs))
         return super().__call__(argv, **kwargs)
 
-    def on_the_host(self, argv: list[str], stage: str, action) -> subprocess.CompletedProcess:
-        when, code, stderr = self.fail.get(stage, (None, 0, ''))
-        self.hook(self.before, stage)
-        done = subprocess.CompletedProcess(argv, code, '', stderr) if when else action()
-        self.hook(self.after, stage)
-        self.write_log(argv, stage)
-        return done
+    def render(self, argv: list[str], stage: str, override: str) -> subprocess.CompletedProcess:
+        if override:
+            self.renders.append(override)
+        return super().render(argv, stage, override)
 
-    def render(self, argv: list[str], override: str) -> subprocess.CompletedProcess:
-        self.renders.append(override)
-        environment = {name: json.loads(value) for name, value in re.findall(r'^      (\w+): (".*")$', override, re.MULTILINE)}
-        networks = ['database'] if 'networks: !override [database]' in override else STACK_NETWORKS
-        document = {'services': {'odoo': {'image': f'liwan-odoo:{COMMIT}', 'networks': dict.fromkeys(networks), 'environment': {**STACK_ENVIRONMENT, **environment}}},
-                    'networks': {name: {'name': f'{PROJECT}_{name}', 'internal': True} for name in networks}}
-        return subprocess.CompletedProcess(argv, 0, json.dumps(self.rendered(document)), '')
+    def initialize_ai(self, database: str) -> None:
+        """What the AI service does, as its role: every table of a new state with the marker last, or the schema version of an older one."""
+        state, checkpoint, schema = self.ai
+        if self.cluster.sql(database, "SELECT to_regclass('liwan_ai.ai_tenant_schema')", role='liwan_ai'):
+            sql = ('ALTER TABLE liwan_ai.ai_tenant_schema ADD COLUMN IF NOT EXISTS schema_version integer NOT NULL DEFAULT 1;'
+                   f'UPDATE liwan_ai.ai_tenant_schema SET schema_version = {schema};')
+        else:
+            sql = ai_state_sql(state, checkpoint, schema)
+        self.cluster.sql(database, self.ai_sql or sql, role='liwan_ai')
 
     def execute(self, argv: list[str], stage: str, kwargs) -> subprocess.CompletedProcess:
-        if stage not in ('upgrade-odoo', 'upgrade-smoke'):
+        if stage not in ('upgrade-ai', 'upgrade-odoo', 'upgrade-smoke'):
             return super().execute(argv, stage, kwargs)
-        assert kwargs['stderr'] == subprocess.STDOUT, 'Odoo writes its log to stderr'
+        assert kwargs['stderr'] == subprocess.STDOUT, 'both services write their log to stderr'
+        if stage == 'upgrade-ai':
+            self.ai_runs.append((argv, Path(argv[argv.index('run') - 1]).read_bytes()))
+            self.initialize_ai(argv[-1])
+            return subprocess.CompletedProcess(argv, 0, '', None)
         self.odoo_runs.append((argv, Path(argv[argv.index('run') - 1]).read_bytes()))
         if stage == 'upgrade-smoke':
             assert kwargs['input'] == (DEPLOY / 'odoo' / 'upgrade_smoke.py').read_text(encoding='utf-8')
@@ -145,56 +156,25 @@ class UpgradeCase(prepared.CommandCase):
 
     def setUp(self) -> None:
         super().setUp()
-        self.releases = self.root / 'releases'
-        self.checkout = self.releases / COMMIT
-        for name, manifest in ADDONS.items():
-            self.add_addon(name, manifest)
         for name in ('tools/upgrade_log_guard.py', 'deploy/odoo/upgrade_smoke.py'):
             (self.checkout / name).parent.mkdir(parents=True)
             shutil.copy(REPO / name, self.checkout / name)
-        self.release_paths = release.Paths(config_root=self.root / 'liwan-release', state_root=self.root / 'release-state', releases=self.releases)
-        self.serve()
-        patcher = mock.patch.object(release_state, 'ROOT', self.checkout)
-        patcher.start()
-        self.addCleanup(patcher.stop)
         self.make_copy()
         self.ready = self.names.state_path(self.state).read_bytes()
         self.before = self.fingerprint()
         self.host.running_versions(RUNNING)
+        self.required = list(REQUIRED)
         self.start = len(self.host.commands())
         self.host.calls = 0
 
-    def add_addon(self, name: str, manifest: dict[str, object]) -> Path:
-        path = self.checkout / 'odoo-addons' / name / '__manifest__.py'
-        path.parent.mkdir(parents=True)
-        path.write_text(repr(manifest), encoding='utf-8')
-        return path
-
-    def remove_addon(self, name: str) -> None:
-        shutil.rmtree(self.checkout / 'odoo-addons' / name)
-
-    def serve(self) -> None:
-        """The records a finished release leaves."""
-        config = self.release_paths.config_root / 'staging.env'
-        config.parent.mkdir(exist_ok=True)
-        config.write_text(''.join(f'{key}=x\n' for key in release.CONFIG_KEYS) + f'LIWAN_RELEASE_PROJECT={PROJECT}\n', encoding='utf-8')
-        config.chmod(0o600)
-        self.pool = self.release_paths.state_root / 'staging' / 'pools' / 'default'
-        shutil.rmtree(self.pool, ignore_errors=True)
-        (self.pool / 'state').mkdir(parents=True)
-        (self.pool / 'state' / 'served.json').write_text(json.dumps(
-            {'commit': COMMIT, 'ref': 'main', 'version': None, 'odooCommit': ODOO_COMMIT, 'at': prepared.NOW.isoformat()}), encoding='utf-8')
-        (self.pool / 'state' / 'release.env').write_text(f'LIWAN_IMAGE_TAG={COMMIT}\nODOO_COMMIT={ODOO_COMMIT}\n', encoding='utf-8')
-        (self.pool / 'current').symlink_to(self.checkout)
-
     def assert_the_host_was_left_alone(self) -> None:
-        """Every command of the upgrade is a render, a check of a log, or a one-off Odoo on the copy; none names another tenant or the live one."""
+        """Every command of the upgrade is a render, a check of a log, or a one-off Odoo or AI service on the copy; none names another tenant or the live one."""
         compose = ['docker', 'compose', '--project-name', PROJECT, '--env-file', str(self.root / 'env'), '--file', str(self.root / 'compose.yml')]
         rest = []
         for entry in self.host.commands():
             argv = entry['argv']
-            if 'config' in argv:
-                self.assertEqual(argv, [*compose, '--file', '-', 'config', '--format', 'json', 'odoo'])
+            if entry['stage'] == 'isolation':
+                self.assertEqual(argv, [*compose, '--file', '-', 'config', '--format', 'json', 'odoo', *(('ai',) if self.host.ai else ())])
             elif argv[0] == 'python3':
                 self.assertEqual(argv[:3], ['python3', '-B', str(self.checkout / 'tools' / 'upgrade_log_guard.py')])
             elif '--pull' in argv:
@@ -231,14 +211,14 @@ class UpgradeCase(prepared.CommandCase):
     def assert_upgraded(self) -> None:
         state = self.copy().read_state()
         self.assertEqual((state.status, state.upgrade, state.upgrade_required, state.upgraded.commit, state.upgraded.odoo_commit),
-                         ('ready', None, [], COMMIT, ODOO_COMMIT))
+                         ('ready', None, None, COMMIT, ODOO_COMMIT))
         self.assertEqual(self.modules(), RUNNING)
         self.assertEqual(list(self.state.glob(f'{self.names.work_prefix}*')), [])
         self.assertEqual(self.cluster.sql('postgres', f"SELECT datistemplate FROM pg_database WHERE datname = '{self.names.database}'"), 't')
 
     def assert_half_upgraded(self) -> CopyState:
         state = self.copy().read_state()
-        self.assertEqual((state.status, state.upgrade.target_commit, state.upgraded), ('upgrading', COMMIT, None))
+        self.assertEqual((state.status, state.upgrade.target_commit), ('upgrading', COMMIT))
         return state
 
     def assert_refused(self, reason: str, code: int = 2, *, dry_run: bool = True) -> None:
@@ -266,6 +246,8 @@ class UpgradeCase(prepared.CommandCase):
             self.cluster.sql('postgres', f'CREATE DATABASE {self.names.database} TEMPLATE {stash} IS_TEMPLATE true')
             for statement in tenant_isolation_statements(self.names.database, ODOO_RUNTIME_ROLE):
                 self.cluster.sql('postgres', statement)
+            if self.host.ai:
+                self.cluster.sql('postgres', f'GRANT CONNECT ON DATABASE {self.names.database} TO liwan_ai')
             self.cluster.sql('postgres', f"COMMENT ON DATABASE {self.names.database} IS '{comment}'")
             shutil.rmtree(self.host.filestore / self.names.database, ignore_errors=True)
             shutil.copytree(files, self.host.filestore / self.names.database)
@@ -288,102 +270,206 @@ class UpgradeCase(prepared.CommandCase):
         self.assertEqual((code, record['copy_status'], record['status']), (0, state.status, 'discarded'))
         self.assert_no_copy()
 
+    def assert_another_tenant_is_kept_out(self, kept_out: bool) -> None:
+        """An `upgrade` for another tenant is refused for what the first one left, or gets as far as to look for its own copy."""
+        second = ('--record', str(self.root / 'records' / 'second.json'))
+        code, reason, message = (75, 'restore_in_progress', self.names.database) if kept_out else (2, 'no_copy', '')
+        self.assert_changes_nothing(lambda: self.upgrade(*second, tenant=OTHER_TENANT), code, reason, message=message)
+
+    def assert_no_lie_is_believed(self, *stages: str) -> None:
+        """Every command of a run, or those of ``stages``, in turn says nothing, nonsense or half of the truth, and that it ended well."""
+        with self.stashed_copy() as put_back:
+            self.assertEqual(self.upgrade()[0], 0)
+            calls = [entry['stage'] for entry in self.upgrade_commands()]
+            self.assertEqual(len(calls), self.host.calls)
+            self.assertLessEqual(set(stages), set(calls))
+            self.assertGreater(len(calls), 15)
+            for number in [number for number, stage in enumerate(calls, 1) if not stages or stage in stages]:
+                for lie in ('empty', 'garbage', 'truncated'):
+                    with self.subTest(command=number, lie=lie):
+                        put_back()
+                        self.host.lie = (number, lie)
+                        code, answer, _stderr = self.upgrade()
+                        self.host.lie = None
+                        if code == 0:
+                            self.assertEqual(answer['status'], 'upgraded')
+                            self.assert_upgraded()
+                        elif self.copy().read_state().status == 'ready':
+                            self.assertEqual(code, 2)
+                            self.assert_untouched()
+                        else:
+                            self.assertEqual((code, answer['status'], answer['copy_status']), (3, 'failed', 'upgrading'))
+                            self.assert_half_upgraded()
+
+    def steps(self, act):
+        """``act`` before and after every command, and every write of a file, of a run."""
+        def around(function):
+            def step(*arguments, **options):
+                act()
+                answer = function(*arguments, **options)
+                act()
+                return answer
+            return step
+
+        files = [(workspace_copy, 'replace_record'), (upgrade, 'write_new_file'), (upgrade, 'reserve_record'), (upgrade, 'complete_record'),
+                 (upgrade, 'remove_work_directories'), (record_files.os, 'replace')]
+        patchers = [mock.patch.object(module, name, around(getattr(module, name))) for module, name in files]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.host.interrupt = act
+
+    def assert_every_kill_is_settled(self, seen: set[str], *, window=lambda: True, code: int = 0) -> None:
+        """A run that ends with ``code`` is killed before and after every command and every write of a file, where ``window`` says so, and
+        the next commands go on from what it left; ``seen`` is all it leaves.
+        """
+        reached, target, steps, counting = 0, None, [], True
+
+        def act() -> None:
+            nonlocal reached
+            reached += 1
+            if counting and window():
+                steps.append(reached)
+            if reached == target:
+                os.kill(os.getpid(), signal.SIGKILL)
+
+        self.steps(act)
+        with self.stashed_copy() as put_back:
+            self.assertEqual(self.upgrade()[0], code)
+            counting, left_behind = False, set()
+            for number in steps:
+                with self.subTest(step=number):
+                    target = None
+                    put_back()
+                    reached, target = 0, number
+                    child = os.fork()
+                    if child == 0:
+                        try:
+                            self.upgrade()
+                        finally:
+                            os._exit(1)
+                    self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), -signal.SIGKILL)
+                    target = None
+                    state = self.copy().read_state()
+                    left = 'upgraded' if state.upgraded else state.status
+                    left_behind.add(left)
+                    if left == 'ready':
+                        self.assert_untouched()
+                        self.record_path.unlink(missing_ok=True)
+                        self.assertEqual(self.upgrade()[0], code)
+                        self.assert_untouched() if code else self.assert_upgraded()
+                    elif left == 'upgraded':
+                        self.assert_upgraded()
+                    else:
+                        self.assert_half_upgraded()
+                        self.assert_the_next_commands_settle_it()
+        self.assertEqual(left_behind, seen)
+
 
 class TestUpgrade(UpgradeCase):
     def test_an_older_copy_ends_at_the_running_versions(self):
         seen = []
         self.host.before['upgrade-odoo'] = lambda: seen.append((json.loads(self.record_path.read_text(encoding='utf-8'))['status'], self.assert_half_upgraded().upgrade))
         code, record, stderr = self.upgrade()
-        self.assertEqual((code, stderr), (0, ''))
+        self.assertEqual((code, stderr), (0, f'workspace_restore: {upgrade.CHAIN_NOTICE}\n'))
         self.assert_upgraded()
         ((recorded, run),) = seen
         self.assertEqual((recorded, run.id, run.odoo_commit, run.storage_suspended), ('started', record['upgrade_id'], ODOO_COMMIT, []))
         self.assertEqual(json.loads(self.record_path.read_text(encoding='utf-8')), record)
-        self.assertEqual({key: record[key] for key in ('status', 'tenant', 'database', 'copy', 'copy_status', 'operator', 'reason', 'target_commit', 'modules', 'failure')}, {
+        self.assertEqual({key: record[key] for key in ('status', 'tenant', 'database', 'copy', 'copy_status', 'operator', 'reason', 'target_commit', 'plan', 'notice', 'failure')}, {
             'status': 'upgraded', 'tenant': TENANT, 'database': LIVE, 'copy': self.names.database, 'copy_status': 'ready', 'operator': 'operator-one',
-            'reason': 'the customer lost records', 'target_commit': COMMIT, 'modules': {'installed': 3, 'older': ['liwan_core'], 'missing': ['liwan_hr']}, 'failure': None})
+            'reason': 'the customer lost records', 'target_commit': COMMIT, 'plan': PLAN, 'notice': upgrade.CHAIN_NOTICE, 'failure': None})
         self.assertEqual(set(record['checks'].values()), {True})
         self.assertNotIn(CUSTOMER_VALUE, self.record_path.read_text(encoding='utf-8'))
         shown = self.run_status()
-        self.assertEqual((shown['state'], shown['upgrade_required'], shown['upgrade'], shown['upgraded']), ('ready', [], None, record['upgraded']))
+        self.assertEqual((shown['state'], shown['upgrade_required'], shown['upgrade'], shown['upgraded']), ('ready', None, None, record['upgraded']))
         self.record_path.unlink()
         self.assertEqual(self.run_prepare()[1], {'status': 'refused', 'reason': 'copy_exists'})
         self.assert_the_next_commands_settle_it()
 
-    def test_a_copy_at_the_running_versions_is_left_untouched_and_says_so(self):
+    def test_a_copy_at_the_running_versions_is_loaded_once_by_the_served_release_and_then_left_alone(self):
         self.host.running_versions(prepared.RUNNING)
-        self.remove_addon('liwan_hr')
+        self.required.remove('liwan_hr')
+        self.assertEqual(self.assert_changes_nothing(lambda: self.upgrade('--dry-run'), 0)['plan'], prepared.RELOAD)
+        code, record, stderr = self.upgrade()
+        self.assertEqual((code, stderr, record['status'], record['plan'], record['notice']), (0, '', 'upgraded', prepared.RELOAD, None))
+        self.record_path.unlink()
+        state, runs = self.names.state_path(self.state).read_bytes(), len(self.host.odoo_runs)
         for extra in ((), ('--dry-run',)):
-            answer = self.assert_changes_nothing(lambda extra=extra: self.upgrade(*extra), 0, message='has the running versions already')
-            self.assertEqual((answer['status'], answer['record_written'], answer['copy_status']), ('current', False, 'ready'))
-        self.assert_untouched()
-        self.assertEqual(self.host.odoo_runs, [])
+            answer = self.assert_changes_nothing(lambda extra=extra: self.upgrade(*extra), 0, message='has upgraded the copy of acme already')
+            self.assertEqual((answer['status'], answer['record_written'], answer['copy_status'], answer['plan']['reload']), ('current', False, 'ready', False))
+        self.assertEqual((self.names.state_path(self.state).read_bytes(), len(self.host.odoo_runs)), (state, runs))
 
-    def test_an_upgraded_copy_is_current_until_the_host_serves_a_newer_release(self):
+    def test_an_upgraded_copy_is_current_until_the_host_serves_another_release(self):
         self.assertEqual(self.upgrade()[0], 0)
         self.record_path.unlink()
         self.assertEqual(self.assert_changes_nothing(self.upgrade, 0)['status'], 'current')
         self.host.running_versions({**RUNNING, 'liwan_hr': '19.0.1.1.0'})
-        self.assertEqual(self.upgrade()[1]['modules'], {'installed': 4, 'older': ['liwan_hr'], 'missing': []})
+        self.assertEqual(self.upgrade()[1]['plan'], {**PLAN, 'older': ['liwan_hr'], 'missing': [], 'reload': False})
+        self.record_path.unlink()
+        path = self.names.state_path(self.state)
+        path.write_text(path.read_text(encoding='utf-8').replace(COMMIT, 'e' * 40), encoding='utf-8')
+        self.assertEqual(self.assert_changes_nothing(lambda: self.upgrade('--dry-run'), 0)['plan'], prepared.RELOAD)
 
-    def test_versions_are_compared_as_odoo_compares_them(self):
-        def recorded(version: str) -> None:
-            self.cluster.sql(self.names.database, f"UPDATE ir_module_module SET latest_version = '{version}' WHERE name = 'liwan_core'", role=ODOO_RUNTIME_ROLE)
-
-        self.remove_addon('liwan_hr')
-        for copy, running, code, answer in (('19.0.1.9.0', '19.0.1.10.0', 0, 'dry_run'), ('19.0.1.10.0', '19.0.1.9.0', 2, 'refused'),
-                                            ('1.24.0', '19.0.1.24.0', 0, 'current'), ('19.0.1.24', '19.0.1.24.0', 0, 'dry_run')):
-            with self.subTest(copy=copy, running=running):
-                recorded(copy)
-                self.host.running_versions({**prepared.RUNNING, 'liwan_core': running})
-                got, record, _stderr = self.upgrade('--dry-run')
-                self.assertEqual((got, record['status']), (code, answer))
-
-    def test_a_newer_copy_is_refused_before_any_write_naming_the_module_and_both_versions(self):
-        self.host.running_versions({**RUNNING, 'liwan_core': '19.0.1.23.0'})
-        self.assert_refused('copy_newer')
-        self.assertIn('liwan_core 19.0.1.24.0 (running 19.0.1.23.0)', self.upgrade()[2])
-
-    def test_a_module_the_running_code_does_not_know_or_cannot_compare_counts_as_newer(self):
-        for running, said in (({name: version for name, version in RUNNING.items() if name != 'liwan_api'}, 'liwan_api 19.0.1.5.0 (running none)'),
-                              (RUNNING, 'base none (running 19.0.1.3)')):
-            with self.subTest(said=said):
-                if running is RUNNING:
-                    self.cluster.sql(self.names.database, "UPDATE ir_module_module SET latest_version = NULL WHERE name = 'base'", role=ODOO_RUNTIME_ROLE)
-                    self.before = self.fingerprint()
+    def test_a_copy_the_decision_refuses_is_refused_before_any_write(self):
+        unknown_to_the_code = {name: version for name, version in RUNNING.items() if name != 'website'}
+        installed = "UPDATE ir_module_module SET state = 'installed', latest_version = '19.0.1.0' WHERE name = 'website'"
+        for sql, running, code, said in (
+            ('', {**RUNNING, 'liwan_core': '19.0.1.23.0'}, 'copy_newer', 'liwan_core 19.0.1.24.0 (running 19.0.1.23.0)'),
+            ("UPDATE ir_module_module SET latest_version = NULL WHERE name = 'base'", RUNNING, 'copy_version_unreadable', 'base none (running 19.0.1.3)'),
+            (f"UPDATE ir_module_module SET latest_version = '19.0.1.3' WHERE name = 'base'; {installed}", unknown_to_the_code, 'copy_module_unknown', 'website 19.0.1.0 (running none)'),
+            ("UPDATE ir_module_module SET name = 'liwan_gone' WHERE name = 'website'", RUNNING, 'copy_removed_not_forgettable', 'liwan_gone'),
+            ("UPDATE ir_module_module SET name = 'website', state = 'to upgrade' WHERE name = 'liwan_gone'", RUNNING, 'copy_unsettled', 'website'),
+            ("UPDATE ir_module_module SET state = 'a state nobody knows' WHERE name = 'website'", RUNNING, 'copy_state_unknown', 'website'),
+            ("UPDATE ir_module_module SET state = 'uninstalled' WHERE name IN ('website', 'liwan_platform')", RUNNING, 'copy_not_a_workspace', 'liwan_platform'),
+            ("UPDATE ir_module_module SET state = 'installed' WHERE name = 'liwan_platform'; DELETE FROM liwan_tenant_profile", RUNNING, 'copy_no_tenant_profile', 'profile'),
+            ('DROP TABLE liwan_tenant_profile', RUNNING, 'copy_no_tenant_profile', 'profile'),
+        ):
+            with self.subTest(code=code):
+                self.cluster.sql(self.names.database, sql, role=ODOO_RUNTIME_ROLE)
+                self.before = self.fingerprint()
                 self.host.running_versions(running)
-                self.assert_refused('copy_newer')
+                self.assert_refused(code)
                 self.assertIn(said, self.upgrade()[2])
 
-    def test_a_module_odoo_has_begun_to_change_is_refused(self):
-        for state in ('to upgrade', 'to install', 'to remove', 'a state nobody knows'):
-            with self.subTest(state=state):
-                self.cluster.sql(self.names.database, f"UPDATE ir_module_module SET state = '{state}' WHERE name = 'website'", role=ODOO_RUNTIME_ROLE)
-                self.before = self.fingerprint()
-                self.assert_refused('copy_unsettled')
+    def test_an_addon_the_release_removed_is_forgotten_by_its_migration_or_the_copy_stays_half_upgraded(self):
+        self.removed_addons({'liwan_gone': '19.0.1.6.0'})
+        self.host.running_versions({**RUNNING, 'liwan_api': '19.0.1.6.0'})
+        self.cluster.sql(self.names.database, "INSERT INTO ir_module_module (name, state, latest_version) VALUES ('liwan_gone', 'installed', '19.0.1.0.0')", role=ODOO_RUNTIME_ROLE)
+        plan = {**PLAN, 'older': ['liwan_api', 'liwan_core'], 'forgotten': ['liwan_gone']}
+        with self.stashed_copy() as put_back:
+            for sql, code, failure in (('', 3, {'stage': 'proof', 'reason': 'copy_removed_not_forgettable'}), ("DELETE FROM ir_module_module WHERE name = 'liwan_gone';", 0, None)):
+                put_back()
+                self.host.upgraded_sql = sql
+                got, record, _stderr = self.upgrade()
+                self.assertEqual((got, record['plan'], record['failure']), (code, plan, failure))
+                self.assertEqual(record['copy_status'], 'ready' if failure is None else 'upgrading')
 
-    def test_a_copy_without_a_module_the_release_installs_is_older_whatever_the_catalog_says(self):
+    def test_a_release_that_contradicts_itself_is_refused(self):
+        path = self.checkout / release_state.REMOVED_ADDONS_FILE
+        for text in ("REMOVED_ADDONS = ('liwan_gone',)", "REMOVED_ADDONS = {'liwan_gone': 1}", 'REMOVED_ADDONS = {', 'REMOVED_ADDONS = dict(a=1)', '',
+                     'REMOVED_ADDONS = {}\nREMOVED_ADDONS = {}', "REMOVED_ADDONS = {'liwan_hr': '19.0.1.5.0'}"):
+            with self.subTest(text=text):
+                path.write_text(text, encoding='utf-8')
+                self.assert_refused('release_modules_inconsistent')
+        path.unlink()
+        self.assert_refused('release_modules_inconsistent')
+        self.removed_addons({})
+        self.host.running_versions({**RUNNING, 'liwan_hr': ['19.0.1.0.0', False]})
+        self.assert_refused('release_modules_inconsistent')
+
+    def test_the_copy_is_never_given_a_test_only_addon(self):
+        self.host.running_versions({**RUNNING, 'liwan_registry_probe': '19.0.1.0.0'})
         self.assertEqual(self.upgrade()[0], 0)
+        self.assertNotIn('liwan_registry_probe', self.modules())
+        self.assertEqual([argv[argv.index('-i') + 1] for argv, _override in self.host.odoo_runs if '-i' in argv], [','.join(sorted(REQUIRED))])
         self.record_path.unlink()
-        for name, manifest, answer in (('server_wide_only', {'installable': False}, 'current'), ('test_only', {'installable': True}, 'dry_run')):
-            with self.subTest(name=name):
-                self.add_addon(name, {'version': '19.0.1.0.0', **manifest})
-                record = self.assert_changes_nothing(lambda: self.upgrade('--dry-run'), 0)
-                self.assertEqual((record['status'], record['modules']['missing']), (answer, [name] if manifest['installable'] else []))
-        self.host.running_versions({**RUNNING, 'test_only': '19.0.1.0.0'})
-        self.assertEqual(self.upgrade()[1]['status'], 'upgraded')
-        self.assertIn('test_only', self.modules())
-
-    def test_the_modules_of_the_real_checkout_are_the_releases_own_list(self):
-        addons = release_state._addons(REPO / 'odoo-addons')
-        self.assertEqual(sorted(addons), sorted(module_versions(REPO / 'odoo-addons')))
-        self.assertEqual([name for name, installable in addons.items() if not installable], ['liwan_shared_dbselect'])
-        outside_the_catalog = {name for name, installable in addons.items() if installable} - set(expected_modules())
-        self.assertEqual(outside_the_catalog, {'base_tier_validation', 'liwan_registry_probe'})
+        self.assertEqual(self.assert_changes_nothing(self.upgrade, 0)['status'], 'current')
+        self.assertFalse({'liwan_registry_probe', 'liwan_shared_dbselect'} & set(expected_modules()))
 
     def test_a_dry_run_that_would_pass_creates_nothing(self):
         answer = self.assert_changes_nothing(lambda: self.upgrade('--dry-run'), 0)
-        self.assertEqual((answer['status'], answer['copy_status'], answer['record_written'], answer['modules']['older']), ('dry_run', 'ready', False, ['liwan_core']))
+        self.assertEqual((answer['status'], answer['copy_status'], answer['record_written'], answer['plan']), ('dry_run', 'ready', False, PLAN))
         self.assert_untouched()
         self.assertEqual(self.host.odoo_runs, [])
 
@@ -400,7 +486,7 @@ class TestUpgrade(UpgradeCase):
         copy = self.names.database
         compose = ['docker', 'compose', '--project-name', PROJECT, '--env-file', str(self.root / 'env'), '--file', str(self.root / 'compose.yml'), '--file']
         for argv, stage, arguments in (
-            (odoo, 'upgrade-odoo', ['-c', '/etc/odoo/odoo.conf', '-d', copy, '-u', 'base', '-i', ','.join(sorted(ADDONS)), '--stop-after-init', '--no-http']),
+            (odoo, 'upgrade-odoo', ['-c', '/etc/odoo/odoo.conf', '-d', copy, '-u', 'base', '-i', ','.join(sorted(REQUIRED)), '--stop-after-init', '--no-http']),
             (smoke, 'upgrade-smoke', ['shell', '-c', '/etc/odoo/odoo.conf', '-d', copy, '--no-http']),
         ):
             name = argv[argv.index('--name') + 1]
@@ -428,21 +514,23 @@ class TestUpgrade(UpgradeCase):
         def service(**changes):
             return lambda document: {**document, 'services': {'odoo': {**document['services']['odoo'], **changes}}}
 
+        stack_networks = dict.fromkeys(prepared.STACK_NETWORKS['odoo'])
+
         def network(**changes):
             return lambda document: {**document, 'networks': {'database': {**document['networks']['database'], **changes}}}
 
         def environment(**changes):
             return lambda document: service(environment={**document['services']['odoo']['environment'], **changes})(document)
 
-        cases = (service(networks=dict.fromkeys(STACK_NETWORKS)), service(networks={}), service(networks=None), service(network_mode='host'),
+        cases = (service(networks=stack_networks), service(networks={}), service(networks=None), service(network_mode='host'),
                  service(networks={'database': {'gw_priority': 1}}), network(internal=False), network(external=True), lambda document: {**document, 'networks': {}},
                  environment(HTTPS_PROXY='http://odoo-egress:3128'), environment(ODOO_SMTP_SERVER='odoo-mail'), environment(NO_PROXY='db'),
                  service(environment=None), service(image=None, networks=None), lambda document: {}, lambda document: [], lambda document: None)
         for number, case in enumerate(cases):
             with self.subTest(case=number):
-                self.host.rendered = case
+                self.host.rendered = {'isolation': case}
                 self.assert_refused('isolation_unproven')
-        self.host.rendered = lambda document: document
+        self.host.rendered = {}
         for code, stderr in ((1, "services.odoo.networks: unknown tag !override PASSWORD=hunter2"), (125, '')):
             self.host.fail = {'isolation': ('before', code, stderr)}
             self.assert_refused('isolation_unproven')
@@ -451,7 +539,7 @@ class TestUpgrade(UpgradeCase):
     def test_a_stack_that_does_not_run_the_served_release_is_refused(self):
         for image in (f'liwan-odoo:{"e" * 40}', 'liwan-odoo:latest', None):
             with self.subTest(image=image):
-                self.host.rendered = lambda document, image=image: {**document, 'services': {'odoo': {**document['services']['odoo'], 'image': image}}}
+                self.host.rendered = {'isolation': lambda document, image=image: {**document, 'services': {'odoo': {**document['services']['odoo'], 'image': image}}}}
                 self.assert_refused('stack_not_served_release')
 
     # -- the served release ----------------------------------------------------------------------------------------------------
@@ -468,7 +556,7 @@ class TestUpgrade(UpgradeCase):
             self.addCleanup(config.with_name('production.env').unlink)
 
         def another_checkout() -> None:
-            elsewhere = self.releases / ('e' * 40)
+            elsewhere = self.release_paths.releases / ('e' * 40)
             elsewhere.mkdir(exist_ok=True)
             (self.pool / 'current').unlink()
             (self.pool / 'current').symlink_to(elsewhere)
@@ -511,28 +599,6 @@ class TestUpgrade(UpgradeCase):
     def test_a_command_run_from_another_checkout_is_refused(self):
         with mock.patch.object(release_state, 'ROOT', REPO):
             self.assert_refused('not_served_checkout')
-
-    def test_a_checkout_without_readable_addons_is_refused(self):
-        manifest = self.add_addon('one_more', {})
-        for text in ('{', '[]', "{'installable': some_name}"):
-            with self.subTest(text=text):
-                manifest.write_text(text, encoding='utf-8')
-                self.assert_refused('served_release_unreadable')
-        manifest.unlink()
-        manifest.symlink_to(self.root / 'nowhere')
-        self.assert_refused('served_release_unreadable')
-        if os.geteuid() != 0:
-            manifest.parent.chmod(0)
-            try:
-                with self.assertRaisesRegex(upgrade.CodedRefusalError, 'cannot be read: PermissionError'):
-                    release_state.served_release(PROJECT)
-            finally:
-                manifest.parent.chmod(0o700)
-        self.remove_addon('one_more')
-        (self.checkout / 'odoo-addons' / 'README.md').touch()
-        self.assertEqual(release_state.served_release(PROJECT).modules, sorted(ADDONS))
-        shutil.rmtree(self.checkout / 'odoo-addons')
-        self.assert_refused('served_release_unreadable')
 
     def test_an_unfinished_release_is_never_read_as_none(self):
         run = json.dumps({'commit': COMMIT, 'ref': 'main', 'phase': 'upgrading', 'updatedAt': 'now'})
@@ -682,7 +748,7 @@ class TestUpgrade(UpgradeCase):
         self.record_path.unlink()
         self.assertEqual(self.run_prepare('--dry-run')[1]['earlier_copy']['status'], 'upgrading')
         code, record, _stderr = self.run_prepare()
-        self.assertEqual((code, record['upgrade_required']), (0, ['liwan_core']))
+        self.assertEqual((code, record['upgrade_required']), (0, PLAN))
         self.assert_ready(record)
         self.assertEqual(self.fingerprint(), self.before)
         self.assertIsNone(self.copy().read_state().upgrade)
@@ -710,6 +776,8 @@ class TestUpgrade(UpgradeCase):
             ("UPDATE ir_module_module SET state = 'uninstalled' WHERE name = 'liwan_hr';", 'versions_not_current'),
             ("UPDATE ir_module_module SET state = 'to upgrade' WHERE name = 'liwan_api';", 'copy_unsettled'),
             ("UPDATE ir_module_module SET latest_version = '19.0.9.0.0' WHERE name = 'liwan_api';", 'copy_newer'),
+            ("UPDATE ir_module_module SET state = 'installed', latest_version = '19.0.1.0' WHERE name = 'website';", 'copy_module_unknown'),
+            ('DELETE FROM liwan_tenant_profile;', 'copy_no_tenant_profile'),
             ("INSERT INTO ir_attachment (store_fname, checksum) VALUES ('tenant_files://99/new.pdf', 'ab');", 'external_attachments_changed'),
         )
         with self.stashed_copy() as put_back:
@@ -739,27 +807,7 @@ class TestUpgrade(UpgradeCase):
                     self.assert_half_upgraded()
 
     def test_no_answer_that_lies_ever_yields_an_upgrade_that_did_not_happen(self):
-        """Every command of a run in turn says nothing, nonsense or half of the truth, and that it ended well."""
-        with self.stashed_copy() as put_back:
-            self.assertEqual(self.upgrade()[0], 0)
-            calls = self.host.calls
-            self.assertGreater(calls, 15)
-            for number in range(1, calls + 1):
-                for lie in ('empty', 'garbage', 'truncated'):
-                    with self.subTest(command=number, lie=lie):
-                        put_back()
-                        self.host.lie = (number, lie)
-                        code, answer, _stderr = self.upgrade()
-                        self.host.lie = None
-                        if code == 0:
-                            self.assertEqual(answer['status'], 'upgraded')
-                            self.assert_upgraded()
-                        elif self.copy().read_state().status == 'ready':
-                            self.assertEqual(code, 2)
-                            self.assert_untouched()
-                        else:
-                            self.assertEqual((code, answer['status'], answer['copy_status']), (3, 'failed', 'upgrading'))
-                            self.assert_half_upgraded()
+        self.assert_no_lie_is_believed()
 
     def test_a_state_that_cannot_be_written_leaves_the_copy_as_it_was(self):
         with self.refuse_writes(errno.ENOSPC, self.names.state_path(self.state)):
@@ -849,12 +897,6 @@ class TestUpgrade(UpgradeCase):
                         self.assertLess(stages.index('rm'), stages.index('drop'))
                         self.assert_another_tenant_is_kept_out(False)
 
-    def assert_another_tenant_is_kept_out(self, kept_out: bool) -> None:
-        """An `upgrade` for another tenant is refused for what the first one left, or gets as far as to look for its own copy."""
-        second = ('--record', str(self.root / 'records' / 'second.json'))
-        code, reason, message = (75, 'restore_in_progress', self.names.database) if kept_out else (2, 'no_copy', '')
-        self.assert_changes_nothing(lambda: self.upgrade(*second, tenant=OTHER_TENANT), code, reason, message=message)
-
     def test_a_client_that_outlives_its_run_before_any_container_exists_keeps_another_tenant_out(self):
         self.worked_on.append(OTHER)
         with self.stashed_copy() as put_back:
@@ -882,64 +924,8 @@ class TestUpgrade(UpgradeCase):
         self.record_path.unlink()
         self.assertEqual(self.assert_changes_nothing(self.upgrade, 0)['status'], 'current')
 
-    def steps(self, act):
-        """``act`` before and after every command, and every write of a file, of a run."""
-        def around(function):
-            def step(*arguments, **options):
-                act()
-                answer = function(*arguments, **options)
-                act()
-                return answer
-            return step
-
-        files = [(workspace_copy, 'replace_record'), (upgrade, 'write_new_file'), (upgrade, 'reserve_record'), (upgrade, 'complete_record'),
-                 (upgrade, 'remove_work_directories'), (record_files.os, 'replace')]
-        patchers = [mock.patch.object(module, name, around(getattr(module, name))) for module, name in files]
-        for patcher in patchers:
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.host.interrupt = act
-
     def test_a_run_killed_between_any_two_steps_leaves_what_the_next_command_settles(self):
-        reached, target = 0, None
-
-        def act() -> None:
-            nonlocal reached
-            reached += 1
-            if reached == target:
-                os.kill(os.getpid(), signal.SIGKILL)
-
-        self.steps(act)
-        with self.stashed_copy() as put_back:
-            self.assertEqual(self.upgrade()[0], 0)
-            steps, seen = reached, set()
-            for number in range(1, steps + 1):
-                with self.subTest(step=number, of=steps):
-                    target = None
-                    put_back()
-                    reached, target = 0, number
-                    child = os.fork()
-                    if child == 0:
-                        try:
-                            self.upgrade()
-                        finally:
-                            os._exit(1)
-                    self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), -signal.SIGKILL)
-                    target = None
-                    state = self.copy().read_state()
-                    left = 'upgraded' if state.upgraded else state.status
-                    seen.add(left)
-                    if left == 'ready':
-                        self.assert_untouched()
-                        self.record_path.unlink(missing_ok=True)
-                        self.assertEqual(self.upgrade()[0], 0)
-                        self.assert_upgraded()
-                    elif left == 'upgraded':
-                        self.assert_upgraded()
-                    else:
-                        self.assert_half_upgraded()
-                        self.assert_the_next_commands_settle_it()
-        self.assertEqual(seen, {'ready', 'upgrading', 'upgraded'})
+        self.assert_every_kill_is_settled({'ready', 'upgrading', 'upgraded'})
 
 
 class TestUpgradeWithObjectStorage(UpgradeCase, prepared.BucketCommandCase):
@@ -1060,12 +1046,308 @@ class TestUpgradeWithObjectStorage(UpgradeCase, prepared.BucketCommandCase):
                         self.assert_the_next_commands_settle_it()
 
 
+class AiHost(UpgradeHost):
+    """A host whose stack serves AI, at the versions of the state the live workspace has."""
+
+    def __init__(self, *arguments) -> None:
+        super().__init__(*arguments)
+        self.serve_ai('1', 9, 1)
+
+
+class TestUpgradeWithAi(UpgradeCase):
+    """A workspace with an AI state of its own: schema ``liwan_ai``, which only the role of that name may read."""
+
+    host_class = AiHost
+
+    @classmethod
+    def make_live_database(cls) -> None:
+        available = cls.cluster.sql('postgres', "SELECT count(*) FROM pg_available_extensions WHERE name IN ('vector', 'pgcrypto')")
+        if available != '2':
+            message = 'the extensions of the AI schema, vector and pgcrypto, are not installed'
+            raise unittest.SkipTest(message)
+        cls.cluster.sql('postgres', 'CREATE ROLE liwan_ai LOGIN')
+        super().make_live_database()
+        subprocess.run([*cls.cluster.argv, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-v', f'tenant_db={LIVE}', '-d', 'postgres', '-f', str(AI_TENANT_SCHEMA)],
+                       capture_output=True, check=True)
+        cls.cluster.sql(LIVE, ai_state_sql('1', 9, 1), role='liwan_ai')
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.host.serve_ai('1', 9, 2)  # the running release has a later schema
+
+    def fingerprint(self) -> str:
+        relations = self.cluster.sql(self.names.database, "SELECT json_agg(c ORDER BY oid) FROM (SELECT oid, relname, relacl FROM pg_class WHERE relnamespace = 'liwan_ai'::regnamespace) c")
+        return super().fingerprint() + relations + self.ai_versions()
+
+    def ai_versions(self) -> str:
+        if not self.cluster.sql(self.names.database, "SELECT to_regclass('liwan_ai.ai_tenant_schema')"):
+            return 'none'
+        return self.cluster.sql(self.names.database, AI_VERSION_SQL)
+
+    def change_ai(self, sql: str) -> None:
+        self.cluster.sql(self.names.database, sql, role='liwan_ai')
+        self.before = self.fingerprint()
+
+    def test_the_ai_state_is_brought_forward_before_odoo_and_the_copy_is_accepted_only_with_it(self):
+        seen = []
+        self.host.before['upgrade-ai'] = lambda: seen.append((self.assert_half_upgraded().status, self.ai_versions(), self.modules() == RUNNING))
+        self.host.before['upgrade-odoo'] = lambda: seen.append(self.ai_versions())
+        code, record, _stderr = self.upgrade()
+        self.assertEqual((code, record['plan'], set(record['checks'].values())), (0, {**PLAN, 'ai': 'upgrade'}, {True}))
+        self.assertEqual(seen, [('upgrading', '["1", 9, 1]', False), '["1", 9, 2]'])
+        self.assert_upgraded()
+        self.record_path.unlink()
+        self.assertEqual(self.assert_changes_nothing(self.upgrade, 0)['plan']['ai'], 'none')
+        self.host.serve_ai('1', 9, 3)
+        self.assertEqual(self.upgrade()[1]['plan'], {**prepared.RELOAD, 'reload': False, 'ai': 'upgrade'})
+        self.assertEqual(self.ai_versions(), '["1", 9, 3]')
+
+    def test_the_container_runs_the_services_own_command_on_the_copy_alone_under_the_proven_override(self):
+        self.assertEqual(self.upgrade()[0], 0)
+        ((argv, override),), (render,) = self.host.ai_runs, self.host.renders
+        name = argv[argv.index('--name') + 1]
+        self.assertRegex(name, rf'^{PROJECT}-restore-{self.names.digest}-[0-9a-f]{{8}}-upgrade-ai$')
+        self.assertEqual(argv[argv.index('run'):], ['run', '--rm', '--no-deps', '--pull', 'never', '-T', '--name', name, 'ai',
+                                                    'python', '-m', 'liwan_ai_service.store', '--initialize-tenant', self.names.database])
+        self.assertEqual([override, *(given for _argv, given in self.host.odoo_runs)], [render.encode()] * 3)
+        self.assertIn('  ai:\n    networks: !override [database]\n    environment:\n      HTTP_PROXY: ""\n', render)
+
+    def test_an_isolation_compose_does_not_show_for_the_ai_service_refuses_the_run(self):
+        def ai(**changes):
+            return lambda document: {**document, 'services': {**document['services'], 'ai': {**document['services']['ai'], **changes}}}
+
+        cases = ((ai(networks={'database': None, 'ai_internal': None}), 'isolation_unproven'), (ai(network_mode='host'), 'isolation_unproven'),
+                 (ai(environment={}), 'isolation_unproven'), (ai(image='liwan-ai-service:latest'), 'stack_not_served_release'),
+                 (lambda document: {**document, 'services': {'odoo': document['services']['odoo']}}, 'isolation_unproven'))
+        for number, (case, reason) in enumerate(cases):
+            with self.subTest(case=number):
+                self.host.rendered = {'isolation': case}
+                self.assert_refused(reason)
+        self.host.rendered = {'stack-services': ai(image='liwan-ai-service:latest')}
+        self.assert_refused('stack_not_served_release')
+
+    def test_a_stack_or_versions_nobody_can_read_is_no_host_without_ai(self):
+        for stage, rendered, fail in (('stack-services', lambda document: {'services': {}}, None), ('stack-services', lambda document: {'services': {'ai': {}, 'odoo': {}}}, None),
+                                      ('stack-services', None, 1), ('ai-versions', None, 1)):
+            with self.subTest(stage=stage, fail=fail):
+                self.host.rendered = {stage: rendered} if rendered else {}
+                self.host.fail = {stage: ('after', fail, 'hunter2')} if fail else {}
+                self.assertNotIn('hunter2', self.upgrade()[2])
+                self.assert_changes_nothing(self.upgrade, 2, message=stage)
+                self.assert_untouched()
+
+    def test_an_ai_state_the_service_cannot_bring_forward_is_refused(self):
+        marker = 'liwan_ai.ai_tenant_schema'
+        for sql, code in ((f'UPDATE {marker} SET schema_version = 3', 'ai_state_newer'), (f'UPDATE {marker} SET schema_version = 2, checkpoint_version = 10', 'ai_state_partial'),
+                          (f'UPDATE {marker} SET checkpoint_version = 8; DELETE FROM liwan_ai.checkpoint_migrations WHERE v = 9', 'ai_state_unsupported'),
+                          (f"UPDATE {marker} SET state_version = '2'", 'ai_state_newer'), (f'DELETE FROM {marker}', 'ai_state_partial'),
+                          (f'DROP TABLE {marker}', 'ai_state_partial')):
+            with self.subTest(sql=sql):
+                self.change_ai(sql)
+                self.assert_refused(code)
+
+    def test_an_ai_state_the_role_may_not_read_is_not_an_absent_one(self):
+        self.cluster.sql(self.names.database, 'REVOKE ALL ON liwan_ai.ai_tenant_schema FROM liwan_ai; ALTER TABLE liwan_ai.ai_tenant_schema OWNER TO postgres')
+        self.assert_changes_nothing(self.upgrade, 2, message='copy-ai-versions')
+        self.cluster.sql('postgres', f'REVOKE CONNECT ON DATABASE {self.names.database} FROM liwan_ai')
+        self.assert_changes_nothing(self.upgrade, 2, message='copy-ai')
+
+    def test_an_ai_state_is_made_or_labelled_where_it_is_absent_or_has_no_schema_version(self):
+        every = ', '.join(f'liwan_ai.{table}' for table in AI_TABLES)
+        with self.stashed_copy() as put_back:
+            for sql, plan in ((f'DROP TABLE {every}', 'create'), ('ALTER TABLE liwan_ai.ai_tenant_schema DROP COLUMN schema_version', 'upgrade')):
+                with self.subTest(plan=plan):
+                    put_back()
+                    self.change_ai(sql)
+                    code, record, _stderr = self.upgrade()
+                    self.assertEqual((code, record['plan']['ai'], self.ai_versions()), (0, plan, '["1", 9, 2]'))
+
+    def test_a_host_without_ai_leaves_the_ai_state_and_says_so(self):
+        self.host.ai = None
+        self.change_ai('UPDATE liwan_ai.ai_tenant_schema SET schema_version = 9')
+        code, record, _stderr = self.upgrade()
+        self.assertEqual((code, record['plan']['ai'], self.ai_versions()), (0, 'not_served', '["1", 9, 9]'))
+        self.assertEqual(self.host.ai_runs, [])
+
+    # -- a step that fails ---------------------------------------------------------------------------------------------------------
+
+    def assert_taken_back(self, code: int, record: dict[str, object], stderr: str) -> None:
+        """The upgrade is refused, the record says so, and the copy is what it was: the next run can go on."""
+        self.assertEqual((code, record['status'], record['copy_status'], record['failure']), (2, 'refused', 'ready', {'stage': 'upgrade-ai', 'reason': 'ai_upgrade_failed'}))
+        self.assertEqual(json.loads(self.record_path.read_text(encoding='utf-8')), record)
+        self.assertIn('refused: ai_upgrade_failed', stderr)
+        self.assertNotIn('hunter2', stderr + json.dumps(record))
+        self.assertEqual(self.host.odoo_runs, [])
+        self.assert_untouched()
+
+    def test_a_failed_ai_step_that_changed_nothing_refuses_the_upgrade_and_leaves_the_copy_as_it_was(self):
+        def expired() -> None:
+            raise subprocess.TimeoutExpired(['docker'], 1)
+
+        for case, fail, before, sql in (('refused', ('before', 1, 'AI_DATABASE_URL=hunter2'), None, ''), ('timeout', None, expired, ''), ('says it did', None, None, 'SELECT 1')):
+            with self.subTest(case=case):
+                self.host.fail = {'upgrade-ai': fail} if fail else {}
+                self.host.before = {'upgrade-ai': before} if before else {}
+                self.host.ai_sql = sql
+                self.assert_taken_back(*self.upgrade())
+                self.record_path.unlink()
+        self.host.fail, self.host.before, self.host.ai_sql = {}, {}, ''
+        self.assertEqual(self.upgrade()[0], 0)
+        self.assert_upgraded()
+
+    def test_a_failed_ai_step_whose_copy_is_not_proven_to_be_as_it_was_leaves_it_half_upgraded(self):
+        services = self.host.containers()
+        left = f'{PROJECT}{self.names.container_mark}0a1b2c3d-upgrade-ai'
+
+        def reading_fails() -> None:
+            self.host.fail = {'upgrade-ai': ('after', 1, ''), 'copy-ai': ('before', 1, '')}
+
+        cases = (
+            ('a table more', {'sql': 'CREATE TABLE liwan_ai.half_done (id integer)'}), ('another version', {'sql': 'UPDATE liwan_ai.ai_tenant_schema SET schema_version = 0'}),
+            ('done and failed', {'sql': ''}), ('a grant more', {'sql': 'GRANT SELECT ON liwan_ai.ai_runs TO odoo'}),
+            ('a table made again', {'sql': 'DROP TABLE liwan_ai.ai_runs; CREATE TABLE liwan_ai.ai_runs (id integer)'}),
+            ('a table less', {'sql': 'DROP TABLE liwan_ai.ai_runs'}), ('unreadable', {'sql': 'SELECT 1', 'before': reading_fails}),
+            ('a container left', {'sql': 'SELECT 1', 'after': lambda: self.host.save_containers([*services, [left, '', 'running']])}))
+        with self.stashed_copy() as put_back:
+            for case, change in cases:
+                with self.subTest(case=case):
+                    put_back()
+                    self.host.ai_sql = change['sql']
+                    self.host.fail = {'upgrade-ai': ('after', 1, '')}
+                    self.host.before = {'upgrade-ai': change['before']} if 'before' in change else {}
+                    self.host.after = {'upgrade-ai': change['after']} if 'after' in change else {}
+                    code, record, stderr = self.upgrade()
+                    self.host.fail, self.host.before, self.host.after = {}, {}, {}
+                    self.assertEqual((code, record['status'], record['copy_status'], record['failure']), (3, 'failed', 'upgrading', {'stage': 'upgrade-ai', 'reason': 'ai_upgrade_failed'}))
+                    self.assertIn('discard --copy, then prepare again', stderr)
+                    self.assert_the_next_commands_settle_it()
+
+    def test_a_server_process_the_ai_step_left_behind_keeps_the_copy_half_upgraded(self):
+        copy = self.names.database
+
+        def left_behind() -> None:
+            client = subprocess.Popen([*self.cluster.argv[:-1], 'liwan_ai', '-X', '-d', copy, '-c', 'SELECT pg_sleep(60)'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(client.wait)
+            self.addCleanup(client.kill)
+            self.wait_for(f"SELECT count(*) FROM pg_stat_activity WHERE datname = '{copy}' AND state = 'active'", '1')
+
+        self.host.fail = {'upgrade-ai': ('before', 1, '')}
+        self.host.after['upgrade-ai'] = left_behind
+        code, record, _stderr = self.upgrade()
+        self.host.fail, self.host.after = {}, {}
+        self.assertEqual((code, record['copy_status']), (3, 'upgrading'))
+        self.assert_the_next_commands_settle_it()
+
+    def test_a_signal_in_the_ai_step_ends_the_run_and_leaves_the_copy_as_it_was(self):
+        self.host.before['upgrade-ai'] = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        code, record, _stderr = self.upgrade()
+        self.assertEqual((code, record['status'], record['copy_status'], record['failure']), (3, 'failed', 'ready', {'stage': 'terminated', 'reason': 'SIGTERM'}))
+        self.assertEqual([row for row in self.host.containers() if not row[1]], [])
+        self.assert_untouched()
+
+    def test_a_copy_that_cannot_be_marked_ready_again_stays_half_upgraded(self):
+        self.host.fail = {'upgrade-ai': ('before', 1, '')}
+        with self.refuse_writes(errno.ENOSPC, self.names.state_path(self.state), when=lambda payload: payload['status'] == 'ready'):
+            code, record, _stderr = self.upgrade()
+        self.assertEqual((code, record['status'], record['copy_status']), (3, 'failed', 'upgrading'))
+        self.assert_the_next_commands_settle_it()
+
+    # -- kills, and who is kept out ----------------------------------------------------------------------------------------------------
+
+    def test_a_killed_ai_step_leaves_its_container_to_the_discard_and_keeps_another_tenant_out_until_then(self):
+        self.worked_on.append(OTHER)
+        with self.stashed_copy() as put_back:
+            for when in ('before', 'after'):
+                with self.subTest(when=when):
+                    put_back()
+                    self.assertEqual(self.run_killed('upgrade-ai', when, self.upgrade), -signal.SIGKILL)
+                    self.host.before, self.host.after = {}, {}
+                    ((name, _service, _state),) = [row for row in self.host.containers() if not row[1]]
+                    self.assertTrue(name.startswith(f'{PROJECT}{self.names.container_mark}') and name.endswith('-upgrade-ai'), name)
+                    self.assert_half_upgraded()
+                    self.assert_another_tenant_is_kept_out(True)
+                    self.assert_the_next_commands_settle_it()
+                    self.assert_another_tenant_is_kept_out(False)
+
+    def test_a_client_of_an_ai_container_that_outlives_its_run_keeps_another_tenant_out(self):
+        self.worked_on.append(OTHER)
+        with self.stashed_copy() as put_back:
+            for stage in ('ai-versions', 'upgrade-ai'):
+                with self.subTest(stage=stage):
+                    put_back()
+                    orphan = self.run_orphaned(stage, self.upgrade)
+                    self.assert_another_tenant_is_kept_out(True)
+                    self.end(orphan)
+                    self.wait_until_ended(orphan)
+                    self.assert_another_tenant_is_kept_out(False)
+
+    def test_a_run_killed_between_any_two_steps_of_its_ai_step_leaves_what_the_next_command_settles(self):
+        path = self.names.state_path(self.state)
+        self.assert_every_kill_is_settled({'upgrading'}, window=lambda: json.loads(path.read_bytes())['status'] == 'upgrading' and not self.host.odoo_runs)
+
+    def test_a_run_killed_while_it_takes_a_failed_ai_step_back_leaves_what_the_next_command_settles(self):
+        self.host.fail = {'upgrade-ai': ('before', 1, '')}
+        self.assert_every_kill_is_settled({'ready', 'upgrading'}, window=self.record_path.exists, code=2)
+
+    def test_no_answer_that_lies_about_the_ai_state_yields_an_upgrade_that_did_not_happen(self):
+        self.assert_no_lie_is_believed('stack-services', 'ai-versions', 'copy-ai', 'copy-ai-versions', 'upgrade-ai', 'writer-check')
+
+    def assert_upgraded(self) -> None:
+        super().assert_upgraded()
+        self.assertEqual(json.loads(self.ai_versions()), list(self.host.ai))
+
+    # -- prepare --------------------------------------------------------------------------------------------------------------------------
+
+    def test_prepare_reads_the_ai_state_from_the_dump_and_refuses_what_the_upgrade_would(self):
+        self.assertEqual(self.run_discard()[0], 0)
+        self.record_path.unlink()
+        self.assertEqual(self.run_prepare()[1]['upgrade_required'], {**PLAN, 'ai': 'upgrade'})
+        self.assertEqual(self.run_discard('--record', str(self.root / 'records' / 'discard.json'))[0], 0)
+        self.record_path.unlink()
+        self.host.serve_ai('1', 9, 0)
+        self.assert_changes_nothing(self.run_prepare, 2, 'ai_state_newer')
+        self.host.serve_ai('1', 10, 1)
+        self.assert_changes_nothing(self.run_prepare, 2, 'ai_state_unsupported')
+        self.host.ai = None
+        self.assertFalse({'create', 'restore-db'} & {entry['stage'] for entry in self.host.commands()[-5:]})
+
+    def test_the_dump_and_the_database_say_the_same_of_an_ai_state(self):
+        served = release_state.ServedRelease(COMMIT, ODOO_COMMIT, self.checkout)
+        self.assertEqual(release_state.served_ai(self.copy().stack, served), AiVersions('1', 9, 2))
+        (self.root / 'work').mkdir()
+        every = ', '.join(f'liwan_ai.{table}' for table in AI_TABLES)
+        for sql, found in (('SELECT 1', AiVersions('1', 9, 1)), ('ALTER TABLE liwan_ai.ai_tenant_schema DROP COLUMN schema_version', AiVersions('1', 9, None)),
+                           ('DELETE FROM liwan_ai.checkpoint_migrations WHERE v = 9', 'partial'), ('DELETE FROM liwan_ai.ai_tenant_schema', 'partial'),
+                           ('DROP TABLE liwan_ai.ai_outbox', 'partial'), (f'DROP TABLE IF EXISTS {every}', 'absent')):
+            with self.subTest(sql=sql):
+                self.cluster.sql(self.names.database, sql, role='liwan_ai')
+                artifact = self.root / 'artifact'
+                artifact.mkdir(exist_ok=True)
+                subprocess.run([prepared.PG_DUMP, '-Fc', '-h', str(self.cluster.socket), '-p', self.cluster.port, '-U', 'postgres', '-d', self.names.database,
+                                '-f', str(artifact / 'database.dump')], check=True, capture_output=True)
+                dumped = release_difference.artifact_facts(self.copy().stack, artifact, self.root / 'work', ai_served=True)
+                read = release_difference.copy_facts(self.copy().stack, self.names.database, None, ai_served=True)
+                self.assertEqual((dumped.ai.found, read.ai.found), (found, found))
+                self.assertEqual((dumped.modules, dumped.profile), (read.modules, read.profile))
+
+    def test_a_listing_or_versions_of_the_dump_that_are_cut_short_are_never_an_absent_state(self):
+        execute = self.host.execute
+        self.assertEqual(self.run_discard()[0], 0)
+        self.record_path.unlink()
+        for stage, cut in (('inspect-ai', ''), ('inspect-ai', ';\n; Archive created\n'), ('inspect-ai-versions', ''), ('inspect-ai-versions', 'COPY liwan_ai.ai_tenant_schema (singleton) FROM stdin;\nt\n')):
+            def lying(argv, at, kwargs, stage=stage, cut=cut):
+                return subprocess.CompletedProcess(argv, 0, cut, '') if at == stage else execute(argv, at, kwargs)
+
+            with self.subTest(stage=stage, cut=cut), mock.patch.object(self.host, 'execute', lying):
+                self.assert_changes_nothing(self.run_prepare, 2, message=f'{stage} failed: unreadable_answer')
+
+
 class TestCopyState(unittest.TestCase):
     """A state file says `upgrading` with the run that did it, or it proves nothing."""
 
     def payload(self, **changes) -> dict[str, object]:
         moment = prepared.NOW.isoformat()
-        return {'schema_version': 1, 'restore_id': '0a' * 16, 'status': 'ready', 'started_at': moment, 'ready_at': moment, 'upgrade_required': [],
+        return {'schema_version': 1, 'restore_id': '0a' * 16, 'status': 'ready', 'started_at': moment, 'ready_at': moment, 'upgrade_required': None,
                 'artifact': {'source': TENANT, 'scope': LIVE, 'kind': 'hourly', 'captured_at': prepared.STAMP, 'manifest_sha256': 'cd' * 32}, 'upgrade': None, 'upgraded': None,
                 **changes}
 
@@ -1073,13 +1355,14 @@ class TestCopyState(unittest.TestCase):
         moment = prepared.NOW.isoformat()
         run = {'id': '0b' * 16, 'target_commit': COMMIT, 'odoo_commit': ODOO_COMMIT, 'started_at': moment, 'storage_suspended': ['tenant_files'], 'work': 'w'}
         upgraded = {'commit': COMMIT, 'odoo_commit': ODOO_COMMIT, 'at': moment}
-        for changes in ({}, {'status': 'upgrading', 'upgrade': run}, {'upgraded': upgraded}, {'status': 'upgrading', 'upgrade': run, 'upgraded': upgraded}):
+        for changes in ({}, {'upgrade_required': PLAN}, {'status': 'upgrading', 'upgrade': run}, {'upgraded': upgraded}, {'status': 'upgrading', 'upgrade': run, 'upgraded': upgraded}):
             with self.subTest(changes=changes):
                 state = CopyState.from_payload(self.payload(**changes))
                 self.assertEqual(state.payload(), self.payload(**changes))
         bad = ({'status': 'upgrading'}, {'upgrade': run}, {'status': 'removing', 'upgrade': run}, {'status': 'upgrading', 'upgrade': run, 'ready_at': None},
                *({'status': 'upgrading', 'upgrade': {**run, **change}} for change in ({'id': 'x'}, {'started_at': 'now'}, {'storage_suspended': 'tenant_files'}, {'work': None}, {'more': 1})),
-               {'status': 'upgrading', 'upgrade': ['a']}, {'status': 'upgrading', 'upgrade': 'a'}, {'upgraded': {'commit': COMMIT}}, {'upgraded': {**upgraded, 'at': 'now'}})
+               {'status': 'upgrading', 'upgrade': ['a']}, {'status': 'upgrading', 'upgrade': 'a'}, {'upgrade_required': []}, {'upgrade_required': ['liwan_core']},
+               {'upgrade_required': {**PLAN, 'ai': 'soon'}}, {'upgraded': {'commit': COMMIT}}, {'upgraded': {**upgraded, 'at': 'now'}})
         with tempfile.TemporaryDirectory() as directory:
             path = CopyNames(LIVE).state_path(Path(directory))
             for changes in bad:
@@ -1107,56 +1390,81 @@ class TestRealStack(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
 
-    def resolved(self, environment: str) -> RuntimeConfig:
+    def resolved(self, environment: str, **changes: str) -> RuntimeConfig:
         """The compose file the release writes for the host worker (``Releaser.write_shared_compose``)."""
         template, compose_file = DEPLOY / 'environments' / f'{environment}.env.example', self.root / f'{environment}.json'
         with stack_render.rendered_stack(template) as stack_file:
             subprocess.run(['docker', 'compose', '--project-directory', str(DEPLOY), '-p', PROJECT, '-f', str(stack_file), '--env-file', str(template),
                             '--env-file', str(stack_file.with_name(stack_render.SIZING_FILE)), '--profile', '*', 'config', '--format', 'json', '--output', str(compose_file)],
-                           capture_output=True, text=True, check=True, timeout=120, env={**os.environ, 'LIWAN_IMAGE_TAG': COMMIT})
+                           capture_output=True, text=True, check=True, timeout=120, env={**os.environ, 'LIWAN_IMAGE_TAG': COMMIT, **changes})
         return RuntimeConfig(PROJECT, compose_file, template, self.root)
 
-    def run_of(self, runtime: RuntimeConfig, runner=subprocess.run) -> upgrade._Upgrade:
+    def runner(self, argv, **options):
+        """Compose renders for real; a container answers what the image would, and none is started."""
+        if 'config' not in argv:
+            return subprocess.CompletedProcess(argv, 0, '["1", 9, 1]\n', '')
+        done = subprocess.run(argv, check=options.pop('check'), **options)
+        self.answers.append((argv, done.stdout))
+        return done
+
+    def run_of(self, runtime: RuntimeConfig) -> upgrade._Upgrade:
+        """An upgrade as far as the versions of the AI service, which say whether the host serves one."""
+        self.answers = []
         names = CopyNames(LIVE)
-        copy = WorkspaceCopy(names, Stack(runtime, runner, container_mark=names.container_mark), tenant=TENANT)
+        copy = WorkspaceCopy(names, Stack(runtime, self.runner, container_mark=names.container_mark), tenant=TENANT)
         request = upgrade.UpgradeRequest(TENANT, runtime, self.root / 'record.json', 'operator-one', 'a test')
-        served = release_state.ServedRelease(COMMIT, ODOO_COMMIT, REPO, [], [])
-        return upgrade._Upgrade(request, copy, served, prepared.NOW, lambda: 0.0, 'host-one')
+        served = release_state.ServedRelease(COMMIT, ODOO_COMMIT, REPO)
+        run = upgrade._Upgrade(request, copy, served, prepared.NOW, lambda: 0.0, 'host-one')
+        run.ai = release_state.served_ai(run.stack, served)
+        return run
 
     def test_the_override_leaves_the_database_network_alone_and_no_way_out(self):
+        ways_out = ('odoo-egress', 'odoo-mail', 'tiktok-relay', 'ai-egress')
         for environment in ('staging', 'production'):
             with self.subTest(environment=environment):
                 runtime = self.resolved(environment)
-                answers = []
-
-                def runner(argv, answers=answers, **options):
-                    done = subprocess.run(argv, check=options.pop('check'), **options)
-                    answers.append((argv, done.stdout))
-                    return done
-
-                run = self.run_of(runtime, runner)
+                run = self.run_of(runtime)
+                self.assertEqual(run.ai, AiVersions('1', 9, 1))
                 run.prove_isolation()
                 self.assertTrue(run.checks['isolation'])
-                ((argv, answer),) = answers
-                odoo = json.loads(answer)['services']['odoo']
-                self.assertEqual(odoo['networks'], {'database': None})
-                self.assertEqual({name: odoo['environment'][name] for name in upgrade.ISOLATED_ENVIRONMENT}, upgrade.ISOLATED_ENVIRONMENT)
-                self.assertEqual({name for name, value in odoo['environment'].items() if 'odoo-egress' in value or 'odoo-mail' in value or 'tiktok-relay' in value}, set())
-                stack = json.loads(runtime.compose_file.read_text(encoding='utf-8'))['services']['odoo']
-                self.assertEqual(set(stack['networks']), set(STACK_NETWORKS))
-                self.assertEqual({key: value for key, value in odoo.items() if key not in ('networks', 'environment')},
-                                 {key: value for key, value in stack.items() if key not in ('networks', 'environment')})
+                argv, answer = self.answers[-1]
+                stack = json.loads(runtime.compose_file.read_text(encoding='utf-8'))['services']
+                self.assertEqual(argv[-2:], ['odoo', 'ai'])
+                for name in ('odoo', 'ai'):
+                    service = json.loads(answer)['services'][name]
+                    self.assertEqual(service['networks'], {'database': None})
+                    self.assertEqual({key: service['environment'][key] for key in upgrade.ISOLATED_ENVIRONMENT[name]}, upgrade.ISOLATED_ENVIRONMENT[name])
+                    self.assertEqual({key for key, value in service['environment'].items() if any(way in value for way in ways_out)}, set())
+                    self.assertEqual(set(stack[name]['networks']), set(prepared.STACK_NETWORKS[name]))
+                    self.assertEqual({key: value for key, value in service.items() if key not in ('networks', 'environment')},
+                                     {key: value for key, value in stack[name].items() if key not in ('networks', 'environment')})
                 override = self.root / 'isolation.yml'
-                override.write_text(upgrade.ISOLATION_OVERRIDE, encoding='utf-8')
+                override.write_text(upgrade.isolation_override(run.services), encoding='utf-8')
                 from_file = subprocess.run([str(override) if argument == '-' else argument for argument in argv], capture_output=True, text=True, check=True, timeout=120)
                 self.assertEqual(from_file.stdout, answer)
 
+    def test_the_versions_of_the_ai_service_are_read_without_any_network(self):
+        argv = [*self.resolved('staging').compose(), '--file', '-', 'config', '--format', 'json', 'ai']
+        done = subprocess.run(argv, input=release_state.NO_NETWORK_OVERRIDE, capture_output=True, text=True, check=True, timeout=120)
+        ai = json.loads(done.stdout)['services']['ai']
+        self.assertEqual((ai['network_mode'], ai.get('networks')), ('none', None))
+
+    def test_a_stack_without_a_database_for_the_ai_service_serves_none(self):
+        run = self.run_of(self.resolved('staging', AI_DATABASE_URL=''))
+        self.assertIsNone(run.ai)
+        run.prove_isolation()
+        self.assertEqual(self.answers[-1][0][-1], 'odoo')
+
     def test_an_override_that_only_adds_a_network_is_not_proven(self):
         runtime = self.resolved('staging')
-        with mock.patch.object(upgrade, 'ISOLATION_OVERRIDE', upgrade.ISOLATION_OVERRIDE.replace('!override ', '')), \
-                self.assertRaises(upgrade.CodedRefusalError) as raised:
-            self.run_of(runtime).prove_isolation()
-        self.assertEqual(raised.exception.CODE, 'isolation_unproven')
+        override = upgrade.isolation_override
+        for service in ('odoo', 'ai'):
+            def adding(services, service=service):
+                return override(services).replace(f'  {service}:\n    networks: !override ', f'  {service}:\n    networks: ')
+
+            with self.subTest(service=service), mock.patch.object(upgrade, 'isolation_override', adding), self.assertRaises(upgrade.CodedRefusalError) as raised:
+                self.run_of(runtime).prove_isolation()
+            self.assertEqual(raised.exception.CODE, 'isolation_unproven')
 
 
 if __name__ == '__main__':

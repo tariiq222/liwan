@@ -207,8 +207,18 @@ def _run_upgrade(args: argparse.Namespace, runner: Callable[..., object]) -> int
     if record['status'] in (upgrade.CURRENT, upgrade.DRY_RUN):
         _answer(record)
         if record['status'] == upgrade.CURRENT:
-            _say(f'the copy of {tenant} has the running versions already; nothing was changed')
+            _say(f'the served release has upgraded the copy of {tenant} already; nothing was changed')
+        elif record['notice']:
+            _say(record['notice'])
         return EXIT_OK
+    if record['status'] == upgrade.REFUSED:
+        _answer(record)
+        if not record['record_written']:
+            _say('the record could not be written; the JSON on stdout is the record')
+        _say(f'refused: {record["failure"]["reason"]}. The AI service could not bring the AI state of the copy forward, and the copy is as it was')
+        return EXIT_REFUSED
+    if record['status'] == upgrade.UPGRADED and record['notice']:
+        _say(record['notice'])
     if record['external_attachments']['removed']:
         _say(f'the upgrade removed {record["external_attachments"]["removed"]} attachment(s) kept in object storage; see external_attachments in the record')
     if record['status'] == upgrade.FAILED and record['copy_status'] == READY and all(record['checks'].values()):

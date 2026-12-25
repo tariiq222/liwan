@@ -4,8 +4,10 @@
 A release that was killed or halted holds no lock, and its next step, a resume or a rollback, takes the hold of every tenant. A
 restore that began meanwhile would keep that step waiting, with every tenant on the maintenance page.
 
-A copy is upgraded to the release the host serves, so that one has to be proven: every record a release writes when it
+A copy is made for the release the host serves and upgraded to it, so that one has to be proven: every record a release writes when it
 activates a commit must name the same one, and the code that runs here must be that release's own checkout.
+
+What the release ships, requires and removed is a fact here and judged in ``release_difference.py`` alone.
 """
 from __future__ import annotations
 
@@ -15,9 +17,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from deploy.backup.errors import BackupError, ReleaseUnfinishedError
+from deploy.backup.verify import expected_modules
 from deploy.release import pools
 from deploy.release.common import ReleaseError
 from deploy.release.release import (
+    AI_DATABASE_URL_KEY,
     ENVIRONMENT_NAME,
     ROOT,
     Paths,
@@ -26,29 +30,70 @@ from deploy.release.release import (
     status_report,
 )
 from deploy.release.source import COMMIT
-from deploy.restore.stack import CodedRefusalError
+from deploy.restore.release_difference import (
+    WORKSPACE_MODULES,
+    AiVersions,
+    ReleaseFacts,
+)
+from deploy.restore.stack import (
+    AI_SERVICE,
+    ODOO_SERVICE,
+    CodedRefusalError,
+    RestoreStageError,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from deploy.restore.release_difference import CopyFacts
+    from deploy.restore.stack import Stack
+
 CONFIG_SUFFIX = '.env'
-MANIFEST = '__manifest__.py'
 # The words of the refusals.
 SERVED_RELEASE_UNREADABLE, SERVED_RELEASE_UNKNOWN, NO_SERVED_RELEASE = 'served_release_unreadable', 'served_release_unknown', 'no_served_release'
 SERVED_RELEASE_INCONSISTENT, NOT_SERVED_CHECKOUT = 'served_release_inconsistent', 'not_served_checkout'
+STACK_NOT_SERVED_RELEASE = 'stack_not_served_release'
+
+# Where the release says which addons it removed, and the name of that list.
+REMOVED_ADDONS_FILE, REMOVED_ADDONS_NAME = 'odoo-addons/liwan_api/models/removed_addons.py', 'REMOVED_ADDONS'
+MODULES_STAGE, SERVICES_STAGE, AI_STAGE = 'module-versions', 'stack-services', 'ai-versions'
+# Runs in the `odoo` image with module names on stdin, opens no database and judges nothing: the version, in Odoo's own full form,
+# and the `installable` of the manifest each name finds on the addons path, which is the one of deploy/odoo/entrypoint.sh.
+MODULES_SCRIPT = """
+import json,subprocess,sys
+sys.path.insert(0,'/opt/odoo')
+from odoo.modules.module import Manifest
+from odoo.tools import config
+oca=subprocess.run([sys.executable,'/opt/liwan/tools/oca_addons.py','path','--dest','/opt/oca'],capture_output=True,text=True,check=True)
+config.parse_config(['--addons-path=/opt/odoo/addons,/opt/liwan/addons,'+oca.stdout.strip()],setup_logging=False)
+manifests={name:Manifest.for_addon(name,display_warning=False) for name in json.load(sys.stdin)}
+print(json.dumps({name:manifest and [manifest['version'],bool(manifest['installable'])] for name,manifest in manifests.items()}))
+"""
+# Runs in the `ai` image, which it only imports: the service is not started and the container has no network at all.
+AI_VERSIONS_SCRIPT = """
+import json
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from liwan_ai_service.contracts import AI_STATE_VERSION
+from liwan_ai_service.store import schema_version
+print(json.dumps([AI_STATE_VERSION,len(AsyncPostgresSaver.MIGRATIONS)-1,schema_version()]))
+"""
+# The image the release builds for each service whose code these commands run.
+IMAGES = {ODOO_SERVICE: 'liwan-odoo', AI_SERVICE: 'liwan-ai-service'}
+NO_NETWORK_OVERRIDE = f'services:\n  {AI_SERVICE}:\n    networks: !reset null\n    network_mode: none\n'
 
 
 @dataclass(frozen=True)
 class ServedRelease:
-    """The release this host serves: its commit, its checkout, the ``modules`` its upgrade of a tenant names, which are all its addon
-    folders, and those among them that Odoo then installs.
-    """
+    """The release this host serves: its commit, the commit of its Odoo, and its checkout."""
 
     commit: str
     odoo_commit: str
     checkout: Path
-    modules: list[str]
-    installable: list[str]
+
+    @property
+    def identity(self) -> tuple[str, str]:
+        """What a copy it upgraded records."""
+        return self.commit, self.odoo_commit
 
 
 def require_no_unfinished_release() -> None:
@@ -98,16 +143,76 @@ def _served_release(paths: Paths, project_name: str) -> ServedRelease:
         raise CodedRefusalError(SERVED_RELEASE_INCONSISTENT, f'the records of {serving[0]} do not all name the release {commit}')
     if checkout != ROOT:
         raise CodedRefusalError(NOT_SERVED_CHECKOUT, f'this command runs from {ROOT} and the host serves {checkout}: run it from there')
-    addons = _addons(checkout / 'odoo-addons')
-    if not addons:
-        raise CodedRefusalError(SERVED_RELEASE_UNREADABLE, f'the checkout {checkout} has no addon')
-    return ServedRelease(commit, odoo_commit, checkout, sorted(addons), sorted(name for name, installable in addons.items() if installable))
+    return ServedRelease(commit, odoo_commit, checkout)
 
 
-def _addons(directory: Path) -> dict[str, bool]:
-    """Every addon folder of ``directory`` and whether Odoo installs it; a manifest that cannot be read is raised, never left out."""
-    manifests = {folder.name: folder / MANIFEST for folder in directory.iterdir() if _is_there(folder / MANIFEST)}
-    return {name: bool(ast.literal_eval(path.read_text(encoding='utf-8')).get('installable', True)) for name, path in manifests.items()}
+def served_ai(stack: Stack, served: ServedRelease) -> AiVersions | None:
+    """The versions of an AI state the ``ai`` service of the release works with, None on a host that serves no AI.
+
+    A stack without that service, or without a database for it, serves none, as the release command reads it. The whole stack is
+    rendered for that: an answer that shows Odoo's service is one that would show this one. It holds the secrets of the stack, and
+    nothing of it is kept or shown.
+    """
+    try:
+        services = json.loads(stack.run([*stack.runtime.compose(), '--profile', '*', 'config', '--format', 'json'], SERVICES_STAGE))['services']
+        ai = services.get(AI_SERVICE)
+        readable = ODOO_SERVICE in services
+        serves = ai is not None and bool(ai['environment'].get(AI_DATABASE_URL_KEY))
+        image = ai['image'] if serves else None
+    except (ValueError, TypeError, KeyError, AttributeError):
+        readable = False
+    if not readable:
+        raise RestoreStageError(SERVICES_STAGE, 'unreadable_answer')
+    if not serves:
+        return None
+    require_served_image(AI_SERVICE, image, served)
+    name = stack.container_name(AI_STAGE)
+    argv = [*stack.runtime.compose(), '--file', '-', 'run', '--rm', '--no-deps', '--pull', 'never', '-T', '--name', name,
+            '--entrypoint', 'python', AI_SERVICE, '-c', AI_VERSIONS_SCRIPT]
+    try:
+        state, checkpoint, schema = json.loads(stack.run(argv, AI_STAGE, input=NO_NETWORK_OVERRIDE, name=name))
+        readable = isinstance(state, str) and type(checkpoint) is int and type(schema) is int
+    except (ValueError, TypeError):
+        readable = False
+    if not readable:
+        raise RestoreStageError(AI_STAGE, 'unreadable_answer')
+    return AiVersions(state, checkpoint, schema)
+
+
+def require_served_image(service: str, image: object, served: ServedRelease) -> None:
+    """Refuse a stack that runs another image of ``service`` than the one the served release built."""
+    if image != f'{IMAGES[service]}:{served.commit}':
+        raise CodedRefusalError(STACK_NOT_SERVED_RELEASE, f'the compose file of the stack does not run the {service} image of the served release {served.commit}')
+
+
+def release_facts(stack: Stack, served: ServedRelease, copy: CopyFacts, ai: AiVersions | None) -> ReleaseFacts:
+    """The facts of the served release about every module that ``copy`` uses, that the release requires or that it removed."""
+    required, removed = expected_modules(), _removed_addons(served.checkout)
+    names = sorted({*WORKSPACE_MODULES, *copy.in_use, *required, *(removed or ())})
+    try:
+        answer = json.loads(stack.odoo_script(MODULES_STAGE, MODULES_SCRIPT, input=json.dumps(names)))
+        shipped = {name: manifest and (manifest[0], manifest[1]) for name, manifest in answer.items()}
+        readable = sorted(shipped) == names and all(
+            manifest is None or (len(answer[name]) == 2 and isinstance(manifest[0], str) and type(manifest[1]) is bool) for name, manifest in shipped.items())
+    except (ValueError, TypeError, AttributeError, IndexError):
+        readable = False
+    if not readable:
+        raise RestoreStageError(MODULES_STAGE, 'unreadable_answer')
+    return ReleaseFacts(served.commit, served.odoo_commit, shipped, required, removed, ai)
+
+
+def _removed_addons(checkout: Path) -> dict[str, str] | None:
+    """The removed addons of the release by the version that forgets each, None when the file does not say them in the one form it has."""
+    try:
+        module = ast.parse((checkout / REMOVED_ADDONS_FILE).read_text(encoding='utf-8'))
+        (value,) = (node.value for node in module.body if isinstance(node, ast.Assign)
+                    and [getattr(target, 'id', None) for target in node.targets] == [REMOVED_ADDONS_NAME])
+        removed = ast.literal_eval(value)
+    except (OSError, ValueError, SyntaxError):
+        return None
+    if isinstance(removed, dict) and all(isinstance(name, str) and isinstance(version, str) for name, version in removed.items()):
+        return removed
+    return None
 
 
 def _is_there(path: Path) -> bool:

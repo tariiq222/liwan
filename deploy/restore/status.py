@@ -146,7 +146,7 @@ class _Survey:
             tenant = recorded.artifact.source  # whose copy it is, also when another tenant is bound to its database now
             since = recorded.ready_at or recorded.started_at
             facts.update(source_backup=recorded.artifact.payload(), captured_at=recorded.artifact.ref.captured_at.isoformat(),
-                         started_at=recorded.started_at, ready_at=recorded.ready_at, upgrade_required=recorded.upgrade_required,
+                         started_at=recorded.started_at, ready_at=recorded.ready_at, upgrade_required=recorded.upgrade_required and asdict(recorded.upgrade_required),
                          upgrade=recorded.upgrade and asdict(recorded.upgrade), upgraded=recorded.upgraded and asdict(recorded.upgraded),
                          age_seconds=(self.now - datetime.fromisoformat(since)).total_seconds())
         if tenant is not None:

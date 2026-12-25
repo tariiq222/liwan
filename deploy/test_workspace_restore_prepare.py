@@ -24,7 +24,7 @@ import time
 import unittest
 import uuid
 from contextlib import redirect_stderr, redirect_stdout, suppress
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -63,7 +63,7 @@ from deploy.backup.lock import (
 from deploy.backup.manifest import STAMP_FORMAT
 from deploy.backup.recover import PinnedArtifact
 from deploy.backup.snapshot import CaptureSource
-from deploy.release import pools, release
+from deploy.release import release
 from deploy.release.tenant_postgres import (
     ODOO_RUNTIME_ROLE,
     tenant_bootstrap_sql,
@@ -73,15 +73,14 @@ from deploy.release.tenant_postgres import (
 from deploy.restore import (
     cli,
     discard,
-    module_versions,
     prepare,
     release_state,
     workspace_copy,
 )
 from deploy.restore import record as record_files
-from deploy.restore.module_versions import ArtifactNewerError
 from deploy.restore.stack import (
     DB_SERVICE,
+    CodedRefusalError,
     RestoreStageError,
     RestoreTerminated,
     RuntimeConfig,
@@ -396,8 +395,11 @@ TENANT = test_backup.TENANT
 CAPTURED_AT = datetime(2026, 12, 20, tzinfo=timezone.utc)
 STAMP = '2026-12-20T000000Z'
 NOW = datetime(2026, 12, 20, 6, tzinfo=timezone.utc)
-RELEASE_MODULES = ['liwan_api', 'liwan_core']
-RUNNING = {'base': '19.0.1.3', 'liwan_api': '19.0.1.5.0', 'liwan_core': '19.0.1.24.0'}
+COMMIT, ODOO_COMMIT = 'c' * 40, 'd' * 40
+RELEASE_MODULES = ['liwan_api', 'liwan_core', 'liwan_platform']
+RUNNING = {'base': '19.0.1.3', 'liwan_api': '19.0.1.5.0', 'liwan_core': '19.0.1.24.0', 'liwan_platform': '19.0.1.46.0'}
+# What `prepare` leaves in the state of a copy whose modules are all at the running versions: this release has not loaded it yet.
+RELOAD = {'action': 'upgrade', 'older': [], 'missing': [], 'forgotten': [], 'reload': True, 'ai': 'not_served'}
 LOCAL_FILES = (b'a contract', b'an invoice')
 EXTERNAL_KEYS = {'77/invoice-47.pdf': b'an invoice kept in the bucket', '78/empty.txt': b''}
 BUCKET_NAME = 'liwan-tenant-acme'
@@ -416,8 +418,9 @@ class Manifest:
     def for_addon(name, *, display_warning=True):
         from odoo.tools import config
         assert config.arguments, 'the addons path is not set'
-        version = json.loads(pathlib.Path(__file__).with_name('running.json').read_text()).get(name)
-        return version and {'version': adapt_version(version)}
+        code = json.loads(pathlib.Path(__file__).with_name('running.json').read_text()).get(name)
+        version, installable = code if isinstance(code, list) else (code, True)
+        return version and {'version': adapt_version(version), 'installable': installable}
 """
 CONFIG_STUB = """
 class config:
@@ -426,6 +429,16 @@ class config:
     def parse_config(cls, arguments, *, setup_logging):
         cls.arguments = arguments
 """
+
+
+STACK_ENVIRONMENT = {
+    'odoo': {'HTTP_PROXY': 'http://odoo-egress:3128', 'HTTPS_PROXY': 'http://odoo-egress:3128', 'NO_PROXY': 'db', 'ODOO_SMTP_SERVER': 'odoo-mail',
+             'LIWAN_SENTRY_DSN': 'https://sentry', 'LIWAN_TIKTOK_RELAY_URL': 'http://tiktok-relay:8090', 'LIWAN_AUTHENTICA_API_KEY': 'a-key', 'PASSWORD': 'hunter2'},
+    'ai': {'HTTP_PROXY': 'http://ai-egress:3128', 'HTTPS_PROXY': 'http://ai-egress:3128', 'AI_DATABASE_URL': 'postgresql://liwan_ai:hunter2@db/liwan_ai',
+           'AI_PLATFORM_PROVIDER_FILE': '/etc/liwan-ai/platform-provider.json'},
+}
+STACK_NETWORKS = {'odoo': ('guard_odoo', 'database', 'relay_odoo', 'odoo_egress', 'odoo_mail'), 'ai': ('guard_web', 'database', 'ai_internal')}
+IMAGES = {'odoo': f'liwan-odoo:{COMMIT}', 'ai': f'liwan-ai-service:{COMMIT}'}
 
 
 def store_name(payload: bytes) -> str:
@@ -460,6 +473,8 @@ class Host:
         self.after: dict[str, object] = {}
         self.fail: dict[str, tuple[str, int, str]] = {}  # stage -> (when, exit code, stderr)
         self.stuck: set[str] = set()  # containers `docker rm` does not remove
+        self.ai: tuple[str, int, int] | None = None  # the versions of the AI service of the stack, None without that service
+        self.rendered: dict[str, object] = {}  # stage -> what a test makes of the answer of `compose config`
         self.plant_code()
 
     def plant_code(self) -> None:
@@ -473,7 +488,18 @@ class Host:
         (self.root / 'code' / 'liwan' / 'tools' / 'oca_addons.py').write_text('print("/oca/one,/oca/two")\n', encoding='utf-8')
         self.running_versions(RUNNING)
 
-    def running_versions(self, versions: dict[str, str]) -> None:
+    def serve_ai(self, state: str, checkpoint: int, schema: int) -> None:
+        """An ``ai`` service whose image holds these versions, as the packages the real one imports say them."""
+        self.ai = (state, checkpoint, schema)
+        for name, text in {
+            'langgraph/checkpoint/postgres/aio.py': f'class AsyncPostgresSaver:\n    MIGRATIONS = list(range({checkpoint + 1}))\n',
+            'liwan_ai_service/contracts.py': f'AI_STATE_VERSION = {state!r}\n', 'liwan_ai_service/store.py': f'def schema_version():\n    return {schema}\n',
+        }.items():
+            path = self.root / 'code' / 'ai' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+
+    def running_versions(self, versions: dict[str, str | list]) -> None:
         (self.root / 'code' / 'odoo' / 'odoo' / 'modules' / 'running.json').write_text(json.dumps(versions), encoding='utf-8')
 
     def containers(self) -> list[list[str]]:
@@ -506,7 +532,32 @@ class Host:
             self.save_containers([row for row in self.containers() if row[0] != argv[3] or row[0] in self.stuck])
             self.write_log(argv, None)
             return subprocess.CompletedProcess(argv, 0, '', '')
+        if 'config' in argv:
+            stage = 'isolation' if kwargs.get('input') else 'stack-services'
+            return self.on_the_host(argv, stage, lambda: self.render(argv, stage, kwargs.get('input') or ''))
         return self.compose_run(argv, kwargs)
+
+    def on_the_host(self, argv: list[str], stage: str, action) -> subprocess.CompletedProcess:
+        """A command that starts no container."""
+        when, code, stderr = self.fail.get(stage, (None, 0, ''))
+        self.hook(self.before, stage)
+        done = subprocess.CompletedProcess(argv, code, '', stderr) if when else action()
+        self.hook(self.after, stage)
+        self.write_log(argv, stage)
+        return done
+
+    def render(self, argv: list[str], stage: str, override: str) -> subprocess.CompletedProcess:
+        """The stack as `compose config` shows it, under the override that isolates the services it names."""
+        services = {}
+        for name in ('odoo', *(('ai',) if self.ai else ())):
+            part = re.search(rf'^  {name}:\n((?:    .*\n)*)', override, re.MULTILINE)
+            changes = part[1] if part else ''
+            environment = {key: json.loads(value) for key, value in re.findall(r'^      (\w+): (".*")$', changes, re.MULTILINE)}
+            networks = ('database',) if 'networks: !override [database]' in changes else STACK_NETWORKS[name]
+            services[name] = {'image': IMAGES[name], 'networks': dict.fromkeys(networks), 'environment': {**STACK_ENVIRONMENT[name], **environment}}
+        networks = {name: {'name': f'{PROJECT}_{name}', 'internal': True} for service in services.values() for name in service['networks']}
+        document = {'services': services, 'networks': networks}
+        return subprocess.CompletedProcess(argv, 0, json.dumps(self.rendered[stage](document) if stage in self.rendered else document), '')
 
     def compose_run(self, argv: list[str], kwargs) -> subprocess.CompletedProcess:
         name = argv[argv.index('--name') + 1]
@@ -539,7 +590,11 @@ class Host:
             socket = str(self.cluster.socket)
             arguments = [socket if value == 'db' and arguments[index - 1] == '-h' else value.replace('-h db ', f'-h {socket} ')
                          for index, value in enumerate(arguments)]
-            environment = {**cluster_environment(self.cluster), 'AI_DB_PASSWORD': ''}
+            environment = {**cluster_environment(self.cluster), 'AI_DB_PASSWORD': 'unused-under-trust-auth' if self.ai else ''}
+        elif service == 'ai':
+            assert (argv[entrypoint - 10:entrypoint - 8], program) == (['--file', '-'], 'python'), argv
+            assert kwargs.pop('input') == release_state.NO_NETWORK_OVERRIDE, 'the versions are read without a network'
+            program, environment = sys.executable, {**os.environ, 'PYTHONPATH': str(self.root / 'code' / 'ai')}
         else:
             assert (service, program) == ('odoo', '/opt/venv/bin/python'), argv
             program = sys.executable
@@ -593,6 +648,7 @@ class PrepareCase(unittest.TestCase):
         cls.cluster.sql(LIVE, (
             'CREATE TABLE ir_module_module (id serial PRIMARY KEY, name varchar, state varchar, latest_version varchar);'
             f"INSERT INTO ir_module_module (name, state, latest_version) VALUES {modules}, ('website', 'uninstalled', NULL);"
+            'CREATE TABLE liwan_tenant_profile (id serial PRIMARY KEY); INSERT INTO liwan_tenant_profile DEFAULT VALUES;'
             'CREATE TABLE ir_attachment (id serial PRIMARY KEY, store_fname varchar, checksum varchar, file_size integer);'
             f"INSERT INTO ir_attachment (store_fname, checksum, file_size) VALUES (NULL, NULL, 0), {', '.join(rows)};"
             'CREATE TABLE sale_order (id serial PRIMARY KEY, name varchar, create_date timestamp);'
@@ -648,15 +704,40 @@ class PrepareCase(unittest.TestCase):
         self.bound = [LIVE, OTHER]
         self.bucket = FakeS3Transport(BUCKET_NAME, {**self.external, **LIVE_BUCKET_FILE})
         self.requests = []
-        self.release_paths = release.Paths(config_root=self.root / 'liwan-release', state_root=self.root / 'release-state')
+        self.release_paths = release.Paths(config_root=self.root / 'liwan-release', state_root=self.root / 'release-state', releases=self.root / 'releases')
+        self.checkout = self.release_paths.releases / COMMIT
+        self.removed_addons({'liwan_gone': '19.0.1.5.0', 'liwan_gone_too': '19.0.1.4.0'})
+        self.required = list(RELEASE_MODULES)  # what the catalog of the release installs in every workspace
+        self.serve()
         self.worked_on = [LIVE]  # the live databases whose copies the test runs a command for
         for patcher in (mock.patch.dict(os.environ, {LOCK_DIR_ENV: str(self.root / 'locks')}), self.patched_transport(self.transport),
-                        mock.patch.object(prepare, 'expected_modules', lambda: list(RELEASE_MODULES)),
+                        mock.patch.object(release_state, 'expected_modules', lambda: sorted(self.required)),
+                        mock.patch.object(release_state, 'ROOT', self.checkout),
                         mock.patch.object(release_state, 'Paths', lambda: self.release_paths)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(self.drop_copy, self.names.database)
         self.addCleanup(self.assert_the_host_was_left_alone)
+
+    def removed_addons(self, removed: object) -> None:
+        """The list of removed addons in the checkout of the release."""
+        path = self.checkout / release_state.REMOVED_ADDONS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'REMOVED_ADDONS = {removed!r}\n', encoding='utf-8')
+
+    def serve(self) -> None:
+        """The records a finished release leaves."""
+        config = self.release_paths.config_root / 'staging.env'
+        config.parent.mkdir(exist_ok=True)
+        config.write_text(''.join(f'{key}=x\n' for key in release.CONFIG_KEYS) + f'LIWAN_RELEASE_PROJECT={PROJECT}\n', encoding='utf-8')
+        config.chmod(0o600)
+        self.pool = self.release_paths.state_root / 'staging' / 'pools' / 'default'
+        shutil.rmtree(self.pool, ignore_errors=True)
+        (self.pool / 'state').mkdir(parents=True)
+        (self.pool / 'state' / 'served.json').write_text(json.dumps(
+            {'commit': COMMIT, 'ref': 'main', 'version': None, 'odooCommit': ODOO_COMMIT, 'at': NOW.isoformat()}), encoding='utf-8')
+        (self.pool / 'state' / 'release.env').write_text(f'LIWAN_IMAGE_TAG={COMMIT}\nODOO_COMMIT={ODOO_COMMIT}\n', encoding='utf-8')
+        (self.pool / 'current').symlink_to(self.checkout)
 
     def transport(self, request):
         self.requests.append((request.method, urlsplit(request.url).path))
@@ -676,6 +757,11 @@ class PrepareCase(unittest.TestCase):
             if argv[:2] == ['docker', 'rm']:
                 self.assertEqual(argv[:3], ['docker', 'rm', '--force'])
                 self.assertTrue(argv[3].startswith(own) and len(argv) == 4, argv)
+            elif 'config' in argv:
+                self.assertEqual(argv, [*compose, '--profile', '*', 'config', '--format', 'json'])
+            elif argv[len(compose):len(compose) + 2] == ['--file', '-']:
+                self.assertEqual(argv[len(compose) + 2:len(compose) + 9], ['run', '--rm', '--no-deps', '--pull', 'never', '-T', '--name'])
+                self.assertTrue(argv[len(compose) + 9].startswith(own), argv)
             elif argv[:2] != ['docker', 'ps']:
                 self.assertEqual(argv[:len(compose) + 5], [*compose, 'run', '--rm', '--no-deps', '-T', '--name'])
                 self.assertTrue(argv[len(compose) + 5].startswith(own), argv)
@@ -831,7 +917,7 @@ class TestPrepare(PrepareCase):
                                                        'artifact_captured_at', 'upgrade_required', 'accepted_codes', 'record_written')}, {
             'tenant': TENANT, 'database': LIVE, 'copy': f'liwan_copy_{hashlib.sha256(LIVE.encode()).hexdigest()[:16]}',
             'operator': 'operator-one', 'reason': 'the customer lost records', 'hostname': 'host-one', 'data_loss_window_seconds': 21600.0,
-            'artifact_captured_at': CAPTURED_AT.isoformat(), 'upgrade_required': [], 'accepted_codes': [], 'record_written': True})
+            'artifact_captured_at': CAPTURED_AT.isoformat(), 'upgrade_required': RELOAD, 'accepted_codes': [], 'record_written': True})
         self.assertEqual(record['counts'], {'attachment_objects': 2, 'external_objects': 0, 'external_objects_put_back': 0})
         self.assertEqual((record['checks']['missing_modules'], record['checks']['missing_attachment_files']), ([], 0))
         self.assertEqual(self.cluster.sql('postgres', f"SELECT datacl, datistemplate FROM pg_database WHERE datname = '{LIVE}'"), live)
@@ -874,11 +960,11 @@ class TestPrepare(PrepareCase):
 
     def test_an_older_artifact_is_built_and_says_what_its_upgrade_must_do(self):
         self.host.running_versions({**RUNNING, 'liwan_core': '19.0.2.0.0', 'liwan_hr': '19.0.1.0.0'})
-        with mock.patch.object(prepare, 'expected_modules', lambda: [*RELEASE_MODULES, 'liwan_hr']):
-            record = self.prepare()
+        self.required.append('liwan_hr')
+        record = self.prepare()
         self.assert_ready(record)
-        self.assertEqual(record['upgrade_required'], ['liwan_core', 'liwan_hr'])
-        self.assertEqual(self.copy().read_state().upgrade_required, ['liwan_core', 'liwan_hr'])
+        self.assertEqual(record['upgrade_required'], {**RELOAD, 'older': ['liwan_core'], 'missing': ['liwan_hr']})
+        self.assertEqual(asdict(self.copy().read_state().upgrade_required), record['upgrade_required'])
 
     def test_a_copy_that_lost_a_module_of_its_artifact_is_not_verified(self):
         self.host.after['restore-db'] = lambda: self.cluster.sql(
@@ -1014,14 +1100,33 @@ class TestPrepare(PrepareCase):
         ref = PinnedArtifact(TENANT, LIVE, 'hourly', STAMP, self.manifest_digest())
         self.assert_ready(self.prepare(captured_at=None, artifact_ref=ref))
 
-    def test_an_artifact_newer_than_the_running_code_or_unknown_to_it_is_refused(self):
-        for versions in ({**RUNNING, 'liwan_core': '19.0.1.9.0'}, {name: version for name, version in RUNNING.items() if name != 'liwan_api'},
-                         {**RUNNING, 'base': '19.0.1.2'}):
+    def test_an_artifact_its_upgrade_would_refuse_is_refused_before_a_database_exists(self):
+        without_api = {name: version for name, version in RUNNING.items() if name != 'liwan_api'}
+        for versions, code, said in (
+            ({**RUNNING, 'liwan_core': '19.0.1.9.0'}, 'artifact_newer', 'liwan_core 19.0.1.24.0 (running 19.0.1.9.0)'),
+            ({**RUNNING, 'base': '19.0.1.2'}, 'artifact_newer', 'base 19.0.1.3 (running 19.0.1.2)'),
+            ({**RUNNING, 'liwan_core': ['19.0.1.24.0', False]}, 'release_modules_inconsistent', 'liwan_core'), (without_api, 'release_modules_inconsistent', 'liwan_api'),
+        ):
             with self.subTest(versions=versions):
                 self.host.running_versions(versions)
-                error = self.assert_refused(ArtifactNewerError)
-                self.assertEqual(error.CODE, 'artifact_newer')
-        self.assertIn('base 19.0.1.3', str(error))
+                error = self.assert_refused(CodedRefusalError)
+                self.assertEqual(error.CODE, code)
+                self.assertIn(said, str(error))
+        self.required.remove('liwan_api')
+        self.removed_addons({})
+        self.assertEqual(self.assert_refused(CodedRefusalError).CODE, 'artifact_module_unknown')
+
+    def test_a_backup_without_a_tenant_profile_is_refused(self):
+        self.addCleanup(self.cluster.sql, LIVE, 'INSERT INTO liwan_tenant_profile DEFAULT VALUES', ODOO_RUNTIME_ROLE)
+        self.cluster.sql(LIVE, 'DELETE FROM liwan_tenant_profile', role=ODOO_RUNTIME_ROLE)
+        self.capture(self.store, NOW)
+        self.assertEqual(self.assert_refused(CodedRefusalError, captured_at=NOW.strftime(STAMP_FORMAT)).CODE, 'artifact_no_tenant_profile')
+
+    def test_a_host_that_does_not_prove_its_release_makes_no_copy(self):
+        (self.pool / 'state' / 'served.json').unlink()
+        self.assertEqual(self.assert_refused(CodedRefusalError).CODE, 'no_served_release')
+        self.assertEqual(self.assert_refused(CodedRefusalError, dry_run=True).CODE, 'no_served_release')
+        self.assertFalse(set(self.host.stages()) - {'writer-check'})
 
     def test_a_disk_without_room_is_refused_before_and_after_the_fetch(self):
         self.host.docker_free = [0]
@@ -1256,7 +1361,7 @@ class TestPrepare(PrepareCase):
         entrypoint = (REPO / 'deploy' / 'odoo' / 'entrypoint.sh').read_text(encoding='utf-8')
         for text in ('--addons-path=/opt/odoo/addons,/opt/liwan/addons,', '/opt/liwan/tools/oca_addons.py path --dest /opt/oca', '--odoo-root /opt/odoo'):
             self.assertIn(text, entrypoint)
-        self.assertIn('--addons-path=/opt/odoo/addons,/opt/liwan/addons,', module_versions.MODULE_VERSIONS_SCRIPT)
+        self.assertIn('--addons-path=/opt/odoo/addons,/opt/liwan/addons,', release_state.MODULES_SCRIPT)
 
 
 class TestPrepareWithABucket(PrepareCase):
@@ -1453,7 +1558,7 @@ class TestCommands(CommandCase):
         self.assertEqual(copy, {
             'tenant': TENANT, 'tenant_state': 'bound', 'orphan': False, 'database': LIVE, 'copy': self.names.database, 'state': 'ready',
             'source_backup': record['artifact'], 'captured_at': CAPTURED_AT.isoformat(), 'started_at': state.started_at, 'ready_at': state.ready_at,
-            'upgrade_required': [], 'upgrade': None, 'upgraded': None, 'parts': {'database': True, 'filestore': True, 'containers': 0, 'work_directory': 0}})
+            'upgrade_required': RELOAD, 'upgrade': None, 'upgraded': None, 'parts': {'database': True, 'filestore': True, 'containers': 0, 'work_directory': 0}})
         self.assertEqual(record['artifact']['captured_at'], STAMP)
         self.record_path.unlink()
         code, discarded, stderr = self.run_discard()
@@ -1465,7 +1570,7 @@ class TestCommands(CommandCase):
         self.assert_no_copy()
         self.assertEqual(self.run_status()['state'], 'none')
         docker = [entry['argv'] for entry in self.host.commands()]
-        self.assertEqual({argv[argv.index('run')] if 'run' in argv else argv[1] for argv in docker}, {'run', 'ps'})
+        self.assertEqual({argv[argv.index('run')] if 'run' in argv else argv[1] for argv in docker if 'config' not in argv}, {'run', 'ps'})
         self.assertFalse({'stop', 'restart', 'up', 'down', 'start', 'kill', 'create', '--force-recreate'} & {word for argv in docker for word in argv})
 
     def test_the_age_of_a_copy_counts_from_when_it_was_ready(self):
@@ -1485,7 +1590,8 @@ class TestCommands(CommandCase):
         self.assertEqual((code, record['report']['unavailable']), (0, {}))
         self.assertEqual(record['report']['tables'], {
             'ir_attachment': {'live': 3, 'copy': 3, 'created_since_capture': None},
-            'ir_module_module': {'live': 4, 'copy': 4, 'created_since_capture': None},
+            'ir_module_module': {'live': 5, 'copy': 5, 'created_since_capture': None},
+            'liwan_tenant_profile': {'live': 1, 'copy': 1, 'created_since_capture': None},
             'made_since': {'live': 1, 'copy': None, 'created_since_capture': None},
             'sale_order': {'live': 3, 'copy': 1, 'created_since_capture': 2},
             'sale_order_tag_rel': {'live': 3, 'copy': 2, 'created_since_capture': None}})
@@ -2066,30 +2172,23 @@ class TestCommands(CommandCase):
         self.assertEqual({copy['tenant'] for copy in self.run_status(None)}, {TENANT, OTHER_TENANT})
 
     def release_records(self, **records: dict | str) -> None:
-        """The release command set up on this host, with these records in the state of its one pool."""
-        config = self.release_paths.config_root / 'staging.env'
-        config.parent.mkdir(exist_ok=True)
-        config.write_text(''.join(f'{key}=x\n' for key in release.CONFIG_KEYS), encoding='utf-8')
-        config.chmod(0o600)
-        state = pools.plan(release.load_config(self.release_paths, 'staging'), 'staging', self.release_paths.state_root).owner_paths.state
-        shutil.rmtree(state, ignore_errors=True)
-        state.mkdir(parents=True)
+        """The served release of this host, with these records beside it in the state of its one pool."""
+        self.serve()
         for name, record in records.items():
-            (state / f'{name}.json').write_text(record if isinstance(record, str) else json.dumps(record), encoding='utf-8')
+            (self.pool / 'state' / f'{name}.json').write_text(record if isinstance(record, str) else json.dumps(record), encoding='utf-8')
 
     def test_a_release_that_is_unfinished_or_halted_keeps_a_prepare_out_and_no_discard(self):
         run = {'commit': 'c' * 40, 'ref': 'main', 'phase': 'upgrading', 'updatedAt': NOW.isoformat()}
         halted = {'commit': 'c' * 40, 'phase': 'upgrading', 'reason': 'upgrade_failed', 'at': NOW.isoformat()}
-        served = {'commit': 'b' * 40, 'ref': 'main', 'at': NOW.isoformat()}
         for records, said in (({'run': run}, 'staging (default: unfinished in phase upgrading)'), ({'halted': halted}, 'halted, upgrade_failed'),
                               ({'run': run, 'halted': halted}, 'halted, upgrade_failed')):
             with self.subTest(records=sorted(records)):
-                self.release_records(served=served, **records)
+                self.release_records(**records)
                 self.assert_changes_nothing(self.run_prepare, 75, 'release_in_progress', message=said)
                 self.assert_changes_nothing(lambda: self.run_prepare('--dry-run'), 75, 'release_in_progress')
-        self.release_records(served=served)
+        self.release_records()
         self.make_copy()
-        self.release_records(served=served, run=run)
+        self.release_records(run=run)
         self.assertEqual(self.run_discard()[0], 0)
 
     def test_a_release_record_that_says_nothing_is_still_a_record(self):

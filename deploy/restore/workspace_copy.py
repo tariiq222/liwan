@@ -18,7 +18,7 @@ import json
 import re
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING
@@ -40,6 +40,7 @@ from deploy.restore.record import (
     replacement_path,
     work_directories,
 )
+from deploy.restore.release_difference import Decision
 from deploy.restore.stack import (
     DB_SERVICE,
     STOPPED_STATES,
@@ -186,7 +187,7 @@ class CopyState:
     artifact: PinnedArtifact
     started_at: str
     ready_at: str | None = None
-    upgrade_required: list[str] = field(default_factory=list)
+    upgrade_required: Decision | None = None  # what `prepare` found its upgrade has to do; None before that and once it is done
     upgrade: UpgradeRun | None = None  # there exactly while the copy is `upgrading`
     upgraded: Upgraded | None = None
 
@@ -195,13 +196,16 @@ class CopyState:
         require(self.status in STATUSES and (self.ready_at is not None or self.status not in FINISHED_ONCE)
                 and (self.upgrade is not None) == (self.status == UPGRADING), 'the copy status is malformed')
         require(_is_moment(self.started_at) and (self.ready_at is None or _is_moment(self.ready_at)), 'the copy times are malformed')
-        require(isinstance(self.upgrade_required, list) and all(isinstance(name, str) for name in self.upgrade_required),
-                'the modules to upgrade are malformed')
 
     @property
     def comment(self) -> str:
         """The comment on the copy's database; hexadecimal digits in a fixed shape, so it needs no quoting."""
         return json.dumps({'liwan_restore': self.restore_id, 'manifest_sha256': self.artifact.manifest_sha256}, sort_keys=True)
+
+    @property
+    def loaded_by(self) -> tuple[str, str] | None:
+        """The release that upgraded this copy, None when none did."""
+        return self.upgraded and (self.upgraded.commit, self.upgraded.odoo_commit)
 
     def payload(self) -> dict[str, object]:
         return {'schema_version': STATE_SCHEMA_VERSION, **asdict(self)}
@@ -210,7 +214,7 @@ class CopyState:
     def from_payload(cls, payload: object) -> CopyState:
         require(isinstance(payload, dict) and payload.pop('schema_version', None) == STATE_SCHEMA_VERSION, 'the state is of another version')
         try:
-            parts = {name: kind(**payload[name]) for name, kind in (('upgrade', UpgradeRun), ('upgraded', Upgraded))
+            parts = {name: kind(**payload[name]) for name, kind in (('upgrade_required', Decision), ('upgrade', UpgradeRun), ('upgraded', Upgraded))
                      if payload.get(name) is not None}
             return cls(**{**payload, **parts, 'artifact': PinnedArtifact.from_payload(payload.get('artifact'))})
         except TypeError as error:
@@ -369,13 +373,13 @@ class WorkspaceCopy:
             if name.startswith(prefix) and state not in STOPPED_STATES and not name.startswith(
                     (f'{self.stack.runtime.project_name}{STATUS_CONTAINER_MARK}', f'{self.stack.runtime.project_name}{self.names.container_mark}')):
                 busy.add(DATABASE_PREFIX + name.removeprefix(prefix).partition('-')[0])
-        busy.update(self._server_writers())
+        busy.update(self._server_writers() - {self.names.database})
         if busy:
             raise RestoreBusyError(f'a helper of another copy may still be writing: {", ".join(sorted(busy))}; try again when it has ended, or remove '
                                    'that copy with discard --copy for the tenant `status` names')
 
     def _server_writers(self) -> set[str]:
-        """The other copies a server process works for."""
+        """The copies a server process works for."""
         try:
             writers = json.loads(self.stack.psql(WRITER_CHECK, POSTGRES_ADMIN_ROLE, 'postgres', WRITERS_SQL))
             readable = isinstance(writers, list) and all(isinstance(name, str) for name in writers)
@@ -383,7 +387,13 @@ class WorkspaceCopy:
             readable = False
         if not readable:
             raise RestoreStageError(WRITER_CHECK, 'unreadable_answer')
-        return set(writers) - {self.names.database}
+        return set(writers)
+
+    def may_be_written(self) -> bool:
+        """Whether a helper of this copy may still write into it, asked in the order of :meth:`require_no_other_writer`: a client that
+        lost its container can say that it ended, and a server process goes on with its statement after its client is gone.
+        """
+        return bool(self.containers()) or self.names.database in self._server_writers()
 
     def is_finished(self, state: CopyState) -> bool:
         """Whether this is a copy to keep. One without its database is not, whatever its state says: a removal that could not mark
