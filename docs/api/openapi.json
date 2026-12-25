@@ -157750,7 +157750,8 @@
           "refund_due",
           "delivery_unpaid",
           "charge_failed",
-          "charge_unknown"
+          "charge_unknown",
+          "owed_invoice_paid"
         ],
         "type": "string"
       },

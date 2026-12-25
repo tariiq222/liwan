@@ -8,7 +8,7 @@ what each fact means; nothing here judges a period, a grace day or a state of th
 on the Subscriptions side.
 """
 from odoo import Command, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 SUBSCRIPTION_MOVE = 'out_invoice'
 PAID_STATES = ('in_process', 'paid')
@@ -20,6 +20,11 @@ DIGITS = 6
 def period_label(due):
     """What ties an invoice to the one period it bills (``invoice_origin``)."""
     return f"{due['subscription'].reference} {due['period_start']}/{due['period_end']}"
+
+
+def awaited_until(cheque):
+    """The last day ``cheque`` is waited for: its maturity date, or its payment date when it has none."""
+    return cheque.liwan_cheque_maturity_date or cheque.date
 
 
 class AccountMove(models.Model):
@@ -101,6 +106,25 @@ class AccountMove(models.Model):
         self.ensure_one()
         return self.payment_state in SETTLED_STATES and any(self._liwan_money()) and not self._liwan_uncollected_cheques()
 
+    def _liwan_paid_beyond(self):
+        """Whether a payment that settled this invoice keeps money that settled nothing: part of it is open on the customer's
+        account."""
+        lines = self._liwan_money()[0].move_id.line_ids.filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted',
+        )
+        return any(line.amount_residual < 0 for line in lines)
+
+    def _liwan_covering_cheques(self):
+        """The uncollected cheques, past their date or not, that settled this invoice in full (a short cheque leaves it partly
+        paid and covers nothing), or None when the user may not read everything that settled it."""
+        try:
+            if self and not self._liwan_settlement_readable():
+                return None
+            covered = self.state == 'posted' and self.payment_state in SETTLED_STATES
+            return self._liwan_uncollected_cheques() if covered else self.env['account.payment']
+        except AccessError:
+            return None
+
     def _liwan_money_returned(self):
         """Whether this credit note was paid back to the customer by an outbound payment."""
         self.ensure_one()
@@ -170,11 +194,30 @@ class AccountMove(models.Model):
         for a cheque. Under REPEATABLE READ a cheque that clears at the same time as another cheque, the last payment, the
         posting of the invoice or the run does not see what the other does, and each would leave the report to the other:
         the lock is a real update, so one of them fails to serialize and its retry sees both.
+
+        An invoice that waits for its cheque pauses the clock of its subscription instead, under the same lock.
         """
         self.filtered(lambda move: move.move_type == SUBSCRIPTION_MOVE).liwan_subscription_id._liwan_lock()
         for move in self._liwan_subscription_invoices('posted').sorted('id'):
-            if move.payment_state in SETTLED_STATES and move._liwan_settlement_readable() and move._liwan_paid_by_money():
+            if move.payment_state not in SETTLED_STATES:
+                continue
+            if not move._liwan_settlement_readable():
+                move.liwan_subscription_id._liwan_ask_timers()
+            elif move._liwan_paid_by_money():
                 move._liwan_report_settled()
+            else:
+                move._liwan_pause_clock()
+
+    def _liwan_pause_clock(self):
+        """Refresh the clock that runs for this invoice, which waits for its cheque and whose settlement the user may read. The
+        clock of another period's invoice is left alone. A user who may not write the subscription is not refused: the
+        timers are asked to run now instead."""
+        self.ensure_one()
+        subscription = self.liwan_subscription_id._filtered_access('write')
+        if not subscription:
+            self.liwan_subscription_id._liwan_ask_timers()
+        elif subscription._liwan_unsettled_charge().invoice_id == self.id:
+            subscription._liwan_refresh_clock()
 
     def _liwan_settlement_readable(self):
         """Whether the user may read every entry that settled this invoice or one of its credit notes. A payer scoped to a
