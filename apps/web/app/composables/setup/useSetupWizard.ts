@@ -2,7 +2,7 @@ import { computed, watch, type ComputedRef } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { SETUP_STEP_KEYS, type SetupProgress, type SetupStepKey } from '@liwan/contracts'
 import { firstOpenStep, handledSteps, setupIsOpen } from './setupSteps'
-import { sessionCustomerCapabilities } from '../../utils/customerCapabilities'
+import { isVendorSupportSession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
 import { useSubscriptionApi } from '../useSubscription'
 
 export type SetupWizardView = 'welcome' | 'step' | 'complete'
@@ -153,6 +153,7 @@ export function useSetupCatalog(): {
   isSaas: ComputedRef<boolean>
   canRead: ComputedRef<boolean>
   canManage: ComputedRef<boolean>
+  vendorSupport: ComputedRef<boolean>
   catalog: ComputedRef<SetupCatalogPayload | null>
   subscription: ComputedRef<SetupSubscriptionSummary | null>
   plan: ComputedRef<SetupCatalogPlan | null>
@@ -170,6 +171,7 @@ export function useSetupCatalog(): {
   const canCommercial = (cap: string) => (capabilities.value as readonly string[]).includes(cap)
   const canRead = computed(() => isSaas.value && canCommercial('subscription.read'))
   const canManage = computed(() => isSaas.value && canCommercial('subscription.manage'))
+  const vendorSupport = computed(() => isVendorSupportSession(me.value))
 
   const query = useQuery({
     queryKey: computed(() => ['setup', 'commercial-catalog', me.value?.company.id ?? null, me.value?.id ?? null]),
@@ -205,6 +207,7 @@ export function useSetupCatalog(): {
     isSaas,
     canRead,
     canManage,
+    vendorSupport,
     catalog,
     subscription,
     plan,

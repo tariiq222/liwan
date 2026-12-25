@@ -150,6 +150,7 @@ function makeOrder(id: number, number: string, overrides: Partial<SalesOrder> = 
     }],
     actions: { edit: true, confirm: true, cancel: true, reopen: false, lock: false, unlock: false, duplicate: false, assign: false, send: false },
     resend_refused: false,
+    support_refused: false,
     ...overrides,
   }
 }

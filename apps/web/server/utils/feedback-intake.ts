@@ -4,7 +4,7 @@ import type { H3Event } from 'h3'
 import { createError, getHeader } from 'h3'
 import { HelpdeskRequestAnswerSchema, HelpdeskRequestSchema, type HelpdeskRequestAnswer, type Me, type RequestTypeCode } from '@liwan/contracts'
 import { z } from 'zod'
-import { sessionCustomerCapabilities } from '../../app/utils/customerCapabilities'
+import { isVendorSupportSession, maySendTeamRequest } from '../../app/utils/customerCapabilities'
 import { readSessionMe } from './sessionMe'
 import { tenantRequest } from './tenantRequest'
 import { UI_LOCALE_HEADER, uiLocaleHeaders } from './uiLocale'
@@ -127,12 +127,9 @@ export function parseFeedbackInput(raw: unknown): FeedbackInput {
   return fail(422, 'invalid', typeof field === 'string' ? field : undefined)
 }
 
-/** A plan change is for who may write the subscription (the root company's managers), a trial request for any account that
- * takes writes; feedback and problem reports are every signed-in user's. */
+/** Refuses a request kind the session may not send (`maySendTeamRequest` owns the rule); vendor support gets its own code. */
 export function assertMayRequest(requestType: RequestTypeCode, me: Me): void {
-  if (requestType === 'feedback' || requestType === 'issue') return
-  const allowed = requestType === 'app_trial' ? !me.read_only : sessionCustomerCapabilities(me).includes('subscription.manage')
-  if (!allowed) fail(403, 'forbidden')
+  if (!maySendTeamRequest(requestType, me)) fail(403, isVendorSupportSession(me) ? 'support_cannot_decide' : 'forbidden')
 }
 
 /** The sender as the intake accepts it, from the session. An account without a usable address is asked to add one; a name

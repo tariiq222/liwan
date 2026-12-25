@@ -1021,7 +1021,7 @@ async function handle(req, res) {
   if (method === 'GET' && path === '/api/v1/tags') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/settings/projects') return json(res, 200, SETTINGS)
   if (method === 'GET' && path === '/api/v1/settings/projects/create-defaults') {
-    return json(res, 200, { require_manager_on_create: SETTINGS.require_manager_on_create, require_end_date_on_create: SETTINGS.require_end_date_on_create, default_manager_id: 2 })
+    return json(res, 200, { require_manager_on_create: SETTINGS.require_manager_on_create, require_end_date_on_create: SETTINGS.require_end_date_on_create, default_completion_approval: SETTINGS.default_completion_approval, default_manager_id: 2 })
   }
   if (method === 'GET' && path === '/api/v1/project-charter/defaults') return json(res, 200, { currency: null })
   if (method === 'GET' && path === '/api/v1/project-charter/catalogs/types') {

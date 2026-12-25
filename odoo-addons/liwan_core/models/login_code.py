@@ -11,6 +11,7 @@ from odoo.exceptions import LockError
 from odoo.tools import SQL, escape_psql
 from odoo.tools.mail import email_split
 
+from .account_fence import ALL_FIELDS
 from .sms_gateway import SmsDeliveryError
 
 # Every limit of the sign-in code lives here, in one place, so no route repeats a number:
@@ -77,6 +78,7 @@ class LiwanLoginCodeQuota(models.Model):
     _name = 'liwan.login.code.quota'
     _description = 'LiwanOS Sign-in Code Quota'
     _liwan_scope = 'tenant'
+    _liwan_account_exempt = 'One lock row for the sends of the whole tenant; it names no account.'
 
     def _liwan_lock(self):
         self.ensure_one()
@@ -100,6 +102,8 @@ class LiwanLoginCode(models.Model):
     _description = 'LiwanOS Sign-in Code'
     _liwan_scope = 'tenant'
     _order = 'id desc'
+    _liwan_account_fields = ALL_FIELDS
+    _liwan_account_owner = 'user_id'
 
     user_id = fields.Many2one('res.users', required=True, ondelete='cascade', index=True)
     purpose = fields.Selection([(value, value.replace('_', ' ')) for value in PURPOSES], required=True, default='signin')

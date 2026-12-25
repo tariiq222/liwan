@@ -100,11 +100,13 @@ class LiwanPurchaseApprovalService(models.AbstractModel):
     @api.model
     def _liwan_approve(self, order_id, revision):
         """Approve the order at the stage the caller reviews; the last stage stamps it for its buyer to confirm."""
+        self.env['liwan.access.service']._liwan_require_decider()
         return self._liwan_decide(order_id, revision, 'approve', '')
 
     @api.model
     def _liwan_reject(self, order_id, revision, comment):
         """Reject the order with the required ``comment``: it is a draft again, and the reason is on it."""
+        self.env['liwan.access.service']._liwan_require_decider()
         return self._liwan_decide(order_id, revision, 'reject', comment)
 
     @api.model

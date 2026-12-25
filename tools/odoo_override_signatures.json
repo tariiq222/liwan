@@ -259,7 +259,7 @@
     {
       "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/ir_rule.py",
-      "line": 21,
+      "line": 24,
       "class": "IrRule",
       "model": "ir.rule",
       "method": "_compute_domain",
@@ -280,8 +280,27 @@
     },
     {
       "addon": "liwan_core",
+      "file": "odoo-addons/liwan_core/models/res_partner.py",
+      "line": 120,
+      "class": "LiwanPartnerMerge",
+      "model": "base.partner.merge.automatic.wizard",
+      "method": "_merge",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/wizard/base_partner_merge.py",
+          "line": 410,
+          "class": "BasePartnerMergeAutomaticWizard",
+          "decorators": [],
+          "params": "self, partner_ids, dst_partner ~ None, extra_checks ~ True",
+          "body_sha256": "1631356d5008ebda"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_users.py",
-      "line": 71,
+      "line": 77,
       "class": "LiwanResUsers",
       "model": "res.users",
       "method": "_check_at_least_one_administrator",
@@ -302,7 +321,7 @@
     {
       "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_users.py",
-      "line": 136,
+      "line": 168,
       "class": "LiwanResUsers",
       "model": "res.users",
       "method": "_get_session_token_fields",
@@ -339,7 +358,7 @@
     {
       "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_users.py",
-      "line": 139,
+      "line": 171,
       "class": "LiwanResUsers",
       "model": "res.users",
       "method": "_mfa_type",
@@ -376,7 +395,7 @@
     {
       "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_users.py",
-      "line": 148,
+      "line": 180,
       "class": "LiwanResUsers",
       "model": "res.users",
       "method": "_mfa_url",
@@ -413,7 +432,7 @@
     {
       "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_users.py",
-      "line": 152,
+      "line": 184,
       "class": "LiwanResUsers",
       "model": "res.users",
       "method": "_rpc_api_keys_only",
@@ -1414,7 +1433,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 93,
+      "line": 107,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_search",
@@ -1446,7 +1465,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 129,
+      "line": 143,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_has_field_access",
@@ -1476,7 +1495,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 440,
+      "line": 456,
       "class": "LiwanHrEmployeePublic",
       "model": "hr.employee.public",
       "method": "_search",
@@ -1512,6 +1531,44 @@
           ],
           "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "bb9ea6b7945cef2b"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/leave_approver_recipients.py",
+      "line": 15,
+      "class": "HrLeave",
+      "model": "hr.leave",
+      "method": "_get_responsible_for_approval",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/hr_leave.py",
+          "line": 1500,
+          "class": "HrLeave",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c4d036b4d548aece"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/leave_approver_recipients.py",
+      "line": 37,
+      "class": "HrLeaveAllocation",
+      "model": "hr.leave.allocation",
+      "method": "_get_responsible_for_approval",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/hr_leave_allocation.py",
+          "line": 1026,
+          "class": "HrLeaveAllocation",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c4d036b4d548aece"
         }
       ]
     },
@@ -2777,7 +2834,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/res_users.py",
-      "line": 100,
+      "line": 104,
       "class": "LiwanPlatformResUsers",
       "model": "res.users",
       "method": "_login",
@@ -2906,7 +2963,7 @@
     {
       "addon": "liwan_pmo",
       "file": "odoo-addons/liwan_pmo/models/project_task.py",
-      "line": 638,
+      "line": 644,
       "class": "ProjectTask",
       "model": "project.task",
       "method": "_message_post_after_hook",
@@ -3039,7 +3096,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 148,
+      "line": 174,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_get_order_lines_to_report",
@@ -3058,7 +3115,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 266,
+      "line": 296,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",

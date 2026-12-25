@@ -82484,6 +82484,9 @@
             "minimum": 0,
             "type": "number"
           },
+          "can_confirm": {
+            "type": "boolean"
+          },
           "case": {
             "enum": [
               "termination",
@@ -82581,7 +82584,8 @@
           "open_deductions",
           "total",
           "currency",
-          "state"
+          "state",
+          "can_confirm"
         ],
         "type": "object"
       },
@@ -126832,6 +126836,9 @@
             },
             "type": "array"
           },
+          "can_confirm": {
+            "type": "boolean"
+          },
           "can_edit": {
             "type": "boolean"
           },
@@ -127763,6 +127770,7 @@
           "meeting_url",
           "can_edit",
           "can_manage",
+          "can_confirm",
           "secretary",
           "attendees",
           "resolutions",
@@ -140793,10 +140801,24 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "default_completion_approval": {
+            "enum": [
+              "none",
+              "project_manager"
+            ],
+            "type": "string"
+          },
           "default_manager_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "require_end_date_on_create": {
             "type": "boolean"
@@ -140808,6 +140830,7 @@
         "required": [
           "require_manager_on_create",
           "require_end_date_on_create",
+          "default_completion_approval",
           "default_manager_id"
         ],
         "type": "object"
@@ -150182,6 +150205,9 @@
             ],
             "type": "string"
           },
+          "support_refused": {
+            "type": "boolean"
+          },
           "terms": {
             "type": "string"
           },
@@ -150225,6 +150251,7 @@
           "lines",
           "actions",
           "resend_refused",
+          "support_refused",
           "warnings"
         ],
         "type": "object"
@@ -152488,6 +152515,9 @@
             ],
             "type": "string"
           },
+          "support_refused": {
+            "type": "boolean"
+          },
           "terms": {
             "type": "string"
           },
@@ -152522,7 +152552,8 @@
           "amount_total",
           "lines",
           "actions",
-          "resend_refused"
+          "resend_refused",
+          "support_refused"
         ],
         "type": "object"
       },

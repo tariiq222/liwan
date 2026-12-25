@@ -3,7 +3,7 @@ from odoo import SUPERUSER_ID, Command, api
 
 
 def migrate(cr, version):
-    """Vendor support is closed by default: drop the manager group it was implied to hold.
+    """Vendor support holds capability groups, never a manager group: drop the one it was implied to hold.
 
     Removing a group link from XML never unlinks an existing one, so it is removed here.
     """

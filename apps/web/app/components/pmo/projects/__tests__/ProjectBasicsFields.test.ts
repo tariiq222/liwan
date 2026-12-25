@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { defineComponent, h } from 'vue'
 import { describe, expect, it } from 'vitest'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 const filename=resolve(import.meta.dirname,'../ProjectBasicsFields.vue')
@@ -15,5 +16,11 @@ describe('core project fields',()=>{
  it('shows a company-required end date without opening optional details',async()=>{
   const html=await renderShared(filename,{modelValue:draft,requireEndDate:true})
   expect(html).toContain('project-create-end-date')
+ })
+ it('offers only people who may decide where the manager decides completion',async()=>{
+  const picker=defineComponent({props:{deciders:Boolean},setup:props=>()=>h('span',`deciders:${props.deciders}`)})
+  const render=(managerDecides:boolean)=>renderShared(filename,{modelValue:{...draft,user_id:null},requireManager:true,managerDecides},{},{stubs:{SharedPersonPicker:picker}})
+  expect(await render(true)).toContain('deciders:true')
+  expect(await render(false)).toContain('deciders:false')
  })
 })

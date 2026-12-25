@@ -184,10 +184,13 @@ class LiwanHrIrRule(models.Model):
         the first of two approvals, when its approval mode asks the manager for it, and a request the caller decided.
         A relationship lends no write in a descendant company, so a manager decides a branch's requests while working
         in that branch. ``not any!`` also sees a workflow request the caller cannot read, so a governed leave never
-        matches.
+        matches. Vendor support decides none, whoever names it.
         """
+        service = self.env['liwan.access.service']
+        if not service._liwan_may_decide():
+            return Domain.FALSE
         company = self.env.company
-        companies = self.env['liwan.access.service']._liwan_operation_capability_company_ids('hr.leave.read')
+        companies = service._liwan_operation_capability_company_ids('hr.leave.read')
         decided = Domain('liwan_manager_decider_id', '=', self.env.uid) & Domain('company_id', 'in', companies)
         waiting = Domain.FALSE
         if (company.id in companies

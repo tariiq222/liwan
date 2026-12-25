@@ -209,7 +209,7 @@ function eosEstimate(leaver, url) {
   return { employee: leaver.employee, start_date: '2023-12-01', end_date: url.searchParams.get('date') ?? leaver.date, ...figuresOfCase }
 }
 
-const settlementOf = (leaver, saved) => ({ id: leaver.employee.id + 50, employee: leaver.employee, departure_date: saved.state === 'confirmed' ? leaver.date : null, departure_mismatch: false, state: saved.state, ...eosFigures(leaver, saved.case, saved.openDeductions) })
+const settlementOf = (leaver, saved) => ({ id: leaver.employee.id + 50, employee: leaver.employee, departure_date: saved.state === 'confirmed' ? leaver.date : null, departure_mismatch: false, state: saved.state, can_confirm: saved.state === 'draft', ...eosFigures(leaver, saved.case, saved.openDeductions) })
 
 export function hrPayrollPreviewData(route, url) {
   const eos = eosRoute.exec(route)

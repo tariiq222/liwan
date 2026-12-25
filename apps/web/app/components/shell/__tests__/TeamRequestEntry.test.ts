@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as contracts from '@liwan/contracts'
+import * as customerCapabilities from '../../../utils/customerCapabilities'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
 
@@ -48,7 +49,8 @@ function mountEntry(options: Options = {}) {
   const submit = vi.fn(async () => undefined)
   const answer = Vue.ref<unknown>(null)
   const reset = vi.fn(() => { answer.value = null })
-  const user = options.user === undefined ? { read_only: false, platform: { is_demo: false } } : options.user
+  const capabilities = options.manages === false ? [] : ['settings.branding.manage']
+  const user = options.user === undefined ? { read_only: false, is_root_company: true, capabilities, platform: { is_demo: false } } : options.user
   const me = Vue.ref(user)
   const matchedRouteKey = Symbol('matched-route')
   const listeners = new Map<string, (event: unknown) => void>()
@@ -96,7 +98,7 @@ function mountEntry(options: Options = {}) {
         errorMessage: Vue.ref(options.errorMessage ?? null),
       }),
     },
-    '@/composables/useSubscription': { useCustomerCapabilities: () => ({ can: (capability: string) => capability === 'subscription.manage' && (options.manages ?? true) }) },
+    '@/utils/customerCapabilities': customerCapabilities,
     '@/components/account/FeedbackReceipt.vue': { __esModule: true, default: loadShared(receipt, { stubs, globals }) },
   }
   const Component = loadShared(entry, { messages, stubs, modules, globals, routePath: '/crm/leads' })
@@ -121,6 +123,7 @@ function mountEntry(options: Options = {}) {
 }
 
 const subscription = ['subscription_change', 'subscription_cancel']
+const support = { role: 'vendor', read_only: false, is_root_company: true, capabilities: ['settings.branding.manage', 'access.roles.manage'] }
 
 describe('TeamRequestEntry', () => {
   afterEach(() => { vi.unstubAllGlobals() })
@@ -131,6 +134,8 @@ describe('TeamRequestEntry', () => {
     ['no session', { user: null }],
     ['a trial for a read-only account', { user: { read_only: true } }],
     ['a plan change without subscription.manage', { kinds: subscription, manages: false }],
+    ['a trial for vendor support', { user: support }],
+    ['a plan change for vendor support', { kinds: subscription, user: support }],
   ] as [string, Options][])('renders nothing for %s', (_name, options) => {
     expect(mountEntry(options).byId('team-request')).toBeUndefined()
   })
