@@ -647,7 +647,9 @@ healthcare and education, zero rated, exports, exempt, total sales; standard rat
 exempt purchases, total purchases; the VAT due, corrections, carried-forward credit and the net VAT) with a `base` and/or
 a `tax` column. LiwanOS reads the definition `l10n_sa.tax_report_vat_filing` that the Saudi localisation ships as data (the
 engine that evaluates it is Enterprise) and applies its rule: a tag box is the balance of the posted items that carry the
-tag, negated when the formula starts with a minus; a total box adds and subtracts boxes by code. A tax therefore lands in
+tag, negated when the formula starts with a minus; a total box adds and subtracts boxes by code. Stock ships box 2 without the
+minus of the other sales boxes, so LiwanOS negates that box itself until stock is corrected
+([local workarounds](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo)). A tax therefore lands in
 the box its tax tags name, which a company must check for any custom tax it adds. `GET /reports/vat-return/items?code&column`
 lists the journal items behind one column of one box (entry, type, account, partner, balance and contribution), so every
 figure opens down to the documents. The answer is `status: draft_for_review` and `filed: false`: LiwanOS prepares the figures,
