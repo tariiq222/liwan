@@ -52,11 +52,11 @@ class CommittedTurnsCase(CommittedCustomerCase):
         forget()
         self.addCleanup(forget)
 
-    def job(self, xmlid):
-        """One job of the cron with time for two rows: Odoo calls the run twice and each call has time for one. The status and
-        the ids it visited."""
+    def job(self, xmlid, seconds=0):
+        """One job of the cron with time for two rows: Odoo calls the run twice and each call has time for one. With
+        ``seconds`` one call has time for every row. The status and the ids it visited."""
         before = len(self.visits)
-        with patch.object(ir_cron, 'MIN_TIME_PER_JOB', 0), patch.object(ir_cron, 'MIN_RUNS_PER_JOB', 2), \
+        with patch.object(ir_cron, 'MIN_TIME_PER_JOB', seconds), patch.object(ir_cron, 'MIN_RUNS_PER_JOB', 2), \
                 self.registry.cursor() as cursor:
             Cron = self.registry['ir.cron']
             status = Cron._run_job(Cron._acquire_one_job(cursor, self.env.ref(xmlid).id, include_not_ready=True))

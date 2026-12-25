@@ -165,3 +165,50 @@ class TestTurnsAcrossCronCalls(CommittedTurnsCase):
             subscription = api.Environment(cursor, SUPERUSER_ID, self.context)['liwan.subscription'].browse(self.ids[0])
             subscription._liwan_apply_delivery('failed', datetime.now(timezone.utc) + timedelta(seconds=1))
         self.assertEqual(self.job(TIMERS_CRON), ('partially done', [self.ids[0], self.ids[2]]))
+
+    def end_two_rows(self):
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, self.context)
+            for subscription in env['liwan.subscription'].browse(self.ids[:2]):
+                subscription._liwan_end('over')
+
+    def visit_ended_rows_first(self, during):
+        """One job with time for all; ``during`` runs inside the visit of the second ended row, which is visited without its
+        lock."""
+        case = self
+        send = type(self.env['liwan.subscription'])._liwan_send_ended_notices
+        disturb = [during]
+
+        def send_ended_notices(record):
+            case.visits.append(record.id)
+            send(record)
+            if record.id == case.ids[1] and disturb:
+                disturb[0](record)
+
+        self.patch(type(self.env['liwan.subscription']), '_liwan_send_ended_notices', send_ended_notices)
+        self.assertEqual(self.job(TIMERS_CRON, seconds=60), ('fully done', self.ids))
+        disturb.clear()
+
+    def assert_the_second_row_waits_first(self):
+        with self.registry.cursor() as cursor:
+            cursor.execute('SELECT timers_visited_at FROM liwan_subscription WHERE id = %s', [self.ids[1]])
+            self.assertIsNone(cursor.fetchone()[0])
+        self.assertEqual(self.job(TIMERS_CRON), ('partially done', [self.ids[1], self.ids[0]]))
+
+    def test_an_ended_row_changed_during_its_visit_keeps_its_place(self):
+        def change(record):
+            with self.registry.cursor() as cursor:
+                cursor.execute('UPDATE liwan_subscription SET write_date = write_date WHERE id = %s', [record.id])
+
+        self.end_two_rows()
+        self.visit_ended_rows_first(change)
+        self.assert_the_second_row_waits_first()
+
+    def test_an_ended_row_held_during_its_stamp_keeps_its_place(self):
+        def fail_fast(record):
+            record.env.cr.execute("SET LOCAL lock_timeout = '2s'")
+
+        self.end_two_rows()
+        with self.held(self.ids[1]):
+            self.visit_ended_rows_first(fail_fast)
+        self.assert_the_second_row_waits_first()
