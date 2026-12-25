@@ -484,7 +484,12 @@ number, the entry waits until that one is dropped, and by itself it fails nothin
 One case ends a release, before anything stops: something that cannot be removed at a name the release needs. That is a copy that is there and cannot be dropped, or anything
 but a folder (a link, a file) at a `<filestore>.pre`, recorded or not. Something else at such a name, a folder or a database, is left alone by `prepare` and replaced by the snapshot of that release.
 
-**Who acts.** Always the operator of the host. No alert is sent: read the log of the unit, the log of the release, or `status`.
+**Who is told.** The owner, once, when a copy enters the list: a `check_failed` alert of the check `kept_copies` at the end of the `run` or prune that listed it, one for all the copies that entered in that command. It
+names the environment, the pool, how many copies and their ids (the first 20). An entry gets the field `announced` once a channel delivered the alert, and is not told again. A failed delivery is logged and
+changes neither the list nor the result of the command. What a killed command or a failed delivery left untold is told by the next `run` or prune, so a command killed between the delivery and the
+field repeats one alert. An alert that one of two channels delivered counts as told; the log names the other channel.
+
+**Who acts.** Always the operator of the host: the log of the unit, the log of the release and `status` say what to do.
 
 | Case | What to do |
 | --- | --- |
@@ -1014,7 +1019,7 @@ the permit without listing the state.
 | `run.json` | the unfinished run and its phase; every write is synced before the run acts on it |
 | `failed.json` | the candidate that failed after the stop or in the worker drain; the same commit is answered `nothing to do` (exit 3) until the candidate changes or `rollback` clears it |
 | `grace.json` | the pre-upgrade snapshots kept after the last commit and how to restore them, until their grace period ends ("The snapshot grace period"); read by `status`, `prune-snapshots`, `emergency-restore` and the prune |
-| `unsettled-copies.json` | the copies of earlier releases that were neither dropped nor shown to be gone ("A copy that is not settled"); there only while it holds one |
+| `unsettled-copies.json` | the copies of earlier releases that were neither dropped nor shown to be gone ("A copy that is not settled"), each with the time the owner was told; there only while it holds one |
 | `settled-copies/<id>.<UTC time>.json` | what `settle-copy` recorded; never removed by the release |
 | `halted.json` | set when a rollback failed, the first deploy failed or an unsupported run journal was found; no run proceeds while it exists |
 | `maintenance/active` | this pool's maintenance marker (mode 0644 in a 0755 directory), mounted read-only by its own render at `/srv/liwan-maintenance`: while it exists the pool's edge answers every site with the maintenance 503 ("The fence during a release") |

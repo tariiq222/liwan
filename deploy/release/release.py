@@ -226,6 +226,8 @@ CONTROL_ENV_KEY = 'LIWAN_CONTROL_ENV_FILE'
 PLATFORM_ALLOWLIST_KEY = 'PLATFORM_API_ALLOWED_ADDRESSES'
 IPV4_MAPPED = ipaddress.ip_network('::ffff:0:0/96')  # an IPv4 caller matches a range of the allowlist that holds its mapped form
 ALERT_REASON_PREFIX = 'alerts: '  # how deploy/alerts.py starts the reason it writes to stderr
+ALERT_DELIVERED = '"delivered": true'  # what its report says of a channel that delivered, also when another one failed
+KEPT_COPIES_CHECK = 'kept_copies'  # the check a `check_failed` alert names for the copies that are not settled
 BACKUP_COPIES = 3  # the encrypted capture stages a dump, a plain tar and a ciphertext under the work root
 DISK_MARGIN = 1.5  # free space must cover every snapshot (database plus filestore) with half again as much
 # Each release renders its own stack: `python3 -B -m deploy.stack.render bundle` run inside its checkout writes the files and the
@@ -483,6 +485,7 @@ class Releaser:
         self.source: Source | None = None
         self.bundles: dict = {}
         self.hold: backup_lock.ReleaseHold | None = None  # taken at the start of `captured`, dropped at `opened` or on any exit
+        self.owes_alert = False  # set by the two commands that list copies: their end tells the owner of those that entered
 
     def run_command(self, argv: list[str], *, env: dict | None = None, **options) -> tuple[int, str]:
         """Every subprocess gets an explicit environment: a call that names none gets ``child_env``, which holds no token."""
@@ -505,6 +508,7 @@ class Releaser:
 
     # --- results and state files -----------------------------------------------------------------------
     def finish(self, code: int, result: str) -> int:
+        self.announce_unsettled()
         self.log(f'RESULT: {result}')
         return code
 
@@ -630,6 +634,7 @@ class Releaser:
         pools.require_platform(self.plan.image_set(self.pool.id), self.platform, self.pool.id)
 
     def run(self) -> int:
+        self.owes_alert = True
         tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag)
         credential = Credential.from_environment(self.environ)
         self.set_platform()
@@ -929,13 +934,16 @@ class Releaser:
         self.alert(event, run['commit'], phase, reason)
 
     def alert(self, event: str, commit: str, phase: str, reason: str) -> None:
-        code, output = self.run_command(['python3', '-B', str(ROOT / 'deploy/alerts.py'), event, '--environment',
-                                    self.environment, '--release', commit, '--phase', phase, '--reason', reason],
-                                   env=self.child_env, check=False)
+        self.send_alert(event, '--environment', self.environment, '--release', commit, '--phase', phase, '--reason', reason)
+
+    def send_alert(self, event: str, *options: str) -> bool:
+        """Whether a channel delivered the alert; one that did not is logged with the reason alerts gave."""
+        code, output = self.run_command(['python3', '-B', str(ROOT / 'deploy/alerts.py'), event, *options], env=self.child_env, check=False)
         if code != 0:
             reasons = [line.removeprefix(ALERT_REASON_PREFIX) for line in output.splitlines()
                        if line.startswith(ALERT_REASON_PREFIX)]
             self.log(f'alert {event} was not delivered (exit {code})' + (f': {reasons[-1]}' if reasons else ''))
+        return code == EXIT_OK or ALERT_DELIVERED in output
 
     # --- steps -----------------------------------------------------------------------------------------
     def checkout(self, commit: str) -> Path:
@@ -2620,6 +2628,22 @@ class Releaser:
         entries = kept_copies.with_outcome(self.unsettled(), copies, [stayed.copy for stayed in left], now())
         kept_copies.write_list(self.pool.unsettled, entries)
 
+    def announce_unsettled(self) -> None:
+        """Tell the owner of the copies that entered the list, once: one alert at the end of the command, before its RESULT line. An
+        entry is marked only after a delivery, so what a killed command or a failed delivery left untold is told by the next one.
+        Nothing here changes how the command ends."""
+        if not self.owes_alert:
+            return
+        self.owes_alert = False
+        try:
+            entries = self.unsettled()
+            entered = [entry for entry in entries if entry.announced is None]
+            if entered and self.send_alert('check_failed', '--check', KEPT_COPIES_CHECK, '--target', f'{self.environment} pool {self.pool.id}',
+                                           '--reason', kept_copies.alert_reason(entered)):
+                kept_copies.write_list(self.pool.unsettled, kept_copies.with_announced(entries, now()))
+        except (ReleaseError, OSError, ValueError) as error:
+            self.log(f'the alert for the unsettled copies was not sent or not recorded ({nameless_cause(error)}); the next command tries again')
+
     def claimed(self) -> frozenset:
         """The things ``grace.json`` and ``run.json`` name. A freed inode number is given to the next folder, so an old entry of the list
         can match a newer valid copy."""
@@ -3328,6 +3352,7 @@ class Releaser:
     def prune_snapshots(self) -> int:
         """The command of the hourly timer, and of an operator: drop the kept snapshots of a committed release once their grace
         period has ended. An unfinished run is a refusal even when nothing has expired, so the unit shows failed until it ends."""
+        self.owes_alert = True
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()
         unfinished = self.read_run()
@@ -3590,6 +3615,7 @@ def run_pools(releasers: list[Releaser]) -> int:
                 code = releaser.run()
             finally:
                 releaser.release_hold()
+                releaser.announce_unsettled()  # for a run that ended by an error, before main logs its RESULT line
         if code != EXIT_OK:
             return code
     return code
@@ -3696,6 +3722,7 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
                     return operation()
                 finally:
                     releaser.release_hold()
+                    releaser.announce_unsettled()  # as in run_pools
     except ReleaseError as error:
         if error.detail:
             log(error.detail)

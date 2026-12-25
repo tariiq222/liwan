@@ -1254,8 +1254,8 @@ recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections 
 stuck queues, stuck crons, gateway (Paymob or Moyasar) checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
-values the owner provides. The hourly prune of the copies a release keeps sends none of them: its unit fails, and
-[A copy that is not settled](release/README.md#a-copy-that-is-not-settled) says who acts.
+values the owner provides. A release or the hourly prune sends one `check_failed` (`kept_copies`) when a copy a release kept can neither be dropped nor
+shown to be gone; [A copy that is not settled](release/README.md#a-copy-that-is-not-settled) says who acts.
 
 The measuring checks (`tls_expiring`, `inodes_high`, `db_connections_high`, and `queue_stuck`,
 `cron_stuck`, `checkout_unresolved` per tenant, and `database_unbound` once) are run together by
