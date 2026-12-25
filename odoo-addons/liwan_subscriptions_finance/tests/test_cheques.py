@@ -265,7 +265,7 @@ class TestChequeAndTheRun(ChequeCase):
         self.assertEqual((charge.settlement, subscription.paid_until), ('paid', paid_until))
         self.assert_paid_once(subscription, invoice)
 
-    def test_a_cheque_collected_after_the_end_is_stamped_for_a_refund_and_a_bounced_one_leaves_its_invoice_open(self):
+    def test_a_cheque_collected_after_the_end_settles_its_period_and_a_bounced_one_leaves_its_invoice_open(self):
         collected, invoice = self.billed()
         self.today = self.START
         returned, unpaid = self.billed()
@@ -275,7 +275,8 @@ class TestChequeAndTheRun(ChequeCase):
         self.run_billing()
         self.assertEqual((invoice.state, unpaid.state), ('posted', 'posted'))
         self.collect(cheque)
-        self.assertEqual((collected.status, collected.charge_ids.paid_on_ended), ('ended', True))
+        charge = collected.charge_ids
+        self.assertEqual((collected.status, charge.settlement, charge.paid_on_ended, collected.refund_due_at), ('ended', 'paid', False, False))
         self.bounce(bad)
         self.run_billing()
         # The cheque paused the grace, so the invoice of the served period stays a receivable.
