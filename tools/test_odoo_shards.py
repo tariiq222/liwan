@@ -81,12 +81,12 @@ class ShardCountTest(unittest.TestCase):
                  10 * total: odoo_shards.SHARD_COUNT}
         for weight, count in cases.items():
             with self.subTest(weight=weight):
-                self.assertEqual(odoo_shards.shard_count_for(weight, total), count)
+                self.assertEqual(odoo_shards.shard_count_for(weight, total, odoo_shards.SHARD_COUNT), count)
 
     def test_a_small_change_gets_few_shards(self):
         total = sum(odoo_shards.weight(m) for m in odoo_shards.release_modules())
-        self.assertEqual(odoo_shards.shard_count_for(total // 12, total), 1)
-        self.assertLessEqual(odoo_shards.shard_count_for(total // 4, total), 2)
+        self.assertEqual(odoo_shards.shard_count_for(total // 12, total, odoo_shards.SHARD_COUNT), 1)
+        self.assertLessEqual(odoo_shards.shard_count_for(total // 4, total, odoo_shards.SHARD_COUNT), 3)
 
     def test_a_module_that_is_split_gets_more_than_one_shard(self):
         self.assertGreater(len(odoo_shards.shard_numbers(['liwan_finance'])), 1)
@@ -363,15 +363,22 @@ class PlanningUnitsTest(unittest.TestCase):
     def test_a_module_with_one_test_file_stays_whole(self):
         self.assertEqual(odoo_shards.planning_units(['light'], 3, self.addons), {('light',): 2})
 
-    def test_a_module_without_meaningful_file_weights_stays_whole(self):
-        with mock.patch.object(odoo_shards, 'WHOLE_MODULES', frozenset({'heavy'})):
-            self.assertEqual(self.units(2), {('heavy',): 12, ('light',): 2})
+    def test_a_module_is_cut_further_while_a_group_of_files_is_above_the_target(self):
+        self.add_module('even', {'test_a.py': 5, 'test_b.py': 5, 'test_c.py': 5})
+        self.assertEqual(odoo_shards.module_units('even', 8, self.addons), {
+            ('even/tests/test_a.py',): 5, ('even/tests/test_b.py',): 5, ('even/tests/test_c.py',): 5})
 
-    def test_liwan_inventory_sales_stays_whole_above_the_mean(self):
-        modules = ['liwan_inventory_sales', 'liwan_hr']
-        inventory_sales = odoo_shards.weight('liwan_inventory_sales')
-        self.assertGreater(inventory_sales, sum(map(odoo_shards.weight, modules)) / 2)
-        self.assertEqual(odoo_shards.plan(2, modules), [['liwan_inventory_sales'], ['liwan_hr']])
+    def test_a_file_heavier_than_the_target_is_a_group_of_its_own(self):
+        self.assertEqual(odoo_shards.module_units('heavy', 5, self.addons), {
+            ('heavy/tests/test_a.py',): 6, ('heavy/tests/test_b.py', 'heavy/tests/test_empty.py'): 4,
+            ('heavy/tests/test_c.py',): 3})
+
+    def test_a_new_test_file_joins_a_shard_without_being_listed(self):
+        def planned():
+            return sorted(unit for group in self.units(2) for unit in group)
+        before = planned()
+        (self.addons / 'heavy/tests/test_new.py').write_text('class T(Case):\n    def test_new(self): pass\n')
+        self.assertEqual(planned(), sorted([*before, 'heavy/tests/test_new.py']))
 
     def test_a_split_module_that_does_not_import_all_tests_is_refused(self):
         for text in ('from . import test_a\n', '# import_all_tests(__name__)\n'):
@@ -440,11 +447,8 @@ class CostFactorTest(unittest.TestCase):
     def test_every_factor_names_a_tested_module(self):
         self.assertLessEqual(set(odoo_shards.COST_FACTOR), set(odoo_shards.tested_modules()))
 
-    def test_every_whole_module_is_a_tested_module(self):
-        self.assertLessEqual(odoo_shards.WHOLE_MODULES, set(odoo_shards.tested_modules()))
-
     def test_no_shard_outweighs_the_mean_by_more_than_fifteen_percent(self):
-        for count in (4, 6):
+        for count in (4, odoo_shards.SHARD_COUNT):
             with self.subTest(count=count):
                 weights = [odoo_shards.shard_weight(shard) for shard in odoo_shards.plan(count)]
                 self.assertLessEqual(max(weights), 1.15 * sum(weights) / count)
@@ -453,6 +457,36 @@ class CostFactorTest(unittest.TestCase):
         heaviest = {'liwan_finance', 'liwan_hr', 'liwan_pmo'}
         homes = [shard for shard in odoo_shards.plan(odoo_shards.SHARD_COUNT) if heaviest & modules_of(shard)]
         self.assertGreaterEqual(len(homes), 2)
+
+
+class RerunSuitesTest(unittest.TestCase):
+    """The files that generate their classes from other modules' suites, whose tests the static count cannot see."""
+
+    def test_a_rerun_file_counts_the_tests_of_its_suites(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name, count in {'again/tests/test_modes_a.py': 1, 'again/tests/test_other.py': 2,
+                                'suite/tests/test_x.py': 3, 'suite/tests/test_y.py': 4}.items():
+                path = Path(root) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('class T(Case):\n' + ''.join('    def test_%d(self): pass\n' % n for n in range(count)))
+            with mock.patch.object(odoo_shards, 'RERUN_SUITES', {'again/tests/test_modes_*.py': ('suite',)}):
+                tests = Path(root) / 'again/tests'
+                self.assertEqual(odoo_shards.files_weight('again', [tests / 'test_modes_a.py']), 1 + 3 + 4)
+                self.assertEqual(odoo_shards.files_weight('again', [tests / 'test_other.py']), 2)
+
+    def test_the_patterns_name_exactly_the_files_that_generate_a_suite(self):
+        generating = {'%s/tests/%s' % (path.parents[1].name, path.name) for path in odoo_shards.ADDONS.glob('*/tests/test_*.py')
+                      if 'generate(globals(),' in path.read_text(encoding='utf-8')}
+        named = {'%s/tests/%s' % (path.parents[1].name, path.name)
+                 for pattern in odoo_shards.RERUN_SUITES for path in odoo_shards.ADDONS.glob(pattern)}
+        self.assertTrue(named)
+        self.assertEqual(generating, named)
+
+    def test_the_suites_are_the_ones_the_files_run_again(self):
+        source = (odoo_shards.ADDONS / 'liwan_inventory_sales/tests/sales_modes.py').read_text(encoding='utf-8')
+        suites = next(ast.literal_eval(node.value) for node in ast.parse(source).body
+                      if isinstance(node, ast.Assign) and node.targets[0].id == 'SUITES')
+        self.assertEqual(list(odoo_shards.RERUN_SUITES.values()), [suites])
 
 
 class CommandTest(unittest.TestCase):
@@ -475,7 +509,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(json.loads(self.output('matrix', '--modules', 'liwan_notify,liwan_tasks_pmo')), [1])
         self.assertEqual(self.output('tags', '1/1', '--modules', 'liwan_notify,liwan_tasks_pmo'),
                          '/liwan_notify,/liwan_tasks_pmo')
-        self.assertEqual(json.loads(self.output('matrix', '--modules', 'liwan_inventory_sales,liwan_hr')), [1, 2])
+        self.assertEqual(json.loads(self.output('matrix', '--modules', 'liwan_inventory_sales,liwan_hr')), [1, 2, 3])
 
     def test_extras_shard_is_the_lightest_shard_of_the_plan(self):
         for modules in (None, ['liwan_finance', 'liwan_hr', 'liwan_notify']):
@@ -503,7 +537,7 @@ class CommandTest(unittest.TestCase):
 class ReleaseTest(unittest.TestCase):
     def test_every_plan_covers_the_tested_modules_once(self):
         tested = odoo_shards.tested_modules()
-        for count in range(1, 9):
+        for count in range(1, odoo_shards.SHARD_COUNT + 3):
             with self.subTest(count=count):
                 units = [unit for shard in odoo_shards.plan(count) for unit in shard]
                 self.assertEqual(sorted(units), full_coverage(tested, units))

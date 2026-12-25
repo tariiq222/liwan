@@ -11,6 +11,10 @@
 // 24 processing, 25 not payable (cancelled or expired), 26 payable with no payment method, 27 payable and untaxed. A draft invoice (1), any other
 // id or a wrong token answers 404 `not_found`, like any invalid link. Only a live gateway takes a payment link: test
 // mode answers 422 `no_gateway`.
+// Statement 3 (token `tok-3`) is one customer's portal: a payable overdue invoice 2, an invoice 3 its credit covers, a
+// paid invoice 4, one payment, one saved card (5) and a gateway that saves new ones. The customer's credit of 4,905 is
+// taken off invoices 3 (3,000) and 2 (1,905); its invoice pages answer the invoices above less that credit. Staff read, issue,
+// replace and withdraw any customer's link at `/api/v1/payments/statements/<customer id>`.
 import { capabilitiesForRequest } from './mock-capabilities.mjs'
 
 export const PAYMENTS_MANAGE = 'payments.providers.manage'
@@ -122,6 +126,7 @@ const GATEWAY_URL = 'https://gateway.example/checkout'
 const BUSY_INVOICE = 10
 
 const accessToken = id => `tok-${id}`
+const receiptOf = (reference, amount) => ({ reference, paid_at: '2026-10-31T10:15:00Z', method: 'mada', method_name: 'مدى', amount })
 const payerInvoice = (id, status, extra = {}) => ({
   id,
   merchant: 'ليوان',
@@ -138,14 +143,14 @@ const payerInvoice = (id, status, extra = {}) => ({
   amount_due: status === 'paid' ? 0 : 16905,
   amount_paid: status === 'paid' ? 16905 : 0,
   status,
-  receipt: status === 'paid' ? { reference: `PAY-INV-${id}`, paid_at: '2026-10-31T10:15:00Z', method: 'mada', method_name: 'مدى', amount: 16905 } : null,
+  receipt: status === 'paid' ? receiptOf(`PAY-INV-${id}`, 16905) : null,
   last_attempt_failed: false,
   options: status === 'payable' ? PAYER_OPTIONS : [],
   ...extra,
 })
 const PAYER_INVOICES = new Map([
   [2, payerInvoice(2, 'payable')],
-  [3, payerInvoice(3, 'payable', { amount_due: 3000, amount_total: 8000 })],
+  [3, payerInvoice(3, 'payable', { amount_due: 3000, amount_paid: 5000, amount_total: 8000 })],
   [4, payerInvoice(4, 'paid', { amount_due: 0 })],
   [6, payerInvoice(6, 'processing')],
   [8, payerInvoice(8, 'not_payable', { due_date: null })],
@@ -168,7 +173,7 @@ const payerOrder = (id, status, extra = {}) => ({
   amount_due: status === 'paid' ? 0 : 16905,
   amount_paid: status === 'paid' ? 16905 : 0,
   status,
-  receipt: status === 'paid' ? { reference: `PAY-ORD-${id}`, paid_at: '2026-10-31T10:15:00Z', method: 'mada', method_name: 'مدى', amount: 16905 } : null,
+  receipt: status === 'paid' ? receiptOf(`PAY-ORD-${id}`, 16905) : null,
   last_attempt_failed: false,
   options: status === 'payable' ? PAYER_OPTIONS : [],
   ...extra,
@@ -213,10 +218,103 @@ function createLink(body) {
   return { status: 200, body: { path: `/pay/invoice/${invoice.id}?access_token=${accessToken(invoice.id)}` } }
 }
 
+const STATEMENT_PATH = /^\/api\/v1\/public\/payments\/statements\/(\d+)(\/.*)?$/
+const STATEMENT_ID = 3
+const SAVED_CARD = { id: 5, brand: 'mada', last_four: '1234' }
+const freshCards = () => [SAVED_CARD]
+let statementCards = freshCards()
+const STATEMENT_CREDIT = 4905
+const DEDUCTIONS = new Map([[3, 3000], [2, 1905]])
+
+/**
+ * An invoice as the statement answers it: its own pay page, less its part of the customer's credit. One the credit covers
+ * after a payment carries the receipt of that payment.
+ */
+function statementPayable(document) {
+  const credit = DEDUCTIONS.get(document.id) ?? 0
+  const due = document.amount_due - credit
+  const covered = document.status === 'payable' && due === 0
+  return { ...document, credit, settleable: covered, amount_due: due, ...(covered ? { status: 'covered', options: [], receipt: receiptOf(`PAY-INV-${document.id}`, document.amount_paid) } : {}) }
+}
+
+const statementInvoice = (id, extra = {}) => {
+  const { number, due_date, currency, amount_total, credit, amount_due, status } = statementPayable(PAYER_INVOICES.get(id))
+  return { id, number, date: '2026-09-01', due_date, currency, amount_total, credit, amount_due, status, overdue: false, ...extra }
+}
+const STATEMENT_INVOICES = [statementInvoice(4), statementInvoice(3), statementInvoice(2, { overdue: true })]
+const STATEMENT_PAYMENTS = [
+  { reference: 'PAY/2026/0004', date: '2026-10-05', kind: 'payment', amount: 16905, currency: 'SAR', online: true, invoice_numbers: ['INV/2026/0004'] },
+]
+const statement = () => ({
+  id: STATEMENT_ID, merchant: 'ليوان', company_contact: { phone: '+966110000000', email: 'billing@liwan.example' },
+  company_vat: '300000000000003', company_registry: '1010000001', customer_name: 'شركة العميل',
+  balances: [{ currency: 'SAR', credit: STATEMENT_CREDIT, amount_due: 15000 }], cards: statementCards, card_provider_id: 7,
+})
+const page = (items, url) => {
+  const offset = Number(url.searchParams.get('offset') ?? 0)
+  return { items: items.slice(offset, offset + Number(url.searchParams.get('limit') ?? 20)), total: items.length }
+}
+
+/** One answer of the statement portal; a wrong id or token is the same 404 as any invalid link. */
+function statementAnswer(method, id, rest, url, body) {
+  const token = method === 'GET' ? url.searchParams.get('access_token') : body.access_token
+  if (id !== STATEMENT_ID || token !== accessToken(id)) return notFound()
+  const invoice = /^\/invoices\/(\d+)(\/transactions|\/settlement)?$/.exec(rest)
+  if (invoice) {
+    const document = PAYER_INVOICES.get(Number(invoice[1]))
+    if (!document) return notFound()
+    const payable = statementPayable(document)
+    if (invoice[2] === '/settlement') {
+      return payable.settleable ? { status: 200, body: { status: 'paid' } } : { status: 409, body: { code: 'credit_unavailable', message: 'the credit cannot close this invoice now' } }
+    }
+    return invoice[2] ? startPayment(payable, body) : { status: 200, body: payable }
+  }
+  if (rest === '') return { status: 200, body: statement() }
+  if (rest === '/invoices') {
+    const items = url.searchParams.get('open') === 'true' ? STATEMENT_INVOICES.filter(item => item.status !== 'paid') : STATEMENT_INVOICES
+    return { status: 200, body: page(items, url) }
+  }
+  if (rest === '/payments') return { status: 200, body: page(STATEMENT_PAYMENTS, url) }
+  if (rest === '/card-setups') {
+    return { status: 200, body: { provider_id: 7, publishable_key: 'pk_test', callback_url: 'https://tenant.example/pay/cards/return', state: 'ab.1', metadata: { liwan_setup: 'ab.1' } } }
+  }
+  if (rest === '/cards') {
+    statementCards = [...freshCards(), { id: 6, brand: 'visa', last_four: '4242' }]
+    return { status: 200, body: { card: statementCards[1] } }
+  }
+  const remove = /^\/cards\/(\d+)\/remove$/.exec(rest)
+  if (remove && statementCards.some(card => card.id === Number(remove[1]))) {
+    statementCards = statementCards.filter(card => card.id !== Number(remove[1]))
+    return { status: 200, body: { removed: true } }
+  }
+  return notFound()
+}
+
+const STAFF_STATEMENT_PATH = /^\/api\/v1\/payments\/statements\/(\d+)(\/rotate)?$/
+const statementLinks = new Map()
+
+function staffStatement(method, customerId, rotate) {
+  if (method === 'DELETE') statementLinks.delete(customerId)
+  else if (method === 'POST' && (rotate || !statementLinks.has(customerId))) {
+    statementLinks.set(customerId, { issued_at: '2026-10-31T10:15:00Z', path: `/pay/statement/${STATEMENT_ID}?access_token=${accessToken(STATEMENT_ID)}` })
+  }
+  return { status: 200, body: { customer_id: customerId, ...(statementLinks.get(customerId) ?? { issued_at: null, path: null }) } }
+}
+
 /** Answers the public payer routes (no session) and returns true; any other path returns false. */
 export async function handlePublicPayments(req, res, path, url, { json, readBody }) {
   if (PUBLIC_RETURN_PATH.test(path)) {
     json(res, 200, {})
+    return true
+  }
+  const portal = STATEMENT_PATH.exec(path)
+  if (portal) {
+    let body = {}
+    if (req.method === 'POST') {
+      try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
+    }
+    const answer = statementAnswer(req.method, Number(portal[1]), portal[2] ?? '', url, body)
+    json(res, answer.status, answer.body)
     return true
   }
   const route = PUBLIC_DOCUMENT_PATH.exec(path)
@@ -241,9 +339,9 @@ export async function handlePublicPayments(req, res, path, url, { json, readBody
 }
 
 const EXPIRY_MINUTES = { min: 5, max: 1440 }
-const SETTINGS_FIELDS = ['revision', 'unpaid_order_expiry_minutes', 'invoice_when_paid', 'refund_policy', 'refund_amounts', 'system_admin_links']
+const SETTINGS_FIELDS = ['revision', 'unpaid_order_expiry_minutes', 'invoice_when_paid', 'refund_policy', 'refund_amounts', 'system_admin_links', 'statement_portal', 'statement_cards']
 const SETTINGS_CHOICES = { refund_policy: ['full', 'none'], refund_amounts: ['due', 'any'] }
-const freshSettings = () => ({ unpaid_order_expiry_minutes: 60, invoice_when_paid: true, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, revision: 0 })
+const freshSettings = () => ({ unpaid_order_expiry_minutes: 60, invoice_when_paid: true, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, statement_portal: true, statement_cards: false, revision: 0 })
 let settings = freshSettings()
 
 /** A PATCH of the orders settings: validated first, then refused as stale when its revision is not the saved one. */
@@ -289,10 +387,22 @@ export async function handlePayments(req, res, path, { json, readBody }) {
   if (path === RESET_PATH && req.method === 'POST') {
     provider = freshProvider()
     settings = freshSettings()
+    statementCards = freshCards()
+    statementLinks.clear()
     json(res, 200, {})
     return true
   }
   if (path === SETTINGS_PATH) return handleSettings(req, res, { json, readBody })
+  const staff = STAFF_STATEMENT_PATH.exec(path)
+  if (staff) {
+    if (!capabilitiesForRequest(req.headers.cookie, [PAYMENTS_LINKS_MANAGE]).includes(PAYMENTS_LINKS_MANAGE)) {
+      json(res, 403, { code: 'forbidden', message: 'forbidden' })
+      return true
+    }
+    const answer = staffStatement(req.method, Number(staff[1]), Boolean(staff[2]))
+    json(res, answer.status, answer.body)
+    return true
+  }
   if (path === LINKS_PATH && req.method === 'POST') {
     if (!capabilitiesForRequest(req.headers.cookie, [PAYMENTS_LINKS_MANAGE]).includes(PAYMENTS_LINKS_MANAGE)) {
       json(res, 403, { code: 'forbidden', message: 'forbidden' })

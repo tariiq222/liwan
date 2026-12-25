@@ -309,7 +309,7 @@ class TestFinanceInvoicePaidCheques(PaidEventMixin, ChequeCase):
         self.record(unsent, number='C-2')
         # ``19.0.1.26.0`` as released sent the event when the cheque was recorded.
         events = self.env['liwan.integration.event'].with_company(sent.company_id)
-        events._liwan_emit(EVENT_TYPE, sent._liwan_paid_event_data())
+        events._liwan_emit(EVENT_TYPE, sent._liwan_paid_event_data(), sent.commercial_partner_id)
         self.assertEqual(self.announced(), [sent.id])
         self.run_backfill()
         self.assertTrue(sent.liwan_paid_announced_at)

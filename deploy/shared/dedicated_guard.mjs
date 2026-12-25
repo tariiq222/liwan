@@ -232,7 +232,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       // A browser document from Nuxt gets the edge's security headers; Odoo's JSON,
       // reports and downloads do not, matching the shared guard (issue #480).
       if (!p.odoo) {
-        applyDocumentHeaders(headers, binding.commercialMode === 'saas' ? p.path : '')
+        applyDocumentHeaders(headers, p.path, { commercial: binding.commercialMode === 'saas' })
         if (p.headers['x-forwarded-proto'] !== 'https') delete headers['strict-transport-security']
       }
       res.writeHead(reply.statusCode, headers); pipeReplyReleasingLease(reply, res, p.lease.release)

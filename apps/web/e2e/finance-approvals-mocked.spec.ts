@@ -129,6 +129,7 @@ const makeInvoice = (): FinanceInvoiceDetail => ({
   fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
+  reminder_email_missing: false,
   zatca: null,
   lines: [{ id: 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },

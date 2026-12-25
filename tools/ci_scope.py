@@ -89,7 +89,7 @@ RULES = (
     ('.github/*', STAGES),
     ('tools/ci_scope.py', STAGES),
     ('tools/e2e_seed.py', ('e2e-odoo',)),
-    ('tools/odoo_shards.py', ('odoo',)),     # splits the odoo stage into its matrix shards
+    ('tools/odoo_shards.py', ODOO_STAGES),   # splits the odoo stage into its shards and an application into its parts
     *((path, ('odoo',)) for path in ODOO_SIGNATURE_FILES),  # before the static-only `tools/test_*`
     ('tools/app_isolation.py', ISOLATION_STAGES),  # their matrices and isolation check
     ('tools/arch_layers.json', ISOLATION_STAGES),  # its ranks name the applications and bridges of those matrices

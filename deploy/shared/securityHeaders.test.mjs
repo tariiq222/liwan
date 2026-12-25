@@ -111,7 +111,7 @@ test('only the find-workspace page may load Cloudflare Turnstile, and only from 
   for (const path of ['/register', '/register/', '/register?next=1', '/find-workspace-other', '/login', '/find-workspace/x']) assert.equal(applyDocumentHeaders({}, path)['content-security-policy'], DOCUMENT_SECURITY_HEADERS['content-security-policy'])
 })
 
-test('only the card payment page may call the payment provider API, and only through connect-src', () => {
+test('only the card pages may call the payment provider API, and only through connect-src', () => {
   const origin = 'https://api.moyasar.com'
   const base = DOCUMENT_SECURITY_HEADERS['content-security-policy']
   assert.ok(!base.includes('moyasar'))
@@ -127,5 +127,23 @@ test('only the card payment page may call the payment provider API, and only thr
   }
   for (const path of ['/subscription', '/subscription/pay', '/subscription/pay/', '/subscription/pay/a/b', '/subscription/status', '/subscription/invoices/x', '/register', '/Subscription/Pay/abc', '/subscription/PAY/abc']) {
     assert.ok(!applyDocumentHeaders({}, path)['content-security-policy'].includes(origin), path)
+  }
+})
+
+test('the statement card page calls the payment provider API with or without the commercial pages, and no other portal page does', () => {
+  const origin = 'https://api.moyasar.com'
+  const base = DOCUMENT_SECURITY_HEADERS['content-security-policy']
+  for (const commercial of [true, false]) {
+    for (const path of ['/pay/statement/3/card', '/pay/statement/3/card/', '/pay/statement/3/card?access_token=tok']) {
+      const policy = applyDocumentHeaders({}, path, { commercial })['content-security-policy']
+      assert.ok(policy.includes(`connect-src 'self' ${origin} wss:`), path)
+      assert.equal(policy.replace(` ${origin}`, ''), base)
+    }
+    for (const path of ['/pay/statement/3', '/pay/statement/3/invoices/7', '/pay/statement/x/card', '/pay/statement/3/card/x', '/pay/cards/return', '/Pay/Statement/3/card']) {
+      assert.ok(!applyDocumentHeaders({}, path, { commercial })['content-security-policy'].includes(origin), path)
+    }
+  }
+  for (const path of ['/find-workspace', '/subscription/pay/order-123']) {
+    assert.equal(applyDocumentHeaders({}, path, { commercial: false })['content-security-policy'], base, path)
   }
 })

@@ -1,0 +1,52 @@
+{
+  "event": {
+    "id": "8b3c4d5e-6f7a-4b8c-ad9e-2f3a4b5c6d7e",
+    "type": "subscription.ended",
+    "version": 1,
+    "sequence": 340,
+    "occurred_at": "2028-03-10T00:00:00Z",
+    "data": {
+      "id": 41,
+      "revision": 9,
+      "external_ref": "SUB-2026-0041",
+      "customer": {
+        "id": 318,
+        "external_ref": null
+      },
+      "company_profile": {
+        "name": "Erased",
+        "legal_name": null,
+        "tax_number": null,
+        "commercial_registration": null,
+        "address": null,
+        "phone": null,
+        "email": null,
+        "logo_url": null
+      },
+      "admin": {
+        "name": "Erased",
+        "login": "erased"
+      },
+      "lines": [
+        {
+          "product_code": "APP-CRM",
+          "quantity": 5,
+          "free_until": null
+        },
+        {
+          "product_code": "APP-HELPDESK",
+          "quantity": 5,
+          "free_until": "2027-01-31"
+        }
+      ],
+      "cycle": "yearly",
+      "status": "ended",
+      "founding_ends_on": "2027-03-01",
+      "renewal_date": null,
+      "covered_until": "2028-02-29",
+      "delivery_state": "delivered",
+      "customer_portal_url": null,
+      "updated_at": "2028-03-10T00:00:00Z"
+    }
+  }
+}

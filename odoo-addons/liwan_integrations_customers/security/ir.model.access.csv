@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_liwan_integration_event_customers_erase,liwan.integration.event customers erase,liwan_integrations_sa.model_liwan_integration_event,liwan_customers.group_cap_customers_erase,1,1,0,0
+access_liwan_integration_event_customers_privacy_export,liwan.integration.event customers privacy export,liwan_integrations_sa.model_liwan_integration_event,liwan_customers.group_cap_customers_privacy_export,1,0,0,0
