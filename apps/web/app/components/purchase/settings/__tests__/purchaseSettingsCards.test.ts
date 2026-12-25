@@ -28,12 +28,13 @@ class ApiError extends Error {}
 const cardState = (draft: Record<string, unknown>) => ({ draft: Vue.ref(draft), state: Vue.ref({ saving: false, reloading: false, message: '' }), save: () => {}, revert: () => {}, reload: () => {}, refusal: Vue.ref(null) })
 const messages = { 'purchaseSettings.approval.process.none': 'NONE', 'purchaseSettings.approval.process.ready': 'READY {name}', 'purchaseSettings.approval.process.notReady': 'NOT-READY {name}', 'purchaseSettings.approval.process.create': 'CREATE', 'purchaseSettings.approval.process.confirmTitle': 'CONFIRM-TITLE', 'purchaseSettings.approval.process.confirmAction': 'DO-IT', 'purchaseSettings.approval.thresholdInvalid': 'BAD-AMOUNT', 'purchaseSettings.receipt.options.manual': 'MANUAL' }
 
-function renderApproval(props: Partial<{ settings: PurchaseSettings; canEdit: boolean }>, draft: Record<string, unknown> = { order_approval: 'off', order_threshold: 0 }) {
+function renderApproval(props: Partial<{ settings: PurchaseSettings; canEdit: boolean }>, draft: Record<string, unknown> = { order_approval: 'off', order_threshold: 0 }, locked = false) {
   return renderShared(resolve(import.meta.dirname, '../PurchaseApprovalCard.vue'), { settings, canEdit: true, reloadSettings, ...props }, {}, {
     hydrated: true,
     messages,
     stubs,
     modules: {
+      '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(undefined) }) },
       '@liwan/contracts': { PurchaseOrderApprovalModeSchema },
       '@/utils/formFeedback': { saveErrorMessage: () => 'FAILED' },
       '@/composables/purchase/purchaseSettingsInput': { formatThresholdInput, parseThresholdInput },
@@ -81,6 +82,14 @@ describe('PurchaseApprovalCard', () => {
 
   it('is read only for a caller who cannot manage: disabled fields and no process button', async () => {
     const html = await renderApproval({ canEdit: false })
+    expect(html).toContain('data-testid="purchase-order-approval" data-disabled="true"')
+    expect(html).toContain('data-testid="purchase-order-threshold" data-disabled="true"')
+    expect(html).not.toContain('purchase-create-default-process')
+  })
+
+  it('is read only for a locked support account, including the default process', async () => {
+    const html = await renderApproval({}, { order_approval: 'above_threshold', order_threshold: 25000 }, true)
+    expect(html).toContain('data-can-edit="false"')
     expect(html).toContain('data-testid="purchase-order-approval" data-disabled="true"')
     expect(html).toContain('data-testid="purchase-order-threshold" data-disabled="true"')
     expect(html).not.toContain('purchase-create-default-process')

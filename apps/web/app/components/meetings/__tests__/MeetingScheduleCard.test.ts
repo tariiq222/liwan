@@ -20,7 +20,7 @@ const settings = (policy: 'all_employees' | 'organizers_only', revision: number)
 })
 
 // The component script is compiled and run against stubbed composables, as the page tests do.
-function mountCard(props: { settings: ReturnType<typeof settings>; canEdit?: boolean; reloadSettings?: () => Promise<ReturnType<typeof settings>> }) {
+function mountCard(props: { settings: ReturnType<typeof settings>; canEdit?: boolean; reloadSettings?: () => Promise<ReturnType<typeof settings>> }, supportLocked = false) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'meeting-schedule-card' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const mutateAsync = vi.fn()
@@ -29,6 +29,7 @@ function mountCard(props: { settings: ReturnType<typeof settings>; canEdit?: boo
     MEETING_REFERENCE_PREFIX_PATTERN: /^[A-Z0-9]{1,10}$/,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useSaveMeetingSettings: () => ({ mutateAsync }), useSettingsForm,
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(undefined) }),
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
@@ -39,6 +40,18 @@ function mountCard(props: { settings: ReturnType<typeof settings>; canEdit?: boo
 beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: (key: string) => key })) })
 
 describe('MeetingScheduleCard', () => {
+  it('keeps who schedules from a locked support account and still saves the reminders', async () => {
+    const { card, mutateAsync } = mountCard({ settings: settings('organizers_only', 3) }, true)
+    mutateAsync.mockResolvedValue(settings('organizers_only', 4))
+    expect(card.scheduleEditable.value).toBe(false)
+    card.schedule.draft.value.schedule_policy = 'all_employees'
+    await card.submitSchedule()
+    expect(mutateAsync).not.toHaveBeenCalled()
+    card.reminders.draft.value.reminder_hours = 48
+    await card.submitReminders()
+    expect(mutateAsync).toHaveBeenCalledTimes(1)
+  })
+
   it('marks the reminder window and the reference prefix as required fields', () => {
     // DESIGN.md: every form field is a UFormField with label, required and help; both settings are mandatory.
     const template = parse(readFileSync(filename, 'utf8'), { filename }).descriptor.template?.content ?? ''

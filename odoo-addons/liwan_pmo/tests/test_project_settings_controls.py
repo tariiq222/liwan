@@ -211,7 +211,7 @@ class TestProjectSettingsControls(LiwanPmoCase):
         self.assertIn(self.project.id, [item['id'] for item in listed.json()['items']])
         created = self.api('POST', '/api/v1/projects', {'name': 'Support project'})
         self.assertEqual(created.status_code, 201, created.text)
-        saved = self.api('PATCH', '/api/v1/settings/projects', {'project_creators': 'employees'})
+        saved = self.api('PATCH', '/api/v1/settings/projects', {'require_end_date_on_create': True})
         self.assertEqual(saved.status_code, 200, saved.text)
 
     def test_vendor_support_user_cannot_sign_in_while_support_access_is_off(self):

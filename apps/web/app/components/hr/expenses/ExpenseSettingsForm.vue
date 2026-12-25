@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { HR_CUSTODY_MODES, HR_EXPENSE_CLAIM_APPROVALS, HR_EXPENSE_RECEIPT_POLICIES, type HrExpenseSettings, type HrExpenseSettingsPatch, type HrRef } from '@liwan/contracts'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { parseMoneyInput } from '@/utils/moneyInput'
 
 // The expense policy of the company: who approves a claim and from which amount, whether a receipt is required, and
@@ -17,6 +18,7 @@ const props = defineProps<{
 }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { mutateAsync: saveSettings } = usePatchHrExpenseSettings()
 
 const NO_PROCESS = 'none'
@@ -58,6 +60,8 @@ const { draft, state, save, revert, reload } = useSettingsForm<HrExpenseSettings
   reload: () => props.reloadSettings(),
 })
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading || state.value.conflict)
+// Custody on or off is an application switch and stays open; the approval rules, receipts and the custody limit do not.
+const approvalLocked = computed(() => locked.value || supportLocked.value)
 
 const approvalItems = computed(() => HR_EXPENSE_CLAIM_APPROVALS.map(value => ({ value, label: t(`hrExpenses.settings.approvalOption.${value}`) })))
 const receiptItems = computed(() => HR_EXPENSE_RECEIPT_POLICIES.map(value => ({ value, label: t(`hrExpenses.settings.receiptOption.${value}`) })))
@@ -82,21 +86,21 @@ async function submit() {
 <template>
   <SharedSettingsCard id="expense-policy" v-bind="state" :title="t('hrExpenses.settings.title')" :description="t('hrExpenses.settings.hint')" :can-edit="canEdit" data-testid="hr-expense-settings" @save="submit" @revert="revert" @reload="reload">
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-      <UFormField :label="t('hrExpenses.settings.approval')" name="expense-approval" :help="t('hrExpenses.settings.approvalHint')">
-        <USelect id="expense-approval" v-model="draft.claim_approval" class="w-full" :items="approvalItems" :disabled="locked" data-testid="hr-expense-approval-mode" />
+      <UFormField :label="t('hrExpenses.settings.approval')" name="expense-approval" :help="supportReason ?? t('hrExpenses.settings.approvalHint')">
+        <USelect id="expense-approval" v-model="draft.claim_approval" class="w-full" :items="approvalItems" :disabled="approvalLocked" data-testid="hr-expense-approval-mode" />
       </UFormField>
       <UFormField v-if="draft.claim_approval === 'process'" :label="t('hrExpenses.settings.process')" name="expense-process" :help="processes ? t('hrExpenses.settings.processHint') : t('hrExpenses.settings.processReadOnly')">
-        <USelect id="expense-process" v-model="draft.process" class="w-full" :items="processItems" :disabled="locked || !processes" data-testid="hr-expense-process" />
+        <USelect id="expense-process" v-model="draft.process" class="w-full" :items="processItems" :disabled="approvalLocked || !processes" data-testid="hr-expense-process" />
       </UFormField>
-      <SharedMoneyField v-if="showThreshold" v-model="draft.claim_threshold" name="expense-threshold" :label="t('hrExpenses.settings.threshold')" :unit="settings.currency" :help="t('hrExpenses.settings.thresholdHint')" :error="amountError(draft.claim_threshold)" :disabled="locked" />
+      <SharedMoneyField v-if="showThreshold" v-model="draft.claim_threshold" name="expense-threshold" :label="t('hrExpenses.settings.threshold')" :unit="settings.currency" :help="t('hrExpenses.settings.thresholdHint')" :error="amountError(draft.claim_threshold)" :disabled="approvalLocked" />
       <UFormField :label="t('hrExpenses.settings.receipt')" name="expense-receipt">
-        <USelect id="expense-receipt" v-model="draft.receipt_required" class="w-full" :items="receiptItems" :disabled="locked" data-testid="hr-expense-receipt" />
+        <USelect id="expense-receipt" v-model="draft.receipt_required" class="w-full" :items="receiptItems" :disabled="approvalLocked" data-testid="hr-expense-receipt" />
       </UFormField>
-      <SharedMoneyField v-if="showReceiptThreshold" v-model="draft.receipt_threshold" name="expense-receipt-threshold" :label="t('hrExpenses.settings.receiptThreshold')" :unit="settings.currency" :error="amountError(draft.receipt_threshold)" :disabled="locked" />
+      <SharedMoneyField v-if="showReceiptThreshold" v-model="draft.receipt_threshold" name="expense-receipt-threshold" :label="t('hrExpenses.settings.receiptThreshold')" :unit="settings.currency" :error="amountError(draft.receipt_threshold)" :disabled="approvalLocked" />
       <UFormField :label="t('hrExpenses.settings.custody')" name="expense-custody" :help="t('hrExpenses.settings.custodyHint')">
         <USelect id="expense-custody" v-model="draft.custody" class="w-full" :items="custodyItems" :disabled="locked" data-testid="hr-expense-custody-mode" />
       </UFormField>
-      <SharedMoneyField v-if="draft.custody === 'on'" v-model="draft.custody_limit_per_employee" name="expense-custody-limit" :label="t('hrExpenses.settings.custodyLimit')" :unit="settings.currency" :help="t('hrExpenses.settings.custodyLimitHint')" :error="amountError(draft.custody_limit_per_employee)" :disabled="locked" />
+      <SharedMoneyField v-if="draft.custody === 'on'" v-model="draft.custody_limit_per_employee" name="expense-custody-limit" :label="t('hrExpenses.settings.custodyLimit')" :unit="settings.currency" :help="t('hrExpenses.settings.custodyLimitHint')" :error="amountError(draft.custody_limit_per_employee)" :disabled="approvalLocked" />
     </div>
   </SharedSettingsCard>
 </template>

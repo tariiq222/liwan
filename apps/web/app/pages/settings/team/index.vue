@@ -4,6 +4,8 @@ import SettingsPreviewList from '@/components/settings/SettingsPreviewList.vue'
 import { useAdminAuditLog } from '@/composables/useAdminAudit'
 import SelfGrantPolicyCard from '@/components/access/SelfGrantPolicyCard.vue'
 import { useAccessPolicy } from '@/composables/useAccessPolicy'
+import SupportAccessCard from '@/components/access/support/SupportAccessCard.vue'
+import { useSupportAccess } from '@/composables/useSupportAccess'
 import { useBranchPolicy } from '@/composables/useBranchAccess'
 import { useAdminRoles } from '@/composables/useAdminRoles'
 import { useAdminUsers } from '@/composables/useAdminUsers'
@@ -23,6 +25,13 @@ const accessPolicy = useAccessPolicy(() => shows('access-policy'))
 const canChangePolicy = computed(() => can('access.users.assign_roles') && can('settings.company.manage'))
 async function reloadAccessPolicy() {
   const result = await accessPolicy.refetch()
+  if (result.isError) throw result.error
+  if (!result.data) throw new Error(t('errors.generic'))
+  return result.data
+}
+const supportAccess = useSupportAccess(() => shows('support-access'))
+async function reloadSupportAccess() {
+  const result = await supportAccess.refetch()
   if (result.isError) throw result.error
   if (!result.data) throw new Error(t('errors.generic'))
   return result.data
@@ -86,6 +95,11 @@ const rolesSearchPlaceholder = computed(() => {
       <section v-if="shows('access-policy')" id="access-policy" class="liwan-settings-anchor">
         <SharedPageState :loading="accessPolicy.isLoading.value" :error="accessPolicy.error.value" @retry="accessPolicy.refetch()">
           <SelfGrantPolicyCard v-if="accessPolicy.data.value" :policy="accessPolicy.data.value" :can-edit="canChangePolicy" :reload-policy="reloadAccessPolicy" />
+        </SharedPageState>
+      </section>
+      <section v-if="shows('support-access')" id="support-access" class="liwan-settings-anchor">
+        <SharedPageState :loading="supportAccess.isLoading.value" :error="supportAccess.error.value" @retry="supportAccess.refetch()">
+          <SupportAccessCard v-if="supportAccess.data.value" :access="supportAccess.data.value" :can-edit="canChangePolicy" :reload-access="reloadSupportAccess" />
         </SharedPageState>
       </section>
       <section v-if="shows('access-log')" id="access-log" class="liwan-settings-anchor">
