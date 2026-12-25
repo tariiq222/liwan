@@ -309,7 +309,8 @@
         "payment_transactions": "عمليات الدفع",
         "payment_tokens": "بطاقات الدفع المحفوظة",
         "telephony_calls": "مكالمات الهاتف",
-        "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل"
+        "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل",
+        "integration_events": "أحداث التكامل المحفوظة"
       },
       "keptWhy": {
         "finance_documents": "مستندات محاسبية مرحّلة يجب حفظها بأرقامها ومبالغها.",
@@ -329,7 +330,8 @@
         "backups": "النسخ الاحتياطية",
         "accounting_name_copies": "الاسم المنسوخ داخل المستندات المحاسبية",
         "inbox_provider_events": "أحداث مزوّد الرسائل المحفوظة كما وصلت",
-        "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل"
+        "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل",
+        "integration_receivers": "النسخ التي وصلت إلى الأنظمة المربوطة لا تُمسح"
       },
       "owners": {
         "liwan_customers": "العملاء",
@@ -337,7 +339,8 @@
         "liwan_inbox": "رسائل العملاء",
         "liwan_finance": "المالية",
         "liwan_payments_customers": "الدفع الإلكتروني",
-        "liwan_telephony": "الاتصالات"
+        "liwan_telephony": "الاتصالات",
+        "liwan_integrations_customers": "التكاملات"
       }
     }
   }

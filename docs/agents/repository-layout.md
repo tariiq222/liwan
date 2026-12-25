@@ -420,6 +420,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   customer in the privacy export and erase: online orders and their lines (kept), payment transactions (the payer's
   copy of the name, e-mail, phone and address is cleared) and saved payment tokens (archived and neutralised), plus the
   access rows the two privacy capabilities need on those models.
+- `odoo-addons/liwan_integrations_customers` (bridge, rank 5, `auto_install` on the shared services
+  `liwan_integrations_sa` and `liwan_customers`, which are both rank 3 and may not depend on each other) owns what stored
+  outbound integration events hold about a customer in the privacy export and erase: the event keeps its id and sequence
+  with its personal values replaced (a pending one is still sent), the export lists events without their bodies, and
+  copies already delivered to connected systems are not erased.
 - `packages/contracts/src/<namespace>` holds the Zod wire contracts (current namespaces: `access`, `ai`,
   `appointments`, `auth`, `chat`, `common`, `crm`, `customers`, `documents`, `finance`, `helpdesk`, `hr`,
   `inbox`, `integrations`, `inventory`, `mail`, `maintenance`, `meetings`, `operations`, `payments`, `pmo`, `products`,

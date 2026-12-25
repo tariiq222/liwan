@@ -163,7 +163,7 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
             self.assertIsNone(item['data']['company_profile']['address'])
         for subscription in subscriptions:
             self.assertEqual(self.events(subscription)[-1]['type'], 'subscription.updated')
-            self.assertEqual(self.events(subscription)[-1]['data'], dump_snapshot(subscription))
+            self.assertEqual(self.events(subscription)[-1]['data']['revision'], subscription.revision)
 
     def test_an_erase_emits_one_event_per_subscription_and_none_carries_an_old_value(self):
         party, subscriptions, originals = self.erasable()
@@ -179,6 +179,8 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         service._liwan_erase(party.id, preview['token'], party.name, 'the customer asked')
         self.assertEqual(party.name.startswith('Rowad'), False)
         self.assert_erased_events(subscriptions, before, originals)
+        for subscription in subscriptions:
+            self.assertEqual(self.events(subscription)[-1]['data'], dump_snapshot(subscription))
 
     def test_a_failed_erase_releases_the_hold_and_emits_nothing(self):
         party, subscriptions, _originals = self.erasable()

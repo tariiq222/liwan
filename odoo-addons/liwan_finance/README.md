@@ -1609,6 +1609,12 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   last payment and a clearing, conflict on the cheque's own row for the same reason, so neither overlooks the other. A copy
   or a reversal does not inherit the mark. An invoice unreconciled and paid again is not announced again, and a refund is
   its own later fact.
+- The event names the party stored on the announcement, and its type registers `customer_external_ref` as the one personal value:
+  when that customer is erased the stored body keeps the invoice and its lines and the reference becomes null, and a pending
+  event is still sent. The `19.0.1.29.0` migration links the events stored before it to the party of their invoice's
+  announcement (the invoice's commercial party when it has none). It redacts those whose invoice is gone, those whose
+  customer is already erased, and those without an announcement whose reference is not the one the party has now: such an
+  event may be about a customer the invoice named before. A customer whose reference merely changed is redacted too.
 - The claim, the event and the search for the invoices of a cleared cheque are elevated (documented `sudo()` cases): a
   branch invoice may use the journal and products of its parent company, which a payer scoped to the branch cannot read, and
   a cheque of the parent may settle an invoice of a branch its bank clerk cannot read; announcing must refuse neither the
@@ -1618,8 +1624,8 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   `finance_paid_announcements`). The party is the one stored on the announcement, whatever party the invoice names later.
   The invoice keeps its mark, so it is not announced again, and it leaves the pull. A payment and an erase that overlap
   never miss each other: the erase holds the customer, which the announcement refers to, and looks again in a new
-  snapshot; the one that comes second is replayed by Odoo, and an erase that meets a running payment answers 409. The copy in the body of an event already in the
-  outbox stays until the outbox is purged (`liwan_integrations_sa`).
+  snapshot; the one that comes second is replayed by Odoo, and an erase that meets a running payment answers 409. The copy
+  in the body of an event already in the outbox is redacted in the same transaction (`liwan_integrations_customers`).
 
 ### Pull `GET /api/v1/integration/finance/paid-invoices`
 

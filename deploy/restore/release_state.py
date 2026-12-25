@@ -45,7 +45,7 @@ def _environments(paths: Paths) -> list[str]:
 
 
 def _pools(paths: Paths, environment: str) -> dict[str, dict]:
-    return status_report(pools.plan(load_config(paths, environment), environment, paths.state_root))['pools']
+    return status_report(environment, pools.plan(load_config(paths, environment), environment, paths.state_root))['pools']
 
 
 def _what(entry: dict) -> str:

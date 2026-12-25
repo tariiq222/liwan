@@ -309,7 +309,8 @@
         "payment_transactions": "Payment transactions",
         "payment_tokens": "Saved payment cards",
         "telephony_calls": "Phone calls",
-        "telephony_shared_calls": "Calls with a number several customers share"
+        "telephony_shared_calls": "Calls with a number several customers share",
+        "integration_events": "Stored integration events"
       },
       "keptWhy": {
         "finance_documents": "Posted accounting documents must be kept with their numbers and amounts.",
@@ -329,7 +330,8 @@
         "backups": "Backups",
         "accounting_name_copies": "The name copied into accounting documents",
         "inbox_provider_events": "Messaging provider events kept as received",
-        "telephony_shared_calls": "Calls with a number several customers share"
+        "telephony_shared_calls": "Calls with a number several customers share",
+        "integration_receivers": "Copies already delivered to connected systems are not erased"
       },
       "owners": {
         "liwan_customers": "Customers",
@@ -337,7 +339,8 @@
         "liwan_inbox": "Customer messages",
         "liwan_finance": "Finance",
         "liwan_payments_customers": "Payments",
-        "liwan_telephony": "Telephony"
+        "liwan_telephony": "Telephony",
+        "liwan_integrations_customers": "Integrations"
       }
     }
   }

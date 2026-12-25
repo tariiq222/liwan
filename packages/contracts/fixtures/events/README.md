@@ -23,6 +23,13 @@ them and `tools/contract_fixtures.py` never deletes or reports them.
   equals `event`.
 - `signed.header` is the value of the `Liwan-Signature` header for that body at time `t`.
 
+## Redacted bodies
+
+`redacted/<type>.json` (`{ "event": ... }`, unsigned) is the same event after its customer was erased: the outbox replaces the
+personal values its type declares (`personal` in the owning application's `models/integration_registry.py`) and keeps the
+envelope. The contracts package proves that each one still parses, and the Odoo tests of the owning application prove that
+redacting the event of `<type>.json` gives exactly this one.
+
 ## Header scheme
 
 `Liwan-Signature: t=<unix seconds>,v1=<lowercase hex of HMAC-SHA256(secret, t + "." + raw body bytes)>`.

@@ -330,7 +330,10 @@
         "inbox": "صندوق رسائل العملاء",
         "appointments": "المواعيد",
         "sales": "المبيعات",
-        "helpdesk": "الدعم الفني"
+        "helpdesk": "الدعم الفني",
+        "telephony": "الاتصالات",
+        "inventory": "المخزون",
+        "subscriptions": "الاشتراكات"
       },
       "tabs": "أقسام تطبيقات ليوان",
       "applications": "التطبيقات",
