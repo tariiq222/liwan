@@ -6,6 +6,7 @@ import { sharedOnboardingRequestSchema } from '@liwan/commercial-contracts'
 import type { SharedJob } from '@liwan/commercial-contracts/shared'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
+import { logCode } from '../log-text.js'
 import { loadSharedRuntimeConfig, type SharedRuntimeConfig } from './runtime-config.js'
 import { foundingDigest, foundingPayloadSchema, type FoundingPayload } from './founding-payload.js'
 import { publishRegistryMutation, recoverRegistry, resolveRegistryBinding, type RegistryActor } from './registry-store.js'
@@ -79,15 +80,18 @@ export async function reserveOnboarding(client:PoolClient,{runtime,actor,input:v
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)',[randomUUID(),actorLabel(actor),RESERVED_ACTION,identity.tenantId,input.reason])
   return {tenantId:identity.tenantId,host:identity.host,replay:false}
 }
+/** What a failure is called in a log: our own code, or the class of any other error, whose text may quote the customer's data. */
+export const failureCode=(error:unknown):string=>error instanceof Error && /^[a-z0-9_]{1,60}$/.test(error.message)?error.message:logCode(error)
 /** The second half: publishes the disabled registry binding and queues the provision job of a reserved onboarding. It reads stored rows only
  * (the reason is the one its reservation was audited with), so any caller may resume it after a stop at any point. A step that fails leaves
- * `onboarding_pending` on the row and answers without a job. */
+ * `onboarding_pending` on the row and answers without a job; `failure` is its code, for the caller's log. */
 export async function publishOnboarding(pool:Pool,config:Config,actor:RegistryActor,requestId:string){
   if(!config.tenantRegistryPath)throw Error('shared_adapter_unavailable')
   const stored=await pool.query(`SELECT o.control_tenant_id,o.host,o.tenant_slug,o.database_name,a.reason FROM shared_onboardings o
     JOIN audit_events a ON a.subject=o.control_tenant_id::text AND a.action=$2 WHERE o.request_id=$1`,[requestId,RESERVED_ACTION])
   if(!stored.rowCount)throw Error('shared_onboarding_missing')
   const {control_tenant_id:tenantId,host,tenant_slug:slug,database_name:database,reason}=stored.rows[0]
+  let failure:string|null=null
   try{
     // Resume publication after a committed SQL snapshot; never repeat a physical effect.
     const pending=await lstat(`${config.tenantRegistryPath}.pending`).catch(()=>null)
@@ -99,11 +103,12 @@ export async function publishOnboarding(pool:Pool,config:Config,actor:RegistryAc
     }
     const existingJob=await pool.query('SELECT job_id FROM shared_onboardings WHERE request_id=$1',[requestId])
     if(!existingJob.rows[0].job_id)await enqueueSharedJob(pool,tenantId,actor,{schemaVersion:1,operation:'provision',requestId},reason)
-  }catch{
+  }catch(error){
+    failure=failureCode(error)
     await pool.query("UPDATE shared_onboardings SET error_code='onboarding_pending' WHERE request_id=$1 AND stage<>'active'",[requestId])
   }
   const progress=await sharedProvisioningProgress(pool,tenantId)
-  return {tenant_id:progress.tenant_id,job_id:progress.job_id,status:progress.status,host:progress.host}
+  return {tenant_id:progress.tenant_id,job_id:progress.job_id,status:progress.status,host:progress.host,failure}
 }
 export async function onboardSharedTenant(pool:Pool,config:Config,actor:RegistryActor,value:unknown){
   const input=sharedOnboardingRequestSchema.parse(value)
@@ -113,7 +118,9 @@ export async function onboardSharedTenant(pool:Pool,config:Config,actor:Registry
     await requireOnboardingAuthority(client,actor)
     return reserveOnboarding(client,{runtime,actor,input})
   })
-  return {...await publishOnboarding(pool,config,actor,input.request_id),replay}
+  const {failure,...published}=await publishOnboarding(pool,config,actor,input.request_id)
+  if(failure)console.error('[control-plane] onboarding %s is not queued yet: %s',input.request_id,failure)
+  return {...published,replay}
 }
 export type OnboardingStage='reserved'|'queued'|'verifying'|'activating'|'active'|'needs_intervention'
 /** How far a founded workspace is; `needs_intervention` also when only its job is quarantined. Null: the tenant was not founded. */

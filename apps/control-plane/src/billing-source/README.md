@@ -452,7 +452,7 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 | --- | --- |
 | Out-of-order events | `revision` decides, never arrival order, `sequence` or the event type. A lower revision from an event is a no-op answered handled |
 | Replayed event | same envelope id: the receiver answers `duplicate`. A new envelope with a stored revision: no-op |
-| Revision tie | equal revision is a no-op, and `updated_at` is no part of the comparison (Odoo's `write_date` moves at the same revision with a usage or delivery write). A body that differs in any other field opens `revision_conflict`; the stored one stays. A pull that returns the same `status` and `covered_until` still confirms the stored revision, so a future volatile field alerts but cannot freeze a suspension; a different status or coverage confirms nothing |
+| Revision tie | equal revision is a no-op, and `updated_at` is no part of the comparison (Odoo's `write_date` moves at the same revision with a usage or delivery write). A body that differs in any other field opens `revision_conflict`. On an unbound row the pull's body replaces the stored one, whatever that said, because a workspace is founded from it (section 16). On a bound row the stored one stays, and a pull that returns the same `status` and `covered_until` still confirms the stored revision, so a future volatile field alerts but cannot freeze a suspension; a different status or coverage confirms nothing |
 | Pulled revision lower than stored | the source went backwards (a restore of Liwan): issue `revision_regressed`, the stored snapshot stays, the pass still counts as successful |
 | Pull racing an event | both call `applySnapshot`; the row lock serialises them and the second sees an older or equal revision |
 | Write-back failing | the row stays due, backoff 1, 2, 4 up to 60 minutes, `last_error` a fixed class, issue `writeback_failing` after the alert delay. Delivery to the tenant never waits for it |
@@ -581,7 +581,6 @@ must subscribe to every event type of the company, or other types look like gaps
 | `LIWAN_BILLING_SOURCE_INVOICES_FROM` | control API, shared worker (the same value) | a real UTC timestamp ending in `Z`, no default. A malformed value is refused wherever the configuration loads; a missing one is refused by `requireInvoiceCutoff` in the processes that apply paid invoices (`main.ts`, the event handler factory, `shared-worker-main.ts` before it starts anything, `runner.ts`). The CLI applies none and still runs without it |
 | `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC` | shared worker | integer 60 to 3600, default 300; both feeds |
 | `LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN` | shared worker | integer 5 to 1440, default 30: how long a hold, a held credit, a failing pull or write-back waits before its issue opens |
-
 | `LIWAN_FOUNDING_ENABLED` | shared worker | `true` or `false`, default off; the next two are read only when it is `true` |
 | `LIWAN_SUPPORT_ACCOUNT_NAME` | shared worker | the team account of every founded workspace: 1 to 120 characters, no control character |
 | `LIWAN_SUPPORT_ACCOUNT_LOGIN` | shared worker | a lower-case email address of at most 100 characters |
@@ -655,7 +654,7 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Cutoff | an event or an announcement before it writes nothing, one at the very instant credits; the control API and the worker refuse to start without it, the CLI does not |
 | Feeds apart | `http_404` on the invoices feed opens `pull_failing` for it alone and the subscriptions watermark advances; neither feed's success closes the other's issue |
 | Event gap | sequences 205, 208 stored 26 hours ago: one `event_gap` issue for 206-207 |
-| Founding | section 16: a stop before every statement of a pass, two workers, an adoption at the same instant, every held code, a change after the reservation (`founding.live.test.ts`, `founding-evaluation.live.test.ts`) |
+| Founding | section 16: a stop before every statement of a pass, two workers, an adoption at the same instant, every held code, a change after the reservation, a forged event, a restore, the first pull and the pause (`founding.live.test.ts`, `founding-evaluation.live.test.ts`, `founding-guards.live.test.ts`) |
 | Keys unset means inert | no `billingSource`: the fixtures are `ignored`, every `billing_source_*` table stays empty, the existing seam and billing suites pass unchanged |
 | Key never logged | console output, `last_error` and `detail` during a failing pull and write-back never hold the key or its first 12 characters |
 | No `@liwan/contracts` import | a source scan of `src/billing-source/**` |
@@ -757,11 +756,19 @@ page (D2). D2 delivers `customer_portal_url`; `null` means "no portal yet" (show
 With founding on, a live subscription of Liwan creates its customer's workspace by itself, once. `evaluate.ts` decides whether a row may be
 founded and writes the hold, the issue and the write-back; `founding.ts` carries it out and decides nothing.
 
-Mode. `founding_mode` is stamped when the row is first stored and never by a later snapshot: `auto` while
-`control_plane_state.founding_enabled_since` is set, else `by_hand`. The worker sets or clears that column on every pass, so the API, which
-stores events, follows the worker. Every row older than the switch is `by_hand`: the team adopts it, or allows it with
-`billing-source-founding <id> --confirm` (`confirmed`, which skips the duplicate check only). A row whose mode is `by_hand`, and every row while
-founding is off, is evaluated as before (`unbound`).
+On. The worker sets or clears `control_plane_state.founding_enabled_since` on every pass, so the API, which stores events, follows the worker.
+Founding also counts as off while `restored_at` is later than it (`foundingEnabled`, the one answer for every reader): a restored database has
+lost what was founded after its copy was taken and would found it again. It resumes once the worker has run with founding off and then on.
+
+Mode. `founding_mode` is stamped when the row is first stored and never by a later snapshot: `auto` while founding is on and a whole pull of the
+subscriptions has succeeded (since the restore, if there was one), else `by_hand`. So every row older than the switch, and every subscription the
+first pull brings, is the team's: it adopts it, or allows it with `billing-source-founding <id> --confirm` (`confirmed`, which skips the duplicate
+check only). A row whose mode is `by_hand`, and every row while founding is off, is evaluated as before (`unbound`).
+
+What is founded is what the pull says. An event is signed with a secret that could leak, so a row is reserved only after a pull returned it at its
+revision, and an unbound row takes the pulled body when an event stored another one for that revision (`revision_conflict` stays open for the team).
+Known limit: an event forged with a higher revision than the source has keeps its row from being founded until the source passes that revision; nothing
+wrong is founded, and `revision_regressed` tells the team.
 
 | State | Hold | Issue | Reported to Liwan |
 | --- | --- | --- | --- |
@@ -778,7 +785,10 @@ account, so another process leaves a held row to the worker's next evaluation. T
 The pass (`runFoundingPass`):
 
 1. Record the switch. While founding is off, go to 5.
-2. Stop here while another founding is under way. A quarantined one does not count: it spoils its own customer only.
+2. While another founding is under way, go to 5. A quarantined one does not count: it spoils its own customer only. Two in a row do: when the
+   two newest foundings since founding was switched on are both quarantined, the fault is hardly their customers' and a quarantined one cannot be
+   built again, so nothing is reserved and `founding_failed` with the subject `founding:paused` is open. Fix the cause, then recover one of the
+   two, or run the worker once with founding off and turn it on again.
 3. For the longest waiting `founding` row that a pull saw at its revision, fetch the logo outside any transaction, once. Whatever fails, the
    workspace is founded without it. A worker that is stopping reserves nothing.
 4. One transaction: the customer's subscription rows, the row again (unbound, the same revision, still allowed, held by nothing), the
@@ -792,11 +802,12 @@ After the reservation:
 - The payload, the login and the address are frozen. A later login or address in Liwan changes nothing: issue `founding_changed` names the
   fields (`fields`), and closes once both sides agree. An address that is wrong in Liwan cannot be corrected before the invitation is accepted.
 - The subscription's status is not read until the workspace is active. Then it is suspended or ended as any other, without a release and so
-  without an invitation. When the subscription of a quarantined build ends, its hold and its issue go.
+  without an invitation. When the subscription of a quarantined build ends, its issue closes and its hold stays, so the pass still ends the
+  workspace if the operator recovers the build.
 - The first applied release queues `invitation.issue` for the tenant, in the transaction that records the delivery. A tenant that was handed
   over has no founded onboarding, so none is queued.
-- `founding_skipped` names what the workspace was founded without: first the values and the logo left out here, then what Odoo left out. Nothing
-  closes it by itself.
+- `founding_skipped` names what the workspace was founded without: the values and the logo left out here (subject `subscription:<id>`), and after
+  the first delivery what Odoo left out (`subscription:<id>:odoo`), an issue of its own so that the team is alerted. Neither closes by itself.
 - A permanent failure is not retried by itself. The operator recovers the job, or the subscription is ended in Liwan and a new one opened; the
   chosen address is then lost.
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { url } from '../../__tests__/commercial-helpers.js'
+import { sendVendorAlerts } from '../../commercial/vendor-alerts.js'
 import { transaction } from '../../db.js'
 import type { SubscriptionSnapshot } from '../../events/catalogue.js'
 import { syncDelayedIssues } from '../delayed-issues.js'
@@ -227,16 +228,24 @@ suite('billing source: who may be founded, and what holds it', () => {
       expect(await h.writeback(snapshot.id)).toEqual({ state: 'pending', reason: 'awaiting_workspace' })
     })
 
-    it('drops the hold and closes the open failure when the subscription of a failed build ends, and leaves the pass', async () => {
+    it('closes the open failure when the subscription of a failed build ends, and ends the workspace once the operator recovers it', async () => {
       const { snapshot, tenantId } = await founded()
       await quarantine(tenantId)
       await h.evaluate(snapshot.id)
       expect(await h.issues(snapshot.id)).toHaveProperty('founding_failed')
       await h.apply({ ...snapshot, revision: 2, status: 'ended' })
-      expect([await hold(snapshot.id), await h.issues(snapshot.id)]).toEqual([null, {}])
-      const { evaluated_at } = await h.row(snapshot.id)
-      await runEvaluatePass(h.pool, { ctx: h.ctx, log: () => {} })
-      expect((await h.row(snapshot.id)).evaluated_at).toEqual(evaluated_at)
+      expect([await hold(snapshot.id), await h.issues(snapshot.id)]).toEqual(['founding_failed', {}])
+      const pass = () => runEvaluatePass(h.pool, { ctx: h.ctx, log: () => {} })
+      await pass()
+      expect(await h.issues(snapshot.id)).toEqual({})
+      await h.pool.query("UPDATE shared_jobs SET state='queued' WHERE control_tenant_id=$1", [tenantId])
+      await h.build(tenantId)
+      await h.activate()
+      await pass()
+      expect(await state(tenantId)).toEqual({ status: 'suspended', suspension_reason: 'non_payment' })
+      await h.pool.query("UPDATE entitlement_state SET status_pushed='suspended',suspension_reason_pushed='non_payment' WHERE control_tenant_id=$1", [tenantId])
+      await pass()
+      expect([await hold(snapshot.id), (await state(tenantId)).status, await invitations(tenantId)]).toEqual([null, 'ended', []])
     })
   })
 
@@ -267,15 +276,23 @@ suite('billing source: who may be founded, and what holds it', () => {
   describe('the first delivery', () => {
     const applied = async (tenantId: string) => billingSourceReleaseSink.applied(h.pool, { releaseId: (await releases(tenantId)).at(-1)!.id } as Parameters<typeof billingSourceReleaseSink.applied>[1])
 
-    it('of a founded workspace queues one invitation for the tenant, however often it is recorded, and adds what Odoo skipped', async () => {
+    it('of a founded workspace queues one invitation for the tenant, however often it is recorded, and one more issue, of its own, for what Odoo skipped', async () => {
       const { snapshot, tenantId } = await active({ company_profile: { ...snapshotOf({}).company_profile, logo_url: null, phone: 'bad\nphone' } })
       expect(await h.issues(snapshot.id)).toEqual({ founding_skipped: { fields: 'phone' } })
+      const alert = () => sendVendorAlerts(h.pool, { now: new Date(), env: {}, log: () => {} })
+      await alert()
       await h.evaluate(snapshot.id)
       expect(await invitations(tenantId)).toEqual([])
       await applied(tenantId)
       await applied(tenantId)
+      await alert()
       expect(await invitations(tenantId)).toEqual([{ payload: { tenant_id: tenantId } }])
-      expect(await h.issues(snapshot.id)).toEqual({ founding_skipped: { fields: 'phone,taxNumber' } })
+      expect(await h.issues(snapshot.id)).toEqual({ founding_skipped: { fields: 'phone' } })
+      const odoo = (await h.pool.query('SELECT kind,detail,opened_at FROM billing_source_issues WHERE subject=$1', [`subscription:${snapshot.id}:odoo`])).rows
+      expect(odoo).toEqual([{ kind: 'founding_skipped', detail: { fields: 'taxNumber' }, opened_at: expect.any(Date) }])
+      const told = (await h.pool.query("SELECT payload FROM commercial_outbox WHERE kind='vendor.alert' AND payload::text LIKE $1 ORDER BY created_at,id", [`%subscription:${snapshot.id}%`])).rows.map(({ payload }) => JSON.stringify(payload))
+      expect(told.filter(text => text.includes('founding_skipped')).map(text => text.includes(':odoo'))).toEqual([false, true])
+      expect(told.at(-1)).toContain('إلا founding_skipped')
       expect(await h.writeback(snapshot.id)).toEqual({ state: 'delivered', workspace_url: `https://${(await h.onboarding(tenantId)).host}` })
     })
     it('of an adopted workspace queues none', async () => {

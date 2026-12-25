@@ -5,7 +5,7 @@ import type { SubscriptionSnapshot } from '../events/catalogue.js'
 import type { SupportAccount } from '../shared/founding-payload.js'
 import { quarantinedOnboardingSql } from '../shared/onboarding.js'
 import { foundingInput, type FoundingHeldCode, type FoundingInput } from './founding-profile.js'
-import { openIssue } from './issues.js'
+import { openIssue, resolveIssue } from './issues.js'
 import { restrictiveConfirmed } from './lifecycle.js'
 import type { BillingSourceContext, Queryable } from './mapping.js'
 
@@ -23,21 +23,36 @@ type FoundingRow = { subscription_id: string; revision: number; pull_seen_revisi
 /** The base tier a workspace is built on; its first release brings what the subscription sells. */
 export const FOUNDING_TIER = 'core'
 
-/** Records since when the worker founds workspaces, or that it does not: a subscription first stored while it is set gets the mode `auto`. */
+/** Records since when the worker founds workspaces, or that it does not: `foundingEnabled` reads it. */
 export async function recordFoundingSwitch(pool: Pick<Pool, 'query'>, enabled: boolean): Promise<void> {
   await pool.query(enabled ? 'UPDATE control_plane_state SET founding_enabled_since=now() WHERE founding_enabled_since IS NULL'
     : 'UPDATE control_plane_state SET founding_enabled_since=NULL WHERE founding_enabled_since IS NOT NULL')
 }
 
+/** Founding is on: the worker recorded it, and the database was not restored since. A restored one has lost what was founded after its copy was
+ * taken and would found it again, so founding waits until it was switched off and on. */
+const FOUNDING_ON = "s.founding_enabled_since > COALESCE(s.restored_at,'-infinity')"
+
 export async function foundingEnabled(client: Queryable): Promise<boolean> {
-  return (await client.query('SELECT 1 FROM control_plane_state WHERE founding_enabled_since IS NOT NULL')).rowCount === 1
+  return (await client.query(`SELECT 1 FROM control_plane_state s WHERE ${FOUNDING_ON}`)).rowCount === 1
+}
+
+/**
+ * The mode a subscription gets when it is first stored: `auto` while founding is on and a whole pull has succeeded, since the restore if there
+ * was one. Until then the source has not said which subscriptions it already had, so what arrives is the team's.
+ */
+export async function firstFoundingMode(client: Queryable): Promise<FoundingMode> {
+  const automatic = await client.query(`SELECT 1 FROM control_plane_state s JOIN billing_source_pull_state p ON p.feed='subscriptions'
+    WHERE ${FOUNDING_ON} AND p.last_success_started_at > COALESCE(s.restored_at,'-infinity')`)
+  return automatic.rowCount ? 'auto' : 'by_hand'
 }
 
 /** The mode and the status let founding create this unbound row's workspace. */
 export const mayBeFounded = (row: Pick<FoundingRow, 'founding_mode' | 'snapshot'>): boolean =>
   row.founding_mode !== 'by_hand' && (row.snapshot.status === 'founding' || row.snapshot.status === 'active')
 
-/** The same, and a pull saw the row at its revision: an event alone, which a leaked secret could forge, founds nothing. */
+/** The same, and a pull returned the row at its revision. An unbound row then holds the pulled body (`applySnapshot`), so what an event alone says,
+ * which a leaked secret could forge, founds nothing. */
 export const mayBeReserved = (row: Pick<FoundingRow, 'founding_mode' | 'snapshot' | 'revision' | 'pull_seen_revision'>): boolean =>
   mayBeFounded(row) && restrictiveConfirmed(row)
 
@@ -82,6 +97,24 @@ export async function foundingUnderWay(client: Queryable): Promise<boolean> {
     WHERE o.founding_sha256 IS NOT NULL AND o.stage<>'active' AND NOT COALESCE(${quarantinedOnboardingSql('o', 'j')},false) LIMIT 1`)).rowCount === 1
 }
 
+/** After this many foundings in a row were quarantined the cause is hardly their customers: the effect gate, or what it builds with. */
+const PAUSE_AFTER = 2
+const PAUSE_ISSUE = { kind: 'founding_failed', subject: 'founding:paused' } as const
+
+/**
+ * True while the newest foundings of this switch-on are all quarantined: a quarantined one cannot be built again, so the next customer is not
+ * spent on the same fault. The issue is open meanwhile. A recovered one, or founding switched off and on, ends it.
+ */
+export async function foundingPaused(client: Queryable): Promise<boolean> {
+  const newest = (await client.query(`SELECT COALESCE(${quarantinedOnboardingSql('o', 'j')},false) AND o.created_at > s.founding_enabled_since AS quarantined
+    FROM shared_onboardings o CROSS JOIN control_plane_state s LEFT JOIN shared_jobs j ON j.id=o.job_id
+    WHERE o.founding_sha256 IS NOT NULL ORDER BY o.created_at DESC,o.request_id LIMIT $1`, [PAUSE_AFTER])).rows
+  const paused = newest.length === PAUSE_AFTER && newest.every(row => row.quarantined === true)
+  if (paused) await openIssue(client, { ...PAUSE_ISSUE, detail: { count: PAUSE_AFTER } })
+  else await resolveIssue(client, PAUSE_ISSUE.kind, PAUSE_ISSUE.subject)
+  return paused
+}
+
 /** What the snapshot asks for and the founded workspace does not have, by name: both are frozen when it is reserved. Empty for any other tenant. */
 export async function foundingDrift(client: Queryable, tenantId: string, snapshot: SubscriptionSnapshot): Promise<string[]> {
   const built = (await client.query("SELECT admin_login,split_part(host,'.',1) AS slug FROM shared_onboardings WHERE control_tenant_id=$1 AND founding_sha256 IS NOT NULL", [tenantId])).rows[0]
@@ -91,13 +124,9 @@ export async function foundingDrift(client: Queryable, tenantId: string, snapsho
     ...(slug != null && normalizeWorkspaceSlug(slug) !== built.slug ? ['workspace_slug'] : [])]
 }
 
-/** Adds names to the open `founding_skipped` issue of the subscription: what the workspace was founded without, first here and then in Odoo. */
-export async function noteFoundingSkipped(client: Queryable, subscriptionId: string, names: readonly string[]): Promise<void> {
-  if (!names.length) return
-  const subject = `subscription:${subscriptionId}`
-  const open = (await client.query("SELECT detail->>'fields' AS fields FROM billing_source_issues WHERE kind='founding_skipped' AND subject=$1 AND resolved_at IS NULL", [subject])).rows[0]
-  const fields = new Set([...(open?.fields?.split(',') ?? []), ...names])
-  await openIssue(client, { kind: 'founding_skipped', subject, detail: { fields: [...fields].join(',') } })
+/** The team hears, once, what the workspace was founded without: here (the subject is the subscription's) or in Odoo, as an issue of its own. */
+export async function reportFoundingSkipped(client: Queryable, subject: string, names: readonly string[]): Promise<void> {
+  if (names.length) await openIssue(client, { kind: 'founding_skipped', subject, detail: { fields: names.join(',') } })
 }
 
 /**

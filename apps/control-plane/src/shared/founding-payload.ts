@@ -8,7 +8,8 @@ import { canonicalJson } from '@liwan/commercial-contracts/canonical-json'
 const NAME_MAX = 120
 const LOGIN_MAX = 100
 const VALUE_MAX = 255
-const LOGO_MAX_BYTES = 512 * 1024
+/** The largest logo the effect gate accepts (`MAX_FOUNDING_LOGO_BYTES`). */
+export const LOGO_MAX_BYTES = 512 * 1024
 const LOGO_MAX_ENCODED = 4 * Math.ceil(LOGO_MAX_BYTES / 3)
 
 /** A control character or a lone surrogate: the gate refuses the first, and the second has no UTF-8 form to digest. */

@@ -38,7 +38,7 @@ export function stoppingPool(pool: Pool, statements: number) {
   return { on: on as unknown as Pool, state }
 }
 
-/** A database of its own (the founding pass reads every row there is), the worker's configuration with founding on, and an effect that builds in memory. */
+/** A database of its own (the founding pass reads every row there is) whose first pull has succeeded, the worker's configuration with founding on, and an effect that builds in memory. */
 export async function foundingHarness(name: string) {
   const database = `liwan_control_scratch_${name}${randomUUID().slice(0, 8)}`
   const at = (path: string) => { const target = new URL(url!); target.pathname = `/${path}`; return target.toString() }
@@ -47,6 +47,7 @@ export async function foundingHarness(name: string) {
   const pool = new Pool({ connectionString: at(database), max: 12 })
   const { version } = await setup(pool)
   await createRelease(pool, { issuer: 'founding-test', actorUid: 7 }, { catalog_version: version, reason: 'founding tests' })
+  await pool.query("UPDATE billing_source_pull_state SET last_success_started_at=now() WHERE feed='subscriptions'")
   const root = await realpath(await mkdtemp(join(tmpdir(), 'liwan-founding-')))
   const runtime = { schemaVersion: 1, projectName: 'liwan-saas-founding', composeFile: join(root, 'compose.yml'), envFile: join(root, 'runtime.env'), stateDir: root, domainSuffix: 'founding.test' }
   await writeFile(runtime.composeFile, 'services: {}\n')

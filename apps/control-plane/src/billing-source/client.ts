@@ -1,13 +1,12 @@
 import { z } from 'zod'
 import { isLoopbackHost } from '../config.js'
+import { LOGO_MAX_BYTES } from '../shared/founding-payload.js'
 
 // The only reader of the integration key (`LIWAN_BILLING_SOURCE_KEY`): the calls of contract sections 10 and 17 against the Liwan
 // instance. Every failure becomes a fixed class; no response body, header or request option is ever logged, stored or put in an error.
 
 const TIMEOUT_MS = 10_000
 const MAX_BODY_BYTES = 8_000_000
-/** The largest logo the effect gate accepts (`MAX_FOUNDING_LOGO_BYTES`). */
-const MAX_LOGO_BYTES = 512 * 1024
 const API = '/api/v1/integration/subscriptions'
 const PAID_INVOICES_API = '/api/v1/integration/finance/paid-invoices'
 const SUBSCRIPTION_ID = /^[1-9][0-9]{0,17}$/
@@ -140,7 +139,7 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
   const getLogo: SourceClient['getLogo'] = async (subscriptionId, address) => {
     const path = subscriptionPath(subscriptionId, 'logo')
     if (!URL.canParse(address) || new URL(address).href !== `${base}${path}`) throw new SourceError('foreign_address')
-    const { response, bytes } = await transfer('GET', path, { accept: 'image/png, image/jpeg', maxBytes: MAX_LOGO_BYTES })
+    const { response, bytes } = await transfer('GET', path, { accept: 'image/png, image/jpeg', maxBytes: LOGO_MAX_BYTES })
     if (response.status !== 200) throw new SourceError(`http_${response.status}`)
     return { contentType: response.headers.get('content-type'), bytes }
   }

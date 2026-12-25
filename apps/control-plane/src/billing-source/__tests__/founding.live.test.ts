@@ -264,7 +264,7 @@ suite('billing source: founding a workspace', () => {
       await h.pass({ config: { ...h.config, tenantRegistryPath: '/nonexistent/registry.json' } })
       const tenantId = (await tenantOf(id))!
       expect((await h.onboarding(tenantId)).job_id).toBeNull()
-      expect(h.logged).toEqual([`billing source founding of workspace ${tenantId} is not queued yet`])
+      expect(h.logged).toEqual([`billing source founding of workspace ${tenantId} is not queued yet: ENOENT`])
       await h.pass({ config: { ...h.config, founding: undefined } })
       expect(await h.copies(admin.login)).toEqual(ONE)
     })

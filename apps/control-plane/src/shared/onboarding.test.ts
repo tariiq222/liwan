@@ -106,4 +106,16 @@ describe('shared onboarding replay',()=>{
     await expect(onboardSharedTenant(pool,config,actor,input)).resolves.toMatchObject({replay:true,tenant_id:input.request_id})
     expect(sql.some(text=>text.includes('INSERT INTO tenants'))).toBe(false)
   })
+  it('logs the code of a publication that failed, and answers without it',async()=>{
+    const identity=onboardingIdentity(input,'local.test')
+    const {pool}=fakePool([{issuer:actor.issuer,actor_uid:actor.actorUid,request_digest:identity.digest,founding_sha256:null}])
+    const {query}=pool as unknown as {query:ReturnType<typeof vi.fn<(text:string)=>Promise<unknown>>>}
+    const reply=query.getMockImplementation()!
+    query.mockImplementation(async(text:string)=>{if(text.includes('FROM shared_registry_bindings'))throw Object.assign(Error('admin@example.test'),{code:'57014'});return reply(text)})
+    const logged=vi.spyOn(console,'error').mockImplementation(()=>{})
+    const answer=await onboardSharedTenant(pool,config,actor,input)
+    expect(Object.keys(answer).sort()).toEqual(['host','job_id','replay','status','tenant_id'])
+    expect(logged.mock.calls).toEqual([['[control-plane] onboarding %s is not queued yet: %s',input.request_id,'57014']])
+    logged.mockRestore()
+  })
 })

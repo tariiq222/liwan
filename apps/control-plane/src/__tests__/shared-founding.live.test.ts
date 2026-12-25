@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool, type PoolClient } from 'pg'
+import { stoppingPool } from '../billing-source/__tests__/founding-support.js'
 import { MAPPING, snapshotOf } from '../billing-source/__tests__/support.js'
-import { recordPaidInvoice, resolveHeldCredits } from '../billing-source/credits.js'
+import { lockCandidates, recordPaidInvoice, resolveHeldCredits } from '../billing-source/credits.js'
 import { bindSubscription } from '../billing-source/handover.js'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
@@ -16,6 +17,7 @@ import { commercialEnrollmentActor, commercialProvisionAuthoritySql } from '../s
 import { openEffectChannel } from '../shared/effect-channel.js'
 import { foundingDigest, type FoundingPayload } from '../shared/founding-payload.js'
 import { dispatchSharedOnce } from '../shared/job-dispatcher.js'
+import { runSharedWorker } from '../shared/job-runner.js'
 import { recoverSharedJob } from '../shared/job-worker.js'
 import { createOdooAdapter, reconcileOdooOnboardings } from '../shared/odoo-adapter.js'
 import { foundedStageOf, foundingSkippedOf, generatedWorkspaceSlug, publishOnboarding, requireOnboardingAuthority, reserveOnboarding } from '../shared/onboarding.js'
@@ -158,6 +160,49 @@ suite('a workspace founded from a Liwan subscription', () => {
       expect(await onboarding(founded.requestId)).toMatchObject({ stage: 'active', founding: null })
     })
 
+    it('stays queued when its claim deadlocks with a pack credit, and the worker goes on and runs it', async () => {
+      const founded = await reserve()
+      await publish(founded.requestId)
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const stop = new AbortController(), states: string[] = []
+      const credit = await pool.connect()
+      let worker: Promise<void> | undefined
+      try {
+        await credit.query('BEGIN')
+        await lockCandidates(credit, founded.customerRef)
+        worker = runSharedWorker({ pool, adapter: adapter(), signal: stop.signal, wait: async () => {
+          states.push((await jobOf(founded.requestId)).state)
+          if (states.at(-1) !== 'queued') stop.abort()
+        } })
+        await vi.waitFor(async () => { expect((await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'")).rowCount).toBe(1) }, { timeout: 5_000, interval: 10 })
+        // The credit holds the subscription and asks for the tenant's job lock, which the claim holds while it waits for the subscription.
+        await recordPaidInvoice(credit, { invoice_id: Date.now() * 1000, customer_external_ref: founded.customerRef, lines: [{ product_code: 'AI-CREDIT-100', quantity: 1 }] }, { mapping: MAPPING, now: () => new Date() })
+        await credit.query('COMMIT')
+        await worker
+      } finally { stop.abort(); credit.release(true); await worker?.catch(() => {}) }
+      expect(warned.mock.calls).toEqual([[expect.stringContaining('gave way'), '40P01']])
+      warned.mockRestore()
+      expect(states[0]).toBe('queued')
+      expect(states.at(-1)).toBe('verified')
+      expect(await jobOf(founded.requestId)).toMatchObject({ state: 'verified', fence: '1' })
+      expect((await pool.query("SELECT count(*)::int AS n FROM billing_source_pack_credits WHERE control_tenant_id=$1 AND state='credited'", [founded.requestId])).rows[0].n).toBe(1)
+    }, 20_000)
+
+    it('is quarantined and audited, not run again, when a transaction of its own is undone after the claim', async () => {
+      const { requestId } = await reserve()
+      await publish(requestId)
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const applyFenced = vi.fn(async () => { throw Object.assign(new Error('deadlock detected'), { code: '40P01' }) })
+      const undone = { observe: async () => ({ state: 'absent' }), applyFenced }
+      expect(await dispatchSharedOnce(pool, undone)).toEqual({ state: 'contended' })
+      const job = await jobOf(requestId)
+      expect(job.state).toBe('needs_intervention')
+      expect((await pool.query("SELECT action FROM audit_events WHERE subject=$1 AND action LIKE '%needs_intervention'", [job.id])).rows).toEqual([{ action: 'operation.tenant.create.needs_intervention' }])
+      expect(await dispatchSharedOnce(pool, undone)).toEqual({ state: 'idle' })
+      expect(applyFenced).toHaveBeenCalledTimes(1)
+      warned.mockRestore()
+    })
+
     it('is verified by observation after a quarantine behind a finished effect: the payload is still there, and goes with the activation', async () => {
       const { requestId } = await reserve()
       await publish(requestId)
@@ -223,28 +268,25 @@ suite('a workspace founded from a Liwan subscription', () => {
       expect(await transaction(pool, client => foundedStageOf(client, requestId))).toBe('queued')
     })
 
+    it('answers a failed step with its code, never with its text', async () => {
+      const { requestId } = await reserve()
+      const failing = (error: Error) => ({ query: async (...args: Parameters<Pool['query']>) => { if (String(args[0]).includes('FROM shared_registry_bindings')) throw error; return pool.query(...args) } }) as unknown as Pool
+      const undone = Object.assign(new Error(`row of ${requestId}@example.test`), { code: '40P01' })
+      for (const [error, code] of [[Error('registry_revision_conflict'), 'registry_revision_conflict'], [undone, '40P01'], [new TypeError('First admin'), 'TypeError']] as const)
+        expect(await publish(requestId, failing(error))).toMatchObject({ job_id: null, failure: code })
+      expect((await onboarding(requestId)).error_code).toBe('onboarding_pending')
+      expect(await publish(requestId)).toMatchObject({ job_id: expect.any(String), failure: null })
+    })
+
     it('refuses a request that was never reserved', async () => {
       await expect(publish(randomUUID())).rejects.toThrow('shared_onboarding_missing')
     })
-
-    /** A process that stops before its statement number `statements`: from then on nothing reaches the database, no rollback either. */
-    function stoppingPool(statements: number) {
-      let left = statements
-      const state = { stopped: false }
-      const alive = () => { if (state.stopped || left-- === 0) { state.stopped = true; throw Error('process_stopped') } }
-      const on = { query: async (...args: Parameters<Pool['query']>) => { alive(); return pool.query(...args) }, connect: async () => {
-        alive()
-        const client = await pool.connect()
-        return { query: async (...args: Parameters<PoolClient['query']>) => { alive(); return client.query(...args) }, release: (broken?: boolean) => client.release(state.stopped || broken) }
-      } }
-      return { on: on as unknown as Pool, state }
-    }
 
     it('ends with one binding and one job after a stop before any of its statements and a second call', async () => {
       let stops = 0
       for (;; stops++) {
         const { requestId } = await reserve()
-        const { on, state } = stoppingPool(stops)
+        const { on, state } = stoppingPool(pool, stops)
         const outcome = await publish(requestId, on).then(() => 'finished', (error: Error) => error.message)
         if (!state.stopped) { expect(outcome).toBe('finished'); break }
         expect(outcome).toBe('process_stopped')

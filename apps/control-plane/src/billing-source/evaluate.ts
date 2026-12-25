@@ -233,12 +233,16 @@ async function evaluateUnbound(client: Queryable, row: SubscriptionRow, ctx: Fou
 }
 
 /** The workspace is being built, whatever the subscription says meanwhile: its lifecycle applies once it is active. A quarantined build waits for the operator. */
-async function evaluateBuild(client: Queryable, row: SubscriptionRow, stage: OnboardingStage): Promise<Hold | null> {
+async function evaluateBuild(client: Queryable, row: SubscriptionRow, stage: OnboardingStage): Promise<Hold> {
   if (stage !== 'needs_intervention') {
     await reportAwaitingWorkspace(client, row)
     return 'founding'
   }
-  if (row.snapshot.status === 'ended') return null
+  if (row.snapshot.status === 'ended') {
+    // Nobody waits for it any more, so its issue goes. The hold stays: the pass must end the workspace if the operator recovers the build.
+    await resolveIssue(client, 'founding_failed', subjectOf(row))
+    return 'founding_failed'
+  }
   await openIssue(client, { kind: 'founding_failed', subject: subjectOf(row) })
   await reportDelivery(client, { subscriptionId: row.subscription_id, state: 'failed', reason: 'founding_failed' })
   return 'founding_failed'

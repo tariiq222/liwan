@@ -4,14 +4,13 @@ import type { Config } from '../config.js'
 import { transaction } from '../db.js'
 import { declareWriter } from '../entitlements/source.js'
 import type { SubscriptionSnapshot } from '../events/catalogue.js'
-import { logCode } from '../log-text.js'
 import { commercialEnrollmentActor } from '../shared/commercial-enrollment-authority.js'
 import type { SupportAccount } from '../shared/founding-payload.js'
-import { generatedWorkspaceSlug, publishOnboarding, requireOnboardingAuthority, reserveOnboarding } from '../shared/onboarding.js'
+import { failureCode, generatedWorkspaceSlug, publishOnboarding, requireOnboardingAuthority, reserveOnboarding } from '../shared/onboarding.js'
 import { loadSharedRuntimeConfig } from '../shared/runtime-config.js'
 import type { SourceClient } from './client.js'
 import { fetchFoundingLogo, type FoundingLogoResult } from './founding-logo.js'
-import { decideFounding, FOUNDING_TIER, foundingUnderWay, mayBeReserved, noteFoundingSkipped, recordFoundingSwitch } from './founding-state.js'
+import { decideFounding, FOUNDING_TIER, foundingEnabled, foundingPaused, foundingUnderWay, mayBeReserved, recordFoundingSwitch, reportFoundingSkipped } from './founding-state.js'
 import { bindSubscription } from './handover.js'
 
 // The founding job (README section 16): the evaluation decided which subscriptions may create their workspace (`hold='founding'`); this
@@ -22,14 +21,10 @@ const SOURCE = 'billing_source'
 const CANDIDATES = 20
 /** Held to the end of a reservation: two workers never reserve side by side, so one founding is under way at a time. */
 const RESERVE_LOCK = 'billing-source-founding'
-const ERROR_CODE = /^[a-z0-9_]{1,60}$/
 
 type Log = (message: string) => void
 export type FoundingDeps = { client: Pick<SourceClient, 'getLogo'>; config: Config; signal?: AbortSignal; log: Log }
 type Candidate = { id: string; revision: number; snapshot: SubscriptionSnapshot }
-
-/** What a failure is called in a log: our own code, or the class of any other error, whose text may quote the customer's data. */
-const failureCode = (error: unknown): string => error instanceof Error && ERROR_CODE.test(error.message) ? error.message : logCode(error)
 
 /** The subscriptions the evaluation cleared, longest waiting first. Its verdict is asked again under the locks. */
 async function candidates(pool: Pool): Promise<Candidate[]> {
@@ -78,13 +73,13 @@ async function reserve(client: PoolClient, { config, domainSuffix, team, candida
   await requireOnboardingAuthority(client, actor)
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
     [randomUUID(), SOURCE, 'tenant.billing_source_founding_reserved', tenantId, input.reason, JSON.stringify({ subscription_id: candidate.id, mode: row.founding_mode })])
-  await noteFoundingSkipped(client, candidate.id, [...dropped, ...(logo.state === 'skipped' ? ['logo'] : [])])
+  await reportFoundingSkipped(client, `subscription:${candidate.id}`, [...dropped, ...(logo.state === 'skipped' ? ['logo'] : [])])
   return true
 }
 
 /** Reserves the first candidate that can be, when no other founding is under way. One that fails is logged by its code and the next is tried. */
 async function reserveNext(pool: Pool, team: SupportAccount, { client: source, config, signal, log }: FoundingDeps): Promise<void> {
-  if (await foundingUnderWay(pool)) return
+  if (!await foundingEnabled(pool) || await foundingUnderWay(pool)) return
   const waiting = await candidates(pool)
   if (!waiting.length) return
   if (!config.sharedRuntimeConfigPath) throw new Error('shared_adapter_unavailable')
@@ -111,8 +106,8 @@ async function publishReserved(pool: Pool, { config, signal, log }: FoundingDeps
   for (const { id } of reserved) {
     if (signal?.aborted) return
     try {
-      const { job_id } = await publishOnboarding(pool, config, commercialEnrollmentActor(config, id), id)
-      if (!job_id) log(`billing source founding of workspace ${id} is not queued yet`)
+      const { job_id, failure } = await publishOnboarding(pool, config, commercialEnrollmentActor(config, id), id)
+      if (!job_id) log(`billing source founding of workspace ${id} is not queued yet: ${failure}`)
     } catch (error) {
       log(`billing source founding of workspace ${id} is not queued: ${failureCode(error)}`)
     }
@@ -123,6 +118,7 @@ async function publishReserved(pool: Pool, { config, signal, log }: FoundingDeps
 export async function runFoundingPass(pool: Pool, deps: FoundingDeps): Promise<void> {
   const { founding } = deps.config
   await recordFoundingSwitch(pool, founding !== undefined)
-  if (founding) await reserveNext(pool, founding.supportAccount, deps)
+  const paused = await foundingPaused(pool)
+  if (founding && !paused) await reserveNext(pool, founding.supportAccount, deps)
   await publishReserved(pool, deps)
 }

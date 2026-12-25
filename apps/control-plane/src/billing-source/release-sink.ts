@@ -6,7 +6,7 @@ import type { ReleaseSink } from '../entitlements/sinks.js'
 import { assertNewestAuthorized, requeueUnstartedReleases } from '../entitlements/delivery.js'
 import { markApplied, releaseOf } from '../entitlements/store.js'
 import { foundedStageOf, foundingSkippedOf } from '../shared/onboarding.js'
-import { noteFoundingSkipped } from './founding-state.js'
+import { reportFoundingSkipped } from './founding-state.js'
 import { resolveIssue } from './issues.js'
 import { reportDelivery } from './writeback.js'
 
@@ -35,7 +35,7 @@ async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Prom
 async function welcomeFounded(client: PoolClient, tenantId: string, subscriptionId: string): Promise<void> {
   if (!await foundedStageOf(client, tenantId)) return
   const first = await enqueueOutbox(client, { kind: 'invitation.issue', aggregate_id: tenantId, dedupe_key: 'first-activation', payload: { tenant_id: tenantId } })
-  if (first) await noteFoundingSkipped(client, subscriptionId, await foundingSkippedOf(client, tenantId) ?? [])
+  if (first) await reportFoundingSkipped(client, `subscription:${subscriptionId}:odoo`, await foundingSkippedOf(client, tenantId) ?? [])
 }
 
 /**

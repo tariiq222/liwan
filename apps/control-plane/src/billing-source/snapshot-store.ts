@@ -4,7 +4,7 @@ import type { SubscriptionSnapshot } from '../events/catalogue.js'
 import { EventRejected } from '../events/handler.js'
 import { supersedeManualActivation } from './activation-records.js'
 import { evaluateSubscription } from './evaluate.js'
-import { foundingDrift, maskSnapshot, type FoundingContext } from './founding-state.js'
+import { firstFoundingMode, foundingDrift, maskSnapshot, type FoundingContext } from './founding-state.js'
 import { openIssue } from './issues.js'
 
 type Stored = { revision: number; status: string; snapshot: SubscriptionSnapshot; control_tenant_id: string | null; erased_at: Date | null }
@@ -14,11 +14,11 @@ async function lockStored(client: PoolClient, subscriptionId: string): Promise<S
   return (await client.query('SELECT revision,status,snapshot,control_tenant_id,erased_at FROM billing_source_subscriptions WHERE subscription_id=$1 FOR UPDATE', [subscriptionId])).rows[0]
 }
 
-/** Inserts the first snapshot, with the founding mode it keeps (`auto` only while founding is on); false when a concurrent writer committed it first (its row is then locked and compared). */
+/** Inserts the first snapshot, with the founding mode it keeps; false when a concurrent writer committed it first (its row is then locked and compared). */
 async function insertFirst(client: PoolClient, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<boolean> {
   const inserted = await client.query(`INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,pull_seen_revision,founding_mode)
-    VALUES($1,$2,$3::jsonb,$4,$5,CASE WHEN (SELECT founding_enabled_since FROM control_plane_state) IS NULL THEN 'by_hand' ELSE 'auto' END)
-    ON CONFLICT (subscription_id) DO NOTHING`, [snapshot.id, snapshot.revision, JSON.stringify(snapshot), origin, origin === 'pull' ? snapshot.revision : null])
+    VALUES($1,$2,$3::jsonb,$4,$5,$6)
+    ON CONFLICT (subscription_id) DO NOTHING`, [snapshot.id, snapshot.revision, JSON.stringify(snapshot), origin, origin === 'pull' ? snapshot.revision : null, await firstFoundingMode(client)])
   return inserted.rowCount === 1
 }
 
@@ -42,15 +42,21 @@ const sameStanding = (a: SubscriptionSnapshot, b: SubscriptionSnapshot) => a.sta
 
 /**
  * A snapshot of the same revision is a replay unless its body differs beyond `updated_at`, which means two bodies for one
- * revision: the stored one stays and the team is told. A pull that returns the stored status and coverage still confirms the
- * stored revision then, so a field the source adds later raises an issue but cannot freeze a suspension. A lower revision from
- * the pull means the source went backwards (a restore of Liwan).
+ * revision: the team is told. What a workspace is founded from is what the pull says, whoever sent the other body: on an unbound
+ * row the pulled one replaces the stored one. On a bound row the stored one stays, and a pull that returns its status and coverage
+ * still confirms the stored revision, so a field the source adds later raises an issue but cannot freeze a suspension. A lower
+ * revision from the pull means the source went backwards (a restore of Liwan).
  */
-async function refuseOlder(client: PoolClient, stored: Stored, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull', ctx: FoundingContext): Promise<'unchanged' | 'older'> {
+async function refuseOlder(client: PoolClient, stored: Stored, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull', ctx: FoundingContext): Promise<'stored' | 'unchanged' | 'older'> {
   const subject = `subscription:${snapshot.id}`
   if (snapshot.revision === stored.revision) {
     const sameBody = isDeepStrictEqual(withoutUpdatedAt(stored.snapshot), withoutUpdatedAt(snapshot))
     if (!sameBody) await openIssue(client, { kind: 'revision_conflict', subject, detail: { revision: snapshot.revision } })
+    if (origin === 'pull' && !sameBody && !stored.control_tenant_id) {
+      await replace(client, snapshot, origin)
+      await evaluateSubscription(client, String(snapshot.id), ctx)
+      return 'stored'
+    }
     if (origin === 'pull' && (sameBody || sameStanding(stored.snapshot, snapshot))) await confirmSeen(client, snapshot, ctx)
     return 'unchanged'
   }
