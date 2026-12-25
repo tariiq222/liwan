@@ -136,3 +136,12 @@ class TestOperationsBell(LiwanApiCase):
         self.assertEqual(self._bell(self.reviewers[0]).mapped('liwan_notification_kind'), ['operations.review_requested'])
         self.assertFalse(self._bell(self.reviewers[1]))
         self.assertEqual(self._bell(self.employee).mapped('liwan_notification_kind'), ['operations.approved'])
+
+    def test_a_request_support_filed_rings_nobody(self):
+        support = new_test_user(self.env, login='opsb_support', groups='liwan_core.group_vendor_support')
+        record = self.env['liwan.operation.request'].with_user(support).create({'name': 'By support', 'process_id': self.process.id})
+        record.action_submit(0)
+        self.assertEqual(self._bell(self.reviewers[0]).mapped('liwan_notification_kind'), ['operations.review_requested'])
+        record.with_user(self.reviewers[0]).action_return(record.revision, 'More details')
+        self.assertEqual(record.state, 'returned')
+        self.assertFalse(self._bell(support))

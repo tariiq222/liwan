@@ -388,5 +388,10 @@
       "subscription_change": "تغيير الاشتراك",
       "subscription_cancel": "إلغاء الاشتراك"
     }
+  },
+  "errors": {
+    "reasons": {
+      "helpdesk_person_not_eligible": "أحد من اخترتهم لا يعمل على التذاكر. اختر من موظفي المنشأة."
+    }
   }
 }

@@ -441,6 +441,11 @@ export interface AppManifest {
   landing?: AppLandingEntry[]                                     // firstAllowedPath order within the app
   capabilityAliases?: Record<string, string>                      // chat: { 'liwan.internal': 'chat.enabled' }
   /**
+   * The application's own pages (`routePrefixes`) are for the customer's own people: the vendor support account is offered
+   * none of them and the server answers it 403. Its settings page follows its own capability.
+   */
+  membersOnly?: true
+  /**
    * Capabilities the server serves at read level although their action is not named `read` or `export`: they open the
    * application while its feature is only readable (a read-only tenant), and the server refuses each write made with them.
    */

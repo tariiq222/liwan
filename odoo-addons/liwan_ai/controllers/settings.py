@@ -6,7 +6,9 @@ from odoo.addons.liwan_ai.models.access_service import AI_SETTINGS_MANAGE
 from odoo.addons.liwan_ai.models.consent_text import CONSENT_TEXT_HASH, CONSENT_VERSION
 from odoo.addons.liwan_ai.serializers.monitoring import dump_monitoring
 from odoo.addons.liwan_ai.serializers.settings import (
+    CONFIG_KEY,
     dump_settings,
+    parse_config_part,
     parse_consent,
     parse_settings_patch,
 )
@@ -75,6 +77,7 @@ class AiSettingsController(http.Controller):
     @requires_feature(AI_SERVICE_FEATURE, operation='write')
     @requires_capability(AI_SETTINGS_MANAGE)
     def sign_consent(self, **payload):
+        request.env['liwan.access.service']._liwan_require_decider()
         require_tenant_manager()
         parse_consent(payload)
         Consent = request.env['liwan.ai.consent']
@@ -92,6 +95,7 @@ class AiSettingsController(http.Controller):
     @requires_feature(AI_SERVICE_FEATURE, operation='read')
     @requires_capability(AI_SETTINGS_MANAGE)
     def revoke_consent(self, **_):
+        request.env['liwan.access.service']._liwan_require_decider()
         # Withdrawing the acknowledgement is the tenant's own erase of its AI consent, not a business write: it must work
         # while the tenant is read-only, so the data it protects leaves the platform whatever the invoice says.
         require_tenant_manager()
@@ -106,9 +110,13 @@ class AiSettingsController(http.Controller):
     @api_handler
     @requires_feature(AI_SERVICE_FEATURE, operation='write')
     @requires_capability(AI_SETTINGS_MANAGE)
-    def authorize_config_write(self, **_):
-        """Answers whether the caller may change the tenant's AI configuration in the AI service (its own key and the
-        retention): the Nuxt server asks before it forwards such a change, so a read-only or expired tenant cannot make it."""
+    def authorize_config_write(self, **payload):
+        """Answers whether the caller may change a ``part`` of the tenant's AI configuration in the AI service (its own key or the
+        retention): the Nuxt server asks before it forwards such a change, so a read-only or expired tenant cannot make it. The
+        server names the part from the route it serves, never from the browser's request. The provider, its key and its address are
+        the tenant's choice, so vendor support is refused that part."""
+        if parse_config_part(payload) == CONFIG_KEY:
+            request.env['liwan.access.service']._liwan_require_decider()
         require_tenant_manager()
         request.env['liwan.entitlement.service']._liwan_require_external_comms()
         return {'ok': True}
@@ -128,7 +136,9 @@ class AiSettingsController(http.Controller):
     @requires_capability(AI_SETTINGS_MANAGE)
     def authorize_company_memory(self, **_):
         """Names the company whose notes the caller may change: the current one, where they manage AI settings. The Nuxt
-        server asks before it approves or deletes company notes in the AI service, and uses only this answer."""
+        server asks before it approves or deletes company notes in the AI service, and uses only this answer. What the
+        assistant remembers about the company is the company's decision, so vendor support is refused."""
+        request.env['liwan.access.service']._liwan_require_decider()
         return {'company_id': require_company_manager().id}
 
     @http.route('/api/v1/ai/monitoring', type='json2', auth='user', methods=['GET'], readonly=True)

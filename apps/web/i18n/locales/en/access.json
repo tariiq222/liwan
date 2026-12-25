@@ -388,6 +388,7 @@
         "employeeArchived": "Archived employee access disabled",
         "employeeArchivedAccessKept": "Employee archived, sign-in account left open",
         "supportApprovalSettingsChanged": "Support changed an approval or permission setting",
+        "supportLineCredentialsIssued": "Support was given the credentials of a phone gateway",
         "roleCreated": "Role created",
         "roleUpdated": "Role updated",
         "roleDisabled": "Role disabled",

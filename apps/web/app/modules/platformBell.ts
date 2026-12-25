@@ -15,5 +15,7 @@ export const PLATFORM_BELL: { capabilities: readonly string[]; kinds: readonly A
     // The system administrators hear what the vendor support account did; the access log holds the detail.
     { kind: 'support.approval_settings_changed', href: () => '/settings/team/access-log' },
     { kind: 'employee.archived_access_kept', href: () => '/settings/team/access-log' },
+    // An upgrade took that account off work nobody can take over: they give somebody the role.
+    { kind: 'support.work_unowned', href: () => '/settings/team' },
   ],
 }

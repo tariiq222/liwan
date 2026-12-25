@@ -1,6 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The capability catalog of the application: one owner per key, the roles that grant them, and the
-vendor support exclusion that keeps the platform identity out of a tenant's tickets."""
+"""The capability catalog of the application: one owner per key and the roles that grant them."""
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_helpdesk.models.access_service import (
@@ -46,19 +45,13 @@ class HelpdeskAccessCompositionTest(TransactionCase):
         self.assertEqual(grants['liwan_helpdesk.role_helpdesk_agent'] & PERMISSIONS, AGENT_PERMISSIONS)
         self.assertEqual(grants['liwan_helpdesk.role_helpdesk_supervisor'] & PERMISSIONS, SUPERVISOR_PERMISSIONS)
         self.assertEqual(grants['liwan_helpdesk.role_helpdesk_manager'] & PERMISSIONS, PERMISSIONS)
+        self.assertEqual(grants['liwan_core.role_vendor_support'] & PERMISSIONS, PERMISSIONS)
         self.assertLessEqual({REQUESTS_READ, REQUESTS_CREATE}, grants['liwan_core.role_employee'])
         for xmlid in ('liwan_helpdesk.role_helpdesk_agent', 'liwan_helpdesk.role_helpdesk_supervisor',
                       'liwan_helpdesk.role_helpdesk_manager'):
             role = self.env.ref(xmlid)
             self.assertEqual(role.type, 'built_in')
             self.assertTrue(role.assignable)
-
-    def test_vendor_support_never_reaches_a_ticket(self):
-        vendor = new_test_user(
-            self.env, login='helpdesk_vendor', name='Vendor', groups='liwan_core.group_vendor_support',
-        )
-        keys = self.service._liwan_capability_keys(vendor, company=self.env.company)
-        self.assertFalse(keys & PERMISSIONS)
 
     def test_the_manager_role_reads_and_writes_the_settings(self):
         manager = new_test_user(

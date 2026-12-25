@@ -427,3 +427,28 @@ class TestDeadlineDigest(LiwanPmoCase):
         self.assertFalse(any(row['kind'] == 'overdue_digest' for row in hidden['items']))
         self.assertEqual(hidden['total'], ordinary_count)
         self.assertEqual(hidden['total'], len(ordinary))
+
+    def test_no_overdue_digest_for_a_project_support_manages(self):
+        support = new_test_user(self.env, login='digest_support', groups='liwan_core.group_vendor_support', tz='UTC')
+        self.manager.tz = 'UTC'
+        now = datetime(2026, 1, 2, 10, 0, 0)
+        self.env['liwan.pmo.settings'].set_values({'deadline_reminders_enabled': False, 'overdue_digest_enabled': True})
+
+        def told():
+            self.env['project.task']._liwan_run_deadline_notifications(now=now)
+            return self.env['mail.message'].sudo().search([('liwan_notification_kind', '=', 'overdue_digest')]).partner_ids
+
+        def project_of(manager):
+            project = self.env['project.project'].create({
+                'name': f'Digest of {manager.login}', 'user_id': manager.id, 'company_id': self.env.company.id,
+                'privacy_visibility': 'employees',
+            })
+            self.env['project.task'].create({
+                'name': 'Overdue', 'project_id': project.id, 'company_id': self.env.company.id,
+                'date_deadline': now - timedelta(days=2),
+            })
+
+        project_of(support)
+        self.assertFalse(told())
+        project_of(self.manager)
+        self.assertEqual(told(), self.manager.partner_id)

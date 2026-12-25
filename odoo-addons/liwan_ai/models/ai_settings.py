@@ -26,6 +26,9 @@ class LiwanAiSettings(models.Model):
     _description = 'LiwanOS AI settings'
     # Every run of every employee reads it (the run policy), whichever company they work in.
     _liwan_scope = 'tenant'
+    _liwan_approval_fields = frozenset({
+        'external_send', 'monthly_spend_ceiling', 'messages_per_user_monthly', 'knowledge_enabled',
+    })
 
     provider_mode = fields.Selection([(mode, mode) for mode in PROVIDER_MODES], required=True, default='platform')
     # 0 means no cap per user beyond the package's monthly messages.
@@ -60,6 +63,10 @@ class LiwanAiSettings(models.Model):
 
     def write(self, vals):
         self._liwan_lock()
+        if 'provider_mode' in vals and any(record.provider_mode != vals['provider_mode'] for record in self):
+            # Whose account runs the AI is the tenant's choice, never vendor support's: not an approval field, because the
+            # tenant's switch would open it. A resent value changes nothing.
+            self.env['liwan.access.service']._liwan_require_decider()
         switching_off = vals.get('knowledge_enabled') is False and any(self.mapped('knowledge_enabled'))
         leaving_platform = vals.get('provider_mode') == 'tenant_key' and any(
             record.provider_mode != 'tenant_key' and record.knowledge_enabled for record in self

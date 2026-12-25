@@ -56,8 +56,13 @@ def forbidden(message='forbidden'):
     return LiwanAccessRule(FORBIDDEN, message, status=403)
 
 
-def invalid(message, field=None):
-    return LiwanAccessRule(INVALID, message, field=field, status=422)
+def invalid(message, field=None, details=None):
+    return LiwanAccessRule(INVALID, message, field=field, status=422, details=details)
+
+
+def not_eligible(message, field):
+    """The 422 for a person who cannot work the desk (assignee or team member); `reason` is the locale key the UI shows."""
+    return invalid(message, field=field, details={'reason': 'helpdesk_person_not_eligible'})
 
 
 class LiwanHelpdeskService(models.AbstractModel):
@@ -125,10 +130,17 @@ class LiwanHelpdeskService(models.AbstractModel):
         return record
 
     @api.model
+    def _liwan_staff(self, users):
+        """The internal users among ``users`` who may work the desk (assignee, team member, leader): never vendor support,
+        which administers it and does none of the tenant's work."""
+        service = self.env['liwan.access.service']
+        return users.filtered(lambda user: not user.share and not service._liwan_is_vendor_support(user))
+
+    @api.model
     def _liwan_assignee(self, user_id):
-        user = self.env['res.users'].search([('id', '=', user_id), ('share', '=', False)], limit=1)
+        user = self._liwan_staff(self.env['res.users'].search([('id', '=', user_id)], limit=1))
         if not user or self.env.company not in user.company_ids:
-            raise invalid(self.env._('the assignee is not an internal user of the company'), field='assignee_id')
+            raise not_eligible(self.env._('the assignee is not an internal user of the company'), 'assignee_id')
         return user
 
     @api.model
@@ -236,10 +248,11 @@ class LiwanHelpdeskService(models.AbstractModel):
         else:
             ticket_values['partner_id'] = self.env.user.partner_id.id
             ticket_values['liwan_requester_user_id'] = self.env.user.id
-        # An agent takes the ticket they open; a request waits for whoever dispatches it.
+        # An agent takes the ticket they open; a request, or a ticket vendor support opens, waits for whoever dispatches it.
         assignee = None
         if agent:
-            assignee = self._liwan_assignee(values['assignee_id']) if values.get('assignee_id') else self.env.user
+            assignee = self._liwan_assignee(values['assignee_id']) if values.get('assignee_id') \
+                else self._liwan_staff(self.env.user)
         ticket_values['user_id'] = assignee.id if assignee else False
         # The customer's page token exists from the first moment: the ticket detail is a read-only route and may
         # not write it later, so a link is never a request that mutates the record it displays.
@@ -416,7 +429,10 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_comment(self, ticket, body, internal=False):
-        """Post a public reply or an internal note; the requester may answer their own ticket."""
+        """Post a public reply or an internal note; the requester may answer their own ticket.
+
+        A reply of vendor support is sent and signed by name like any other, but it is not the desk's first response.
+        """
         keys = self._liwan_keys(ticket.company_id)
         agent = WRITE in keys
         own_request = (
@@ -437,7 +453,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         if agent and not internal:
             self._liwan_mail_reply(ticket, message)
         values = {'liwan_last_activity_at': fields.Datetime.now()}
-        if agent and not internal and not ticket.liwan_first_response_at:
+        if agent and not internal and not ticket.liwan_first_response_at and self._liwan_staff(self.env.user):
             values['liwan_first_response_at'] = fields.Datetime.now()
         ticket.write(values)
         return ticket
