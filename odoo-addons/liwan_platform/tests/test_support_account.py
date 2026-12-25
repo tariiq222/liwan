@@ -7,6 +7,7 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+from odoo.addons.liwan_platform.models.support_account import _names_id
 
 NAME, LOGIN = 'Vendor team', 'team_account@vendor.example'
 XMLID = 'liwan_platform.support_account'
@@ -136,6 +137,8 @@ class TestSupportAccountCreation(SupportAccountCase):
         self.assertIn(later, account.company_ids)
         self.assertNotIn(later, self.person.company_ids)
         self.tenant._liwan_restore_branch('op-team-3', 'archived')
+        # The cached list still leaves the archived branch out; the next request reads it anew.
+        self.env.invalidate_all()
         self.assertLessEqual(before | later, account.company_ids)
 
     def test_it_joins_a_branch_the_customers_administrator_adds_without_a_subscription(self):
@@ -354,12 +357,105 @@ class TestSupportAccountProtection(SupportAccountCase):
                 self.assertTrue(outcome.error)
         self.assertEqual(self.state(), before)
 
-    def test_the_account_itself_and_the_system_still_write_it(self):
-        self.account.with_user(self.account).write({'tz': 'Asia/Riyadh'})
-        self.assertEqual(self.account.tz, 'Asia/Riyadh')
-        self.contact.with_user(self.account).sudo().write({'lang': False})
+    def own_credentials(self):
+        """``(label, call(env, account))``: every way an account gives itself something that signs it in."""
+        def on_user(vals):
+            return lambda env, user: user.with_env(env).write(vals)
+        rows = [
+            ('login', on_user({'login': 'visitor@example.com'})),
+            ('password', on_user({'password': 'visitor_password_123'})),
+            ('password change', lambda env, user: user.with_env(env)._change_password('visitor_password_123')),
+            ('email', on_user({'email': 'visitor@example.com'})),
+            ('contact email', lambda env, user: user.partner_id.with_env(env).write({'email': 'visitor@example.com'})),
+            ('mobile', lambda env, user: env['liwan.access.service']._liwan_send_mobile_code('+966500000009')),
+            ('api key', lambda env, user: env['res.users.apikeys']._generate(None, 'visitor', None)),
+            ('passkey', lambda env, user: env['auth.passkey.key'].create({'name': 'visitor', 'credential_identifier': 'visitor'})),
+            ('passkey ceremony', on_user({'auth_passkey_key_ids': [
+                Command.create({'name': 'visitor', 'credential_identifier': 'visitor'}),
+            ]})),
+            ('reset link', lambda env, user: env['liwan.account.token']._liwan_issue(user.with_env(env), 'reset')),
+            ('sign-in code', lambda env, user: env['liwan.login.code'].create({
+                'user_id': user.id, 'purpose': 'signin', 'channel': 'email', 'destination': 'x@example.com', 'code_hash': 'x',
+                'expires_at': '2099-01-01', 'cooldown_until': '2026-01-01',
+            })),
+            ('remembered device', lambda env, user: env['liwan.login.device']._liwan_issue(user.with_env(env), 'visitor')),
+            ('contact merge', lambda env, user: self.merge(env, user.partner_id)),
+        ]
+        if 'totp_secret' in self.env['res.users']._fields:
+            rows += [
+                ('second step', on_user({'totp_secret': 'A' * 32})),
+                ('trusted device', lambda env, user: env['auth_totp.device']._generate('browser', 'visitor', None)),
+            ]
+        return rows
+
+    def test_the_account_gives_itself_no_credential(self):
+        """A visitor signed in as the account leaves nothing behind that signs in, elevated or not."""
+        self.assertFalse(self.account.email)
+        before = self.state()
+        for su in (False, True):
+            env = self.env(user=self.account.id, su=su)
+            for label, call in self.own_credentials():
+                with self.subTest(refused=label, sudo=su):
+                    with self.assertRaises(UserError), self.env.cr.savepoint():
+                        call(env, self.account)
+                        self.env.flush_all()
+                    self.assertEqual(self.state(), before)
+
+    def test_a_visit_keeps_its_preferences_and_its_sign_in_log(self):
+        for su in (False, True):
+            account = self.account.with_env(self.env(user=self.account.id, su=su))
+            account.write({'tz': 'Asia/Riyadh', 'signature': 'Visit'})
+            account.write({'lang': 'en_US', 'login': LOGIN, 'email': False})
+            account.partner_id.write({'tz': 'Asia/Aden', 'email': False})
+            logged = self.env['res.users.log'].search_count([('create_uid', '=', self.account.id)])
+            account._update_last_login()
+            self.assertEqual(self.env['res.users.log'].search_count([('create_uid', '=', self.account.id)]), logged + 1)
+        self.assertEqual(self.account.tz, 'Asia/Aden')
+        device = self.env['res.device.log'].with_user(self.account).sudo().create({
+            'session_identifier': 'visit', 'user_id': self.account.id, 'first_activity': '2026-01-01', 'last_activity': '2026-01-01',
+        })
+        self.assertEqual(device.user_id, self.account)
+
+    def test_the_system_still_writes_the_account_and_ends_its_sessions(self):
         self.account.write({'name': 'Vendor team renamed'})
         self.assertEqual(self.contact.name, 'Vendor team renamed')
+        self.account._liwan_access_write({'liwan_session_version': 3}, 'access.users.disable')
+        self.assertEqual(self.account.liwan_session_version, 3)
+
+    def test_another_support_account_still_manages_its_own_sign_in(self):
+        other = new_test_user(self.env, login='team_own_support', groups='liwan_core.group_vendor_support')
+        env = self.env(user=other.id, su=True)
+        own = other.with_env(env)
+        password = self.password_of(other)
+        own.write({'password': 'other_support_password_123', 'email': 'other_support@example.com'})
+        self.assertNotEqual(self.password_of(other), password)
+        self.assertEqual(other.partner_id.email, 'other_support@example.com')
+        self.assertTrue(env['res.users.apikeys']._generate(None, 'own key', None))
+        self.assertEqual(env['auth.passkey.key'].create({'name': 'own', 'credential_identifier': 'own'}).create_uid, other)
+
+    def test_a_link_the_caller_may_not_read_decides_nothing_but_the_values_it_writes(self):
+        """The fence answers instead of raising: the caller's own rights then decide the write."""
+        assignment = self.env['liwan.access.assignment'].search([('user_id', '=', self.admin.id)], limit=1)
+        unread = assignment.with_user(self.person)
+        self.env.invalidate_all()
+        with self.assertRaises(AccessError):
+            unread.user_id.ids  # noqa: B018
+        self.env.invalidate_all()
+        for vals in ({'role_id': self.role.id}, {'user_id': self.person.id}, {}, None):
+            with self.subTest(vals=vals):
+                unread._liwan_fence_accounts(vals)
+        with self.assertRaises(AccessError) as caught:
+            unread._liwan_fence_accounts({'user_id': self.account.id})
+        self.assertEqual(caught.exception.code, 'protected_user')
+        for value, named in (
+            (self.account.id, True), (self.account, True), ([self.account.id], True), ([Command.set(self.account.ids)], True),
+            ([Command.link(self.account.id)], True), ([Command.unlink(self.account.id)], True),
+            (self.person.id, False), (False, False), ([Command.clear()], False), ([Command.create({'name': 'x'})], False),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(_names_id(value, self.account.id), named)
+        # The number of a command is not an id.
+        self.assertFalse(_names_id([Command.set([99])], Command.SET))
 
     def test_another_support_account_does_not_change_it(self):
         other = new_test_user(self.env, login='team_other_support', groups='liwan_core.group_vendor_support')

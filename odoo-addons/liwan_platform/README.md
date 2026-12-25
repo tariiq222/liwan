@@ -14,8 +14,13 @@ for the trusted operator only. A second call returns the account and changes not
 - It has no password, email, token or role. It takes no seat, also when every seat is taken: it is created archived and
   activated once it counts as support.
 - It belongs to the root company and to every branch. `res.company.create` adds it to each later branch.
-- `LiwanSupportAccountFence` (`models/support_account.py`) refuses everybody but the system identity and the account
-  itself any change of the account, its contact, its groups, companies, roles, links or credentials with
+- Whoever is signed in as it is a visitor, so it may not give itself a way to sign in: its login, password, email and
+  mobile number, API keys, passkeys, second step, sign-in codes, links and remembered devices answer `403` to the account
+  itself too. It keeps its preferences (language, time zone, display). This holds for the team account alone; another
+  support account manages its own sign-in as before.
+- `LiwanSupportAccountFence` (`models/support_account.py`) refuses everybody but the system identity any change of the
+  account, its contact, its groups, companies, roles, links or credentials with
   `403 protected_user`, also under `sudo()`. It reads the account declarations of `liwan_core`'s fence, so a model that
   declares its account fields there is covered on both sides. A method that changes an account with raw SQL is out of
-  its reach: the contact merge calls the fence itself, and the account services refuse support accounts by group.
+  its reach: the contact merge and the API key generator call it themselves, and the account services refuse support
+  accounts by group.
