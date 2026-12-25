@@ -330,7 +330,10 @@
         "inbox": "Customer inbox",
         "appointments": "Appointments",
         "sales": "Sales",
-        "helpdesk": "Helpdesk"
+        "helpdesk": "Helpdesk",
+        "telephony": "Telephony",
+        "inventory": "Inventory",
+        "subscriptions": "Subscriptions"
       },
       "tabs": "Liwan applications sections",
       "applications": "Applications",
