@@ -34,6 +34,7 @@ const draft = {
   total: 9307.5,
   state: 'draft',
   currency: 'SAR',
+  can_confirm: true,
 } as const
 
 const meta = {
@@ -47,7 +48,6 @@ const meta = {
     settlement: null,
     estimate,
     canManage: true,
-    canApprove: true,
     saving: false,
     confirming: false,
     error: '',
@@ -67,12 +67,12 @@ export const Estimate: Story = { name: 'تقدير قبل الحفظ' }
 
 export const Draft: Story = { name: 'مسودة محفوظة', args: { settlement: draft, estimate: null } }
 
-export const Confirmed: Story = { name: 'معتمدة', args: { settlement: { ...draft, state: 'confirmed', departure_date: '2026-11-30' }, estimate: null } }
+export const Confirmed: Story = { name: 'معتمدة', args: { settlement: { ...draft, state: 'confirmed', can_confirm: false, departure_date: '2026-11-30' }, estimate: null } }
 
-export const DepartureChanged: Story = { name: 'تاريخ المغادرة تغيّر بعد الاعتماد', args: { settlement: { ...draft, state: 'confirmed', departure_date: '2026-11-30', departure_mismatch: true }, estimate: null } }
+export const DepartureChanged: Story = { name: 'تاريخ المغادرة تغيّر بعد الاعتماد', args: { settlement: { ...draft, state: 'confirmed', can_confirm: false, departure_date: '2026-11-30', departure_mismatch: true }, estimate: null } }
 
 export const Confirming: Story = { name: 'اعتماد قيد التنفيذ', args: { settlement: draft, estimate: null, confirming: true } }
 
 export const CaseMissing: Story = { name: 'سبب بلا حالة', args: { estimate: null, case: null, error: 'سبب المغادرة غير مربوط بحالة مكافأة. اختر الحالة هنا أو اربطها من إعدادات الرواتب.' } }
 
-export const ReadOnly: Story = { name: 'قراءة فقط', args: { settlement: draft, estimate: null, canManage: false, canApprove: false } }
+export const ReadOnly: Story = { name: 'قراءة فقط', args: { settlement: { ...draft, can_confirm: false }, estimate: null, canManage: false } }

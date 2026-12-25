@@ -37,6 +37,12 @@ SYSTEM_PERMISSIONS = {
     'access.roles.manage', 'access.audit.read', 'settings.branding.manage',
     'settings.company.read', 'settings.company.manage', VAT_PERMISSION,
 }
+# Adding people and changing accounts, roles or memberships belongs to the customer's own administrators: vendor support
+# reads users and roles and holds none of these (owner decision 2026-12-24).
+ACCOUNT_ADMINISTRATION_PERMISSIONS = frozenset({
+    'access.users.grant', 'access.users.assign_roles', 'access.users.disable',
+    'access.users.reset_password', 'access.roles.manage',
+})
 # The keys liwan_core owns. Each application adds its own through
 # _liwan_capability_definitions(); the composed map is the catalog.
 CAPABILITIES = frozenset(SYSTEM_PERMISSIONS)
@@ -80,6 +86,7 @@ ARABIC_MESSAGES = {
     'home_company': 'هذه هي الشركة الأصلية للحساب، ولا تُزال عضويته فيها.',
     'self_grant_restricted': 'سياسة الشركة تمنعك من منح نفسك صلاحيات تتجاوز مسؤول النظام. اطلب من مسؤول آخر منحك إياها.',
     'url_attachment_has_content': 'مرفق الرابط لا يجوز أن يحمل محتوى ملف.',
+    'support_cannot_decide': 'حساب دعم المورّد لا يعتمد الطلبات ولا يرفضها. القرار لموظفي المنشأة.',
 }
 
 
@@ -129,7 +136,7 @@ class LiwanAccessService(models.AbstractModel):
         return {
             'liwan_core.role_employee': set(),
             'liwan_core.role_system_admin': set(SYSTEM_PERMISSIONS),
-            SUPPORT_ROLE: SYSTEM_PERMISSIONS - {VAT_PERMISSION},
+            SUPPORT_ROLE: SYSTEM_PERMISSIONS - ACCOUNT_ADMINISTRATION_PERMISSIONS - {VAT_PERMISSION},
         }
 
     @api.model
@@ -298,7 +305,7 @@ class LiwanAccessService(models.AbstractModel):
         if user._is_superuser():
             return catalog
         if user.has_group('liwan_core.group_vendor_support'):
-            # Vendor support is closed by default: only what applications grant the role, never the catalog.
+            # Vendor support holds what applications explicitly grant its role, never the catalog.
             return self._liwan_builtin_role_grants().get(SUPPORT_ROLE, set()) & catalog
         keys = {key for _, key in self._liwan_assignment_grants(user, company)}
         managed, main_company_id = self._liwan_identity_management_state(user)
@@ -340,16 +347,62 @@ class LiwanAccessService(models.AbstractModel):
         return bool(self._liwan_contextual_capability(user, key, record))
 
     @api.model
+    def _liwan_is_vendor_support(self, user):
+        """Whether USER is the vendor's own account in this tenant.
+
+        It administers the applications, but it is never an approver, a reviewer or an approval recipient of the
+        customer, even when a customer record names it: whoever resolves one of those leaves it out through this.
+        It adds no person and changes no account or role either (``account_fence``).
+        """
+        return user.has_group('liwan_core.group_vendor_support')
+
+    @api.model
+    def _liwan_vendor_support_users(self):
+        """The vendor support accounts the caller can see, archived ones included, for a picker to leave out."""
+        group = self.env.ref('liwan_core.group_vendor_support')
+        return self.env['res.users'].with_context(active_test=False).search([('all_group_ids', 'in', group.ids)])
+
+    @api.model
+    def _liwan_may_decide(self):
+        """Whether the caller is one of the customer's own people, who alone decide its approvals; for the decision flags."""
+        return not self._liwan_is_vendor_support(self.env.user)
+
+    @api.model
+    def _liwan_require_decider(self):
+        """Refuse a decision to the vendor support account, whatever capability it holds and even in a sudo environment.
+
+        Every method that takes one approval decision of a person starts with this. An outcome a policy sets by itself
+        (nothing to approve) is no such decision and does not call it.
+        """
+        if not self._liwan_may_decide():
+            code = 'support_cannot_decide'
+            raise LiwanAccessRule(code, status=403)
+
+    @api.model
+    def _liwan_require_account_administrator(self):
+        """Refuse to add a person or change an account, a role or a membership to the vendor support account.
+
+        Whatever capability or group it still carries, and even in a sudo environment. The account fence
+        (``account_fence``) asks this for every ORM write; a method calls it only when the fence cannot see its write.
+        """
+        if self._liwan_is_vendor_support(self.env.user):
+            code = 'forbidden'
+            raise LiwanAccessRule(code, status=403)
+
+    @api.model
     def _liwan_users_with_capability(self, company, key, query=None):
         """The active internal members of ``company`` who hold ``key`` there, by name then id.
 
+        Vendor support is never one of them, whatever it holds: it administers the applications, but it is not an
+        approver, a choice in a list of people or a notification recipient of the customer.
         ``query`` keeps the users whose name contains it, whatever its case.
         """
         domain = [('company_ids', 'in', company.id), ('share', '=', False)]
         if query:
             domain.append(('name', 'ilike', query))
         return self.env['res.users'].search(domain, order='name, id').filtered(
-            lambda user: self._liwan_has_capability(user, key, company=company),
+            lambda user: not self._liwan_is_vendor_support(user)
+            and self._liwan_has_capability(user, key, company=company),
         )
 
     @api.model
@@ -830,7 +883,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_invitation_states(self, users):
-        """User id -> ``{state, delivery, sent_at, expires_at}`` of an active user awaiting acceptance, else None."""
+        """User id -> ``{state, delivery, issued_at, sent_at, expires_at}`` of an active user awaiting acceptance, else None."""
         latest = self._liwan_tokens()._liwan_latest_invitations(users.ids)
         now = fields.Datetime.now()
         states = {}
@@ -842,6 +895,7 @@ class LiwanAccessService(models.AbstractModel):
             states[user.id] = {
                 'state': 'expired' if token.expires_at <= now else 'pending',
                 'delivery': token.delivery,
+                'issued_at': self._liwan_iso(token.create_date),
                 'sent_at': self._liwan_iso(token.sent_at),
                 'expires_at': self._liwan_iso(token.expires_at),
             }
@@ -1159,7 +1213,11 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_account_extra_fields(self, user_ids):
         """User id -> extra payload fields merged into the admin user shape. Bridges extend this through super()."""
         states = self._liwan_invitation_states(self.env['res.users'].with_context(active_test=False).browse(user_ids))
-        return {user_id: {'invitation': states[user_id]} for user_id in user_ids}
+        # The wire shape of an invitation carries no issue time.
+        return {
+            user_id: {'invitation': state and {key: value for key, value in state.items() if key != 'issued_at'}}
+            for user_id, state in states.items()
+        }
 
     @api.model
     def _liwan_assert_account_reactivation(self, user):
@@ -1260,7 +1318,7 @@ class LiwanAccessService(models.AbstractModel):
         Built-in roles are noupdate records, so seed XML cannot add a grant on
         an existing database. Every addon that contributes grants calls this
         from its data after its permission and role records. Other built-in
-        roles never lose a link here. Vendor support is default-deny, so the
+        roles never lose a link here. Vendor support holds an explicit allowlist, so the
         persisted role loses grants that are in the loaded catalog but not in the
         composed allowlist. During an upgrade the registry holds only the addons
         loaded so far, so a grant whose key belongs to a not-yet-loaded addon is

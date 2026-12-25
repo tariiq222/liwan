@@ -7,14 +7,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { saveErrorMessage } from '../../../../utils/formFeedback'
 import { mayFinalizeCreate, projectBasicsFromAi } from '../../../../utils/aiDraft'
 
-function load({ failure = null as unknown, draft = null as any, requiredEnd = false, hydrated = true } = {}) {
+function load({ failure = null as unknown, draft = null as any, requiredEnd = false, hydrated = true, managerId = 7 as number | null } = {}) {
  const filename = resolve(import.meta.dirname, '../ProjectCreateForm.vue')
  const script = compileScript(parse(readFileSync(filename,'utf8'),{filename}).descriptor,{id:'create'}).content.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm,'').replace('export default','return')
  const code = ts.transpileModule(script,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText
  const mutate = vi.fn(async (_body:any) => {if(failure) throw failure; return {id:42}})
  const bindings = { _defineComponent:Vue.defineComponent, ref:Vue.ref, computed:Vue.computed, watch:Vue.watch, nextTick:Vue.nextTick,
  useI18n:()=>({t:(k:string)=>k}), useRoute:()=>({query:draft?{aiDraft:'draft'}:{}}), useHydrated:()=>Vue.ref(hydrated), useMe:()=>({me:Vue.ref({id:7,name:'Mona'})}),
- useProjectCreateDefaults:()=>({data:Vue.ref({default_manager_id:7,require_manager_on_create:true,require_end_date_on_create:requiredEnd}),isPending:Vue.ref(false),isError:Vue.ref(false),isFetching:Vue.ref(false),refetch:vi.fn()}),
+ useProjectCreateDefaults:()=>({data:Vue.ref({default_manager_id:managerId,default_completion_approval:managerId?'none':'project_manager',require_manager_on_create:true,require_end_date_on_create:requiredEnd}),isPending:Vue.ref(false),isError:Vue.ref(false),isFetching:Vue.ref(false),refetch:vi.fn()}),
  useCreateProject:()=>({mutateAsync:mutate,isPending:Vue.ref(false)}),readAiDraft:()=>draft,parsePositiveId:()=>null,mayFinalizeCreate,projectBasicsFromAi,saveErrorMessage,ProjectBasicsFields:{},ProjectCopyForm:{},
  }
  const component = new Function(...Object.keys(bindings),code)(...Object.values(bindings)); const emit = vi.fn(); const scope = Vue.effectScope()
@@ -42,5 +42,9 @@ describe('simple project creation',()=>{
   const v=load({draft:{payload:{name:'AI dates',date_start:'2030-02-01',date_end:'2030-03-01'}}});v.state.attested.value=true;await v.state.submit()
   expect(v.mutate).toHaveBeenCalledWith(expect.objectContaining({date_start:'2030-02-01',date_end:'2030-03-01'}));v.stop()
  })
-
+ it('prefills no manager when the server names none, and asks for one',async()=>{
+  const v=load({managerId:null});expect(v.state.draft.value.user_id).toBeNull();expect(v.state.dirty.value).toBe(false)
+  v.state.draft.value.name='Alpha';await v.state.submit();expect(v.mutate).not.toHaveBeenCalled();expect(v.state.fieldErrors.value.user_id).toBe('projects.create.managerRequired')
+  v.state.draft.value.user_id=9;await v.state.submit();expect(v.mutate).toHaveBeenCalledWith(expect.objectContaining({user_id:9}));v.stop()
+ })
 })

@@ -72,6 +72,28 @@ class TestUsersWithCapability(TransactionCase):
         user.active = False
         self.assertFalse(self._holders())
 
+    def test_leaves_out_vendor_support_that_holds_the_capability(self):
+        service_model = type(self.service)
+        original = service_model._liwan_builtin_role_grants
+
+        def grant_support(service):
+            grants = original(service)
+            grants['liwan_core.role_vendor_support'] |= {KEY}
+            return grants
+        definitions = service_model._liwan_capability_definitions
+        self.patch(service_model, '_liwan_builtin_role_grants', grant_support)
+        self.patch(service_model, '_liwan_capability_definitions', lambda service: (
+            *definitions(service), {'key': KEY, 'owner': 'liwan_core'},
+        ))
+        support = new_test_user(
+            self.env, login='holder_support', name='Support holder', groups='liwan_core.group_vendor_support',
+            company_id=self.company.id, company_ids=[Command.set(self.company.ids)],
+        )
+        holder = self._user('holder_next_to_support', 'Real holder', holds=self.company)
+        self.assertTrue(self.service._liwan_has_capability(support, KEY, company=self.company))
+        self.assertEqual(self._holders(), holder)
+        self.assertFalse(self._holders('support'))
+
     def test_filters_by_name_ignoring_case(self):
         amy = self._user('filter_amy', 'Amy Filter', holds=self.company)
         self._user('filter_bob', 'Bob Filter', holds=self.company)

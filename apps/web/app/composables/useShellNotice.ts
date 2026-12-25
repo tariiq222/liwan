@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useIntervalFn } from '@vueuse/core'
 import { featureForCapability, featureForPath, hasFeature } from '../modules/registry'
 import { INTERNAL_LIWAN_ACCESS, requiredCapabilityForPath } from '../utils/accessPolicy'
-import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
+import { isVendorSupportSession, sessionCustomerCapabilities } from '../utils/customerCapabilities'
 import { invoiceUnderReview } from '../utils/subscription'
 import { dismissNotice, isNoticeDismissed, noticeStorage, selectNotice, type NoticeSubscription, type ShellNotice } from '../utils/shellNotices'
 import { DEMO_EXPIRED, reportSessionEnd } from '../utils/tenantSuspension'
@@ -115,6 +115,7 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
       platformState: me.value.platform?.state,
       userReadOnly: me.value.read_only,
       canManage: canManage.value,
+      vendorSupport: isVendorSupportSession(me.value),
       subscription: canRead.value && saas.value ? subscription.data.value ?? null : null,
       isDismissed: candidate => isNoticeDismissed(storage, candidate, now),
       demo: demoExpiresAt.value ? { expiresAt: demoExpiresAt.value, readOnlyApplication: isReadOnlyApplication(route.path) } : null,

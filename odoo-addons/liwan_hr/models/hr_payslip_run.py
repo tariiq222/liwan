@@ -376,6 +376,7 @@ class HrPayslipRun(models.Model):
         }]
 
     def _liwan_approve(self):
+        self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         self._liwan_lock()
         self._liwan_require_state(('computed',), self.env._('Only a computed run can be approved.'))
@@ -479,7 +480,7 @@ class HrPayslipRun(models.Model):
         self.ensure_one()
         access = self.env['liwan.access.service']
         can_manage = access._liwan_has_capability(self.env.user, 'hr.payroll.manage')
-        can_approve = access._liwan_has_capability(self.env.user, 'hr.payroll.approve')
+        can_approve = access._liwan_has_capability(self.env.user, 'hr.payroll.approve') and access._liwan_may_decide()
         editable = self._liwan_is_editable()
         actions = []
         if editable and can_manage:

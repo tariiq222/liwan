@@ -43,6 +43,7 @@ class LiwanPurchaseAccessService(models.AbstractModel):
             ('liwan_purchase.role_purchase_buyer', BUYER_PERMISSIONS),
             ('liwan_purchase.role_purchase_receiver', RECEIVER_PERMISSIONS),
             ('liwan_purchase.role_purchase_manager', PERMISSIONS),
+            ('liwan_core.role_vendor_support', PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants

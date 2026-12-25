@@ -1,5 +1,5 @@
 import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type Branch, type Order, type BankTransferClaim, type BankTransferInstructions, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
-import { isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
+import { isRootCompanySession, isVendorSupportSession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, sanitizeBody } from '@/utils/subscription'
 
@@ -98,6 +98,8 @@ export function useCustomerCapabilities() {
   const { me } = useMe()
   const readOnly = computed(() => me.value?.read_only === true)
   const rootCompany = computed(() => isRootCompanySession(me.value))
+  /** Vendor support reads the subscription and changes nothing: a page says so in place of its actions. */
+  const vendorSupport = computed(() => isVendorSupportSession(me.value))
   const caps = computed(() => sessionCustomerCapabilities(me.value))
-  return { caps, readOnly, rootCompany, can: (c: string) => (caps.value as string[]).includes(c) }
+  return { caps, readOnly, rootCompany, vendorSupport, can: (c: string) => (caps.value as string[]).includes(c) }
 }

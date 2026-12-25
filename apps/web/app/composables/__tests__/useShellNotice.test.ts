@@ -70,6 +70,12 @@ it('re-reads the subscription when a page reports a change, so a confirmed and a
   expect(subscription).toHaveBeenCalledTimes(3)
 })
 
+it.each([true, false])('tells vendor support about the trial with no step to buy (root company: %s)', async (is_root_company) => {
+  const run = await mount({ role: 'vendor', capabilities: ['settings.branding.manage', 'access.roles.manage'], is_root_company })
+  expect(run.subscription).toHaveBeenCalledTimes(1)
+  expect(run.notice.value).toMatchObject({ key: 'trial_ending', messageKey: 'subscription.notice.support.trialEnding', action: { to: '/subscription' } })
+})
+
 describe('the demo countdown', () => {
   const MINUTE = 60_000
   const platform = (minutes: number, over: Record<string, unknown> = {}) => ({
@@ -86,6 +92,13 @@ describe('the demo countdown', () => {
     expect(run.notice.value).toMatchObject({ params: { time: '02:58' } })
     expect(run.subscription).not.toHaveBeenCalled()
     expect(run.refreshMe).not.toHaveBeenCalled()
+  })
+
+  it('shows vendor support the same countdown with no quote to request, and asks for no subscription', async () => {
+    const run = await mount({ role: 'vendor', capabilities: ['settings.branding.manage', 'access.roles.manage'], platform: platform(60) })
+    expect(run.notice.value).toMatchObject({ key: 'demo_active', messageKey: 'demo.notice.active' })
+    expect(run.notice.value?.action).toBeUndefined()
+    expect(run.subscription).not.toHaveBeenCalled()
   })
 
   it('starts no countdown for a paying tenant', async () => {

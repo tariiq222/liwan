@@ -24,6 +24,7 @@ describe('salesRefusalKey', () => {
     expect(salesRefusalKey(new ApiError(403, 'forbidden', 'no', undefined, { reason: 'discount_above_limit' }))).toBe('sales.errors.discountAboveLimit')
     expect(salesRefusalKey(new ApiError(403, 'transition_forbidden', 'no'))).toBe('sales.errors.transitionForbidden')
     expect(salesRefusalKey(new ApiError(403, 'feature_not_included', 'no'))).toBe('sales.errors.featureNotIncluded')
+    expect(salesRefusalKey(new ApiError(403, 'support_cannot_decide', 'no'))).toBe('errors.codes.support_cannot_decide')
     expect(salesRefusalKey(new ApiError(403, 'forbidden', 'no'))).toBe('sales.errors.forbidden')
     expect(salesRefusalKey(new ApiError(404, 'not_found', 'no'))).toBe('sales.errors.notFound')
     expect(salesRefusalKey(new ApiError(409, 'conflict', 'no'))).toBe('sales.errors.conflict')

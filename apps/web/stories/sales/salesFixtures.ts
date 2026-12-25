@@ -16,6 +16,7 @@ export const draftOrder: SalesOrder = {
   ],
   actions: { ...ALL_ACTIONS_OFF, edit: true, confirm: true, cancel: true, send: true },
   resend_refused: false,
+  support_refused: false,
 }
 export const confirmedOrder: SalesOrder = { ...draftOrder, id: 2, number: 'S00002', state: 'confirmed', actions: { ...ALL_ACTIONS_OFF, cancel: true, lock: true } }
 export const onlineOrder: SalesOrder = { ...draftOrder, id: 4, number: 'S00004', state: 'confirmed', locked: true, source: 'online', salesperson: null, validity_date: null, terms: '', actions: { ...ALL_ACTIONS_OFF, assign: false } }
@@ -25,7 +26,7 @@ export const acceptedAnswer: SalesCustomerAnswer = { ...waitingAnswer, answer: '
 export const declinedAnswer: SalesCustomerAnswer = { ...waitingAnswer, answer: 'declined', answered_at: '2026-11-15T10:20:00Z', decline_reason: 'السعر أعلى من ميزانيتنا هذا الشهر.' }
 export const sentOrder: SalesOrder = { ...draftOrder, state: 'sent', customer_answer: waitingAnswer, actions: { ...ALL_ACTIONS_OFF, confirm: true, cancel: true, reopen: true, send: true } }
 
-const item = ({ lines: _lines, actions: _actions, resend_refused: _refused, ...rest }: SalesOrder): SalesOrderListItem => rest
+const item = ({ lines: _lines, actions: _actions, resend_refused: _refused, support_refused: _support, ...rest }: SalesOrder): SalesOrderListItem => rest
 export const orders: SalesOrderListItem[] = [item(draftOrder), item(confirmedOrder), { ...item(draftOrder), id: 3, number: 'S00003', state: 'cancelled' }, item(onlineOrder), { ...item(sentOrder), id: 5, number: 'S00005' }, { ...item(sentOrder), id: 6, number: 'S00006', expired: true, validity_date: '2026-11-01' }]
 
 export const salesSettings: SalesSettings = { visibility: 'own', validity_days: 30, discount_limit_percent: 20, default_terms: 'الأسعار شاملة التوصيل داخل المدينة.', customer_answer: 'accept', acceptance_confirms: false, answered_resend: 'allow', signature_methods: 'draw_or_type', revision: 3, can_manage: true }

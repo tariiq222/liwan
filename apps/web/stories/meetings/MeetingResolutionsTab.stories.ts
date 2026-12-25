@@ -13,7 +13,7 @@ const resolution = (id: number, overrides: Partial<MeetingDetail['resolutions'][
 const meeting: MeetingDetail = {
   id: 7, name: 'اجتماع المتابعة الأسبوعي', reference: 'MTG-0007', meeting_date: '2026-10-20', start_datetime: null, end_datetime: null,
   state: 'confirmed', organizer: { id: 2, name: 'سارة القحطاني' }, open_resolution_count: 2, series_id: null, project_id: null,
-  agenda: '', minutes: '', location: '', meeting_url: '', can_edit: true, can_manage: true, secretary: null, attendees: [], series: null, project: null,
+  agenda: '', minutes: '', location: '', meeting_url: '', can_edit: true, can_manage: true, can_confirm: false, secretary: null, attendees: [], series: null, project: null,
   resolutions: [
     resolution(1, {}),
     resolution(2, { state: 'in_progress', allowed_actions: ['complete', 'cancel'] }),

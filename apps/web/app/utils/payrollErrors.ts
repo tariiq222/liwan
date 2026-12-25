@@ -42,6 +42,7 @@ export function payrollErrorMessage(error: unknown, t: Translate, employeeNames:
   if (error.code === 'transition_forbidden' && error.field === 'employee_id') return t('hrPayroll.errors.ownRecordForbidden')
   // Approved (or later) run: inputs are locked — keep the precise wording, not the generic transition text.
   if (error.code === 'transition_forbidden' && error.details?.reason === 'not_editable') return t('hrPayroll.errors.notEditable')
+  if (error.code === 'support_cannot_decide') return t('errors.codes.support_cannot_decide')
   if (OWN_TEXT.has(error.code)) return t(`hrPayroll.errors.${error.code}`)
   if (NAMING.has(error.code)) {
     const ids = employeeIds(error)

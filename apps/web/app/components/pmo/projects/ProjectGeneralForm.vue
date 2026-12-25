@@ -69,7 +69,7 @@ function onTagsChange({ ids, resolved }: { ids: number[]; resolved: TagRef[] }) 
 
 const approverQ = ref('')
 const debouncedApproverQ = refDebounced(approverQ, 250)
-const { data: approverPeople } = usePeople(debouncedApproverQ)
+const { data: approverPeople } = usePeople(debouncedApproverQ, undefined, undefined, ref(true))
 const pendingMode = ref<ProjectDetail['completion_approval'] | null>(null)
 const pendingApprover = shallowRef<ProjectDetail['completion_approver']>(null)
 const displayedMode = computed(() => pendingMode.value ?? props.project.completion_approval)
