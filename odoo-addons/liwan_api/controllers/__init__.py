@@ -13,5 +13,6 @@ from . import (
     me,
     setup,
     storage,
+    support_access,
     tenant_export,
 )

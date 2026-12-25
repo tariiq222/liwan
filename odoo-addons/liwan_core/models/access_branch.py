@@ -346,7 +346,7 @@ class LiwanBranchAccessService(models.AbstractModel):
                 msg = 'concurrent self-grant policy change; retry transaction'
                 raise ConcurrencyError(msg) from error
             tenant_root.invalidate_recordset(['liwan_self_grant_policy', 'liwan_access_policy_version'])
-        if self._liwan_policy_values(company)[0] == 'allowed':
+        if self._liwan_policy_values(company).self_grant == 'allowed':
             return
 
         actor = self.env.user

@@ -166,6 +166,10 @@ class TestFirstAdministrator(TransactionCase):
                 self.assertTrue(invitee.active)
                 self.assertFalse(self._tokens(invitee).revoked_at)
 
+    def test_an_old_upper_case_login_gets_no_second_account(self):
+        new_test_user(self.env, login='Owner@Acme.com.sa', groups='base.group_user')
+        self._assert_refused(VALUES, EMAIL_VARIABLE, 'already belongs to an account')
+
     def test_an_expired_invitation_is_cancelled_and_sent_again_to_the_same_account(self):
         user, _message = self.step._liwan_invite(VALUES)
         self._expire(user)

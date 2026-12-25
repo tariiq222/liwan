@@ -2,6 +2,7 @@
 import type { ProjectCharterCatalogResource } from '@liwan/contracts'
 import { formatCalendarDate } from '@liwan/ui/app/composables/calendarDate'
 import { useCharterCatalogSearch } from '@/composables/useProjectCharterCatalogs'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import type { CharterDraft, CharterFieldKey } from '@/utils/projectCharter'
 import type { ProjectPriority } from '@liwan/contracts'
 import { CHARTER_FIELD_KEYS, PROJECT_PRIORITIES } from '@/utils/projectCharter'
@@ -28,6 +29,9 @@ const route = useRoute()
 const hydrated = useHydrated()
 const canManageSettings = computed(() => can('pmo.settings.manage'))
 const controlsDisabled = computed(() => props.disabled || !hydrated.value)
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
+// Who manages and sponsors the project is the customer's choice; the rest of the charter stays open.
+const peopleDisabled = computed(() => controlsDisabled.value || supportLocked.value)
 const visible = computed(() => new Set<CharterFieldKey>(props.fields ?? CHARTER_FIELD_KEYS))
 function show(field: CharterFieldKey): boolean {
   return visible.value.has(field)
@@ -230,7 +234,7 @@ const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.valu
     </div>
 
     <div v-if="show('manager') || show('sponsor')" class="liwan-auto-grid gap-(--liwan-gap-card)">
-      <UFormField v-if="show('manager')" :error="fieldErrors?.manager" data-testid="charter-field-manager">
+      <UFormField v-if="show('manager')" :error="fieldErrors?.manager" data-testid="charter-field-manager" :help="readonly ? undefined : supportReason">
         <template #label><span id="charter-manager-label">{{ t('projects.charter.fields.manager') }}</span></template>
         <template #hint><ProjectFieldHelp :label="helpLabel(t('projects.charter.fields.manager'))" :text="t('projects.charter.help.manager')" /></template>
         <template #error="{ error }"><span role="alert">{{ error }}</span></template>
@@ -243,7 +247,7 @@ const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.valu
             value-key="user_id"
             :known="draft.userId != null ? [{ id: draft.userId, name: draft.managerName ?? '' }] : []"
             :placeholder="t('projects.settings.noManager')"
-            :disabled="controlsDisabled"
+            :disabled="peopleDisabled"
             aria-labelledby="charter-manager-label charter-manager"
             data-testid="project-create-manager"
             @resolve="onManagerResolve"
@@ -255,14 +259,14 @@ const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.valu
             variant="ghost"
             square
             icon="i-lucide-x"
-            :disabled="controlsDisabled"
+            :disabled="peopleDisabled"
             :aria-label="t('projects.charter.clearField', { field: t('projects.charter.fields.manager') })"
             @click="onManagerResolve([])"
           />
         </div>
       </UFormField>
 
-      <UFormField v-if="show('sponsor')" data-testid="charter-field-sponsor">
+      <UFormField v-if="show('sponsor')" data-testid="charter-field-sponsor" :help="readonly ? undefined : supportReason">
         <template #label><span id="charter-sponsor-label">{{ t('projects.charter.fields.sponsor') }}</span></template>
         <template #hint><ProjectFieldHelp :label="helpLabel(t('projects.charter.fields.sponsor'))" :text="t('projects.charter.help.sponsor')" /></template>
         <p v-if="readonly" class="text-sm">{{ draft.sponsorName || t('projects.charter.none') }}</p>
@@ -274,7 +278,7 @@ const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.valu
             value-key="user_id"
             :known="draft.sponsorId != null ? [{ id: draft.sponsorId, name: draft.sponsorName ?? '' }] : []"
             :placeholder="t('projects.charter.none')"
-            :disabled="controlsDisabled"
+            :disabled="peopleDisabled"
             aria-labelledby="charter-sponsor-label charter-sponsor"
             @resolve="onSponsorResolve"
           />
@@ -285,7 +289,7 @@ const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.valu
             variant="ghost"
             square
             icon="i-lucide-x"
-            :disabled="controlsDisabled"
+            :disabled="peopleDisabled"
             :aria-label="t('projects.charter.clearField', { field: t('projects.charter.fields.sponsor') })"
             @click="onSponsorResolve([])"
           />

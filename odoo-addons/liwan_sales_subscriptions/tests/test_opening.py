@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A quotation with subscription terms opens one subscription when it is confirmed: by the acceptance or the signature when
 the tenant's setting says so, by the payment it asks for, or by staff."""
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from odoo import fields
@@ -10,7 +10,7 @@ from odoo.tests import tagged
 from .common import SALES_AGENT, DealCase
 from odoo.addons.liwan_sales.tests.common import Scope
 from odoo.addons.liwan_sales.tests.payment_common import ORDERS, PUBLIC
-from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE
+from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE, SUBSCRIPTIONS
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -39,6 +39,13 @@ class TestOpening(DealCase):
                     (order.liwan_subscription_cycle, order.liwan_founding_ends_on),
                     ('quarterly', subscription.founding_ends_on),
                 )
+
+    def test_a_first_billing_day_at_the_end_of_the_calendar_opens_with_no_period_to_settle(self):
+        order = self.draft_deal()
+        self.ask(self.seller, 'PUT', self.terms_url(order), self.terms_body(founding_ends_on=date.max.isoformat()))
+        subscription = self.opened(self.accepted(self.deal(founding_in=(date.max - self.today).days)))
+        self.assertEqual(subscription.founding_ends_on, date.max)
+        self.assertIsNone(self.ask(self.boss, 'GET', f'{SUBSCRIPTIONS}/{subscription.id}')['settle_period'])
 
     def test_the_seller_creates_it_and_nothing_stays_elevated(self):
         subscription = self.opened(self.accepted(self.deal()))

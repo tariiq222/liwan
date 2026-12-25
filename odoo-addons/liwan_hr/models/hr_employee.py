@@ -1,9 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import nullcontext
+
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.fields import Domain
 from odoo.tools import SQL
 
+from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_hr.models.hr_version import (
     CONTRACT_GROUPS,
     OFFBOARDING_GROUPS,
@@ -18,6 +21,8 @@ EMPLOYEE_SCOPE_ERROR = 'employee is outside the current company'
 INVALID_FIELD_CODE = 'invalid_field'
 ACCESS_USER_CREATE_MARKER = 'liwan_core.access_user_create_depth'
 ACCESS_USER_WRITE_MARKER = 'liwan_core.access_user_write'
+# The accounts stock may add to or take from the time-off responsible group during one of its own steps.
+LEAVE_MANAGER_MARKER = 'liwan_hr.leave_manager_user_ids'
 # The stock employee bank-account block: salary payment data, so it sits behind the payroll capability only.
 # Stock gates these fields on hr.group_hr_user, which the employee management capability implies without any
 # payroll right; this addon closes them there, on the field-access hook Odoo documents for exactly this.
@@ -56,6 +61,13 @@ class LiwanHrEmployee(models.Model):
     # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
     # ``user_id`` is a stored copy of the resource's, so another resource is another account too.
     _liwan_account_fields = frozenset({'user_id', 'resource_id', 'work_contact_id', 'work_email'})
+    # Who approves the employee's requests, and the address an account made for the employee later would sign in with,
+    # which stock takes from the work contact.
+    _liwan_approval_fields = frozenset({'parent_id', 'leave_manager_id', 'work_email', 'work_contact_id'})
+    _liwan_approval_open = {
+        'active': 'Support archives employees and leaves their accounts open, so an archived manager still decides; stock taking'
+                  ' one off somebody else is a write of that employee, which counts.',
+    }
 
     # Version fields behind a group are redeclared on the employee, like stock hr does.
     contract_date_start = fields.Date(
@@ -102,6 +114,75 @@ class LiwanHrEmployee(models.Model):
         contacts = (self.work_contact_id | changes.get('work_contact_id', self.work_contact_id)) - user.partner_id
         users = self.user_id | changes.get('user_id', self.user_id) | changes.get('resource_id', self.resource_id).user_id
         return bool(users - user) or contacts._liwan_has_account()
+
+    def _liwan_approval_baseline(self, name):
+        """A new employee may have no manager or the department's own, whom the customer chose, and that manager's account.
+
+        The work email of a new employee is free: the administrator confirms the address when making the account.
+        """
+        if name == 'parent_id':
+            return self.parent_id and self.department_id.manager_id
+        if name == 'leave_manager_id':
+            return self.leave_manager_id and self.parent_id.user_id
+        if name in ('work_email', 'work_contact_id'):
+            return self[name]
+        return super()._liwan_approval_baseline(name)
+
+    def _liwan_approval_matters(self, changes):
+        """Another work contact alone matters when it brings another address; stock keeps the address without a contact."""
+        if changes.keys() != {'work_contact_id'}:
+            return True
+        contact = changes['work_contact_id'][1]
+        return bool(contact) and (contact.email or False) != (self.work_email or False)
+
+    def _liwan_approval_changes(self, vals):
+        """The company of an employee is a stored copy of its resource's: another resource changes it without a write of it."""
+        if vals and vals.get('resource_id') and 'company_id' not in vals:
+            resource = self._liwan_field_value(self._fields['resource_id'], vals['resource_id'])
+            vals = {**vals, 'company_id': resource.company_id.id}
+        return super()._liwan_approval_changes(vals)
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Deleting a manager empties the manager of an employee or a department too, through the foreign key and without
+        a write: the fence is asked about each of them as if it were written."""
+        super()._liwan_fence_approvals(vals, deleted=deleted)
+        if not deleted:
+            return
+
+        def managed(model, field):
+            # The foreign key empties archived rows and those of any company; the caller may not find them all.
+            records = self.env[model]
+            return records.browse(records._search([(field, 'in', self.ids)], active_test=False, bypass_access=True))
+        (managed('hr.employee', 'parent_id') - self)._liwan_fence_approvals({'parent_id': False})
+        managed('hr.department', 'manager_id')._liwan_fence_approvals({'manager_id': False})
+
+    def _liwan_without_unchanged_manager(self, vals):
+        """VALS without a manager that stays the same, for a caller who may name nobody.
+
+        Stock takes any ``parent_id`` it is sent for a choice, and gives that manager the time-off approval of an employee
+        who has no approver. A form that sends the manager back chooses nobody.
+        """
+        if 'parent_id' not in vals or self.env['liwan.access.service']._liwan_may_change_approval_settings():
+            return vals
+        field = self._fields['parent_id']
+        if any(employee._liwan_field_value(field, vals['parent_id']) != employee.parent_id for employee in self):
+            return vals
+        return {name: value for name, value in vals.items() if name != 'parent_id'}
+
+    @api.model
+    def _liwan_marking_new_leave_managers(self, vals_list):
+        """Mark the accounts VALS_LIST names, for the stock code that adds them to the time-off responsible group: the
+        approver, and the account of the manager, whom stock takes for an approver."""
+        managers = self.browse(vals['parent_id'] for vals in vals_list if vals.get('parent_id'))
+        approvers = {vals['leave_manager_id'] for vals in vals_list if vals.get('leave_manager_id')}
+        return marked(self.env, {LEAVE_MANAGER_MARKER: approvers.union(managers.user_id.ids)})
+
+    def _liwan_marking_leave_managers(self, vals):
+        """Mark the accounts VALS names on these employees. Without an employee nobody is named, and the marks stay as they
+        are: stock writes a new manager on no employee too, when all of them have another approver or a department has none
+        to move, and the write that names the manager marked the account.
+        """
+        return self._liwan_marking_new_leave_managers([vals]) if self.ids else nullcontext()
 
     @api.model
     def _search(
@@ -249,7 +330,9 @@ class LiwanHrEmployee(models.Model):
                 )
         if 'company_id' in vals:
             self._liwan_refuse_company_move_with_records(vals['company_id'])
-        return super().write(vals)
+        vals = self._liwan_without_unchanged_manager(vals)
+        with self._liwan_marking_leave_managers(vals):
+            return super().write(vals)
 
     def _liwan_refuse_company_move_with_records(self, company_id):
         """A warning or an insurance enrollment belongs to the employee's company: moving the employee would orphan it."""
@@ -278,7 +361,8 @@ class LiwanHrEmployee(models.Model):
                 company = self.env['liwan.access.service']._liwan_native_hire_company() or self.env.company
                 if company_id and company_id != company.id:
                     raise AccessError(EMPLOYEE_SCOPE_ERROR)
-        return super().create(vals_list)
+        with self._liwan_marking_new_leave_managers(vals_list):
+            return super().create(vals_list)
 
     def _liwan_create(self, vals):
         self._liwan_require_capability('hr.employees.manage')
@@ -289,7 +373,7 @@ class LiwanHrEmployee(models.Model):
         vals = dict(vals)
         vals['company_id'] = company.id
         vals.pop('user_id', None)
-        with self.env.cr.savepoint():
+        with self.env.cr.savepoint(), self._liwan_marking_new_leave_managers([vals]):
             return super().create(vals)
 
     def _liwan_write(self, vals):
@@ -297,7 +381,8 @@ class LiwanHrEmployee(models.Model):
         vals = dict(vals)
         if 'user_id' in vals or 'active' in vals:
             raise LiwanHrRule(INVALID_FIELD_CODE, 'user access is managed by the access actions', field='user_id')
-        with self.env.cr.savepoint():
+        vals = self._liwan_without_unchanged_manager(vals)
+        with self.env.cr.savepoint(), self._liwan_marking_leave_managers(vals):
             return super().write(vals)
 
     def _liwan_exit_blockers(self):
@@ -356,9 +441,17 @@ class LiwanHrEmployee(models.Model):
         return {'code': code, 'message': message, 'details': {'employee_ids': employees.ids, **details}}
 
     def _liwan_before_archive(self):
-        """Run inside the archive savepoint, before the rows are deactivated: disable the linked accounts."""
+        """Run inside the archive savepoint, before the rows are deactivated: disable the linked accounts.
+
+        Vendor support changes no account, so its archive leaves them open and tells the customer's administrators.
+        """
         service = self.env['liwan.access.service']
-        for employee in self.filtered('user_id'):
+        linked = self.filtered('user_id')
+        if service._liwan_is_vendor_support(self.env.user):
+            for employee in linked:
+                service._liwan_keep_employee_account(employee.id, employee.user_id)
+            return
+        for employee in linked:
             service._liwan_disable_employee_account(
                 employee.id,
                 employee.user_id.id,
@@ -427,6 +520,18 @@ class LiwanHrResource(models.Model):
     # ``hr.employee.user_id`` is a stored copy of this field.
     _liwan_account_fields = frozenset({'user_id'})
     _liwan_account_owner = 'user_id'
+    # Nothing of the resource itself: its company places the employee.
+    _liwan_approval_fields = frozenset()
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """``hr.employee.company_id`` is a stored copy too: the fence is asked about the employee as if it were written. One who
+        already holds the new company is the one whose own change, already asked about, reaches the resource here."""
+        super()._liwan_fence_approvals(vals, deleted=deleted)
+        if vals and 'company_id' in vals:
+            employees = self.env['hr.employee']
+            employees.browse(
+                employees._search([('resource_id', 'in', self.ids)], active_test=False, bypass_access=True),
+            )._liwan_fence_approvals({'company_id': vals['company_id']})
 
     def write(self, vals):
         if not self.env.is_superuser():

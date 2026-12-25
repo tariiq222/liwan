@@ -2,8 +2,9 @@
 import type { SalesPresetKey, SalesSettings, SalesSettingsPreset } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { ApiError } from '@/composables/useApi'
-import { SALES_PRESET_LABEL_KEYS, salesPresetChanges, salesPresetValueLabel } from '@/composables/sales/salesPresetPreview'
+import { SALES_PRESET_LABEL_KEYS, salesPresetChanges, salesPresetValueLabel, salesPresetWithoutApprovalValues } from '@/composables/sales/salesPresetPreview'
 import { useApplySalesPreset } from '@/composables/sales/useSalesPresets'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // Sector presets: a few named bundles that set several of the settings above at once. Choosing one lists what it would
 // change, setting by setting, and nothing is written until the manager confirms. Applying is an ordinary settings write,
@@ -11,6 +12,7 @@ import { useApplySalesPreset } from '@/composables/sales/useSalesPresets'
 const props = defineProps<{ settings: SalesSettings; presets: SalesSettingsPreset[]; canEdit: boolean; reloadSettings: () => Promise<SalesSettings>; reloadPresets: () => Promise<unknown> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { mutateAsync: apply, isPending: saving } = useApplySalesPreset()
 const selected = ref<SalesPresetKey | null>(null)
 const confirming = ref(false)
@@ -19,8 +21,10 @@ const reloading = ref(false)
 const reloadFailed = ref(false)
 const error = ref<unknown>(null)
 
-const preset = computed(() => props.presets.find(candidate => candidate.key === selected.value) ?? null)
+const chosen = computed(() => props.presets.find(candidate => candidate.key === selected.value) ?? null)
+const preset = computed(() => chosen.value && supportLocked.value ? salesPresetWithoutApprovalValues(chosen.value) : chosen.value)
 const changes = computed(() => preset.value ? salesPresetChanges(preset.value, props.settings) : [])
+const leftOut = computed(() => !!chosen.value && salesPresetChanges(chosen.value, props.settings).length > changes.value.length)
 const dirty = computed(() => changes.value.length > 0)
 // A save that changed the settings under the choice leaves nothing to confirm.
 watch(dirty, value => { if (!value) confirming.value = false })
@@ -60,8 +64,9 @@ async function applyPreset() {
 <template>
   <SharedSettingsCard id="presets" :title="t('sales.settings.presets.title')" :description="t('sales.settings.presets.hint')" :can-edit="canEdit" :dirty="dirty" :saving="saving" :reloading="reloading" :conflict="conflict" :reload-failed="reloadFailed" :message="message" :save-label="t('sales.settings.presets.apply')" @save="confirming = true" @revert="revert" @reload="reload">
     <SharedOptionCards :model-value="selected ?? undefined" :options="options" :disabled="locked" :label="t('sales.settings.presets.title')" data-testid="sales-presets" @update:model-value="value => { selected = value as SalesPresetKey; confirming = false; error = null }" />
-    <UAlert v-if="preset && !dirty" color="info" variant="subtle" icon="i-lucide-check" :title="t('sales.settings.presets.nothingToChange')" data-testid="sales-preset-same" />
-    <div v-else-if="preset" class="grid gap-2" data-testid="sales-preset-preview">
+    <UAlert v-if="leftOut" color="info" variant="subtle" icon="i-lucide-info" :title="t('sales.settings.presets.protectedLeftOut')" :description="supportReason" data-testid="sales-preset-left-out" />
+    <UAlert v-if="preset && !dirty && !leftOut" color="info" variant="subtle" icon="i-lucide-check" :title="t('sales.settings.presets.nothingToChange')" data-testid="sales-preset-same" />
+    <div v-if="preset && dirty" class="grid gap-2" data-testid="sales-preset-preview">
       <p class="text-sm font-medium text-highlighted">{{ t('sales.settings.presets.preview', { count: changes.length }, changes.length) }}</p>
       <ul class="grid gap-2">
         <li v-for="change in changes" :key="change.key" class="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-control border border-default px-3 py-2 text-sm" :data-testid="`sales-preset-change-${change.key}`">

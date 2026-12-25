@@ -4,6 +4,7 @@ import { ApiError } from '@/composables/useApi'
 import { useInboxAutomationEnabled } from '@/composables/inbox/inboxFeatures'
 import { useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // Visibility, automatic closing, retention, who gets new conversations and the first-response alert: the tenant-wide
 // policies of the inbox. The server enforces the visibility policy on every read, reply, export and download; this
@@ -11,6 +12,7 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ settings: InboxSettings; canEdit: boolean; reloadSettings: () => Promise<InboxSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { mutateAsync: saveSettings } = useUpdateInboxSettings()
 // The assignment policy and the first-response alert are part of the automation sub-feature: without it they take no
 // effect and the server accepts only their off value (`manual`, 0) or the value already saved, so the two fields stay
@@ -50,8 +52,8 @@ const releaseItems = computed(() => RELEASES.map(value => ({ value, label: t(`in
 
 <template>
   <SharedSettingsCard id="policy" v-bind="state" :title="t('inbox.settings.policy.title')" :description="t('inbox.settings.policy.hint')" :can-edit="canEdit" @save="save" @revert="revert" @reload="reload">
-    <SharedSettingRow stacked :label="t('inbox.settings.policy.visibilityLabel')" :description="t('inbox.settings.policy.visibilityDescription')">
-      <SharedOptionCards v-model="draft.visibility_policy" :options="policyItems" :label="t('inbox.settings.policy.visibilityLabel')" :disabled="locked" data-testid="inbox-visibility" />
+    <SharedSettingRow stacked :label="t('inbox.settings.policy.visibilityLabel')" :description="t('inbox.settings.policy.visibilityDescription')" :disabled-reason="supportReason">
+      <SharedOptionCards v-model="draft.visibility_policy" :options="policyItems" :label="t('inbox.settings.policy.visibilityLabel')" :disabled="locked || supportLocked" data-testid="inbox-visibility" />
     </SharedSettingRow>
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
       <UFormField :label="t('inbox.settings.policy.autoClose')" name="inbox-auto-close" :help="t('inbox.settings.policy.autoCloseHint')">

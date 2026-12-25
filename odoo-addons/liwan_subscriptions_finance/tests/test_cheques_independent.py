@@ -10,6 +10,7 @@ from .cheque_common import ChequeCase
 from .test_adversarial import PAY_DAY
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 from odoo.addons.liwan_subscriptions.models.periods import period_end
+from odoo.addons.liwan_subscriptions.tests.common import billing_period
 
 
 class ProbeCase(ChequeCase):
@@ -194,7 +195,7 @@ class TestAroundTheCollection(ProbeCase):
     def test_a_manual_cover_while_the_cheque_waits_is_not_extended_by_the_collection(self):
         subscription, invoice = self.billed()
         cheque = self.record_cheque(invoice)
-        subscription.with_user(self.manager)._liwan_manual_settle('cheque received', 'activate')
+        subscription.with_user(self.manager)._liwan_manual_settle('cheque received', 'activate', *billing_period(subscription.founding_ends_on))
         self.env.invalidate_all()
         paid_until = subscription.paid_until
         self.assertEqual((subscription.charge_ids.settlement, self.paid_reports(subscription)), ('manual', 0))

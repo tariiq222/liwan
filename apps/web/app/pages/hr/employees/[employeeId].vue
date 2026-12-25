@@ -10,7 +10,7 @@ import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.
 import { useHrCompensation } from '@/composables/useHrPayrollCompensation'
 import { useArchiveHrEmployee, useHrEmployee, useUnarchiveHrEmployee } from '@/composables/useHrEmployees'
 const route = useRoute()
-const sourcePaths = useRecordListPaths(EMPLOYEE_LIST_PATHS); const { t } = useI18n(); const { can } = useAccess(); const { me } = useMe(); const hydrated = useHydrated()
+const sourcePaths = useRecordListPaths(EMPLOYEE_LIST_PATHS); const { t } = useI18n(); const { can, mayDecide } = useAccess(); const { me } = useMe(); const hydrated = useHydrated()
 const id = computed(() => Number(route.params.employeeId))
 const validId = computed(() => Number.isSafeInteger(id.value) && id.value > 0)
 const isDetail = computed(() => route.path === `/hr/employees/${route.params.employeeId}`)
@@ -24,6 +24,8 @@ const canReadCompensation = computed(() => can('hr.payroll.read'))
 const canSeeAccess = computed(() => can('hr.employees.access_status.read'))
 const compensation = useHrCompensation(computed(() => isDetail.value && validId.value ? id.value : 0))
 const confirmArchive = ref(false)
+// Vendor support archives without disabling the sign-in account, so its confirmation says the account stays open.
+const archiveConfirmKey = computed(() => mayDecide.value ? 'hr.employee.archiveConfirm' : 'hr.employee.archiveConfirmSupport')
 const { mutateAsync: archive, isPending: archiving, error: archiveError, reset: resetArchive } = useArchiveHrEmployee()
 // The server names the first exit blocker (departure, custody, settlement); show it inline, never in a dialog.
 const EXIT_BLOCKERS = new Set(['departure_missing', 'departure_future', 'custody_open', 'settlement_missing'])
@@ -88,7 +90,7 @@ const menuActions = computed<RowAction[]>(() => {
     <SharedInlineConfirm
       v-if="query.data.value && confirmArchive"
       :color="query.data.value.active ? 'error' : 'primary'"
-      :title="t(query.data.value.active ? 'hr.employee.archiveConfirm' : 'hr.employee.unarchiveConfirm', { name: query.data.value.name })"
+      :title="t(query.data.value.active ? archiveConfirmKey : 'hr.employee.unarchiveConfirm', { name: query.data.value.name })"
       :confirm-label="query.data.value.active ? t('hr.employee.archive') : t('hr.employee.unarchive')"
       :pending="archivePending"
       @confirm="toggleArchive"

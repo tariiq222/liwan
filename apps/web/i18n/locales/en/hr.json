@@ -165,7 +165,8 @@
       "archive": "Archive employee",
       "unarchive": "Restore employee",
       "archiveConfirm": "Archive {name}? They leave the active employee lists and their login account, if any, is disabled.",
-      "unarchiveConfirm": "Restore {name}? They return to the active employee lists, and their login account stays disabled until access is granted again.",
+      "archiveConfirmSupport": "Archive {name}? They leave the active employee lists. A sign-in account, if they have one, stays open until your system administrator disables it.",
+      "unarchiveConfirm": "Restore {name}? They return to the active employee lists. Restoring does not change their sign-in account: if it was disabled, it stays disabled until access is granted again.",
       "exitBlocked": {
         "title": "This employee cannot be archived yet",
         "departure_missing": "Record the departure date first.",

@@ -16,6 +16,7 @@ import { SHORTCUT_AUDIT_TONE } from '@/composables/inbox/inboxTikTokShortcuts'
 import {
   useDeleteInboxChannel, useInboxChannel, useInboxChannelAccounts, useInboxDepartments, usePatchInboxChannel, useSyncInboxTemplates, useTestInboxChannel,
 } from '@/composables/inbox/useInboxSettings'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // Channel status and settings. The sending account stays fixed, and a Twilio channel can link a Meta management account.
 const route = useRoute()
@@ -31,6 +32,9 @@ const id = computed(() => {
 const backTo = '/settings/apps/inbox#channels'
 const query = useInboxChannel(id)
 const channel = query.data
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
+// Support may name a channel's first department, but neither change one it has nor delete that channel.
+const departmentLocked = computed(() => supportLocked.value && !!channel.value?.department)
 const departments = useInboxDepartments()
 const { mutate: patch, isPending: patching } = usePatchInboxChannel(() => id.value ?? 0)
 const { mutate: test, isPending: testing } = useTestInboxChannel(() => id.value ?? 0)
@@ -86,7 +90,7 @@ const metaDirty = computed(() => isTwilio.value && (metaConnection.value !== sav
 const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || department.value !== String(channel.value.department?.id ?? NONE)))
 const details = computed(() => InboxChannelPatchSchema.safeParse({
   name: name.value.trim(),
-  department_id: department.value === NONE ? null : Number(department.value),
+  ...(departmentLocked.value ? {} : { department_id: department.value === NONE ? null : Number(department.value) }),
   ...(metaDirty.value ? {
     meta_connection_id: metaConnection.value === NONE ? null : Number(metaConnection.value),
     meta_phone_number_id: metaConnection.value === NONE ? null : metaPhone.value.trim(),
@@ -202,8 +206,8 @@ function confirmDelete() {
             <UFormField :label="t('inbox.settings.name')" required>
               <UInput v-model="name" class="w-full" maxlength="128" :disabled="busy" data-testid="inbox-channel-edit-name" />
             </UFormField>
-            <UFormField :label="t('inbox.settings.channels.department')" :description="t('inbox.settings.channels.departmentHint')">
-              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy" />
+            <UFormField :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
+              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy || departmentLocked" data-testid="inbox-channel-edit-department" />
             </UFormField>
             <template v-if="isTwilio">
               <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
@@ -231,8 +235,8 @@ function confirmDelete() {
             <UButton type="button" color="neutral" variant="outline" :disabled="busy" :label="channel.state === 'disabled' ? t('inbox.settings.channels.enable') : t('inbox.settings.channels.disable')" data-testid="inbox-channel-toggle" @click="toggleEnabled" />
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <p class="min-w-0 flex-1 text-sm text-muted">{{ t('inbox.settings.channels.deleteHint') }}</p>
-            <UButton type="button" color="error" variant="outline" :disabled="busy || confirmingDelete" :label="t('inbox.settings.channels.delete')" data-testid="inbox-channel-delete" @click="confirmingDelete = true" />
+            <p class="min-w-0 flex-1 text-sm text-muted">{{ departmentLocked ? supportReason : t('inbox.settings.channels.deleteHint') }}</p>
+            <UButton type="button" color="error" variant="outline" :disabled="busy || confirmingDelete || departmentLocked" :label="t('inbox.settings.channels.delete')" data-testid="inbox-channel-delete" @click="confirmingDelete = true" />
           </div>
           <SharedInlineConfirm
             v-if="confirmingDelete"

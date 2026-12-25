@@ -17,11 +17,12 @@ class ResGroups(models.Model):
         if 'implied_by_ids' in changes:
             granted |= self
         if 'user_ids' in changes:
-            granted |= self - self._liwan_support_managed_groups()
+            granted |= self - self._liwan_support_managed_groups(changes['user_ids'])
         return bool(granted._liwan_bearing_access())
 
-    def _liwan_support_managed_groups(self):
-        """The groups of SELF whose members vendor support may still change; an application adds its own through super()."""
+    def _liwan_support_managed_groups(self, users):
+        """The groups of SELF that vendor support may give to or take from all of USERS right now, as a side effect of a
+        change it may make; an application adds its own through super()."""
         return self.browse()
 
     def _liwan_bearing_access(self):

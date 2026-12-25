@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SalesSettings, SalesSettingsPreset } from '@liwan/contracts'
-import { SALES_PRESET_LABEL_KEYS, salesPresetChanges, salesPresetPatch, salesPresetValueLabel } from '../salesPresetPreview'
+import { SALES_PRESET_LABEL_KEYS, salesPresetChanges, salesPresetPatch, salesPresetValueLabel, salesPresetWithoutApprovalValues } from '../salesPresetPreview'
 
 const SETTINGS: SalesSettings = {
   visibility: 'own', validity_days: 30, discount_limit_percent: 0, default_terms: 'Net 30', customer_answer: 'accept', acceptance_confirms: false,
@@ -65,5 +65,12 @@ describe('sales preset preview', () => {
     expect(salesPresetValueLabel('validity_days', 7, t)).toBe('sales.templates.days:{"count":7}')
     expect(salesPresetValueLabel('acceptance_confirms', true, t)).toBe('sales.settings.presets.yes')
     expect(salesPresetValueLabel('acceptance_confirms', false, t)).toBe('sales.settings.presets.no')
+  })
+})
+
+describe('salesPresetWithoutApprovalValues', () => {
+  it('leaves the approval and widening values out of the write', () => {
+    const preset = { key: 'retail', matches: false, values: { visibility: 'all', discount_limit_percent: 10, invoice_actor: 'any_biller', validity_days: 15 } } as never
+    expect(salesPresetWithoutApprovalValues(preset).values).toEqual({ validity_days: 15 })
   })
 })

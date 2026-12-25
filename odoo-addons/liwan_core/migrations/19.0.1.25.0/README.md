@@ -1,0 +1,1 @@
+`res.company` gains the column `liwan_support_approval_settings`, off for every existing company: Odoo fills it from the field default when it adds the column, and off is what every customer starts with. Nothing else changes, so there is no data to carry and no migration script.

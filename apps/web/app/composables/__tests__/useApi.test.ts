@@ -1,6 +1,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../useApi'
 import { useApi } from '../useApi'
+import arCommon from '../../../i18n/locales/ar/common.json'
+import arOffboarding from '../../../i18n/locales/ar/hr-offboarding.json'
 
 // `me` is not loaded unless a test states it.
 beforeEach(() => vi.stubGlobal('useNuxtData', () => ({ data: { value: null } })))
@@ -167,6 +169,13 @@ describe('localized server refusals', () => {
   it('prefers details.reason when its locale key exists', async () => {
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'self_chat' } })).message).toBe(ar['errors.reasons.self_chat'])
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'unknown_reason' } })).message).toBe(ar['errors.api.invalid'])
+  })
+
+  it('shows why support may not record a departure, over the text of the code', async () => {
+    ar['errors.codes.support_cannot_decide'] = arCommon.errors.codes.support_cannot_decide
+    ar['errors.reasons.departure_needs_customer_hr'] = arOffboarding.errors.reasons.departure_needs_customer_hr
+    const error = await fail(403, { code: 'support_cannot_decide', message: 'x', details: { reason: 'departure_needs_customer_hr' } })
+    expect(error.message).toBe(arOffboarding.errors.reasons.departure_needs_customer_hr)
   })
 
   it('shows a server message already written in the UI language', async () => {

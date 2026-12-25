@@ -45,6 +45,15 @@ class TestPeriodArithmetic(LiwanSubscriptionsCase):
         self.assertEqual(period_index(anchor, 1, date(2027, 3, 31)), 2)
         self.assertIsNone(period_index(anchor, 1, date(2027, 3, 30)))
 
+    def test_a_period_past_the_end_of_the_calendar_is_no_period(self):
+        for months in CYCLE_MONTHS.values():
+            self.assertIsNone(next_period(date.max, months, None), months)
+        self.assertEqual(next_period(date(9999, 11, 30), 1, None), (date(9999, 11, 30), date(9999, 12, 29)))
+        self.assertIsNone(next_period(date(9999, 11, 30), 1, date(9999, 12, 29)))
+        self.assertIsNone(next_period(date(9999, 10, 31), 1, date(9999, 12, 20)))
+        self.assertEqual(next_period(date(9998, 12, 31), 12, None), (date(9998, 12, 31), date(9999, 12, 30)))
+        self.assertIsNone(next_period(date(9999, 1, 1), 12, None))
+
     def test_a_subscription_bills_from_its_anchor_through_the_payments(self):
         subscription = self.make(cycle='monthly', founding_in=21)
         self.assertEqual(subscription.founding_ends_on, date(2027, 1, 31))

@@ -140,5 +140,10 @@
       "hint": "Open steps are removed; done steps stay on record.",
       "cancelledBy": "Cancelled by {name} on {on}"
     }
+  },
+  "errors": {
+    "reasons": {
+      "departure_needs_customer_hr": "This departure would cancel leave or a leave balance, so the company's own HR staff record it."
+    }
   }
 }

@@ -120,7 +120,7 @@ const pages: Check[] = [
   },
   {
     file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' }, data: { ...oneChannel, useInboxDepartments: empty, useInboxChannelAccounts: empty },
-    hooks: { useInboxProviderError: () => ({ providerText: String }) },
+    hooks: { useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },
     saves: ['app.save'], offered: ['inbox-channel-toggle', 'inbox-channel-delete', 'inbox-channel-test', 'inbox-channel-sync'],
     passed: [['InboxChannelCommerceSection', 'manage']],
   },

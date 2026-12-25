@@ -79,6 +79,9 @@ class LiwanInboxChannel(models.Model):
     # their companies' channels through the group rule on owner_company_id (security/inbox_rules.xml)
     # and the per-company capability check in controllers/helpers.py.
     _liwan_scope = 'tenant'
+    # Its new conversations take it: under the department visibility it decides who reads them, in the company that owns
+    # the channel.
+    _liwan_approval_fields = frozenset({'department_id', 'owner_company_id'})
 
     owner_company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                        default=lambda self: self.env.company)
@@ -185,6 +188,18 @@ class LiwanInboxChannel(models.Model):
         for channel in self.filtered('department_id'):
             if channel.department_id.company_id != channel.owner_company_id:
                 raise ValidationError(self.env._('The department of a channel belongs to its own company.'))
+
+    def _liwan_approval_baseline(self, name):
+        return self[name] if name == 'owner_company_id' else super()._liwan_approval_baseline(name)
+
+    def _liwan_approval_company(self):
+        return self.owner_company_id
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Only a channel that already has a department is fenced: naming its first one, at its creation or later, stays part
+        of the setup. Deleting it is fenced too, or the number could be connected again without the department."""
+        held = self.browse() if vals is None and not deleted else self.filtered('department_id')
+        super(LiwanInboxChannel, held)._liwan_fence_approvals(vals, deleted=deleted)
 
     @api.model
     def _liwan_require_destination_writer(self, companies):

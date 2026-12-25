@@ -25,6 +25,7 @@ class LiwanMeetingSettings(models.Model):
     _name = 'liwan.meeting.settings'
     _description = 'LiwanOS meetings settings'
     _liwan_scope = 'company'
+    _liwan_approval_fields = frozenset({'schedule_policy'})
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     revision = fields.Integer(required=True, default=1)

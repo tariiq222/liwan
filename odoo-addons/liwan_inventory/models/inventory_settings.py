@@ -22,6 +22,7 @@ class LiwanInventorySettings(models.Model):
     _description = 'LiwanOS Inventory settings'
     # Every branch reads the same policy.
     _liwan_scope = 'tenant'
+    _liwan_approval_exempt = 'Whether stock may go below zero: it gives nobody a right.'
 
     # allow: a move may leave a quant below zero; block: it is refused (``stock.move._action_done``, models/stock_move.py).
     negative_stock = fields.Selection([(mode, mode) for mode in NEGATIVE_STOCK_MODES], required=True, default='block')

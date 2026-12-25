@@ -12,6 +12,7 @@ from odoo.tests import new_test_user
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_subscriptions.models.periods import period_end, period_start
 
 SUBSCRIPTIONS = '/api/v1/subscriptions'
 MANAGER_ROLE = 'liwan_subscriptions.role_subscriptions_manager'
@@ -21,6 +22,25 @@ MANAGE = 'subscriptions.manage'
 ACTIVATE = 'subscriptions.activate'
 END = 'subscriptions.end'
 SETTINGS = 'subscriptions.settings.manage'
+
+
+def billing_period(anchor, index=0, months=1):
+    """``(first day, last day)`` of period ``index`` of the series anchored on ``anchor``."""
+    return period_start(anchor, months, index), period_end(anchor, months, index)
+
+
+def period_json(period):
+    """A period as the routes carry it."""
+    return {'period_start': period[0].isoformat(), 'period_end': period[1].isoformat()}
+
+
+def refusal_json(reason, requested, covered):
+    """The details of a 409 of activate or cover: the ``requested`` period and the ``covered`` one (None: both actions are refused)."""
+    start, end = requested
+    return {
+        'reason': reason, 'requested_period_start': start.isoformat(), 'requested_period_end': end.isoformat(),
+        **(period_json(covered) if covered else {'period_start': None, 'period_end': None}),
+    }
 
 
 class LiwanSubscriptionsCase(LiwanApiCase):

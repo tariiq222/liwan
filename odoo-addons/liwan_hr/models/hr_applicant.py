@@ -7,6 +7,18 @@ HIRE_FRAME_ATTRIBUTE = '_liwan_hr_native_recruitment_hire'
 
 class LiwanHrApplicant(models.Model):
     _inherit = 'hr.applicant'
+    # An interviewer reads the applicant, and stock gives them its interviewer group.
+    _liwan_approval_fields = frozenset({'interviewer_ids'})
+    _liwan_approval_open = {'active': 'Refusing or reopening an application is recruitment work, and it keeps its interviewers.'}
+    _liwan_approval_self_open = {'interviewer_ids': 'Support administers recruitment already, so it gains nothing and replaces no interviewer.'}
+
+    def _liwan_approval_changes(self, vals):
+        """Stock gives an applicant whose job or department is written the company of the job, or the caller's when the job has
+        none, without a write of the company."""
+        if vals and vals.keys() & {'job_id', 'department_id'} and 'company_id' not in vals:
+            job = self._liwan_field_value(self._fields['job_id'], vals['job_id']) if 'job_id' in vals else self.job_id
+            vals = {**vals, 'company_id': (job.company_id or self.env.company).id}
+        return super()._liwan_approval_changes(vals)
 
     # A commercial party (liwan_customers' ``liwan_party``, present only when that service is installed) has one
     # writer, the customers service. Stock links an applicant to the partner of its email and then writes the

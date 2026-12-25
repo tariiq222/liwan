@@ -91,6 +91,7 @@ async function mountForm() {
   })
   const Form = loadComponent(filename, {
     TagPicker: tagPicker, refDebounced: (value: unknown) => value,
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
     saveErrorMessage,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useToast: () => ({ add: () => {} }), usePeople: (...args: unknown[]) => { peopleSearches.push(args); return { data: people } },

@@ -6,6 +6,7 @@ import type { HrDepartment } from '@/composables/useHrDepartments'
 import { useCreateHrEmployee, useUpdateHrEmployee, type HrEmployee } from '@/composables/useHrEmployees'
 import { useHrCountries } from '@/composables/useHrCountries'
 import EmployeeSearchSelect from '@/components/hr/EmployeeSearchSelect.vue'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { refDebounced } from '@vueuse/core'
 import type { RouteLocationRaw } from 'vue-router'
 
@@ -13,6 +14,7 @@ const props = defineProps<{ employee?: HrEmployee | null; departments: HrDepartm
 const emit = defineEmits<{ saved: [employee: HrEmployee] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { can } = useAccess()
 const toast = useToast()
 const formError = ref<unknown>(null)
@@ -27,6 +29,9 @@ function fieldError(field: string) {
   return formError.value instanceof ApiError && formError.value.field === field ? formError.value.message : undefined
 }
 const canManage = computed(() => can('hr.employees.manage'))
+// The manager is always the customer's; the work email once the record exists, and the phone of someone with an account.
+const emailLocked = computed(() => supportLocked.value && !!props.employee)
+const phoneLocked = computed(() => supportLocked.value && !!props.employee?.user_id)
 const name = ref(''); const email = ref(''); const originalEmail = ref(''); const phone = ref(''); const jobTitle = ref(''); const departmentId = ref<number | null>(null); const managerId = ref<number | null>(null); const nationalityId = ref<number | null>(null)
 watch(name, () => { nameError.value = undefined })
 watch(email, () => { emailError.value = undefined })
@@ -135,10 +140,16 @@ async function submit() {
     return
   }
   submitting = true
+  // A locked field is left out, so a stale form never sends it as a change.
+  const guarded = {
+    ...(emailLocked.value ? {} : { work_email: email.value.trim() }),
+    ...(phoneLocked.value ? {} : { work_phone: phone.value }),
+    ...(supportLocked.value ? {} : { parent_id: managerId.value }),
+  }
   try {
     const employee = props.employee
-      ? await update({ id: props.employee.id, patch: { name: name.value.trim(), work_email: email.value.trim(), work_phone: phone.value, job_title: jobTitle.value, department_id: departmentId.value, parent_id: managerId.value, nationality_id: nationalityId.value, contract: contractPatch() } })
-      : await create({ name: name.value.trim(), work_email: email.value.trim(), work_phone: phone.value, job_title: jobTitle.value, department_id: departmentId.value, parent_id: managerId.value, nationality_id: nationalityId.value })
+      ? await update({ id: props.employee.id, patch: { name: name.value.trim(), ...guarded, job_title: jobTitle.value, department_id: departmentId.value, nationality_id: nationalityId.value, contract: contractPatch() } })
+      : await create({ name: name.value.trim(), ...guarded, job_title: jobTitle.value, department_id: departmentId.value, nationality_id: nationalityId.value })
     savedState.value = state()
     formError.value = null
     attempted.value = false
@@ -164,11 +175,11 @@ async function submit() {
         <UFormField :label="t('hr.employee.jobTitle')" name="hr-employee-job" data-field="job_title" :error="fieldError('job_title')">
           <UInput id="hr-employee-job" v-model="jobTitle" class="w-full" :disabled="!canManage || !hydrated || isPending" />
         </UFormField>
-        <UFormField :label="t('hr.employee.workEmail')" name="hr-employee-email" data-field="work_email" :error="fieldError('work_email')" :help="props.employee?.access && emailChanged ? t('hr.employee.fixedLogin') : undefined">
-          <UInput id="hr-employee-email" v-model="email" type="email" dir="ltr" class="w-full" :disabled="!canManage || !hydrated || isPending" />
+        <UFormField :label="t('hr.employee.workEmail')" name="hr-employee-email" data-field="work_email" :error="fieldError('work_email')" :help="emailLocked ? supportReason : props.employee?.access && emailChanged ? t('hr.employee.fixedLogin') : undefined">
+          <UInput id="hr-employee-email" v-model="email" type="email" dir="ltr" class="w-full" :disabled="!canManage || !hydrated || isPending || emailLocked" />
         </UFormField>
-        <UFormField :label="t('hr.employee.workPhone')" name="hr-employee-phone" data-field="work_phone" :error="fieldError('work_phone')">
-          <UInput id="hr-employee-phone" v-model="phone" type="tel" dir="ltr" class="w-full" :disabled="!canManage || !hydrated || isPending" />
+        <UFormField :label="t('hr.employee.workPhone')" name="hr-employee-phone" data-field="work_phone" :error="fieldError('work_phone')" :help="phoneLocked ? supportReason : undefined">
+          <UInput id="hr-employee-phone" v-model="phone" type="tel" dir="ltr" class="w-full" :disabled="!canManage || !hydrated || isPending || phoneLocked" />
         </UFormField>
         <UFormField :label="t('hr.employee.nationality')" name="hr-employee-nationality" data-field="nationality_id" :help="t('hr.employee.nationalityHint')" :error="fieldError('nationality_id')">
           <USelectMenu
@@ -184,7 +195,7 @@ async function submit() {
         <UFormField :label="t('hr.employee.department')" name="hr-employee-department" data-field="department_id" :error="fieldError('department_id')">
           <USelect :model-value="departmentId ? String(departmentId) : 'none'" :items="departmentOptions" class="w-full" :disabled="!canManage || !hydrated || isPending" @update:model-value="departmentId = idOrNull($event)" />
         </UFormField>
-        <UFormField :label="t('hr.employee.manager')" name="hr-employee-manager" data-field="parent_id" class="min-w-0" :error="fieldError('parent_id')">
+        <UFormField :label="t('hr.employee.manager')" name="hr-employee-manager" data-field="parent_id" class="min-w-0" :error="fieldError('parent_id')" :help="supportReason">
           <EmployeeSearchSelect
             id="hr-employee-manager"
             managers
@@ -194,7 +205,7 @@ async function submit() {
             :initial-options="props.employees"
             :current-option="props.employee?.manager"
             :exclude-id="props.employee?.id"
-            :disabled="!canManage || !hydrated || isPending"
+            :disabled="!canManage || !hydrated || isPending || supportLocked"
             test-id="hr-employee-manager"
             @update:model-value="managerId = $event"
           />

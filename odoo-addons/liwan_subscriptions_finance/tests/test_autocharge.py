@@ -90,7 +90,7 @@ class TestAutomaticRenewal(SavedCardCase, SubscriptionsFinanceCase):
 
     def test_a_capture_after_a_cover_by_hand_is_told_once_whichever_side_finds_it(self):
         subscription, charge = self.pending()
-        subscription._liwan_manual_settle('paid in cash', 'cover')
+        subscription._liwan_manual_settle('paid in cash', 'cover', charge.period_start, charge.period_end)
         self.capture(charge)
         self.assertEqual(self.seller_notices(subscription, 'double_payment'), 1, 'the bridge told it as the payment was recorded')
         self.today = self.day(1)

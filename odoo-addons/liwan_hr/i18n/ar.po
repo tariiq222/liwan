@@ -833,6 +833,12 @@ msgstr "لا يوجد من يعتمد الإجازات في هذه الشركة 
 
 #. module: liwan_hr
 #. odoo-python
+#: code:addons/liwan_hr/models/hr_departure_wizard.py:0
+msgid "This departure ends coming leaves of the employee or deletes a balance that has not started. The customer's own HR staff record it."
+msgstr "تسجيل هذه المغادرة ينهي إجازات قادمة للموظف أو يحذف رصيدًا لم يبدأ بعد. يسجّلها موظفو الموارد البشرية في المنشأة."
+
+#. module: liwan_hr
+#. odoo-python
 #: code:addons/liwan_hr/models/hr_leave.py:0
 msgid "You cannot approve this leave request at its current stage."
 msgstr "لا يمكنك اعتماد طلب الإجازة هذا في مرحلته الحالية."

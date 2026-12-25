@@ -102,3 +102,16 @@ describe('operation process form baseline', () => {
     f.stop()
   })
 })
+
+describe('a disabled operation process form', () => {
+  it('keeps its Cancel button available while the fields and submit are disabled', () => {
+    const template = descriptor.template!.content
+    expect(template).toContain(`:to="backTo" :disabled="!hydrated || pending" :label="t('operations.cancel')"`)
+    expect(template).toContain(':disabled="disabled || kindUnavailable"')
+    const f = form()
+    f.props.disabled = true
+    expect(f.state.disabled.value).toBe(true)
+    expect(f.state.pending.value).toBe(false)
+    f.stop()
+  })
+})

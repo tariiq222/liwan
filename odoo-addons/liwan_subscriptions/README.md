@@ -20,6 +20,8 @@ picked through the product service), `liwan_notify` (the seller's bell and the c
   to its own day whenever the month allows it (`models/periods.py`).
 - `paid_until` is the last paid day, null until the first payment. The next period is the one that starts the day after
   `paid_until`, or the first one while nothing is paid. It is derived from the coverage, never from the calendar.
+- The calendar ends with the year 9999. A period exists only when the one after it starts by then; a first billing day too late
+  for that is accepted, and there is no period to bill or settle.
 - `covered_until` (computed) is `paid_until`. `renewal_date` (computed) is `paid_until + 1`, or `founding_ends_on` while nothing
   is paid; it is null when the subscription is ended or its renewal is stopped.
 - The **coverage end** (internal) is `paid_until`, or `founding_ends_on - 1` while nothing is paid. A subscription is
@@ -63,8 +65,8 @@ An active subscription whose coverage moves (a payment, a manual cover) stays ac
 | End (reason) | yes | yes | yes | refused `ended` |
 | Stop renewal (reason) | yes, not while overdue | yes, not while overdue | refused `not_billing` | refused |
 | Resume renewal (reason) | yes | yes | refused | refused |
-| Activate by hand (reason) | only from the first billing day on | refused `not_activatable` | yes | refused |
-| Cover by hand (reason) | refused `not_active` | only while overdue (`nothing_due`) | refused | refused |
+| Activate by hand (reason, the period) | only from the first billing day on | refused `not_activatable` | yes | refused |
+| Cover by hand (reason, the period) | refused `not_active` | only while overdue (`nothing_due`) | refused | refused |
 | Edit lines, quantities, prices, free days (reason) | only while no charge has a live invoice | yes, billed from the next charge | refused `not_editable` | refused |
 | Change the cycle (reason, a new price per line) | only while no charge has a live invoice | refused `not_founding` | refused | refused |
 | Edit administrator, external reference, salesperson (reason) | yes | yes | yes | refused `ended` |
@@ -208,6 +210,22 @@ edit of the subscription never changes them. A charge settles as `paid` (its inv
 charge is unsettled at a time (a partial unique index). The coverage moves only when the charge's period is the period after
 the coverage; any other charge is stamped, logged and announced (`mismatch`) and moves nothing. A manual settlement rebuilds an
 unsettled charge that has no live invoice from today's lines and period before it settles it.
+
+A manual settlement names the period it means by its first and last day (`period_start` and `period_end`, both required).
+`_liwan_settle_answer()` is the one judge of the two actions and of the detail: it says why each action is refused, and which
+period the accepted one covers: the period after the coverage (the invoice that waits for its payment must bill it),
+re-anchored to today by the rule the settlement itself uses (`_liwan_covered_period()`). The detail shows that period as
+`settle_period`, judged as if the due timer step were already done (`_liwan_state_after()`), because the actions perform that
+step first; the read itself writes nothing. Under the row lock and after the state refusals, any other start or end is refused
+with 409 `period_changed`, before anything is written, so a repeated or stale request never settles a period it did not name. A
+re-anchored period starts today, so a request sent after midnight is refused.
+
+Every 409 of the two actions (`founding_not_ended`, `not_activatable`, `not_active`, `nothing_due`, `period_mismatch`,
+`period_changed`) names both periods in `details`: `requested_period_start` and `requested_period_end` as the request gave them,
+and `period_start` and `period_end`, the period a settlement would cover now. Both are null, like `settle_period`, exactly when
+both actions are refused: before the first billing day, while nothing is overdue, for a founding or active subscription whose
+due period has nothing to bill (the timer step settles it), when the subscription has ended or its end is due, and when the due charge or the paid-until day does
+not fit the periods. They are never null for `period_changed`.
 
 ### What the billing bridge calls (all on `liwan.subscription`)
 
@@ -385,7 +403,8 @@ Capabilities: `subscriptions.read`; `subscriptions.manage` (create, edit, lines,
 Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured 403/404/409/422): GET list (`status`,
 `customer_id`, `q`, paging); POST create; GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cycle`,
 `/founding-end`, `/renewal/stop`, `/renewal/resume`, `/activate`, `/cover`, `/end`; GET and PUT `/settings`. The detail carries
-`today`, the day the server judges by. `product_id` on the wire is the product service's id; `customer_id` is the customer's.
+`today`, the day the server judges by, and `settle_period`, whose `period_start` and `period_end` the bodies of `/activate` and
+`/cover` name. `product_id` on the wire is the product service's id; `customer_id` is the customer's.
 
 ## Assumed defaults that need the owner
 

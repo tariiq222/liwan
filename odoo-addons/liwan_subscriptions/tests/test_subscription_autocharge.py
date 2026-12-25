@@ -251,7 +251,7 @@ class TestRenewalIsNotCharged(AutochargeCase):
 
     def test_a_period_covered_by_hand_is_skipped(self):
         charge = self.renewal()
-        charge.subscription_id._liwan_manual_settle('cheque', 'cover')
+        charge.subscription_id._liwan_manual_settle('cheque', 'cover', charge.period_start, charge.period_end)
         self.assert_never_charged(charge, 'skipped')
 
     def test_an_invoice_paid_another_way_is_skipped(self):
@@ -445,7 +445,7 @@ class TestAutochargeOutcomes(AutochargeCase):
         self.no_answer()
         charge = self.renewal()
         self.tick()
-        charge.subscription_id._liwan_manual_settle('cheque', 'cover')
+        charge.subscription_id._liwan_manual_settle('cheque', 'cover', charge.period_start, charge.period_end)
         self.settle_by_payments_cron(charge.autocharge_tx_id, 'failed')
         self.tick(2)
         self.assertEqual((self.standing(charge), self.told(charge, 'charge_failed')), (('failed', 'declined'), []))
@@ -503,7 +503,7 @@ class TestMoneyInTheWrongPlace(AutochargeCase):
 
     def test_a_period_covered_by_hand_and_then_captured_is_a_double_payment(self):
         charge = self.pending()
-        charge.subscription_id._liwan_manual_settle('cheque', 'cover')
+        charge.subscription_id._liwan_manual_settle('cheque', 'cover', charge.period_start, charge.period_end)
         self.capture(charge)
         self.assertEqual(self.seller_steps(charge, 'double_payment'), [charge.id])
 
@@ -574,7 +574,7 @@ class TestMoneyInTheWrongPlace(AutochargeCase):
     def test_a_capture_on_an_invoice_deleted_after_a_cover_by_hand_is_a_double_payment(self):
         """A settled row keeps its invoice when that is voided, so no ``void`` entry names it."""
         charge = self.pending()
-        charge.subscription_id._liwan_manual_settle('cheque', 'cover')
+        charge.subscription_id._liwan_manual_settle('cheque', 'cover', charge.period_start, charge.period_end)
         move = self.move_of(charge)
         move.button_draft()
         self.assertEqual(charge.subscription_id._liwan_report_invoice_voided(move.id), 'settled')

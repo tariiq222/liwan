@@ -9,7 +9,7 @@ from .cheque_common import ChequeCase
 from .common import FINANCE_ACCOUNTANT
 from .test_adversarial import PAY_DAY
 from odoo.addons.liwan_api.tests.common import set_probe_feature
-from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE
+from odoo.addons.liwan_subscriptions.tests.common import MANAGER_ROLE, billing_period
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -254,7 +254,7 @@ class TestChequeAndTheRun(ChequeCase):
         """The charge is settled already, so the run never looks at it again: only the posting can tell the money."""
         subscription, invoice = self.billed()
         cheque = self.record_cheque(invoice)
-        subscription.with_user(self.manager)._liwan_manual_settle('cheque received', 'activate')
+        subscription.with_user(self.manager)._liwan_manual_settle('cheque received', 'activate', *billing_period(subscription.founding_ends_on))
         self.env.invalidate_all()
         charge, paid_until = subscription.charge_ids, subscription.paid_until
         invoice.button_draft()

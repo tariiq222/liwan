@@ -73,6 +73,9 @@ describe('manifest bell kinds', () => {
     expect(bellKindFor('ai.limit_warning')?.href({ id: 2 })).toBe('/settings/apps/ai')
     // The server words both rows, so neither declares a client title.
     expect(bellKindFor('storage.limit_warning')?.title).toBeUndefined()
+    for (const kind of ['support.approval_settings_changed', 'employee.archived_access_kept']) {
+      expect(bellKindFor(kind)?.href({ id: 1 })).toBe('/settings/team/access-log')
+    }
     withManifests([], () => expect(bellKindFor('storage.limit_warning')?.href({})).toBe('/subscription/change'))
   })
   it('resolves a fake application kind href and title', () => {

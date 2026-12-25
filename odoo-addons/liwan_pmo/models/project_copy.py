@@ -104,14 +104,19 @@ class ProjectProject(models.Model):
     def _liwan_copy_manager(self):
         """The copy's manager: the caller, or this project's own when the caller may not be it.
 
-        This project's own one is kept only while they can still see it and may decide.
+        This project's own one is kept only while they can still see it and may decide, and a caller who may not name
+        one (vendor support) keeps nobody.
         """
         mode = self.env['liwan.pmo.settings']._core_values()['default_completion_approval']
         manager = self._liwan_default_manager(mode)
         if manager:
             return manager
         own = self.user_id
-        if not self._liwan_eligible_user(own) or self.env['liwan.access.service']._liwan_is_vendor_support(own):
+        service = self.env['liwan.access.service']
+        if (
+            not service._liwan_may_change_approval_settings()
+            or not self._liwan_eligible_user(own) or service._liwan_is_vendor_support(own)
+        ):
             return self.env['res.users']
         try:
             self.with_user(own).with_company(self.env.company)._liwan_check_visible_current()

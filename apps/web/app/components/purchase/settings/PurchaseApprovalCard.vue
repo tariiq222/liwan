@@ -4,6 +4,7 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 import { formatThresholdInput, parseThresholdInput } from '@/composables/purchase/purchaseSettingsInput'
 import { useCreateDefaultPurchaseProcess } from '@/composables/purchase/usePurchaseSettings'
 import { usePurchaseSettingsCard } from '@/composables/purchase/usePurchaseSettingsCard'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // When a confirmed purchase order needs approval: never, always, or only above a limit in the main company currency
 // (an order equal to the limit does not). The gate needs a published approval process that can decide; the card says
@@ -12,6 +13,8 @@ import { usePurchaseSettingsCard } from '@/composables/purchase/usePurchaseSetti
 const props = defineProps<{ settings: PurchaseSettings; canEdit: boolean; reloadSettings: () => Promise<PurchaseSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
+const editable = computed(() => props.canEdit && !supportLocked.value)
 const { draft, state, save, revert, reload, refusal } = usePurchaseSettingsCard(['order_approval', 'order_threshold'] as const, { settings: () => props.settings, reload: () => props.reloadSettings() })
 const { mutateAsync: createProcess, isPending: creating } = useCreateDefaultPurchaseProcess()
 
@@ -32,7 +35,7 @@ const submit = () => (thresholdIssue.value ? undefined : save())
 const revertAll = () => { revert(); syncThresholdText() }
 const reloadAll = async () => { await reload(); syncThresholdText() }
 
-const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)
+const locked = computed(() => !hydrated.value || !editable.value || state.value.saving || state.value.reloading)
 const modeItems = computed(() => PurchaseOrderApprovalModeSchema.options.map(value => ({ value, label: t(`purchaseSettings.approval.options.${value}`), description: t(`purchaseSettings.approval.options.${value}Hint`) })))
 const modeError = computed(() => (refusal.value?.field === 'order_approval' ? state.value.message || undefined : undefined))
 const thresholdError = computed(() => {
@@ -61,7 +64,7 @@ async function createDefault() {
 </script>
 
 <template>
-  <SharedSettingsCard id="approval" v-bind="state" :title="t('purchaseSettings.approval.title')" :description="t('purchaseSettings.approval.hint')" :can-edit="canEdit" data-testid="purchase-approval-card" @save="submit" @revert="revertAll" @reload="reloadAll">
+  <SharedSettingsCard id="approval" v-bind="state" :title="t('purchaseSettings.approval.title')" :description="supportReason ?? t('purchaseSettings.approval.hint')" :can-edit="editable" data-testid="purchase-approval-card" @save="submit" @revert="revertAll" @reload="reloadAll">
     <UFormField :label="t('purchaseSettings.approval.mode')" :help="t('purchaseSettings.approval.modeHint')" :error="modeError">
       <SharedOptionCards v-model="draft.order_approval" :options="modeItems" :disabled="locked" :label="t('purchaseSettings.approval.mode')" data-testid="purchase-order-approval" />
     </UFormField>
@@ -82,7 +85,7 @@ async function createDefault() {
     <SharedSettingRow :label="t('purchaseSettings.approval.process.title')" :description="processText">
       <SharedStatusBadge :tone="process.ready ? 'success' : 'warning'" :label="t(process.ready ? 'purchaseSettings.approval.process.readyBadge' : 'purchaseSettings.approval.process.notReadyBadge')" data-testid="purchase-approval-process-status" />
     </SharedSettingRow>
-    <div v-if="canEdit && !process.ready" class="grid gap-3">
+    <div v-if="editable && !process.ready" class="grid gap-3">
       <UButton v-if="!confirming" color="neutral" variant="outline" icon="i-lucide-workflow" :label="t('purchaseSettings.approval.process.create')" :disabled="!hydrated || creating" data-testid="purchase-create-default-process" @click="confirming = true" />
       <SharedInlineConfirm
         v-else

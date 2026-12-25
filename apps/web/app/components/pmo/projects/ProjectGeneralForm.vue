@@ -5,12 +5,14 @@ import TagPicker from '@/components/shared/form/TagPicker.vue'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { usePeople } from '@/composables/usePeople'
 import { useUpdateProject } from '@/composables/useProjects'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // Each operational field autosaves its own patch on selection.
 const props = defineProps<{ project: ProjectDetail }>()
 
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const { mutate: updateProject } = useUpdateProject()
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -147,14 +149,14 @@ const approverItems = computed(() => {
         />
       </UFormField>
 
-      <UFormField as="section" :description="t('projects.settings.approvalHint')">
+      <UFormField as="section" :description="supportReason ?? t('projects.settings.approvalHint')">
         <template #label><span id="project-settings-approval-label">{{ t('projects.settings.approval') }}</span></template>
         <div class="grid gap-2">
         <USelect
           id="project-settings-approval"
           :model-value="displayedMode"
           :items="[{ value: 'none', label: t('projects.settings.approvalNone') }, { value: 'project_manager', label: t('projects.settings.approvalManager') }, { value: 'specific_user', label: t('projects.settings.approvalUser') }]"
-          :disabled="controlsLocked"
+          :disabled="controlsLocked || supportLocked"
           class="w-full"
           data-testid="project-approval-mode"
           aria-labelledby="project-settings-approval-label"
@@ -173,7 +175,7 @@ const approverItems = computed(() => {
           label-key="name"
           class="w-full min-w-0"
           :placeholder="t('projects.settings.noApprover')"
-          :disabled="controlsLocked"
+          :disabled="controlsLocked || supportLocked"
           data-testid="project-approver"
           aria-labelledby="project-settings-approval-label project-settings-approver-value"
           @update:model-value="value => value != null && selectApprover(value as number)"

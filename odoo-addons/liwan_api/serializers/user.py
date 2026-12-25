@@ -71,6 +71,8 @@ def dump_me(user):
         'roles': identity['roles'],
         'capabilities': identity['capabilities'],
         'access_policy_version': identity['version'],
+        # False only for vendor support while the customer has not allowed it: the server refuses the change anyway.
+        'can_change_approval_settings': service._liwan_may_change_approval_settings(),
         'company': {'id': user.env.company.id, 'name': user.env.company.name},
         'is_root_company': is_root_company(user),
         'companies': dump_switchable_companies(user),

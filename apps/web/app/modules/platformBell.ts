@@ -12,5 +12,8 @@ export const PLATFORM_BELL: { capabilities: readonly string[]; kinds: readonly A
     { kind: 'storage.limit_warning', href: () => '/subscription/change' },
     // The requester of a tenant data export gets this when the file is ready or the build failed; the server words it.
     { kind: 'tenant.export_result', href: () => TENANT_EXPORT_PAGE },
+    // The system administrators hear what the vendor support account did; the access log holds the detail.
+    { kind: 'support.approval_settings_changed', href: () => '/settings/team/access-log' },
+    { kind: 'employee.archived_access_kept', href: () => '/settings/team/access-log' },
   ],
 }

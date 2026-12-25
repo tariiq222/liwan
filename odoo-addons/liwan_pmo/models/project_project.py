@@ -61,6 +61,14 @@ class LiwanStaleWrite(Exception):
 
 class ProjectProject(models.Model):
     _inherit = 'project.project'
+    # The manager reaches and runs the whole project; the others decide its charter or the completion of its tasks.
+    _liwan_approval_fields = frozenset({
+        'user_id', 'liwan_sponsor_id', 'liwan_completion_approval', 'liwan_completion_approver_id',
+    })
+    _liwan_approval_open = {'active': 'An archived project keeps the people who decide in it.'}
+    _liwan_approval_self_open = {
+        'user_id': 'Whoever creates a project manages it; ``_liwan_check_deciding_manager`` refuses support where the manager decides.',
+    }
 
     liwan_completion_approval = fields.Selection(
         [
@@ -136,6 +144,22 @@ class ProjectProject(models.Model):
         'CHECK(liwan_budget_amount >= 0 AND liwan_budget_amount = liwan_budget_amount)',
         'Budget amount must be finite and non-negative.',
     )
+
+    def _liwan_approval_baseline(self, name):
+        # A new project takes the company's completion policy, which the customer chose.
+        if name == 'liwan_completion_approval':
+            return self.env['liwan.pmo.settings'].with_company(self.company_id)._core_values()['default_completion_approval']
+        return super()._liwan_approval_baseline(name)
+
+    def _liwan_approval_changes(self, vals):
+        """Stock moves a project to the company of its analytic account, or one without a company to its customer's, without a
+        write of the company."""
+        if vals and vals.keys() & {'account_id', 'partner_id'} and 'company_id' not in vals:
+            # Only an account that is written counts: one that stays has given its company already.
+            account = self._liwan_field_value(self._fields['account_id'], vals.get('account_id'))
+            partner = self._liwan_field_value(self._fields['partner_id'], vals['partner_id']) if 'partner_id' in vals else self.partner_id
+            vals = {**vals, 'company_id': (account.company_id or self.company_id or partner.company_id).id}
+        return super()._liwan_approval_changes(vals)
 
     @api.model
     def _search(
@@ -286,7 +310,7 @@ class ProjectProject(models.Model):
             for project in projects:
                 if project.liwan_completion_approval == 'specific_user':
                     project._liwan_check_approver_eligible(project.liwan_completion_approver_id)
-            projects._liwan_check_deciding_manager({})
+        projects._liwan_check_deciding_manager({})
         return projects
 
     def _liwan_write_vals(self, vals):

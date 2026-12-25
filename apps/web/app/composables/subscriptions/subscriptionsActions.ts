@@ -5,6 +5,8 @@ export const SUBSCRIPTION_ACTIONS = ['foundingEnd', 'stopRenewal', 'resumeRenewa
 export type SubscriptionAction = typeof SUBSCRIPTION_ACTIONS[number]
 /** The moves that need only a reason; the others carry a date, a cycle with prices, or the lines. */
 export type SubscriptionReasonAction = Exclude<SubscriptionAction, 'foundingEnd' | 'cycle' | 'lines'>
+/** The reason moves that settle a period by hand: their body names the period the user saw. */
+export type SubscriptionSettleAction = Extract<SubscriptionReasonAction, 'activate' | 'cover'>
 export type SubscriptionActionAvailability = Record<SubscriptionAction, boolean>
 
 /** The company's day for a form that has no subscription yet (Riyadh unless the company says otherwise); a record carries the server's own `today`. */

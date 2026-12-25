@@ -21,6 +21,7 @@ class LiwanPurchaseSettings(models.Model):
     _description = 'LiwanOS Purchasing settings'
     # Every branch reads the same policy.
     _liwan_scope = 'tenant'
+    _liwan_approval_fields = frozenset({'order_approval', 'order_threshold'})
 
     # Read when the buyer confirms: a request already pending stays decidable after the mode is switched off.
     order_approval = fields.Selection([(mode, mode) for mode in ORDER_APPROVAL_MODES], required=True, default='off')

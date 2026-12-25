@@ -96,7 +96,7 @@ class LiwanResUsers(models.Model):
 
         Three system side effects pass: a new company makes its creator, the superuser and the machine accounts its
         members; stock gives and takes groups that open nothing (several companies, display options) on these same
-        accounts; and an application names the groups support may still manage.
+        accounts; and an application names the groups a change support may make gives to or takes from this account.
         """
         names = set(changes)
         own = self == self.env.user
@@ -105,7 +105,7 @@ class LiwanResUsers(models.Model):
         ):
             return False
         if names == {'group_ids'}:
-            groups = changes['group_ids'] - changes['group_ids']._liwan_support_managed_groups()
+            groups = changes['group_ids'] - changes['group_ids']._liwan_support_managed_groups(self)
             if not groups:
                 return False
             if (own or self._is_superuser() or self._liwan_is_machine_account()) and not groups._liwan_bearing_access():

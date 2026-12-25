@@ -32,6 +32,7 @@ const TEAM: SettingsPage = {
     { id: 'roles', labelKey: 'nav.roles', icon: 'i-lucide-shield-check', capability: 'access.roles.read', within: '/settings/team/roles' },
     { id: 'branches', labelKey: 'access.branches.title', icon: 'i-lucide-git-branch', capability: 'access.users.assign_roles', anyCapabilities: ['settings.company.manage'], within: '/settings/team/branches' },
     { id: 'access-policy', labelKey: 'access.selfGrant.title', icon: 'i-lucide-user-lock', capability: 'access.roles.read' },
+    { id: 'support-access', labelKey: 'access.supportAccess.title', icon: 'i-lucide-life-buoy', capability: 'access.roles.read' },
     { id: 'access-log', labelKey: 'nav.accessLog', icon: 'i-lucide-history', capability: 'access.audit.read', within: '/settings/team/access-log' },
   ],
 }
