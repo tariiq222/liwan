@@ -117,7 +117,7 @@ class TestSellerNotices(LiwanSubscriptionsCase):
         return subscription.log_ids.filtered(lambda row: row.kind == 'alert')
 
     def test_there_is_one_event_wording_for_every_notice_a_seller_can_get(self):
-        self.assertEqual(len(SELLER_EVENTS), 17)
+        self.assertEqual(len(SELLER_EVENTS), 19)
         self.assertTrue(set(CUSTOMER_TEXTS) <= set(SELLER_EVENTS))
         self.assertEqual(len(CYCLES), 3)
 

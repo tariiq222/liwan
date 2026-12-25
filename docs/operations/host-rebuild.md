@@ -53,7 +53,7 @@ Follow environment-bringup.md section A in its own order ("Order on a fresh host
 | A6.1c backup keyring | Create `/etc/liwan/backup-keys` and `/etc/liwan/effect.env` as the row says, but skip the `openssl rand` that writes `k1`. |
 | A3.2b tenant storage files | Skip `oci_naming_key` generation. `restore-keys` writes it. |
 | A4.7a release proof | Do not run `bringup.py --apply` for `release-proof-key` yet. `restore-keys` writes the signing key. Set the verifying pair (`LIWAN_RELEASE_REQUIRE_PROOF_URL`, `LIWAN_RELEASE_PROOF_PUBLIC_KEY`) and copy the other environment's `.pub` as the row says; `release-proof-public-key` and `release-proof-egress` read them. |
-| A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install A6.3 and the timers of A6.4 to A6.6 yet (step 11). |
+| A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install A6.3, A6.4b and the timers of A6.4 to A6.6 yet (step 11). |
 | A8 first release | Do not run it. A rebuilt host is brought up by steps 4 and 10, not by a first deploy. |
 
 Do not start `control-db` in this step. Its bootstrap password is read only when its volume is first created, so it must
@@ -212,10 +212,10 @@ migration, have their own recovery in the README; follow it there.
 
 ### 11. Service alert and timers
 
-Install and enable A6.3 (the service health alert) and the timers of A6.4, A6.5 and A6.6 as those rows say. A6.3 needs the
+Install and enable A6.3 (the service health alert), the timers of A6.4, A6.5 and A6.6 and the on-demand backup socket of A6.4b as those rows say. A6.3 needs the
 first release done, because the role login it describes is given after the first release. Steps 12 and 14 need the timers:
 `bringup.py` counts `liwan-control-backup`, `liwan-control-backup-daily`, `liwan-tenant-backup`, `liwan-host-checks` and
-`liwan-host-watch` as readiness items. The worker is started only by the release (A6.2); nothing here starts it by hand. The certificate check of `liwan-host-checks.timer` connects to the public name, so it alerts on every run until DNS moves in step 13. That is expected.
+`liwan-host-watch` as readiness items, and `tenant-backup-now` for the socket. The worker is started only by the release (A6.2); nothing here starts it by hand. The certificate check of `liwan-host-checks.timer` connects to the public name, so it alerts on every run until DNS moves in step 13. That is expected.
 
 ### 12. Verify on the host
 

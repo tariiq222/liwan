@@ -41,6 +41,11 @@ describe('compileEntitlements takes applications, quantities and limits', () => 
     expect(refusal({ apps: ['hidden'] })).toBe('app_not_selectable:selections')
     expect(refusal({ apps: ['core'] })).toBe('app_not_selectable:selections')
   })
+  it('opens an unsold application only when the input says so, and never the core', () => {
+    expect(compile({ apps: ['hidden'], unsold: true }).features).toMatchObject({ 'hidden.enabled': true, 'pmo.enabled': false })
+    expect(refusal({ apps: ['core'], unsold: true })).toBe('app_not_selectable:selections')
+    expect(refusal({ apps: ['nowhere'], unsold: true })).toBe('unknown_app:selections')
+  })
   it('refuses a missing dependency and a conflict', () => {
     expect(refusal({ apps: ['people'] })).toBe('dependency_missing:selections')
     expect(refusal({ apps: ['projects', 'rival'] })).toBe('app_conflict:selections')

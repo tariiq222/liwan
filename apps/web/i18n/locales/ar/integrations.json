@@ -594,6 +594,11 @@
             }
           }
         },
+        "finance": {
+          "paid_invoices": {
+            "read": "قراءة الفواتير المدفوعة"
+          }
+        },
         "helpdesk": {
           "tickets": {
             "create": "إنشاء تذاكر دعم"

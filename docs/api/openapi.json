@@ -76770,6 +76770,14 @@
         ],
         "type": "object"
       },
+      "HrLeaveApprovalModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "manager_then_hr",
+          "hr_only"
+        ],
+        "type": "string"
+      },
       "HrLeaveApprovalProcessSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -76979,6 +76987,24 @@
         ],
         "type": "object"
       },
+      "HrLeaveApproveSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_state": {
+            "enum": [
+              "confirm",
+              "validate1",
+              "validate"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_state"
+        ],
+        "type": "object"
+      },
       "HrLeaveBalanceListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -77089,7 +77115,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
           "hr.leave_approved",
-          "hr.leave_refused"
+          "hr.leave_refused",
+          "hr.leave_awaits_first_approval",
+          "hr.leave_awaits_final_approval"
         ],
         "type": "string"
       },
@@ -77111,7 +77139,9 @@
           "kind": {
             "enum": [
               "hr.leave_approved",
-              "hr.leave_refused"
+              "hr.leave_refused",
+              "hr.leave_awaits_first_approval",
+              "hr.leave_awaits_final_approval"
             ],
             "type": "string"
           },
@@ -77520,6 +77550,27 @@
         ],
         "type": "object"
       },
+      "HrLeaveRefuseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_state": {
+            "enum": [
+              "confirm",
+              "validate1",
+              "validate"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_state"
+        ],
+        "type": "object"
+      },
       "HrLeaveRequestCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -77781,6 +77832,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "approval_mode": {
+            "enum": [
+              "manager_then_hr",
+              "hr_only"
+            ],
+            "type": "string"
+          },
           "cancellation_policy": {
             "enum": [
               "manager_approval",
@@ -77805,6 +77863,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "approval_mode": {
+            "enum": [
+              "manager_then_hr",
+              "hr_only"
+            ],
+            "type": "string"
+          },
           "cancellation_policy": {
             "enum": [
               "manager_approval",
@@ -77821,6 +77886,7 @@
         },
         "required": [
           "cancellation_policy",
+          "approval_mode",
           "revision"
         ],
         "type": "object"
@@ -116967,7 +117033,8 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
-                "crm.leads.reference.write"
+                "crm.leads.reference.write",
+                "finance.paid_invoices.read"
               ],
               "type": "string"
             },
@@ -117126,7 +117193,8 @@
                       "subscriptions.read",
                       "subscriptions.delivery.write",
                       "subscriptions.usage.write",
-                      "crm.leads.reference.write"
+                      "crm.leads.reference.write",
+                      "finance.paid_invoices.read"
                     ],
                     "type": "string"
                   },
@@ -117299,7 +117367,8 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
-                "crm.leads.reference.write"
+                "crm.leads.reference.write",
+                "finance.paid_invoices.read"
               ],
               "type": "string"
             },
@@ -117354,7 +117423,8 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
-                    "crm.leads.reference.write"
+                    "crm.leads.reference.write",
+                    "finance.paid_invoices.read"
                   ],
                   "type": "string"
                 },
@@ -117409,7 +117479,8 @@
               "subscriptions.read",
               "subscriptions.delivery.write",
               "subscriptions.usage.write",
-              "crm.leads.reference.write"
+              "crm.leads.reference.write",
+              "finance.paid_invoices.read"
             ],
             "type": "string"
           },
@@ -117433,7 +117504,8 @@
           "subscriptions.read",
           "subscriptions.delivery.write",
           "subscriptions.usage.write",
-          "crm.leads.reference.write"
+          "crm.leads.reference.write",
+          "finance.paid_invoices.read"
         ],
         "type": "string"
       },
@@ -117601,7 +117673,8 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
-                    "crm.leads.reference.write"
+                    "crm.leads.reference.write",
+                    "finance.paid_invoices.read"
                   ],
                   "type": "string"
                 },
@@ -134977,6 +135050,195 @@
                 "id",
                 "name",
                 "href"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PaidInvoicePullItemSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "announced_at": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "customer_external_ref": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "invoice_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "lines": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "product_code": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "quantity": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "product_code",
+                    "quantity"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "invoice_id",
+              "customer_external_ref",
+              "lines"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "announced_at",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PaidInvoicePullQuerySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "after_id": {
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "updated_since": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "updated_since",
+          "after_id",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "PaidInvoicePullResponseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "announced_at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "customer_external_ref": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "invoice_id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "lines": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "product_code": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "quantity": {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "product_code",
+                          "quantity"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "invoice_id",
+                    "customer_external_ref",
+                    "lines"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "announced_at",
+                "data"
               ],
               "type": "object"
             },
@@ -156566,7 +156828,9 @@
           "refund_old_period",
           "delivery_failed",
           "refund_due",
-          "delivery_unpaid"
+          "delivery_unpaid",
+          "charge_failed",
+          "charge_unknown"
         ],
         "type": "string"
       },
@@ -213874,6 +214138,47 @@
           "feature_keys": [],
           "feature_operation": null,
           "handler": "write_reference",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/finance/paid-invoices": {
+      "get": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_finance.FinanceIntegrationController.pull_paid_invoices.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "pull_paid_invoices",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "FinanceIntegrationController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "pull_paid_invoices",
           "readonly": false,
           "route_type": "json2"
         }

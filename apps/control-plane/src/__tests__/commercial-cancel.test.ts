@@ -24,6 +24,7 @@ import { transaction } from '../db.js'
 import { digestOf } from '../commercial/lifecycle.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { queueScheduledBillingNotices } from '../commercial/billing-notices.js'
+import { parkBillingSubscription } from '../commercial/billing-handover.js'
 import { cancelAtPeriodEnd, resumeCancelled } from '../commercial/cancellation.js'
 import * as cancellationRules from '../commercial/cancellation-rules.js'
 import { cancellationNotice as cancellationContent, sendCancellationNotices } from '../commercial/cancellation-notices.js'
@@ -155,6 +156,20 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await resumeCancelled(pool, customerAsks(f))
     expect((await row(f.subscription)).revision).toBe(after.revision)
     expect(await audits(f.subscription, 'subscription.cancel_withdrawn')).toHaveLength(1)
+  })
+
+  it('refuses a parked subscription, which has no renewal date to end at, and keeps its page readable', async () => {
+    const f = await paidCustomer()
+    expect((await getSubscription(pool, f.customer)).cancellable).toBe(true)
+    await transaction(pool, tx => parkBillingSubscription(tx, f.tenant))
+    const parked = await row(f.subscription)
+    expect(await getSubscription(pool, f.customer)).toMatchObject({ state: 'active', renewal_at: null, cancellable: false, cancellation: null })
+    await expect(cancelAtPeriodEnd(pool, customerAsks(f))).rejects.toMatchObject({ status: 409, code: 'nothing_to_cancel' })
+    await expect(cancelAtPeriodEnd(pool, { ...vendor(f), now: asked })).rejects.toMatchObject({ code: 'nothing_to_cancel' })
+    expect(await row(f.subscription)).toEqual(parked)
+    // A more specific reason still answers first.
+    await pool.query("UPDATE subscriptions SET state='past_due',revision=revision+1 WHERE id=$1", [f.subscription])
+    await expect(cancelAtPeriodEnd(pool, customerAsks(f))).rejects.toMatchObject({ code: 'subscription_past_due' })
   })
 
   it('generates no renewal and queues no upcoming notice while cancelled, and renews normally once resumed', async () => {

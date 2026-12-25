@@ -3,7 +3,7 @@ import type { Queryable } from './mapping.js'
 
 export const ISSUE_KINDS = ['unmapped_code', 'subscription_held', 'pull_failing', 'pull_item_invalid', 'writeback_failing', 'credit_held',
   'credit_refused', 'revision_conflict', 'revision_regressed', 'ended_reopen_refused', 'activation_lapsed', 'delivery_failed',
-  'coverage_unknown', 'event_gap'] as const
+  'coverage_unknown', 'event_gap', 'invoice_conflict'] as const
 export type IssueKind = typeof ISSUE_KINDS[number]
 
 /** Resolved issues are kept this long, then pruned. */

@@ -16,6 +16,7 @@ from odoo import api, models
 from . import gate
 from .errors import conflict, invalid
 from .periods import CYCLE_MONTHS, next_period, period_end
+from .subscription_charge import DUE
 
 # What ``_liwan_report_invoice_paid`` answers.
 APPLIED, ALREADY, UNKNOWN, ENDED_PAYMENT, MISMATCH, SETTLED = 'applied', 'already', 'unknown', 'ended_payment', 'mismatch', 'settled'
@@ -216,8 +217,9 @@ class LiwanSubscriptionBilling(models.Model):
 
     def _liwan_report_invoice_created(self, due, invoice_id):
         """An invoice was created for ``due`` (a description from ``_liwan_due_charge``): the charge row takes the invoice
-        and its lines freeze. The same invoice again changes nothing. 409 ``conflict`` when the invoice belongs to another
-        charge, the charge already has another invoice, the description is stale, or the subscription ended."""
+        and its lines freeze; a renewal is queued for its automatic charge. The same invoice again changes nothing. 409
+        ``conflict`` when the invoice belongs to another charge, the charge already has another invoice, the description is
+        stale, or the subscription ended."""
         self.ensure_one()
         _valid_invoice_id(invoice_id)
         Charge = self.env['liwan.subscription.charge']
@@ -241,6 +243,7 @@ class LiwanSubscriptionBilling(models.Model):
         except IntegrityError:
             return self._liwan_same_invoice(Charge.search([('invoice_id', '=', invoice_id)], limit=1), due)
         self._liwan_log('invoice', 'system', detail=f'invoice {invoice_id}', charge=charge, invoice_id=invoice_id)
+        charge._liwan_autocharge_queue()
         return charge
 
     def _liwan_same_invoice(self, charge, due):
@@ -309,8 +312,11 @@ class LiwanSubscriptionBilling(models.Model):
                 f'invoice {invoice_id} was voided after its charge was settled',
             )
             return SETTLED
+        values = {'invoice_id': False, 'invoiced_on': False}
+        if charge.autocharge_state == DUE:
+            values['autocharge_state'] = False  # Nothing was asked yet; one already requested is judged by its own run.
         with gate.opened('liwan.subscription.charge'):
-            charge.write({'invoice_id': False, 'invoiced_on': False})
+            charge.write(values)
         if subscription.grace_ends_on:
             subscription._liwan_write({'grace_ends_on': False})
         subscription._liwan_log('void', 'system', detail=f'invoice {invoice_id}', charge=charge, invoice_id=invoice_id)

@@ -41,6 +41,7 @@ from . import (
     line_payload,
     mis_report,
     notification_types,
+    paid_announcement,
     payment_intent,
     payment_reminder,
     payment_transaction,

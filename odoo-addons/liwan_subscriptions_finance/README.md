@@ -29,8 +29,8 @@ taken with `_liwan_try_lock` (one another transaction holds is skipped), works i
 the rest go on. In order:
 
 1. **Catch-up.** Every unsettled charge that has an invoice: an invoice that is gone, not posted any more or reversed is
-   reported voided; one settled by a real payment is reported paid. This repairs what a hook could not tell (a payment
-   cancelled in a way that fires no hook, a row changed outside the ORM).
+   reported voided; one settled by a real payment (a cheque once collected) is reported paid. This repairs what a hook could
+   not tell (a payment cancelled in a way that fires no hook, a row changed outside the ORM).
 2. **Invoicing**, per live subscription and per ended one with an open invoice:
 
    - the due charge is `liwan.subscription._liwan_due_charges()` (amount above 0, from the due day; no advance invoicing);
@@ -40,7 +40,7 @@ the rest go on. In order:
    - an invoice **bills** a due charge when its `invoice_origin` is `<reference> <period_start>/<period_end>`, and customer,
      company, currency, products, quantities and prices match, with no discount and an untaxed total equal to the charge;
    - an open one that bills the due charge is **adopted**: a posted one (paid or partly paid included) is reported created,
-     then paid when a payment or bank line settled it; a waiting draft that was never posted is posted. Any other draft or
+     then paid when a payment or bank line settled it (a cheque once collected); a waiting draft that was never posted is posted. Any other draft or
      unpaid invoice is **retired**: a draft never posted is deleted, anything else is cancelled, and the audit log gets
      `invoice_deleted` or `invoice_cancelled`. A draft that was posted before is never deleted or posted by the run, only
      cancelled when stale. An invoice with money on it that no longer bills the charge is left alone;
@@ -59,11 +59,33 @@ a warning in the log and no charge, so the grace clock does not start; the same 
 
 | Event | Hook | Report to Subscriptions |
 | --- | --- | --- |
-| A linked draft is posted | `_post` (the subscription is locked first, the due check runs under the lock) | `_liwan_report_invoice_created` for the moves Finance returned as posted; a refusal (409) undoes the post. A draft that does not bill the charge due today (not the next one) is refused. A charge that already carries the invoice (a settled one posted again) is neither checked nor reported |
-| The invoice is settled | `_invoice_paid_hook` | `_liwan_report_invoice_paid`, only when a payment or a bank statement line did it (not a write-off or a credit note alone); a partial payment fires nothing |
+| A linked draft is posted | `_post` (the subscription is locked first, the due check runs under the lock) | `_liwan_report_invoice_created` for the moves Finance returned as posted; a refusal (409) undoes the post. A draft that does not bill the charge due today (not the next one) is refused. A charge that already carries the invoice (a settled one posted again) is neither checked nor reported created. Every posted invoice whose money arrived while it was a draft is then reported paid (`_liwan_report_invoice_paid`), one of a period covered by hand included |
+| The invoice is settled, or the bank collects a cheque that settled it | `_liwan_announce_paid` (the subscription is locked first) | `_liwan_report_invoice_paid`, only when a payment or a bank statement line did it (not a write-off or a credit note alone) and no cheque of it is uncollected; a partial payment fires nothing. A full refund paid out before the collection is reported right after it |
 | A posted invoice is reset or cancelled | `button_draft` (the subscription is locked first) | `_liwan_report_invoice_voided` |
 | A full credit note settles an unpaid invoice | `account.move.line._reconcile_post_hook` (payment state `reversed`) | `_liwan_report_invoice_voided` |
 | A credit note is paid back in money | `_invoice_paid_hook` of the credit note | `_liwan_report_invoice_refunded`, when the posted credit notes of the invoice that an outbound payment paid add up to its whole total |
+
+### Cheques
+
+Odoo calls an invoice paid when its cheque is recorded. The subscription is told when the bank collects the cheque: on the
+match of its own transit line or of its deposit. A cheque in hand or deposited, a bounced or a cancelled one never counts, and
+a payment that is only linked to the invoice (Finance's register wizard keeps that link after a bounce) counts only while
+it has no journal entry. A card, a bank line and cash count at once, and with several payments the last of them pays.
+
+- What "collected" means is Finance's answer alone (`account.move._liwan_uncollected_cheques`). Finance calls
+  `_liwan_announce_paid` for every invoice Odoo reports paid and for the invoices of every collected cheque; the bridge
+  extends that method and does not depend on whether Finance announced the invoice before.
+- After a payment the report runs as the user who registered it. After a collection it runs inside Finance's own elevation
+  (its documented case): whoever matches the bank line may read neither the invoice nor its company. The bridge adds no
+  `sudo()`; there it writes the subscription, its charge, its log and its notices only.
+- The subscription is locked before its invoice is judged, whatever the state of the invoice (a draft, partly paid, waiting
+  for a cheque). A cheque that clears at the same time as another cheque, the last payment, the posting of the invoice or
+  the run then conflicts with it on that row: one fails to serialize and its retry reports the invoice paid. The bridge
+  locks no cheque.
+- The bridge does not refuse a payment of the invoice because its payer may not read an entry that settled the invoice or
+  one of its credit notes (a branch user, a payment of the parent company): it reports nothing then, and the next run does
+  while the charge is unsettled. The run looks at unsettled charges only, so the money of a period already covered by hand
+  stays unreported in that case.
 
 A credit-and-reissue correction (the credit note reconciled only against the invoice, no money out) reports nothing about
 the credit note; it only voids an unpaid invoice.
@@ -79,7 +101,7 @@ the credit note; it only voids an unpaid invoice.
 | 5 | A line added in the middle of a cycle | no call; a waiting draft goes stale and is rebuilt, a posted invoice keeps its frozen lines, the new line bills from the next charge |
 | 6 | The free days end | a free charge (amount 0) is never invoiced and the timers settle it as free; the first period after `free_until` bills the line in full |
 | 7 | Void | an unpaid invoice reset, cancelled or credited in full is reported voided; the charge keeps its row without an invoice and the next run adopts a live invoice that still matches or makes a new one |
-| 8 | Partial payment | no hook, no report; the clocks keep running |
+| 8 | Partial payment, or a cheque not collected yet | no report; the clocks keep running |
 | 9 | Two workers | the one that loses `_liwan_try_lock` skips; the unique indexes of Subscriptions (one unsettled charge, one charge per invoice) back it up |
 | 10 | A crash between create and report | the invoice and the charge are one transaction; the only durable half-state is an unposted draft with no charge, reused by the next run when it still matches, else deleted or cancelled |
 | 11 | Credit note on a paid invoice | refunded only when money went back out; the refund of the latest settled period ends a live subscription, an older period only rings the seller |
@@ -112,4 +134,16 @@ the credit note; it only voids an unpaid invoice.
 - Only invoices in the company currency are made. A subscription in another currency is logged and not invoiced.
 - A payment reports the subscription while holding the invoice's reconciliation locks and then the subscription's row lock,
   the opposite order from the run (subscription first). A deadlock is detected by the database and one side retries.
+- An invoice that waits for a cheque shows as paid in Finance while its subscription is unpaid; the grace and suspension
+  clocks run as for any unpaid invoice.
+- A payer of one branch only who pays out a later partial credit note, after the parent company paid out an earlier one, may
+  be refused by Odoo's record rules when the bridge reads the earlier one.
+- Two partial credit notes of one invoice paid out at the same moment from different journals can leave the refund
+  unreported: each payment sees only its own.
+- A deposit clears as a whole: a part of it the bank has not matched, a bounced cheque's included, delays its other cheques.
+- An invoice settled through the credit note of another invoice, itself paid by an uncollected cheque, is not followed.
+- A bank match undone after the report does not move the coverage back.
+- A refund paid out by an outgoing cheque counts when it is recorded.
+- A full credit note posted while the cheque is uncollected does not stop the collection from counting as paid, the same as
+  a credit note after a card payment; the subscription ends when the note is paid out.
 - No route, serializer or UI is added here: a subscription's invoice is read through the charge's `invoice_id`.
