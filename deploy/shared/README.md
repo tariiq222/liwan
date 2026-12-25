@@ -191,7 +191,8 @@ identities/resources reserved. The control-plane must never replace a snapshot f
 untrusted input or drop tombstones. Host/enabled changes bump per-tenant revision.
 
 Readers do not cache: disable affects next request and next WS handshake after
-publication. Already running HTTP requests may finish. WS connections forcibly close
+publication. Already running HTTP requests may finish; an export download is checked every 30 seconds (see
+"Export download"). WS connections forcibly close
 within 30 seconds of handshake, bounding reauthorization delay; this is not immediate
 revocation. Revise through registry writer; writing a static file manually bypasses
 CAS/audit and is not an authorized mutation protocol.
@@ -539,10 +540,34 @@ Client query/body db/database/session_id/sid selectors are rejected (the one exc
 writes denied. Body limit 16 MiB; this intentionally does not support generic Odoo
 multipart routes. Reviewed API attachment JSON remains supported.
 
-Allowed Odoo surface: `/api/v1/*`, `/websocket`, private BFF
+Allowed Odoo surface: `/api/v1/*` on the private BFF hop, `/websocket`, the browser's own export download
+(below), the image shapes of [IMAGE-ROUTES.md](IMAGE-ROUTES.md), the company logo, and private BFF
 `/web/session/authenticate` and `/web/session/destroy`. Generic RPC, DB manager,
 Odoo console, raw web login, reports/mail/bus routes are denied; customer UI stays
 Nuxt. WS upgrade copies handshake + bytes in both directions and rewraps cookies.
+
+## Export download
+
+`GET` and `HEAD` of `/api/v1/admin/tenant-export/<positive id>/download` are the one API route a browser reaches on Odoo
+without Nuxt, on both edges. The file has no size limit: Nuxt buffers at most 32 MiB, and Odoo kills an HTTP worker at its time
+limit. Both guards therefore send it to Odoo's evented port (`LIWAN_GUARD_WS_URL`, the pool's `wsUrl`), never to a worker.
+
+- **The exact raw target only.** A query, an encoded or repeated slash, a dot segment, a trailing slash, other letter case, another
+  method, a request body, a request another site started (`Sec-Fetch-Site`) and the web server's trusted hop get the 403 of any
+  refused route, so no spelling reaches an Odoo worker through Nuxt.
+- **Admission is every tenant request's:** host to tenant, maintenance barrier, release lease, header cleaning. Odoo gets the
+  session cookie and no other. No session cookie answers 401; a foreign or expired envelope keeps the 403.
+- **Limits:** 4 downloads at once per guard process and 2 per tenant, with no queue. One more answers 429 with `Retry-After: 60`.
+  A `HEAD` holds a place while it runs. A browser that fetches one file in parallel ranges uses a place per range.
+- **Ending:** there is no total deadline. A download is cut after 60 seconds in which no byte moved, on either side. Its tenant is
+  checked again every 30 seconds: a disabled or republished tenant, a maintenance barrier or a new route generation cuts it, so a
+  release waits at most that long for its lease. The session envelope is not checked again, because it lives an hour. A cut
+  connection never looks complete, and the browser may resume with `Range` and `If-Range`.
+- **Refusals are the guard's own JSON** (`code`, `message`, `no-store`): Odoo's 401, 403, 404, 416 and 429 keep their status, and
+  anything else but 200, 206 and 304 becomes 502 `export_download_unavailable`. Nothing of Odoo's page or headers passes.
+
+`node --test deploy/shared/export-download.test.mjs` covers both guards against loopback servers. A real evented Odoo, a file of
+many gigabytes through the outer edge and a release during a download are proven only on a host.
 
 ## Evidence and remaining gates
 
