@@ -178,8 +178,7 @@ class LiwanSalesBilling(models.AbstractModel):
         default the analytic distribution, and a branch session cannot read the root company's taxes, so a down payment
         computed there would carry none. It runs only after the checks of ``_liwan_require_invoiceable`` (and, for the
         manual route, of the caller's capabilities), touches that one order and its invoice, and the invoice goes back to
-        the caller's environment. The invoice carries the context key the Finance bridge reads to give it the order
-        company's own sales journal, since a branch session cannot read the journal of its root.
+        the caller's environment.
         """
         method = values['method']
         wizard_values = {'sale_order_ids': [Command.set(order.ids)]}
@@ -189,7 +188,7 @@ class LiwanSalesBilling(models.AbstractModel):
             wizard_values.update(advance_payment_method='percentage', amount=values['percent'])
         else:
             wizard_values.update(advance_payment_method='fixed', fixed_amount=values['amount'])
-        elevated = order.sudo().with_company(order.company_id).with_context(liwan_sales_invoice=True)
+        elevated = order.sudo().with_company(order.company_id)
         wizard = elevated.env['sale.advance.payment.inv'].with_company(order.company_id).create(wizard_values)
         wizard._check_amount_is_positive()
         invoices = wizard._create_invoices(elevated)

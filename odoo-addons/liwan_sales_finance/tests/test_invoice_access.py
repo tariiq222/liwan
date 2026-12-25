@@ -124,6 +124,18 @@ class TestInvoiceAccess(SalesFinanceCase):
         refused = self.refused(self.biller, order, 422, 'no_journal')
         self.assertEqual(refused['field'], 'journal_id')
 
+    def test_a_branch_never_invoices_in_a_journal_of_its_parent(self):
+        own = self.env['account.journal'].search([('company_id', '=', self.fin_branch.id), ('type', '=', 'sale')])
+        parent_journal = self.env['account.journal'].search([('company_id', '=', self.fin.id), ('type', '=', 'sale')], limit=1)
+        own.active = False
+        refused = self.refused(self.branch_biller, self.confirmed(user=self.branch_biller, company=self.fin_branch), 422, 'no_journal')
+        self.assertEqual(refused['field'], 'journal_id')
+        own.active = True
+        named = self.confirmed(user=self.branch_biller, company=self.fin_branch)
+        named.journal_id = parent_journal  # as a quotation template of the parent would
+        invoice = self.invoice_order(self.branch_biller, named)['invoicing']['invoices'][0]
+        self.assertIn(self.env['account.move'].browse(invoice['id']).journal_id, own)
+
     def test_an_unknown_order_and_an_unauthenticated_call_are_refused(self):
         missing = self.api_as(self.biller, 'POST', f'{ORDERS}/999999/invoices', {'method': 'order'})
         self.assertEqual(missing.status_code, 404, missing.text)

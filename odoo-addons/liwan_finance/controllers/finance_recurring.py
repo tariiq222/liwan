@@ -114,6 +114,7 @@ def _change_schedule(move, payload, *, stop=False):
     family = 'entries' if move.move_type == 'entry' else 'invoices'
     require_delivery_capability(move.company_id, f"finance.{family}.{'manage' if stop else 'post'}")
     control.lock_documents(move)
+    attempt(move._liwan_require_open_journal)
     require_state(move, 'draft', 'not_draft')
     attempt(move._liwan_require_schedulable)
     if stop:

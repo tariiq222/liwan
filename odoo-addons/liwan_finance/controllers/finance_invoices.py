@@ -65,14 +65,17 @@ def company_invoices_domain():
     ]
 
 
-def _find_invoice(invoice_id, *, writable=False):
-    """The company's invoice; for a write only the four invoice/refund types exist (receipts are 404)."""
+def _find_invoice(invoice_id, *, writable=False, receipts=True):
+    """The company's invoice. Without ``receipts`` only the four invoice/refund types exist (receipts are 404); a write has
+    none, and a document in a closed parent journal is 422 ``parent_journal``."""
     domain = company_invoices_domain()
-    if writable:
+    if writable or not receipts:
         domain.append(('move_type', 'in', WRITABLE_MOVE_TYPES))
     invoice = request.env['account.move'].search([('id', '=', invoice_id), *domain], limit=1)
     if not invoice:
         raise MissingError(request.env._('account.move %(id)s does not exist', id=invoice_id))
+    if writable:
+        attempt(invoice._liwan_require_open_journal)
     return invoice
 
 
@@ -85,14 +88,11 @@ def _effective_journal(parsed, move_type, company, draft=None):
     if 'journal_id' in parsed:
         return company_records(
             'account.journal', [parsed['journal_id']], 'journal_id',
-            [*request.env['account.journal']._check_company_domain(company), ('type', '=', _tax_use(move_type))],
+            [('company_id', '=', company.id), ('type', '=', _tax_use(move_type))],
         )
     if draft:
         return draft.journal_id
-    return request.env['account.journal'].search([
-        ('company_id', '=', company.id),
-        ('type', '=', _tax_use(move_type)),
-    ], limit=1)
+    return request.env['account.journal']._liwan_own_journal(company, _tax_use(move_type))
 
 
 def _require_no_payments(invoice):
@@ -400,7 +400,7 @@ def _move_values(parsed, move_type, company, stored=()):
     if 'journal_id' in parsed:
         values['journal_id'] = company_records(
             'account.journal', [parsed['journal_id']], 'journal_id',
-            [*request.env['account.journal']._check_company_domain(company), ('type', '=', _tax_use(move_type))],
+            [('company_id', '=', company.id), ('type', '=', _tax_use(move_type))],
         ).id
     if 'payment_term_id' in parsed:
         # The terms of the company and the shared ones that come with the chart; None clears the term.

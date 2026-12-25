@@ -16,6 +16,27 @@ class AccountJournal(models.Model):
         journals.filtered(lambda journal: journal.type == 'bank')._liwan_fill_check_accounts()
         return journals
 
+    @api.model
+    def _liwan_own_journal(self, company, journal_type):
+        """The first active journal of ``journal_type`` that ``company`` itself owns, or empty. A branch also matches its
+        parent's journals in stock, which it cannot read, so they never stand in for its own."""
+        return self.with_context(active_test=True).search([('company_id', '=', company.id), ('type', '=', journal_type)], limit=1)
+
+    @api.model
+    def _liwan_is_own(self, company, journal_id):
+        """Whether ``company`` itself owns the journal, asked without reading a journal the caller cannot read."""
+        return bool(self.search_count([('id', '=', journal_id), ('company_id', '=', company.id)]))
+
+    def _liwan_readable(self):
+        """Those of these journals the caller can read.
+
+        The access check loads every journal into the cache as the superuser, and a cached value is served without a check:
+        the closed ones leave the cache again, so a later read of their name is still refused.
+        """
+        readable = self._filtered_access('read')
+        (self - readable).invalidate_recordset()
+        return readable
+
     def _liwan_fill_check_accounts(self):
         for journal in self:
             method = cheque_method(journal, 'outbound')

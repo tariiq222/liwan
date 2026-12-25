@@ -18,7 +18,7 @@ const canReadTaxes = computed(() => can('finance.taxes.read'))
     <SharedPropertiesPanel>
       <SharedPropertyRow :label="t(`financeDocuments.kinds.${moveType}.partner`)" :value="record.invoice.partner?.name ?? null" />
       <SharedPropertyRow :label="t('financeDocuments.columns.number')"><bdi>{{ record.invoice.name ?? t('financeDocuments.draftNumber') }}</bdi></SharedPropertyRow>
-      <SharedPropertyRow :label="t('financeDocuments.record.journal')" :value="record.invoice.journal.name" />
+      <SharedPropertyRow :label="t('financeDocuments.record.journal')" :value="record.invoice.journal?.name ?? null" />
       <SharedPropertyRow
         v-if="record.invoice.fiscal_position"
         :label="t('financeDocuments.record.fiscalPosition')"

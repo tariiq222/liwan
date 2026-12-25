@@ -59,7 +59,7 @@ class LiwanSalesService(models.AbstractModel):
         if values['method'] != FINAL and self.env['liwan.sales.settings']._liwan_current().invoice_down_payment != 'allow':
             refuse('down_payment_refused', 'this company invoices an order whole: down payments are off in the Sales settings', field='method')
         billing._liwan_require_invoiceable(order, values, figures)
-        if not self.env['account.journal'].search_count([('company_id', '=', order.company_id.id), ('type', '=', 'sale')]):
+        if not self.env['account.journal']._liwan_own_journal(order.company_id, 'sale'):
             refuse('no_journal', 'create a sales journal in the finance settings first', field='journal_id')
         return order
 

@@ -10,6 +10,7 @@ from .parsing import (
     require_nonempty,
 )
 from .payment import (
+    allocated_invoices,
     dump_payment,
     parse_payment_patch,
     parse_payment_register,
@@ -17,7 +18,10 @@ from .payment import (
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_finance.models.account_payment_cheque import LIVE_PAYMENT_STATES
-from odoo.addons.liwan_finance.models.posting_gate import is_period_locked
+from odoo.addons.liwan_finance.models.posting_gate import (
+    PARENT_JOURNAL,
+    is_period_locked,
+)
 
 CHEQUE_INPUTS = ('cheque_number', 'cheque_bank_name', 'maturity_date')
 
@@ -73,7 +77,8 @@ def dump_cheque(payment, write_block=UNSET, *, detail=True):
     service = payment.env['liwan.finance.actions']
     offers = []
     if payment.state in LIVE_PAYMENT_STATES:
-        offers.append(('bounce', 'finance.payments.post', payment._liwan_cheque_action_block('bounce')))
+        closed = PARENT_JOURNAL if allocated_invoices(payment)._liwan_closed_documents() else None
+        offers.append(('bounce', 'finance.payments.post', payment._liwan_cheque_action_block('bounce') or closed))
         if payment.payment_type == 'outbound':
             blocked = payment._liwan_cheque_action_block('pdf')
             if not payment.is_sent:

@@ -17,6 +17,7 @@ from .purchase_tax import require_valid_move_taxes
 from .vendor_withholding import check_manual_payment_entry, check_partial
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
+    PARENT_JOURNAL,
     PostingKind,
     PostingRefused,
     accounting_date,
@@ -96,6 +97,59 @@ class AccountMove(models.Model):
         return super()._build_credit_warning_message(
             record, current_amount=current_amount, exclude_current=exclude_current, exclude_amount=exclude_amount,
         )
+
+    def _liwan_branch_journal(self, company):
+        """The branch ``company``'s own journal for this invoice, bill or note; 422 ``no_journal`` when it has none."""
+        journal = self.env['account.journal']._liwan_own_journal(company, self._get_valid_journal_types()[0])
+        if not journal:
+            raise PostingRefused(
+                self.env._('Create a journal for this kind of document in the finance settings first.'), 'no_journal', 'journal_id',
+            )
+        return journal
+
+    def _search_default_journal(self):
+        """Override reason: stock also matches the journals of the parent companies (``_check_company_domain``), so an invoice
+        of a branch could be booked in a journal the branch cannot read. A branch invoice takes the branch's own journal;
+        root companies and entries keep stock. Remove when ``test_stock_still_picks_a_parent_journal`` fails: stock no
+        longer gives a branch its parent's journal (docs/odoo-update-assessment.md, section 9)."""
+        company = self.company_id or self.env.company
+        if company.parent_id and self.is_invoice(include_receipts=True):
+            return self._liwan_branch_journal(company)
+        return super()._search_default_journal()
+
+    def copy_data(self, default=None):
+        """A reversal, a debit note and a recurring copy take the journal of their source: a branch invoice recorded in a
+        parent journal is copied into the branch's own one."""
+        vals_list = super().copy_data(default)
+        for move, vals in zip(self, vals_list):
+            company = move.company_id
+            if (company.parent_id and move.is_invoice(include_receipts=True) and vals.get('journal_id')
+                    and not self.env['account.journal']._liwan_is_own(company, vals['journal_id'])):
+                vals['journal_id'] = move._liwan_branch_journal(company).id
+        return vals_list
+
+    def _liwan_closed_documents(self):
+        """The documents of a branch among these whose journal, or the journal of the invoice they reverse, is a parent
+        company's journal the caller cannot read. A document the caller cannot read at all is not one of them: a cheque of the
+        parent may settle a branch invoice its bank clerk never sees.
+
+        Ask in the environment of the request: ``with_company(branch)`` closes the parent's journals to a user of both.
+        """
+        moves = self._filtered_access('read').filtered('company_id.parent_id')
+        journals = (moves | moves.reversed_entry_id).journal_id
+        closed = journals - journals._liwan_readable()
+        return moves.filtered(lambda move: (move.journal_id | move.reversed_entry_id.journal_id) & closed)
+
+    def _liwan_require_open_journal(self):
+        """422 ``parent_journal`` when one of these is a document ``_liwan_closed_documents`` names."""
+        closed = self._liwan_closed_documents()
+        if closed:
+            parent = closed[0].company_id.parent_id._filtered_access('read')
+            raise PostingRefused(self.env._(
+                'This document, or the invoice it credits, is recorded in a journal of the parent company, so it cannot be '
+                'changed, paid or credited from this branch. Ask the finance staff of %(company)s.',
+                company=parent.name or self.env._('the parent company'),
+            ), PARENT_JOURNAL)
 
     @api.model
     def _liwan_closing_entry(self, values):
@@ -186,6 +240,7 @@ class AccountMove(models.Model):
         return super().button_draft()
 
     def button_cancel(self):
+        self._liwan_require_open_journal()
         self._liwan_guard_cheque_move_lifecycle()
         return super().button_cancel()
 

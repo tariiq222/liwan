@@ -22,6 +22,7 @@ from .vendor_withholding import (
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import (
+    PARENT_JOURNAL,
     accounting_date,
     is_period_locked,
     zatca_blocks_posting,
@@ -92,7 +93,8 @@ class LiwanFinanceActions(models.AbstractModel):
             receipt = [('pdf', 'finance.invoices.read', None)] if invoice.state == 'posted' else []
             return self._liwan_resolve(invoice.company_id, receipt, write_block)
         draft, posted = invoice.state == 'draft', invoice.state == 'posted'
-        locked = 'period_locked' if is_period_locked(
+        closed = bool(invoice._liwan_closed_documents())  # nothing below reads the journal then
+        locked = 'period_locked' if not closed and is_period_locked(
             accounting_date(invoice), invoice.journal_id, bool(invoice.invoice_line_ids.tax_ids), company=invoice.company_id,
         ) else None
         payments = posted and bool(invoice.reconciled_payment_ids.filtered(lambda payment: payment.state not in LIVE_PAYMENT_EXCLUDED))
@@ -102,7 +104,7 @@ class LiwanFinanceActions(models.AbstractModel):
         final = posted and zatca_content_final(invoice)
         offers = []
         if draft:
-            onboarding = self._liwan_zatca_posting_block(invoice)
+            onboarding = None if closed else self._liwan_zatca_posting_block(invoice)
             tax_block = invoice_tax_post_block(invoice)
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
             offers += self._liwan_schedule_offers(invoice, 'invoices', transition)
@@ -115,7 +117,9 @@ class LiwanFinanceActions(models.AbstractModel):
         if invoice.state != 'cancel' and not final:
             offers.append(('cancel', 'finance.invoices.post', transition))
         if posted:
-            offers += self._liwan_posted_invoice_offers(invoice)
+            offers += self._liwan_posted_invoice_offers(invoice, closed)
+        if closed:
+            offers = [(action, capability, None if capability.endswith('.read') else PARENT_JOURNAL) for action, capability, _reason in offers]
         return self._liwan_resolve(invoice.company_id, offers, write_block)
 
     @api.model
@@ -124,7 +128,7 @@ class LiwanFinanceActions(models.AbstractModel):
         return 'zatca_not_onboarded' if zatca_blocks_posting(invoice) else None
 
     @api.model
-    def _liwan_posted_invoice_offers(self, invoice):
+    def _liwan_posted_invoice_offers(self, invoice, closed):
         offers = [('pdf', 'finance.invoices.read', None)]
         # An invoice of another ZATCA environment has no note: the routes refuse it with 422 ``zatca_test_document``.
         noted = not is_other_environment_invoice(invoice)
@@ -139,7 +143,7 @@ class LiwanFinanceActions(models.AbstractModel):
             state = dump_zatca_submission(invoice)['state']
             action = 'zatca_submit' if state in FIRST_SEND_STATES else 'zatca_retry' if state in RESEND_STATES else None
             if action and zatca_document(invoice):
-                onboarding = 'zatca_not_onboarded' if not invoice.journal_id._l10n_sa_ready_to_submit_einvoices() else None
+                onboarding = 'zatca_not_onboarded' if not closed and not invoice.journal_id._l10n_sa_ready_to_submit_einvoices() else None
                 offers.append((action, 'finance.zatca.submit', onboarding))
         return offers
 
@@ -194,16 +198,18 @@ class LiwanFinanceActions(models.AbstractModel):
             elif advance_blocked(payment):
                 uncovered = BILL_FIRST
         reused = REALLOCATION if payment.withholding_line_ids else None
+        settled = payment.liwan_intent_ids.move_line_id.move_id if payment.state == 'draft' else allocated
+        closed = PARENT_JOURNAL if settled._liwan_closed_documents() else None
         # A cancelled withholding payment stays final (its lines were computed for the bills it settled).
         revival_block = 'payment_intent_stale' if payment.withholding_line_ids else None
         offers = [
-            ('cancel', 'finance.payments.post' if posted else 'finance.payments.manage', locked if posted else frozen) if not revivable else None,
+            ('cancel', 'finance.payments.post' if posted else 'finance.payments.manage', closed or locked if posted else frozen) if not revivable else None,
             ('reset_to_draft', 'finance.payments.post' if payment.move_id else 'finance.payments.manage', locked or revival_block) if revivable else None,
-            ('post', 'finance.payments.post', locked or uncovered or post_block(payment)) if payment.state == 'draft' else None,
+            ('post', 'finance.payments.post', locked or closed or uncovered or post_block(payment)) if payment.state == 'draft' else None,
             ('edit', 'finance.payments.manage', frozen) if editable else None,
             ('allocate', 'finance.payments.manage', reused) if posted and unallocated > 0 else None,
             # Undoing its settlement would leave its withholding standing against nothing: cancel it instead.
-            ('unallocate', 'finance.payments.manage', reused) if posted and allocated else None,
+            ('unallocate', 'finance.payments.manage', reused or closed) if posted and allocated else None,
         ]
         return self._liwan_resolve(payment.company_id, [
             (action, capability, payment._liwan_cheque_action_block(action) or reason)

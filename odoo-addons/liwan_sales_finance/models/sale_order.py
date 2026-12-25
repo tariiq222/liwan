@@ -112,7 +112,7 @@ class SaleOrder(models.Model):
     def _liwan_actions(self, user):
         """The state table of Sales, with one rule added: an order with a posted invoice is not cancelled (the invoice is
         credited in finance first), and an order with a draft invoice is cancelled only by someone who may cancel that
-        invoice, which stock does with the order: it needs ``finance.invoices.manage`` and Finance in the plan for writing."""
+        invoice, which stock does with the order: it needs ``finance.invoices.manage``, Finance in the plan for writing and an invoice outside a closed parent journal."""
         actions = super()._liwan_actions(user)
         if actions['cancel'] and self.state == CONFIRMED:
             live = self.invoice_ids.filtered(lambda move: move.state != 'cancel')
@@ -120,16 +120,14 @@ class SaleOrder(models.Model):
                 self.env['liwan.entitlement.service']._liwan_feature_write(FINANCE_FEATURE)
                 and self.env['liwan.access.service']._liwan_has_capability(user, INVOICES_MANAGE, company=self.company_id),
             )
-            if any(move.state == 'posted' for move in live) or (live and not may_cancel_drafts):
+            if any(move.state == 'posted' for move in live) or (live and not may_cancel_drafts) or live._liwan_closed_documents():
                 actions['cancel'] = False
         return actions
 
     def _prepare_invoice(self):
-        """The invoice of a staff order made through Sales carries its company's own sales journal, as a finance invoice
-        does: stock's own pick may match a parent company's journal that a branch cannot read."""
+        """A quotation template may name a parent company's journal, which a branch cannot read: the invoice then takes the
+        branch's own one (``account.move._search_default_journal``)."""
         values = super()._prepare_invoice()
-        if self.env.context.get('liwan_sales_invoice') and 'journal_id' not in values:
-            journal = self.env['account.journal'].search([('company_id', '=', self.company_id.id), ('type', '=', 'sale')], limit=1)
-            if journal:
-                values['journal_id'] = journal.id
+        if 'journal_id' in values and not self.env['account.journal']._liwan_is_own(self.company_id, values['journal_id']):
+            del values['journal_id']
         return values

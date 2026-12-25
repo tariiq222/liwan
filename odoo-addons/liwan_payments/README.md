@@ -36,7 +36,7 @@ Money is never left in limbo. A payment the gateway reported as pending or autho
 order for a day; a received payment whose recording on the order keeps failing holds it while stock
 retries (four days) and is shown as needing attention after an hour; after that the order is
 released and the money is due back. No pay link is offered for an order that could not be invoiced
-once paid (invoice when paid on, and no sales journal in the company).
+once paid (invoice when paid on, and no sales journal of the company's own: a parent's never serves a branch).
 
 ## Gateway keys
 

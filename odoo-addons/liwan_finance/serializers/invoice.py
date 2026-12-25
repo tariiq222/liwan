@@ -29,7 +29,9 @@ CREATE_FIELDS = EDITABLE_FIELDS | {'move_type', 'journal_id'}
 PREVIEW_FIELDS = frozenset({'invoice_id', 'move_type', 'partner_id', 'journal_id', 'invoice_date', 'currency', 'lines'})
 
 
-def dump_invoice(move, *, detail=False):
+def dump_invoice(move, *, detail=False, journals=None):
+    """``journals`` are the readable journals of the page, resolved once by a list; a parent journal the caller cannot read is null."""
+    journals = move.journal_id._liwan_readable() if journals is None else journals
     return {
         'approval': dump_approval(move, detail=detail),
         'schedule': dump_schedule(move),
@@ -39,7 +41,7 @@ def dump_invoice(move, *, detail=False):
         'state': move.state,
         'payment_state': move.payment_state,
         'partner': dump_ref(move.partner_id),
-        'journal': dump_ref(move.journal_id),
+        'journal': dump_ref(move.journal_id & journals),
         'date': dump_day(move.date),
         'invoice_date': dump_day(move.invoice_date),
         'invoice_date_due': dump_day(move.invoice_date_due),
@@ -119,7 +121,8 @@ def dump_invoice_detail(move):
 
 
 def dump_invoices(moves):
-    return [dump_invoice(move) for move in moves]
+    journals = moves.journal_id._liwan_readable()
+    return [dump_invoice(move, journals=journals) for move in moves]
 
 
 def _parse_line(raw, index):

@@ -178,8 +178,9 @@ environment.
 `fixed_amount`, `deduct_down_payments`, `consolidated_billing`, `sale_order_ids`), `sale.order` (`_create_invoices`,
 `_prepare_invoice`, `_get_invoiceable_lines`, `invoice_ids`, `invoice_status`), `sale.order.line._prepare_invoice_line` and
 `account.move.line.is_downpayment` are pinned by `tests/test_stock_entry_points.py`, so a stock rename fails there; the
-wizard is now called by the Sales billing plan, not by the bridge. `_prepare_invoice` is extended (a public hook) to give
-the invoice its company's own sales journal, `account.move.action_post` to refuse a final invoice whose deducted down
+wizard is now called by the Sales billing plan, not by the bridge. The invoice takes its company's own sales journal from
+`liwan_finance` (`account.move._search_default_journal`); `_prepare_invoice` is extended (a public hook) to drop a parent
+company's journal a quotation template names. `account.move.action_post` is extended to refuse a final invoice whose deducted down
 payment the order no longer holds or a credit note of a deposit a live final deducts (or of a part of one the standing sale
 will deduct), and `button_draft` with
 `button_cancel` to keep a posted deposit invoice a live final deducts on the ledger, and the posted credit note of a final

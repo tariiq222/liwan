@@ -126,7 +126,7 @@ facts that refuse the action:
   shows the button disabled and says why. `reason` is the code of the refusal the route would answer with: `tenant_read_only`,
   `tenant_suspended` or `feature_not_included` (every write while the tenant cannot write; a read such as `pdf` is not blocked
   by it), `period_locked` (post, cancel or reset of a document in a closed period), `has_payments` (cancel or reset of an
-  invoice with a live payment), `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission).
+  invoice with a live payment), `parent_journal` (every write on a branch document in a closed parent journal, below), `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission).
 
 An action in neither list is not offered. The routes still enforce everything; the lists only say what they will answer.
 
@@ -195,6 +195,12 @@ from the code.
   least one line `{name, price_unit, quantity=1, discount=0, tax_ids?, account_id?}`. Omitted
   `tax_ids` means the account's default taxes, `[]` means no tax. `currency` is a code and
   defaults to the company currency; `ref` is the customer/bill reference.
+- An invoice, bill or note of a branch is always recorded in the branch's own journal, whoever creates it (`account.move`
+  `_search_default_journal` and `copy_data`): 422 `no_journal` on `journal_id` when the branch has none, and a parent's
+  journal in `journal_id` is 422 `invalid`. An older document in a parent company's journal stays readable from the branch
+  with `journal: null` (an empty code in the general ledger) and names nothing of that journal. Whoever cannot read the
+  journal gets 422 `parent_journal` on every write that changes, posts, cancels, approves, schedules, credits, debits, pays,
+  matches or sends it to ZATCA, and on undoing its payment, cheque or match; so does a note that reverses it.
 - A line of a customer invoice or credit note (`out_invoice`, `out_refund`) may name `product_id`, a product of the
   products service (`liwan_products`, plan D20) that the caller can pick. Finance registers `finance.enabled` and
   `finance.invoices.manage` with the service, so whoever writes an invoice picks its products and `/api/v1/products/pick`
