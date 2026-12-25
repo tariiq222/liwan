@@ -19,7 +19,7 @@ from odoo.addons.liwan_telephony.models.telephony_routing import (
     POLICY_FIELDS,
 )
 
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.15.0' / 'post-vendor-support-records.py'
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.16.0' / 'post-vendor-support-records.py'
 PREVIOUS = '19.0.1.14.0'
 SUPPORT_PASSWORD = 'telephony_support_pass_123'
 TELEPHONY = '/api/v1/telephony'
@@ -29,7 +29,7 @@ OLD_REVISION = '1764000000000000'
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestTelephonyVendorSupportMigration(LiwanTelephonyCase):
-    """The 19.0.1.15.0 migration: a phone or a call that named vendor support names nobody, and the rest is kept."""
+    """The 19.0.1.16.0 migration: a phone or a call that named vendor support names nobody, and the rest is kept."""
 
     def setUp(self):
         super().setUp()
