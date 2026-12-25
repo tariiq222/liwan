@@ -824,6 +824,42 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
                     self.receipt(order, bill, bill.amount_residual)
                     self.assert_due(order, subscription, self.moment, 0.0)
 
+    def test_late_money_the_accountant_allocates_to_a_bill_settled_by_hand_stays_due_after_a_failed_delivery(self):
+        order, subscription, bill = self.settled_by_hand(prepaid=False, delivery=('failed',))
+        late, other = self.checkout(order, 172.5), self.checkout(order, 172.5)
+        since = self.capture(late, 1)
+        self.assertEqual(self.clock_of(subscription), (since, False))
+        self.ask(self.accountant, 'POST', f'/api/v1/finance/payments/{late.payment_id.id}/allocate', {'invoice_ids': bill.ids})
+        self.env.invalidate_all()
+        self.assertEqual((bill.amount_residual, subscription.charge_ids.settlement, self.money_left(subscription)), (172.5, 'manual', 0.0))
+        self.assertEqual(self.ask(self.boss, 'GET', f'{SUBSCRIPTIONS}/{subscription.id}')['refund'], ALLOWED)
+        self.capture(other, 2)
+        self.refund_in_sales(order, 172.5)
+        self.hourly_run(3)
+        self.assertEqual(self.facts(order, subscription), {
+            'refund_due_at': since, 'team_notices': 2, 'refundable_in_sales': 0.0, 'refund': ALLOWED,
+        })
+        # What completes the bill that holds the late money is no news.
+        self.receipt(order, bill, 172.5)
+        self.assertTrue(subscription.charge_ids.paid_on_ended)
+        self.assert_due(order, subscription, since, 0.0, notices=2)
+
+    def test_a_bill_paid_after_the_late_money_was_returned_by_hand_is_told_again(self):
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                self.today = self.START
+                order, subscription, tx, bill = self.billed_with_open_checkout(172.5, failed)
+                since = self.capture(tx, 1)
+                self.ask(self.accountant, 'POST', f'/api/v1/finance/payments/{tx.payment_id.id}/unallocate', {})
+                self.paid_out(tx.payment_id, 172.5)
+                self.hourly_run(2)
+                self.assertEqual(bill.amount_residual, 345.0)
+                self.assert_nothing_due(order, subscription, notices=1, marked=since)
+                self.receipt(order, bill, 345.0)
+                self.assert_due(order, subscription, since, 0.0, notices=2)
+                self.hourly_run(3)
+                self.assert_due(order, subscription, since, 0.0, notices=2)
+
     # ---- a payout that comes back ----
 
     def test_a_payout_the_accountant_unallocates_after_the_mark_was_cleared_is_due_again(self):

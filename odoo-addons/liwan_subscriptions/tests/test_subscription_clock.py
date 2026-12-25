@@ -328,6 +328,39 @@ class TestRefundClock(SubscriptionEventsCase):
                 self.assertEqual((charge.settlement, charge.paid_on_ended, subscription.ended_refund_due), ('paid', late, late))
                 self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), int(late))
 
+    def test_late_money_moved_to_a_period_settled_by_hand_stays_due_after_its_failed_delivery(self):
+        subscription = self.make(founding_in=0)
+        charge = self.bill(subscription)
+        subscription._liwan_manual_settle('cash', 'activate')
+        self.report(subscription, 'failed')
+        subscription._liwan_end('gone')
+        none = self.env['liwan.subscription.charge']
+        held = [(True, none)]
+        self.patch(type(subscription), '_liwan_held_payments', lambda record: held[0])
+        subscription._liwan_mark_payment_on_ended()
+        self.assertEqual((subscription.delivery_failed_at, subscription.refund_due_at), (False, self.MOMENT))
+        # An accountant allocates the open money to the bill of that period.
+        held[0] = (False, charge)
+        self.assertEqual(subscription._liwan_refund_allowed(), {'allowed': True, 'reason': 'delivery_failed'})
+        subscription._liwan_payment_given_back()
+        self.assertTrue(subscription.refund_due_at)
+        held[0] = (False, none)
+        subscription._liwan_payment_given_back()
+        self.assertFalse(subscription.refund_due_at)
+
+    def test_an_invoice_paid_while_a_mark_stands_is_told_unless_money_is_held_already(self):
+        for still_held, told in ((True, 1), (False, 2)):
+            with self.subTest(still_held=still_held):
+                self.today = self.START
+                subscription = self.make(founding_in=0)
+                charge = self.bill(subscription)
+                subscription._liwan_end('gone')
+                held = self.holds_open_money()
+                subscription._liwan_mark_payment_on_ended()
+                held[0] = still_held
+                self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'ended_payment')
+                self.assertEqual((subscription.refund_due_at, len(self.notices(subscription, 'payment_on_ended'))), (self.MOMENT, told))
+
     def test_an_old_failure_before_a_delivery_does_not_make_a_period_settled_by_hand_late_money(self):
         for states, answer in ((('failed', 'delivered', 'pending'), 'applied'), (('failed', 'pending'), 'ended_payment')):
             with self.subTest(states=states):

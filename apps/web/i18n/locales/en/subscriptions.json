@@ -314,7 +314,7 @@
       "period_mismatch": "The period does not fit the billing calendar",
       "void_after_settlement": "An invoice was voided after its period was settled",
       "unknown_payment": "A payment arrived for a voided invoice",
-      "double_payment": "Double payment: the period was covered by hand, then its invoice was paid",
+      "double_payment": "Nothing is left to pay on the invoice of a period settled by hand",
       "refund_ignored": "Refund of an unpaid invoice ignored",
       "refund_old_period": "Refund of an older period, the subscription continues",
       "delivery_failed": "Workspace delivery failed",

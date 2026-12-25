@@ -245,8 +245,8 @@ class LiwanSubscriptionBilling(models.Model):
     def _liwan_report_invoice_paid(self, invoice_id):
         """An invoice was paid. ``applied``: the coverage moved (or an earlier manual cover took the payment);
         ``already``: reported before; ``ended_payment``: the subscription ended first, so the payment is stamped, marked
-        as due for refund and told to the team when no mark stands yet, unless it pays a period that was settled by hand and
-        delivered: that is settled money, ``applied`` as on a live subscription; ``unknown``: no charge carries this invoice (a
+        as due for refund and told to the team, unless it knows already that such money is held; a payment of a period that was
+        settled by hand and delivered is settled money, ``applied`` as on a live subscription; ``unknown``: no charge carries this invoice (a
         voided one tells the seller); ``mismatch``: the charge is not the next period, stamped and announced. Never raises for business state."""
         if not _is_invoice_id(invoice_id):
             return UNKNOWN
@@ -261,15 +261,18 @@ class LiwanSubscriptionBilling(models.Model):
             return ALREADY
         today = subscription._liwan_today(subscription.company_id)
         if subscription.status == 'ended' and (charge.settlement != 'manual' or subscription._liwan_delivery_had_failed()):
+            # Behind a mark the team knows of the money held so far, on this invoice too; one that is only left over told nobody of this payment.
+            known = subscription.ended_refund_due and (
+                subscription._liwan_holds_unearned_money() or charge in subscription.prepaid_charge_ids
+            )
             subscription._liwan_stamp_charge(charge, 'paid', paid_on_ended=True)
             subscription._liwan_log('payment', 'invoice_paid', 'payment on an ended subscription', charge=charge)
-            # The team knows already that a subscription with a mark holds money that is due.
-            if not subscription.ended_refund_due:
+            if not known:
                 subscription._liwan_mark_payment_on_ended()
             return ENDED_PAYMENT
         if charge.settlement == 'manual':
             subscription._liwan_stamp_charge(charge, 'paid', settled_on=charge.settled_on)
-            subscription._liwan_log('payment', 'invoice_paid', 'invoice paid after a manual cover', charge=charge)
+            subscription._liwan_log('payment', 'invoice_paid', 'invoice settled after a manual cover', charge=charge)
             subscription._liwan_notify('double_payment', today, step=charge.id)
             return APPLIED
         return subscription._liwan_settle_charge(charge, 'paid', 'invoice_paid')
@@ -367,7 +370,7 @@ class LiwanSubscriptionBilling(models.Model):
         """Whether something is still to be given back: the money no period stands for and, unless the subscription ended without
         a failed delivery, the money of the settled periods. One paid and delivered before the end is not owed back."""
         self.ensure_one()
-        if self.status == 'ended' and not self.delivery_failed_at:
+        if self.status == 'ended' and not self._liwan_delivery_had_failed():
             return self._liwan_holds_unearned_money()
         return self._liwan_has_refundable_payment()
 

@@ -194,8 +194,9 @@ mark; it does not refund (the billing bridge reads the mark).
   row (trigger `system`) is written and the team is told `payment_on_ended` in the same transaction, once per arrival (the notice
   key is that log row). A mail that cannot be sent is logged and never undoes the payment. It arrives in two ways: an invoice is reported paid (`_liwan_report_invoice_paid()`), or a bridge hands a
   payment over (`_liwan_receive_payment()`, under the lock), which lets the open invoice take it first and is then one arrival with
-  it. An invoice that a receipt or a credit completes while a mark stands is not told: the team knows already that this subscription
-  holds money that is due. While the feature is closed the mark is made and nobody is told; when it opens the hourly
+  it. An invoice that a receipt or a credit completes is not told while a mark stands and unearned money, or prepaid money on that
+  very invoice, was held before it: the team knows already. A mark that is only left over (an accountant gave the money back by
+  hand) silences nothing. While the feature is closed the mark is made and nobody is told; when it opens the hourly
   run sends one notice, for the last arrival, however many there were, if money is still held.
 - **An invoice of a period settled by hand** that is paid after the end is settled money, not late money: no mark, no team notice,
   only the seller's `double_payment`. When the delivery had failed (`_liwan_delivery_had_failed()`) the period was not delivered, so
@@ -203,8 +204,8 @@ mark; it does not refund (the billing bridge reads the mark).
 - **What is owed back** has one definition in two parts. `_liwan_holds_unearned_money()`: prepaid money that is open or on the
   invoice of an unsettled charge, and an invoice paid after the end that is not refunded. `_liwan_holds_settled_money()`: a charge
   paid before the end and not refunded, and prepaid money on the invoice of a period settled by hand. After an end the first part is
-  always owed, the second only while the clock of a failed delivery stands behind it, because those periods were delivered
-  otherwise. Late money therefore stops that clock unless the second part is held; then the clock goes on, and `refund_due` is sent
+  always owed, the second only when the delivery had failed (`_liwan_delivery_had_failed()`), also once its clock stopped, because
+  those periods were delivered otherwise. Late money therefore stops that clock unless the second part is held; then the clock goes on, and `refund_due` is sent
   when the 72 hours are over although the mark exists already.
 - The hourly run never drops a mark: what an accountant does by hand may be undone. A refund that was recorded
   (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left.
