@@ -136,6 +136,24 @@ commercial partner before the write}`. This addon does nothing in it; another ad
   because stock moves them all. The map may hold contacts the caller cannot read, so an override reads their fields with
   `sudo()`.
 - A rename, an archive and any other write never call it. Neither does a customer that becomes a contact, for itself or
-  for the contacts that follow it.
+  for the contacts that follow it (next section).
 - Only an ORM write reaches it. Deleting the parent (the database clears `parent_id`) and the SQL updates of the stock
   merge wizard do not.
+
+## When a customer becomes a contact
+
+A customer that has financial documents of its own is never attached to a company: stock would re-book them on the company
+silently (owner decision 2026-12-25). The write is refused with 422 `customer_has_documents`, whose message asks for a new
+contact under the company instead. A customer without documents is attached as any other.
+
+- It covers a customer that gets its first parent and a company under a parent whose `is_company` is unticked. Moving a
+  contact between companies, detaching it, renaming and archiving are not concerned.
+- `res.partner._liwan_owns_documents()` answers whether a customer of the recordset has such a document. This addon answers
+  no; the owner of a kind of document extends it through `super()`: `liwan_finance` for invoices, bills, credit notes,
+  receipts and payments, `liwan_payments_customers` for quotations, sales orders and online transactions. A document made
+  with a contact under the customer is the customer's, and a cancelled one does not count.
+- An answer looks with `sudo()` in every company, because the caller may not see the document. The message therefore names
+  no document, number or amount.
+- The `res.partner` write override refuses, superuser writes included, so every ORM write is covered (a company's
+  `child_ids` too). The service refuses before it asks for the company identity to be cleared. The SQL updates of the stock
+  merge wizard are not covered; no LiwanOS route opens it.

@@ -123,8 +123,9 @@ class TestHeldConfirmation(DealCase):
         self.assertEqual([(line.product_id, line.quantity) for line in subscription.line_ids], [(self.seats.product_variant_id, 2)])
 
     def test_the_contact_of_a_company_opens_it_for_the_company(self):
-        order = self.draft_deal()
-        company = self.env['liwan.customers.service']._liwan_create({'name': 'Rowad', 'is_company': True})
-        order.partner_id.parent_id = company
+        service = self.env['liwan.customers.service']
+        company = service._liwan_create({'name': 'Rowad', 'is_company': True})
+        contact = service._liwan_create({'name': 'Contact of Rowad', 'parent_id': company.id})
+        order = self.draft_deal(partner_id=contact.id)
         self.act(self.seller, order.id, 'confirm')
         self.assertEqual(self.opened(order).partner_id, company)

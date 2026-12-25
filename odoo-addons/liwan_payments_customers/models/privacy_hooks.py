@@ -64,15 +64,21 @@ def requested_party(partners):
     return party
 
 
-def unexported_transaction_domain(partners):
-    """What a contact under the requested party paid or got back for a customer ``partners`` do not belong to: the order, the
-    invoice or the recorded payment, its own or its source's, is that customer's. ``any!`` tests them without the caller's
-    access to them, so what the caller cannot see is never taken for the subject's own; it only decides what is left out."""
-    other = Domain('commercial_partner_id', 'not in', partners.commercial_partner_id.ids)
+def of_other_customer_domain(customers):
+    """The transactions of a document of a customer other than ``customers``: the order, the invoice or the recorded payment,
+    its own or its source's. ``any!`` tests them without the caller's access to them."""
+    other = Domain('commercial_partner_id', 'not in', customers.ids)
     of_other = Domain('partner_id', 'any!', other)
     documents = Domain('sale_order_ids', 'any!', of_other) | Domain('invoice_ids', 'any!', other) | Domain('payment_id', 'any!', of_other)
-    return Domain('partner_id', 'in', (partners - requested_party(partners)).ids) & (
-        documents | Domain('source_transaction_id', 'any!', documents)
+    return documents | Domain('source_transaction_id', 'any!', documents)
+
+
+def unexported_transaction_domain(partners):
+    """What a contact under the requested party paid or got back for a customer ``partners`` do not belong to
+    (``of_other_customer_domain``). What the caller cannot see is never taken for the subject's own; the domain only decides
+    what is left out."""
+    return Domain('partner_id', 'in', (partners - requested_party(partners)).ids) & of_other_customer_domain(
+        partners.commercial_partner_id,
     )
 
 

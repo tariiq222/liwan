@@ -72,8 +72,7 @@ const Form = Vue.defineComponent({
   setup: (_, { attrs, slots }) => () => Vue.h('form', attrs, slots.default?.()),
 })
 
-function mount(customer: Customer | null) {
-  const update = vi.fn(async () => customers[0]!)
+function mount(customer: Customer | null, update = vi.fn(async () => customers[0]!)) {
   const opts = {
     ...options,
     modules: {
@@ -97,6 +96,10 @@ function mount(customer: Customer | null) {
     async choose(id: string, value: unknown) {
       ;(byId(id)!.props.choose as (value: unknown) => void)(value)
       await Vue.nextTick()
+    },
+    alert() {
+      const alert = findNode(host, node => node.props.role === 'alert')
+      return alert?.children.filter(child => child.type === 'p').map(child => child.text)
     },
     notice() {
       const alert = byId('customer-former-parent-history')
@@ -188,5 +191,21 @@ describe('CustomerForm detached contact identity', () => {
     await form.choose('customer-parent', '99')
     await form.submit()
     expect(form.update).toHaveBeenCalledWith({ id: contact.id, patch: { parent_id: 99 } })
+  })
+})
+
+describe('CustomerForm refusal of a customer with documents', () => {
+  const message = 'لهذا العميل مستندات مالية باسمه. أنشئ جهة اتصال جديدة تحت الشركة بدلًا من ذلك.'
+  const refusal = Object.assign(new Error(message), { status: 422, code: 'customer_has_documents' })
+
+  it('shows the message of the server when a company is chosen and the server refuses', async () => {
+    const person: Customer = { ...customers[2]!, parent: null }
+    const form = mount(person, vi.fn(async (): Promise<Customer> => { throw refusal }))
+    await form.choose('customer-parent', '99')
+    expect(form.alert()).toBeUndefined()
+    await form.submit()
+    await Vue.nextTick()
+    expect(form.update).toHaveBeenCalledWith({ id: person.id, patch: { parent_id: 99 } })
+    expect(form.alert()).toEqual(['customers.form.saveError', message])
   })
 })

@@ -2,11 +2,27 @@
 from odoo import api, models
 from odoo.fields import Domain
 
+from .privacy_hooks import of_other_customer_domain
+
 ORDER_ADDRESS_FIELDS = ('partner_id', 'partner_invoice_id', 'partner_shipping_id')
 
 
 class ResPartner(models.Model):
     _inherit = 'res.partner'
+
+    def _liwan_owns_documents(self):
+        """A quotation or an order made with the customer or a contact under it, or an online transaction one of them started,
+        unless it paid for a document of another customer. Elevated: only whether one exists leaves this method."""
+        if super()._liwan_owns_documents():
+            return True
+        env = self.sudo().env
+        own = Domain('partner_id.commercial_partner_id', 'in', self.ids)
+        return bool(
+            env['sale.order'].search_count(own & Domain('state', '!=', 'cancel'), limit=1)
+            or env['payment.transaction'].search_count(
+                own & Domain('state', 'not in', ('cancel', 'error')) & ~of_other_customer_domain(self), limit=1,
+            ),
+        )
 
     @api.model
     def _liwan_contacts_left(self, former):
