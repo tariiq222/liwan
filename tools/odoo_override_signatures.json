@@ -1476,7 +1476,26 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 561,
+      "line": 236,
+      "class": "LiwanHrEmployee",
+      "model": "hr.employee",
+      "method": "_compute_leave_status",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/hr_employee.py",
+          "line": 137,
+          "class": "HrEmployee",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "02667bca613e5005"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/hr_employee.py",
+      "line": 572,
       "class": "LiwanHrEmployeePublic",
       "model": "hr.employee.public",
       "method": "_search",
@@ -1556,7 +1575,28 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/res_users.py",
-      "line": 11,
+      "line": 12,
+      "class": "LiwanHrResUsers",
+      "model": "res.users",
+      "method": "_get_on_leave_ids",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/res_users.py",
+          "line": 34,
+          "class": "ResUsers",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, partner ~ False",
+          "body_sha256": "293697955fabe816"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/res_users.py",
+      "line": 23,
       "class": "LiwanHrResUsers",
       "model": "res.users",
       "method": "_clean_leave_responsible_users",
@@ -1975,6 +2015,44 @@
     },
     {
       "addon": "liwan_notify",
+      "file": "odoo-addons/liwan_notify/models/mail_thread.py",
+      "line": 44,
+      "class": "MailThread",
+      "model": "mail.thread",
+      "method": "_message_subscribe",
+      "stock": [
+        {
+          "module": "mail",
+          "file": "addons/mail/models/mail_thread.py",
+          "line": 4663,
+          "class": "MailThread",
+          "decorators": [],
+          "params": "self, partner_ids ~ None, subtype_ids ~ None, customer_ids ~ None",
+          "body_sha256": "8eb7dd1f37c366c4"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_notify",
+      "file": "odoo-addons/liwan_notify/models/mail_thread.py",
+      "line": 56,
+      "class": "MailThread",
+      "model": "mail.thread",
+      "method": "_message_auto_subscribe",
+      "stock": [
+        {
+          "module": "mail",
+          "file": "addons/mail/models/mail_thread.py",
+          "line": 4780,
+          "class": "MailThread",
+          "decorators": [],
+          "params": "self, updated_values, followers_existing_policy ~ 'skip'",
+          "body_sha256": "9a7ab202451fb03c"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/res_users.py",
       "line": 18,
       "class": "LiwanNotifyResUsers",
@@ -2016,7 +2094,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 42,
+      "line": 44,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
@@ -2442,7 +2520,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 181,
+      "line": 204,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -2479,7 +2557,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 238,
+      "line": 261,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_set_error",
@@ -2916,6 +2994,25 @@
       ]
     },
     {
+      "addon": "liwan_platform",
+      "file": "odoo-addons/liwan_platform/models/support_account.py",
+      "line": 170,
+      "class": "ResUsersApikeys",
+      "model": "res.users.apikeys",
+      "method": "_generate",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/res_users.py",
+          "line": 1589,
+          "class": "ResUsersApikeys",
+          "decorators": [],
+          "params": "self, scope, name, expiration_date",
+          "body_sha256": "577490d315fef808"
+        }
+      ]
+    },
+    {
       "addon": "liwan_pmo",
       "file": "odoo-addons/liwan_pmo/models/project_project.py",
       "line": 165,
@@ -3056,7 +3153,7 @@
     {
       "addon": "liwan_pmo",
       "file": "odoo-addons/liwan_pmo/models/task_notifications.py",
-      "line": 137,
+      "line": 143,
       "class": "ProjectTaskNotifications",
       "model": "project.task",
       "method": "_message_post_after_hook",
@@ -3152,7 +3249,28 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 174,
+      "line": 133,
+      "class": "SaleOrder",
+      "model": "sale.order",
+      "method": "_compute_user_id",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order.py",
+          "line": 478,
+          "class": "SaleOrder",
+          "decorators": [
+            "api.depends('partner_id')"
+          ],
+          "params": "self",
+          "body_sha256": "f4f03a7f5bb981ba"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales",
+      "file": "odoo-addons/liwan_sales/models/sale_order.py",
+      "line": 185,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_get_order_lines_to_report",
@@ -3171,7 +3289,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 296,
+      "line": 307,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",
@@ -3346,7 +3464,7 @@
     {
       "addon": "liwan_sales_subscriptions",
       "file": "odoo-addons/liwan_sales_subscriptions/models/payments.py",
-      "line": 34,
+      "line": 33,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -3420,7 +3538,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 79,
+      "line": 85,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_prepare_product_base_line_for_taxes_computation",
@@ -3439,7 +3557,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 128,
+      "line": 153,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -3503,7 +3621,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 198,
+      "line": 242,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -3531,7 +3649,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 222,
+      "line": 266,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",

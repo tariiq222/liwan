@@ -117,6 +117,8 @@ test('a covered invoice that only credit notes would close has no button', async
     await route.fulfill({ response: answer, json: { ...await answer.json(), settleable: false } })
   })
   await page.goto(PORTAL)
+  // Before hydration the link is a full load that the server answers, past the route above.
+  await expect(page.getByTestId('statement-cards').getByRole('button', { name: /حذف البطاقة/ })).toBeEnabled()
   await page.getByTestId('statement-open-invoices').getByRole('link', { name: 'عرض الفاتورة INV/2026/0003' }).click()
   await expect(page.getByTestId('pay-covered')).toContainText('تواصل مع الجهة المصدرة')
   await expect(page.getByTestId('settle-submit')).toHaveCount(0)

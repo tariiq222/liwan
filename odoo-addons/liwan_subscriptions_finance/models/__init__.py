@@ -2,5 +2,6 @@
 from . import (
     account_move,
     subscription,
+    subscription_clock,
     subscription_invoicing,
 )

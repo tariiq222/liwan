@@ -248,6 +248,7 @@ class TestAiAudit(AiProbe, LiwanApiCase):
         self.assertFalse(theirs)
 
     def test_ai_disabled_blocks_writes(self):
+        self._set_feature('ai.knowledge', False)
         self._set_feature('ai.enabled', False)
         response = self.api('POST', '/api/v1/ai/audit', MESSAGE)
         self.assertEqual(response.status_code, 403)
@@ -536,6 +537,7 @@ class TestAiAuditHardening(AiProbe, LiwanApiCase):
         self.assertFalse(self.env['liwan.ai.audit'].search([]))
 
     def test_direct_create_obeys_the_ai_feature_gate(self):
+        self._set_feature('ai.knowledge', False)
         self._set_feature('ai.enabled', False)
         with self.assertRaises(LiwanAccessRule) as caught:
             self.env['liwan.ai.audit'].with_user(self.employee).create({**MESSAGE})

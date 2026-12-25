@@ -5,6 +5,10 @@ import { HrRefSchema } from './ref'
 // It is served only to `hr.payroll.*` callers and never appears on the general employee shapes.
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const amount = z.number().min(0)
+// The optimistic revision of a payroll row: a write or a confirmation sends the one it read, a stale one answers 409.
+// A row that is not saved yet (the settings, an end-of-service case, a compensation, a settlement) is revision 0.
+const storedRevision = z.number().int().positive()
+const baselineRevision = z.number().int().nonnegative()
 
 // The customer's own classification of the relationship; it never changes a calculation or blocks a run.
 export const HrPayrollRelationshipSchema = z.enum(['employee', 'independent_contractor', 'consultant', 'other_cooperation'])
@@ -30,13 +34,14 @@ export const HrCompensationSchema = z.object({
   relationship_type: HrPayrollRelationshipSchema,
   statutory_benefits_apply: z.boolean(),
   currency: z.string().length(3),
+  revision: storedRevision,
 }).strict()
 
 // The bank picker of the compensation form (GET /api/v1/hr/payroll/banks?q=); the SWIFT code is the salary file's bank code.
 export const HrPayrollBankSchema = z.object({ id: z.number().int().positive(), name: z.string().min(1), bic: z.string().nullable() }).strict()
 export const HrPayrollBankListSchema = z.object({ items: z.array(HrPayrollBankSchema), total: z.number().int().nonnegative() }).strict()
 
-// A write sends every field; the fixed wage and the nationality are derived by the server.
+// A write sends every field and the revision it read; the fixed wage and the nationality are derived by the server.
 export const HrCompensationWriteSchema = z.object({
   basic_wage: amount.positive(),
   housing_allowance: amount,
@@ -48,6 +53,7 @@ export const HrCompensationWriteSchema = z.object({
   gosi_registration_date: isoDate.nullable(),
   relationship_type: HrPayrollRelationshipSchema,
   statutory_benefits_apply: z.boolean(),
+  revision: baselineRevision,
 }).strict()
 
 export type HrPayrollRelationship = z.infer<typeof HrPayrollRelationshipSchema>
@@ -193,10 +199,6 @@ export const HrMyPayslipSchema = z.object({
 }).strict()
 
 const dayDivisor = z.number().int().min(28).max(31)
-// The optimistic revision of a payroll settings row: a write sends the one it read, a stale one answers 409.
-// A row the company has not saved yet (the settings, an end-of-service case) is revision 0.
-const storedRevision = z.number().int().positive()
-const baselineRevision = z.number().int().nonnegative()
 
 // How unpaid leave and absence days shorten the service length that end-of-service pay and its monthly provision count.
 export const HR_UNPAID_LEAVE_SERVICE_RULES = ['beyond_20_per_leave', 'all_days', 'none'] as const
@@ -252,7 +254,7 @@ export const HrGosiRateListSchema = z.object({
 export const HrGosiRateWriteSchema = HrGosiRateSchema.omit({ id: true, shared: true, revision: true })
 export const HrGosiRatePatchSchema = HrGosiRateWriteSchema.partial().extend({ revision: storedRevision }).strict()
 
-// A DELETE of a GOSI rate or a salary file profile sends the revision it read, in its JSON body.
+// A DELETE of a GOSI rate or a salary file profile, or the confirmation of a settlement, sends the revision it read, in its JSON body.
 export const HrPayrollRevisionSchema = z.object({ revision: storedRevision }).strict()
 
 // ---- Salary files: bank/WPS file layouts and the GOSI statement of a fixed run ----
@@ -488,10 +490,13 @@ export const HrSettlementSchema = z.object({
   currency: z.string().length(3),
   state: z.enum(['draft', 'confirmed']),
   can_confirm: z.boolean(),
+  // The one a save or a confirmation sends: 0 when the settlement shown is the confirmed one of an earlier departure,
+  // because a save then starts a new one.
+  revision: baselineRevision,
 }).strict()
 
-// A draft settlement is saved with its case and the deductions still open; the figures are the server's.
-export const HrSettlementWriteSchema = z.object({ case: HrEosCaseSchema, open_deductions: amount }).strict()
+// A draft settlement is saved with its case, the deductions still open and the revision it was read at; the figures are the server's.
+export const HrSettlementWriteSchema = z.object({ case: HrEosCaseSchema, open_deductions: amount, revision: baselineRevision }).strict()
 
 // `revision` is the company's own mapping row's: 0 while the company has not mapped the reason itself.
 export const HrEosCaseMapSchema = z.object({ departure_reason: HrRefSchema, case: HrEosCaseSchema.nullable(), revision: baselineRevision }).strict()

@@ -7,7 +7,7 @@ changed, which only the trusted operator may do. Run through the Odoo shell:
     E2E_TENANT_STATE='{"off": ["finance.enabled"], "drop_retained": ["finance.enabled"]}' \\
         odoo-bin shell -c <scratch conf> -d liwan_scratch_e2e --no-http < tools/e2e_tenant_state.py
 
-State keys: ``off`` (feature keys set to false), ``drop_retained`` (keys removed
+State keys: ``off`` (feature keys set to false, with every module under or requiring them), ``drop_retained`` (keys removed
 from the retained read features), ``limits`` (feature key -> value, e.g.
 ``{"projects.max_projects": 1}``), ``users_limit_delta`` (users.limit = current
 users + delta), ``status`` (``active`` or ``suspended``), ``expired`` (true gives
@@ -45,10 +45,26 @@ if saved.get('database_uuid') != database_uuid:
 baseline = json.loads(BASELINE.read_text(encoding='utf-8'))
 state = json.loads(os.environ.get('E2E_TENANT_STATE', '{}'))
 
+
+
+def closed_with_dependents(open_features, keys):
+    """KEYS plus every open feature whose parent or requirement is among them, so the closed set is writable."""
+    definitions = env['liwan.feature.registry']._liwan_feature_map()  # noqa: F821
+    closed = set(keys)
+    while True:
+        dependents = {
+            key for key, item in definitions.items()
+            if key not in closed and open_features.get(key) is True
+            and closed & {item.get('parent'), *item.get('requires', ())}
+        }
+        if not dependents:
+            return closed
+        closed |= dependents
+
+
 features = dict(baseline['features'])
 retained = list(baseline['retained_read_features'])
-for key in state.get('off', []):
-    features[key] = False
+features.update(dict.fromkeys(closed_with_dependents(features, state.get('off', [])), False))
 features.update(state.get('limits', {}))
 if 'users_limit_delta' in state:
     features['users.limit'] = env['liwan.entitlement.service']._liwan_count_users() + int(state['users_limit_delta'])  # noqa: F821

@@ -13,6 +13,10 @@ from odoo.addons.liwan_api.serializers.common import iso
 
 SETTING_KEYS = frozenset({'provider_mode', 'messages_per_user_monthly', 'input_tokens_per_run', 'monthly_spend_ceiling', 'external_send', 'knowledge_enabled'})
 CONSENT_KEYS = frozenset({'text_version', 'text_hash'})
+# The parts of the configuration the AI service keeps: the tenant's own provider key (with its provider, model and address), and
+# how long conversations are kept.
+CONFIG_KEY = 'key'
+CONFIG_PARTS = (CONFIG_KEY, 'retention')
 
 
 def _person(user):
@@ -95,6 +99,14 @@ def parse_settings_patch(payload):
         if not isinstance(cap, int) or isinstance(cap, bool) or not 0 <= cap <= MAX_SPEND_CEILING:
             raise ApiError(422, 'invalid', f'monthly_spend_ceiling must be 0 to {MAX_SPEND_CEILING}', field='monthly_spend_ceiling')
     return values, revision
+
+
+def parse_config_part(payload):
+    """The part of the AI service's configuration a change is about."""
+    _require_exact_keys(payload, frozenset({'part'}))
+    if payload['part'] not in CONFIG_PARTS:
+        raise ApiError(422, 'invalid', f'part must be one of {CONFIG_PARTS}', field='part')
+    return payload['part']
 
 
 def parse_consent(payload):

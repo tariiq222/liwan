@@ -3,6 +3,9 @@ from odoo import api, models
 
 from .warning_type import SEED_CONTEXT, SEED_TOKEN
 
+# What every leave route and leave decision needs: the application and its leave module.
+LEAVE_FEATURES = ('hr.enabled', 'hr.leave')
+
 
 class LiwanHrEntitlementService(models.AbstractModel):
     _inherit = 'liwan.entitlement.service'
@@ -16,6 +19,21 @@ class LiwanHrEntitlementService(models.AbstractModel):
             'hr.directory.title',
             'hr.depts.title',
         })
+
+    @api.model
+    def _liwan_require_leave(self, *, write=True):
+        """Refuse unless the tenant holds the leave module; ``write=False`` also accepts it while only its reads remain."""
+        require = self.require if write else self.require_read
+        for key in LEAVE_FEATURES:
+            require(key)
+
+    @api.model
+    def _liwan_leave_writable(self):
+        return all(self._liwan_feature_write(key) for key in LEAVE_FEATURES)
+
+    @api.model
+    def _liwan_leave_readable(self):
+        return all(self._liwan_feature_read(key) for key in LEAVE_FEATURES)
 
     @api.model
     def _liwan_read_only_allowances(self):

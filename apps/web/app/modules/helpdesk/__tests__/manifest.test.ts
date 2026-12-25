@@ -13,6 +13,12 @@ describe('helpdesk settings routes in manifest', () => {
     expect(appManifests.map(item => item.id)).toContain('helpdesk')
     expect(manifestForPath('/helpdesk')?.id).toBe('helpdesk')
     expect(manifest.feature).toBe('helpdesk.enabled')
+    expect(manifest.settings?.parts.map(part => part.id)).toEqual(['teams', 'workflow', 'sla', 'intakes', 'policy'])
+    expect(manifest.settings?.groups).toEqual([
+      { id: 'teams-workflow', labelKey: 'helpdesk.settings.values.section', parts: ['teams', 'workflow'] },
+      { id: 'sla-intakes', labelKey: 'helpdesk.settings.sla.section', parts: ['sla', 'intakes'] },
+      { id: 'settings', labelKey: 'settings.tabs.settings', parts: ['policy'] },
+    ])
   })
 
   it.each([

@@ -34,17 +34,16 @@ class LiwanDirectory(models.AbstractModel):
         ]
 
     @api.model
-    def _liwan_search_people(self, query=None, limit=20, offset=0, deciders=False):
-        """The people offered to choose from; ``deciders`` leaves out vendor support, which decides no approval."""
-        domain = self._liwan_people_domain()
-        if deciders:
-            support = self.env['liwan.access.service']._liwan_vendor_support_users()
-            domain.append(('id', 'not in', support.ids))
+    def _liwan_search_people(self, query=None, limit=20, offset=0):
+        """The people offered to choose from: never vendor support, which is not one of the customer's own people."""
+        support = self.env['liwan.access.service']._liwan_vendor_support_users()
+        domain = [*self._liwan_people_domain(), ('id', 'not in', support.ids)]
         if query:
             domain.append(('name', 'ilike', query))
         return self.env['res.users'].search(domain, order='name, id', limit=limit, offset=offset)
 
     @api.model
     def _liwan_people(self, user_ids):
-        """The users among ``user_ids`` that belong to the picker population."""
+        """The users among ``user_ids`` that a record may name. It checks ids a client sends, stored ones included, so it
+        accepts vendor support, whom an existing record may already name although the search never offers them."""
         return self.env['res.users'].search([('id', 'in', list(user_ids)), *self._liwan_people_domain()])

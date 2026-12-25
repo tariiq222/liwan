@@ -56,8 +56,13 @@ def forbidden(message='forbidden'):
     return LiwanAccessRule(FORBIDDEN, message, status=403)
 
 
-def invalid(message, field=None):
-    return LiwanAccessRule(INVALID, message, field=field, status=422)
+def invalid(message, field=None, details=None):
+    return LiwanAccessRule(INVALID, message, field=field, status=422, details=details)
+
+
+def not_eligible(message, field):
+    """The 422 for a person who cannot work the desk (assignee or team member); `reason` is the locale key the UI shows."""
+    return invalid(message, field=field, details={'reason': 'helpdesk_person_not_eligible'})
 
 
 class LiwanHelpdeskService(models.AbstractModel):
@@ -125,10 +130,17 @@ class LiwanHelpdeskService(models.AbstractModel):
         return record
 
     @api.model
+    def _liwan_staff(self, users):
+        """The internal users among ``users`` who may work the desk (assignee, team member, leader): never vendor support,
+        which administers it and does none of the tenant's work."""
+        service = self.env['liwan.access.service']
+        return users.filtered(lambda user: not user.share and not service._liwan_is_vendor_support(user))
+
+    @api.model
     def _liwan_assignee(self, user_id):
-        user = self.env['res.users'].search([('id', '=', user_id), ('share', '=', False)], limit=1)
+        user = self._liwan_staff(self.env['res.users'].search([('id', '=', user_id)], limit=1))
         if not user or self.env.company not in user.company_ids:
-            raise invalid(self.env._('the assignee is not an internal user of the company'), field='assignee_id')
+            raise not_eligible(self.env._('the assignee is not an internal user of the company'), 'assignee_id')
         return user
 
     @api.model
@@ -236,10 +248,11 @@ class LiwanHelpdeskService(models.AbstractModel):
         else:
             ticket_values['partner_id'] = self.env.user.partner_id.id
             ticket_values['liwan_requester_user_id'] = self.env.user.id
-        # An agent takes the ticket they open; a request waits for whoever dispatches it.
+        # An agent takes the ticket they open; a request, or a ticket vendor support opens, waits for whoever dispatches it.
         assignee = None
         if agent:
-            assignee = self._liwan_assignee(values['assignee_id']) if values.get('assignee_id') else self.env.user
+            assignee = self._liwan_assignee(values['assignee_id']) if values.get('assignee_id') \
+                else self._liwan_staff(self.env.user)
         ticket_values['user_id'] = assignee.id if assignee else False
         # The customer's page token exists from the first moment: the ticket detail is a read-only route and may
         # not write it later, so a link is never a request that mutates the record it displays.
@@ -416,7 +429,10 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_comment(self, ticket, body, internal=False):
-        """Post a public reply or an internal note; the requester may answer their own ticket."""
+        """Post a public reply or an internal note; the requester may answer their own ticket.
+
+        A reply of vendor support is sent and signed by name like any other, but it is not the desk's first response.
+        """
         keys = self._liwan_keys(ticket.company_id)
         agent = WRITE in keys
         own_request = (
@@ -437,7 +453,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         if agent and not internal:
             self._liwan_mail_reply(ticket, message)
         values = {'liwan_last_activity_at': fields.Datetime.now()}
-        if agent and not internal and not ticket.liwan_first_response_at:
+        if agent and not internal and not ticket.liwan_first_response_at and self._liwan_staff(self.env.user):
             values['liwan_first_response_at'] = fields.Datetime.now()
         ticket.write(values)
         return ticket
@@ -523,12 +539,33 @@ class LiwanHelpdeskService(models.AbstractModel):
         policy = self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).customer_stage_mail
         if policy == 'off' or (policy == 'closed_only' and not ticket.stage_id.closed):
             return self.env['mail.mail']
-        greet_ar, greet_en = self._liwan_greeting(ticket)
         reference = ticket.number if ticket.liwan_requester_email else f'{ticket.number}: {ticket.name}'
         company, stage = ticket.company_id.name, ticket.stage_id.name
         closed = ticket.stage_id.closed
+        kind = CLOSED_MAIL_KIND if closed else STAGE_MAIL_KIND
+        rendered = self.env['liwan.message.template.registry']._liwan_render_email(
+            kind,
+            {
+                'company': company or '',
+                'number': ticket.number or '',
+                'reference': reference or '',
+                'stage': stage or '',
+            },
+            company=ticket.company_id,
+        )
+        if rendered is not None:
+            return self._liwan_mail_customer(
+                ticket,
+                kind,
+                rendered['subject'],
+                None,
+                None,
+                body_ar_html=rendered['body_ar_html'],
+                body_en_html=rendered['body_en_html'],
+            )
+        greet_ar, greet_en = self._liwan_greeting(ticket)
         return self._liwan_mail_customer(
-            ticket, CLOSED_MAIL_KIND if closed else STAGE_MAIL_KIND,
+            ticket, kind,
             (f'تم إغلاق طلبك {ticket.number} / Your request {ticket.number} is closed' if closed
              else f'تغيّرت حالة طلبك {ticket.number} / Your request {ticket.number} changed status'),
             f'{greet_ar} أصبحت حالة طلبك {reference} لدى {company} «{stage}».',
@@ -536,7 +573,9 @@ class LiwanHelpdeskService(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_mail_customer(self, ticket, kind, subject, ar, en, content=Markup('')):
+    def _liwan_mail_customer(
+        self, ticket, kind, subject, ar, en, content=Markup(''), *, body_ar_html=None, body_en_html=None,
+    ):
         """Queue one bilingual email of ``kind`` about ``ticket`` to its customer through the tenant mail contract.
 
         ``ar`` then ``en``, each followed by ``content`` (sanitized HTML) and the customer's own page link when the page
@@ -565,9 +604,25 @@ class LiwanHelpdeskService(models.AbstractModel):
         except LiwanAccessRule:
             return none
         link_markup = Markup('<p><a href="{link}">{link}</a></p>').format(link=link) if link else Markup('')
-        body = Markup(
-            '<div dir="rtl"><p>{ar}</p>{content}{link}</div><hr/><div dir="ltr"><p>{en}</p>{content}{link}</div>',
-        ).format(ar=ar, en=en, content=content, link=link_markup)
+        if body_ar_html is not None or body_en_html is not None:
+            sections = []
+            if body_ar_html and str(body_ar_html).strip():
+                sections.append(Markup('<div dir="rtl">{body}{content}{link}</div>').format(
+                    body=body_ar_html, content=content, link=link_markup,
+                ))
+            if body_en_html and str(body_en_html).strip():
+                sections.append(Markup('<div dir="ltr">{body}{content}{link}</div>').format(
+                    body=body_en_html, content=content, link=link_markup,
+                ))
+            if not sections and (content or link_markup):
+                sections.append(Markup('<div dir="rtl">{content}{link}</div>').format(
+                    content=content, link=link_markup,
+                ))
+            body = Markup('<hr/>').join(sections)
+        else:
+            body = Markup(
+                '<div dir="rtl"><p>{ar}</p>{content}{link}</div><hr/><div dir="ltr"><p>{en}</p>{content}{link}</div>',
+            ).format(ar=ar, en=en, content=content, link=link_markup)
         try:
             return send._liwan_send(
                 ticket._name, ticket.id, kind, [address], subject, body,

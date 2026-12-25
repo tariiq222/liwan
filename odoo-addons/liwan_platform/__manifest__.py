@@ -21,7 +21,8 @@
         'data/storage_recount_cron.xml',
         'data/storage_orphan_check_cron.xml',
     ],
-    # Every request line reaches the werkzeug log: the hook masks secret query values before any application is served.
+    # Every request line reaches the werkzeug log: the hook masks secret query values before any application is served. It also
+    # keeps the values of a failed SQL statement out of every log (sql_error_log.py).
     'post_load': 'post_load',
     'post_init_hook': 'post_init_hook',
     'installable': True,

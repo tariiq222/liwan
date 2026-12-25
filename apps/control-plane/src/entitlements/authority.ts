@@ -1,7 +1,9 @@
 import type { PoolClient } from 'pg'
 import { AI_ENTITLEMENT_KEYS } from '@liwan/commercial-contracts'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
+import { latestPublishedRelease } from '../commercial/catalog-releases.js'
 import { releaseSink } from './providers.js'
+import { completeRequiredFeatures } from './required-features.js'
 import type { Release, ReleaseEntitlement } from './store.js'
 
 type Snapshot = { modules: unknown; features: Record<string, unknown> }
@@ -53,6 +55,18 @@ async function assertAiPushRelease(client: PoolClient, job: SharedReconfigureJob
 }
 
 /**
+ * A restore repair of the applied revision whose map differs from it only in what every delivery adds: the AI keys and the
+ * features the latest release requires. Both maps are completed, because the job is checked before and after its completion.
+ */
+async function isDerivedOnlyRestore(client: PoolClient, job: SharedReconfigureJob, applied: ReleaseEntitlement | undefined): Promise<boolean> {
+  const delivered = job.authority.entitlement
+  if (!job.restore || !applied || applied.digest !== delivered.digest) return false
+  const applications = (await latestPublishedRelease(client))?.applications ?? []
+  const completed = (entitlement: Snapshot) => ({ modules: entitlement.modules, features: completeRequiredFeatures(entitlement.features, applications) })
+  return sameExceptAi(completed(applied), completed(delivered))
+}
+
+/**
  * Whether the job's release may still be delivered, in the caller's transaction. The tenant binding and a restore's
  * approval are the caller's checks. Refusals, in this order: `order_not_released`, `tenant_ended` (any delivery but a
  * restore, to a tenant whose service ended), `stale_target`, `observed_mismatch`, `recovery_predecessor_invalid`,
@@ -63,12 +77,11 @@ export async function assertReleaseAuthority(client: PoolClient, job: SharedReco
   if (job.authority.ai_push) return assertAiPushRelease(client, job)
   const target = job.authority.target_revision_id
   const row = await lockedRelease(client, job)
-  // A restore repair whose only difference from the applied state is the AI keys is authorised by the applied revision
-  // itself (its release may have been refunded since); every other delivery needs an authorized release.
+  // A restore repair that delivers the applied state (`isDerivedOnlyRestore`) is authorised by the applied revision itself
+  // (its release may have been refunded since); every other delivery needs an authorized release.
   const applied = row && row.applied_revision_id === target ? targetEntitlement(row, target) : undefined
   if (row && row.source !== row.tenant_source) throw Error('order_not_released')
-  const aiOnlyRestore = Boolean(job.restore && applied && applied.digest === job.authority.entitlement.digest && sameExceptAi(applied, job.authority.entitlement))
-  if (!row || (!aiOnlyRestore && !row.authorized)) throw Error('order_not_released')
+  if (!row || (!row.authorized && !await isDerivedOnlyRestore(client, job, applied))) throw Error('order_not_released')
   if (row.status === 'ended' && !job.restore) throw Error('tenant_ended')
   const sink = releaseSink(row.source)
   await sink.verifyTarget(client, job)

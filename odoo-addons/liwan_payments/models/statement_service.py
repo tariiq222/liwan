@@ -29,6 +29,7 @@ STATEMENT_LIMIT = 120
 GATEWAY_SCOPE = 'payments.statement_gateway'
 GATEWAY_LIMIT = 10
 OPEN_PAYMENT_STATES = ('not_paid', 'partial')
+ASKS_FOR_MONEY = Domain([('payment_state', 'in', OPEN_PAYMENT_STATES), ('amount_residual', '>', 0)])
 # Open invoices come oldest due first, and the customer's credit is taken off them in the same order.
 OPEN_ORDER = 'invoice_date_due, id'
 RECEIVED_PAYMENT_STATES = ('in_process', 'paid')
@@ -213,7 +214,15 @@ class LiwanPaymentsStatementService(models.AbstractModel):
 
     @api.model
     def _liwan_statement_invoice_domain(self, statement):
-        """The posted invoices booked on the customer in the company and its branches."""
+        """The invoices the portal shows: those of ``_liwan_statement_ledger_domain``, but none of an archived branch.
+
+        Nobody may be asked for a right in an archived branch, so what only its people could read is shown to nobody.
+        """
+        return self._liwan_statement_ledger_domain(statement) & Domain('company_id.active', '=', True)
+
+    @api.model
+    def _liwan_statement_ledger_domain(self, statement):
+        """The posted invoices booked on the customer in the company and its branches, archived ones included."""
         return self._liwan_statement_booked_domain(statement) & Domain([
             ('move_type', '=', 'out_invoice'), ('state', '=', 'posted'),
             ('company_id', 'child_of', statement.company_id.id),
@@ -222,9 +231,7 @@ class LiwanPaymentsStatementService(models.AbstractModel):
     @api.model
     def _liwan_statement_open_domain(self, statement):
         """The invoices of ``_liwan_statement_invoice_domain`` that still ask for money."""
-        return self._liwan_statement_invoice_domain(statement) & Domain([
-            ('payment_state', 'in', OPEN_PAYMENT_STATES), ('amount_residual', '>', 0),
-        ])
+        return self._liwan_statement_invoice_domain(statement) & ASKS_FOR_MONEY
 
     @api.model
     def _liwan_statement_invoices(self, statement, only_open, limit, offset):
@@ -253,11 +260,14 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         An invoice leaves the credit alone for as much as a payment on its way or an open checkout may still pay. The
         deductions of one account never add up to more than the credit, and paying the net of one invoice changes no other
         invoice's deduction. Anything else moves the credit: a full payment frees it for the next invoice, and an invoice
-        due earlier takes it first. A checkout that is open by then keeps the amount it started with.
+        due earlier takes it first. A checkout that is open by then keeps the amount it started with. The credit such a
+        payment of an archived branch's invoice left out stays reserved for it: that invoice is not shown any more.
         """
         credit = self._liwan_statement_credit(statement)
-        left, due, deductions = dict(credit), defaultdict(float), {}
         now = fields.Datetime.now()
+        reserved = self._liwan_statement_reserved_credit(statement, now)
+        left = {currency: currency.round(max(amount - reserved[currency], 0.0)) for currency, amount in credit.items()}
+        due, deductions = defaultdict(float), {}
         invoices = statement.env['account.move'].search(self._liwan_statement_open_domain(statement), order=OPEN_ORDER)
         for invoice in invoices:
             currency, deducted = invoice.currency_id, 0.0
@@ -272,6 +282,17 @@ class LiwanPaymentsStatementService(models.AbstractModel):
             [(currency, currency.round(due.get(currency, 0.0)), credit.get(currency, 0.0)) for currency in currencies],
             deductions,
         )
+
+    @api.model
+    def _liwan_statement_reserved_credit(self, statement, now):
+        """``{currency: amount}`` that payments in flight of the open invoices of archived branches will still apply."""
+        reserved = defaultdict(float)
+        invoices = statement.env['account.move'].search(
+            self._liwan_statement_ledger_domain(statement) & ASKS_FOR_MONEY & Domain('company_id.active', '=', False),
+        )
+        for transaction in payments_in_flight(invoices.transaction_ids, now):
+            reserved[transaction.currency_id] += transaction.liwan_statement_credit
+        return reserved
 
     @api.model
     def _liwan_statement_status(self, invoice, account):
@@ -371,7 +392,8 @@ class LiwanPaymentsStatementService(models.AbstractModel):
 
         :param money_first: begin with the oldest credit that is money.
         """
-        invoice = invoice.filtered_domain(self._liwan_statement_open_domain(statement))
+        # The ledger's invoices, not only the shown ones: a payment started before its branch was archived still gets its credit.
+        invoice = invoice.filtered_domain(self._liwan_statement_ledger_domain(statement) & ASKS_FOR_MONEY)
         if not invoice:
             return []
         items = self._liwan_statement_open_items(statement)
@@ -440,7 +462,11 @@ class LiwanPaymentsStatementService(models.AbstractModel):
 
     @api.model
     def _liwan_statement_item_domain(self, statement):
-        """The posted receivable items booked on the customer in the company and its branches, but those of an invoice."""
+        """The posted receivable items booked on the customer in the company and its branches, but those of an invoice.
+
+        Archived branches count here, unlike in what the portal shows: the credit is one net over the whole establishment, and
+        leaving out a debt an archived branch still holds would let the customer spend more than it has.
+        """
         return Domain([
             ('account_id.account_type', '=', 'asset_receivable'), ('parent_state', '=', 'posted'),
             ('partner_id.commercial_partner_id', '=', statement.partner_id.id),
@@ -475,7 +501,7 @@ class LiwanPaymentsStatementService(models.AbstractModel):
 
     @api.model
     def _liwan_statement_payment_domain(self, statement):
-        """The received or refunded payments booked on the customer in the company and its branches.
+        """The received or refunded payments booked on the customer in the company and its active branches.
 
         One that names a document booked on another customer, or is matched with another customer's journal item, is on
         nobody's statement: the facts disagree, and its amount may be the other customer's money.
@@ -487,7 +513,7 @@ class LiwanPaymentsStatementService(models.AbstractModel):
         return Domain('move_id', 'any', booked & Domain('line_ids', 'not any', settles_others)) & Domain([
             ('invoice_ids', 'not any', ~booked),
             ('partner_type', '=', 'customer'), ('state', 'in', RECEIVED_PAYMENT_STATES),
-            ('company_id', 'child_of', statement.company_id.id),
+            ('company_id', 'child_of', statement.company_id.id), ('company_id.active', '=', True),
         ])
 
     @api.model

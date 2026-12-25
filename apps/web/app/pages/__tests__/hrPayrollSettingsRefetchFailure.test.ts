@@ -4,6 +4,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
+import { hrSettingsTextKeys } from '../../modules/hr/settingsTabs'
 import { usePayrollConflict } from '../../composables/usePayrollConflict'
 
 const filename = resolve(import.meta.dirname, '../settings/apps/hr/index.vue')
@@ -23,8 +24,9 @@ function setupPayroll(failing: Name, unloaded = false) {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed,
     LeaveSettingsForm: {}, LeaveApprovalCard: {}, ShiftSettingsForm: {}, WarningSettingsForm: {}, WarningTypesCard: {}, ExpenseSettingsForm: {}, ExpenseCategoriesCard: {}, ExpenseFinanceSettingsForm: {}, InsuranceSettingsForm: {}, InsuranceProvidersCard: {}, EosCaseMapTable: {}, PayrollCostCenterTable: {}, PayrollFinanceSettingsForm: {},
     BankProfileForm: {}, BranchStrictCard: {}, GosiRateTable: {}, PayrollGeneralSettingsForm: {},
-    useI18n: () => ({ t: String }), useHydrated: () => Vue.ref(true), useAccess: () => ({ can: () => true }),
-    useSettingsPage: () => ({ parts: Vue.ref([{ id: 'payroll' }]), shows: (id: string) => id === 'payroll' }),
+    useMe: () => ({ me: Vue.ref(null) }), hrSettingsTextKeys, useI18n: () => ({ t: String }), useRoute: () => ({ query: {}, hash: '' }), useHydrated: () => Vue.ref(true), useAccess: () => ({ can: () => true }),
+    useSettingsDomain: () => ({ title: Vue.ref('settings.domains.hr.title'), description: Vue.ref('settings.domains.hr.description'), icon: Vue.ref('i-lucide-id-card'), tint: Vue.ref('coral') }),
+    useSettingsPage: () => ({ parts: Vue.ref([{ id: 'payroll' }]), activeTab: Vue.ref('payroll'), tabItems: Vue.ref([]), inTab: (id: string) => id === 'payroll', shows: (id: string) => id === 'payroll' }),
     useHrLeaveSettings: idle, useHrShiftSettings: idle, useHrWarningSettings: idle, useHrWarningTypes: idle, useHrExpenseSettings: idle, useHrExpenseCategories: idle, useHrExpenseFinanceSettings: idle, useOperationProcesses: idle, useHrInsuranceSettings: idle, useHrInsuranceProviders: idle, useHrLeaveApprovalProcess: idle,
     useHrPayrollSettings: () => queries.settings, useHrPayrollStructures: idle, useHrGosiRates: () => queries.rates,
     useHrBankProfiles: () => queries.profiles, useHrEosCases: () => queries.cases,

@@ -96,13 +96,9 @@ class LiwanInboxChannelHealth(models.Model):
         ]))
 
     def _liwan_managers(self):
-        """Active users who manage channels in the channel's company."""
+        """The customer's active users who manage channels in the channel's company."""
         self.ensure_one()
-        service = self.env['liwan.access.service']
-        users = self.env.ref('liwan_inbox.group_cap_inbox_channels_manage').all_user_ids
-        return users.filtered(
-            lambda user: user.active and service._liwan_has_capability(user, MANAGE_CHANNELS, company=self.owner_company_id),
-        )
+        return self.env['liwan.access.service']._liwan_users_with_capability(self.owner_company_id, MANAGE_CHANNELS)
 
     def _liwan_notify_managers(self, alert):
         self._liwan_bell_managers(

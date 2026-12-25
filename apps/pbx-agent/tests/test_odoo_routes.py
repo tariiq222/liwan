@@ -1039,6 +1039,41 @@ class RecordingStorageRoutesTest(unittest.TestCase):
         self.assertTrue(stuck.exists())
         self.assertFalse(other.exists())
 
+    def test_delete_keeps_the_local_copy_and_the_pending_upload_of_a_refused_object(self) -> None:
+        root = self.root / "oci-refused"
+        root.mkdir()
+        bucket = make_bucket("acme")
+        settings = make_settings(root, tenants=[make_tenant("acme", reverse_key=KEY, recording_storage=bucket)])
+        (settings.recordings_dir / "acme").mkdir(parents=True, exist_ok=True)
+        queue = EventQueue(settings.queue_path)
+        self.addCleanup(queue.close)
+        store = FakeObjectStore()
+        store.refused.add("1700000200.1")
+        files = {}
+        for call_id in ("1700000200.1", "1700000200.2"):
+            files[call_id] = settings.recordings_dir / "acme" / f"{call_id}.wav"
+            files[call_id].write_bytes(b"RIFF")
+            store.objects[(bucket.endpoint.lower(), bucket.bucket.lower(), call_id)] = b"RIFF"
+            queue.enqueue_upload("acme", call_id, {"call": {"linkedid": call_id, "state": "ended"}}, now=NOW)
+        ingest = EslIngest(queue, tenants=settings.tenants, recordings_dir=settings.recordings_dir, clock=lambda: float(NOW))
+        app = create_app(
+            settings,
+            EslClient(FakeEsl()),
+            cell_store=FakeCellStore(clock=lambda: float(NOW)),
+            ingest=ingest,
+            object_store=store,
+            clock=lambda: float(NOW),
+        )
+        with TestClient(app) as client, self.assertLogs("pbx_agent.odoo_routes", level=logging.WARNING):
+            answer = signed_request(
+                client, "POST", "/recordings/delete", payload={"database": "liwan_acme", "linkedids": list(files)},
+            )
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {"deleted": ["1700000200.2"], "missing": [], "failed": ["1700000200.1"]})
+        self.assertEqual([file.exists() for file in files.values()], [True, False])
+        self.assertTrue(queue.has_pending_upload("acme", "1700000200.1"))
+        self.assertFalse(queue.has_pending_upload("acme", "1700000200.2"))
+
     def test_sweep_refuses_a_cutoff_younger_than_a_day(self) -> None:
         recent = self.record("1700000000.1.wav", age=1000)
         self.assertEqual(self.sweep(NOW).status_code, 422)

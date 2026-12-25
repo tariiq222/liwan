@@ -60,14 +60,25 @@ export function mayDecide(identity: AccessIdentity): boolean {
   return !isVendorSupportSession(identity)
 }
 
-type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[]]
+/** Runtime flag for the customer commercial BFF / SaaS-only features; false in tests/non_saas unless runtime config enables it. */
+export function isCustomerCommercialEnabled(): boolean {
+  try {
+    const flag = typeof useRuntimeConfig === 'function' ? (useRuntimeConfig() as { public?: { customerCommercialEnabled?: unknown } }).public?.customerCommercialEnabled : false
+    return flag === true || flag === 'true'
+  } catch { return false }
+}
+
+type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[], capabilityPaths?: Readonly<Record<string, string>>]
 const FOUNDATION_RETURN_TO = ['/', '/account', '/search', '/notifications']
 /** The destinations of a settings page's parts: a part with its own or full list page opens it, a card opens the page. */
 function pageDestinations(pages: readonly SettingsPage[]): Destination[] {
-  return pages.flatMap(page => page.parts.map((part): Destination => [part.to ?? part.within ?? page.to, part.capability]))
+  const commercialOn = isCustomerCommercialEnabled()
+  return pages.flatMap(page => page.parts
+    .filter(part => !part.saasOnly || commercialOn)
+    .map((part): Destination => [part.to ?? part.within ?? page.to, part.capability, undefined, part.capabilityPaths]))
 }
 const settingsPage = (id: string) => settingsPages().filter(page => page.id === id)
-/** Application landings in rail order, then team settings, then the landings that sort after settings, the applications' settings pages, then company and system settings. */
+/** Application landings in rail order, then team settings, then the landings that sort after settings, the applications' settings pages, then company, integrations, messaging and system settings. */
 function destinations(): readonly Destination[] {
   const landing = activeManifests().flatMap(manifest => manifest.landing ?? [])
   const toDestination = (entry: { path: string; capability: string; anyCapabilities?: string[] }): Destination =>
@@ -79,6 +90,7 @@ function destinations(): readonly Destination[] {
     ...pageDestinations(appSettingsPages()),
     ...pageDestinations(settingsPage('company')),
     ...pageDestinations(settingsPage('integrations')),
+    ...pageDestinations(settingsPage('messaging')),
     ...pageDestinations(settingsPage('system')),
   ]
 }
@@ -135,8 +147,9 @@ export function planDenialCode(identity: AccessIdentity, path: string): 'feature
 }
 /** The first destination the identity may open: its own right, or one of the alternatives it declares. */
 export function firstAllowedPath(identity: AccessIdentity): string {
-  const opened = destinations().find(([path, capability, anyCapabilities]) => (
-    (canReach(identity, capability, path) || (anyCapabilities ?? []).some(key => canReach(identity, key, path)))
+  const opened = destinations().find(([path, capability, anyCapabilities, capabilityPaths]) => (
+    (canReach(identity, capability, capabilityPaths?.[capability] ?? path)
+      || (anyCapabilities ?? []).some(key => canReach(identity, key, capabilityPaths?.[key] ?? path)))
     && canReachPath(identity, path)
   ))
   return opened?.[0] ?? '/account'
@@ -202,15 +215,26 @@ export function requiredCapabilityForPath(path: string): string | null {
   if (normalized === '/settings/team/users/new') return 'access.users.grant'
   if (/^\/settings\/team\/users\/[^/]+\/(access|branches)$/.test(normalized)) return 'access.users.assign_roles'
   if (/^\/settings\/team\/roles\/(new|[^/]+\/edit)$/.test(normalized)) return 'access.roles.manage'
+  if (/^\/settings\/messaging\/templates(\/|$)/.test(normalized)) return 'mail.templates.manage'
   const targets = destinations()
-  return (targets.find(([target]) => target === normalized) ?? targets.find(([target]) => isNavPathActive(normalized, target)))?.[1] ?? null
+  const exact = targets.find(([target]) => target === normalized)
+  if (exact) return exact[1]
+  return targets
+    .filter(([target]) => isNavPathActive(normalized, target))
+    .sort((a, b) => b[0].length - a[0].length)[0]?.[1] ?? null
 }
 /** The cards of a settings page when `path` is that page itself: it opens for anyone who may see one of them. */
-function settingsCardsOpeningPage(path: string): string[] | null {
-  const page = settingsPageForPath(path)
-  if (!page || normalizedPath(path) !== page.to) return null
-  const cards = page.parts.filter(part => part.to === undefined)
-  return cards.length ? cards.flatMap(({ capability, anyCapabilities }) => [capability, ...(anyCapabilities ?? [])]) : null
+function settingsCardsOpeningPage(path: string): Array<{ capability: string; path: string }> | null {
+  const normalized = normalizedPath(path)
+  const page = settingsPageForPath(normalized)
+  if (!page || normalized !== page.to) return null
+  const commercialOn = isCustomerCommercialEnabled()
+  const cards = page.parts.filter(part => part.to === undefined && (!part.saasOnly || commercialOn))
+  return cards.length
+    ? cards.flatMap(({ capability, anyCapabilities, capabilityPaths }) =>
+        [capability, ...(anyCapabilities ?? [])].map(key => ({ capability: key, path: capabilityPaths?.[key] ?? normalized })),
+      )
+    : null
 }
 /**
  * Route-level gate. A path with a capability rule goes through `canReach`; a path an application
@@ -219,6 +243,7 @@ function settingsCardsOpeningPage(path: string): string[] | null {
 export function canReachPath(identity: AccessIdentity, path: string): boolean {
   const normalized = normalizedPath(path)
   if (isPersonalPath(normalized)) identity = personalIdentity(identity)
+  if (manifestForPath(normalized)?.membersOnly && isVendorSupportSession(identity)) return false
   if (/^\/settings\/team\/users\/[^/]+\/branches$/.test(normalized) && !hasCapability(identity, 'access.roles.read')) return false
   // Editing a member needs the delegation keys on top of the grant the members part asks for.
   if (/^\/settings\/team\/members\/[^/]+\/edit$/.test(normalized) && !(hasCapability(identity, 'access.users.assign_roles') && hasCapability(identity, 'access.roles.read'))) return false
@@ -238,7 +263,7 @@ export function canReachPath(identity: AccessIdentity, path: string): boolean {
   if (rule?.anyCapabilities && !rule.anyCapabilities.some(key => hasCapability(identity, key))) return false
   if (rule?.requiredCapabilities && !rule.requiredCapabilities.every(key => canReach(identity, key))) return false
   const cards = settingsCardsOpeningPage(normalized)
-  if (cards) return cards.some(capability => canReach(identity, capability, normalized))
+  if (cards) return cards.some(({ capability, path: target }) => canReach(identity, capability, target))
   const capability = requiredCapabilityForPath(normalized)
   if (capability) return canReach(identity, capability, normalized, feature)
   const manifest = manifestForPath(normalized)

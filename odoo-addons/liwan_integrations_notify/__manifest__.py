@@ -2,7 +2,7 @@
 {
     'name': 'liwan integrations notifications',
     'summary': 'liwan platform: tells the integrations managers in the bell when an outbound event endpoint is disabled after repeated failures',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -10,7 +10,9 @@
     # depend on each other, so the disable notice lives here and installs with both.
     'depends': ['liwan_integrations_sa', 'liwan_notify'],
     'auto_install': True,
-    'data': [],
+    'data': [
+        'security/ir.model.access.csv',
+    ],
     'installable': True,
     'application': False,
 }

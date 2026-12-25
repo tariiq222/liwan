@@ -552,7 +552,7 @@ class TestLeaveApprovalModePerCompany(WorkingCompanyCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        set_hr_feature(cls, 'hr.enabled')
+        set_hr_feature(cls, 'hr.leave')
         cls.manager = cls._member('lam_two', cls.branch_a, [cls.branch_a, cls.branch_b],
                                   {cls.branch_a: cls.employee_role, cls.branch_b: cls.employee_role})
         cls.kind = cls.env['hr.leave.type'].create({

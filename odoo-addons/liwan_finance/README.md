@@ -679,7 +679,9 @@ healthcare and education, zero rated, exports, exempt, total sales; standard rat
 exempt purchases, total purchases; the VAT due, corrections, carried-forward credit and the net VAT) with a `base` and/or
 a `tax` column. LiwanOS reads the definition `l10n_sa.tax_report_vat_filing` that the Saudi localisation ships as data (the
 engine that evaluates it is Enterprise) and applies its rule: a tag box is the balance of the posted items that carry the
-tag, negated when the formula starts with a minus; a total box adds and subtracts boxes by code. A tax therefore lands in
+tag, negated when the formula starts with a minus; a total box adds and subtracts boxes by code. Stock ships box 2 without the
+minus of the other sales boxes, so LiwanOS negates that box itself until stock is corrected
+([local workarounds](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo)). A tax therefore lands in
 the box its tax tags name, which a company must check for any custom tax it adds. `GET /reports/vat-return/items?code&column`
 lists the journal items behind one column of one box (entry, type, account, partner, balance and contribution), so every
 figure opens down to the documents. The answer is `status: draft_for_review` and `filed: false`: LiwanOS prepares the figures,
@@ -1581,8 +1583,9 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   history. One definition serves every check: `account.move._build_credit_warning_message` (sales-order confirmation,
   invoice warnings) adds `account.payment._liwan_open_cheque_amount` through `credit_limit.open_cheque_exposure`.
   `GET /partners/<id>/credit-limit` returns it as `open_cheque_amount` (company currency; `null` unless the caller holds
-  `finance.payments.read` in the root company and is a member of it; `0` when no check applies: mode off, a customer with
-  no ceiling, `ignore`).
+  `finance.payments.read` in the root company and in every active branch, by the live branch policy, because a sum of some
+  companies would understate the exposure; it includes the cheques of archived branches, since the exposure is one net; `0` when no check applies: mode off, a customer with no ceiling, `ignore`). The
+  credit check itself always uses the full amount.
 
 ## Payment reminders
 

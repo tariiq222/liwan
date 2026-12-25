@@ -9,6 +9,7 @@ from odoo.addons.liwan_products.models.access_service import (
 )
 
 SETTINGS_MANAGE = 'crm.settings.manage'
+MANAGER_PRODUCT_PERMISSIONS = frozenset({PRODUCTS_READ, PRODUCTS_MANAGE, PRODUCTS_PRICES_MANAGE})
 AGENT_PERMISSIONS = frozenset({'crm.leads.read', 'crm.leads.work'})
 PERMISSIONS = AGENT_PERMISSIONS | {
     'crm.leads.assign',
@@ -76,7 +77,8 @@ class LiwanCrmAccessService(models.AbstractModel):
 # role grant does not complete dependencies). A custom role must be given them.
         for role_xmlid, keys in (
             ('liwan_crm.role_crm_agent', AGENT_PERMISSIONS),
-            ('liwan_crm.role_crm_manager', PERMISSIONS | {PRODUCTS_READ, PRODUCTS_MANAGE, PRODUCTS_PRICES_MANAGE}),
+            ('liwan_crm.role_crm_manager', PERMISSIONS | MANAGER_PRODUCT_PERMISSIONS),
+            ('liwan_core.role_vendor_support', PERMISSIONS | MANAGER_PRODUCT_PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants
