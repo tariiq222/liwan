@@ -155603,6 +155603,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "can_issue": {
+            "type": "boolean"
+          },
           "customer_id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -155635,7 +155638,8 @@
         "required": [
           "customer_id",
           "issued_at",
-          "path"
+          "path",
+          "can_issue"
         ],
         "type": "object"
       },

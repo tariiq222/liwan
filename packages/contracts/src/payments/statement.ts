@@ -91,11 +91,16 @@ export const StatementCardRemovedSchema = z.object({
   removed: z.literal(true),
 }).strict()
 
-/** The statement link of a customer as staff see it; `path` and `issued_at` are null while no link is issued. */
+/**
+ * The statement link of a customer as staff see it; `path` and `issued_at` are null while no link is issued. `can_issue` is
+ * whether the caller may issue and replace it. Without that the right is missing in one of the branches the link shows: `path`
+ * is null for an issued link too, which the caller may only withdraw.
+ */
 export const StatementLinkSchema = z.object({
   customer_id: z.number().int().positive(),
   issued_at: z.iso.datetime().nullable(),
   path: z.string().regex(/^\/pay\/statement\/\d+\?access_token=[\w-]+$/).nullable(),
+  can_issue: z.boolean(),
 }).strict()
 
 export type StatementInvoiceStatus = z.infer<typeof StatementInvoiceStatusSchema>
