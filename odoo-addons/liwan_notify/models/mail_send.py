@@ -39,6 +39,12 @@ def deliverable_email(text):
     return bool(local and domain and '@' not in domain)
 
 
+def partner_mail_address(partner):
+    """The address mail for ``partner`` goes to (its own, else its company's), or None when it is not deliverable."""
+    email = partner.email or partner.commercial_partner_id.email
+    return email if deliverable_email(email) else None
+
+
 class LiwanMailSend(models.AbstractModel):
     """The one way tenant business mail leaves: a ``mail.mail`` row with our ``Message-Id``, then the stock send.
 

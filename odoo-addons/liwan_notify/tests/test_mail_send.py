@@ -21,7 +21,10 @@ from odoo.addons.liwan_notify.models.mail_mail import (
     RETENTION,
     RETRY_DELAYS,
 )
-from odoo.addons.liwan_notify.models.mail_send import deliverable_email
+from odoo.addons.liwan_notify.models.mail_send import (
+    deliverable_email,
+    partner_mail_address,
+)
 
 SENDER = 'no-reply@liwanos.example'
 NOON = datetime(2026, 11, 16, 12, 30, 15)
@@ -525,3 +528,12 @@ class TestMailSend(TransactionCase):
             self.assertTrue(deliverable_email(text), text)
         for text in (None, False, '', 'ali@', '@example.com', 'ali', 'a@b@c', 'a@example.com, b@example.com'):
             self.assertFalse(deliverable_email(text), text)
+
+    def test_mail_for_a_contact_goes_to_its_own_address_else_to_its_company(self):
+        company = self.env['res.partner'].create({'name': 'Mail company', 'is_company': True, 'email': 'office@example.com'})
+        contact = self.env['res.partner'].create({'name': 'Mail contact', 'parent_id': company.id, 'email': 'ali@example.com'})
+        self.assertEqual(partner_mail_address(contact), 'ali@example.com')
+        contact.email = False
+        self.assertEqual(partner_mail_address(contact), 'office@example.com')
+        company.email = 'not an address'
+        self.assertIsNone(partner_mail_address(contact))
