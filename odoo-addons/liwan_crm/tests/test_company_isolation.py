@@ -13,7 +13,7 @@ from odoo.addons.liwan_api.tests.common import (
 
 DETAIL = '/api/v1/crm/opportunities/{}'
 INTAKE = '/api/v1/crm/intakes/{}'
-EXPECTED_GET_RECORD_ROUTES = 4
+EXPECTED_GET_RECORD_ROUTES = 5
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -64,6 +64,15 @@ class TestCrmCompanyIsolation(CompanyIsolationCase):
                 if tag != current:
                     self.assertHiddenEveryWay('GET', f'/api/v1/crm/opportunities/{lead.id}/calls', self.by_tag[tag].id)
 
+    def test_history_route_matrix(self):
+        """The history of an opportunity follows the opportunity's company."""
+        for current, company in self.by_tag.items():
+            self.env_in(company)
+            self.assertVisible(f'/api/v1/crm/opportunities/{self.leads[current].id}/history')
+            for tag, lead in self.leads.items():
+                if tag != current:
+                    self.assertHiddenEveryWay('GET', f'/api/v1/crm/opportunities/{lead.id}/history', self.by_tag[tag].id)
+
     def test_list_never_shows_another_company(self):
         for current, company in self.by_tag.items():
             self.env_in(company)
@@ -113,6 +122,7 @@ class TestCrmCompanyIsolation(CompanyIsolationCase):
 cover_isolation_routes((
     '/api/v1/crm/opportunities/<int:lead_id>',
     '/api/v1/crm/opportunities/<int:lead_id>/calls',
+    '/api/v1/crm/opportunities/<int:lead_id>/history',
     '/api/v1/crm/intakes/<int:intake_id>',
     '/api/v1/crm/export',
 ), source='liwan_crm/tests/test_company_isolation.py')

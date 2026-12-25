@@ -21,7 +21,7 @@ CREATE_FIELDS = ('contact_name', 'phone', 'email', 'source_id', 'user_id')
 PATCH_FIELDS = ('contact_name', 'phone', 'email', 'source_id', 'stage_id', 'probability', 'properties')
 REQUIRED_ON_CREATE = ('contact_name', 'phone')
 BOOLEAN_FILTERS = ('due', 'unassigned', 'needs_manager')
-ID_FILTERS = ('stage_id', 'user_id', 'source_id')
+ID_FILTERS = ('stage_id', 'user_id', 'source_id', 'customer_id')
 STATUS_FILTERS = ('open', 'won', 'lost', 'all')
 # A query argument `property.<key>=<raw>` filters the opportunity's custom fields.
 PROPERTY_PREFIX = 'property.'
@@ -85,6 +85,8 @@ def dump_opportunity(lead, visible_customers=None, win=None):
         'needs_manager': lead.liwan_needs_manager,
         'active': lead.active,
         'created_at': iso(lead.create_date),
+        # Stock stamps `date_closed` on a loss too, so it is the won date only while the opportunity is won.
+        'won_at': iso(lead.date_closed) if lead.won_status == 'won' else None,
         'properties': dump_record_properties(lead, PROPERTIES_FIELD),
         'references': [dump_reference(reference) for reference in lead.liwan_reference_ids],
     }

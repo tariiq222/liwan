@@ -3,6 +3,7 @@ from odoo import api, fields, models
 from odoo.tools import email_normalize
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 NAME_MAX = 200
 EMAIL_MAX = 254
@@ -111,13 +112,27 @@ class CrmLead(models.Model):
         return self.env['liwan.customers.service']._liwan_visible_parties(self.partner_id)
 
     def _liwan_customer_values(self):
-        """The identity of a new customer made from this lead: its contact name, phone and a valid email."""
+        """The identity of a new customer made from this lead: its contact name, phone, a valid email and its owner."""
         values = {'name': self.contact_name or self.name}
         if self.phone:
             values['phone'] = self.phone
         if self.email_from and email_normalize(self.email_from):
             values['email'] = self.email_from
+        owner = self._liwan_customer_owner()
+        if owner:
+            values['owner_id'] = owner.id
         return values
+
+    def _liwan_customer_owner(self):
+        """Who is responsible for a new customer made from this lead: its agent, when the customers service accepts them as
+        an owner. An agent it refuses (archived, vendor support, outside the working company) leaves the customer without
+        one instead of blocking the link or the sale."""
+        if not self.user_id:
+            return self.user_id
+        try:
+            return self.env['liwan.customers.service']._liwan_owner(self.user_id.id)
+        except LiwanAccessRule:
+            return self.env['res.users']
 
     def _liwan_check_customer_company(self, customer):
         """422 ``invalid`` on ``customer_id`` unless this lead's company may use ``customer``: a shared one, one of its own

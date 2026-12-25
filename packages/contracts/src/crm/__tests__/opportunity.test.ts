@@ -11,6 +11,7 @@ import {
   CrmOpportunityCreateSchema,
   CrmOpportunityMeetingCreateSchema,
   CrmOpportunityFiltersSchema,
+  CrmOpportunityHistorySchema,
   CrmOpportunityRefSchema,
   CrmOpportunityListSchema,
   CrmOpportunityPatchSchema,
@@ -46,6 +47,7 @@ const opportunity = {
   needs_manager: false,
   active: true,
   created_at: '2026-10-28T09:00:00Z',
+  won_at: null,
   properties: [
     { key: 'sector', label: 'القطاع', type: 'selection', options: [{ key: 'retail', label: 'تجزئة' }], value: 'retail' },
     { key: 'followers', label: 'المتابعون', type: 'integer', value: 3 },
@@ -91,6 +93,25 @@ describe('CrmOpportunitySchema', () => {
     expect(() => CrmOpportunitySchema.parse({ ...opportunity, properties: [{ key: 'k', label: 'x', type: 'char' }] })).toThrow()
     expect(() => CrmOpportunitySchema.parse({ ...opportunity, properties: [{ key: 'k', label: 'x', type: 'char', options: [], value: null }] })).toThrow()
     expect(() => CrmOpportunitySchema.parse({ ...opportunity, properties: [{ key: 'k', label: 'x', type: 'tags', options: [{ key: 'a', label: 'أ' }], value: [1] }] })).toThrow()
+  })
+})
+
+describe('the opportunity journey', () => {
+  it('carries the won date or null, and requires it', () => {
+    expect(CrmOpportunitySchema.parse({ ...opportunity, won_at: '2026-12-01T10:00:00Z' }).won_at).toBe('2026-12-01T10:00:00Z')
+    const { won_at: _won, ...without } = opportunity
+    expect(() => CrmOpportunitySchema.parse(without)).toThrow()
+  })
+
+  it('filters the list by the linked customer', () => {
+    expect(CrmOpportunityFiltersSchema.parse({ customer_id: 4 })).toEqual({ customer_id: 4 })
+    expect(() => CrmOpportunityFiltersSchema.parse({ customer_id: 0 })).toThrow()
+  })
+
+  it('serves the history as a page of tracked changes', () => {
+    const change = { field: 'user_id', label: 'Salesperson', old: 'A', new: 'B', old_id: 3, new_id: 5 }
+    const page = { items: [{ id: 1, author: { id: 9, name: 'Manager' }, at: '2026-12-01T10:00:00Z', changes: [change] }], total: 1 }
+    expect(CrmOpportunityHistorySchema.parse(page)).toEqual(page)
   })
 })
 

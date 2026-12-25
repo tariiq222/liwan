@@ -26,6 +26,7 @@ from odoo.addons.liwan_customers.serializers.link import parse_customer_choice
 ORDER = 'create_date desc, id desc'
 
 MAX_AGENTS = 50
+HISTORY_FIELDS = ('stage_id', 'user_id')
 
 
 def _visibility():
@@ -57,9 +58,19 @@ def find_opportunity(lead_id, company=None):
 STATUS_WON_STATUS = {'open': 'pending', 'won': 'won', 'lost': 'lost'}
 
 
+def _customer_leaf(customer_id):
+    """The opportunities linked to ``customer_id``; none when the caller would read that link as no customer
+    (``dump_customer_ref``), so the filter never reveals a link the rows hide."""
+    service = request.env['liwan.customers.service']
+    visible = service._liwan_can_pick() and service._liwan_visible_parties(request.env['res.partner'].browse(customer_id))
+    return ('partner_id', '=', customer_id) if visible else ('id', '=', False)
+
+
 def filter_domain(filters, default_status='open'):
     """The domain of the list filters; ``status`` (open, won, lost or all) falls back to ``default_status``."""
     domain = [(name, '=', filters[name]) for name in ('stage_id', 'user_id', 'source_id') if name in filters]
+    if 'customer_id' in filters:
+        domain.append(_customer_leaf(filters['customer_id']))
     now = fields.Datetime.now()
     status = filters.get('status', default_status)
     if status != 'all':
@@ -276,6 +287,17 @@ class CrmOpportunitiesController(http.Controller):
         # A read never writes: the viewing log is the explicit POST `<id>/seen` below, so a preview or a
         # prefetch cannot grow a personal-data table (A9-F10).
         return dump_opportunity(find_opportunity(lead_id))
+
+    @http.route('/api/v1/crm/opportunities/<int:lead_id>/history', type='json2', auth='user', methods=['GET'],
+                readonly=True)
+    @api_handler
+    @requires_feature('crm.enabled', operation='read')
+    @requires_capability('crm.leads.read')
+    def get_opportunity_history(self, lead_id, **_):
+        """The stage and agent changes of the opportunity, newest first."""
+        lead = find_opportunity(lead_id)
+        limit, offset = parse_page(request.httprequest.args)
+        return request.env['liwan.tracking.history']._liwan_history(lead, HISTORY_FIELDS, limit, offset)
 
     @http.route('/api/v1/crm/opportunities/<int:lead_id>/seen', type='json2', auth='user', methods=['POST'],
                 readonly=False)
