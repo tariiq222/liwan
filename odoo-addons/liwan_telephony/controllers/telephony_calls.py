@@ -123,7 +123,7 @@ class TelephonyCallsController(http.Controller):
     @requires_feature(EVENTS_FEATURE, operation='read')
     @requires_capability('telephony.use', CUSTOMERS_READ)
     def lookup(self, **_):
-        """The caller card: the partner the number belongs to and the latest calls with it, newest first.
+        """The caller card: the one customer the number belongs to and the latest calls with it, newest first.
 
         The card is the customers application's surface as much as telephony's, so it needs ``telephony.use`` and
         ``customers.read`` in the current company, and another application's picker grant (``_liwan_can_pick``) never
@@ -131,9 +131,10 @@ class TelephonyCallsController(http.Controller):
         and no number. The capability gate above admits a grant held in a descendant branch, which is what lets an
         application work across the companies it is granted in; the card serves the one company the session works in,
         so both keys are checked again against ``env.company``. The number is read in the current company's country
-        (Saudi Arabia when it names none), the way calls store it; a number that cannot be normalized matches nothing
-        and is refused. The partner is named the way the customers application names a linked customer
-        (``_liwan_link_ref``), so one partner reads the same on the card and on the call.
+        (the tenant's phone country when it names none), the way calls store it; a number that cannot be normalized is
+        refused. ``partner`` is null when no customer has the number and when several share it. It is named the way the
+        customers application names a linked customer (``_liwan_link_ref``), so one partner reads the same on the card
+        and on the call.
         """
         env = request.env
         access = env['liwan.access.service']
@@ -147,13 +148,13 @@ class TelephonyCallsController(http.Controller):
         normalized = Call._liwan_e164(number, env.company)
         if not normalized:
             raise ApiError(422, 'invalid', 'The number is not a valid phone number.', field='number')
-        partner = Call._liwan_partner(normalized, env.company)
+        customers = env['liwan.customers.service']
+        partner = customers._liwan_single_match(normalized, env.company)
         calls = Call.search([('company_id', '=', env.company.id), ('remote_number', '=', normalized)], limit=LOOKUP_CALLS)
         return {
             'number': normalized,
             'partner': {
-                'id': partner.id,
-                'name': partner.name,
+                **customers._liwan_link_ref(partner),
                 'isCompany': partner.is_company,
                 'company': {'id': partner.company_id.id, 'name': partner.company_id.display_name}
                 if partner.company_id else None,
