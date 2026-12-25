@@ -120,19 +120,21 @@ class TestLeaveApprovers(SupportApprovalAsserts, LiwanHrCase):
         ])
         self.env.flush_all()
         named = {'parent_id': own.id}
-        new = {'name': 'Added by support', 'company_id': self.env.company.id, **named}
+        new_name = 'Added by support'
         self.assert_approval_refused(self.api('PATCH', f'{EMPLOYEES}/{employee.id}', named))
-        self.assert_approval_refused(self.api('POST', EMPLOYEES, {'name': new['name'], **named}))
+        self.assert_approval_refused(self.api('POST', EMPLOYEES, {'name': new_name, **named}))
         for su in (False, True):
             env = self.env(user=self.support.id, su=su)
             with self.subTest(path='write', sudo=su):
-                self.assert_approval_refused_in_orm(lambda: employee.with_env(env).write(named))
+                self.assert_approval_refused_in_orm(lambda: employee.with_env(env).write(dict(named)))
             with self.subTest(path='create', sudo=su):
-                self.assert_approval_refused_in_orm(lambda: env['hr.employee'].create(new))
+                self.assert_approval_refused_in_orm(lambda: env['hr.employee'].create({
+                    'name': new_name, 'company_id': self.env.company.id, **named,
+                }))
         self.env.invalidate_all()
         self.assertFalse(employee.parent_id)
         self.assertFalse(employee.leave_manager_id)
-        self.assertFalse(self.env['hr.employee'].search([('name', '=', new['name'])]))
+        self.assertFalse(self.env['hr.employee'].search([('name', '=', new_name)]))
         self.assertFalse(self.support_entries())
 
 
