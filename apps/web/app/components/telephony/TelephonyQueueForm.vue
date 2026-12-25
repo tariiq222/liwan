@@ -28,6 +28,7 @@ import {
   useTelephonyQueuesQuery,
   useTelephonySettingsQuery,
 } from '@/composables/telephony/queuePresentation'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { ApiError } from '@/composables/useApi'
 import TelephonyDestinationField from './TelephonyDestinationField.vue'
 
@@ -52,6 +53,7 @@ const emit = defineEmits<{ saved: [queue: TelephonyQueue] }>()
 const { t } = useI18n()
 const { $api } = useApi()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const queryClient = useQueryClient()
 
 const settingsQuery = useTelephonySettingsQuery()
@@ -372,12 +374,12 @@ async function submit() {
       </SharedFormSection>
 
       <SharedFormSection panel :title="t('telephony.queue.recordingTitle')">
-        <UFormField name="queue-recording" :label="t('telephony.queue.recordingLabel')" :error="fieldErrors.recording">
+        <UFormField name="queue-recording" :label="t('telephony.queue.recordingLabel')" :help="supportReason" :error="fieldErrors.recording">
           <SharedOptionCards
             :model-value="form.recording"
             :options="recordingOptions"
             :label="t('telephony.queue.recordingLabel')"
-            :disabled="locked"
+            :disabled="locked || supportLocked"
             data-testid="telephony-queue-recording"
             @update:model-value="form.recording = $event as TelephonyQueueRecording"
           />
