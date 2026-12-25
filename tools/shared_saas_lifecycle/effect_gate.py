@@ -5,7 +5,8 @@ The control-plane worker has no docker access. systemd starts this gate once per
 own stdio (a pipe or a socketpair) and gives it `--scope` itself. One wire protocol either way, JSON lines:
 
     in   line 1  {"effect": "<name>"}      name from EFFECTS
-    in   line 2  the effect request, at most MAX_REQUEST bytes, without a `config` field, matching the effect's schema
+    in   line 2  the effect request, at most MAX_REQUEST bytes (LARGE_REQUESTS names the effect with a larger limit), without a
+             `config` field, matching the effect's schema
              in effect_schema.py (known keys only, strict identifier patterns; refusal code `request_invalid`); an effect
              this instance's `--scope` does not serve is refused with `effect_scope_refused`
     in   later   lines the effect reads itself, such as {"proceed": true} (dropped by the `backup` instance, whose effect reads
@@ -34,7 +35,7 @@ import threading
 import time
 
 from tools.shared_saas_lifecycle import deletion_ledger
-from tools.shared_saas_lifecycle.effect_schema import SchemaError, validate
+from tools.shared_saas_lifecycle.effect_schema import ODOO_EFFECT_MAX_REQUEST, SchemaError, validate
 
 EFFECTS = {name: 'tools.shared_saas_lifecycle.' + name for name in (
     'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect',
@@ -42,6 +43,7 @@ EFFECTS = {name: 'tools.shared_saas_lifecycle.' + name for name in (
     'tenant_backup_effect')}
 
 MAX_REQUEST = 65536
+LARGE_REQUESTS = {'odoo_effect': ODOO_EFFECT_MAX_REQUEST}
 MAX_HEAD_LINE = 1024
 MAX_CONFIG = 65536
 HEAD_TIMEOUT = 30
@@ -153,7 +155,7 @@ class LineReader:
 
 def _loads(raw):
     """json.loads with every parse failure a refusal: bad UTF-8 and bad syntax (ValueError), nesting deeper than the
-    interpreter allows (RecursionError) and exhausted memory. The input is already bounded by MAX_REQUEST."""
+    interpreter allows (RecursionError) and exhausted memory. The input is already bounded by the effect's request limit."""
     try:
         return json.loads(raw)
     except (ValueError, RecursionError, MemoryError):
@@ -509,7 +511,7 @@ def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_
     reader = LineReader(in_fd, head_timeout)
     try:
         effect = parse_effect(reader.line(MAX_HEAD_LINE), effects)
-        request = parse_request(reader.line(MAX_REQUEST))
+        request = parse_request(reader.line(LARGE_REQUESTS.get(effect, MAX_REQUEST)))
         check_request_schema(effect, request, validator)
         check_effect_scope(effect, request, scope, env)
         check_deletion_switch(effect, request, env)

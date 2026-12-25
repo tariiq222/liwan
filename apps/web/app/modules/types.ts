@@ -1,6 +1,24 @@
 import type { Component, Ref } from 'vue'
 import type { ZodType } from 'zod'
 import type { CallChipSeam } from '@liwan/ui/app/composables/useCallChip'
+import type { IconTint } from '@liwan/ui/app/types/shell'
+
+/** The 14 top-level mental domains of Settings navigation (6 platform + 8 app domains). */
+export type SettingsDomainId =
+  | 'company'
+  | 'team'
+  | 'messaging'
+  | 'integrations'
+  | 'system'
+  | 'billing'
+  | 'finance'
+  | 'hr'
+  | 'sales-customers'
+  | 'customer-support'
+  | 'telephony-appointments'
+  | 'inventory-purchase'
+  | 'work-projects'
+  | 'ai'
 
 /**
  * Application manifest: the one place an application declares its web surface.
@@ -61,6 +79,8 @@ export interface AppSettingsPart {
   id: string; labelKey: string; icon: AppIcon; capability: string
   /** Further capabilities that also open the part, for a page that serves two rights (branch creation and branch access policy). */
   anyCapabilities?: string[]
+  /** Target path whose route gate governs each capability on an aggregator part (e.g. Finance/HR links hosted inside Messaging or System). */
+  capabilityPaths?: Readonly<Record<string, string>>
   /** An extra feature key the part needs on top of its capability (the establishment tax section follows a derived key). */
   feature?: string
   to?: string
@@ -69,6 +89,8 @@ export interface AppSettingsPart {
   navTo?: string
   /** The part belongs to the root company: a branch session does not see it listed (a direct link still opens its page, which says why). */
   rootOnly?: boolean
+  /** Hidden in non-SaaS deployments (when `customerCommercialEnabled` is off), such as tenant mail domain. */
+  saasOnly?: boolean
   /** The tenant's switch (`AppSection.key`) the part needs on top of its capability: a card with no page of its own, which no route rule can gate. */
   section?: string
 }
@@ -102,6 +124,10 @@ export interface AppSettingsGroup {
 export interface AppSettingsPage {
   id: string; labelKey: string; icon: AppIcon
   to: string
+  /** Settings domain this page belongs to; ad-hoc manifests without one become their own app domain. */
+  domain?: SettingsDomainId
+  /** Soft icon-tile tint for settings navigation and headers. */
+  tint?: IconTint
   parts: AppSettingsPart[]
   /** Tabs of a long page; absent when every part is one scrolled list. */
   groups?: AppSettingsGroup[]
@@ -440,6 +466,11 @@ export interface AppManifest {
   recordListSources?: Array<{ pattern: RegExp; capability: string }>
   landing?: AppLandingEntry[]                                     // firstAllowedPath order within the app
   capabilityAliases?: Record<string, string>                      // chat: { 'liwan.internal': 'chat.enabled' }
+  /**
+   * The application's own pages (`routePrefixes`) are for the customer's own people: the vendor support account is offered
+   * none of them and the server answers it 403. Its settings page follows its own capability.
+   */
+  membersOnly?: true
   /**
    * Capabilities the server serves at read level although their action is not named `read` or `export`: they open the
    * application while its feature is only readable (a read-only tenant), and the server refuses each write made with them.

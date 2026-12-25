@@ -14,6 +14,7 @@ const manifest: AppManifest = {
   nav: [],
   settings: {
     id: 'payments', labelKey: 'payments.title', icon: 'i-lucide-credit-card', to: '/settings/apps/payments',
+    domain: 'integrations', tint: 'amber',
     parts: [
       { id: 'providers', labelKey: 'payments.providers.title', icon: 'i-lucide-plug-zap', capability: 'payments.providers.manage' },
       { id: 'orders', labelKey: 'payments.orders.title', icon: 'i-lucide-shopping-cart', capability: 'payments.settings.manage' },

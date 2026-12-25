@@ -9,12 +9,15 @@ export interface ShellRailItem { id: string; labelKey: string; shortLabelKey?: s
 /** Fixed destinations, the scrollable applications and the utility slot. */
 export interface ShellRailGroups { top: ShellRailItem[]; applications: ShellRailItem[]; utility: ShellRailItem[] }
 
+/** Soft icon tile tint keys (`tokens.css` `--liwan-tint-<tint>-{bg,fg}`). */
+export type IconTint = 'ink' | 'indigo' | 'emerald' | 'coral' | 'blue' | 'teal' | 'violet' | 'amber' | 'sky'
+
 /**
  * One sidebar link. `app` is an application id: the row then
- * shows that application's coloured icon tile instead of a bare icon. `count` draws a badge only when positive (capped at
- * `99+`); zero or absent draws nothing.
+ * shows that application's coloured icon tile instead of a bare icon. `tint` paints a soft icon tile when `app` is absent.
+ * `count` draws a badge only when positive (capped at `99+`); zero or absent draws nothing.
  */
-export interface ShellQuickItem { id: string; label: string; icon: string; to: RouteLocationRaw; active?: boolean; count?: number; app?: string }
+export interface ShellQuickItem { id: string; label: string; icon: string; to: RouteLocationRaw; active?: boolean; count?: number; app?: string; tint?: IconTint }
 
 /**
  * One button of the sidebar's bottom row: a link when `to` is set, a plain button otherwise. `label` is its caption, short

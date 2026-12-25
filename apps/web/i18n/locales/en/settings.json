@@ -585,6 +585,207 @@
         "notAuthorized": "The requester no longer holds the export permission. Request the export again.",
         "generic": "The file could not be built. You can request a new export."
       }
+    },
+    "search": {
+      "label": "Search settings",
+      "placeholder": "Search settings...",
+      "empty": "No matching settings",
+      "clear": "Clear search"
+    },
+    "tabs": {
+      "settings": "Settings"
+    },
+    "domains": {
+      "groups": {
+        "platform": "Platform",
+        "apps": "Applications"
+      },
+      "common": {
+        "branchIsolationTitle": "Branch data isolation by application",
+        "branchIsolationDescription": "Choose which sensitive applications require explicit delegation instead of inheriting general branch access.",
+        "auditSectionTitle": "Audit logs across the platform",
+        "auditSectionDescription": "Unified entry to access, financial, and HR audit logs according to your permissions."
+      },
+      "company": {
+        "title": "Company & Identity",
+        "description": "Company profile, national address, tax registration, and document branding.",
+        "tabs": {
+          "identity": "Profile & Identity",
+          "settings": "Settings"
+        }
+      },
+      "team": {
+        "title": "Team & Permissions",
+        "description": "Users, roles, branches, and access isolation policies.",
+        "tabs": {
+          "people": "People & Roles",
+          "branches": "Branches & Isolation",
+          "settings": "Settings"
+        }
+      },
+      "messaging": {
+        "title": "Messaging & Communications",
+        "description": "Automated reminders, mail domain, and sending channels across applications.",
+        "tabs": {
+          "reminders": "Reminders & Automated Messages",
+          "channels": "Channels",
+          "settings": "Settings"
+        },
+        "sections": {
+          "remindersTitle": "Automated reminders by application",
+          "remindersDescription": "Configure triggers and timing for automated reminders from each application.",
+          "channelsTitle": "Sending channels & identity",
+          "channelsDescription": "Sending email domain, SMS providers, and customer messaging channels.",
+          "generalTitle": "Conversations & working hours",
+          "generalDescription": "Configure internal chat and response hours.",
+          "templatesPhase2Note": "The unified Email and SMS message template editor with live preview will be added in the next phase on top of the notification service."
+        },
+        "rows": {
+          "financeReminders": {
+            "title": "Invoice payment reminders",
+            "summary": "Remind customers before and after invoice due dates."
+          },
+          "subscriptionNotices": {
+            "title": "Subscription customer notices",
+            "summary": "Renewal reminders, grace period notices, and pre-suspension alerts."
+          },
+          "projectReminders": {
+            "title": "Project update reminders",
+            "summary": "Alerts when periodic project updates are overdue."
+          },
+          "appointmentReminders": {
+            "title": "Appointment reminders",
+            "summary": "Booking confirmations and pre-appointment reminders."
+          },
+          "inboxAutomation": {
+            "title": "Customer messaging automation",
+            "summary": "Welcome messages, out-of-hours replies, and canned responses."
+          },
+          "communications": {
+            "title": "SMS & outbound communications",
+            "summary": "Sender IDs, daily limits, test sending, and delivery logs."
+          },
+          "inboxChannels": {
+            "title": "WhatsApp & customer channels",
+            "summary": "Connect WhatsApp and customer messaging channels and templates."
+          },
+          "chat": {
+            "title": "Internal chat",
+            "summary": "Messaging and attachment policies for team conversations."
+          },
+          "workingHours": {
+            "title": "Response working hours",
+            "summary": "Business days and hours for out-of-hours responses."
+          }
+        }
+      },
+      "integrations": {
+        "title": "Integrations & Payments",
+        "description": "Payment gateways, connected accounts, API keys, and webhooks.",
+        "tabs": {
+          "payments": "Payment Gateways",
+          "developers": "Connections & Developers",
+          "settings": "Settings"
+        }
+      },
+      "system": {
+        "title": "System & Data",
+        "description": "Storage, data export, audit logs, and maintenance windows.",
+        "tabs": {
+          "storage": "Storage & Export",
+          "audit": "Audit Logs",
+          "settings": "Settings"
+        },
+        "auditRows": {
+          "accessLog": {
+            "title": "Access & permissions log",
+            "summary": "Track role, user, and authentication activity."
+          },
+          "financeAudit": {
+            "title": "Financial audit log",
+            "summary": "Changes to accounts, entries, fiscal locks, and taxes."
+          },
+          "hrAudit": {
+            "title": "HR & payroll audit log",
+            "summary": "Changes to employee records, payroll runs, and approvals."
+          }
+        }
+      },
+      "billing": {
+        "title": "Subscription & Billing",
+        "description": "Current plan, usage, branches, and invoices."
+      },
+      "finance": {
+        "title": "Finance",
+        "description": "Chart of accounts, taxes, ZATCA, fiscal closing, and policies.",
+        "tabs": {
+          "accounts": "Accounts & Lists",
+          "compliance": "Compliance & Operations",
+          "settings": "Settings"
+        }
+      },
+      "hr": {
+        "title": "Human Resources",
+        "description": "Leave, shifts, payroll, insurance, and employee policies.",
+        "tabs": {
+          "leave": "Leave & Shifts",
+          "payroll": "Payroll & Benefits",
+          "settings": "Settings"
+        }
+      },
+      "sales-customers": {
+        "title": "Sales & Customers",
+        "description": "Customers, opportunities, sales, products, and subscriptions.",
+        "tabs": {
+          "customers": "Customers & Opportunities",
+          "sales": "Sales & Subscriptions",
+          "settings": "Settings"
+        }
+      },
+      "customer-support": {
+        "title": "Customer Messaging & Support",
+        "description": "Customer messaging channels, routing, SLAs, and helpdesk.",
+        "tabs": {
+          "inbox": "Customer Messaging",
+          "helpdesk": "Helpdesk"
+        }
+      },
+      "telephony-appointments": {
+        "title": "Telephony & Appointments",
+        "description": "Call queues, IVR, appointment types, and bookings.",
+        "tabs": {
+          "telephony": "Telephony",
+          "appointments": "Appointments & Bookings",
+          "settings": "Settings"
+        }
+      },
+      "inventory-purchase": {
+        "title": "Inventory & Purchase",
+        "description": "Warehouses, inventory valuation, and purchase approvals.",
+        "tabs": {
+          "inventory": "Inventory",
+          "purchase": "Purchase",
+          "settings": "Settings"
+        }
+      },
+      "work-projects": {
+        "title": "Work & Projects",
+        "description": "Projects, reference lists, operations processes, and meetings.",
+        "tabs": {
+          "projects": "Projects",
+          "operations": "Operations & Meetings",
+          "settings": "Settings"
+        }
+      },
+      "ai": {
+        "title": "Artificial Intelligence",
+        "description": "Agents, knowledge bases, limits, and usage policies.",
+        "tabs": {
+          "agents": "Agents & Knowledge",
+          "usage": "Usage",
+          "settings": "Settings"
+        }
+      }
     }
   }
 }

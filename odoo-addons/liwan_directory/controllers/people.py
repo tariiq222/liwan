@@ -3,7 +3,6 @@ from odoo import http
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
-    ApiError,
     api_handler,
     parse_nonneg_int,
     requires_registered_feature,
@@ -26,14 +25,8 @@ class PeopleController(http.Controller):
         # from the raw request.
         args = request.httprequest.args
         limit = max(1, min(parse_nonneg_int(args.get('limit', 20), 'limit'), MAX_LIMIT))
-        # The picker of an approver, a reviewer or a sponsor asks for the people who may decide.
-        deciders = args.get('deciders')
-        if deciders not in (None, '1'):
-            raise ApiError(422, 'invalid', "deciders must be '1'", field='deciders')
         # A res.users lookup in the caller's environment, so a person-picking
         # user never traverses an HR employee access policy.
         offset = parse_nonneg_int(args.get('offset', 0), 'offset')
-        users = request.env['liwan.directory']._liwan_search_people(
-            args.get('q'), limit=limit, offset=offset, deciders=bool(deciders),
-        )
+        users = request.env['liwan.directory']._liwan_search_people(args.get('q'), limit=limit, offset=offset)
         return [{'id': user.id, 'name': user.name, 'user_id': user.id} for user in users]

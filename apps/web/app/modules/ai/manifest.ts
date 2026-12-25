@@ -23,6 +23,7 @@ const manifest: AppManifest = {
   // A read-only tenant still opens the page: it withdraws its acknowledgement there and reads its usage and company notes.
   settings: {
     id: 'ai', labelKey: 'ai.settings.title', icon: 'i-lucide-sparkles', to: '/settings/apps/ai', opensReadOnly: true,
+    domain: 'ai', tint: 'ink',
     parts: [
       { id: 'provider', labelKey: 'ai.settings.provider.title', icon: 'i-lucide-plug-zap', capability: 'ai.settings.manage' },
       { id: 'consent', labelKey: 'ai.settings.consent.title', icon: 'i-lucide-file-signature', capability: 'ai.settings.manage' },
@@ -31,6 +32,11 @@ const manifest: AppManifest = {
       { id: 'knowledge', labelKey: 'ai.settings.knowledge.title', icon: 'i-lucide-library', capability: 'ai.settings.manage' },
       { id: 'memory', labelKey: 'ai.settings.companyMemory.title', icon: 'i-lucide-brain', capability: 'ai.settings.manage' },
       { id: 'usage', labelKey: 'ai.settings.usage.title', icon: 'i-lucide-gauge', capability: 'ai.settings.manage' },
+    ],
+    groups: [
+      { id: 'agents', labelKey: 'settings.domains.ai.tabs.agents', parts: ['agents', 'knowledge', 'memory'] },
+      { id: 'usage', labelKey: 'settings.domains.ai.tabs.usage', parts: ['usage'] },
+      { id: 'settings', labelKey: 'settings.domains.ai.tabs.settings', parts: ['provider', 'consent', 'retention'] },
     ],
   },
 }

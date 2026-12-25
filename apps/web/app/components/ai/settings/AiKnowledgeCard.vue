@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AiSettings } from '@liwan/contracts'
 import { useRebuildAiKnowledge, useSaveAiSettings } from '@/composables/ai/useAiSettings'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 
 // Knowledge retrieval (spec 2026-11-04 §6.3): lets the assistant search the company's records. It shows each person
@@ -9,6 +10,7 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ settings: AiSettings; reloadSettings: () => Promise<AiSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const { mutateAsync: saveSettings } = useSaveAiSettings()
 const { mutateAsync: rebuild, isPending: rebuilding } = useRebuildAiKnowledge()
@@ -40,8 +42,8 @@ async function rebuildIndex() {
 
 <template>
   <SharedSettingsCard id="knowledge" v-bind="state" :title="t('ai.settings.knowledge.title')" :description="t('ai.settings.knowledge.hint')" :can-edit="true" data-testid="ai-settings-knowledge" @save="save" @revert="revert" @reload="reload">
-    <SharedSettingRow :label="t('ai.settings.knowledge.enabled')" name="knowledge_enabled" :description="t('ai.settings.knowledge.enabledHint')">
-      <USwitch id="ai-knowledge-enabled" v-model="draft.knowledge_enabled" :disabled="locked" :aria-label="t('ai.settings.knowledge.enabled')" />
+    <SharedSettingRow :label="t('ai.settings.knowledge.enabled')" name="knowledge_enabled" :description="t('ai.settings.knowledge.enabledHint')" :disabled-reason="supportReason">
+      <USwitch id="ai-knowledge-enabled" v-model="draft.knowledge_enabled" :disabled="locked || supportLocked" :aria-label="t('ai.settings.knowledge.enabled')" />
     </SharedSettingRow>
     <SharedInlineConfirm
       v-if="confirming" :title="t('ai.settings.knowledge.rebuildTitle')" :description="t('ai.settings.knowledge.rebuildHint')"

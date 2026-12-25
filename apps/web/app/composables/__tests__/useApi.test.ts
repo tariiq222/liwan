@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles'
 import { ApiError } from '../useApi'
 import { useApi } from '../useApi'
 import arCommon from '../../../i18n/locales/ar/common.json'
@@ -169,6 +173,26 @@ describe('localized server refusals', () => {
   it('prefers details.reason when its locale key exists', async () => {
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'self_chat' } })).message).toBe(ar['errors.reasons.self_chat'])
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'unknown_reason' } })).message).toBe(ar['errors.api.invalid'])
+  })
+
+  // What the server refuses someone who cannot do the customer's work with (vendor support among them), in the texts the
+  // application merges: a reason lives in one namespace alone, or the later file would silently win.
+  it.each([
+    'crm_agent_not_eligible', 'crm_meeting_person_not_eligible', 'helpdesk_person_not_eligible', 'telephony_user_not_eligible',
+  ])('words %s once in both languages', async (reason) => {
+    const localesDir = fileURLToPath(new URL('../../../i18n/locales', import.meta.url))
+    for (const [language, files] of Object.entries(discoverLocaleFiles(localesDir))) {
+      const defined = files
+        .map(file => JSON.parse(readFileSync(join(localesDir, file), 'utf8')).errors?.reasons?.[reason] as string | undefined)
+        .filter(text => text !== undefined)
+      expect(defined, `${language} ${reason}`).toHaveLength(1)
+      const key = `errors.reasons.${reason}`
+      vi.stubGlobal('useI18n', () => ({ t: (asked: string) => (asked === key ? defined[0] : asked), te: (asked: string) => asked === key, locale: { value: language } }))
+      vi.stubGlobal('$fetch', vi.fn().mockRejectedValue({ statusCode: 422, data: { code: 'invalid', message: 'English text', details: { reason } } }))
+      const error = await useApi().$api('/api/v1/crm/settings', { method: 'PATCH' }).catch(value => value) as ApiError
+      expect(error.message).toBe(defined[0])
+      expect(/[\u0600-\u06FF]/.test(error.message)).toBe(language === 'ar')
+    }
   })
 
   it('shows why support may not record a departure, over the text of the code', async () => {

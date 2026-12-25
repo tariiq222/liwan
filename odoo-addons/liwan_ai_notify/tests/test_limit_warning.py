@@ -63,6 +63,14 @@ class TestAiLimitWarning(AiProbe, LiwanApiCase):
         self.api('POST', '/api/v1/ai/audit', {**MESSAGE, 'conversation_id': 'r_warn_5'})
         self.assertEqual(len(self._bell(self.manager)), 1)
 
+    def test_vendor_support_is_never_warned_about_the_tenants_limits(self):
+        support = new_test_user(self.env, login='ai_warn_support', name='Support', groups='liwan_core.group_vendor_support')
+        self._grant_ai_settings(support)
+        self._set_feature('ai.messages.monthly', 1)
+        self.api('POST', '/api/v1/ai/audit', MESSAGE)
+        self.assertEqual(len(self._bell(self.manager)), 1)
+        self.assertEqual(self._bell(support), [])
+
     def test_the_free_agents_budget_warns_on_its_own(self):
         self._set_feature('ai.assist.monthly', 5)
         self._set_feature('ai.messages.monthly', 1000)

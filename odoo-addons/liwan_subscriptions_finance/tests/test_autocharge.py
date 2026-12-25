@@ -64,6 +64,11 @@ class TestAutomaticRenewal(SavedCardCase, SubscriptionsFinanceCase):
             ('subscription_id', '=', subscription.id), ('kind', '=', kind), ('audience', '=', 'seller'),
         ])
 
+    def team_notices(self, subscription, kind):
+        return self.env['liwan.subscription.notice'].search_count([
+            ('subscription_id', '=', subscription.id), ('kind', '=', kind), ('audience', '=', 'team'),
+        ])
+
     def test_the_charge_of_the_rest_of_a_partly_paid_invoice_is_no_double_payment(self):
         subscription, charge = self.renewal()
         invoice = self.env['account.move'].browse(charge.invoice_id)
@@ -153,5 +158,35 @@ class TestAutomaticRenewal(SavedCardCase, SubscriptionsFinanceCase):
         self.run_autocharges()
         self.assertEqual((charge.autocharge_state, charge.settlement, charge.paid_on_ended), ('paid', 'paid', True))
         self.assertEqual((subscription.status, subscription.paid_until), ('ended', covered))
-        self.assertEqual(self.seller_notices(subscription, 'payment_on_ended'), 1)
+        self.assert_late_money_told(subscription)
+
+    def assert_late_money_told(self, subscription):
+        self.assertTrue(subscription.ended_refund_due)
+        self.assertEqual(self.team_notices(subscription, 'payment_on_ended'), 1)
         self.assertEqual(subscription._liwan_refund_allowed(), {'allowed': True, 'reason': 'payment_on_ended'})
+
+    def test_a_charge_captured_after_the_end_is_due_and_told_once(self):
+        subscription, charge = self.pending()
+        subscription._liwan_end('over')
+        self.capture(charge)
+        for _run in range(2):
+            self.run_autocharges()
+            self.run_billing()
+        self.assertEqual((charge.autocharge_state, charge.settlement, charge.paid_on_ended), ('paid', 'paid', True))
+        self.assert_late_money_told(subscription)
+
+    def test_a_charge_captured_after_the_run_cancelled_the_invoice_of_the_end_is_told_and_not_recorded(self):
+        subscription, charge = self.pending()
+        invoice = self.env['account.move'].browse(charge.invoice_id)
+        subscription._liwan_end('over')
+        self.run_billing()
+        self.assertEqual((invoice.state, charge.invoice_id), ('cancel', 0))
+        with mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
+            self.capture(charge)
+        self.assertEqual((charge.autocharge_tx_id.state, charge.autocharge_tx_id.payment_id.state), ('done', False))
+        self.moment += timedelta(hours=2)
+        for _run in range(2):
+            self.run_autocharges()
+        self.assertFalse(charge.settlement or subscription.refund_due_at)
+        self.assertEqual(self.team_notices(subscription, 'charge_unknown'), 1)
+        self.assertEqual(self.seller_notices(subscription, 'unknown_payment'), 1)

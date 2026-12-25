@@ -330,15 +330,21 @@ def parse_line(payload, creating, line=None):
 
 
 def _extension_user(user_id):
-    """The active internal user of the current company that ``userId`` names, or 422 naming ``userId``."""
+    """The active internal user of the current company that ``userId`` names, or 422 naming ``userId``.
+
+    Vendor support answers like an outsider: it administers the phones and answers none.
+    """
     if type(user_id) is not int or user_id <= 0:
         _refuse('userId', 'userId must be a user id')
     user = request.env['res.users'].search([
         ('id', '=', user_id), ('active', '=', True), ('share', '=', False),
         ('company_ids', 'in', request.env.company.ids),
     ], limit=1)
-    if not user:
-        _refuse('userId', 'The user is not an active internal user of the current company.')
+    if not user or request.env['liwan.access.service']._liwan_is_vendor_support(user):
+        raise ApiError(
+            422, 'invalid', 'The user is not an active internal user of the current company.', field='userId',
+            details={'reason': 'telephony_user_not_eligible'},
+        )
     return user
 
 
@@ -408,6 +414,7 @@ class TelephonyLinesController(http.Controller):
                     provisioning = line._liwan_extract_provisioning(answer)
                     if provisioning:
                         line.write({'auth_username': provisioning['deviceUsername']})
+                        line._liwan_record_support_credentials(reset=False)
             else:
                 line._liwan_queue_agent_push()
         return dump_line_write(line, provisioning)
@@ -512,6 +519,7 @@ class TelephonyLinesController(http.Controller):
         if not provisioning:
             raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
         line.write({'auth_username': provisioning['deviceUsername']})
+        line._liwan_record_support_credentials(reset=True)
         return dump_line_write(line, provisioning)
 
     @http.route('/api/v1/telephony/extensions', type='json2', auth='user', methods=['GET'], readonly=True)

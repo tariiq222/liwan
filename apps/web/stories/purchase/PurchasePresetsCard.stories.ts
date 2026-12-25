@@ -12,7 +12,7 @@ const conflict = http.patch('/api/v1/purchase/settings', () => HttpResponse.json
 const meta = {
   title: 'Purchase/PurchasePresetsCard',
   component: PurchasePresetsCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/purchase/index.vue:35', 'قوالب الإعدادات حسب القطاع: اختر قالبًا لترى الإعدادات التي سيغيّرها، ثم أكّد التطبيق. لا تظهر البطاقة ما دامت قائمة القوالب فارغة.'), msw: { handlers: { api: [manage, list, save] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/purchase/index.vue:76', 'قوالب الإعدادات حسب القطاع: اختر قالبًا لترى الإعدادات التي سيغيّرها، ثم أكّد التطبيق. لا تظهر البطاقة ما دامت قائمة القوالب فارغة.'), msw: { handlers: { api: [manage, list, save] } } },
   args: { settings: purchaseSettings, presets: purchasePresets, canEdit: true, reloadSettings: async () => ({ ...purchaseSettings, revision: 4 }), reloadPresets: async () => undefined },
 } satisfies Meta<typeof PurchasePresetsCard>
 export default meta

@@ -69,6 +69,46 @@ class TestActualAccount(PmoFinanceCase):
         self.assertEqual((gone['actual_source'], gone['actual_account'], gone['actual']), ('external', None, 0))
         self.assertFalse(self.alpha.liwan_project_id)
 
+    def _archive(self, account):
+        self.login_as(self.owner)
+        response = self.api('PATCH', f'/api/v1/finance/analytic-accounts/{account.id}', {'active': False})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_an_archived_cost_center_keeps_the_actual_cost_and_its_lines(self):
+        self._archive(self.alpha)
+        self.login_as(self.reader)
+        summary = self.get_ok(self.summary_url())
+        self.assertEqual(
+            (summary['actual'], summary['expense_count'], summary['actual_account']['id']), (2050, 4, self.alpha.id),
+        )
+        rows = {row['project']['id']: row['finance'] for row in self.get_ok('/api/v1/reports/projects/analytics')['projects']}
+        self.assertEqual(rows[self.project.id]['actual'], 2050)
+        self.login_as(self.line_reader)
+        body = self.get_ok(self.lines_url())
+        self.assertEqual((body['total'], sum(item['amount'] for item in body['items'])), (4, 2050))
+        # The project of an active cost center reads as before.
+        self.assertEqual(self.get_ok(self.summary_url(self.other_project))['actual_account']['id'], self.beta.id)
+
+    def test_an_archived_cost_center_is_replaced_and_keeps_its_costs(self):
+        self._archive(self.alpha)
+        summary = self._summary_after(self.riyadh.id)
+        self.assertEqual(
+            (summary['actual'], summary['expense_count'], summary['actual_account']['id']), (800, 1, self.riyadh.id),
+        )
+        self.assertFalse(self.alpha.liwan_project_id)
+        self.assertEqual(self.riyadh.liwan_project_id, self.project)
+        self.assertEqual(self.env['account.analytic.line'].search_count([
+            ('auto_account_id', '=', self.alpha.id), ('general_account_id', '=', self.expense_account.id),
+        ]), 4)
+        # A released archived cost center cannot be chosen again while it stays archived.
+        self.assertRefusedWith(self._patch(self.alpha.id), 422, 'invalid', 'account_id')
+
+    def test_clearing_the_link_releases_an_archived_cost_center(self):
+        self._archive(self.alpha)
+        summary = self._summary_after(None)
+        self.assertEqual((summary['actual_account'], summary['actual'], summary['expense_count']), (None, 0, 0))
+        self.assertFalse(self.alpha.liwan_project_id)
+
     def test_choosing_is_refused_while_the_analytic_section_is_switched_off(self):
         self.switch_analytic(False)
         self.login_as(self.owner)

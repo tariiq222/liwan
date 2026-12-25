@@ -218,8 +218,10 @@ service as soon as it is recreated, before reopening writes.
    expected to be empty, and stop on any nonzero exit.
 4. Take a fresh [encrypted backup](#automated-encrypted-backups-owner-decisions-2026-11-06)
    of each tenant database. Older database backups may still need the retired
-   key; protect it off-host for those backups. After restoring one, re-add its
-   key and re-seal before serving the restored database.
+   key; protect it off-host for those backups. To bring one back with
+   [`deploy.restore`](#restore-one-workspace-on-a-shared-host-deployrestore), re-add its key first: `prepare` and
+   `upgrade` refuse the backup without it (`sealed_key_missing`). After any other restore, re-add it then. Re-seal before
+   serving the restored database.
 5. Remove the retired entry, refresh the worker copy, and recreate all readers
    together again. Verify the retired id is absent in all effective rings. Run
    the check and release smoke again per database, using the smoke's nonempty
@@ -1180,7 +1182,7 @@ not a complete way back; the final artifact, captured after the old copy was loc
 ## Restore one workspace on a shared host (`deploy.restore`)
 
 `python3 -B -m deploy.restore` works on one tenant while every other one, and the tenant itself, goes on: no command stops,
-restarts or recreates a service. Today it builds, shows and removes a restored copy beside the live database. Putting the
+restarts or recreates a service. Today it builds, upgrades, shows and removes a restored copy beside the live database. Putting the
 copy in the place of the live workspace is not built yet: never swap the databases by hand. What can still work in a workspace that is
 closed for maintenance is in [Before the database is switched](control-plane/OPERATIONS.md#before-the-database-is-switched).
 `deploy.restore` is **not yet drilled on a host**. Never use `restore-original` for a workspace that still exists.
@@ -1189,17 +1191,26 @@ closed for maintenance is in [Before the database is switched](control-plane/OPE
 python3 -B -m deploy.restore prepare --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
   (--captured-at <YYYY-MM-DDTHHMMSSZ> | --artifact-ref '<JSON from pin>') \
   --record /absolute/new/path/prepare-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
+python3 -B -m deploy.restore upgrade --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
+  --record /absolute/new/path/upgrade-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
 python3 -B -m deploy.restore status --runtime-config <config dir>/shared-runtime.json [--tenant <tenant-id>]
 python3 -B -m deploy.restore discard --copy --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
   --record /absolute/new/path/discard-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
 ```
 
-Run it as root with the variables `restore-original` needs; `status` and `discard` need only `LIWAN_TENANT_REGISTRY_PATH`.
+Run it as root with the variables `restore-original` needs; `upgrade`, `status` and `discard` need only `LIWAN_TENANT_REGISTRY_PATH`.
+Run `prepare` and `upgrade` from the served checkout (`/opt/liwan/current`): the release's own records must name that checkout
+(`not_served_checkout` otherwise).
 
 - **`prepare`** restores the named backup into the database and filestore `liwan_copy_<digest>`; the digest is the first 16 digits of
   the SHA-256 of the live database's name. The database is a template from its first moment, so neither the web hosts nor the cron of
   the shared Odoo see it. Captures go on meanwhile, and no release starts on this host, whichever tenant the run is for; the same holds
-  for `discard`. One `prepare` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. It is
+  for `discard`. One `prepare` or `upgrade` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. What a
+  killed run left behind counts as one too: while a process, a container or a database session of another tenant's copy may still be
+  writing, both commands are refused (`restore_in_progress`, exit 75) and name that copy, `liwan_copy_<digest>`. Wait for it to end, or
+  find its tenant with `status` and run `discard --copy` for it; neither command touches it, and `status` and `discard` are never kept out. A
+  process that a killed run of the same tenant left keeps both commands out too, because it may still start a container: wait for it to end,
+  or run `discard --copy`, which removes the container it works in. The `restore-db` and `restore-odoo` services count as nothing here. `prepare` is
   refused (`storage_insufficient`, also with `--dry-run`) when the finished copy would bring the Docker disk to the default level of
   the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. No
   timer measures the disk, so watch it yourself (`df -h`) for as long as a copy is kept. A dry run names a finished copy before it
@@ -1209,20 +1220,113 @@ Run it as root with the variables `restore-original` needs; `status` and `discar
   lacks is put back; none is overwritten. The record holds the capture time, the data-loss window and `report`: the rows of every
   table that has any, live and in the copy, and how many of the live ones were created since the capture (null for a relation
   table, which carries no time). A live database that cannot be read leaves its numbers null, named in `report.unavailable`, and
-  the copy stays. `upgrade_required` names the modules an older backup is behind on.
-- **`status`** changes nothing. It shows the state of each copy (`preparing`, `ready`, `removing`, `unproven`, `none`), its source backup and
-  capture time, and `age_seconds` since it was ready. `preparing` is a run that is still working or one that was killed.
+  the copy stays. `prepare` decides about the modules, the AI state and the secret keys of the backup exactly as `upgrade` will about the
+  copy, before a database exists, so `upgrade` refuses none of them later from the same release and with the same Odoo key ring. How the copy
+  routes its attachments (`storage_unknown`, `storage_routed`) only `upgrade` asks. `upgrade_required` holds the plan.
+- **`upgrade`** brings the copy to the release this host serves. Run it after every `prepare` and after a release the copy has lived
+  through. A copy is upgraded once by the served release before it can be used, also when every module already has the running version:
+  access rules, views and scheduled jobs change without a version, and a backup does not say which release it came from. Only a copy
+  whose state says that this release upgraded it answers `current` and is not touched. `--dry-run` shows the `plan` and changes nothing:
+  `older` modules to raise, `missing` ones to install (what the catalog of the release installs in every workspace, never a test-only
+  addon), `forgotten` ones the product removed, `reload`, and `ai`. It takes the release's own steps (`deploy/release/tenant_upgrade.py`:
+  `-u base -i <modules>`, the log guard, the smoke script) in one-off containers that join the `database` network alone, without proxy, mail
+  server or AI provider; `docker compose config` proves that first (`isolation_unproven` otherwise, also on a Compose too old for
+  `!override`). While Odoo runs, the copy's object storage takes no new file, so nothing in the live
+  workspace's bucket is written; new files stay in the copy's own filestore. An attachment that was in the bucket keeps its bytes or fails the upgrade
+  (`external_attachments_changed`); one the upgrade removed is counted in `external_attachments.removed` of the record: look at that
+  number before the copy is used. It is refused with `storage_insufficient` unless the Docker disk has room for the database once more
+  under the 85% level.
+- **`status`** changes nothing. It shows the state of each copy (`preparing`, `ready`, `upgrading`, `removing`, `unproven`, `none`), its source backup
+  and capture time, and `age_seconds` since it was ready. `preparing` is a run that is still working or one that was killed.
+  `upgrading` is the same for an upgrade, or one that failed, with its target and start in `upgrade`. `upgrade_required` is what
+  `prepare` found the upgrade has to do, null once it is done, and `upgraded` names the release a `ready` copy was brought to.
 - **`discard --copy`** removes the copy, its files, its helper containers and any decrypted work directory of that tenant, and
   nothing else. With no copy it says so and exits 0.
+
+**An older backup is inspected before any switch.** CI proves the upgrade from the last release tag only. A backup does not record its
+release, so an older copy may have gone through a chain of migrations nobody has proven together. The upgrade runs on the copy only,
+and neither command switches anything; when migrations ran, the command says this on stderr and in `notice` of the record. Look
+through the copy (the smoke script, the row counts of the `prepare` record, the customer's own checks) before it is used.
+
+**AI state.** On a host that serves AI, `upgrade` first runs the AI service's own `--initialize-tenant` on the copy, before Odoo changes
+anything: `plan.ai` is `upgrade` (an older schema), `create` (the backup has none) or `none`. When that step fails and the AI state is
+proven to be what it was, the upgrade is refused (`ai_upgrade_failed`, exit 2, with a record) and the copy is `ready`, as before.
+When it cannot be proven, the copy stays `upgrading`. On a host without AI (no `ai` service, or an empty `AI_DATABASE_URL`) the AI
+state of the copy is left as it is, and the record says `ai: not_served`.
+
+What `prepare` and `upgrade` refuse for a difference to the release, always before any write; the code starts with `artifact_` for a
+backup and with `copy_` for a copy where the table shows `*_`:
+
+| Code | What it found | What to do |
+| --- | --- | --- |
+| `*_newer` | A module is newer than the running code; Odoo never downgrades. The host was rolled back, or runs an older release than the backup | Release the host forward, then run it again |
+| `*_module_unknown` | An installed module the running code does not have or can no longer install, and the product does not list as removed | Find out whose it is; nothing upgrades it. Restore on a host whose release has it |
+| `*_removed_not_forgettable` | A module the product removed, in a database already past the migration that forgets it | Report it: a new `liwan_api` migration has to forget it (`docs/migrations.md`) |
+| `*_unsettled` | A module is half changed | Copy: `discard --copy`, then `prepare`. Backup: choose another restore point |
+| `*_state_unknown`, `*_version_unreadable` | A module state or version nobody knows, or an AI state nobody read | Choose another restore point; report it |
+| `*_not_a_workspace` | `base` or `liwan_platform` is not installed | Check the backup and the tenant; choose another restore point |
+| `*_no_tenant_profile` | The tenant profile is missing, and an upgrade cannot make one | Choose another restore point |
+| `release_modules_inconsistent` | The release contradicts itself: it requires or removed something it does not ship, or still ships | A fault of the release, not of the backup: report it and restore after the next release |
+| `ai_state_partial` | Some of the AI tables, their version or their checkpoints are missing | Choose another restore point |
+| `ai_state_newer` | The AI state is newer than the AI service of this host | Release the host forward, then run it again |
+| `ai_state_unsupported` | The AI checkpoints or the state format are older than the service, and nothing brings those forward | Report it: the AI service needs an upgrade path first |
+| `ai_upgrade_failed` (`upgrade` only) | The AI service refused or did not finish. With exit 2 the copy is as it was | Check the AI service of the host and run `upgrade` again; when it repeats, report it. With exit 3: `discard --copy`, then `prepare` |
+
+The other refusals, also before any write:
+
+| Code | What it found | What to do |
+| --- | --- | --- |
+| `sealed_key_missing` | Stored secrets are sealed under an Odoo key that has left `LIWAN_SECRET_KEYS`; the message names the key ids, and `k1` also stands for secrets from before they named their key | Put the retired key back first: add its `id:secret` pair to the ring and keep the current key id, as steps 1 and 2 of [the rotation](#rotate-odoo-stored-secret-keys) do. Then run it again. `discard` and a new `prepare` do not help |
+| `no_served_release` | The release command on this host has served no release yet, or its record names no commit | Run a release (`release.py run`), then run it again |
+| `served_release_unreadable` | The configuration or the records of the release command cannot be read | Run it as root; check `release.py status` and repair what it names |
+| `served_release_unknown` | No environment, or more than one, of the release command runs the compose project of `--runtime-config` | Give the `shared-runtime.json` of the stack; give each environment its own project |
+| `served_release_inconsistent` | The served record, the `current` link and the release environment file name different releases | End or repeat the release (`release.py status`), then run it again |
+| `not_served_checkout` | The command runs from another checkout than the one the host serves | Run it from `/opt/liwan/current` |
+| `stack_not_served_release` | The compose file of the stack runs another `odoo` or `ai` image than the served release | Bring the stack in line with a release, then run it again |
+| `tenant_retiring` | The registry marks the tenant `retired` | Nothing is restored for it; `discard --copy` removes what is left |
+| `release_in_progress` | A release of this host is unfinished or halted | End it with `release.py run` or `release.py rollback`, then run it again |
+| `restore_in_progress` | Another run, or a helper a killed one left, may still write | Wait for it to end; `status` finds its tenant, and `discard --copy` removes its remains |
+| `storage_insufficient` | The disk has no room for the copy or for its upgrade | Free disk space (`df -h`), discard copies no longer needed, then run it again |
+| `artifact_stalled` | A stage of `prepare` moved nothing for too long | Check the disk and the store, then run it again |
+| `backup_format_retired` | The backup has a manifest format this release does not read | Choose a newer restore point, or restore with the release that wrote it |
+| `object_storage_unsupported` | The workspace keeps files in a bucket this run has no usable access to | Resolve its storage binding and variables, then run it again |
+| `bucket_objects_altered` | Objects of the bucket differ from what the backup names, or could not be confirmed | Nothing is overwritten: check the bucket, or choose another restore point |
+| `copy_exists` | The tenant already has a finished copy | Use it, or `discard --copy`, then `prepare` |
+| `copy_unproven` | Something has the name of a copy and nothing proves who made it | See **Unproven copy** below |
+| `copy_of_another_tenant` | The copy of this database was made for another tenant | See **Copy of another tenant** below |
+| `no_copy` (`upgrade`) | The tenant has no copy on this host | `prepare` first |
+| `copy_unfinished` (`upgrade`) | The copy was never finished, or is being removed | `discard --copy`, then `prepare` |
+| `copy_half_upgraded` (`upgrade`) | An earlier upgrade did not end well | `discard --copy`, then `prepare` |
+| `copy_in_use` (`upgrade`) | A container of an earlier run of this copy is still there | Wait for it to end and run it again, or `discard --copy` |
+| `isolation_unproven` (`upgrade`) | `docker compose config` does not show that the containers would reach the database alone | Check the compose file and the Compose version (`!override`), then run it again |
+| `storage_unknown` (`upgrade`) | The object storage settings of the copy cannot be read | Check the database server; when it repeats, `discard --copy`, `prepare` again and report it |
+| `storage_routed` (`upgrade`) | The copy sends the attachments of a model, a field or a setting to an object storage by name, which the upgrade cannot hold back | This copy cannot be upgraded here: report it |
+
+A stage named in a refusal without a code (`copy-ai failed`) could not be read: nothing was assumed and nothing changed.
 
 A killed `prepare` or `discard` is finished by running `discard --copy` again, also when the tenant is gone by then; the next
 `prepare` cleans up as well. Each run needs a new `--record` path, outside the state directory and the lock directory: the
 record of a killed run still says `started`. A full disk does not stop `discard`. When the database cannot be dropped, its
 filestore stays with it.
 
-**Orphan copy.** Deleting a workspace does not remove what a `prepare` left, finished or killed, and does not wait for it: the customer's
-data stays in it until `discard --copy` is run by hand. So look for a copy before the deletion completes; when and why is in the
-[deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish). `status` shows an orphan
+**Half-upgraded copy.** An `upgrade` that failed, was stopped or was killed after it began leaves the copy `upgrading`. It is never
+upgraded again (`copy_half_upgraded`): run `discard --copy`, then `prepare` again. A new `prepare` alone removes it too. When the new copy
+fails in the same way, a third one will as well: the cause is in the backup or the release, so read the log and report it. The live
+workspace is not involved. The record names the `stage` and `reason`; Odoo's output is in the private directory
+`<state dir>/.restore-copy-<digest>-*` until the discard, and it holds customer values: read it on the host and do not copy it out.
+
+**Workspace that is being deleted.** `prepare` and `upgrade` are refused (`tenant_retiring`, exit 2, also with `--dry-run`) once the published
+registry marks the tenant `retired`. They read it at the start, and again before `prepare` makes a database and before `upgrade` changes the
+copy; a registry that cannot be read refuses too. What the deletion's `stop_access` step changes for a run before, during and after it, and
+the two checks for a copy, are in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish).
+
+**Workspace that is closed for maintenance.** `workspace-maintenance --on` disables the workspace's route and leaves its database
+where it is. No command here reads that state: `prepare`, `upgrade`, `status` and `discard` work the same with the workspace open or closed, and
+`upgrade` changes the copy alone, so it needs no maintenance. Let a running one end before the database is switched.
+
+**Orphan copy.** Deleting a workspace does not remove what a `prepare` or an `upgrade` left, finished, failed or killed, and does not wait for
+it: the customer's data stays in it until `discard --copy` is run by hand. So look for a copy before the deletion completes; when and why is
+in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish). `status` shows an orphan
 with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or `bound_to_another_database`, and
 `discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion too.
 
@@ -1231,16 +1335,23 @@ refused (`copy_unproven`) and left alone, by both commands. Find out who made it
 state file nobody can read, or a work directory `<state dir>/.restore-copy-<digest>-*` without a state file, is on the host, a tenant
 without a copy of its own gets this refusal in place of "no copy": the remains may be its own.
 
+**Copy of another version of these commands.** When the message says `the state is of another version`, another release made the copy and
+no command of this one touches it: `status` shows it as `unproven`, and the others answer `copy_unproven`. Remove it with the commands of the
+release that made it: `discard --copy` runs from any checkout, so run it from `/opt/liwan/releases/<commit>`, then `prepare` again from the
+served one. When that checkout is gone, remove the copy by hand, as root and with no `restore` container of that digest left: the
+database `liwan_copy_<digest>` (`ALTER DATABASE ... IS_TEMPLATE false`, then `DROP DATABASE ... WITH (FORCE)`), the filestore of that name, the
+directories `<state dir>/.restore-copy-<digest>-*`, and last the state file `<state dir>/restore-copy-<digest>.json`.
+
 **Copy of another tenant.** When a database name was bound to another tenant after the copy was made, `prepare` and `discard` for the
 new one are refused (`copy_of_another_tenant`). Run `discard --copy` for the tenant `status` names.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Done, or nothing to do |
-| 2 | Refused: nothing was made, and at most the remains of a killed run were removed; also a dry run that finds the run would be refused |
-| 3 | Failed; the live workspace is as it was. `rollback_incomplete` (`prepare`) and `not_removed` (`discard`) name what is still there |
+| 0 | Done, or nothing to do (`upgrade`: also `current`, and a dry run that would pass) |
+| 2 | Refused: nothing was made, and at most the remains of a killed run were removed; also a dry run that finds the run would be refused. `upgrade`: also `ai_upgrade_failed` with the copy as it was, the one refusal that has a record |
+| 3 | Failed; the live workspace is as it was. `rollback_incomplete` (`prepare`) and `not_removed` (`discard`) name what is still there. `upgrade`: `copy_status` says `upgrading` (half-upgraded: `discard --copy`, then `prepare` again) or `ready`. A `ready` copy whose record has every entry of `checks` true was upgraded, and only its last write to disk is unsure; with any entry false it was not touched. Either way run `upgrade` again: it answers `current` or upgrades |
 | 4 | Done, but the record could not be written: the JSON on stdout is the record |
-| 75 | Try again later: a release or `restore-original` holds the database; another `prepare` or `discard` of this tenant, or a `prepare` of any tenant while this is one, runs (`restore_in_progress`); a release of this host is unfinished or halted (`release_in_progress`, `prepare` only) |
+| 75 | Try again later: a release or `restore-original` holds the database; another `prepare`, `upgrade` or `discard` of this tenant, or a `prepare` or `upgrade` of any tenant while this is one of them, runs, or a killed one left a helper that may still write (`restore_in_progress`); a release of this host is unfinished or halted (`release_in_progress`, `prepare` and `upgrade` only) |
 
 Exit 6 (halted between two steps) is kept for the switch and is not used yet.
 

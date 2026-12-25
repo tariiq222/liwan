@@ -7,7 +7,10 @@ FINANCE_FEATURE = 'finance.enabled'
 class ProjectProject(models.Model):
     _inherit = 'project.project'
 
-    liwan_cost_center_ids = fields.One2many('account.analytic.account', 'liwan_project_id', string='Cost centers')
+    # An archived cost center keeps its posted expense and holds the unique link, so it stays the project's one.
+    liwan_cost_center_ids = fields.One2many(
+        'account.analytic.account', 'liwan_project_id', string='Cost centers', context={'active_test': False},
+    )
 
     @api.model_create_multi
     def create(self, vals_list):

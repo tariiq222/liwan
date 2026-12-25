@@ -388,6 +388,7 @@
         "employeeArchived": "إيقاف وصول موظف مؤرشف",
         "employeeArchivedAccessKept": "أرشفة موظف مع بقاء حسابه مفتوحًا",
         "supportApprovalSettingsChanged": "تغيير حساب الدعم لإعداد اعتماد أو صلاحيات",
+        "supportLineCredentialsIssued": "إصدار بيانات ربط بوابة هاتف لحساب الدعم",
         "roleCreated": "إنشاء دور",
         "roleUpdated": "تحديث دور",
         "roleDisabled": "إيقاف دور",

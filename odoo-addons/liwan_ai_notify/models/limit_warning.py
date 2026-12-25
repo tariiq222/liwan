@@ -101,10 +101,12 @@ class LiwanAiLimitAudit(models.Model):
 
     @api.model
     def _liwan_deliver_warnings(self, reached, period=None):
-        """One bell row per manager for each of ``reached``, once per ``period`` (default: this month) and manager."""
+        """One bell row per manager of the tenant (never vendor support) for each of ``reached``, once per ``period``
+        (default: this month) and manager."""
         access = self.env['liwan.access.service']
         managers = self.env.ref('liwan_ai.group_cap_ai_settings_manage').user_ids.filtered(
-            lambda user: user.active and access._liwan_has_capability(user, AI_SETTINGS_MANAGE),
+            lambda user: user.active and not access._liwan_is_vendor_support(user)
+            and access._liwan_has_capability(user, AI_SETTINGS_MANAGE),
         )
         period = period or self._liwan_ai_month_label()
         settings = self.env[SETTINGS_MODEL]._liwan_current()

@@ -248,9 +248,12 @@ class TestPayments(LiwanSubscriptionsCase):
         self.assertEqual((charge.settlement, charge.settled_on), ('paid', self.today))
         self.assertEqual(subscription._liwan_refund_allowed(), {'allowed': True, 'reason': 'payment_on_ended'})
         self.assertEqual(subscription._liwan_report_invoice_paid(7200), 'already')
-        self.assertTrue(subscription.env['liwan.subscription.notice'].search([
+        told = subscription.env['liwan.subscription.notice'].search([
             ('subscription_id', '=', subscription.id), ('kind', '=', 'payment_on_ended'),
-        ]))
+        ])
+        self.assertEqual((told.mapped('audience'), subscription.refund_due_at), (['team'], self.moment))
+        self.assertEqual(subscription._liwan_report_invoice_refunded(7200), 'applied')
+        self.assertFalse(subscription.refund_due_at)
 
     def test_an_unknown_invoice_is_answered_and_never_raises(self):
         self.assertEqual(self.env['liwan.subscription']._liwan_report_invoice_paid(987654), 'unknown')

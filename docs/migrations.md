@@ -24,7 +24,8 @@
 addon محذوف من الشجرة يترك في قاعدة مثبّتة سابقًا صف الوحدة (يبقى `to upgrade` ويعدّه Odoo حالة غير متسقة)
 وصفوف `ir.model.data` الخاصة به، ومنها `base.module_<addon>`. تُنسى كلها هكذا:
 
-1. أضف اسمه إلى `REMOVED_ADDONS` في `odoo-addons/liwan_api/models/removed_addons.py`.
+1. أضف اسمه إلى `REMOVED_ADDONS` في `odoo-addons/liwan_api/models/removed_addons.py`، ومعه إصدار `liwan_api` الذي ينساه ترحيله
+   (الإصدار المرفوع في الخطوة 2): `'<addon>': '<version>'`. تعتمد عليه استعادة النسخ الاحتياطية الأقدم لتعرف هل سيعمل الترحيل على قاعدتها.
 2. ارفع إصدار `liwan_api` وأنشئ `migrations/<version>/end-forget_removed_addons.py` يستدعي
    `forget_removed_addons`. لكل حذف لاحق إصدار `liwan_api` جديد بترحيله الخاص: القاعدة التي بلغت الإصدار الحالي
    لا تعيد تشغيل السكربت القديم.

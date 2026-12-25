@@ -10,7 +10,7 @@ const meta = {
   component: CompensationForm,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/employees/[employeeId]/compensation.vue:24', 'نموذج تعديل التعويضات: ثلاثة `SharedFormSection panel` للأجر والبدلات والحساب البنكي والتأمينات، وتذييل واحد `SharedFormActions`.'),
+    ...storyContext('apps/web/app/pages/hr/employees/[employeeId]/compensation.vue:26', 'نموذج تعديل التعويضات: ثلاثة `SharedFormSection panel` للأجر والبدلات والحساب البنكي والتأمينات، وتذييل واحد `SharedFormActions`.'),
   },
   args: {
     employeeId: 3,
@@ -29,8 +29,10 @@ const meta = {
       relationship_type: 'employee',
       statutory_benefits_apply: true,
       currency: 'SAR',
+      revision: 1,
     },
     backTo: '/hr/employees/3',
+    reloadCompensation: async () => null,
   },
   render: args => ({
     components: { CompensationForm, PageContainer },
