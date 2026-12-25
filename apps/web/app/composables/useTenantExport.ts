@@ -27,9 +27,11 @@ export function useTenantExport(enabled: MaybeRefOrGetter<boolean>) {
     mutationFn: () => $api(TENANT_EXPORT_PATH, { method: 'POST', body: {}, schema: TenantExportSchema }),
     onSettled: refresh,
   })
-  // The browser downloads the file itself, whatever its size; the HEAD before it is what lets the page explain a refusal.
+  // The browser downloads the file itself, whatever its size; the HEAD before it is what lets the page explain a refusal. The list is
+  // read first: Odoo names the reason of an ended session (a suspended tenant) once, to the first request, and a HEAD has no body to carry it.
   const download = useMutation({
     mutationFn: async (id: number) => {
+      await list.refetch({ throwOnError: true })
       await $api(exportDownloadPath(id), { method: 'HEAD' })
       startExportDownload(id)
     },

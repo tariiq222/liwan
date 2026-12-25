@@ -290,8 +290,9 @@ export async function pipeReplyReleasingLease(reply, res, release) {
 const DOWNLOADS_PER_GUARD = 4
 const DOWNLOADS_PER_TENANT = 2
 const DOWNLOAD_RETRY_SECONDS = 60
-// A download has no total deadline: it ends when no byte moved for this long, or when a recheck finds its tenant no longer served.
-const DOWNLOAD_IDLE_MS = 60_000
+// A download has no total deadline: it ends when neither side made progress for this long, or when a recheck finds its tenant no longer served.
+// The kernel takes the next bytes only when a good part of its send buffer (up to 4 MiB) has left, so a slow line moves in steps minutes apart.
+const DOWNLOAD_IDLE_MS = 300_000
 const DOWNLOAD_RECHECK_MS = 30_000
 // Every refusal of a download is the guard's own; whatever else Odoo answers becomes the 502.
 const DOWNLOAD_REFUSALS = {
@@ -336,15 +337,17 @@ export function createExportDownloads({ idleMs = DOWNLOAD_IDLE_MS, recheckMs = D
     const refuse = (status, contentRange) => { releaseSlot(); refuseDownload(res, status, contentRange) }
     const upstream = http.request({ hostname: target.hostname, port: target.port, method: req.method, path: req.url, headers }, reply => {
       if (![200, 206, 304].includes(reply.statusCode)) { refuse(reply.statusCode, reply.headers['content-range']); upstream.destroy(); return }
-      res.writeHead(reply.statusCode, replyHeaders(reply.headers))
-      reply.on('data', () => idle.refresh())
+      const file = reply.statusCode === 304 ? {} : { 'x-accel-buffering': 'no' }
+      res.writeHead(reply.statusCode, { ...replyHeaders(reply.headers), ...file })
       pipeReplyReleasingLease(reply, res, () => { releaseSlot(); return closeLease?.() })
     })
     // Destroying the response takes the upstream with it; before the headers the upstream goes first and the caller gets the 502.
     const cut = () => { if (res.headersSent) res.destroy(); else upstream.destroy() }
-    const idle = setTimeout(cut, idleMs)
+    // The caller's socket is the one measure of both sides: a byte from Odoo is written to it, and Node also sees its pending write shrink
+    // while Odoo waits for the caller to read. A stall right after a partly sent write is cut one period later.
+    res.setTimeout(idleMs, cut)
     const recheck = setInterval(() => { if (!stillServed()) cut() }, recheckMs)
-    res.once('close', () => { clearTimeout(idle); clearInterval(recheck); releaseSlot() })
+    res.once('close', () => { clearInterval(recheck); releaseSlot() })
     upstream.on('error', () => { if (!res.headersSent) refuse(502) })
     destroyUpstreamWhenCallerCloses(res, upstream, false)
     upstream.end()
@@ -538,15 +541,18 @@ function expiredDemoLocation(value) {
 }
 /** A browser's own visit: not a forwarded hop and not an upgrade. */
 const isPlainVisit = req => ['GET', 'HEAD'].includes(req.method ?? 'GET') && req.headers['x-liwan-proxy-token'] === undefined && req.headers.upgrade === undefined
-export function createGuard({ registryPath, restoreRegistryPath = '', demoRegistryPath = '', demoExpiredUrl = '', proxyToken, prospectHost = '', keys, activeKid, odooUrl, webUrl, wsUrl = odooUrl, restoreOdooUrl = '', restoreWsUrl = restoreOdooUrl, releaseRoutesDir, releaseAssetsDir, socketRecheckMs = SOCKET_RECHECK_MS, exportDownload = {} }) {
+export function createGuard({ registryPath, restoreRegistryPath = '', demoRegistryPath = '', demoExpiredUrl = '', proxyToken, prospectHost = '', keys, activeKid, odooUrl, webUrl, wsUrl, restoreOdooUrl = '', restoreWsUrl = '', releaseRoutesDir, releaseAssetsDir, socketRecheckMs = SOCKET_RECHECK_MS, exportDownload = {} }) {
   if (releaseAssetsDir !== undefined) {
     if (!releaseRoutesDir) throw Error('release_assets_require_routes')
     validateAssetStore(releaseAssetsDir)
   }
   const codec = sessionCodec(keys, activeKid)
+  // The bus and the export download need Odoo's evented port. No fallback to the worker port: a long download would be killed there with its worker.
+  if (!wsUrl) throw Error("evented_upstream_required: set LIWAN_GUARD_WS_URL to Odoo's evented port, not its HTTP worker port")
   const upstreams = [odooUrl, webUrl, wsUrl].map(v => new URL(v))
   // Restored databases live in the restore Postgres, so a restore host is served by restore-odoo, never by the tenant Odoo.
   if (restoreRegistryPath && !restoreOdooUrl) throw Error('restore_upstream_required')
+  if (restoreRegistryPath && !restoreWsUrl) throw Error("evented_upstream_required: set LIWAN_GUARD_RESTORE_WS_URL to restore-odoo's evented port, not its HTTP worker port")
   const restoreUpstreams = restoreRegistryPath ? [restoreOdooUrl, webUrl, restoreWsUrl].map(v => new URL(v)) : upstreams
   if ([...upstreams, ...restoreUpstreams].some(u => u.protocol !== 'http:' || u.username || u.password)) throw Error('private_http_upstreams_required')
   const expiredLocation = expiredDemoLocation(demoExpiredUrl)

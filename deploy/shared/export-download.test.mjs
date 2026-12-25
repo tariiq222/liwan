@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createGuard, sessionCodec } from './guard.mjs'
 import { createDedicatedGuard } from './dedicated_guard.mjs'
+import { connect } from 'node:net'
 
 // Offline: the guards are real, Odoo's worker port, its evented port and Nuxt are loopback servers.
 const token = 'synthetic-download-proxy-'.repeat(3)
@@ -61,7 +62,7 @@ async function fixture(t, kind, { reply, worker, timings } = {}) {
   })
   const leases = () => tenants.flatMap(({ tenantId }) => existsSync(join(root, 'leases', tenantId)) ? readdirSync(join(root, 'leases', tenantId)) : [])
   const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', cookie: cookieOf(tenants[0]).replace('__Host-', '') }
-  return { root, seen, open, leases, publish, trusted }
+  return { root, seen, url, cookie: cookieOf(tenants[0]), open, leases, publish, trusted }
 }
 const finished = async reply => { assert.equal(await reply.ended, 'complete'); return reply }
 const kinds = ['shared', 'shared without release routes', 'dedicated']
@@ -89,6 +90,19 @@ const file = (req, res) => {
 }
 /** A download that sends its first bytes and stays open; `replies` holds the open upstream responses. */
 const held = replies => (_req, res) => { res.writeHead(200, streamed); res.write('first part'); replies.push(res) }
+/** An upstream that always has more to send; `replies` holds the open upstream responses. */
+const endless = replies => (_req, res) => {
+  res.writeHead(200, streamed)
+  const chunk = Buffer.alloc(1 << 16), more = () => { while (!res.destroyed && res.write(chunk)); }
+  res.on('drain', more); replies.push(res); more()
+}
+/** A browser that takes bytes only when told: `take(limit)` reads up to `limit` bytes the kernel holds and returns how many there were. */
+function reader(t, f) {
+  const socket = connect(Number(new URL(f.url).port), '127.0.0.1')
+  socket.on('error', () => {}); socket.on('readable', () => {}); t.after(() => socket.destroy())
+  socket.write(`GET ${DOWNLOAD} HTTP/1.1\r\nHost: ${tenants[0].host}\r\nCookie: ${f.cookie}\r\n\r\n`)
+  return { take: limit => { const bytes = socket.read(Math.min(limit, socket.readableLength)); return bytes ? bytes.length : 0 } }
+}
 /** Every slot of the tenant is free and none was given back twice: exactly two downloads fit. */
 async function assertAllSlotsFree(f) {
   const open = [await f.open(), await f.open()]
@@ -103,6 +117,7 @@ for (const kind of kinds) {
     const f = await fixture(t, kind, { reply: file })
     const whole = await finished(await f.open(DOWNLOAD, { headers: { cookie: `${kind === 'dedicated' ? '__Host-session_id=raw_sid' : f.trusted.cookie.replace('session_id', '__Host-session_id')}; __Host-liwan_device=synthetic-device-token-0123456789; preference=x`, authorization: 'Bearer forged', 'x-liwan-csrf': 'c', 'x-forwarded-host': 'evil.test', 'x-liwan-expected-company-id': '1', 'sec-fetch-site': 'same-origin' }, signedIn: false }))
     assert.equal(whole.status, 200); assert.equal(whole.body, '0123456789')
+    assert.equal(whole.headers['x-accel-buffering'], 'no')
     for (const [name, value] of Object.entries({ ...streamed, 'content-length': '10' })) assert.equal(whole.headers[name], value, name)
     const { name, url, headers } = f.seen.at(-1)
     assert.deepEqual([name, url, headers.cookie], ['evented', DOWNLOAD, 'session_id=raw_sid'])
@@ -110,7 +125,7 @@ for (const kind of kinds) {
     for (const dropped of ['authorization', 'x-liwan-csrf', 'x-liwan-expected-company-id', 'x-liwan-proxy-token']) assert.equal(headers[dropped], undefined, dropped)
     assert.notEqual(headers['x-forwarded-host'], 'evil.test')
     const part = await finished(await f.open(DOWNLOAD, { headers: { range: 'bytes=2-5', 'if-range': '"file-1"' } }))
-    assert.deepEqual([part.status, part.body, part.headers['content-range']], [206, '2345', 'bytes 2-5/10'])
+    assert.deepEqual([part.status, part.body, part.headers['content-range'], part.headers['x-accel-buffering']], [206, '2345', 'bytes 2-5/10', 'no'])
     assert.deepEqual([f.seen.at(-1).headers.range, f.seen.at(-1).headers['if-range']], ['bytes=2-5', '"file-1"'])
     const head = await finished(await f.open(DOWNLOAD, { method: 'HEAD' }))
     assert.deepEqual([head.status, head.body, head.headers['content-length'], f.seen.at(-1).method], [200, '', '10', 'HEAD'])
@@ -194,11 +209,10 @@ for (const kind of kinds) {
     assert.equal(await cut.ended, 'cut')
     await until(() => stalled[0].destroyed, 'the stalled upstream must close')
     // The browser stops reading.
-    const endless = []
-    answer = (_req, res) => { res.writeHead(200, streamed); const chunk = Buffer.alloc(1 << 16); const more = () => { while (!res.destroyed && res.write(chunk)); }; res.on('drain', more); endless.push(res); more() }
+    const unsent = []; answer = endless(unsent)
     const unread = await f.open()
     unread.res.pause()
-    await until(() => endless[0].destroyed, 'a download nobody reads must end')
+    await until(() => unsent[0].destroyed, 'a download nobody reads must end')
     unread.req.destroy()
     // A slow one lives on while bytes move.
     answer = (_req, res) => { res.writeHead(200, streamed); let sent = 0; const timer = setInterval(() => { res.write('.'); if (++sent === 8) { clearInterval(timer); res.end() } }, 50) }
@@ -208,7 +222,29 @@ for (const kind of kinds) {
   })
 }
 
+// The kernel buffers up to a few MiB before the guard sees a reader move, so both readers take more than that within one limit.
+const SLOW_LIMIT = 800
 for (const kind of ['shared', 'dedicated']) {
+  test(`${kind}: a steady slow reader and one that pauses and resumes keep their download, one that stays away loses it`, async t => {
+    const replies = []
+    const f = await fixture(t, kind, { reply: endless(replies), timings: { idleMs: SLOW_LIMIT } })
+    const steady = reader(t, f), pausing = reader(t, f)
+    const started = Date.now()
+    let taken = 0
+    for (let turn = 0; Date.now() - started < 4 * SLOW_LIMIT; turn++) {
+      taken += steady.take(1 << 16)
+      // Away for half the limit, then back for as long.
+      if (Math.floor((Date.now() - started) / (SLOW_LIMIT / 2)) % 2) pausing.take(Infinity)
+      await wait(5)
+    }
+    assert.ok(taken > 0); assert.equal(replies.length, 2)
+    assert.deepEqual(replies.map(reply => reply.destroyed), [false, false])
+    // Both stop reading: each is cut within two limits.
+    await wait(2 * SLOW_LIMIT)
+    await until(() => replies.every(reply => reply.destroyed), 'a reader that stays away must lose its download')
+    await until(() => !f.leases().length, 'the leases must close with their downloads')
+  })
+
   test(`${kind}: a maintenance barrier or a new route generation cuts an open download at the next recheck`, async t => {
     const f = await fixture(t, kind, { reply: held([]), timings: { recheckMs: 30 } })
     const routeFile = join(f.root, 'tenant_a.json')
