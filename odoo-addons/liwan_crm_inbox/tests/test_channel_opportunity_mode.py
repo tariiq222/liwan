@@ -109,6 +109,7 @@ class TestChannelOpportunityMode(CrmInboxCase):
         self.assertEqual(self.leads(), existing)
 
     def test_the_contact_customer_goes_on_the_new_opportunity(self):
+        self.settings_row.distribution_mode = 'manual'
         customer = self.env['liwan.customers.service']._liwan_create({'name': 'Known customer', 'phone': PHONE})
         self.env['liwan.inbox.contact.identity'].create({
             'contact_id': self.env['liwan.inbox.contact'].create({
@@ -116,7 +117,8 @@ class TestChannelOpportunityMode(CrmInboxCase):
             }).id,
             'channel_kind': 'whatsapp', 'address': WA_ID, 'company_id': self.env.company.id,
         })
-        self.assertEqual(self.receive().conversation_id.lead_id.partner_id, customer)
+        lead = self.receive().conversation_id.lead_id
+        self.assertEqual((lead.partner_id, lead.company_id, bool(lead.user_id)), (customer, self.env.company, False))
 
     def test_an_error_creating_the_opportunity_never_loses_the_message(self):
         with patch(

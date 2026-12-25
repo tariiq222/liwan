@@ -84,6 +84,8 @@ class LiwanTelephonyCall(models.Model):
     ended_at = fields.Datetime(readonly=True)
     recording_state = fields.Selection(RECORDING_STATES, default='none', required=True, readonly=True)
     anonymised_at = fields.Datetime(readonly=True, index='btree_not_null')
+    # When the retention run may next ask the agent to delete this recording; empty means now. Internal to that run.
+    recording_ask_after = fields.Datetime(readonly=True, index='btree_not_null')
     line_id = fields.Many2one('liwan.telephony.line', readonly=True, index='btree_not_null', check_company=True)
     queue_id = fields.Many2one('liwan.telephony.queue', readonly=True, index='btree_not_null', check_company=True)
     # SQL NULL means no observation; a stored zero is a measured zero-second wait.
@@ -256,11 +258,14 @@ class LiwanTelephonyCall(models.Model):
 
         It writes as the caller, so only someone who may change a call may anonymise it. The audio is the same
         person's data: the retention run deletes it from the agent once the call is finished, asked for now and again
-        until it is confirmed.
+        until it is confirmed. An earlier attempt at the recording does not hold that back.
         """
         if not self:
             return
-        self.write({'remote_number': False, 'partner_id': False, 'anonymised_at': fields.Datetime.now()})
+        self.write({
+            'remote_number': False, 'partner_id': False, 'anonymised_at': fields.Datetime.now(),
+            'recording_ask_after': False,
+        })
         self.env.ref(RETENTION_CRON)._trigger()
 
     def _liwan_link_participants(self):
