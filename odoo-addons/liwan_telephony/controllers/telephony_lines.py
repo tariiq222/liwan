@@ -414,6 +414,7 @@ class TelephonyLinesController(http.Controller):
                     provisioning = line._liwan_extract_provisioning(answer)
                     if provisioning:
                         line.write({'auth_username': provisioning['deviceUsername']})
+                        line._liwan_record_support_credentials(reset=False)
             else:
                 line._liwan_queue_agent_push()
         return dump_line_write(line, provisioning)
@@ -518,6 +519,7 @@ class TelephonyLinesController(http.Controller):
         if not provisioning:
             raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
         line.write({'auth_username': provisioning['deviceUsername']})
+        line._liwan_record_support_credentials(reset=True)
         return dump_line_write(line, provisioning)
 
     @http.route('/api/v1/telephony/extensions', type='json2', auth='user', methods=['GET'], readonly=True)

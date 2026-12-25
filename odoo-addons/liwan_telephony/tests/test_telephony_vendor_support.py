@@ -21,6 +21,7 @@ from odoo.addons.liwan_telephony.models.feature_registry import (
 
 SUPPORT_PASSWORD = 'telephony_support_pass_123'
 EXTENSIONS = '/api/v1/telephony/extensions'
+LINES = '/api/v1/telephony/lines'
 SCHEDULES = '/api/v1/telephony/report-schedules'
 SUPPORT_GROUPS = {
     'liwan_telephony.group_cap_telephony_use',
@@ -177,6 +178,32 @@ class TestTelephonyVendorSupport(LiwanTelephonyCase):
         self.assertEqual(created.status_code, 200, created.text)
         self.events_user.invalidate_recordset()
         self.assertIn(created.json()['id'], self.events_user.company_ids.ids)
+
+    def test_the_access_log_keeps_each_gateway_credential_support_is_given(self):
+        """Installing the gateway is the team's work; the customer sees who was given its credentials, and for which line."""
+        self.set_agent()
+        self.patch_agent(lambda method, url, payload, headers: {
+            'device_username': 'gw_support', 'device_password': 'one-time-password', 'sip_host': 'pbx.liwan.test', 'sip_port': 5060,
+        })
+        Audit = self.env['liwan.access.audit']
+        action = [('action', '=', 'support.line_credentials_issued')]
+        self.as_support()
+        line = self.api('POST', LINES, {'name': 'Shop gateway', 'kind': 'mobile_gateway'}).json()
+        self.assertEqual(line['provisioning']['devicePassword'], 'one-time-password')
+        rotated = self.api('POST', f"{LINES}/{line['id']}/rotate-credentials")
+        self.assertEqual(rotated.status_code, 200, rotated.text)
+        entries = Audit.search(action, order='id')
+        self.assertEqual([entry.after for entry in entries], [
+            {'line_id': line['id'], 'line': 'Shop gateway', 'reset': reset} for reset in (False, True)
+        ])
+        for entry in entries:
+            self.assertEqual((entry.actor_id, entry.target_id, entry.company_id), (self.support, self.company.id, self.company))
+            self.assertNotIn('one-time-password', str((entry.before, entry.after, entry.reason)))
+        # The customer's own manager leaves no support entry.
+        self.sign_in(self.manager, MANAGER_PASSWORD)
+        own = self.api('POST', f"{LINES}/{line['id']}/rotate-credentials")
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(Audit.search(action, order='id'), entries)
 
     def test_without_support_access_the_login_is_refused(self):
         self.set_support_access(False)
