@@ -6257,8 +6257,9 @@ class ReleaseTest(unittest.TestCase):
         self.expired()
         before, self.postgres = self.postgres, FakePostgres()
         self.postgres.identifier = before.identifier + 1
-        self.assert_nothing_is_forgotten(rf'{databases.snapshot_name("tenant_one")} \(copy_not_proven_gone: ')
-        self.assertIn(f'{databases.snapshot_name("liwan_control")} (copy_not_proven_gone: ', self.last_detail())
+        self.assert_nothing_is_forgotten(rf'{databases.snapshot_name("tenant_one")} \(the copy of tenant_one in container liwan-db-1: copy_not_proven_gone: ')
+        self.assertIn(f'{databases.snapshot_name("liwan_control")} (the copy of liwan_control in container {release.CONTROL_PROJECT}-control-db-1: '
+                      'copy_not_proven_gone: ', self.last_detail())
         self.postgres = before
         self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
         self.assertFalse(self.pool.grace.exists() or self.kept_snapshot_databases())
@@ -6489,7 +6490,7 @@ class ReleaseTest(unittest.TestCase):
         shutil.rmtree(self.paths.releases / NEW / 'deploy/stack')
         self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'failed snapshot_grace_drop_failed')
-        self.assertIn(f'{databases.snapshot_name("tenant_one")} (candidate_not_stack: ', self.last_detail())
+        self.assertIn(f'{databases.snapshot_name("tenant_one")} (the copy of tenant_one in container liwan-db-1: candidate_not_stack: ', self.last_detail())
         self.assertEqual(self.kept_snapshot_databases(), [databases.snapshot_name('tenant_one')])
         self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
 

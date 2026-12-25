@@ -2604,17 +2604,18 @@ class Releaser:
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
-            drops.append((databases.snapshot_name(item['database']),
+            container = f'{CONTROL_PROJECT}-control-db-1' if item['control'] else f'{self.config["LIWAN_RELEASE_PROJECT"]}-db-1'
+            drops.append((databases.snapshot_name(item['database']), f'the copy of {item["database"]} in container {container}: ',
                           partial(self.drop_snapshot_database, checkout, item, stores.get(CONTROL_STORE if item['control'] else TENANT_STORE))))
             if item['filestore']:
-                drops.append((item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX,
+                drops.append((item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX, '',
                               partial(databases.remove_filestore_copy, Path(item['filestore']), stores.get(FILESTORE_STORE))))
         stayed = []
-        for copy, drop in drops:
+        for copy, where, drop in drops:
             try:
                 drop()
             except (ReleaseError, CommandFailed, OSError) as error:
-                stayed.append(f'{copy} ({cause_of(error)})')
+                stayed.append(f'{copy} ({where}{cause_of(error)})')
                 if stop_at_failure:
                     stayed.append('none after it was tried, because the period has not ended')
                     break

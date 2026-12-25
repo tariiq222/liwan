@@ -467,7 +467,10 @@ Absence cannot be proven at all when the volume or the cluster is lost or was ma
 (the folder there is another one), or when the record comes from a release that kept no `stores`. When you know that the copy is gone for good, use one of these as root:
 
 - Put an empty one in its place, and the next prune or run removes it and finishes: `mkdir -p '<the .pre path the log names>'`, or
-  `CREATE DATABASE "<the liwan_pre_ name the log names>"` through `docker exec ... psql` as in the next section. After `incomplete` this is the only way, because `run.json` is never deleted by hand.
+  `CREATE DATABASE "<the liwan_pre_ name the log names>"` through `docker exec ... psql` as in the next section, in the container the log
+  names beside the copy: `<LIWAN_RELEASE_PROJECT>-db-1` for a workspace, `liwan-control-control-db-1` for `liwan_control`. In the other container it changes nothing and
+  leaves a stray database there. When the record or the run has no `stores`, an attempt does not know what the one before it dropped: put an empty one in
+  place of every copy it names, databases and folders, before you run the command again. After `incomplete`, or at the end of a rollback, this is the only way, because `run.json` is never deleted by hand.
 - Otherwise drop what is left and remove the record by hand: steps 1 to 4 of "A damaged grace record".
 
 ### A damaged grace record
