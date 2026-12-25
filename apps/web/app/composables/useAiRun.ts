@@ -1,5 +1,6 @@
 import { computed, getCurrentScope, onScopeDispose, ref, toRaw, watch } from 'vue'
 import { AiEventSchema, AiRunDetailSchema, type AiConversationMode, type AiEvent, type AiRecordRef, type Me, type AiRunMode, type AiRunDetail, type AiRunStatusValue, type AiToolRequest } from '@liwan/contracts'
+import { carriesWithheld } from '../../shared/utils/sensitiveValues'
 import { useAiStreamingRun } from './useAiConversation'
 import { EXPECTED_COMPANY_HEADER } from './useApi'
 
@@ -12,6 +13,7 @@ export type AiThreadItem =
   | ({ kind: 'confirm'; callId: string; tool: string; toolKind: 'read' | 'write_light'; input: Record<string, unknown>; state: 'pending' | 'approved' | 'rejected'; busy?: boolean } & ItemSummary)
   | ({ kind: 'draft'; callId: string; tool: string; payload: Record<string, unknown>; state: 'pending' | 'approved' | 'rejected' } & ItemSummary)
   | { kind: 'agent'; agent: string; nameAr: string; nameEn: string }
+  | { kind: 'withheld'; source: 'message' | 'tool' }
 
 export type AiLimit = 'max_tool_calls' | 'max_steps' | 'timeout' | 'messages_monthly' | 'messages_per_user' | 'assist_monthly' | 'output_tokens' | 'input_tokens' | 'balance_empty' | 'spend_ceiling' | 'consent_required' | 'tenant_key_missing'
 /** The limits that stop every new message until something changes (a new month, a top-up, a signature, a key), not just this run. */
@@ -93,6 +95,16 @@ export function applyEvent(items: AiThreadItem[], event: LocalEvent): AiThreadIt
     case 'agent': {
       if (last?.kind === 'assistant' && last.streaming) next[next.length - 1] = { ...last, streaming: false }
       next.push({ kind: 'agent', agent: event.data.agent, nameAr: event.data.name.ar, nameEn: event.data.name.en })
+      return next
+    }
+    case 'withheld': {
+      if (event.data.source === 'tool') next.push({ kind: 'withheld', source: 'tool' })
+      else {
+        // Under the message it concerns, once: a resumed run may report the same message again.
+        const after = next.findLastIndex(item => item.kind === 'user') + 1
+        const noticed = next[after]
+        if (after > 0 && !(noticed?.kind === 'withheld' && noticed.source === 'message')) next.splice(after, 0, { kind: 'withheld', source: 'message' })
+      }
       return next
     }
     case 'tool_result': {
@@ -390,7 +402,14 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
       if (signal.aborted || generation !== loadGeneration) return
       runId.value = run.run_id
       mode.value = run.mode
-      let rebuilt: AiThreadItem[] = run.messages.map(m => m.role === 'user' ? { kind: 'user', text: m.content } : { kind: 'assistant', text: m.content, records: [], streaming: false })
+      let rebuilt: AiThreadItem[] = []
+      for (const { role, content } of run.messages) {
+        if (role !== 'user') rebuilt.push({ kind: 'assistant', text: content, records: [], streaming: false })
+        else {
+          rebuilt.push({ kind: 'user', text: content })
+          if (carriesWithheld(content)) rebuilt = applyEvent(rebuilt, { event: 'withheld', data: { source: 'message' } })
+        }
+      }
       // The run detail carries the call's two sentences, null when Odoo could not build them: the card then cannot be approved.
       if (run.pending) rebuilt = applyEvent(rebuilt, { event: 'tool_request', data: run.pending })
       status.value = loadedStatus(run.status, run.pending)

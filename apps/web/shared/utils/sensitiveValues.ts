@@ -18,6 +18,13 @@ export const WITHHELD: Record<ScannedKind, string> = {
   email: '[email withheld]',
 }
 
+/** What stands where a whole sentence was withheld for a sensitive term (`server/utils/ai/sensitiveTerms.ts`). */
+export const SENTENCE_WITHHELD = '[sensitive text withheld]'
+
+const WITHHELD_FOR_GOOD = [WITHHELD.national_id, WITHHELD.iban, WITHHELD.card, SENTENCE_WITHHELD]
+/** Whether something of `text` was withheld from the assistant for good: an identity, IBAN or card number, or a sentence. */
+export const carriesWithheld = (text: string): boolean => WITHHELD_FOR_GOOD.some(marker => text.includes(marker))
+
 // Arabic-Indic and Extended Arabic-Indic digits are matched as their Latin digits: one character each, so indices stay put.
 const ARABIC_DIGITS = /[٠-٩۰-۹]/g
 const latinDigits = (text: string) => text.replace(ARABIC_DIGITS, digit => String((digit.charCodeAt(0) & 0xF)))
@@ -132,17 +139,20 @@ const PATTERNS: Pattern[] = [
 export type Span = { start: number; end: number }
 export type ScannedSpan = Span & { kind: ScannedKind }
 
-/** `text` with each span replaced by a filler of the same length (no digit, letter or @), built in one pass. */
-function masked(text: string, spans: Span[]): string {
+/** `text` with each of `spans` (ascending, non-overlapping) replaced by its `replacement`, built in one pass. */
+export function replaceSpans<S extends Span>(text: string, spans: S[], replacement: (span: S) => string): string {
   const parts: string[] = []
   let cursor = 0
   for (const span of spans) {
-    parts.push(text.slice(cursor, span.start), '\u0000'.repeat(span.end - span.start))
+    parts.push(text.slice(cursor, span.start), replacement(span))
     cursor = span.end
   }
   parts.push(text.slice(cursor))
   return parts.join('')
 }
+
+/** `text` with each span replaced by a filler of the same length (no digit, letter or @). */
+const masked = (text: string, spans: Span[]) => replaceSpans(text, spans, ({ start, end }) => '\u0000'.repeat(end - start))
 
 /** Every covered value of `text`, ascending and non-overlapping. Text inside a `skip` span (ascending) is left unscanned. */
 export function findSensitiveSpans(text: string, skip: Span[] = []): ScannedSpan[] {
@@ -169,18 +179,7 @@ export function findSensitiveSpans(text: string, skip: Span[] = []): ScannedSpan
 }
 
 /** `text` with every covered value replaced by the marker of its kind. */
-export function withholdSensitive(text: string): string {
-  const spans = findSensitiveSpans(text)
-  if (spans.length === 0) return text
-  const parts: string[] = []
-  let cursor = 0
-  for (const { start, end, kind } of spans) {
-    parts.push(text.slice(cursor, start), WITHHELD[kind])
-    cursor = end
-  }
-  parts.push(text.slice(cursor))
-  return parts.join('')
-}
+export const withholdSensitive = (text: string): string => replaceSpans(text, findSensitiveSpans(text), ({ kind }) => WITHHELD[kind])
 
 /** `transform` applied to every string of a JSON value (object keys excepted: they are field names, never data). */
 export function mapStrings<T>(value: T, transform: (text: string) => string): T {

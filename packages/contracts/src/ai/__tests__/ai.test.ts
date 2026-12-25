@@ -67,6 +67,11 @@ describe('LiwanOS AI contracts', () => {
     expect(AiDraftPayloadSchema.parse({ name: 'Portal', charter: { objectives: ['Old'], success: 'Old', scope: 'Portal' } }).charter).toEqual({ scope: 'Portal' })
   })
 
+  it('says where something was withheld from the assistant, and nothing of it', () => {
+    for (const source of ['message', 'tool']) expect(AiEventSchema.parse({ event: 'withheld', data: { source } })).toEqual({ event: 'withheld', data: { source } })
+    for (const data of [{}, { source: 'answer' }, { source: 'message', text: 'مريض' }]) expect(() => AiEventSchema.parse({ event: 'withheld', data })).toThrow()
+  })
+
   it('accepts the executing run status but keeps the done event statuses unchanged', () => {
     expect(AiRunStatusSchema.parse({ run_id: 'r_1', status: 'executing', messages: [], pending: null, company: '1', billing: 'tenant_key' }).status).toBe('executing')
     expect(() => AiEventSchema.parse({ event: 'done', data: { status: 'executing' } })).toThrow()

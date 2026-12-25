@@ -130,6 +130,35 @@ describe('outbound data policy content scan', () => {
     expect(protectText(once, KEY)).toBe(once)
   })
 
+  it('withholds a sentence with a sensitive term whole, before the values of the others, and never restores it', () => {
+    const text = `الموظف مريض وجواله 0551234567. هويته ${CITIZEN_ID}. اتصل على 0559876543`
+    expect(masked(text)).toBe('[sensitive text withheld] هويته [national_id withheld]. اتصل على [phone token]')
+    const sent = protectText(text, KEY)
+    expect(restoreText(sent, KEY)).toBe('[sensitive text withheld] هويته [national_id withheld]. اتصل على 0559876543')
+    expect(protectText(sent, KEY)).toBe(sent)
+    expect(protectValue({ items: [{ id: 7, note: 'لديه إعاقة', name: 'أحمد' }] }, KEY)).toEqual({ items: [{ id: 7, note: '[sensitive text withheld]', name: 'أحمد' }] })
+  })
+
+  it('reads no sensitive term in a token it issued, only in one it did not', () => {
+    // A payload is random letters: this number's token holds a short term that stands as a word.
+    const token = protectText('+966500000592', KEY)
+    expect(token).toContain('8Hiv-')
+    expect(protectText(`اتصل على ${token}`, KEY)).toBe(`اتصل على ${token}`)
+    expect(protectText(`اتصل على ${token}`, OTHER_KEY)).toBe('[sensitive text withheld]')
+  })
+
+  it('withholds a sentence whose term is glued to an email by an invisible mark', () => {
+    const sent = protectText('cancer\u200fahmed@example.sa. العقد جاهز', KEY)
+    expect(sent).toBe('[sensitive text withheld] العقد جاهز')
+    expect(protectText(sent, KEY)).toBe(sent)
+  })
+
+  it('protects 200 KB of sentences in linear time', () => {
+    const started = performance.now()
+    protectText('الموظف مريض اليوم. اتصل على 0551234567 غدا. '.repeat(4_500), KEY)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
   it('restores the longest email the scan takes', () => {
     const email = `${'ب'.repeat(64)}@${Array.from({ length: 9 }, () => 'ج'.repeat(25)).join('.')}.السعودية`
     expect(restoreText(protectText(email, KEY), KEY)).toBe(email)

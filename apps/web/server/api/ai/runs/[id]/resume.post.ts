@@ -1,6 +1,6 @@
 import { createEventStream, getRouterParam } from 'h3'
 import { AiApprovedDraftSchema, AiRunStatusSchema } from '@liwan/contracts'
-import { audit, auditFailedEvent, doneEvent, executeTool, needsApproval, relay, resumeFailedEvent, settle, tryAudit } from '../../../../utils/ai/pump'
+import { audit, auditFailedEvent, doneEvent, executeTool, needsApproval, relay, resumeFailedEvent, settle, tryAudit, withheldEvents, type StreamEvent } from '../../../../utils/ai/pump'
 import { logFailure, serviceFetch } from '../../../../utils/ai/upstream'
 import { assertRunnable, runPolicy } from '../../../../utils/ai/policy'
 import { protectValue, restoreValue } from '../../../../utils/ai/outbound'
@@ -77,7 +77,7 @@ export default defineEventHandler(async (event) => {
   // Once a write_light call is claimed it is executed and resumed whatever the browser does (signal `null` shields those calls).
   let shield: null | undefined
   let wroteAlready = false
-  let toolResultEvent: { event: string; data: string } | null = null
+  const preface: StreamEvent[] = []
   if (pending.kind === 'read' && body.decision === 'rejected') {
     // Only a read the administrator set to approval waits for the user; a stalled plain read can only be retried.
     if (!needsApproval(session, pending)) throw conflict('a read tool can only be retried')
@@ -88,7 +88,7 @@ export default defineEventHandler(async (event) => {
     // The session switched to another company after this request pinned the run's one: Odoo read nothing, and nothing was
     // claimed, so the run is not resumed; the read stays pending for the user to retry in the run's company.
     if (!executed.ok && executed.error.code === CONTEXT_CHANGED) throw createError({ statusCode: 409, data: executed.error })
-    toolResultEvent = { event: 'tool_result', data: JSON.stringify({ call_id: pending.call_id, tool: pending.tool, kind: 'read', ok: executed.ok }) }
+    preface.push({ event: 'tool_result', data: JSON.stringify({ call_id: pending.call_id, tool: pending.tool, kind: 'read', ok: executed.ok }) })
     result = executed
   } else if (body.decision === 'rejected') {
     result = { ok: false, decision: 'rejected' }
@@ -138,13 +138,15 @@ export default defineEventHandler(async (event) => {
   let response: Response
   try {
     // A submitted draft leaves under the outbound data policy (spec 2026-11-04 §6.12); tool results were protected when built.
-    response = await serviceFetch(event, 'POST', `${path}/resume`, session.owner, { call_id: body.call_id, result: protectValue(result, session.tokenKey), policy }, shield)
+    const outbound = protectValue(result, session.tokenKey)
+    preface.push(...withheldEvents('tool', outbound))
+    response = await serviceFetch(event, 'POST', `${path}/resume`, session.owner, { call_id: body.call_id, result: outbound, policy }, shield)
     if (wroteAlready && !response.ok) throw new Error('the service refused the resume')
   } catch (error) {
     // The write already happened: the browser is told so (a 200 stream), not left to think nothing was done.
     if (!wroteAlready) throw error
     logFailure('resume after the write failed', error)
-    return settle(createEventStream(event), [...(auditFailed ? [auditFailedEvent()] : []), resumeFailedEvent(), doneEvent('failed')])
+    return settle(createEventStream(event), [...preface, ...(auditFailed ? [auditFailedEvent()] : []), resumeFailedEvent(), doneEvent('failed')])
   }
-  return relay(event, session, createEventStream(event), response, { runId: id, auditFailed, shielded: wroteAlready, preface: toolResultEvent ?? undefined })
+  return relay(event, session, createEventStream(event), response, { runId: id, auditFailed, shielded: wroteAlready, preface })
 })
