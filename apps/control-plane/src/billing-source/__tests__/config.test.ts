@@ -43,6 +43,17 @@ describe('billingSourceConfig', () => {
     for (const value of ['59', '3601', '0', '-5', '1.5', 'abc', ' 300']) expect(failure({ ...ON, LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC: value })).toMatch(/^LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC must be an integer from 60 to 3600/)
     for (const value of ['4', '1441', 'x']) expect(failure({ ...ON, LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN: value })).toMatch(/^LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN must be an integer from 5 to 1440/)
   })
+  it('reads the paid-invoices cutoff as an instant, and leaves its absence to requireInvoiceCutoff', () => {
+    expect(config({ ...ON, LIWAN_BILLING_SOURCE_INVOICES_FROM: '2026-12-24T00:00:00Z' })).toMatchObject({ invoicesFrom: new Date('2026-12-24T00:00:00Z') })
+    for (const value of [undefined, '']) expect(config({ ...ON, LIWAN_BILLING_SOURCE_INVOICES_FROM: value })).not.toHaveProperty('invoicesFrom')
+  })
+  it('refuses a cutoff that is not a real UTC timestamp, naming the variable and never the value', () => {
+    for (const value of ['2026-12-24', '2026-12-24T00:00:00', '2026-12-24T00:00:00+03:00', '2026-02-30T00:00:00Z', '2026-12-24T25:00:00Z', ' 2026-12-24T00:00:00Z', 'yesterday']) {
+      const message = failure({ ...ON, LIWAN_BILLING_SOURCE_INVOICES_FROM: value })
+      expect(message).toMatch(/^LIWAN_BILLING_SOURCE_INVOICES_FROM must be a real UTC timestamp/)
+      expect(message).not.toContain(value)
+    }
+  })
   it('requires the source URL, and the mapping when a key is set', () => {
     expect(failure({ LIWAN_BILLING_SOURCE_MAPPING: MAPPING_PATH })).toMatch(/^LIWAN_SOURCE_URL is required/)
     expect(failure({ LIWAN_SOURCE_URL: SOURCE, LIWAN_BILLING_SOURCE_KEY: KEY })).toMatch(/^LIWAN_BILLING_SOURCE_MAPPING is required/)

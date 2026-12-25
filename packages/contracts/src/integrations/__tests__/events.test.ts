@@ -193,7 +193,7 @@ describe('integration keys', () => {
   it('lists exactly the v1 scopes of the spec and one browser-safe scope', () => {
     expect(IntegrationKeyScopeSchema.options).toEqual([
       'crm.leads.create', 'helpdesk.tickets.create', 'subscriptions.read', 'subscriptions.delivery.write',
-      'subscriptions.usage.write', 'crm.leads.reference.write',
+      'subscriptions.usage.write', 'crm.leads.reference.write', 'finance.paid_invoices.read',
     ])
     expect(BROWSER_SAFE_SCOPES).toEqual(['crm.leads.create'])
   })

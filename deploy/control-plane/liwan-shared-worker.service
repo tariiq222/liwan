@@ -24,6 +24,9 @@
 # names that socket. The two purges that need the network (off-site backups, the telephony
 # cell) run through liwan-effect-network.socket instead (see liwan-effect-network@.service,
 # no docker, its own secrets); LIWAN_EFFECT_NETWORK_SOCKET below names that socket.
+# A workspace's on-demand backup runs through liwan-tenant-backup-now.socket (see
+# liwan-tenant-backup-now@.service, installed with the scheduled backup, not with these
+# five); LIWAN_BACKUP_SOCKET below names that socket.
 #
 # Prerequisites this unit does not create:
 #   * a `liwan-worker` account that is NOT a member of the docker group (never root);
@@ -55,8 +58,8 @@
 [Unit]
 Description=Liwan shared control-plane worker (commercial scheduler)
 Documentation=file:///opt/liwan/current/docs/operations/saas-commercial-runbook.md
-After=network-online.target liwan-effect.socket liwan-effect-network.socket
-Wants=network-online.target liwan-effect-network.socket
+After=network-online.target liwan-effect.socket liwan-effect-network.socket liwan-tenant-backup-now.socket
+Wants=network-online.target liwan-effect-network.socket liwan-tenant-backup-now.socket
 Requires=liwan-effect.socket
 RequiresMountsFor=/var/lib/liwan-release
 ConditionPathExists=/var/lib/liwan-release/worker-permit
@@ -69,6 +72,7 @@ WorkingDirectory=/opt/liwan/current
 EnvironmentFile=/etc/liwan/shared-worker.env
 Environment=LIWAN_EFFECT_SOCKET=/run/liwan-effect.sock
 Environment=LIWAN_EFFECT_NETWORK_SOCKET=/run/liwan-effect-network.sock
+Environment=LIWAN_BACKUP_SOCKET=/run/liwan-tenant-backup-now.sock
 UnsetEnvironment=LIWAN_LOCAL_WORKER_PERMIT
 # run-shared-worker.sh refuses to start unless LIWAN_TENANCY_MODE=shared and both
 # shared paths are set, then execs `node --import tsx src/shared-worker-main.ts` in the

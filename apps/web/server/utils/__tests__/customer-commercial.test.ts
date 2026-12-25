@@ -86,6 +86,14 @@ describe('customer commercial BFF', () => {
     vi.mocked($fetch).mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode }))
     await expect(customerPrincipal({} as never, config)).rejects.toMatchObject({ statusCode: 401, data: { code: 'unauthorized' } })
   })
+  it.each([
+    ['demo_expired', 403, 'demo_expired'],
+    ['tenant_suspended', 401, 'unauthorized'],
+  ])('answers a 403 %s principal refusal with %s %s', async (refusal, statusCode, code) => {
+    setup()
+    vi.mocked($fetch).mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 403, data: { code: refusal } }))
+    await expect(customerPrincipal({} as never, config)).rejects.toMatchObject({ statusCode, data: { code } })
+  })
   it('is 404 when disabled and never calls upstream', async () => {
     const raw = setup({ cfg: { customerCommercialEnabled: false } })
     expect(customerCommercialEnabled({ customerCommercialEnabled: 'false' })).toBe(false)
@@ -118,6 +126,15 @@ describe('customer commercial BFF', () => {
     await forwardCustomerRequest({} as never)
     expect(raw).toHaveBeenCalledOnce()
   })
+  it.each([
+    ['GET', 'subscription', undefined],
+    ['POST', 'quotes', '{}'],
+  ] as const)('answers 404 to %s %s inside a demo workspace, before anything reaches the control plane', async (method, rest, body) => {
+    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 404, data: { code: 'not_found' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
   it('does not forward commercial writes by a read-only account', async () => {
     const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/orders/abc/payment-attempts', body: '{}' })
     vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
@@ -134,7 +151,7 @@ describe('customer commercial BFF', () => {
     expect(raw).toHaveBeenCalledOnce()
   })
   it('keeps the control-plane refusal code on a 409', async () => {
-    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial', method: 'POST', body: '{"plan_id":"p"}' })
+    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial/convert', method: 'POST', body: '{"plan_id":"p"}' })
     raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 409, data: { code: 'tenant_upgrade_required', message: 'tenant needs an upgrade' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 409, data: { code: 'tenant_upgrade_required' } })
   })
@@ -176,7 +193,10 @@ describe('customer commercial BFF', () => {
   it('only forwards the documented customer routes', () => {
     expect(customerRoute('GET', 'subscription')?.upstream).toBe('/v1/customer/subscription')
     expect(customerRoute('POST', 'preview')).toEqual({ upstream: '/v1/customer/preview', needs: 'subscription.read' })
-    expect(customerRoute('POST', 'trial')).toEqual({ upstream: '/v1/customer/trial', needs: 'subscription.manage' })
+    // A customer never starts a trial: the Liwan team opens it from the vendor side.
+    expect(customerRoute('POST', 'trial')).toBeNull()
+    expect(customerRoute('POST', 'trial/retry')).toEqual({ upstream: '/v1/customer/trial/retry', needs: 'subscription.manage' })
+    expect(customerRoute('GET', 'trial/end-preview')).toEqual({ upstream: '/v1/customer/trial/end-preview', needs: 'subscription.read' })
     expect(customerRoute('POST', 'trial/convert')).toEqual({ upstream: '/v1/customer/trial/convert', needs: 'subscription.manage' })
     expect(customerRoute('POST', 'orders/abc/payment-attempts')?.needs).toBe('subscription.manage')
     expect(customerRoute('POST', 'orders/abc/cancel')?.needs).toBe('subscription.manage')

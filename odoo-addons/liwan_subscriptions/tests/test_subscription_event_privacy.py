@@ -11,7 +11,7 @@ from .common import SubscriptionEventsCase
 from odoo.addons.liwan_customers.models.privacy_hooks import is_erased
 from odoo.addons.liwan_integrations_sa.models.integration_event import without_personal
 
-LINK = Path(__file__).resolve().parents[1] / 'migrations' / '19.0.1.2.0' / 'post-link-subscription-events.py'
+LINK = Path(__file__).resolve().parents[1] / 'migrations' / '19.0.1.3.0' / 'post-link-subscription-events.py'
 EVENT_KEY = 'integration_events'
 PORTAL = 'https://billing.example.sa/t/portal-token-1'
 
@@ -53,7 +53,7 @@ class TestSubscriptionEventPrivacy(SubscriptionEventsCase):
         for event in events:
             self.assertEqual([value for value in self.originals if value in event.body], [], event.event_type)
 
-    def migrate(self, version='19.0.1.1.0'):
+    def migrate(self, version='19.0.1.2.0'):
         spec = importlib.util.spec_from_file_location('link_subscription_events', LINK)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

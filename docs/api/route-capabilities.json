@@ -865,6 +865,22 @@
       "handler": "delete_stakeholder",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.quotations.manage",
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "clear_terms",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/tasks/{task_id}/attachments/{attachment_id}": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -6245,6 +6261,18 @@
       "handler": "get_working_hours",
       "no_capability_reason": null
     },
+    "GET /api/v1/integration/finance/paid-invoices": {
+      "addon": "liwan_finance",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "pull_paid_invoices",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope finance.paid_invoices.read, run as the machine identity with ACL rows only (no sudo), feature-gated on finance.enabled, every refusal the single 404. A machine holds no session capability. It returns the stored paid-invoice announcements a receiver repairs lost finance.invoice.paid events with."
+    },
     "GET /api/v1/integration/subscriptions": {
       "addon": "liwan_subscriptions",
       "auth": "integration_key",
@@ -7985,6 +8013,22 @@
       "handler": "order_pdf",
       "no_capability_reason": null
     },
+    "GET /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "get_terms",
+      "no_capability_reason": null
+    },
     "GET /api/v1/sales/reports/breakdown": {
       "addon": "liwan_sales",
       "auth": "user",
@@ -8239,6 +8283,38 @@
         "subscriptions.enabled"
       ],
       "handler": "get_subscription",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}/contract": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "get_contract",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}/contract/pdf": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "contract_pdf",
       "no_capability_reason": null
     },
     "GET /api/v1/subscriptions/{subscription_id}/log": {
@@ -14918,7 +14994,7 @@
       "addon": "liwan_hr",
       "auth": "user",
       "capability_keys": [
-        "hr.leave.approve"
+        "hr.leave.read"
       ],
       "capability_match": "all",
       "capability_source": "body",
@@ -14975,7 +15051,7 @@
       "addon": "liwan_hr",
       "auth": "user",
       "capability_keys": [
-        "hr.leave.approve"
+        "hr.leave.read"
       ],
       "capability_match": "all",
       "capability_source": "body",
@@ -18879,6 +18955,22 @@
         "pmo.enabled"
       ],
       "handler": "reorder_stages",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.quotations.manage",
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "set_terms",
       "no_capability_reason": null
     },
     "PUT /api/v1/setup/progress": {

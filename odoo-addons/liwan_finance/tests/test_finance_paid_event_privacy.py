@@ -13,7 +13,7 @@ from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
 from odoo.addons.liwan_integrations_sa.models.integration_event import without_personal
 
 FIXTURES = Path(__file__).resolve().parents[3] / 'packages' / 'contracts' / 'fixtures' / 'events'
-LINK = '19.0.1.28.0/post-link-paid-events.py'
+LINK = '19.0.1.29.0/post-link-paid-events.py'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -25,6 +25,9 @@ class TestFinancePaidEventPrivacy(PaidEventMixin, LiwanFinanceWriteCase):
         self.settle(self.make_move(partner=partner))
         return self.events() - known
 
+    def invoice_of(self, event):
+        return self.env['account.move'].browse(self.data_of(event)['invoice_id'])
+
     def erase(self, partner):
         counts = self.env['liwan.customers.privacy.hooks']._liwan_subject_erase(partner)
         self.env.invalidate_all()
@@ -35,7 +38,7 @@ class TestFinancePaidEventPrivacy(PaidEventMixin, LiwanFinanceWriteCase):
         event.write({'partner_ids': [Command.clear()], 'redacted_at': False, **values})
 
     def migrate(self):
-        self.run_migration(LINK, version='19.0.1.27.0')
+        self.run_migration(LINK, version='19.0.1.28.0')
 
     def test_the_event_names_the_commercial_party_whose_reference_it_carries(self):
         contact = self.env['res.partner'].create({'name': 'Buyer', 'parent_id': self.customer.id, 'ref': 'NOT-SENT'})
@@ -47,7 +50,9 @@ class TestFinancePaidEventPrivacy(PaidEventMixin, LiwanFinanceWriteCase):
         event = self.paid()
         before = json.loads(event.body)
         self.assertEqual(before['data']['customer_external_ref'], CUSTOMER_REF)
-        self.assertEqual(self.erase(self.customer)['integration_events'], 1)
+        counts = self.erase(self.customer)
+        self.assertEqual((counts['integration_events'], counts['finance_paid_announcements']), (1, 1))
+        self.assertFalse(self.announcements(self.invoice_of(event)))
         self.assertTrue(event.redacted_at)
         self.assertNotIn(CUSTOMER_REF, event.body)
         self.assertEqual(json.loads(event.body), {**before, 'data': {**before['data'], 'customer_external_ref': None}})
@@ -66,9 +71,28 @@ class TestFinancePaidEventPrivacy(PaidEventMixin, LiwanFinanceWriteCase):
         event = self.paid(contact)
         body = event.body
         self.unlink_from_customer(event)
+        # An invoice paid before the announcements were stored has none.
+        self.announcements(self.invoice_of(event)).unlink()
         self.migrate()
         self.assertEqual((event.partner_ids, event.redacted_at, event.body), (self.customer, False, body))
         self.erase(self.customer)
+        self.assertNotIn(CUSTOMER_REF, event.body)
+
+    def test_the_upgrade_links_the_party_of_the_announcement_when_the_invoice_names_another_one_by_now(self):
+        other = self.env['res.partner'].create({'name': 'Later Customer', 'ref': 'CUST-LATER', 'liwan_party': True})
+        move = self.make_move(lines=[self.line(self.crm, 1, price_unit=0)])
+        event = self.only_event()
+        move.button_draft()
+        move.partner_id = other
+        move.action_post()
+        self.assertEqual(self.only_event(), event)
+        self.assertEqual(move.commercial_partner_id, other)
+        self.unlink_from_customer(event)
+        self.migrate()
+        self.assertEqual((event.partner_ids, event.redacted_at), (self.customer, False))
+        self.assertEqual(self.erase(other)['integration_events'], 0)
+        self.assertEqual(self.data_of(event)['customer_external_ref'], CUSTOMER_REF)
+        self.assertEqual(self.erase(self.customer)['integration_events'], 1)
         self.assertNotIn(CUSTOMER_REF, event.body)
 
     def test_the_upgrade_redacts_an_event_whose_invoice_is_gone(self):

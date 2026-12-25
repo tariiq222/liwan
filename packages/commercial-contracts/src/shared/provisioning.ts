@@ -28,6 +28,8 @@ const common = { schemaVersion: z.literal(1), requestId: z.uuid(), binding: tena
 export const sharedJobSchema = z.discriminatedUnion('operation', [
   z.strictObject({ ...common, operation: z.literal('provision'), catalog: z.strictObject({ version: label, tier: label, sourceSha256: digest }), policy: sharedPolicySchema }),
   z.strictObject({ ...common, operation: z.literal('backup') }),
+  // A workspace's scheduled capture run now, asked for on the platform API. It has no artifact the control plane records.
+  z.strictObject({ ...common, operation: z.literal('capture') }),
   z.strictObject({ ...common, operation: z.literal('restore'), backup: sharedBackupSchema, approvalId: z.uuid() }),
 ])
 export type SharedJob = z.infer<typeof sharedJobSchema>
@@ -76,7 +78,7 @@ export const sharedJournalSchema = z.strictObject({
   stage: z.enum(['prepared', 'started', 'verified', 'needs_intervention', 'waiting_commercial_reconcile']),
 })
 export const sharedReceiptSchema = z.strictObject({
-  schemaVersion: z.literal(1), operation: z.enum(['provision', 'backup', 'restore']),
+  schemaVersion: z.literal(1), operation: z.enum(['provision', 'backup', 'capture', 'restore']),
   binding: tenantBindingSchema, businessKey: z.string().min(1).max(256), payloadDigest: digest,
   attemptId: z.uuid(), sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), status: z.literal('verified'),
 })

@@ -7,6 +7,7 @@ import { enqueueOutbox } from './outbox.js'
 import { OPEN_DELETION_STATES, tenantDeletionOf } from './tenant-deletion-read.js'
 import { deletionHoldProvider } from '../entitlements/providers.js'
 import type { DeletionWho } from '../entitlements/deletion-holds.js'
+import { disabledRouteRefusal } from '../entitlements/source.js'
 
 export const TENANT_DELETION_NOTICE_KIND = 'tenant_deletion.notice'
 /** The emailed code works this long, for this many wrong tries, and once. */
@@ -47,7 +48,8 @@ async function assertCodeBudget(client: PoolClient, customerId: string) {
 /**
  * Step 1: opens the request (or sends a fresh code for the one still waiting) and mails the code to the address on record of the
  * customer's first manager, never to an address from the request. Nothing is deleted and no clock starts. A request that already
- * has its clock running (confirmed or due) is refused with `deletion_pending`.
+ * has its clock running (confirmed or due) is refused with `deletion_pending`. A workspace whose route here is disabled is refused too, as the
+ * customer's routes already do: nothing here could delete it, and an open request keeps a workspace that was handed over from coming back.
  */
 export async function requestDeletion(pool: Pool, input: Who & { customer_id: string; secret: string }): Promise<TenantDeletion> {
   await transaction(pool, async client => {
@@ -56,6 +58,9 @@ export async function requestDeletion(pool: Pool, input: Who & { customer_id: st
     if (!customer) throw new CommercialHttpError('not_found', 404)
     if (!customer.tenant_id) throw new CommercialHttpError('no_workspace', 409)
     if ((await client.query(`SELECT 1 FROM tenants t LEFT JOIN shared_registry_bindings b ON b.control_tenant_id=t.id WHERE t.id=$1 AND (t.status IN ('deleting','deleted') OR b.retired)`, [customer.tenant_id])).rowCount) throw new CommercialHttpError('tenant_retired', 409)
+    await client.query('SELECT 1 FROM tenants WHERE id=$1 FOR SHARE', [customer.tenant_id])
+    const refusal = await disabledRouteRefusal(client, customer.tenant_id)
+    if (refusal) throw new CommercialHttpError(refusal, 409)
     if (!customer.admin_login) throw new CommercialHttpError('no_manager_address', 409)
     const open = await openRequest(client, input.customer_id)
     if (open && open.state !== 'requested') throw new CommercialHttpError('deletion_pending', 409)

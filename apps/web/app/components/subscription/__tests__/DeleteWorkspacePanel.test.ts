@@ -44,6 +44,17 @@ describe('DeleteWorkspacePanel', () => {
     expect(html).toContain('data-testid="withdraw-deletion"')
     expect(html).toContain(messages['subscription.deletion.withdrawNote'])
   })
+  it('says what outlives the deletion, the update snapshot first, before confirming and while scheduled', async () => {
+    // The rendered markup escapes apostrophes, so the account sentence is matched from after its one.
+    const snapshot = messages['subscription.deletion.snapshotCopy']!
+    const account = messages['subscription.deletion.accountBackups']!.split("'s ")[1]!
+    for (const deletion of [null, requested, confirmed]) {
+      const html = await render({ deletion })
+      expect(html).toContain(snapshot)
+      expect(html).toContain(account)
+      expect(html.indexOf(snapshot)).toBeLessThan(html.indexOf(account))
+    }
+  })
   it('shows the final hold with its end date and time, says the workspace still works and offers to withdraw', async () => {
     const html = await render({ deletion: { ...confirmed, state: 'due', hold_until: '2027-02-21T09:05:00.000Z', can_withdraw: true } })
     expect(html).toContain('data-testid="deletion-hold"')
@@ -76,6 +87,20 @@ describe('DeleteWorkspacePanel', () => {
 })
 
 describe('deletion copy', () => {
+  it('pins what outlives the deletion in both locales, with no period', () => {
+    expect(locale('ar').snapshotCopy).toBe('عند تحديث النظام قد تُؤخذ نسخة كاملة مؤقتة من مساحة العمل وتبقى فترة بعد التحديث. إن حُذفت المساحة والنسخة قائمة، تُزال النسخة مع التحديث التالي أو عند التنظيف، لا لحظة الحذف.')
+    expect(locale('en').snapshotCopy).toBe('When we update the system, a temporary full copy of the workspace may be made and kept for a while after the update. If the workspace is deleted while that copy exists, the copy is removed at the next update or clean-up, not at the moment of deletion.')
+    expect(locale('ar').accountBackups).toBe('أما سجلات حسابك في نظامنا فقد تبقى في نسخه الاحتياطية الداخلية بعد إزالتها منه، إلى أن تنتهي صلاحية تلك النسخ وفق جدول الاحتفاظ لدينا، وقد تبقى كذلك في نسخة التحديث المؤقتة حتى التحديث التالي أو التنظيف. ونسخ سجلات الحساب هذه ليس فيها شيء من محتوى مساحة العمل.')
+    expect(locale('en').accountBackups).toBe('Our system\'s internal backups may still hold your account records after we remove them from it, until those backups expire under our retention schedule; a temporary update copy may also hold them until the next update or clean-up. The copies of these account records hold none of your workspace content.')
+    for (const lang of ['ar', 'en'] as const)
+      for (const key of ['snapshotCopy', 'accountBackups']) expect(locale(lang)[key]).not.toMatch(/[0-9٠-٩]/)
+  })
+  it('does not say that all the data and backups are deleted', () => {
+    for (const lang of ['ar', 'en'] as const) expect(locale(lang).deletes).not.toMatch(/\ball\b|جميع/i)
+  })
+  it('does not say that deleting the workspace removes everything', () => {
+    for (const lang of ['ar', 'en'] as const) expect(locale(lang).intro).not.toMatch(/everything|كل ما/i)
+  })
   it('keeps the same keys in Arabic and English and names every refusal the control plane answers', () => {
     const keys = (value: Record<string, unknown>, prefix = ''): string[] => Object.entries(value).flatMap(([k, v]) => typeof v === 'object' ? keys(v as Record<string, unknown>, `${prefix}${k}.`) : [`${prefix}${k}`])
     expect(keys(locale('ar')).sort()).toEqual(keys(locale('en')).sort())

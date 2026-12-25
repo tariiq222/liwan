@@ -9,6 +9,16 @@ export class BillingUnsettled extends Error {
 
 const unsettled = (code: BillingUnsettledCode, message: string): never => { throw new BillingUnsettled(code, message) }
 
+/** What the operator has to settle first, for the message of the refusal; empty when the state in it says everything. */
+function unsettledCause(subscription: Record<string, any>): string {
+  if (subscription.manual_suspension) return ': suspended by the vendor, run resume first'
+  if (subscription.state === 'past_due') return ': an invoice is overdue'
+  if (subscription.state === 'suspended') return ': an overdue invoice must be settled first'
+  if (subscription.cancel_requested_at) return ': a cancellation is pending'
+  if (subscription.target_revision_id) return ': a change or checkout is not applied yet'
+  return ''
+}
+
 /**
  * The one definition of "billing has nothing of its own unsettled", for the writers that take a tenant out of billing's hands
  * (`handOver` to the billing source, a manual grant). Locks the tenant's subscription `FOR SHARE` and returns it, or `undefined`
@@ -16,16 +26,18 @@ const unsettled = (code: BillingUnsettledCode, message: string): never => { thro
  * cancellation or a change pending or a trial still running, holds a free-base lock, has an order that is unapplied, or
  * has money in flight: a bank transfer awaiting review, an invoice still open (issued), a credit note
  * not refunded yet. A credit-pending invoice is terminal, so it settles with its refunded credit note. With `moneyAllowed: false` (the zero-total switch) any order that took or needs payment refuses too;
- * with `true` a settled, applied paid order is history, while an order awaiting payment or a refund is not.
+ * with `true` a settled, applied paid order is history, while an order awaiting payment or a refund is not. `trialEnds` is for
+ * the manual grant alone, which ends the trial itself (`endTrialInPlace`): a running trial then counts as settled, whatever its date.
  */
-export async function assertBillingSettled(client: Pick<PoolClient, 'query'>, tenantId: string, input: { moneyAllowed: boolean }): Promise<Record<string, any> | undefined> {
+export async function assertBillingSettled(client: Pick<PoolClient, 'query'>, tenantId: string, input: { moneyAllowed: boolean; trialEnds?: boolean }): Promise<Record<string, any> | undefined> {
   const subscription = (await client.query('SELECT * FROM subscriptions WHERE tenant_id=$1 FOR SHARE', [tenantId])).rows[0]
   if (!subscription) return undefined
-  const clean = subscription.state === 'active' && !subscription.manual_suspension && !subscription.cancel_requested_at
-    && !subscription.target_revision_id && !(subscription.trial_ends_at && subscription.trial_ends_at > new Date())
-  if (!clean) return unsettled('subscription_not_settled', `the billing subscription is not settled (${subscription.state})`)
+  const trialSettled = input.trialEnds || (subscription.state !== 'trialing' && !(subscription.trial_ends_at && subscription.trial_ends_at > new Date()))
+  const clean = ['active', 'trialing'].includes(subscription.state) && trialSettled && !subscription.manual_suspension
+    && !subscription.cancel_requested_at && !subscription.target_revision_id
+  if (!clean) return unsettled('subscription_not_settled', `the billing subscription is not settled (${subscription.state})${unsettledCause(subscription)}`)
   if ((await client.query(`SELECT ${holdsFreeBaseLockSql('s')} AS locked FROM subscriptions s WHERE s.id=$1`, [subscription.id])).rows[0].locked)
-    return unsettled('free_base_lock_open', 'the billing subscription has a free-base lock open')
+    return unsettled('free_base_lock_open', 'the billing subscription has a free-base lock open: it settles by itself, run the command again in a few minutes')
   const unpaid = input.moneyAllowed ? "payment_state IN ('awaiting_payment','refund_pending')" : "payment_state<>'not_required'"
   const orders = await client.query(`SELECT 1 FROM orders WHERE subscription_id=$1 AND NOT cancelled AND (fulfillment_state<>'applied' OR ${unpaid}) FOR SHARE`, [subscription.id])
   if (orders.rowCount) return unsettled('order_open', 'the billing subscription has an order that is not settled')

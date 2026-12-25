@@ -26,7 +26,7 @@ suite('billing source pull: rows an event stored below the cursor', () => {
   })
   beforeEach(async () => {
     await pool.query('TRUNCATE billing_source_issues, billing_source_subscriptions CASCADE')
-    await pool.query('UPDATE billing_source_pull_state SET cursor_updated_at=$1, last_success_started_at=NULL, last_success_at=NULL, last_attempt_at=NULL, consecutive_failures=0, last_error=NULL', [CURSOR])
+    await pool.query('UPDATE billing_source_pull_state SET cursor_at=$1, last_success_started_at=NULL, last_success_at=NULL, last_attempt_at=NULL, consecutive_failures=0, last_error=NULL WHERE feed=\'subscriptions\'', [CURSOR])
   })
   afterAll(async () => { await pool.end() })
 
@@ -62,7 +62,7 @@ suite('billing source pull: rows an event stored below the cursor', () => {
     expect(client.pullPage.mock.calls[0]![0].updatedSince).toBe('2026-12-20T07:50:00.000Z')
     expect(await tenantStatus(tenantId)).toBe('suspended')
     expect((await pool.query('SELECT hold,pull_seen_revision FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0]).toEqual({ hold: null, pull_seen_revision: 2 })
-    expect((await pool.query('SELECT cursor_updated_at FROM billing_source_pull_state')).rows[0].cursor_updated_at).toBe(CURSOR)
+    expect((await pool.query("SELECT cursor_at FROM billing_source_pull_state WHERE feed='subscriptions'")).rows[0].cursor_at).toBe(CURSOR)
   })
 
   it('also reaches back to a suspended row with no hold, such as one under a live manual activation', async () => {

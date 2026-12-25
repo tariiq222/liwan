@@ -10,6 +10,9 @@ import { operationCancel } from './operation-cancel.js'
 import { operationRetry } from './operation-retry.js'
 import { resume } from './resume.js'
 import { suspend } from './suspend.js'
+import { tenantAdopt } from './tenant-adopt.js'
+import { tenantExport } from './tenant-export.js'
+import { tenantHosting } from './tenant-hosting.js'
 
 /** The break-glass commands of `admin.ts`, by the name typed after `admin --`. */
 export const commands: Record<string, CliCommand> = {
@@ -24,4 +27,7 @@ export const commands: Record<string, CliCommand> = {
   'billing-source-activate': billingSourceActivate,
   'billing-source-deactivate': billingSourceDeactivate,
   'entitlement-grant': entitlementGrant,
+  'tenant-export': tenantExport,
+  'tenant-adopt': tenantAdopt,
+  'tenant-hosting': tenantHosting,
 }

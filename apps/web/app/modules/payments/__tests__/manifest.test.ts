@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import manifest from '../manifest'
 import { appManifests, manifestForPath, settingsPartForPath } from '../../manifests'
 import { featureForPath } from '../../registry'
-import { canReachPath, firstAllowedPath, requiredCapabilityForPath } from '../../../utils/accessPolicy'
+import { canReach, canReachPath, canView, firstAllowedPath, planDenialCode, requiredCapabilityForPath } from '../../../utils/accessPolicy'
 import { visibleSettingsPages } from '../../../composables/nav/shellModules'
 
 const MANAGE = 'payments.providers.manage'
@@ -27,9 +27,19 @@ describe('payments manifest', () => {
     expect(canReachPath({ ...admin, platform: { readable_features: ['hr.enabled'], writable_features: [] } }, '/settings/apps/payments')).toBe(false)
   })
 
-  it('closes the page to a tenant that can only read the feature, because managing keys is a write', () => {
-    const readOnly = { ...admin, platform: { readable_features: ['payments.enabled'], writable_features: [] } }
-    expect(canReachPath(readOnly, '/settings/apps/payments')).toBe(false)
+  it.each([false, true])('opens the page read-only to a tenant that can only read the feature (demo %s)', (is_demo) => {
+    const readOnly = { ...admin, platform: { readable_features: ['payments.enabled'], writable_features: [], is_demo } }
+    expect(canReachPath(readOnly, '/settings/apps/payments')).toBe(true)
+    expect(planDenialCode(readOnly, '/settings/apps/payments')).toBeNull()
+    expect(visibleSettingsPages(readOnly).map(({ page }) => page.id)).toContain('payments')
+    expect(canView(readOnly, MANAGE)).toBe(true)
+    // Connecting and saving a gateway still need the feature writable.
+    expect(canReach(readOnly, MANAGE)).toBe(false)
+  })
+
+  it('offers a writer both changes: connecting a gateway and saving the order settings', () => {
+    const writer = { ...admin, capabilities: [MANAGE, 'payments.settings.manage'] }
+    for (const capability of writer.capabilities) expect(canReach(writer, capability), capability).toBe(true)
   })
 
   it('appears in the settings pages of an administrator only, and is somewhere to land', () => {

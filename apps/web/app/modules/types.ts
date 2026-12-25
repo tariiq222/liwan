@@ -444,6 +444,11 @@ export interface AppManifest {
    */
   readCapabilities?: string[]
   /**
+   * The application's pages and settings page open while its feature is only readable (a demo, or an application that
+   * left the subscription), and offer no change. Its `new`/`edit` pages stay write pages.
+   */
+  opensReadOnly?: true
+  /**
    * Capability prefix → feature key for an application whose areas are features of their
    * own, e.g. hr's `{ 'hr.recruitment.': 'hr.recruitment' }`. A capability that matches a
    * declared prefix needs the application feature and the matched sub-feature, both at

@@ -22,8 +22,9 @@ function plugin(hydrating = false, publicRoute = false) {
     ...Query, ...ssr, ...Vue, ...sessionExpiry, ...sessionQueries, defineNuxtPlugin: (value: any) => value,
     useState: () => Vue.ref(null), useRouter: () => ({ currentRoute: Vue.ref({ meta: { access: publicRoute ? 'public' : undefined }, fullPath: '/pay/invoice/1' }) }),
     companySwitching: Vue.ref(false), isPossibleSessionExpiry: (error: unknown) => error instanceof ApiError && error.status === 401,
-    useMe: () => ({ me: Vue.ref(null), ownershipIdentity: Vue.ref(null), refresh: async () => { identityRefreshes++ } }), onTenantSuspension: () => {},
-    keepBuiltInsOutOfIdTree: () => {}, clearSessionDrafts: () => {}, claimSessionDrafts: () => {}, dropToastsWhileSuspended: () => {}, useToast: () => ({ toasts: Vue.ref([]) }),
+    useMe: () => ({ me: Vue.ref(null), ownershipIdentity: Vue.ref(null), error: Vue.ref(null), refresh: async () => { identityRefreshes++ } }), onSessionEnd: () => {},
+    useDemoSiteUrls: () => Vue.ref({ siteUrl: null, expiredUrl: null }), useDemoHost: () => Vue.ref(false), sessionEndReasonOfError: () => null, endedSessionReason: () => null, DEMO_EXPIRED: 'demo_expired',
+    keepBuiltInsOutOfIdTree: () => {}, clearSessionDrafts: () => {}, claimSessionDrafts: () => {}, dropToastsAfterSessionEnd: () => {}, useToast: () => ({ toasts: Vue.ref([]) }),
   }
   const source = readFileSync(new URL('../../plugins/vue-query.ts', import.meta.url), 'utf8')
     .replace(/^import[^\n]*\n/gm, '').replaceAll('import.meta.server', String(!hydrating)).replaceAll('import.meta.client', String(hydrating)).replace('export default', 'return')

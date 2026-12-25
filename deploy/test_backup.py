@@ -65,7 +65,7 @@ from deploy.backup.dump import (
     validate_db_name,
 )
 from deploy.backup.errors import (
-    BackupError, BackupFormatError, BackupHeldError, PurgeIncompleteError, StorageInsufficientError,
+    BackupBusyError, BackupError, BackupFormatError, BackupHeldError, PurgeIncompleteError, StorageInsufficientError,
 )
 from deploy.backup.keyring import (
     KEY_ID_ENVIRONMENT_VARIABLE,
@@ -2640,7 +2640,7 @@ class TestLock(PipelineCase):
 
     def test_a_second_concurrent_run_for_the_same_database_is_refused(self):
         with database_lock(self.DB):
-            with self.assertRaisesRegex(BackupError, f'another backup of database {self.DB} is already running'):
+            with self.assertRaisesRegex(BackupBusyError, f'another backup of database {self.DB} is already running'):
                 with database_lock(self.DB):
                     pass
 
@@ -2692,18 +2692,19 @@ class TestLock(PipelineCase):
         finally:
             holder.communicate()
 
-    def test_the_command_line_refuses_a_held_lock_with_a_message_and_exit_code_two(self):
+    def test_the_command_line_yields_to_a_running_capture_with_exit_75_and_its_word(self):
         source = self.source()
         argv = [
             'capture', '--tenant', TENANT, '--kind', 'candidate', '--work-root', str(self.work_root),
             '--db-name', source.db_name, '--filestore', str(self.filestore()),
             '--pg-dump', str(source.pg_dump), '--store-root', str(self.root / 'bucket'),
         ]
-        stderr = io.StringIO()
-        with database_lock(source.db_name), mock.patch('sys.stderr', stderr), \
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with database_lock(source.db_name), mock.patch('sys.stdout', stdout), mock.patch('sys.stderr', stderr), \
                 _environment(self.key_environment()):
             code = main(argv, runner=self.runner)
-        self.assertEqual(code, EXIT_REFUSED)
+        self.assertEqual(code, EXIT_HELD)
+        self.assertEqual(json.loads(stdout.getvalue()), {'status': 'refused', 'reason': BackupBusyError.CODE})
         self.assertIn('already running', stderr.getvalue())
         self.assertEqual(self.runner.calls, [])
         self.assertEqual(FilesystemStore(self.root / 'bucket').list(f'{TENANT}/'), [])

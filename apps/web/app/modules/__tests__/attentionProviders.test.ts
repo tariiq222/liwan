@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { visibleProviders } from '../../composables/nav/attentionModel'
 import { leaveApprovalAttention, leaveCancellationAttention } from '../hr/attention'
 import { overdueFollowupAttention, todayMeetingsAttention } from '../meetings/attention'
 import { pendingReviewAttention } from '../operations/attention'
@@ -201,6 +202,12 @@ describe('attention providers', () => {
       ])
       expect(rows[0]!.caption).toContain('01/11/2026')
     })
+    it('asks for a manager who holds leave read only, and lists what the server lets them approve', async () => {
+      const providers = visibleProviders([leaveApprovalAttention, leaveCancellationAttention], capability => capability === 'hr.leave.read')
+      expect(providers.map(provider => provider.id)).toEqual(['hr-leave-approvals'])
+      const rows = await providers[0]!.load(fakeApi({ items: [leave(1, true), leave(2, false)], total: 2 }).fetcher, t)
+      expect(rows.map(row => row.to)).toEqual(['/hr/leave/1'])
+    })
     const pending = (id: number, canApprove: boolean, canRefuse: boolean) => ({ ...leave(id, false, 'validate'), cancellation: { id: id + 100, state: 'pending', revision: 1, reason: 'Plans changed', requested_at: '2026-10-22 10:00:00', initiator: { id: person.id, name: person.name }, reviewed_at: null, reviewer: null, review_reason: null }, can_approve_cancellation: canApprove, can_refuse_cancellation: canRefuse })
 
     it('includes only actionable pending cancellations and returns to their own queue', async () => {
@@ -242,6 +249,6 @@ describe('attention providers', () => {
   it('keeps every provider on its own capability and never touches payroll or compensation', () => {
     const providers: AppAttentionProvider[] = attentionProviders()
     for (const provider of providers) expect(provider.capability).not.toMatch(/^hr\.payroll/)
-    expect(providers.find(provider => provider.id === 'hr-leave-approvals')?.capability).toBe('hr.leave.approve')
+    expect(providers.find(provider => provider.id === 'hr-leave-approvals')?.capability).toBe('hr.leave.read')
   })
 })

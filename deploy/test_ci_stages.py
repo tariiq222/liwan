@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Execute the CI stage scripts against controlled process boundaries."""
+import ast
 import hashlib
 import importlib.util
 import json
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from tools.test_ci_workflow import workflow_jobs, workflow_run, workflow_runs
+from tools.test_ci_workflow import partial_dispatch_jobs, workflow_jobs, workflow_run, workflow_runs
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1035,7 +1036,18 @@ class TestPublishWorkflow(unittest.TestCase):
                          ['LIWAN_STAGING_HOOK_TOKEN', 'LIWAN_STAGING_HOOK_URL'])
         self.assertEqual(staging['needs'], ['plan', 'release'])
         run = staging['steps'][0]['run']
-        self.assertIn('curl -fsS -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL"', run)
+        self.assertIn('curl -fs -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30 \\\n', run)
+        self.assertNotRegex(run, r'(?m)^[^#\n]*--retry')  # curl would resend a POST the panel may already have accepted
+        self.assertIn('2> /dev/null', run)  # curl's own error names the host of the secret URL
+        self.assertIn('for attempt in 1 2 3; do', run)
+        self.assertIn("-w '%{http_code} %{time_pretransfer}'", run)
+        self.assertIn('[[ "$pretransfer" =~ ^0(\\.0+)?$ ]]', run)  # what counts as never sent
+        self.assertIn('[ "$status" -eq 0 ] && [[ "$code" == 2?? ]]', run)  # a redirect started no job
+        # Resent only when never sent or answered 502/503, and never when curl could not use the address.
+        self.assertIn('[[ "$status" == [23] ]] || { [ "$sent" = true ] && [[ "$code" != 50[23] ]]; }', run)
+        self.assertIn('ARE published, but staging was NOT told', run)
+        self.assertIn('A7. Openship job and hook', run)
+        self.assertEqual(staging['timeout-minutes'], 3)
         self.assertNotIn('--data', run)
         self.assertNotIn('-d ', run)
         self.assertIn('exit 1', run)
@@ -1281,6 +1293,8 @@ esac
             return subprocess.check_output(['git', '-C', str(checkout), *args], text=True, env=env).strip()
 
         git('init', '--quiet', '-b', 'main')
+        # A commit would start a repack in the background, which removes objects while migration_history clones them.
+        git('config', 'maintenance.auto', 'false')
         commit = ('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet')
         git(*commit, '--allow-empty', '-m', 'previous')
         cls.previous_sha = git('rev-parse', 'HEAD')
@@ -1316,7 +1330,7 @@ esac
         return folder, covered
 
     def ci_run(self, **changes):
-        """The push run of main for the tagged commit, green unless a test changes it."""
+        """A push run of main for the tagged commit, green unless a test changes it."""
         return workflow_run(self.main_sha, **changes)
 
     def ci_jobs(self, run=None, omit=(), **conclusions):
@@ -1461,19 +1475,54 @@ esac
     def test_a_tag_on_a_commit_without_a_completed_ci_run_on_main_is_refused(self):
         for name, runs in (('in progress', workflow_runs(self.ci_run(status='in_progress', conclusion=None))),
                            ('other branch', workflow_runs(self.ci_run(head_branch='feature'))),
-                           ('other event', workflow_runs(self.ci_run(event='workflow_dispatch'))),
+                           ('manual run of another branch',
+                            workflow_runs(self.ci_run(event='workflow_dispatch', head_branch='feature'))),
+                           ('other event', workflow_runs(self.ci_run(event='pull_request'))),
                            ('no run', workflow_runs())):
             with self.subTest(run=name):
                 process = self.run_publish('check', self.tag, ci_runs=runs)
                 self.assertEqual(process.returncode, 1)
-                self.assertIn('wait for it to finish' if name == 'in progress' else 'no push run of main', process.stderr)
+                self.assertIn('wait for it to finish' if name == 'in progress' else 'no push or workflow_dispatch run of main',
+                              process.stderr)
                 self.assertEqual(self.outputs(), {})
 
     def test_a_green_run_of_another_commit_refuses_the_tag(self):
         process = self.run_publish('check', self.tag, ci_runs=workflow_runs(self.ci_run(head_sha=self.other_sha)))
         self.assertEqual(process.returncode, 1)
-        self.assertIn(f'no push run of main for {self.main_sha}', process.stderr)
+        self.assertIn(f'no push or workflow_dispatch run of main for {self.main_sha}', process.stderr)
         self.assertEqual(self.outputs(), {})
+
+    def test_a_complete_manual_full_run_of_main_is_evidence_even_after_a_cancelled_push_run(self):
+        cancelled = self.ci_run(id=4241, conclusion='cancelled', created_at='2026-11-30T00:00:00Z')
+        manual = self.ci_run(event='workflow_dispatch')
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(manual, cancelled), ci_jobs=self.ci_jobs(manual))
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn('ci run 4242', process.stdout)
+        self.assertEqual(self.outputs(), {'state': 'build'})
+        requests = [call for call in self.calls() if '/actions/workflows/ci.yml/runs' in call]
+        self.assertEqual(len(requests), 2)
+        for call in requests:
+            self.assertIn(f'/runs?head_sha={self.main_sha}&branch=main&per_page=100', call)
+
+    def test_a_partial_manual_run_refuses_the_tag(self):
+        run = self.ci_run(event='workflow_dispatch')
+        jobs = partial_dispatch_jobs(run)
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(run),
+                                   ci_jobs={'total_count': len(jobs), 'jobs': jobs})
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('contract-fixtures', process.stderr)
+        self.assertEqual(self.outputs(), {})
+
+    def test_a_newer_run_that_is_not_green_blocks_an_older_green_one_of_the_other_event(self):
+        for older_event, newer_event in (('push', 'workflow_dispatch'), ('workflow_dispatch', 'push')):
+            older = self.ci_run(id=4241, event=older_event, created_at='2026-11-30T00:00:00Z')
+            for conclusion in ('cancelled', 'failure'):
+                with self.subTest(newer=newer_event, conclusion=conclusion):
+                    newer = self.ci_run(event=newer_event, conclusion=conclusion)
+                    process = self.run_publish('check', self.tag, ci_runs=workflow_runs(newer, older))
+                    self.assertEqual(process.returncode, 1)
+                    self.assertIn(f'concluded {conclusion}', process.stderr)
+                    self.assertEqual(self.outputs(), {})
 
     def test_a_stage_job_that_is_not_green_refuses_the_tag_and_is_named(self):
         for conclusion in ('failure', 'cancelled', 'skipped'):
@@ -1502,6 +1551,94 @@ esac
         self.assertIn('ci run 4242', process.stdout)
         self.assertIn('is green', process.stdout)
         self.assertEqual(self.outputs(), {'state': 'build'})
+
+    def migration_history(self, **tags):
+        """Two merged branches bump one addon to the same version, each with its own migration file, then an unrelated merge.
+
+        `tags` names the release tags of a point: `start`, `first` and `second` (that bump is merged) or `last` (the
+        release commit).
+        The test then runs against this clone, checked out at the release commit.
+        """
+        clone = Path(tempfile.mkdtemp(dir=self.root))
+        env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(clone), '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false',
+                                            '-c', 'core.hooksPath=/dev/null', *args], text=True, env=env).strip()
+
+        def land(branch, files):
+            git('checkout', '--quiet', '-b', branch, start)
+            for name, text in files.items():
+                (clone / name).parent.mkdir(parents=True, exist_ok=True)
+                (clone / name).write_text(text)
+            git('add', '--force', '--all')
+            git('commit', '--quiet', '-m', branch)
+            git('checkout', '--quiet', 'main')
+            git('merge', '--quiet', '--no-ff', '-m', f'merge {branch}', branch)
+            return git('rev-parse', 'HEAD')
+
+        subprocess.run(['git', 'clone', '--quiet', '-c', 'maintenance.auto=false', str(self.checkout), str(clone)], check=True, env=env)
+        start = git('rev-parse', 'HEAD')
+        addon = 'odoo-addons/liwan_core'
+        manifest = (clone / addon / '__manifest__.py').read_text()
+        old = ast.literal_eval(manifest)['version']
+        new = '.'.join([*old.split('.')[:-1], str(int(old.split('.')[-1]) + 1)])
+        bumped = manifest.replace(f"'version': '{old}'", f"'version': '{new}'")
+        self.assertNotEqual(bumped, manifest)
+        points = {'start': start}
+        points['first'], points['second'], points['last'] = (
+            land('first', {f'{addon}/__manifest__.py': bumped, f'{addon}/migrations/{new}/post-first.py': ''}),
+            land('second', {f'{addon}/__manifest__.py': bumped, f'{addon}/migrations/{new}/post-second.py': ''}),
+            land('unrelated', {'unrelated.txt': ''}))
+        for point, names in tags.items():
+            for name in names:
+                git('tag', f'release/{name}', points[point])
+        git('update-ref', 'refs/remotes/origin/main', points['last'])
+        self.checkout, self.main_sha = clone, points['last']
+
+    def test_a_migration_added_to_an_already_released_version_refuses_the_release(self):
+        # The run that would have compared the second bump with the first was cancelled; the last merge shows nothing.
+        self.migration_history(start=['19.0.1.0.9'], first=['19.0.1.0.10'])
+        blind = subprocess.run([sys.executable, '-B', 'tools/migration_guard.py', '--base', 'HEAD^1'], cwd=self.checkout, check=False)
+        self.assertEqual(blind.returncode, 0)
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('is new but the base is already at', process.stderr)
+                self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
+                self.assertEqual(self.outputs(), {})
+
+    def test_the_same_migrations_pass_when_neither_was_released(self):
+        self.migration_history(start=['19.0.1.0.9'])
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertIn('hold against every earlier release tag (1 checked)', process.stdout)
+
+    def test_a_refused_tag_does_not_hide_its_violation_from_the_next_release(self):
+        # The refused tag already carries the second migration, so a comparison with it alone shows nothing.
+        self.migration_history(first=['19.0.1.0.10'], second=['19.0.1.0.11'], last=['19.0.1.0.12'])
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
+                self.assertEqual(self.outputs(), {})
+
+    def test_a_tag_on_the_release_commit_is_not_an_earlier_release(self):
+        self.migration_history(first=['19.0.1.0.10'], last=['19.0.1.0.11'])
+        process = self.run_publish('check', self.tag)
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
+
+    def test_a_commit_without_an_earlier_release_passes_and_says_so(self):
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertIn(f'no release tag before {self.main_sha}: no earlier release to compare', process.stdout)
 
     def test_gate_cli_selects_and_verifies_only_complete_successful_evidence(self):
         gate = self.checkout / 'deploy/ci/lib/ci_gate.py'

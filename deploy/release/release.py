@@ -42,8 +42,9 @@ session of a database it does not hold is ever terminated. Its own captures inhe
 running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is refused as ``backup_in_progress`` before anything stops.
 
 With two or more tenants, the one ``LIWAN_RELEASE_CANARY_TENANT`` names is upgraded and probed alone while the others stay
-closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring and the
-env a rollback would restore are checked before anything stops (``secret_ring_invalid``, ``previous_env_unrenderable``).
+closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring, the
+platform API allowlist and the env a rollback would restore are checked before anything stops (``secret_ring_invalid``,
+``platform_allowlist_invalid``, ``previous_env_unrenderable``).
 
 After a commit the pre-upgrade snapshots are kept for ``LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS`` (default 24; 0 drops them at the
 commit) when the disk allows. ``emergency-restore --release <commit|tag>`` swaps them back inside that period and loses everything
@@ -208,6 +209,9 @@ ODOO_CONFIG_KEY = 'LIWAN_SHARED_ODOO_CONFIG'
 RESTORE_ODOO_CONFIG_KEY = 'LIWAN_RESTORE_ODOO_CONFIG'
 VENDOR_ADMIN_ENV_KEY = 'LIWAN_VENDOR_ADMIN_ENV_FILE'
 MIGRATE_ENV_KEY = 'LIWAN_CONTROL_MIGRATE_ENV_FILE'
+CONTROL_ENV_KEY = 'LIWAN_CONTROL_ENV_FILE'
+PLATFORM_ALLOWLIST_KEY = 'PLATFORM_API_ALLOWED_ADDRESSES'
+IPV4_MAPPED = ipaddress.ip_network('::ffff:0:0/96')  # an IPv4 caller matches a range of the allowlist that holds its mapped form
 ALERT_REASON_PREFIX = 'alerts: '  # how deploy/alerts.py starts the reason it writes to stderr
 BACKUP_COPIES = 3  # the encrypted capture stages a dump, a plain tar and a ciphertext under the work root
 DISK_MARGIN = 1.5  # free space must cover every snapshot (database plus filestore) with half again as much
@@ -329,6 +333,44 @@ def normalize_tree(root: Path) -> None:
                 continue
             mode = path.stat().st_mode
             path.chmod(0o755 if path.is_dir() or mode & 0o111 else 0o644)
+
+
+def allowlist_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """The range one allowlist entry names (an address, with an optional 1 to 3 digit prefix), or None when the control API
+    would not accept the entry. The zone id of an IPv6 address is accepted and plays no part in the range."""
+    address, slash, prefix = entry.partition('/')
+    address, percent, zone = address.partition('%')
+    if percent and not (':' in address and re.fullmatch(r'[0-9A-Za-z.:-]+', zone)):
+        return None
+    if slash and not re.fullmatch(r'[0-9]{1,3}', prefix):
+        return None
+    try:
+        parsed = ipaddress.ip_address(address)
+        return ipaddress.ip_network(f'{parsed}/{prefix if slash else parsed.max_prefixlen}', strict=False)
+    except ValueError:
+        return None
+
+
+def platform_allowlist_problem(environment: dict[str, str | None]) -> str | None:
+    """Why the control API would refuse to start with the environment compose passes to it, or None. It mirrors
+    ``requireProductionAllowlist`` and the entry parsing of ``apps/control-plane/src/platform/config.ts``: change both
+    together. ``config`` prints a ``$`` of a value as ``$$``, which changes no answer here. The answer holds no value."""
+    node_env = environment.get('NODE_ENV')
+    if node_env is None:
+        node_env = 'production'  # the control image's own value, which an empty one would override
+    issuer = (environment.get('PLATFORM_SERVICE_ISSUER') or '').strip()
+    if not (issuer and environment.get('PLATFORM_SERVICE_KEY') and node_env == 'production'):
+        return None
+    listed = environment.get(PLATFORM_ALLOWLIST_KEY) or ''
+    entries = [entry for entry in (part.strip() for part in listed.split(',')) if entry]
+    if not entries:
+        return f'{PLATFORM_ALLOWLIST_KEY} lists no address while the platform API issuer and key are set'
+    networks = [allowlist_network(entry) for entry in entries]
+    if None in networks:
+        return f'{PLATFORM_ALLOWLIST_KEY} holds an entry that is not an IPv4 or IPv6 address or CIDR range'
+    if any(network.prefixlen == 0 or (network.version == 6 and IPV4_MAPPED.subnet_of(network)) for network in networks):
+        return f'{PLATFORM_ALLOWLIST_KEY} holds a /0 range or an IPv6 range that holds every IPv4-mapped address'
+    return None
 
 
 class Releaser:
@@ -513,6 +555,8 @@ class Releaser:
         if halted is not None:
             self.log('halted: fix the cause, then run "rollback" to finish and clear it')
             return self.finish(EXIT_HALTED, f'halted {halted.get("reason", "unknown")}')
+        if unfinished is not None and (code := self.finish_ended(unfinished)) is not None:
+            return code
         self.open_source(tag, credential)
         if unfinished is not None:  # an unfinished emergency restore needs its snapshots, expired or not
             return self.resume(unfinished)
@@ -827,6 +871,7 @@ class Releaser:
             normalize_tree(target)
         self.prepare_odoo_config(target)
         self.require_renderable(run, target)
+        self.require_platform_allowlist(run, target)  # the control API would refuse to start only inside the maintenance window
         if run['previous'] is not None:  # before the first image pull and the first size query, both of which assume the admin role
             # The worker still runs: a tenant being provisioned holds CONNECT before the registry binds it, so the binding rule waits for the capture.
             self.assert_runtime_role(self.pool.current.resolve(), self.bound_databases(target), RULES_AT_ANY_TIME)
@@ -1042,9 +1087,12 @@ class Releaser:
         if not registry_file.exists():
             return None
         try:
-            return self.run_command(['node', str(checkout / 'deploy/shared/backup-binding.mjs'), option, str(registry_file)])[1]
-        except CommandFailed:
-            raise ReleaseError('tenant_registry_unavailable') from None
+            return self.run_command(['node', str(checkout / 'deploy/shared/backup-binding.mjs'), option, str(registry_file)],
+                                    timeout=cli.REGISTRY_TIMEOUT_SECONDS)[1]
+        except CommandFailed as error:
+            detail = (f'the registry listing did not answer within {cli.REGISTRY_TIMEOUT_SECONDS} seconds'
+                      if error.returncode == TIMED_OUT else '')
+            raise ReleaseError('tenant_registry_unavailable', detail=detail) from None
 
     def tenants(self, checkout: Path) -> list[dict]:
         output = self.registry_listing(checkout, '--list')
@@ -1537,6 +1585,32 @@ class Releaser:
                                f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of '
                                f'{run["commit"]} (see the compose error above)')
 
+    def require_platform_allowlist(self, run: dict, checkout: Path) -> None:
+        """In production the control API refuses to start on a platform API allowlist that is missing, malformed or open, and
+        a release first starts it after the stop and the migration: refused here instead, while the served release runs. The
+        rule is the API's own (``platform_allowlist_problem``), applied to the values compose passes to ``control-api``
+        with the candidate's files. The resolved config holds every secret, so it goes to a 0600 file that is removed at
+        once. Only the control env file and the key are named, never a value."""
+        env_file, resolved = self.file('candidate.env'), self.file('control-config.json')
+        try:
+            write_atomic(env_file, release_env_text(run['commit'], run['document']['release']['odooCommit']))
+            os.close(os.open(resolved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+            try:
+                self.run_command(self.control_compose(checkout, env_file) + ['config', '--format', 'json',
+                                                                             '--output', str(resolved)], env=self.child_env)
+            except CommandFailed:
+                raise ReleaseError('invalid_shared_env', EXIT_REFUSED,
+                                   f'the control compose of {run["commit"]} could not be resolved to check '
+                                   f'{PLATFORM_ALLOWLIST_KEY} (see the compose error above)') from None
+            environment = json.loads(resolved.read_text(encoding='utf-8'))['services']['control-api']['environment']
+        finally:
+            resolved.unlink(missing_ok=True)
+            env_file.unlink(missing_ok=True)
+        problem = platform_allowlist_problem(environment)
+        if problem:
+            raise ReleaseError('platform_allowlist_invalid', EXIT_REFUSED,
+                               f'{self.compose_env_value(CONTROL_ENV_KEY)}: {problem}')
+
     def require_previous_renderable(self, run: dict) -> None:
         """A rollback starts the previous release on the env a rollback restores; one that cannot render it halts the rollback
         after the stop, with every database already swapped. Refused here instead, while the served release still runs."""
@@ -1613,7 +1687,8 @@ class Releaser:
         """The effect units and then the effect containers still running, by name. ``remaining`` gives each listing its timeout."""
         _, units = self.run_command(['systemctl', 'list-units', '--no-legend', '--no-pager', '--plain',
                                      '--state=active,activating,deactivating,reloading,maintenance',
-                                     'liwan-effect@*.service', 'liwan-effect-network@*.service'], timeout=remaining())
+                                     'liwan-effect@*.service', 'liwan-effect-network@*.service',
+                                     'liwan-tenant-backup-now@*.service'], timeout=remaining())
         yield from (line.split()[0] for line in units.splitlines() if line.strip())
         _, containers = self.run_command(['docker', 'ps', '--filter',
                                           'label=com.docker.compose.project=' + self.config['LIWAN_RELEASE_PROJECT'],
@@ -1835,7 +1910,7 @@ class Releaser:
                 raise ReleaseError('snapshot_missing')
             snapshot = {'oid': oid}
             if item['filestore']:
-                copy = Path(item['filestore'] + '.pre')
+                copy = Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)
                 if copy.exists():
                     shutil.rmtree(copy)
                 self.run_command(['cp', '-al', item['filestore'], str(copy)])
@@ -2320,7 +2395,8 @@ class Releaser:
         else:
             self.drop_snapshots(run, checkout)
         self.prune(run)
-        self.clear_run()
+        self.record_end(run, EXIT_OK, f'committed {run["commit"]}')
+        self.clear_run(run)
 
     # --- the snapshot grace period ------------------------------------------------------------------------
     def snapshot_grace_hours(self) -> int:
@@ -2379,15 +2455,15 @@ class Releaser:
 
     def drop_snapshots(self, run: dict, checkout: Path) -> None:
         """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
-        after a commit, and a tenant deleted since may have no live database at all."""
+        after a commit, and a tenant deleted since may have no live database at all. A copy that is already gone counts as
+        dropped."""
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
             self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} '
                       'WITH (FORCE);\n', control=item['control'])
-            copy = Path(item['filestore'] + '.pre') if item['filestore'] else None
-            if copy is not None and copy.exists():
-                shutil.rmtree(copy)
+            if item['filestore']:
+                databases.remove_tree(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX))
 
     def prune(self, run: dict) -> None:
         """Keep every commit a pool serves or is upgrading, and the previous one; remove the images, records, run folders
@@ -2439,7 +2515,67 @@ class Releaser:
         return keep
 
     # --- rollback --------------------------------------------------------------------------------------
-    def clear_run(self) -> None:
+    def remove_capture_work(self, run: dict) -> None:
+        """Remove the work folder of the run's captures and migration rehearsal, where a killed one leaves a plain dump. Nothing
+        reads it once the run is over; the logs and restore records beside it stay."""
+        work = self.file(f'runs/{run["commit"]}/backup')
+        try:
+            databases.remove_tree(work)
+            if work.parent.exists():
+                sync_path(work.parent)
+        except OSError as error:
+            raise ReleaseError('capture_work_not_removed', detail=(
+                f'{work} was not removed ({error}) and may hold an unencrypted copy of a database. Fix what the error names and '
+                f"remove it as root: rm -rf -- '{work}'. Then end the run with {self.ending_commands(run)}: that only ends this run, "
+                'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
+                'expired snapshots stay and no newer release is applied')) from error
+
+    def ending_commands(self, run: dict) -> str:
+        """The commands that end a run whose ending is recorded, complete as printed: ``run`` refuses a rebuild, a halt record
+        stops everything but ``rollback``, and ``rollback`` refuses a run that opened. They name this checkout's own command,
+        because after an emergency restore ``current`` is an older one that may not know a recorded ending."""
+        tool, commands = f'python3 -B {ROOT}/deploy/release/release.py', []
+        if not self.file('halted.json').exists():
+            command = 'rebuild' if rebuilding(run) else 'run'
+            named = command == 'rebuild' or self.shared_env().get(TAG_POLICY_KEY) == 'explicit'
+            tag = f' --tag {run["ref"].removeprefix("refs/tags/")}' if named else ''
+            commands.append(f'"set -a; . {self.paths.config_root}/github-read; set +a; '
+                            f'{tool} {command} --environment {self.environment}{tag}"')
+        if run['phase'] not in POST_OPEN_PHASES:
+            commands.append(f'"{tool} rollback --environment {self.environment} --pool {self.pool.id}"')
+        return ' or '.join(commands)
+
+    def record_end(self, run: dict, code: int, result: str) -> None:
+        """Journal that the ending of the run is done, with the answer it gives: only its capture work and its journal are left."""
+        run['ended'] = {'code': code, 'result': result}
+        self.save_run(run)
+
+    def end_run(self, run: dict, code: int, result: str) -> int:
+        self.record_end(run, code, result)
+        self.clear_run(run)
+        return self.finish(code, result)
+
+    def finish_ended(self, run: dict) -> int | None:
+        """The one place that takes up a run whose ending is recorded: it removes what ``clear_run`` could not and gives the
+        run's own answer. None for every other run."""
+        ended = run.get('ended')
+        if ended is None:
+            return None
+        try:
+            self.clear_run(run)
+        except FencePersistenceError:
+            raise
+        except ReleaseError as error:
+            if run['phase'] not in POST_OPEN_PHASES:
+                raise
+            self.log(error.detail)
+            return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} {error.reason}')
+        return self.finish(ended['code'], ended['result'])
+
+    def clear_run(self, run: dict) -> None:
+        """Remove what a run leaves once its ending is recorded. The journal goes last, so a run that could not remove its capture
+        work, or was killed there, is still unfinished and ``finish_ended`` takes it up."""
+        self.remove_capture_work(run)
         path = self.file('run.json')
         try:
             unlink_synced(path)
@@ -2466,15 +2602,16 @@ class Releaser:
                 if rebuilding(run):  # after the stop: the candidate's cron selects databases by `datallowconn`
                     self.reopen_tenants(run)
                 self.halt(run, run['failedPhase'], reason, 'deploy_failed')
-                self.clear_run()
-                return self.finish(EXIT_FAILED, f'halted {reason}')
-            self.restore(run)
-            if run.get('emergency'):
-                self.conclude_emergency(run)
+            else:
+                self.restore(run)
+                if run.get('emergency'):
+                    self.conclude_emergency(run)
         except FencePersistenceError:
             raise
         except (ReleaseError, CommandFailed, OSError, ValueError) as error:
             return self.rollback_halt(run, error)
+        if run['previous'] is None:
+            return self.end_run(run, EXIT_FAILED, f'halted {reason}')
         self.set_phase(run, 'rolled_back')  # swaps and render are durable; the old edge may now admit writes
         return self.finish_rollback(run, resumed=False)
 
@@ -2514,8 +2651,7 @@ class Releaser:
         reason = run['failure']
         self.alert('deploy_failed', run['commit'], run['failedPhase'], reason)
         self.record_failure(run['commit'], reason)
-        self.clear_run()
-        return self.finish(EXIT_FAILED, f'rolled back {reason}')
+        return self.end_run(run, EXIT_FAILED, f'rolled back {reason}')
 
     def conclude_emergency(self, run: dict) -> None:
         """The snapshots are the databases again: the pool serves the previous release and keeps nothing for the one it left."""
@@ -2543,12 +2679,11 @@ class Releaser:
             if phase != 'verified' or reason == 'runtime_role_rejected':
                 # A host role refusal repeats until the volume changes; alert once per candidate.
                 self.record_failure(run['commit'], reason)
-        self.clear_run()
         if code == EXIT_REFUSED:
-            return self.finish(code, f'refused {reason}')
+            return self.end_run(run, code, f'refused {reason}')
         if reason:
-            return self.finish(EXIT_FAILED, f'rolled back {reason}')
-        return self.finish(EXIT_OK, f'cancelled {run["commit"]} before anything was stopped or snapshotted')
+            return self.end_run(run, EXIT_FAILED, f'rolled back {reason}')
+        return self.end_run(run, EXIT_OK, f'cancelled {run["commit"]} before anything was stopped or snapshotted')
 
     def reopen_tenants(self, run: dict) -> None:
         """A rebuild has no snapshot to swap back, and its canary closes every other tenant's database: a halt opens them
@@ -2656,6 +2791,8 @@ class Releaser:
             raise ReleaseError('rebuild_plan_changed', EXIT_REFUSED, 'use the original approved references for this rebuild')
         if automatic is None and (confirm_keys or confirm_financial or confirm_services):
             raise ReleaseError('rebuild_plan_required', EXIT_REFUSED)
+        if (code := self.finish_ended(unfinished)) is not None:
+            return code
         if unfinished['phase'] != RESTORING_PHASE:
             self.open_source(tag, credential)
             return self.resume(unfinished)
@@ -2796,6 +2933,8 @@ class Releaser:
             if run['phase'] in POST_OPEN_PHASES:
                 return self.finish(EXIT_REFUSED, f'refused {run["phase"]}_cannot_roll_back')
             self.require_worker_fence()
+            if (code := self.finish_ended(run)) is not None:
+                return code
         self.file('halted.json').unlink(missing_ok=True)
         self.file('failed.json').unlink(missing_ok=True)
         if run is None:
@@ -2820,8 +2959,9 @@ class Releaser:
 
     def emergency_restore(self, release: str) -> int:
         """Operator command: swap the snapshots kept after a commit back in, through the rollback path, and serve the previous
-        release again. Everything written since the commit is lost, the control database included. Each refusal happens before
-        anything is stopped or changed."""
+        release again. Everything written since the commit is lost, the control database included. No refusal
+        stops a service of the site or changes a tenant's data. Those of ``fence_and_recheck`` come after the shared worker was
+        stopped, which then gets its permit back and starts again; every other one comes before the worker is touched."""
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()
         record = self.require_grace(release)
@@ -2836,29 +2976,40 @@ class Releaser:
         if 'bound' in record:
             run['bound'] = record['bound']
         self.run_bound(run)  # before anything is stopped: a record without the list is refused here
-        self.hold_and_drain(run)
-        self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
-                 'the data of every tenant and the control database (subscriptions, tenants created since). It cannot be undone.')
+        self.take_hold(run)  # a capture still running is a refusal here, with the site serving and the worker untouched
+        try:
+            self.fence_and_recheck(run)
+            self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
+                     'the data of every tenant and the control database (subscriptions, tenants created since). It cannot be undone.')
+        except BaseException as error:  # an operator's Ctrl-C included: the committed release keeps serving and needs its worker
+            self.return_permit(run, error)
+            raise
         return self.roll_back(run, 'emergency_restore')
 
-    def hold_and_drain(self, run: dict) -> None:
-        """The two waits a rollback makes, made before it starts, so that a capture still running (``backup_in_progress``) or a
-        worker that will not drain is a refusal with the site serving: once the rollback starts only ``rollback`` can end it.
-        The runtime role is asserted with every rule against the list the snapshots were taken with, once the worker has drained
-        (a tenant being provisioned holds ``CONNECT`` before the registry binds it): a database the registry bound after the
-        commit (a tenant created and retired in the grace period) would make the restored stack refuse to start after the
-        swap. The demos of the committed release are dropped first: the registry binds none of them, so any live one would refuse
-        the restore. They stay dropped when a later check refuses. A refusal or a failed drain gives the worker its permit back;
-        the hold is released by the caller on every path."""
-        self.take_hold(run)
-        self.fence_worker()
+    def return_permit(self, run: dict, cause: BaseException) -> None:
+        """Give the worker of the committed release its permit back after ``cause`` stopped the restore. When that fails too, its
+        error is the one the command ends with, so ``cause`` is logged here or nobody would see it."""
         try:
-            self.drain_worker()
-            self.drop_ephemeral_demos(run, self.pool.current.resolve())
-            self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))
-        except ReleaseError:
             self.permit_worker(run['commit'], 'committed')
+        except Exception:
+            reason = f'{cause.reason} {cause.detail}'.strip() if isinstance(cause, ReleaseError) else f'{type(cause).__name__} {cause}'
+            self.log(f'the emergency restore stopped before the rollback started: {reason}; the shared worker was not started again')
             raise
+
+    def fence_and_recheck(self, run: dict) -> None:
+        """The wait for the worker that a rollback makes, made before it starts, so that a worker that will not drain is a refusal
+        with the site serving: once the rollback starts only ``rollback`` can end it. The runtime role is asserted with every rule
+        against the list the snapshots were taken with, once the worker has drained (a tenant being provisioned holds ``CONNECT``
+        before the registry binds it): a database the registry bound after the commit (a tenant created and retired in the grace
+        period) would make the restored stack refuse to start after the swap. The demos of the committed release are dropped first: the registry binds none of them, so any live one would refuse
+        the restore. They stay dropped when a later check refuses. The registry is compared with the snapshots again as soon as
+        the worker has stopped: a workspace deletion that finished during the wait for the backup hold or for the worker would be
+        undone by the swap, and from here on none can start."""
+        self.fence_worker()
+        self.drain_worker()
+        self.require_same_tenants(run)
+        self.drop_ephemeral_demos(run, self.pool.current.resolve())
+        self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))
 
     def require_no_unfinished_run(self) -> None:
         if self.read_run() is not None:
@@ -2880,9 +3031,15 @@ class Releaser:
     def require_same_tenants(self, record: dict) -> None:
         """The registry holds exactly the tenants of the snapshots. One it holds now and they lack would lose its database to
         the swap and keep its registry entry; one they hold and it lacks (deleted since) would come back to life, with its
-        crons, while the registry no longer names it."""
+        crons, while the registry no longer names it. A registry that cannot be read is a refusal too: it proves neither."""
         kept = {tenant['tenantId'] for tenant in record['tenants']}
-        present = {tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve())}
+        try:
+            present = {tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve())}
+        except (ReleaseError, OSError) as error:
+            reason, detail = ((error.reason, error.detail or error.reason) if isinstance(error, ReleaseError)
+                              else ('tenant_registry_unavailable', error))
+            raise ReleaseError(reason, EXIT_REFUSED,
+                               f'the tenant registry could not be compared with the kept snapshots ({detail})') from error
         if present - kept:
             raise ReleaseError('tenant_created_since', EXIT_REFUSED,
                                f'the registry holds {", ".join(sorted(present - kept))}, created after the kept snapshots were taken')
@@ -2898,7 +3055,7 @@ class Releaser:
             kept = snapshot is not None and self.database_oid(
                 checkout, databases.snapshot_name(database), item['control']) == snapshot['oid']
             if kept and item['filestore']:
-                kept = databases.filestore_inode(Path(item['filestore'] + '.pre')) == snapshot['filestoreInode']
+                kept = databases.filestore_inode(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)) == snapshot['filestoreInode']
             if not kept:
                 raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is gone')
 
