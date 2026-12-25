@@ -22,7 +22,6 @@ class ApprovedRebuildTest(unittest.TestCase):
         self.case = self.harness.case
         self.filestore = self.case.root / 'data/filestore/tenant_one'
         shutil.rmtree(self.filestore)
-        self.case.postgres.databases.remove('tenant_one')
         self.plan_path = self.case.root.resolve() / 'restore-plan.json'
         self.pins = {item.source: item for item in (
             PinnedArtifact('control-plane', 'liwan_control', 'hourly', '2026-11-29T123456Z', 'a' * 64),
@@ -80,6 +79,7 @@ class ApprovedRebuildTest(unittest.TestCase):
         if 'restore-original' in argv:
             self.commands.append('tenant')
             self.case.postgres.databases.add('tenant_one')
+            self.case.postgres.restored.add('tenant_one')
             if self.fail_tenant:
                 return 2, 'fixture interrupted after create'
             self.filestore.mkdir()
@@ -117,6 +117,26 @@ class ApprovedRebuildTest(unittest.TestCase):
         self.assertEqual(self.commands, ['control', 'registry', 'tenant'])
         self.assertFalse((self.case.state / 'served.json').exists())
         self.assertEqual(self.command('--start-restored-services'), release.EXIT_OK, self.case.log_stream.getvalue())
+        self.assertEqual(self.commands, ['control', 'registry', 'tenant'])
+
+    def test_a_failure_before_the_stop_starts_over_without_the_plan_and_restores_nothing_again(self):
+        self.restore_control()
+        self.assertEqual(self.command('--confirm-financial-reconciliation'), release.EXIT_HALTED)
+        with self.case.the_bound_list_hangs('quiescing'):
+            self.assertEqual(self.command('--start-restored-services'), release.EXIT_FAILED)
+        self.assertEqual(self.case.result(), 'rolled back tenant_registry_unavailable')
+        self.harness.start_over('tenant_one')
+        self.harness.committed()
+        self.assertEqual(self.commands, ['control', 'registry', 'tenant'])
+
+    def test_a_tenant_listing_that_hangs_is_refused_and_the_same_call_goes_on(self):
+        self.restore_control()
+        with self.case.hanging(lambda argv: argv[0] == 'node' and '--list' in argv):
+            self.assertEqual(self.command('--confirm-financial-reconciliation'), release.EXIT_REFUSED)
+        self.assertEqual(self.case.result(), 'refused tenant_registry_unavailable')
+        self.assertIn('did not answer within', self.case.last_detail())
+        self.assertEqual(self.command('--confirm-financial-reconciliation'), release.EXIT_HALTED)
+        self.assertEqual(self.case.result(), f'waiting {NEW} start-restored-services')
         self.assertEqual(self.commands, ['control', 'registry', 'tenant'])
 
     def test_partial_write_is_never_resumed_or_removed_with_the_same_approval(self):
