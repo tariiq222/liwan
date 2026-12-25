@@ -2554,7 +2554,7 @@ class Releaser:
         if run['keepSnapshots']:
             self.write_grace(run)
         else:
-            self.drop_snapshots(run, checkout)
+            self.drop_snapshots(run, checkout, self.save_run)
         self.prune(run)
         self.record_end(run, EXIT_OK, f'committed {run["commit"]}')
         self.clear_run(run)
@@ -2612,7 +2612,8 @@ class Releaser:
         if record is None:
             return
         self.log(f'dropping the snapshots kept for {record["commit"]}: {why}')
-        self.drop_snapshots(record, self.pool.current.resolve(), stop_at_failure=not self.grace_expired(record))
+        self.drop_snapshots(record, self.pool.current.resolve(), partial(write_json, self.pool.grace),
+                            stop_at_failure=not self.grace_expired(record))
         unlink_synced(self.pool.grace)
 
     def copy_stores(self, run: dict, checkout: Path) -> dict:
@@ -2627,7 +2628,7 @@ class Releaser:
             if oid == snapshot['oid']:
                 stores[CONTROL_STORE if item['control'] else TENANT_STORE] = cluster
             if item['filestore']:
-                folder = databases.store_of(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX), snapshot['filestoreInode'])
+                folder = databases.folder_with(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX), snapshot['filestoreInode'])
                 if folder is not None:
                     stores[FILESTORE_STORE] = folder
         return stores
@@ -2641,28 +2642,43 @@ class Releaser:
         container = f'{CONTROL_PROJECT}-control-db-1' if item['control'] else f'{self.config["LIWAN_RELEASE_PROJECT"]}-db-1'
         return f'the copy of {item["database"]} in container {container}'
 
-    def drop_snapshot_database(self, checkout: Path, item: dict, store: dict | None) -> None:
+    @staticmethod
+    def learn_store(record: dict, name: str, seen: dict | int, save: Callable[[dict], None]) -> None:
+        """Note in ``record``, on the disk too, the store ``name`` a copy is seen in, before that copy is dropped: a record of an earlier
+        release has none, and the next attempt would not know that the copy is gone."""
+        if name not in record.setdefault('stores', {}):
+            record['stores'][name] = seen
+            save(record)
+
+    def drop_filestore_copy(self, record: dict, item: dict, save: Callable[[dict], None]) -> None:
+        filestore = Path(item['filestore'])
+        if (folder := databases.folder_with(filestore.with_name(filestore.name + databases.FILESTORE_SNAPSHOT_SUFFIX))) is not None:
+            self.learn_store(record, FILESTORE_STORE, folder, save)
+        databases.remove_filestore_copy(filestore, record.get('stores', {}).get(FILESTORE_STORE))
+
+    def drop_snapshot_database(self, record: dict, checkout: Path, item: dict, save: Callable[[dict], None]) -> None:
+        store = CONTROL_STORE if item['control'] else TENANT_STORE
         cluster, oid = self.look_up_copy(checkout, item)
         if oid is None:
-            databases.require_same_cluster(cluster, store)
+            databases.require_same_cluster(cluster, record.get('stores', {}).get(store))
             return
+        self.learn_store(record, store, cluster, save)
         self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} WITH (FORCE);\n',
                   control=item['control'])
 
-    def drop_snapshots(self, run: dict, checkout: Path, *, stop_at_failure: bool = False) -> None:
-        """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
+    def drop_snapshots(self, run: dict, checkout: Path, save: Callable[[dict], None], *, stop_at_failure: bool = False) -> None:
+        """Drop the snapshot databases and filestore copies of ``run``, a record that ``save`` writes back. The live databases are never touched: they are open
         after a commit, and a tenant deleted since may have no live database at all. A copy that is proven gone counts as
         dropped; one that is only not found does not. One that cannot be dropped keeps no other, unless ``stop_at_failure``: every
         copy is tried, and the error at the end names each that stayed."""
-        drops, stores = [], run.get('stores', {})  # a record of an earlier release has none: what it does not find is not proven gone
+        drops = []
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
             drops.append((databases.snapshot_name(item['database']), f'{self.database_copy(item)}: ',
-                          partial(self.drop_snapshot_database, checkout, item, stores.get(CONTROL_STORE if item['control'] else TENANT_STORE))))
+                          partial(self.drop_snapshot_database, run, checkout, item, save)))
             if item['filestore']:
-                drops.append((item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX, '',
-                              partial(databases.remove_filestore_copy, Path(item['filestore']), stores.get(FILESTORE_STORE))))
+                drops.append((item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX, '', partial(self.drop_filestore_copy, run, item, save)))
         stayed = []
         for copy, where, drop in drops:
             try:
@@ -2755,14 +2771,13 @@ class Releaser:
         runs as the Odoo user, renames it and cannot remove it: the renamed one goes too. A recorded copy is never touched."""
         if not (begun := begun_copies(run)):
             return
-        stores = run.get('stores', {})  # a run that an older tool began has none: a half that is not found is unknown then
         items = [item for item in self.databases(run) if item['database'] in begun]
         for item in items:
             if not item['filestore']:
                 continue
             left = copy = Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)
             try:
-                databases.remove_filestore_copy(Path(item['filestore']), stores.get(FILESTORE_STORE))
+                self.drop_filestore_copy(run, item, self.save_run)
                 # Looked up only now: a deletion may rename the copy while it is being removed. No database name holds a dot.
                 for left in databases.renamed_by_deletion(copy):
                     databases.remove_tree(left)
@@ -2774,7 +2789,7 @@ class Releaser:
         checkout = self.checkout(run['previous']['commit'])
         for item in items:
             try:
-                self.drop_snapshot_database(checkout, item, stores.get(CONTROL_STORE if item['control'] else TENANT_STORE))
+                self.drop_snapshot_database(run, checkout, item, self.save_run)
             except (ReleaseError, CommandFailed, OSError) as error:
                 raise self.capture_work_left(run, f'{databases.snapshot_name(item["database"])} was not dropped ({self.database_copy(item)}: '
                                              f'{cause_of(error)}) and is an unfinished copy of a database', NOT_FOUND_WAY_OUT) from error
