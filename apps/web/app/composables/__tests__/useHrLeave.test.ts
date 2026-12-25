@@ -27,10 +27,12 @@ describe('leave cancellation query and decisions', () => {
     await withdraw.mutationFn({ id: 7, mine: false })
     expect(mocks.api).toHaveBeenLastCalledWith('/api/v1/hr/leave/requests/7/cancel', expect.objectContaining({ query: undefined }))
     const decide = useLeaveDecision() as unknown as { mutationFn: (body: unknown) => Promise<unknown> }
-    await decide.mutationFn({ id: 7, decision: 'cancel', mine: true })
-    expect(mocks.api).toHaveBeenLastCalledWith('/api/v1/hr/leave/requests/7/cancel', expect.objectContaining({ query: { mine: '1' } }))
-    await decide.mutationFn({ id: 7, decision: 'approve', mine: true })
-    expect(mocks.api).toHaveBeenLastCalledWith('/api/v1/hr/leave/requests/7/approve', expect.objectContaining({ query: undefined }))
+    await decide.mutationFn({ id: 7, decision: 'cancel', state: 'validate', mine: true })
+    expect(mocks.api).toHaveBeenLastCalledWith('/api/v1/hr/leave/requests/7/cancel', expect.objectContaining({ query: { mine: '1' }, body: {} }))
+    await decide.mutationFn({ id: 7, decision: 'approve', state: 'validate1', mine: true })
+    expect(mocks.api).toHaveBeenLastCalledWith('/api/v1/hr/leave/requests/7/approve', expect.objectContaining({ query: undefined, body: { expected_state: 'validate1' } }))
+    await decide.mutationFn({ id: 7, decision: 'refuse', state: 'confirm', reason: 'No cover' })
+    expect(mocks.api).toHaveBeenLastCalledWith('/api/v1/hr/leave/requests/7/refuse', expect.objectContaining({ body: { expected_state: 'confirm', reason: 'No cover' } }))
   })
   it('lists the home company\'s leave types only for the caller\'s own request', async () => {
     vi.stubGlobal('useApi', () => ({ $api: mocks.api }))

@@ -14982,7 +14982,7 @@
       "addon": "liwan_hr",
       "auth": "user",
       "capability_keys": [
-        "hr.leave.approve"
+        "hr.leave.read"
       ],
       "capability_match": "all",
       "capability_source": "body",
@@ -15039,7 +15039,7 @@
       "addon": "liwan_hr",
       "auth": "user",
       "capability_keys": [
-        "hr.leave.approve"
+        "hr.leave.read"
       ],
       "capability_match": "all",
       "capability_source": "body",

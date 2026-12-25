@@ -5,6 +5,8 @@ type Translate = (key: string, named?: Record<string, unknown>) => string
 const TITLE_KEYS: Record<HrLeaveBellRow['kind'], string> = {
   'hr.leave_approved': 'hr.bell.leaveApproved',
   'hr.leave_refused': 'hr.bell.leaveRefused',
+  'hr.leave_awaits_first_approval': 'hr.bell.leaveAwaitsFirstApproval',
+  'hr.leave_awaits_final_approval': 'hr.bell.leaveAwaitsFinalApproval',
 }
 
 /**
@@ -24,12 +26,14 @@ export function hrBellTitle(row: Record<string, unknown>, t: Translate): string 
   return t(TITLE_KEYS[parsed.data.kind], { dates: parsed.data.title })
 }
 
-/** The page a bell row opens: the employee's own leave of a decision row, their onboarding tasks for a step row, or their warnings. */
+/** The page a bell row opens: the HR record of a leave waiting for the reader's approval, the employee's own leave of a decision row, their onboarding tasks for a step row, or their warnings. */
 export function hrBellHref(row: Record<string, unknown>): string | null {
   if (row.kind === 'hr.warning_issued') return '/account/warnings'
   if (row.kind === 'hr.insurance_plan_expiring') return typeof row.plan_id === 'number' ? `/hr/insurance/plans/${row.plan_id}` : '/hr/insurance'
   if (row.kind === 'hr.onboarding_step') return '/account/onboarding'
-  return typeof row.leave_id === 'number' ? `/account/leave/${row.leave_id}` : null
+  if (typeof row.leave_id !== 'number') return null
+  const awaitsApproval = row.kind === 'hr.leave_awaits_first_approval' || row.kind === 'hr.leave_awaits_final_approval'
+  return `${awaitsApproval ? '/hr/leave' : '/account/leave'}/${row.leave_id}`
 }
 
 /** The bell's title callback: it runs while the bell renders, so the app's own translator is at hand. */
