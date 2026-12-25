@@ -28,6 +28,8 @@ HR_AGENT = {
     ),
     'pages': ['hr'],
     'sensitive_fields': ['contract', 'nationality', 'birthday'],
+    # Payroll, warnings and medical insurance records never reach a model, whatever tool or source asks.
+    'sensitive_capabilities': ['hr.payroll', 'hr.warnings', 'hr.insurance'],
 }
 
 

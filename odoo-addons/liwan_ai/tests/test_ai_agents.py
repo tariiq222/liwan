@@ -84,6 +84,36 @@ class TestAiAgentRegistry(AiProbe, LiwanApiCase):
             with self.subTest(field=field):
                 self._rejected((PROBE_AGENT,), ({**PROBE_TOOLS[0], 'result_summary': [f'items[].{field}']},), f'sensitive field {field}')
 
+    def test_health_belief_document_free_text_and_file_names_are_refused(self):
+        for field in ('treatment', 'mental_health', 'political', 'political_view', 'political_affiliation', 'ideology',
+                      'passport', 'passport_copy', 'id_card', 'id_document', 'file_content', 'reason', 'comment', 'comments',
+                      'note', 'body', 'remarks', 'attachment', 'attachments', 'datas', 'image', 'image_1920', 'avatar',
+                      'file', 'raw'):
+            with self.subTest(field=field):
+                self._rejected((PROBE_AGENT,), ({**PROBE_TOOLS[0], 'result_summary': [f'items[].{field}']},), f'sensitive field {field}')
+
+    def test_a_description_stays_allowed(self):
+        self.assertNotIn('description', SENSITIVE_FIELDS)
+
+    def test_a_tool_behind_a_sensitive_capability_is_refused(self):
+        for declared in (READ_CAP, 'probe.things'):
+            agent = {**PROBE_AGENT, 'sensitive_capabilities': [declared]}
+            with self.subTest(declared=declared):
+                self._rejected((agent,), (PROBE_TOOLS[0],), f'capability {READ_CAP} is sensitive')
+        agent = {**PROBE_AGENT, 'sensitive_capabilities': ['probe.things']}
+        for tool in PROBE_TOOLS:
+            with self.subTest(kind=tool['kind']):
+                self._rejected((agent,), (tool,), f"capability {tool['capability']} is sensitive")
+
+    def test_a_sensitive_capability_binds_the_tools_of_other_agents(self):
+        other = {**PROBE_AGENT, 'key': 'probe_extra', 'sensitive_capabilities': [READ_CAP]}
+        self._rejected((PROBE_AGENT, other), (PROBE_TOOLS[0],), f'capability {READ_CAP} is sensitive')
+
+    def test_a_sensitive_capability_declaration_is_capability_keys(self):
+        for value in ('probe.things', ['probe'], ['Not A Key']):
+            with self.subTest(value=value):
+                self._rejected(({**PROBE_AGENT, 'sensitive_capabilities': value},), (), 'sensitive_capabilities')
+
     def test_an_accounting_credit_amount_is_not_credit_data(self):
         self.assertNotIn('credit', SENSITIVE_FIELDS)
         self.assertNotIn('debit', SENSITIVE_FIELDS)
