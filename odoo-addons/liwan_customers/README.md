@@ -160,5 +160,7 @@ contact under the company instead. A customer without documents is attached as a
   `child_ids` too). The service refuses before it asks for the company identity to be cleared. The SQL updates of the stock
   merge wizard are not covered; no LiwanOS route opens it.
 - Not covered, so the customer is attached: a subscription that has no order or invoice yet; a vendor's purchase order that
-  has no bill yet; a document created at the same moment as the attach, which neither transaction sees in the other; and a
-  document that is cancelled, then set back to draft after the attach.
+  has no bill yet; a document created at the same moment as the attach, which neither transaction sees in the other; a
+  document that is cancelled, then set back to draft after the attach; and an online payment the gateway captures on a
+  cancelled order after its window, or on a declined checkout that is still payable for a few minutes, which is booked on
+  the company because stock books it on the commercial customer.
