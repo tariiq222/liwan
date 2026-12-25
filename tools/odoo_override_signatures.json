@@ -545,7 +545,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 87,
+      "line": 93,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_compute_compatible_edi_ids",
@@ -566,7 +566,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 91,
+      "line": 97,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_compute_edi_format_ids",
@@ -587,7 +587,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 104,
+      "line": 110,
       "class": "AccountChartTemplate",
       "model": "account.chart.template",
       "method": "_setup_utility_bank_accounts",
@@ -644,7 +644,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 110,
+      "line": 111,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_search_default_journal",
@@ -663,7 +663,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 158,
+      "line": 169,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_reverse_moves",
@@ -691,7 +691,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 386,
+      "line": 397,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",

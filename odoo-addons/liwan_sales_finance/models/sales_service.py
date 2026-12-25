@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
+from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 from odoo.addons.liwan_sales.models.staff_billing import FINAL, refuse
 
 AUDIT_FIELDS = ('invoice_line_ids', 'invoice_origin')
@@ -8,6 +9,14 @@ AUDIT_FIELDS = ('invoice_line_ids', 'invoice_origin')
 
 class LiwanSalesService(models.AbstractModel):
     _inherit = 'liwan.sales.service'
+
+    @api.model
+    def _liwan_transition(self, order_id, action):
+        """Stock cancels the draft invoices with their order: finance's refusal of one keeps its code and message."""
+        try:
+            return super()._liwan_transition(order_id, action)
+        except PostingRefused as error:
+            refuse(error.code, str(error), field=error.field, details=error.details)
 
     @api.model
     def _liwan_invoice(self, order_id, values):
@@ -25,7 +34,9 @@ class LiwanSalesService(models.AbstractModel):
         order no longer holds.
         """
         order = self._liwan_invoiceable(order_id, values)
-        invoice = self._liwan_make_invoice(order, values)
+        # The Sales billing plan elevates the draft with the order's company, as stock itself makes the invoice with ``sudo()``.
+        # Every check above has passed; the invoice comes back in the caller's environment.
+        invoice = self.env['liwan.sales.billing']._liwan_draft_invoice(order, values)
         # The deduction of a draft deposit is allowed, but only of a deposit invoice the order still has.
         invoice._liwan_require_backed_deductions(posted=False)
         self.env['liwan.finance.audit.event']._liwan_log('invoice_created', invoice, fields_written=AUDIT_FIELDS, outcome=invoice.state)
@@ -62,13 +73,3 @@ class LiwanSalesService(models.AbstractModel):
         if not self.env['account.journal']._liwan_own_journal(order.company_id, 'sale'):
             refuse('no_journal', 'create a sales journal in the finance settings first', field='journal_id')
         return order
-
-    @api.model
-    def _liwan_make_invoice(self, order, values):
-        """The draft invoice the Sales billing plan makes of ``order`` for ``values``.
-
-        The plan elevates the draft with the order's company, as stock itself creates the invoice with ``sudo()``; the
-        invoice comes back in the caller's environment. It runs only after the checks of ``_liwan_invoiceable`` (the order
-        is readable, a confirmed staff document of the working company, the caller holds both capabilities).
-        """
-        return self.env['liwan.sales.billing']._liwan_draft_invoice(order, values)

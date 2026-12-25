@@ -17,10 +17,16 @@ class AccountJournal(models.Model):
         return journals
 
     @api.model
-    def _liwan_own_journal(self, company, journal_type):
-        """The first active journal of ``journal_type`` that ``company`` itself owns, or empty. A branch also matches its
-        parent's journals in stock, which it cannot read, so they never stand in for its own."""
-        return self.with_context(active_test=True).search([('company_id', '=', company.id), ('type', '=', journal_type)], limit=1)
+    def _liwan_own_journal(self, company, journal_type, currency=None):
+        """The first active journal of ``journal_type`` that ``company`` itself owns, or empty; one kept in ``currency`` comes
+        first when that is not the company's. A branch also matches its parent's journals in stock, which it cannot read, so
+        they never stand in for its own."""
+        journals = self.with_context(active_test=True)
+        domain = [('company_id', '=', company.id), ('type', '=', journal_type)]
+        in_currency = journals
+        if currency and currency != company.currency_id:
+            in_currency = journals.search([*domain, ('currency_id', '=', currency.id)], limit=1)
+        return in_currency or journals.search(domain, limit=1)
 
     @api.model
     def _liwan_is_own(self, company, journal_id):

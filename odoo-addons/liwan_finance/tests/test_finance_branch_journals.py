@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A branch invoice is recorded in the branch's own journal. An older one recorded in a journal of the parent company stays
 readable from the branch, names nothing of that journal and refuses every write of the branch's staff with one code."""
+import base64
 import os
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,13 +11,22 @@ from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 
 from .cheque_common import CHEQUES, DAY
+from .common import MANAGER_LOGIN, MANAGER_PASSWORD
 from .oca_common import BANK, BANK_LINES, REPORTS
-from .test_finance_branch_payments import AMOUNT, JOURNALS, BranchPaymentCase
+from .test_finance_branch_payments import (
+    AMOUNT,
+    JOURNALS,
+    SETTINGS,
+    BranchPaymentCase,
+)
 from .write_common import INVOICES, PASSWORD, PAYMENTS
 from odoo.addons.account.models.account_move import AccountMove as StockMove
 from odoo.addons.liwan_api.tests.common import FIXTURE_DIR_ENV
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
+from odoo.addons.liwan_finance.models import approval_control as control
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 from odoo.addons.liwan_finance.models.posting_gate import PARENT_JOURNAL, PostingRefused
+from odoo.addons.liwan_payments.tests.common import PAYMOB_CREDENTIALS
 
 ENTRIES = '/api/v1/finance/entries'
 SECRET_BANK_NUMBER = '99988877766'
@@ -119,6 +129,24 @@ class TestBranchInvoiceJournal(BranchJournalCase):
         root = self.env['account.move'].with_company(self.company).create(self.move_values('out_invoice', self.company))
         self.assertEqual(root.journal_id.company_id, self.company)
 
+    def test_a_journal_in_the_invoice_currency_comes_first_among_the_branch_ones(self):
+        usd = self.env.ref('base.USD')
+        usd.active = True
+        own, in_usd, parent_usd = self._journal(self.branch, 'sale'), *self.env['account.journal'].create([
+            {'name': f'USD {company.name}', 'code': code, 'type': 'sale', 'company_id': company.id, 'currency_id': usd.id, 'sequence': 90}
+            for company, code in ((self.branch, 'USB'), (self.company, 'USP'))
+        ])
+
+        def journal_of(currency):
+            values = self.move_values('out_invoice', self.branch, currency_id=currency.id)
+            return self.env['account.move'].with_company(self.branch).create(values).journal_id
+
+        self.assertEqual((journal_of(usd), journal_of(self.branch.currency_id)), (in_usd, own))
+        self.env['account.move'].search([('journal_id', '=', in_usd.id)]).unlink()
+        in_usd.active = False
+        self.assertNotEqual(parent_usd, own)
+        self.assertEqual(journal_of(usd), own)
+
     def test_the_route_never_takes_a_parent_journal(self):
         sale, _purchase = self.parent_journals
         body = {
@@ -132,6 +160,8 @@ class TestBranchInvoiceJournal(BranchJournalCase):
             self.authenticate('parent_staff', PASSWORD)
             preview = {**body, 'invoice_id': made['id'], 'journal_id': sale.id}
             self.assert_unavailable(self.api('POST', f'{INVOICES}/tax-preview', json=preview), 'journal_id')
+            older = self.legacy(post=False)
+            self.answer('POST', f'{INVOICES}/tax-preview', {**preview, 'invoice_id': older.id, 'journal_id': older.journal_id.id})
             self.authenticate('branch_payer', PASSWORD)
         self.without_own_journal()
         self.assert_nothing_created(INVOICES, body, 422, 'no_journal', 'journal_id')
@@ -293,7 +323,7 @@ class TestBranchParentJournal(BranchJournalCase):
         self.assertIn(f'Ask the finance staff of {self.company.name}.', refused.json()['message'])
         self.assert_no_secret(refused.text)
         arabic = move.with_user(self.branch_manager).with_context(allowed_company_ids=self.branch.ids, lang='ar_001')
-        with self.assertRaisesRegex(PostingRefused, 'راجع موظفي المالية في الشركة الأم'):
+        with self.assertRaisesRegex(PostingRefused, 'اطلبه من موظفي المالية في الشركة الأم'):
             arabic._liwan_require_open_journal()
 
     def test_the_bank_does_not_match_it(self):
@@ -376,9 +406,27 @@ class TestBranchParentJournal(BranchJournalCase):
             with self.subTest(path=path):
                 allowed, blocked = offered(path)
                 self.assertEqual((allowed, blocked), (free, dict.fromkeys(reasons, PARENT_JOURNAL)))
+        # The branch's own entry, matched with an older invoice.
+        self.assertEqual(offered(f'{ENTRIES}/{settled.entry.id}'), (
+            set(), {'reset_to_draft': 'has_reconciliations', 'unreconcile': PARENT_JOURNAL},
+        ))
         approval = self.answer('GET', f'{INVOICES}/{books.draft.id}/approval')
         self.assertEqual((approval['allowed_actions'], approval['blocked_actions']), ([], []))
         self.assertRefused(self.api('GET', f'{INVOICES}/{self.legacy("out_receipt").id}/approval'), 404, 'not_found')
+
+    def test_a_draft_dated_when_it_posts_is_still_read(self):
+        """The date policy judges the lock dates of the posting day by the journal, which a closed document never asks for."""
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        self.answer('PATCH', SETTINGS, {
+            'revision': self.answer('GET', SETTINGS)['revision'], 'policy': {'customer_invoice': {'invoice_date_on_post': 'set_at_post'}},
+        })
+        self.authenticate('branch_payer', PASSWORD)
+        draft = self.legacy(post=False)
+        self.assertTrue(control.rewrite_date(draft))
+        shown = self.answer('GET', f'{INVOICES}/{draft.id}')
+        self.assertIn({'action': 'post', 'reason': PARENT_JOURNAL}, shown['blocked_actions'])
+        self.answer('GET', f'{INVOICES}/{draft.id}/approval')
+        self.assert_closed('POST', f'{INVOICES}/{draft.id}/post', {})
 
     def test_the_documents_of_the_sibling_branch_and_of_the_parent_stay_unknown(self):
         bank = self._journal(self.branch, 'bank')
@@ -429,3 +477,60 @@ class TestBranchParentJournal(BranchJournalCase):
             move, credit = self.legacy(), self.branch_payment()
             self.answer('POST', f'{PAYMENTS}/{credit.id}/allocate', {'invoice_ids': move.ids})
             self.assertEqual(move.amount_residual, 0)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestBranchPaymentLink(BranchJournalCase):
+    """Making a pay link is collecting: staff who cannot pay a branch invoice in a parent journal cannot make its link."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        cls.startClassPatcher(patch.dict(os.environ, {KEYS_ENV: f'k1:{key}', KEY_ID_ENV: 'k1'}))
+        cls.env.ref('base.SAR').active = True
+        for company in cls.company | cls.branch:
+            cls.env['payment.provider'].search([('code', '=', 'paymob'), ('company_id', '=', company.id)], limit=1).write({
+                **PAYMOB_CREDENTIALS, 'paymob_account_country_id': cls.env.ref('base.sa').id, 'state': 'enabled', 'is_published': True,
+            })
+        cls._collects(cls.branch_manager, cls.branch)
+        cls._collects(cls.parent_staff, cls.company | cls.branch)
+        cls.env['liwan.payments.settings'].create({'company_id': cls.branch.id, 'system_admin_links': True})
+        for login, companies in (('branch_admin', cls.branch), ('parent_admin', cls.company | cls.branch)):
+            user = cls._member(login, companies)
+            cls.env['liwan.access.assignment'].create([
+                {'user_id': user.id, 'company_id': company.id, 'role_id': cls.env.ref('liwan_core.role_system_admin').id}
+                for company in companies
+            ])
+
+    @classmethod
+    def _collects(cls, user, companies):
+        permission = cls.env['liwan.access.permission'].search([('key', '=', 'payments.links.manage')])
+        for company in companies:
+            role = cls.env['liwan.access.role'].with_company(company)._liwan_access_create({
+                'key': f'links_{user.id}_{company.id}', 'name_ar': f'روابط {user.login} {company.id}', 'type': 'custom',
+                'permission_ids': [Command.set(permission.ids)],
+            })
+            cls.env['liwan.access.assignment']._liwan_access_create({'user_id': user.id, 'role_id': role.id, 'company_id': company.id})
+
+    def link(self, login, move):
+        self.authenticate(login, PASSWORD)
+        return self.api('POST', '/api/v1/payments/links', json={'invoice_id': move.id})
+
+    def test_only_staff_who_may_collect_the_invoice_make_its_link(self):
+        own, closed = self.document(self.branch), self.legacy()
+        for login in ('branch_payer', 'branch_admin'):
+            with self.subTest(login=login):
+                self.assertEqual(self.link(login, own).status_code, 200)
+                refused = self.link(login, closed)
+                self.assertRefused(refused, 422, PARENT_JOURNAL)
+                self.assertIn('Ask the finance staff of the parent company.', refused.json()['message'])
+                self.assertFalse(closed.access_token)
+        for login in ('parent_staff', 'parent_admin'):
+            with self.subTest(login=login):
+                made = self.link(login, closed)
+                self.assertEqual(made.status_code, 200, made.text)
+        # The payer's page of a link already sent stays open.
+        self.authenticate(None, None)
+        page = self.api('GET', f'/api/v1/public/payments/invoices/{closed.id}?access_token={closed.access_token}')
+        self.assertEqual(page.status_code, 200, page.text)

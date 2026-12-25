@@ -93,7 +93,7 @@ class LiwanFinanceActions(models.AbstractModel):
             receipt = [('pdf', 'finance.invoices.read', None)] if invoice.state == 'posted' else []
             return self._liwan_resolve(invoice.company_id, receipt, write_block)
         draft, posted = invoice.state == 'draft', invoice.state == 'posted'
-        closed = bool(invoice._liwan_closed_documents())  # nothing below reads the journal then
+        closed = bool(invoice._liwan_closed_documents())  # nothing below may read the journal then
         locked = 'period_locked' if not closed and is_period_locked(
             accounting_date(invoice), invoice.journal_id, bool(invoice.invoice_line_ids.tax_ids), company=invoice.company_id,
         ) else None
@@ -104,14 +104,14 @@ class LiwanFinanceActions(models.AbstractModel):
         final = posted and zatca_content_final(invoice)
         offers = []
         if draft:
-            onboarding = None if closed else self._liwan_zatca_posting_block(invoice)
-            tax_block = invoice_tax_post_block(invoice)
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
             offers += self._liwan_schedule_offers(invoice, 'invoices', transition)
             offers.append(('edit', 'finance.invoices.manage', transition))
             if not invoice._liwan_has_recurring_copies():
                 offers.append(('delete', 'finance.invoices.manage', transition))
-            offers.append(('post', 'finance.invoices.post', locked or tax_block or post_block(invoice) or onboarding))
+            offers.append(('post', 'finance.invoices.post', PARENT_JOURNAL if closed else (
+                locked or invoice_tax_post_block(invoice) or post_block(invoice) or self._liwan_zatca_posting_block(invoice)
+            )))
         elif not final:
             offers.append(('reset_to_draft', 'finance.invoices.post', transition))
         if invoice.state != 'cancel' and not final:
@@ -172,10 +172,13 @@ class LiwanFinanceActions(models.AbstractModel):
                 offers.append(('reset_to_draft', 'finance.entries.post', 'has_reconciliations' if reconciled else locked))
             if reconciled:
                 counterparts = (reconciled.matched_debit_ids.debit_move_id | reconciled.matched_credit_ids.credit_move_id).move_id
-                counterpart_locked = any(
-                    is_period_locked(move.date, move.journal_id, company=move.company_id) for move in entry | counterparts
-                )
-                offers.append(('unreconcile', 'finance.entries.post', 'period_locked' if counterpart_locked else None))
+                if (entry | counterparts)._liwan_closed_documents():
+                    reason = PARENT_JOURNAL
+                elif any(is_period_locked(move.date, move.journal_id, company=move.company_id) for move in entry | counterparts):
+                    reason = 'period_locked'
+                else:
+                    reason = None
+                offers.append(('unreconcile', 'finance.entries.post', reason))
         return self._liwan_resolve(entry.company_id, offers, write_block)
 
     @api.model

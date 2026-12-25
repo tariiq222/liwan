@@ -98,9 +98,10 @@ class AccountMove(models.Model):
             record, current_amount=current_amount, exclude_current=exclude_current, exclude_amount=exclude_amount,
         )
 
-    def _liwan_branch_journal(self, company):
-        """The branch ``company``'s own journal for this invoice, bill or note; 422 ``no_journal`` when it has none."""
-        journal = self.env['account.journal']._liwan_own_journal(company, self._get_valid_journal_types()[0])
+    def _liwan_branch_journal(self, company, currency):
+        """The branch ``company``'s own journal for this invoice, bill or note in ``currency``; 422 ``no_journal`` when it has
+        none."""
+        journal = self.env['account.journal']._liwan_own_journal(company, self._get_valid_journal_types()[0], currency)
         if not journal:
             raise PostingRefused(
                 self.env._('Create a journal for this kind of document in the finance settings first.'), 'no_journal', 'journal_id',
@@ -109,12 +110,16 @@ class AccountMove(models.Model):
 
     def _search_default_journal(self):
         """Override reason: stock also matches the journals of the parent companies (``_check_company_domain``), so an invoice
-        of a branch could be booked in a journal the branch cannot read. A branch invoice takes the branch's own journal;
-        root companies and entries keep stock. Remove when ``test_stock_still_picks_a_parent_journal`` fails: stock no
+        of a branch could be booked in a journal the branch cannot read. A branch invoice takes the branch's own journal,
+        one in the invoice's currency first as in stock; root companies and entries keep stock. Remove when ``test_stock_still_picks_a_parent_journal`` fails: stock no
         longer gives a branch its parent's journal (docs/odoo-update-assessment.md, section 9)."""
         company = self.company_id or self.env.company
         if company.parent_id and self.is_invoice(include_receipts=True):
-            return self._liwan_branch_journal(company)
+            currency = self.env['res.currency']
+            # As in stock: a currency not computed yet waits for the journal, so it is not asked for here.
+            if self.env.cache.contains(self, self._fields['currency_id']):
+                currency = self.currency_id or currency.browse(self.env.context.get('default_currency_id'))
+            return self._liwan_branch_journal(company, currency)
         return super()._search_default_journal()
 
     def copy_data(self, default=None):
@@ -125,7 +130,7 @@ class AccountMove(models.Model):
             company = move.company_id
             if (company.parent_id and move.is_invoice(include_receipts=True) and vals.get('journal_id')
                     and not self.env['account.journal']._liwan_is_own(company, vals['journal_id'])):
-                vals['journal_id'] = move._liwan_branch_journal(company).id
+                vals['journal_id'] = move._liwan_branch_journal(company, move.currency_id).id
         return vals_list
 
     def _liwan_closed_documents(self):
@@ -144,12 +149,18 @@ class AccountMove(models.Model):
         """422 ``parent_journal`` when one of these is a document ``_liwan_closed_documents`` names."""
         closed = self._liwan_closed_documents()
         if closed:
-            parent = closed[0].company_id.parent_id._filtered_access('read')
-            raise PostingRefused(self.env._(
-                'This document, or the invoice it credits, is recorded in a journal of the parent company, so it cannot be '
-                'changed, paid or credited from this branch. Ask the finance staff of %(company)s.',
-                company=parent.name or self.env._('the parent company'),
-            ), PARENT_JOURNAL)
+            raise self._liwan_parent_journal_refusal(closed[0].company_id)
+
+    @api.model
+    def _liwan_parent_journal_refusal(self, branch):
+        """The one refusal of a write on, or through, a document of ``branch`` in a closed parent journal. The parent company is
+        named only to a caller who reads it."""
+        parent = branch.with_env(self.env).parent_id._filtered_access('read')
+        return PostingRefused(self.env._(
+            'This document, or an invoice it settles or credits, is recorded in a journal of the parent company, so this '
+            'cannot be done from this branch. Ask the finance staff of %(company)s.',
+            company=parent.name or self.env._('the parent company'),
+        ), PARENT_JOURNAL)
 
     @api.model
     def _liwan_closing_entry(self, values):

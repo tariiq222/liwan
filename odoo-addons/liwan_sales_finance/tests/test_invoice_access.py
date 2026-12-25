@@ -136,6 +136,21 @@ class TestInvoiceAccess(SalesFinanceCase):
         invoice = self.invoice_order(self.branch_biller, named)['invoicing']['invoices'][0]
         self.assertIn(self.env['account.move'].browse(invoice['id']).journal_id, own)
 
+    def test_an_order_whose_draft_is_in_a_closed_parent_journal_says_why_it_is_not_cancelled(self):
+        parent_journal = self.env['account.journal'].search([('company_id', '=', self.fin.id), ('type', '=', 'sale')], limit=1)
+        order = self.confirmed(user=self.branch_biller, company=self.fin_branch)
+        invoice = self.env['account.move'].browse(self.invoice_order(self.branch_biller, order)['invoicing']['invoices'][0]['id'])
+        own = invoice.journal_id
+        invoice.journal_id = parent_journal
+        refused = self.act(self.branch_biller, order.id, 'cancel', expect=422)
+        self.assertEqual(refused['code'], 'parent_journal')
+        self.assertIn('Ask the finance staff of the parent company.', refused['message'])
+        self.env.invalidate_all()
+        self.assertEqual((order.state, invoice.state), ('sale', 'draft'))
+        self.act(self.seller, order.id, 'cancel', expect=404)
+        invoice.journal_id = own
+        self.assertEqual(self.act(self.branch_biller, order.id, 'cancel')['state'], 'cancelled')
+
     def test_an_unknown_order_and_an_unauthenticated_call_are_refused(self):
         missing = self.api_as(self.biller, 'POST', f'{ORDERS}/999999/invoices', {'method': 'order'})
         self.assertEqual(missing.status_code, 404, missing.text)

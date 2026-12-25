@@ -54,14 +54,18 @@ export interface AutoMatchCounts {
   failed: number
   /** Lines vendor withholding refused (a bill or a rule that would pay a non-resident vendor without one): they need a person. */
   withholding: number
+  /** Lines whose item belongs to an invoice in a journal of the parent company: its finance staff match them, no rerun does. */
+  parentJournal: number
 }
 
 const refusedForWithholding = (item: FinanceBankAutoReconcile['review'][number]) => item.reason === 'failed' && !!item.code?.startsWith('withholding_')
+const refusedForParentJournal = (item: FinanceBankAutoReconcile['review'][number]) => item.reason === 'failed' && item.code === 'parent_journal'
 
 /** The figures of an auto-reconcile answer: what it matched, what rules proposed and what is left to a person. */
 export function autoMatchCounts(result: FinanceBankAutoReconcile): AutoMatchCounts {
   const withholding = result.review.filter(refusedForWithholding).length
-  const failed = result.review.filter(item => item.reason === 'failed').length - withholding
+  const parentJournal = result.review.filter(refusedForParentJournal).length
+  const failed = result.review.filter(item => item.reason === 'failed').length - withholding - parentJournal
   return {
     matched: result.matched.length,
     proposed: result.proposed.length,
@@ -69,6 +73,7 @@ export function autoMatchCounts(result: FinanceBankAutoReconcile): AutoMatchCoun
     unbalanced: result.review.filter(item => item.reason === 'rule_unbalanced').length,
     failed,
     withholding,
+    parentJournal,
   }
 }
 

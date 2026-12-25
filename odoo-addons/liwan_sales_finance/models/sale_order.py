@@ -110,9 +110,9 @@ class SaleOrder(models.Model):
         return {**super()._liwan_staff_extras(user), 'invoicing': self._liwan_invoicing(user)}
 
     def _liwan_actions(self, user):
-        """The state table of Sales, with one rule added: an order with a posted invoice is not cancelled (the invoice is
-        credited in finance first), and an order with a draft invoice is cancelled only by someone who may cancel that
-        invoice, which stock does with the order: it needs ``finance.invoices.manage``, Finance in the plan for writing and an invoice outside a closed parent journal."""
+        """The state table of Sales, with one rule added: an order with a posted invoice is not cancelled (it is credited in
+        finance first), and one with a draft invoice only by someone who may cancel that invoice, as stock does with the
+        order (``finance.invoices.manage``, Finance writable); a draft in a closed parent journal is refused by the route."""
         actions = super()._liwan_actions(user)
         if actions['cancel'] and self.state == CONFIRMED:
             live = self.invoice_ids.filtered(lambda move: move.state != 'cancel')
@@ -120,13 +120,12 @@ class SaleOrder(models.Model):
                 self.env['liwan.entitlement.service']._liwan_feature_write(FINANCE_FEATURE)
                 and self.env['liwan.access.service']._liwan_has_capability(user, INVOICES_MANAGE, company=self.company_id),
             )
-            if any(move.state == 'posted' for move in live) or (live and not may_cancel_drafts) or live._liwan_closed_documents():
+            if any(move.state == 'posted' for move in live) or (live and not may_cancel_drafts):
                 actions['cancel'] = False
         return actions
 
     def _prepare_invoice(self):
-        """A quotation template may name a parent company's journal, which a branch cannot read: the invoice then takes the
-        branch's own one (``account.move._search_default_journal``)."""
+        """A parent's journal named by a quotation template gives way to the branch's own (``_search_default_journal``)."""
         values = super()._prepare_invoice()
         if 'journal_id' in values and not self.env['account.journal']._liwan_is_own(self.company_id, values['journal_id']):
             del values['journal_id']

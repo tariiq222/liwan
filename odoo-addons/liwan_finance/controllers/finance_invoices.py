@@ -84,8 +84,9 @@ def _tax_use(move_type):
 
 
 def _effective_journal(parsed, move_type, company, draft=None):
-    """The journal a create, preview, or patch targets: explicit ``journal_id``, the draft's, or the company default."""
-    if 'journal_id' in parsed:
+    """The journal a create, preview, or patch targets: explicit ``journal_id``, the draft's, or the company default. A draft
+    may name the journal it already has, a parent's one the caller reads included."""
+    if 'journal_id' in parsed and not (draft and parsed['journal_id'] == draft.journal_id.id):
         return company_records(
             'account.journal', [parsed['journal_id']], 'journal_id',
             [('company_id', '=', company.id), ('type', '=', _tax_use(move_type))],
