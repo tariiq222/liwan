@@ -31,6 +31,7 @@ from deploy.backup.manifest import KIND_CANDIDATE, BackupManifest
 from deploy.backup.snapshot import CaptureSource, database_size_sql, read_size
 from deploy.backup import tenant_restore
 from deploy.backup.tenant_restore import pack_objects, validate_archive
+from deploy.restore.stack import DB_SERVICE, RESTORE_DB_SERVICE as RESTORE_SERVICE
 from tools.shared_saas_lifecycle.odoo_effect import (
     Runner, EffectError, no_symlink, reserve, permit, emit, validate_database,
     require_new_target, verified_observation, MAX_OUTPUT, classify_error, gate_owner,
@@ -55,8 +56,6 @@ PLAINTEXT_DIRECTORY = '.plaintext-'
 FILESTORE_ARCHIVE = 'filestore.tar'
 # How a filestore names an attachment's file: `<first two hex of the SHA-1>/<SHA-1>`.
 FILESTORE_KEY = re.compile(r'[a-f0-9]{2}/[a-f0-9]{40}')
-DB_SERVICE = tenant_restore.DB_SERVICE
-RESTORE_SERVICE = tenant_restore.RESTORE_DB_SERVICE
 # The PostgreSQL client a `db` container runs for the capture: the password reaches libpq through the
 # service environment only, and the argv is the package's own.
 DB_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'

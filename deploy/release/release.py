@@ -1853,7 +1853,8 @@ class Releaser:
             raise ReleaseError('backup_lock_dir_unusable', EXIT_REFUSED, str(error)) from error
         if busy:
             raise ReleaseError('backup_in_progress', EXIT_REFUSED,
-                               f'a backup of {", ".join(busy)} was still running after {backup_lock.BACKUP_HOLD_WAIT_SECONDS} seconds')
+                               f'a backup of {", ".join(busy)}, or a deploy.restore prepare or discard on this host, was still running '
+                               f'after {backup_lock.BACKUP_HOLD_WAIT_SECONDS} seconds')
 
     def release_hold(self) -> None:
         if self.hold is not None:

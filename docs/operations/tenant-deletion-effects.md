@@ -224,6 +224,8 @@ Network: `liwan-effect@.service` allows only loopback (`IPAddressDeny=any`, `IPA
 
 The reservation files under `<stateDir>/reservations/` (the tombstone that prevents reuse of the name), the registry row, the control-plane database and its backups, any database or directory not named in the plan, other tenants' prefixes in the bucket.
 
+A restored copy that a finished `deploy.restore prepare` left on the host, too: its database `liwan_copy_<digest>`, its filestore and its state file keep the customer's data until `python3 -B -m deploy.restore discard --copy` is run for the tenant, which still works after the deletion. `python3 -B -m deploy.restore status` shows such a copy with `orphan: true` ([Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore)).
+
 ## File removal inside the containers
 
 The container-side module receives exactly one payload, built in one place (`tenant_drop_files.filestore_payload`): `{op, dataDir, name, requestId, dryRun}`. The module refuses any other key set. `dataDir` comes from `CONTAINER_DATA_DIR = '/var/lib/odoo'`, the value `deploy/shared/validate_odoo_config.py` requires of every shared and restore Odoo config and the one the other lifecycle effects use for `/var/lib/odoo/filestore/<database>`; a container without that directory refuses with `path_invalid` and never looks elsewhere.
