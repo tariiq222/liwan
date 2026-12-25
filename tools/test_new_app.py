@@ -167,7 +167,7 @@ class TestNewApp(unittest.TestCase):
         tier = json.loads(after[new_app.current_solution(REPO)])['tiers'][-1]
         self.assertEqual(tier['modules'], ['liwan_zzprobe'])
         self.assertEqual(tier['features'], ['boolean:zzprobe.enabled'])
-        # The current release must state `sellable` on every non-core tier; a new application has no price, so it starts not for sale.
+        # The current release must state `sellable` on every non-core tier; a new application is not released yet, so it starts not for sale.
         self.assertIs(tier['sellable'], False)
         removed, added = changed_lines(self.before[new_app.CONTRACTS_INDEX], after[new_app.CONTRACTS_INDEX])
         self.assertEqual((removed, added), ([], ["export * from './zzprobe'"]))
