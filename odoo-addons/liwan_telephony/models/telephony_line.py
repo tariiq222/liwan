@@ -183,6 +183,17 @@ class LiwanTelephonyLine(models.Model):
         self.env['liwan.telephony.agent']._liwan_request_after_commit('DELETE', f'/lines/{line_id}')
 
     @api.model
+    def _liwan_record_support_credentials(self, *, reset):
+        """Vendor support, when it is the caller, was given the device credentials of this gateway line, new or RESET: the
+        customer's access log keeps who and which line, never the credentials."""
+        self.ensure_one()
+        service = self.env['liwan.access.service']
+        if service._liwan_is_vendor_support(self.env.user):
+            self.env['liwan.access.audit']._liwan_log(
+                'support.line_credentials_issued', self.company_id, company=service._liwan_policy_company(),
+                after={'line_id': self.id, 'line': self.name, 'reset': reset},
+            )
+
     def _liwan_extract_provisioning(self, answer):
         """Extract one-time gateway provisioning credentials from ``pbx-agent``'s answer, or ``None``.
 

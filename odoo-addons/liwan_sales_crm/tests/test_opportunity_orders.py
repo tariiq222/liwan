@@ -1,8 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The quotations of an opportunity: creating one from it, listing them, and the opportunity on the order."""
-from odoo.tests import tagged
+from odoo import Command
+from odoo.tests import new_test_user, tagged
 
 from .common import LEADS, ORDERS, SalesCrmCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 ITEM_KEYS = {
     'id', 'number', 'state', 'locked', 'source', 'customer', 'salesperson', 'validity_date', 'date', 'terms', 'currency',
@@ -27,6 +29,29 @@ class TestOpportunityQuotation(SalesCrmCase):
                 )
                 order = self.env['sale.order'].browse(body['id'])
                 self.assertEqual((order.liwan_lead_id, order.company_id, order.liwan_staff_document), (lead, self.company, True))
+
+    @classmethod
+    def make_support(cls):
+        """The vendor support account, while the tenant keeps support access on."""
+        cls.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        return new_test_user(
+            cls.env, login='crm_order_support', password='crm_order_support_pass_123', name='Support', groups='liwan_core.group_vendor_support',
+            company_id=cls.env.company.id, company_ids=[Command.set(cls.env.company.ids)],
+        )
+
+    def test_a_quotation_of_support_from_a_lead_has_no_salesperson(self):
+        support = self.make_support()
+        lead = self.lead(self.seller)
+        body = self.from_lead(support, lead)
+        self.assertEqual((body['salesperson'], body['opportunity']['id']), (None, lead.id))
+        order = self.env['sale.order'].browse(body['id'])
+        self.assertEqual((order.user_id.ids, order.liwan_lead_id), ([], lead))
+        for customer in (self.customer, self.party('Another customer')):
+            edited = self.patch_order(support, order.id, {'customer_id': customer.id, 'lines': [self.product_line(self.plain, 2)]})
+            self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
+            self.assertFalse(order.user_id)
 
     def test_the_quotation_can_then_be_edited_like_any_other(self):
         lead = self.lead(self.seller)

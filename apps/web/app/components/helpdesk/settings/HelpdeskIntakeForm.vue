@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { HelpdeskCategoryResource, HelpdeskTeamResource, Intake, IntakePriority } from '@liwan/contracts'
 import { useCreateHelpdeskIntake, useUpdateHelpdeskIntake } from '@/composables/helpdesk/useHelpdeskIntake'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { HELPDESK_INTAKE_PRIORITY } from '../helpdeskStatus'
 
@@ -14,6 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{ done: []; cancel: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const create = useCreateHelpdeskIntake()
 const update = useUpdateHelpdeskIntake()
 
@@ -43,6 +45,8 @@ const dirty = computed(() => !submitted.value && (
   || categoryId.value !== baseline.categoryId || priority.value !== baseline.priority
 ))
 const disabled = computed(() => !hydrated.value || pending.value)
+// Naming the first team stays part of the setup; changing it routes the new tickets to other people.
+const teamLocked = computed(() => supportLocked.value && Boolean(props.intake?.team))
 
 async function submit() {
   attempted.value = true
@@ -51,7 +55,7 @@ async function submit() {
   const body = {
     name: name.value.trim(),
     enabled: enabled.value,
-    team_id: teamId.value === NONE ? null : Number(teamId.value),
+    ...(teamLocked.value ? {} : { team_id: teamId.value === NONE ? null : Number(teamId.value) }),
     category_id: categoryId.value === NONE ? null : Number(categoryId.value),
     priority: priority.value === NONE ? null : priority.value,
   }
@@ -82,8 +86,8 @@ async function submit() {
       <UFormField :label="t('helpdesk.settings.resources.name')" name="helpdesk-intake-name" required :help="t('helpdesk.settings.intakes.nameHint')" :error="attempted ? nameError : undefined">
         <UInput id="helpdesk-intake-name" v-model="name" class="w-full" :maxlength="120" :disabled="disabled" required data-testid="helpdesk-intake-name" />
       </UFormField>
-      <UFormField :label="t('helpdesk.settings.intakes.team')" name="helpdesk-intake-team" :help="t('helpdesk.settings.intakes.teamHint')">
-        <USelect id="helpdesk-intake-team" v-model="teamId" :items="teamItems" class="w-full" :disabled="disabled" data-testid="helpdesk-intake-team" />
+      <UFormField :label="t('helpdesk.settings.intakes.team')" name="helpdesk-intake-team" :help="(teamLocked && supportReason) || t('helpdesk.settings.intakes.teamHint')">
+        <USelect id="helpdesk-intake-team" v-model="teamId" :items="teamItems" class="w-full" :disabled="disabled || teamLocked" data-testid="helpdesk-intake-team" />
       </UFormField>
       <UFormField :label="t('helpdesk.settings.intakes.category')" name="helpdesk-intake-category">
         <USelect id="helpdesk-intake-category" v-model="categoryId" :items="categoryItems" class="w-full" :disabled="disabled" data-testid="helpdesk-intake-category" />

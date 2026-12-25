@@ -2,7 +2,7 @@
 {
     'name': 'liwan CRM and Meetings',
     'summary': 'liwan platform: meetings linked to a CRM opportunity — /api/v1/crm/opportunities/<id>/meetings',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.0.1',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',

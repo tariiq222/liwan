@@ -7,8 +7,10 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 // The tenant's own provider key. It is write-only: once saved, only the provider, the model and its last four characters
 // come back, and typing a new key replaces it. Removing it stops tenant-key runs until a new key is saved. A provider that
 // takes its own endpoint (any OpenAI-compatible service) also asks for its base URL, which is not secret and comes back.
+// The key is the customer's own choice, so the vendor support account sees whether one is saved and is offered no change.
 const props = defineProps<{ config: AiTenantConfig }>()
 const { t, te } = useI18n()
+const { mayDecide } = useAccess()
 const hydrated = useHydrated()
 const toast = useToast()
 const saving = useSaveAiKey()
@@ -67,7 +69,8 @@ async function removeKey() {
       <UBadge v-if="config.key.configured" color="success" variant="subtle" :label="t('ai.settings.key.configured', { last4: config.key.last4 })" />
       <UBadge v-else color="neutral" variant="subtle" :label="t('ai.settings.key.missing')" />
     </template>
-    <form class="liwan-form grid gap-4" novalidate @submit.prevent="saveKey">
+    <p v-if="!mayDecide" class="text-sm text-muted">{{ t('ai.settings.key.customerOnly') }}</p>
+    <form v-else class="liwan-form grid gap-4" novalidate @submit.prevent="saveKey">
       <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="t('app.saveFailed')" :description="failure" />
       <div class="liwan-setting-rows">
         <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">

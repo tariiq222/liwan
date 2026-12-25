@@ -6,9 +6,11 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 
 // The AI use acknowledgement and liability disclaimer (spec 2026-11-04 §6.8): no AI runs for the tenant, on any provider,
 // until an authorized user signs it. The signature names the exact text shown here (its version and hash); a new text
-// version needs a new signature, and revoking it stops the assistant at once.
+// version needs a new signature, and revoking it stops the assistant at once. Both are the customer's own decision, so
+// the vendor support account reads the text and its state and is offered neither.
 const props = defineProps<{ settings: AiSettings }>()
 const { t, locale } = useI18n()
+const { mayDecide } = useAccess()
 const hydrated = useHydrated()
 const toast = useToast()
 const signing = useSignAiConsent()
@@ -58,13 +60,13 @@ async function revoke() {
         {{ t('ai.settings.consent.signedBy', { name: consent.signed.user.name, date: signedAt }) }}
       </p>
       <div class="rounded-card border border-default bg-muted/40 p-4 text-sm leading-7 whitespace-pre-line" data-testid="ai-consent-text">{{ text }}</div>
-      <template v-if="!consent.signed">
+      <template v-if="mayDecide && !consent.signed">
         <UCheckbox v-model="accepted" :label="t('ai.settings.consent.accept')" :disabled="busy" />
         <SharedFormActions>
           <UButton type="button" class="ms-auto" color="warning" :loading="signing.isPending.value" :disabled="busy || !accepted" :label="t('ai.settings.consent.sign')" @click="sign" />
         </SharedFormActions>
       </template>
-      <template v-else>
+      <template v-else-if="mayDecide">
         <SharedInlineConfirm
           v-if="confirmingRevoke"
           color="warning"

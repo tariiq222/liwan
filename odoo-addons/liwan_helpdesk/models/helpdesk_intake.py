@@ -23,6 +23,9 @@ class LiwanHelpdeskIntake(models.Model):
     _description = 'Support Desk intake'
     _liwan_scope = 'company'
     _order = 'name, id'
+    # Its tickets go to the team: under the team visibility it decides who reads them.
+    _liwan_approval_fields = frozenset({'team_id'})
+    _liwan_approval_open = {'active': 'A disabled intake takes no ticket, so it routes none.'}
 
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company, index=True, ondelete='cascade',
@@ -37,6 +40,11 @@ class LiwanHelpdeskIntake(models.Model):
     _name_length = models.Constraint(
         f'CHECK(char_length(name) BETWEEN 1 AND {NAME_MAX})', f'the intake name is 1 to {NAME_MAX} characters',
     )
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Only an intake that already has a team is fenced: naming its first one stays part of the setup."""
+        held = self.browse() if vals is None and not deleted else self.filtered('team_id')
+        super(LiwanHelpdeskIntake, held)._liwan_fence_approvals(vals, deleted=deleted)
 
     def _liwan_route_team(self, request_type):
         """The first team of the request type, the intake and the settings default that is usable in the company."""
