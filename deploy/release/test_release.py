@@ -8086,7 +8086,46 @@ class ReleaseTest(unittest.TestCase):
                 self.assertRaisesRegex(tenant_drop_files.FileRefused, 'remove_failed'):
             tenant_drop_files.remove_tree(copy.parent, copy.name, tenant_drop_files.FILESTORE_NAME, request, False)
         self.assertFalse(copy.exists())
-        self.assertEqual(databases.renamed_by_deletion(copy), [copy.with_name(f'{copy.name}.deleting-{request}')])
+        with databases.opened_folder(copy.parent) as folder:
+            self.assertEqual(databases.renamed_by_deletion(folder, copy.name), [f'{copy.name}.deleting-{request}'])
+
+    def test_a_partial_copy_of_files_is_never_removed_through_a_linked_folder(self):
+        """The Odoo user owns the data folder: with a link in place of ``filestore`` root would remove what the link leads to."""
+        rollback = ('rollback', '--environment', 'staging')
+        for renamed in (False, True):
+            with self.subTest(renamed=renamed):
+                self.setUp()
+                partial, _recorded = self.killed_in_the_second_copy()
+                name = (self.renamed_by_a_deletion(partial) if renamed else partial).name
+                folder, elsewhere = partial.parent.resolve(), self.root.resolve() / 'elsewhere'
+                with self.removing_entry('partial-file', self.removal_denied):
+                    self.assertEqual(self.main(*rollback), release.EXIT_FAILED)
+                folder.rename(folder.with_name('real'))
+                (elsewhere / name).mkdir(parents=True)
+                (elsewhere / name / 'f').write_text('not a copy')
+                folder.symlink_to(elsewhere)
+                self.assertEqual((self.main(*rollback), self.result()), (release.EXIT_FAILED, 'failed capture_work_not_removed'))
+                self.assertIn('was not removed (its folder is a symbolic link)', self.last_detail())
+                self.assertNotIn('rm -rf', self.last_detail())  # as root it would follow the link too
+                self.assertEqual((elsewhere / name / 'f').read_text(), 'not a copy')
+                folder.unlink()
+                folder.with_name('real').rename(folder)
+                self.assertEqual((self.main(*rollback), self.result()), (release.EXIT_FAILED, 'rolled back operator_rollback'))
+                self.assert_only_the_partial_copy_is_gone(partial)
+
+    def test_a_file_name_the_odoo_user_chose_never_reaches_the_log_of_a_partial_copy(self):
+        partial, _recorded = self.killed_in_the_second_copy()
+        hostile = "x'; touch INJECTED;\nRESULT: committed"
+        (partial / 'ab' / hostile).write_text('planted')
+
+        def denied(_unlink, path, *_args, **_kwargs):
+            raise PermissionError(errno.EACCES, 'denied', path)
+
+        with self.removing_entry(hostile, denied):
+            self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'failed capture_work_not_removed')
+        self.assertIn('was not removed (denied)', self.last_detail())
+        self.assertNotIn('INJECTED', self.log_stream.getvalue())
 
     def test_a_partial_copy_of_files_that_a_deletion_renames_during_its_removal_does_not_outlive_the_run(self):
         partial, _recorded = self.killed_in_the_second_copy()

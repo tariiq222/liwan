@@ -1,6 +1,7 @@
 """SQL and filestore helpers of the pre-upgrade snapshot and its rollback (pure functions, no command is run)."""
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -8,6 +9,7 @@ import re
 import shutil
 import stat
 from pathlib import Path
+from typing import Iterator
 
 from deploy.release.common import GROUP_WRITE, ReleaseError, sync_path
 from deploy.release.tenant_postgres import identifier
@@ -114,17 +116,35 @@ def sync_filestore_copy(path: Path) -> None:
     sync_path(path.parent)
 
 
-def remove_tree(path: Path) -> None:
-    """Remove a folder that something else may be removing too: an entry that is already gone counts as removed, the rest of
-    the folder still goes, and any other error is raised. A link in its place, dangling or not, is an error."""
+@contextlib.contextmanager
+def opened_folder(path: Path) -> Iterator[int]:
+    """The folder ``path`` as an open descriptor, for looks and removals that a path changed underneath cannot lead elsewhere. A link in
+    its place is refused: the Odoo user can write beside the filestores, and root would follow it. A link above it is an operator's."""
     if path.is_symlink():
+        raise OSError(errno.ENOTDIR, 'its folder is a symbolic link', str(path))
+    folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield folder
+    finally:
+        os.close(folder)
+
+
+def remove_tree(path: Path, folder: int | None = None) -> None:
+    """Remove a folder that something else may be removing too: an entry that is already gone counts as removed, the rest of
+    the folder still goes, and any other error is raised. A link in its place, dangling or not, is an error. With ``folder``, a
+    descriptor of ``opened_folder``, ``path`` is a name inside it."""
+    try:
+        linked = stat.S_ISLNK(os.stat(path, dir_fd=folder, follow_symlinks=False).st_mode)
+    except FileNotFoundError:
+        return
+    if linked:
         raise OSError(errno.ENOTDIR, 'it is a symbolic link, which is never followed', str(path))
 
     def accept_gone(_function, _path, error: OSError) -> None:
         if not isinstance(error, FileNotFoundError):
             raise error
 
-    shutil.rmtree(path, onexc=accept_gone)
+    shutil.rmtree(path, onexc=accept_gone, dir_fd=folder)
 
 
 def require_same_store(seen: int | str, recorded: int | str | None, store: Path | str) -> None:
@@ -210,11 +230,11 @@ def remove_filestore_copy(filestore: Path, store: int | None) -> None:
     require_same_store(folder.lstat().st_ino, before.st_ino, folder)  # it accepts an entry that vanishes, and so may a disk
 
 
-def renamed_by_deletion(copy: Path) -> list[Path]:
-    """What workspace deletions renamed ``copy`` to. The Odoo user can write beside it, so any other name is not one of them: a
-    caller removes these as root and prints their paths in a command."""
-    prefix = copy.name + FILESTORE_DELETING
-    return sorted(path for path in copy.parent.glob(prefix + '*') if DELETION_REQUEST_ID.fullmatch(path.name.removeprefix(prefix)))
+def renamed_by_deletion(folder: int, name: str) -> list[str]:
+    """The names workspace deletions gave the copy ``name`` of the open ``folder``. The Odoo user can write beside it, so any other name
+    is not one of them: a caller removes these as root and prints them in a command."""
+    prefix = name + FILESTORE_DELETING
+    return sorted(entry for entry in os.listdir(folder) if entry.startswith(prefix) and DELETION_REQUEST_ID.fullmatch(entry.removeprefix(prefix)))
 
 
 def restore_filestore(live: Path, inode: int) -> None:

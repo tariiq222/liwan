@@ -2730,23 +2730,28 @@ class Releaser:
         unfinished = {database for database in run.get('access', {}) if not run.get('snapshots', {}).get(database)}
         for copy in [Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX) for item in (self.databases(run) if unfinished else [])
                      if item['filestore'] and item['database'] in unfinished]:
-            left = copy
+            left = None
             try:
-                databases.remove_tree(copy)
-                # Looked up only now: a deletion may rename the copy while it is being removed. No database name holds a dot.
-                for left in databases.renamed_by_deletion(copy):
-                    databases.remove_tree(left)
-                if copy.parent.exists():
-                    sync_path(copy.parent)
+                with databases.opened_folder(copy.parent) as folder:
+                    left = copy.name
+                    databases.remove_tree(Path(left), folder)
+                    # Looked up only now: a deletion may rename the copy while it is being removed. No database name holds a dot.
+                    for left in databases.renamed_by_deletion(folder, copy.name):
+                        databases.remove_tree(Path(left), folder)
+                    os.fsync(folder)
+            except FileNotFoundError:
+                continue  # no filestore folder, so no copy in it
             except OSError as error:
-                raise self.capture_work_left(run, f'{left} was not removed ({nameless_cause(error)}) and is an unfinished copy of the files of a workspace',
-                                             f"rm -rf -- '{left}'") from error
+                # Without the folder no command is printed: through a link in its place it would remove what is not the release's.
+                path = copy if left is None else copy.with_name(left)
+                raise self.capture_work_left(run, f'{path} was not removed ({nameless_cause(error)}) and is an unfinished copy of the files of a workspace',
+                                             left and f"rm -rf -- '{path}'") from error
 
-    def capture_work_left(self, run: dict, problem: str, removal: str) -> ReleaseError:
+    def capture_work_left(self, run: dict, problem: str, removal: str | None) -> ReleaseError:
         """``problem`` gives only the reason of a failed removal: the Odoo user can choose the name of the file it failed on."""
+        by_hand = f' and remove it as root: {removal}' if removal else ''
         return ReleaseError('capture_work_not_removed', detail=(
-            f'{problem}. Fix the cause and '
-            f'remove it as root: {removal}. Then end the run with {self.ending_commands(run)}: that only ends this run, '
+            f'{problem}. Fix the cause{by_hand}. Then end the run with {self.ending_commands(run)}: that only ends this run, '
             'nothing of it is undone or repeated. Until then emergency-restore is refused, prune-snapshots answers run_unfinished, '
             'expired snapshots stay and no newer release is applied'))
 
