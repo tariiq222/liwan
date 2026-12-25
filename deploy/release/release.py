@@ -2814,8 +2814,12 @@ class Releaser:
         return self.end_run(run, EXIT_FAILED, f'rolled back {reason}')
 
     def halt_unrendered_rollback(self, run: dict, error: Exception) -> int:
-        """Halt an ending whose previous stack cannot be rendered. No command can stop its proxy without those files, so the marker
-        alone closes the site. A crash after the permit was written leaves the worker running, so it is stopped here."""
+        """Halt an ending whose previous stack cannot be rendered. Only this ending removes the marker once a rollback began, after the
+        previous ``proxy`` started: without it that release was opened already, and it, the permit and the worker stay as they are.
+        With it no command can stop the proxy without the rendered files, so the marker alone keeps the site closed."""
+        if not self.pool.marker.exists():
+            self.log('the previous release was opened before this ending stopped: it, the worker and its permit are left as they are')
+            return self.rollback_halt(run, error)
         self.enter_maintenance()
         self.fence_worker()
         try:

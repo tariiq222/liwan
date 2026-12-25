@@ -272,8 +272,10 @@ for the previous commit with `"state": "rolled_back"` and the worker started. A 
 only this ending and never a swap: it revokes any permit an earlier attempt left, drains the worker, starts the previous
 release in private and its `proxy`, requires the `200` again, and only then writes a new permit and starts the worker. A
 failed check there keeps the marker on, stops the `proxy` and leaves the worker without a permit (`RESULT: halted <reason>`,
-exit 5). When the previous stack cannot be rendered there, no command can stop its `proxy`: the marker is on and the worker
-stopped, and the `proxy` stays as it was. A failure before step 5 (phases `verified`,
+exit 5). When the previous stack cannot be rendered there, the run halts the same way, but no command can stop its `proxy`, which
+stays as it was. When the marker was gone already (the previous release had opened and only the last steps were missing, as after
+`incomplete <commit> worker_not_ready`), the halt is recorded and alerted and nothing else changes: the site, the permit and the
+worker stay as they are. A failure before step 5 (phases `verified`,
 `quiescing`, `captured`) changes nothing but the worker: the run is cancelled and `run.json` cleared, and when a release is
 served the permit is written back for it and the worker restarted.
 Every run that ends, committed, rolled back or cancelled, removes `runs/<commit>/backup` just before `run.json`. It is the work
@@ -1533,7 +1535,8 @@ installs or schedules the script: a systemd timer that runs it at most every 5 m
 ## Halted
 
 A halt record means the service may be in maintenance (the marker stays). A rollback that halted keeps both fences closed:
-the marker stays and no worker permit is written. Read `status` and the job log, fix the cause,
+the marker stays and no worker permit is written. The one exception is a rollback whose previous release had opened already and can
+no longer be rendered: it goes on serving, with its permit and worker as they were. Read `status` and the job log, fix the cause,
 then run `rollback`: it clears the halt and failed-candidate records and finishes the rollback of the unfinished run. It refuses a run that
 already committed (the way back from a committed release is `emergency-restore`, inside its grace period), and inspects the loaded unit first like `run` (`worker_unit_unfenced`). A rollback that halted after `rolled_back` has its swap behind it: `rollback` repeats only the ending, the old services and `proxy`, the ingress check and the permit, never a second swap. The one halt `rollback` cannot finish is `run_journal_unsupported`: the journal itself is what it cannot read, so it answers the same refusal and clears nothing; the way back is the served checkout's own driver, named in the refusal table. A run that stopped before the stop (phases `verified`, `quiescing`, `captured`) holds no snapshot and may have no
 tenant inventory, so `rollback` only cancels it: no maintenance, no stop; when the worker had been fenced the permit is written back for the served release and its worker restarted; `run.json` is cleared. After a rolled-back failure there is no halt: the next job run tries the then-current candidate again.
@@ -1542,13 +1545,14 @@ Never delete `run.json` by hand.
 ### What a halted release leaves behind
 
 A halt a rollback writes (`rollback_halt` for a failed rollback ending) leaves this state on purpose, and nothing
-restores it on a timer:
+restores it on a timer. After the exception above, a previous release that had opened already, none of it applies: only the halt
+record and `run.json` are there.
 
 | What | State after the halt |
 | --- | --- |
 | maintenance marker (`<pool state>/maintenance/active`) | present: `enter_maintenance` is not undone |
 | worker permit (`/var/lib/liwan-release/worker-permit`) | absent: `fence_worker` revoked it and `permit_worker` was never reached |
-| `proxy` | stopped (`stop_proxy`), so the site answers no maintenance `503`, only the missing listener; left as it was when the previous stack could not be rendered at a resumed ending |
+| `proxy` | stopped (`stop_proxy`), so the site answers no maintenance `503`, only the missing listener; left as it was when the previous stack could not be rendered |
 | `guard`, `web`, `ai`, `odoo`, `control-api`, `vendor-console` | stopped, or already started again by the previous release's private start, depending on where the rollback stopped; the databases stay up |
 | `run.json` | kept, at the phase it failed in, so `rollback` can finish that run |
 
