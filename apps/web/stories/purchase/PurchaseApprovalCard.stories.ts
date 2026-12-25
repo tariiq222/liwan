@@ -13,7 +13,7 @@ const createProcess = http.post('/api/v1/purchase/settings/approval/default-proc
 const meta = {
   title: 'Purchase/PurchaseApprovalCard',
   component: PurchaseApprovalCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/purchase/index.vue:36'), msw: { handlers: { api: [manage, save, createProcess] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/purchase/index.vue:72'), msw: { handlers: { api: [manage, save, createProcess] } } },
   args: { settings: purchaseSettings, canEdit: true, reloadSettings: async () => ({ ...purchaseSettings, revision: 4 }) },
 } satisfies Meta<typeof PurchaseApprovalCard>
 export default meta

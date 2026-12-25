@@ -5,6 +5,7 @@ from . import (
     ai_readiness,
     audit_event,
     bank_profile,
+    base_revisioned,
     document,
     document_links,
     document_role_grants,

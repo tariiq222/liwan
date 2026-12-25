@@ -16,7 +16,7 @@ const openDeliveries = http.patch('/api/v1/sales/settings', () => HttpResponse.j
 const meta = {
   title: 'Sales/SalesDeliveryCard',
   component: SalesDeliveryCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/sales/index.vue:45', 'إعداد تسليم البضائع: هل يُنشئ الطلب المؤكد إذن تسليم من المخزون، وعلى أي كمية تُفوتر البضائع الجديدة.'), msw: { handlers: { api: [manage, save] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/sales/index.vue:87', 'إعداد تسليم البضائع: هل يُنشئ الطلب المؤكد إذن تسليم من المخزون، وعلى أي كمية تُفوتر البضائع الجديدة.'), msw: { handlers: { api: [manage, save] } } },
   args: { settings: salesSettingsWithDelivery, canEdit: true, reloadSettings: async () => ({ ...salesSettingsWithDelivery, revision: 4 }) },
 } satisfies Meta<typeof SalesDeliveryCard>
 export default meta
