@@ -205,6 +205,7 @@ const makeBaseInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
     zatca: null,
     schedule: { auto_post: 'monthly', until: null, origin_id: 51, author: { id: 2, name: 'سارة القحطاني' }, held: null },
     approval: NO_APPROVAL_DETAIL,
@@ -234,6 +235,7 @@ const makeBaseInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
     zatca: null,
     schedule: { auto_post: 'monthly', until: null, origin_id: 61, author: { id: 2, name: 'سارة القحطاني' }, held: { reason: 'supplier_invoice_required' } },
     approval: NO_APPROVAL_DETAIL,
@@ -274,7 +276,7 @@ function entrySummary(item: JournalEntryDetail) {
 }
 
 function invoiceSummary(item: FinanceInvoiceDetail) {
-  const { lines: _l, ref: _r, fiscal_position: _f, debit_origin: _d, credit_origin: _c, zatca: _z, allowed_actions: _a, blocked_actions: _b, ...rest } = item
+  const { lines: _l, ref: _r, fiscal_position: _f, debit_origin: _d, credit_origin: _c, reminder_email_missing: _reminder, zatca: _z, allowed_actions: _a, blocked_actions: _b, ...rest } = item
   return { ...rest, approval: NO_APPROVAL_SUMMARY }
 }
 

@@ -48,12 +48,18 @@ function render({
           return visible.length < 2 ? [] : visible.map(def => ({ key: `settings-domain-tab-${def.id}`, label: def.labelKey, to: def.to, active: def.active }))
         },
       }),
-      useSettingsPage: () => ({ parts: Vue.ref([{ id: 'preset' }, { id: 'booking' }, { id: 'requester' }]), shows: () => true }),
+      useSettingsPage: () => ({ parts: Vue.ref([{ id: 'preset' }, { id: 'booking' }, { id: 'requester' }, { id: 'cancellation' }, { id: 'cancel-reasons' }]), shows: () => true }),
     },
     modules: {
       '@/components/appointments/settings/AppointmentBookingCard.vue': { __esModule: true, default: card('booking') },
+      '@/components/appointments/settings/AppointmentCancelPolicyCard.vue': { __esModule: true, default: card('cancellation') },
+      '@/components/appointments/settings/AppointmentCancelReasonsCard.vue': { __esModule: true, default: card('cancel-reasons') },
       '@/components/appointments/settings/AppointmentPresetCard.vue': { __esModule: true, default: card('preset') },
       '@/components/appointments/settings/AppointmentRequesterCard.vue': { __esModule: true, default: card('requester') },
+      '@/composables/appointments/useAppointmentReasons': {
+        mergeReasonRows: () => [],
+        useAppointmentReasons: () => ({ data: Vue.ref({ items: [] }), dataUpdatedAt: Vue.ref(0), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
+      },
       '@/composables/appointments/useAppointmentSettings': {
         useAppointmentSettings: () => ({ data: Vue.ref({}), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
       },
@@ -62,7 +68,7 @@ function render({
 }
 
 describe('the appointments settings page', () => {
-  it('renders three domain tabs when paired with telephony and keeps all three cards mounted across v-show panels', async () => {
+  it('renders three domain tabs when paired with telephony and keeps all five cards mounted across v-show panels', async () => {
     const html = await render()
     expect(html).toContain('data-tabs="settings-domain-tab-telephony:false,settings-domain-tab-appointments:true,settings-domain-tab-settings:false"')
     expect(html).toContain('data-testid="settings-panel-appointments">')
@@ -70,10 +76,12 @@ describe('the appointments settings page', () => {
     expect(html).toContain('data-card="requester"')
     expect(html).toContain('data-testid="settings-panel-settings" style="display:none;"')
     expect(html).toContain('data-card="preset"')
+    expect(html).toContain('data-card="cancellation"')
+    expect(html).toContain('data-card="cancel-reasons"')
   })
 
-  it('activates the settings tab on ?tab=settings and on #preset hash', async () => {
-    for (const opts of [{ query: { tab: 'settings' } }, { hash: '#preset' }]) {
+  it('activates the settings tab on ?tab=settings and on #preset, #cancellation, or #cancel-reasons hash', async () => {
+    for (const opts of [{ query: { tab: 'settings' } }, { hash: '#preset' }, { hash: '#cancellation' }, { hash: '#cancel-reasons' }]) {
       const html = await render(opts)
       expect(html).toContain('data-tabs="settings-domain-tab-telephony:false,settings-domain-tab-appointments:false,settings-domain-tab-settings:true"')
       expect(html).toContain('data-testid="settings-panel-appointments" style="display:none;"')

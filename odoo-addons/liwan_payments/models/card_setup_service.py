@@ -20,7 +20,7 @@ STATE_FIELDS = 5
 # The scope of the state's signature, so no other signature of this database can stand in for it.
 HMAC_SCOPE = 'liwan_payments.card_setup'
 # Where the gateway sends the browser after the bank's check. The address carries nothing of the document: the pay page
-# that serves it restores its own document and access token from the browser's storage (the statement portal, part P7c).
+# that serves it restores its own statement and access token from the browser's storage.
 CARD_RETURN_PATH = '/pay/cards/return'
 # The gateway token's metadata key that holds the state the browser was given; it ties the token to this setup.
 METADATA_KEY = 'liwan_setup'
@@ -66,7 +66,8 @@ class LiwanPaymentsCardSetup(models.AbstractModel):
     the provider, the company and the two times) that the browser sends to the gateway as the token's metadata.
     ``_liwan_finish`` accepts a gateway token only when the gateway itself, asked with the tenant's secret key,
     reports it active and carrying that same state: a token id alone, or a state made for another partner, can
-    never attach a card. The document is the one a public route already checked the access token of.
+    never attach a card. The document is the statement (``liwan.payments.statement``) whose access token a public route
+    already checked: its partner, its company and its base address are all this service reads.
     """
 
     _name = 'liwan.payments.card.setup'
@@ -110,17 +111,23 @@ class LiwanPaymentsCardSetup(models.AbstractModel):
     @api.model
     def _liwan_provider(self, document, provider_id):
         """The enabled gateway the document's company may use that saves cards; anything else is ``cards_unavailable``."""
-        # Elevated: the payer has no session and the provider's ACL (and its key fields) is system-only, as in the payer service.
-        # The document's own company only, not a parent's: the saved card takes the provider's company, and a charge
-        # of this document accepts a card of exactly that company.
-        providers = self.env['payment.provider'].sudo().search([
-            ('company_id', '=', document.company_id.id), ('state', '=', 'enabled'),
-        ])
         # Filtered here, not searched by id: a huge integer would overflow the database column.
-        provider = providers.filtered(lambda candidate: candidate.id == provider_id)
-        if not (provider and provider._liwan_supports_saved_cards()):
+        provider = self._liwan_providers(document).filtered(lambda candidate: candidate.id == provider_id)
+        if not provider:
             raise CardSetupRefused(CardRefusal.CARDS_UNAVAILABLE)
         return provider
+
+    @api.model
+    def _liwan_providers(self, document):
+        """The enabled gateways of the document's company that save cards (elevated).
+
+        The document's own company only, not a parent's: the saved card takes the provider's company, and a charge
+        accepts a card of exactly the invoice's company.
+        """
+        # Elevated: the payer has no session and the provider's ACL (and its key fields) is system-only, as in the payer service.
+        return self.env['payment.provider'].sudo().search([
+            ('company_id', '=', document.company_id.id), ('state', '=', 'enabled'),
+        ]).filtered(lambda provider: provider._liwan_supports_saved_cards())
 
     @api.model
     def _liwan_callback_url(self, document):

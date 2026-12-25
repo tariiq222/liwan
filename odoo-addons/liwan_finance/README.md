@@ -254,6 +254,8 @@ from the code.
   `invalid` on that field (the first changed address key for the address; clearing one included), the same rule
   `liwan.customers.service` applies, so a contact never changes its company's identity; edit the company instead.
   A value equal to what the contact already shows is ignored, so a form that resends every field still saves. A model the caller cannot read at all is 403.
+- `PATCH /invoices/<id>` with the `partner_id` the draft already has does not write it again: the customer it is booked on, its terms and
+  its fiscal position stay.
 - Odoo refusals are 422 `invalid` with its message, except: `invalid_vat` (partner VAT, checked
   by `base_vat`: Saudi numbers are 15 digits starting and ending with 3; a new partner defaults
   to the company country so the check always has a country), `period_locked` (a lock date covers
@@ -264,9 +266,39 @@ from the code.
   named next to the onboarding one in `details.detail`). Posting makes no network call; onboarding and
   submission are the explicit ZATCA routes below.
 
+## A contact that leaves its customer
+
+A document belongs to the customer it was booked on. When a contact moves to another customer or becomes independent, its
+invoices, bills, credit notes and receipts stay with the former customer, in every state and in every company
+(`res.partner._liwan_contacts_left` of `liwan_customers`, extended in `models/res_partner.py`): `partner_id`, and
+`partner_shipping_id` where it was a contact that left, become the customer the document is booked on, which is the one its
+journal items name. When that customer had joined another company itself, stock re-booked those items on that company and
+left `commercial_partner_id` as it was; that field is then written too, also on a posted document. An invoice of the
+customer or of its other contacts that only delivers to the contact keeps its `partner_id` and gets the customer as delivery
+address. Amounts, journal items, due dates, terms, fiscal position and matching do not change. The ZATCA document, the PDF
+and the payment reminders then name that customer, no longer the contact. Only a person who picks another customer on a draft
+changes its customer. Other documents of the customer and of its other contacts, and those of another customer that
+deliver to the contact, are not touched.
+
+The save of the contact is refused, and nothing is written, with:
+
+- 422 `approval_frozen` when a draft of the contact waits for or holds an approval; the message names each draft by its
+  kind and number only (`#<id>` while it has none), never its reference, because the caller may hold no finance right;
+- 409 `zatca_environment_busy` when one of the documents is a ZATCA one and a ZATCA operation runs for its company: retry.
+
+This works around stock Odoo; the removal rule is in `docs/odoo-update-assessment.md`, section 9.
+
+A customer with documents of its own is never attached to a company: 422 `customer_has_documents`
+(`res.partner._liwan_owns_documents` of `liwan_customers`, extended in `models/res_partner.py`). Every
+uncancelled journal item that names it or a contact under it counts, in every company: an invoice, bill, credit note,
+receipt or payment, and a manual entry (an opening balance) or a bank statement line too. What the refusal does not cover is
+in [liwan_customers](../liwan_customers/README.md#when-a-customer-becomes-a-contact). A customer that was
+attached before this refusal existed keeps the old result: stock re-booked its journal items on the company then, and its
+documents stay with that company when it is detached.
+
 ## Deliberate ORM grant
 
-The routes read and write in the caller's own environment (the only `sudo()` places are the setup elevation below and the ZATCA service), so each capability
+The routes read and write in the caller's own environment (the `sudo()` cases are listed in `tools/arch_documented_sudo.json`), so each capability
 group implies the least stock group that lets the ORM do the operation (documented per group in
 `security/finance_capability_groups.xml`):
 
@@ -1093,6 +1125,15 @@ error and is never sent; for an invoice that was never accepted (no chain index)
 draft and post it again. Stock deletes the waiting document of an invoice that is cancelled or reset to draft (`account.move.button_draft`), so a document posted again is a new one stamped with the company's current environment. An invoice whose document carries another
 environment than the company's offers no `credit_note` or `debit_note` action, and `POST /invoices/<id>/credit-note` and
 `.../debit-note` answer 422 `zatca_test_document`: the note would be reported to ZATCA against an invoice it never received.
+
+**Changed buyer.** `guarded_post` also refuses, as `blocked` and before a chain index is taken, a document whose booked customer
+(`commercial_partner_id`) is no longer the customer of its contact (stock would name the present one to ZATCA), and a credit or debit note
+booked on another customer than the document it corrects, unless it was already sent without an answer. For a moved contact, undo its change and send again; a document that can return to
+draft (unpaid, open period, no chain index) can be saved on the booked customer instead, which the error names. A note is saved on the customer
+of its original document. An unanswered document (it keeps its chain index) that is blocked holds every later invoice of its journal until it is
+sent. The text is stored in Arabic, or in English where Arabic is not installed. It is a
+[local workaround over Odoo](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo).
+
 A switch to production also needs `acknowledge_responsibility: true`
 (422 `zatca_responsibility_not_acknowledged`): the
 customer, as taxpayer, owns its FATOORA portal access, OTPs, certificate revocations and the correctness of its
@@ -1559,7 +1600,10 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   just before sending. The mails are committed after each company and every 50 invoices, and the run stops once the
   cron's time is up.
 - **Mail.** Through `liwan.mail.send._liwan_send` (kind `finance.payment_reminder`, the tenant's own sender), to the
-  invoice partner's email or its commercial partner's; no deliverable email skips the invoice. The bilingual body
+  invoice partner's email or its commercial partner's; no deliverable email skips the invoice, and
+  `reminder_email_missing` on the invoice detail response is then `true` (a posted customer invoice with something left to
+  pay, in a company whose schedule is on), which the invoice page shows as a warning. The invoices of a contact that left its customer go to that customer's own email, and a reminder
+  still queued for the contact is cancelled and its step goes to that email in the next run. The bilingual body
   (`views/payment_reminder_mail.xml`, Arabic then English) carries the amount due, the due date, the days late or left
   and, when the tenant has `payments.enabled` and the invoice is payable, the pay link
   `/pay/invoice/<id>?access_token=…` of `liwan_payments`. A reminder that may still leave (queued, held back or
@@ -1609,6 +1653,12 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   last payment and a clearing, conflict on the cheque's own row for the same reason, so neither overlooks the other. A copy
   or a reversal does not inherit the mark. An invoice unreconciled and paid again is not announced again, and a refund is
   its own later fact.
+- The event names the party stored on the announcement, and its type registers `customer_external_ref` as the one personal value:
+  when that customer is erased the stored body keeps the invoice and its lines and the reference becomes null, and a pending
+  event is still sent. The `19.0.1.29.0` migration links the events stored before it to the party of their invoice's
+  announcement (the invoice's commercial party when it has none). It redacts those whose invoice is gone, those whose
+  customer is already erased, and those without an announcement whose reference is not the one the party has now: such an
+  event may be about a customer the invoice named before. A customer whose reference merely changed is redacted too.
 - The claim, the event and the search for the invoices of a cleared cheque are elevated (documented `sudo()` cases): a
   branch invoice may use the journal and products of its parent company, which a payer scoped to the branch cannot read, and
   a cheque of the parent may settle an invoice of a branch its bank clerk cannot read; announcing must refuse neither the
@@ -1618,8 +1668,8 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   `finance_paid_announcements`). The party is the one stored on the announcement, whatever party the invoice names later.
   The invoice keeps its mark, so it is not announced again, and it leaves the pull. A payment and an erase that overlap
   never miss each other: the erase holds the customer, which the announcement refers to, and looks again in a new
-  snapshot; the one that comes second is replayed by Odoo, and an erase that meets a running payment answers 409. The copy in the body of an event already in the
-  outbox stays until the outbox is purged (`liwan_integrations_sa`).
+  snapshot; the one that comes second is replayed by Odoo, and an erase that meets a running payment answers 409. The copy
+  in the body of an event already in the outbox is redacted in the same transaction (`liwan_integrations_customers`).
 
 ### Pull `GET /api/v1/integration/finance/paid-invoices`
 
