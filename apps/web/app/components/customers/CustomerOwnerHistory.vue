@@ -14,8 +14,9 @@ const total = computed(() => query.data.value?.total ?? 0)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / CUSTOMER_HISTORY_PAGE_SIZE)))
 watch(() => props.customerId, () => { page.value = 1 })
 
-// An empty side of a change is nobody.
-const change = (value: TrackedChange) => t('customers.history.change', { from: value.old || t('customers.noOwner'), to: value.new || t('customers.noOwner') })
+// The employee's name; an empty one is nobody.
+const person = (side: TrackedChange['old']) => (side === '' ? t('customers.noOwner') : String(side))
+const change = (value: TrackedChange) => t('customers.history.change', { from: person(value.old), to: person(value.new) })
 </script>
 
 <template>

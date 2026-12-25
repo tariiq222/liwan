@@ -22,10 +22,10 @@ describe('customerCreateBody', () => {
     expect(customerCreateBody(draft, false)).not.toHaveProperty('parent_id')
   })
 
-  it('carries the responsible employee only when one was chosen', () => {
-    expect(customerCreateBody({ ...draft, ownerId: 5 }, false)).toHaveProperty('owner_id', 5)
-    expect(customerCreateBody({ ...draft, ownerId: null }, false)).not.toHaveProperty('owner_id')
+  it('leaves the responsible employee out while untouched, sends a chosen one and null for a cleared field', () => {
     expect(customerCreateBody(draft, false)).not.toHaveProperty('owner_id')
+    expect(customerCreateBody({ ...draft, ownerId: 5 }, false)).toHaveProperty('owner_id', 5)
+    expect(customerCreateBody({ ...draft, ownerId: null }, false)).toHaveProperty('owner_id', null)
   })
 
   it('repeats the create with create_new only after the user chose a new customer', () => {
@@ -40,6 +40,11 @@ describe('customerPatchBody', () => {
     expect(customerPatchBody(owned, draft)).toEqual({})
     expect(customerPatchBody(owned, { ...draft, ownerId: 6 })).toEqual({ owner_id: 6 })
     expect(customerPatchBody(owned, { ...draft, ownerId: null })).toEqual({ owner_id: null })
+  })
+
+  it('keeps an explicit null for an ownerless contact moved under a company', () => {
+    expect(customerPatchBody(customer, { ...draft, parentId: 2 })).toEqual({ parent_id: 2 })
+    expect(customerPatchBody(customer, { ...draft, parentId: 2, ownerId: null })).toEqual({ parent_id: 2, owner_id: null })
   })
 
   it('sends nothing while the draft matches the customer', () => {

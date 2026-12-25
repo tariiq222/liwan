@@ -24,7 +24,7 @@ export const customers: Customer[] = [
   { id: 3, name: 'سارة الحربي', erased: false, phone: null, email: 'sara@example.com', is_company: false, parent: { id: 2, name: 'مؤسسة النخيل للتجارة' }, owner: { id: 6, name: 'سارة محمد', user_id: 6 }, active: false, created_at: '2026-05-20T08:00:00Z', company: { id: 1, name: 'فرع الرياض' }, ...noIdentity, properties: [] },
 ]
 
-const ownerChange = (old: string, next: string, oldId: number | null, newId: number | null) => ({ field: 'owner_id', label: 'الموظف المسؤول', old, new: next, old_id: oldId, new_id: newId })
+const ownerChange = (old: string, next: string, oldId: number | null, newId: number | null) => ({ field: 'user_id', label: 'الموظف المسؤول', old, new: next, old_id: oldId, new_id: newId })
 
 export const ownerHistory: TrackingHistoryPage = {
   items: [

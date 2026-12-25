@@ -73,7 +73,7 @@ const freshSettings = () => ({
 })
 /** One history entry of a change of owner; `id` orders the entries of one customer. */
 function ownerChange(id, before, after, at) {
-  return { id, author: AUTHOR, at, changes: [{ field: 'owner_id', label: 'الموظف المسؤول', old: before?.name ?? '', new: after?.name ?? '', old_id: before?.user_id ?? null, new_id: after?.user_id ?? null }] }
+  return { id, author: AUTHOR, at, changes: [{ field: 'user_id', label: 'الموظف المسؤول', old: before?.name ?? '', new: after?.name ?? '', old_id: before?.user_id ?? null, new_id: after?.user_id ?? null }] }
 }
 
 const freshCustomers = () => [

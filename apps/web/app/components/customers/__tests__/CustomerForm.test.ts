@@ -243,3 +243,30 @@ describe('CustomerForm responsible employee', () => {
     expect(form.alert()).toBeUndefined()
   })
 })
+
+describe('CustomerForm responsible employee under a company', () => {
+  const ownerless: Customer = { ...customers[0]!, owner: null }
+
+  it('sends nothing for the untouched field of a contact moved under a company', async () => {
+    const form = mount(ownerless)
+    await form.choose('customer-parent', '99')
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: ownerless.id, patch: { parent_id: 99 } })
+  })
+
+  it('sends null once the untouched field is cleared', async () => {
+    const form = mount(ownerless)
+    await form.choose('customer-parent', '99')
+    await form.choose('customer-owner', null)
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: ownerless.id, patch: { parent_id: 99, owner_id: null } })
+  })
+
+  it('sends nothing for an employee changed and then chosen back', async () => {
+    const form = mount(customers[0]!)
+    await form.choose('customer-owner', 6)
+    await form.choose('customer-owner', 5)
+    await form.submit()
+    expect(form.update).not.toHaveBeenCalled()
+  })
+})

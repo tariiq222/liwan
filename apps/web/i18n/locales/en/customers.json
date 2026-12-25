@@ -65,6 +65,7 @@
     "form": {
       "removeOwner": "Remove the responsible employee",
       "ownerRefused": "Choose an active employee of this company",
+      "ownerFromParent": "The customer takes the company's responsible employee unless you choose one or clear the field.",
       "identity": "Identity",
       "identityHint": "The name and contact details your team relies on.",
       "name": "Name",

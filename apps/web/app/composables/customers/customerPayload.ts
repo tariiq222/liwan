@@ -52,7 +52,7 @@ export interface CustomerDraft {
   canChoosePartyKind: boolean
   /** The company the customer belongs to, or null for none. */
   parentId: number | null
-  /** The responsible employee the user chose (null cleared it), or undefined while untouched: it is then never sent. */
+  /** The responsible employee the user chose, null for an explicitly cleared field, or undefined while there is nothing to send. */
   ownerId: number | null | undefined
   changedFields: CustomFieldValues
   /** The identity inputs, or null while the form does not offer them (a contact, which has a parent): they are then never sent. */
@@ -104,7 +104,7 @@ export function customerCreateBody(draft: CustomerDraft, createNew: boolean): Cu
     ...(email ? { email } : {}),
     is_company: draft.isCompany,
     ...(draft.parentId !== null ? { parent_id: draft.parentId } : {}),
-    ...(typeof draft.ownerId === 'number' ? { owner_id: draft.ownerId } : {}),
+    ...(draft.ownerId !== undefined ? { owner_id: draft.ownerId } : {}),
     ...(Object.keys(draft.changedFields).length ? { properties: draft.changedFields } : {}),
     ...(draft.identity ? identityCreate(draft.identity) : {}),
     ...(createNew ? { create_new: true as const } : {}),
