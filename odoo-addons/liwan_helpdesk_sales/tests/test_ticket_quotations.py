@@ -74,7 +74,12 @@ class TicketQuotationTest(SalesWriteCase):
         body = {'lines': [{'kind': 'product', 'product_id': self.plain.id, 'quantity': 1}]}
         created = self.api('POST', url, json=body)
         self.assertEqual((created.status_code, created.json()['salesperson']), (200, None), created.text)
-        self.assertFalse(self.env['sale.order'].browse(created.json()['id']).user_id)
+        order = self.env['sale.order'].browse(created.json()['id'])
+        self.assertFalse(order.user_id)
+        for customer in (self.customer, self.party('Another customer')):
+            edited = self.patch_order(support, order.id, {'customer_id': customer.id, 'validity_date': None})
+            self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
+            self.assertFalse(order.user_id)
         named = self.api('POST', url, json={**body, 'salesperson_id': self.agent.id})
         self.assertEqual((named.status_code, named.json()['salesperson']['id']), (200, self.agent.id), named.text)
         refused = self.api('POST', url, json={**body, 'salesperson_id': support.id})

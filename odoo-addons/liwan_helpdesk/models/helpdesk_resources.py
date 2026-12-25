@@ -177,9 +177,7 @@ class LiwanHelpdeskResources(models.AbstractModel):
         if record:
             record.write(values)
             return record
-        # A follower of a team follows every new ticket of it, and vendor support follows none.
-        staff = self.env['liwan.helpdesk.service']._liwan_staff(self.env.user)
-        return model.with_context(mail_create_nosubscribe=not staff).create({'company_id': self.env.company.id, **values})
+        return model.create({'company_id': self.env.company.id, **values})
 
     @api.model
     def _liwan_save_stage(self, payload):

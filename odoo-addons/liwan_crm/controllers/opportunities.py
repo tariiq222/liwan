@@ -208,9 +208,7 @@ def create_opportunity_from_payload(payload, partner=None):
         'user_id': agent.id,
         'partner_id': partner.id if partner else False,
     }
-    # Vendor support follows no opportunity it creates.
-    support = request.env['liwan.access.service']._liwan_is_vendor_support(request.env.user)
-    Lead = request.env['crm.lead'].with_context(mail_auto_subscribe_no_notify=True, mail_create_nosubscribe=support)
+    Lead = request.env['crm.lead'].with_context(mail_auto_subscribe_no_notify=True)
     lead = _saved(lambda: Lead.create(vals))
     if agent:
         lead._liwan_notify_assigned()

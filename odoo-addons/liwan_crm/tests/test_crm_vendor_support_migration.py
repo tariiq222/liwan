@@ -74,7 +74,7 @@ class TestCrmVendorSupportMigration(LiwanCrmCase):
         teams = self.sales_team | self.archived_team | self.led_by_agent
         return (
             [(lead.user_id, lead.company_id, lead.won_status, lead.liwan_awaiting_distribution) for lead in leads],
-            self.settings().distribution_user_ids, self.intake.user_id, teams.mapped('user_id'), self.memberships(),
+            self.settings().distribution_user_ids, self.settings().distribution_mode, self.intake.user_id, teams.mapped('user_id'), self.memberships(),
             [record.message_partner_ids for record in (*leads, *teams)],
             [lead.message_ids for lead in leads], self.distribution_triggers(),
         )
@@ -124,6 +124,37 @@ class TestCrmVendorSupportMigration(LiwanCrmCase):
         self.assertFalse(self.open_lead.liwan_awaiting_distribution)
         self.assertEqual(self.open_lead.liwan_next_call_at, NEXT_CALL)
         self.assertEqual(len(self.bell_rows(self.agent, self.open_lead, 'crm.assigned')), 1)
+
+    def test_the_migration_tells_the_managers_of_the_leads_nobody_distributes(self):
+        for mode in ('manual', 'on_import'):
+            with self.subTest(mode=mode):
+                self.set_settings(distribution_mode=mode, distribution_user_ids=[Command.set([self.agent.id, self.support.id])])
+                self.open_lead.user_id = self.support
+                told, before = self.bell_rows(self.manager, self.open_lead, 'crm.needs_manager'), self.distribution_triggers()
+                self.migrate()
+                self.assertEqual((self.settings().distribution_mode, self.settings().distribution_user_ids), (mode, self.agent))
+                self.assertFalse(self.open_lead.user_id or self.open_lead.liwan_awaiting_distribution)
+                self.assertEqual(self.distribution_triggers(), before)
+                self.assertEqual(len(self.bell_rows(self.manager, self.open_lead, 'crm.needs_manager') - told), 1)
+        for lead in (self.won_lead, self.lost_lead, self.agents_lead):
+            self.assertFalse(self.bell_rows(self.manager, lead, 'crm.needs_manager'))
+
+    def test_a_pool_that_named_support_alone_never_opens_to_every_agent(self):
+        self.agent2.active = False
+        for pool in (self.support, self.support | self.agent2):
+            with self.subTest(pool=pool.mapped('login')):
+                self.set_settings(distribution_mode='round_robin', distribution_user_ids=[Command.set(pool.ids)])
+                self.open_lead.user_id = self.support
+                told = self.bell_rows(self.manager, self.open_lead, 'crm.needs_manager')
+                self.migrate()
+                self.assertEqual((self.settings().distribution_mode, self.settings().distribution_user_ids.ids), ('manual', []))
+                self.assertFalse(self.open_lead.user_id or self.open_lead.liwan_awaiting_distribution)
+                self.assertEqual(len(self.bell_rows(self.manager, self.open_lead, 'crm.needs_manager') - told), 1)
+
+    def test_a_pool_with_another_agent_keeps_its_round_robin(self):
+        self.migrate()
+        self.assertEqual(self.settings().distribution_mode, 'round_robin')
+        self.assertFalse(self.bell_rows(self.manager, self.open_lead, 'crm.needs_manager'))
 
     def test_support_leads_and_joins_no_stock_sales_team(self):
         """The first half holds on this database as it was installed or upgraded, the second on the stored old state."""

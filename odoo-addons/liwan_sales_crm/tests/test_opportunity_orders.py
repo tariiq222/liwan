@@ -48,6 +48,10 @@ class TestOpportunityQuotation(SalesCrmCase):
         self.assertEqual((body['salesperson'], body['opportunity']['id']), (None, lead.id))
         order = self.env['sale.order'].browse(body['id'])
         self.assertEqual((order.user_id.ids, order.liwan_lead_id), ([], lead))
+        for customer in (self.customer, self.party('Another customer')):
+            edited = self.patch_order(support, order.id, {'customer_id': customer.id, 'lines': [self.product_line(self.plain, 2)]})
+            self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
+            self.assertFalse(order.user_id)
 
     def test_the_quotation_can_then_be_edited_like_any_other(self):
         lead = self.lead(self.seller)

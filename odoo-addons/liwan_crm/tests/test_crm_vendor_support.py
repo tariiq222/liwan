@@ -149,14 +149,6 @@ class TestCrmVendorSupport(CrmSupportCase):
         self.assertEqual(self.call_as(self.agent, 'POST', f'{URL}/{lead.id}/calls', body).status_code, 200)
         self.assertEqual(lead.liwan_attempt_count, 1)
 
-    def test_support_follows_no_opportunity(self):
-        for user, phone, follows in ((self.support, '0501234567', False), (self.agent, '0501234568', True)):
-            with self.subTest(user=user.login):
-                created = self.call_as(user, 'POST', URL, {'contact_name': 'Followed', 'phone': phone})
-                self.assertEqual(created.status_code, 200, created.text)
-                lead = self.env['crm.lead'].browse(created.json()['id'])
-                self.assertEqual(user.partner_id in lead.message_partner_ids, follows)
-
     def test_support_is_refused_in_the_distribution_pool(self):
         for user in (self.manager, self.support):
             with self.subTest(user=user.login):

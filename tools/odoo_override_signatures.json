@@ -3077,7 +3077,28 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 174,
+      "line": 133,
+      "class": "SaleOrder",
+      "model": "sale.order",
+      "method": "_compute_user_id",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order.py",
+          "line": 478,
+          "class": "SaleOrder",
+          "decorators": [
+            "api.depends('partner_id')"
+          ],
+          "params": "self",
+          "body_sha256": "f4f03a7f5bb981ba"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_sales",
+      "file": "odoo-addons/liwan_sales/models/sale_order.py",
+      "line": 185,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_get_order_lines_to_report",
@@ -3096,7 +3117,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 296,
+      "line": 307,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",

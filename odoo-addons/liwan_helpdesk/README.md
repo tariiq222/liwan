@@ -58,8 +58,8 @@ the built-in `liwan_core.role_employee`: every employee reads and answers the re
 The vendor support account (`liwan_core.group_vendor_support`) holds every key while the tenant keeps support access
 on: it changes the settings and reads and corrects the tickets. It is never one of the desk's people
 (`liwan.helpdesk.service._liwan_staff`): naming it as an assignee, a team member or a leader answers 422, a ticket it
-opens waits unassigned, and it receives no notice. Its reply is not the ticket's first response, and it follows no ticket and no
-team. The upgrade to `19.0.1.5.0` takes it out of the teams, tickets and followers that already name it.
+opens waits unassigned, and it receives no notice. Its reply is not the ticket's first response.
+The upgrade to `19.0.1.5.0` takes it out of the teams, tickets and followers that already name it.
 
 Dependencies between keys follow what the operation needs: a write reads first, close and merge need read
 and write, `helpdesk.requests.create` needs `helpdesk.requests.read`, and settings manage needs settings

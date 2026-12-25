@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
 from datetime import datetime
+from pathlib import Path
 
 from odoo.exceptions import AccessError
 from odoo.fields import Command
@@ -82,6 +84,28 @@ class TestOpportunityTasks(LiwanCrmCase):
         self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
         self.assertEqual(self.create(support, lead).status_code, 403)
         self.assertFalse(self.env['project.task'].search([('lead_id', '=', lead.id)]))
+
+    def migrate(self):
+        path = Path(__file__).parents[1] / 'migrations' / '19.0.1.0.1' / 'post-vendor-support-assignees.py'
+        spec = importlib.util.spec_from_file_location('post_vendor_support_assignees', path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.migrate(self.env.cr, '19.0.1.0.0')
+        self.env.invalidate_all()
+
+    def test_the_migration_takes_support_off_the_tasks_of_a_lead(self):
+        support = self.make_support()
+        lead = self.make_lead(self.agent)
+        shared, alone = (
+            self.env['project.task'].browse(self.create(self.manager, lead).json()['id']) for _index in range(2)
+        )
+        shared.user_ids = self.agent | support
+        alone.user_ids = support
+        for _run in range(2):
+            self.migrate()
+            self.assertEqual((shared.user_ids, alone.user_ids.ids), (self.agent, []))
+            self.assertNotIn(support.partner_id, (shared | alone).message_partner_ids)
+        self.assertEqual(self.as_user(self.manager).api('GET', url(lead)).json()['total'], 2)
 
     def test_the_list_hides_tasks_the_caller_may_not_see_and_other_opportunities(self):
         lead = self.make_lead(self.agent)

@@ -4,27 +4,51 @@ from odoo import SUPERUSER_ID, Command, api
 from odoo.addons.liwan_crm.hooks import release_sales_teams
 
 
+def _release_pools(env, support):
+    """Take SUPPORT out of every distribution pool. An empty pool means every agent, so a company whose round robin named
+    nobody else distributes by hand until it names its agents."""
+    settings = env['liwan.crm.settings'].search([('distribution_user_ids', 'in', support.ids)])
+    # The pool as the distribution reads it: active users only.
+    named = settings.with_context(active_test=True).filtered('distribution_user_ids')
+    settings.write({'distribution_user_ids': [Command.unlink(user.id) for user in support]})
+    named.filtered(
+        lambda row: row.distribution_mode == 'round_robin' and not row.distribution_user_ids,
+    ).write({'distribution_mode': 'manual'})
+
+
+def _hand_over(leads):
+    """Give the open LEADS to their company's round robin when it has an agent; else tell the managers they wait."""
+    env = leads.env
+    awaiting = env['crm.lead']
+    for company, waiting in leads.grouped('company_id').items():
+        mode = env['liwan.crm.settings'].with_company(company)._liwan_effective()['distribution_mode']
+        if mode == 'round_robin' and env['liwan.crm.distribution']._liwan_eligible_agents(company):
+            awaiting |= waiting
+        else:
+            waiting._liwan_notify_managers()
+    if awaiting:
+        awaiting.write({'liwan_awaiting_distribution': True})
+        awaiting._liwan_request_distribution()
+
+
 def migrate(cr, version):
     """Vendor support works no customer: no lead, distribution pool, intake, sales team or follower row names it any more.
 
     The customer's own people stay as they are: a pool keeps its other agents. A closed lead only loses its agent, and
-    its log keeps the old name. An open one waits for the distribution, whose scheduled action runs after the upgrade.
+    its log keeps the old name. An open one goes to the round robin, whose scheduled action runs after the upgrade, or its
+    managers are told that it waits for them.
     """
     if not version:
         return
     env = api.Environment(cr, SUPERUSER_ID, {'active_test': False})
     support = env['liwan.access.service']._liwan_vendor_support_users()
     release_sales_teams(env)
-    env['liwan.crm.settings'].search([('distribution_user_ids', 'in', support.ids)]).write({
-        'distribution_user_ids': [Command.unlink(user.id) for user in support],
-    })
+    _release_pools(env, support)
     env['crm.lead.intake'].search([('user_id', 'in', support.ids)]).write({'user_id': False})
     leads = env['crm.lead'].search([('user_id', 'in', support.ids)])
     leads._liwan_release_agent()
-    waiting = leads.filtered(lambda lead: lead.active and lead.won_status == 'pending')
-    if waiting:
-        waiting.write({'liwan_awaiting_distribution': True})
-        waiting._liwan_request_distribution()
+    # The distribution reads people in the ordinary context, which leaves archived users out.
+    _hand_over(leads.filtered(lambda lead: lead.active and lead.won_status == 'pending').with_context(active_test=True))
     # A follower of a sales team becomes a follower of every new lead of it, so both go.
     env['mail.followers'].search([
         ('res_model', 'in', ('crm.lead', 'crm.team')), ('partner_id', 'in', support.partner_id.ids),

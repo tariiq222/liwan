@@ -1,4 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
+from pathlib import Path
+
 from odoo import Command
 from odoo.tests import new_test_user, tagged
 
@@ -81,6 +84,50 @@ class TestOpportunityMeetings(LiwanCrmCase):
             refused = self.create(lead)
             self.assertEqual((refused.status_code, refused.json()['field']), (422, 'organizer_id'), refused.text)
             self.assertFalse(self.env['liwan.meeting.minute'].search([('lead_id', '=', lead.id)]))
+
+    def test_support_takes_no_part_in_a_meeting_of_a_lead(self):
+        support = self.make_support()
+        for user in (self.rep, support):
+            self.as_user(user)
+            for field, value in (('secretary_id', support.id), ('attendee_ids', [self.rep2.id, support.id])):
+                with self.subTest(user=user.login, field=field):
+                    refused = self.create(self.lead, **{field: value})
+                    self.assertEqual((refused.status_code, refused.json()['field']), (422, field), refused.text)
+                    self.assertEqual(refused.json()['details'], {'reason': 'crm_meeting_person_not_eligible'})
+        self.assertFalse(self.env['liwan.meeting.minute'].search([('lead_id', '=', self.lead.id)]))
+
+    def migrate(self):
+        path = Path(__file__).parents[1] / 'migrations' / '19.0.1.0.1' / 'post-vendor-support-participants.py'
+        spec = importlib.util.spec_from_file_location('post_vendor_support_participants', path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.migrate(self.env.cr, '19.0.1.0.0')
+        self.env.invalidate_all()
+
+    def test_the_migration_takes_support_out_of_the_open_meetings_of_a_lead(self):
+        support = self.make_support()
+        Meeting = self.env['liwan.meeting.minute']
+        values = {
+            'meeting_date': '2026-11-20', 'organizer_id': self.rep.id, 'secretary_id': support.id,
+            'attendee_ids': [Command.set((self.rep2 | support).ids)],
+        }
+        open_one = Meeting.create({
+            **values, 'name': 'Open', 'lead_id': self.lead.id, 'start_datetime': '2026-11-20 09:00:00', 'end_datetime': '2026-11-20 10:00:00',
+        })
+        done = Meeting.create({**values, 'name': 'Done', 'lead_id': self.lead.id})
+        done.write({'state': 'confirmed'})
+        done.write({'state': 'done'})
+        unlinked = Meeting.create({**values, 'name': 'Not of a lead'})
+        for record in (open_one, open_one.calendar_event_id):
+            record.message_subscribe(partner_ids=support.partner_id.ids)
+        for _run in range(2):
+            self.migrate()
+            self.assertEqual((open_one.secretary_id.ids, open_one.attendee_ids, open_one.organizer_id), ([], self.rep2, self.rep))
+            self.assertNotIn(support.partner_id, open_one.message_partner_ids)
+            event = open_one.calendar_event_id
+            self.assertNotIn(support.partner_id, event.partner_ids | event.message_partner_ids)
+            for kept in (done, unlinked):
+                self.assertEqual((kept.secretary_id, kept.attendee_ids), (support, self.rep2 | support), kept.name)
 
     def test_each_closed_feature_refuses_both_routes(self):
         for key in ('crm.enabled', 'meetings.enabled'):

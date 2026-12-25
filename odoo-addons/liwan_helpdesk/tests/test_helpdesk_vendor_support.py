@@ -143,31 +143,6 @@ class TestHelpdeskVendorSupport(LiwanHelpdeskCase):
         self.as_user(self.agent).api('POST', url, {'body': 'It is fixed.'})
         self.assertTrue(ticket.liwan_first_response_at)
 
-    def test_support_follows_no_ticket(self):
-        opened = self.env['helpdesk.ticket'].browse(self.as_user(self.support).ticket_body()['id'])
-        answered = self.env['helpdesk.ticket'].browse(self.as_user(self.agent).ticket_body()['id'])
-        self.as_user(self.support)
-        for ticket in (opened, answered):
-            for body in ({'body': 'Reply'}, {'body': 'Note', 'internal': True}):
-                sent = self.api('POST', f'{TICKETS}/{ticket.id}/messages', body)
-                self.assertEqual(sent.status_code, 200, sent.text)
-            self.assertNotIn(self.support.partner_id, ticket.message_partner_ids)
-        self.assertIn(self.agent.partner_id, answered.message_partner_ids)
-        self.as_user(self.agent2).api('POST', f'{TICKETS}/{opened.id}/messages', {'body': 'Mine now'})
-        self.assertIn(self.agent2.partner_id, opened.message_partner_ids)
-
-    def test_support_follows_no_team_it_creates_nor_its_tickets(self):
-        for user, follows in ((self.support, False), (self.manager, True)):
-            with self.subTest(user=user.login):
-                saved = self.as_user(user).api('POST', TEAMS, {'name': f'Team of {user.login}', 'member_ids': [self.agent.id]})
-                self.assertEqual(saved.status_code, 200, saved.text)
-                team = self.env['helpdesk.ticket.team'].browse(saved.json()['id'])
-                self.assertEqual(user.partner_id in team.message_partner_ids, follows)
-                ticket = self.env['helpdesk.ticket'].create({
-                    'name': 'Routed', 'description': '<p>d</p>', 'company_id': self.company.id, 'team_id': team.id, 'user_id': False,
-                })
-                self.assertEqual(user.partner_id in ticket.message_partner_ids, follows)
-
     def test_without_support_access_the_login_is_refused(self):
         self.set_support_access(False)
         with self.assertRaises(AccessDenied):

@@ -18,5 +18,5 @@ def migrate(cr, version):
     env['helpdesk.ticket'].search([('user_id', 'in', support.ids)]).write({'user_id': False})
     # A follower of a team becomes a follower of every new ticket of it, so both go.
     env['mail.followers'].search([
-        ('res_model', 'in', ('helpdesk.ticket', 'helpdesk.ticket.team')), ('partner_id', 'in', support.partner_id.ids),
+        ('res_model', 'in', ('helpdesk.ticket', 'helpdesk.ticket.team', 'helpdesk.sla')), ('partner_id', 'in', support.partner_id.ids),
     ]).unlink()

@@ -1,5 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The follow-up tasks of one ticket, and the personal-task rule that keeps them private."""
+import importlib.util
+from pathlib import Path
+
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import new_test_user, tagged
@@ -79,6 +82,27 @@ class TicketTasksTest(LiwanHelpdeskCase):
         self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
         self.assertEqual(self.as_user(support).task(ticket_id).status_code, 403)
         self.assertFalse(self.env['project.task'].search([('liwan_helpdesk_ticket_id', '=', ticket_id)]))
+
+    def migrate(self):
+        path = Path(__file__).parents[1] / 'migrations' / '19.0.1.0.1' / 'post-vendor-support-assignees.py'
+        spec = importlib.util.spec_from_file_location('post_vendor_support_assignees', path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.migrate(self.env.cr, '19.0.1.0.0')
+        self.env.invalidate_all()
+
+    def test_the_migration_takes_support_off_the_tasks_of_a_ticket(self):
+        support = self.make_support()
+        self.as_user(self.agent)
+        ticket_id = self.ticket_body()['id']
+        shared, alone = (self.env['project.task'].browse(self.task(ticket_id).json()['id']) for _index in range(2))
+        shared.user_ids = self.agent | support
+        alone.user_ids = support
+        for _run in range(2):
+            self.migrate()
+            self.assertEqual((shared.user_ids, alone.user_ids.ids), (self.agent, []))
+            self.assertNotIn(support.partner_id, (shared | alone).message_partner_ids)
+        self.assertEqual(self.api('GET', f'/api/v1/helpdesk/tickets/{ticket_id}/tasks').json()['total'], 2)
 
     def test_a_closed_ticket_and_a_foreign_ticket_take_no_task(self):
         self.as_user(self.agent)

@@ -707,7 +707,8 @@
   },
   "errors": {
     "reasons": {
-      "crm_agent_not_eligible": "This person cannot take opportunities. They need to work on opportunities in this company.",
+      "crm_agent_not_eligible": "Someone you chose cannot take opportunities. Choose from the company's people who work on them.",
+      "crm_meeting_person_not_eligible": "Someone you chose cannot take part in the meeting. Choose from your company's own people.",
       "crm_lost_reason_system": "This reason is used by the system and cannot be picked manually.",
       "crm_price_above_list_forbid": "Selling a plan above its price is not allowed in this company.",
       "crm_price_above_list_managers": "Selling a plan above its price is allowed for the CRM manager only."

@@ -343,11 +343,6 @@
       "rateLimited": "Too many attempts in a short time. Wait a moment and try again.",
       "unavailable": "The service is not available right now. Try again shortly."
     },
-    "reasons": {
-      "crm_agent_not_eligible": "Someone you chose cannot take opportunities. Choose from the company's people who work on them.",
-      "helpdesk_person_not_eligible": "Someone you chose cannot work on tickets. Choose from your company's own people.",
-      "telephony_user_not_eligible": "This user cannot hold an extension. Choose one of your company's own people."
-    },
     "codes": {
       "request_context_changed": "The company you work in was changed in another tab, so this page was refreshed to match.",
       "stale_write": "The data changed since you opened it. Refresh the page and try again.",

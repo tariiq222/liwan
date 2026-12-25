@@ -21,6 +21,20 @@ ORDER = 'meeting_date desc, id desc'
 # The opportunity comes from the URL, under a name apart from the body's lead_id, which is refused.
 # A meeting made here is not part of a series or a project.
 BODY_FIELDS = CREATE_FIELDS - {'series_id', 'project_id', 'minutes_form'}
+# The people the body names; vendor support is none of them.
+PEOPLE_FIELDS = ('secretary_id', 'attendee_ids')
+
+
+def _refuse_support(body):
+    """422 on the first field of BODY that names vendor support; the meetings application checks everything else."""
+    support_ids = request.env['liwan.access.service']._liwan_vendor_support_users().ids
+    for field in PEOPLE_FIELDS:
+        value = body.get(field)
+        if any(user_id in support_ids for user_id in (value if isinstance(value, list) else [value])):
+            raise ApiError(
+                422, 'invalid', 'vendor support takes no part in a meeting', field=field,
+                details={'reason': 'crm_meeting_person_not_eligible'},
+            )
 
 
 def _link_values(lead):
@@ -65,5 +79,7 @@ class OpportunityMeetingsController(http.Controller):
         request.env['liwan.crm.visibility']._liwan_check_write(lead, request.env.user)
         if not lead.active:
             raise ApiError(422, 'invalid', 'an archived opportunity takes no new meeting', field='lead_id')
-        meeting = create_meeting_from_body(request_body(), _link_values(lead))
+        body = request_body()
+        _refuse_support(body)
+        meeting = create_meeting_from_body(body, _link_values(lead))
         return request.make_json_response(dump_meeting(meeting, detail=True), status=201)
