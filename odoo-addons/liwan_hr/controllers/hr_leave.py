@@ -33,6 +33,7 @@ from odoo.addons.liwan_hr.serializers.hr_leave import (
     parse_allocation_patch,
     parse_cancel_reason,
     parse_cancellation_action,
+    parse_expected_state,
     parse_leave_request,
     parse_settings,
     parse_state_filter,
@@ -156,6 +157,20 @@ def _current_leave(leave_id):
     return leave
 
 
+def _decidable_leave(leave_id):
+    """The request a caller asks to decide: a direct manager's own by relationship, any other with hr.leave.approve.
+
+    Whether they may decide it at its current state is the model's ``_liwan_decision_rights``.
+    """
+    _require('hr.leave.read')
+    managed = request.env['ir.rule']._liwan_leave_manager_read_domain()
+    leave = request.env['hr.leave'].search(Domain('id', '=', leave_id) & managed, limit=1)
+    if not leave:
+        _require('hr.leave.approve')
+        leave = _current_leave(leave_id)
+    return leave
+
+
 def _allocation_domain():
     """Allocations whose employee belongs to a company where the caller manages leave."""
     service = request.env['liwan.access.service']
@@ -236,21 +251,21 @@ class HrLeaveController(http.Controller):
         arguments = request_arguments(kwargs)
         args = request.httprequest.args
         limit, offset = parse_page(args)
-        domain = list(_leave_visibility_domain())
+        domain = _leave_visibility_domain()
         states = parse_state_filter(args.get('state'))
         if states:
-            domain.append(('state', 'in', states))
+            domain &= Domain('state', 'in', states)
         cancellation_state = args.get('cancellation_state')
         if cancellation_state not in (None, '', 'pending'):
             raise ApiError(422, 'invalid', 'cancellation_state must be pending', field='cancellation_state')
         if cancellation_state == 'pending':
             pending = request.env['liwan.hr.leave.cancellation'].search([('state', '=', 'pending')])
-            domain.append(('id', 'in', pending.mapped('leave_id').ids))
+            domain &= Domain('id', 'in', pending.mapped('leave_id').ids)
         employee_id = _requested_employee_id(arguments)
         if employee_id is not None:
-            domain.append(('employee_id', '=', employee_id))
+            domain &= Domain('employee_id', '=', employee_id)
         if asks_for_own_data(arguments):
-            domain.append(('employee_id.user_id', '=', request.env.uid))
+            domain &= Domain('employee_id.user_id', '=', request.env.uid)
         Leave = request.env['hr.leave']
         leaves = Leave.search(domain, order='request_date_from desc, id desc', limit=limit, offset=offset)
         cancellations = request.env['liwan.hr.leave.cancellation'].search([('leave_id', 'in', leaves.ids)])
@@ -295,33 +310,31 @@ class HrLeaveController(http.Controller):
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/approve', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('hr.enabled', operation='write')
-    def approve_request(self, leave_id, **payload):
-        _require('hr.leave.approve')
+    def approve_request(self, leave_id, expected_state=None, **payload):
+        leave = _decidable_leave(leave_id)
         _require_no_fields(payload)
-        leave = _current_leave(leave_id)
+        expected_state = parse_expected_state(expected_state)
         _reject_governed(leave)
         _reject_self_decision(leave)
-        if leave.state not in ('confirm', 'validate1'):
+        leave._liwan_claim_decision(expected_state)
+        if leave.state == 'validate':
             raise ApiError(422, 'invalid', 'only a request waiting for a decision can be approved', field='state')
-        leave.action_approve()
+        leave._liwan_approve()
         leave._liwan_notify_decision()
         return dump_leave(leave)
 
     @http.route('/api/v1/hr/leave/requests/<int:leave_id>/refuse', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('hr.enabled', operation='write')
-    def refuse_request(self, leave_id, reason=None, **payload):
-        _require('hr.leave.approve')
+    def refuse_request(self, leave_id, expected_state=None, reason=None, **payload):
+        leave = _decidable_leave(leave_id)
         _require_no_fields(payload)
         reason = parse_cancel_reason(reason)
-        leave = _current_leave(leave_id)
+        expected_state = parse_expected_state(expected_state)
         _reject_governed(leave)
         _reject_self_decision(leave)
-        if leave.state not in ('confirm', 'validate1', 'validate'):
-            raise ApiError(422, 'invalid', 'only a pending or approved request can be refused', field='state')
-        leave.action_refuse()
-        if reason:
-            leave.message_post(body=reason)
+        leave._liwan_claim_decision(expected_state)
+        leave._liwan_refuse(reason)
         leave._liwan_notify_decision()
         return dump_leave(leave)
 

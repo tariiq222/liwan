@@ -8,6 +8,9 @@ LEAVE_MODEL = 'hr.leave'
 # hr.leave state after a decision -> bell kind. ``validate1`` (first of two approvals) is no decision yet.
 DECISION_KINDS = {'validate': 'hr.leave_approved', 'refuse': 'hr.leave_refused'}
 KINDS = tuple(DECISION_KINDS.values())
+FIRST_APPROVAL_KIND = 'hr.leave_awaits_first_approval'
+FINAL_APPROVAL_KIND = 'hr.leave_awaits_final_approval'
+APPROVER_KINDS = (FIRST_APPROVAL_KIND, FINAL_APPROVAL_KIND)
 RUN_MODEL = 'liwan.hr.plan.run'
 STEP_KIND = 'hr.onboarding_step'
 WARNING_MODEL = 'liwan.hr.warning'
@@ -23,7 +26,7 @@ class LiwanHrNotificationTypes(models.AbstractModel):
     def _liwan_notification_types(self):
         return (
             *super()._liwan_notification_types(),
-            *({'kind': kind, 'owner': 'liwan_hr', 'model': LEAVE_MODEL, 'feature_key': 'hr.enabled'} for kind in KINDS),
+            *({'kind': kind, 'owner': 'liwan_hr', 'model': LEAVE_MODEL, 'feature_key': 'hr.enabled'} for kind in (*KINDS, *APPROVER_KINDS)),
             {'kind': STEP_KIND, 'owner': 'liwan_hr', 'model': RUN_MODEL, 'feature_key': 'hr.enabled'},
             {'kind': WARNING_KIND, 'owner': 'liwan_hr', 'model': WARNING_MODEL, 'feature_key': 'hr.warnings'},
             {'kind': INSURANCE_KIND, 'owner': 'liwan_hr', 'model': INSURANCE_MODEL, 'feature_key': 'hr.insurance'},
@@ -38,6 +41,8 @@ class LiwanHrNotificationTypes(models.AbstractModel):
         )
         # A decision row is the employee's own: only their own requests, in the caller's record rules.
         ids = Leave._search([('employee_id.user_id', '=', self.env.uid)]) if allowed else []
+        # An approver row is anchored on the request: the caller's own record rules decide which requests they read.
+        approver_ids = Leave._search([]) if allowed else []
         # A step row is anchored on the onboarding run: the caller's own record rules decide which runs they read.
         Run = self.env[RUN_MODEL]
         run_ids = Run._search([('hr_purpose', '=', 'onboarding')]) if Run.has_access('read') else []
@@ -53,6 +58,11 @@ class LiwanHrNotificationTypes(models.AbstractModel):
                 ('mail_message_id.liwan_notification_kind', 'in', KINDS),
                 ('mail_message_id.model', '=', LEAVE_MODEL),
                 ('mail_message_id.res_id', 'in', ids),
+            ],
+            [
+                ('mail_message_id.liwan_notification_kind', 'in', APPROVER_KINDS),
+                ('mail_message_id.model', '=', LEAVE_MODEL),
+                ('mail_message_id.res_id', 'in', approver_ids),
             ],
             [
                 ('mail_message_id.liwan_notification_kind', '=', STEP_KIND),
@@ -74,7 +84,7 @@ class LiwanHrNotificationTypes(models.AbstractModel):
     @api.model
     def _liwan_notify_dump(self, row, extra):
         message = row.mail_message_id
-        if message.liwan_notification_kind in KINDS:
+        if message.liwan_notification_kind in (*KINDS, *APPROVER_KINDS):
             return {
                 'id': row.id,
                 'kind': message.liwan_notification_kind,

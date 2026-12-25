@@ -2,6 +2,7 @@
 """A finance manager of one branch only pays through any bank or cash journal of the branch, whether or not its payment
 methods name an outstanding account: the payment books the account of the shared chart, as stock does for a member of
 the root company."""
+import os
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from .common import MANAGER_LOGIN, MANAGER_PASSWORD
 from .oca_common import BANK, BANK_LINES
 from .write_common import INVOICES, PASSWORD, PAYMENTS, LiwanFinanceWriteCase
 from odoo.addons.account.models.account_payment import AccountPayment as StockPayment
+from odoo.addons.liwan_api.tests.common import FIXTURE_DIR_ENV
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 
 ACCOUNTS = '/api/v1/finance/accounts'
@@ -35,6 +37,8 @@ class BranchPaymentCase(LiwanFinanceWriteCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # A branch user's view must never become a recorded contract fixture.
+        cls.startClassPatcher(patch.dict(os.environ, {FIXTURE_DIR_ENV: ''}))
         cls.branch, cls.sibling = cls.env['res.company'].create([{
             'name': name, 'parent_id': cls.company.id, 'country_id': cls.company.country_id.id,
             'currency_id': cls.company.currency_id.id,

@@ -1,8 +1,8 @@
 import { z } from 'zod'
 
-export const HrLeaveBellKindSchema = z.enum(['hr.leave_approved', 'hr.leave_refused'])
+export const HrLeaveBellKindSchema = z.enum(['hr.leave_approved', 'hr.leave_refused', 'hr.leave_awaits_first_approval', 'hr.leave_awaits_final_approval'])
 
-/** A leave-decision bell row as the notification list sends it; `title` is the leave's date range, never prose. */
+/** A leave bell row as the notification list sends it; `title` is the leave's date range, after the employee's name on an approver's row, never prose. */
 export const HrLeaveBellRowSchema = z.looseObject({
   id: z.number().int().positive(),
   kind: HrLeaveBellKindSchema,

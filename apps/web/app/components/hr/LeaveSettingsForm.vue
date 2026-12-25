@@ -2,8 +2,9 @@
 import type { HrLeaveSettings } from '@liwan/contracts'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 
-// The company policy for cancelling an approved leave. It saves with the revision the manager read: a save after
-// someone else's answers 409, keeps the draft and locks the card until the current policy is reloaded.
+// The company policies for cancelling an approved leave and for who approves a request, one card each. A card saves
+// its own field with the newest revision the page knows: a save after someone else's answers 409, keeps the draft and
+// locks the card until the current policy is reloaded.
 const props = defineProps<{ settings: HrLeaveSettings; canEdit: boolean; reloadSettings: () => Promise<HrLeaveSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -13,18 +14,35 @@ type Draft = { cancellation_policy: HrLeaveSettings['cancellation_policy'] }
 const { draft, state, save, revert, reload } = useSettingsForm<HrLeaveSettings, Draft>({
   source: () => props.settings,
   read: ({ cancellation_policy }) => ({ cancellation_policy }),
-  save: (values, latest) => saveSettings({ cancellation_policy: values.cancellation_policy, revision: latest.revision }),
+  save: (values, { approval_mode, revision }) => saveSettings({ cancellation_policy: values.cancellation_policy, approval_mode, revision }),
   reload: () => props.reloadSettings(),
 })
-const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading || state.value.conflict)
+type ApprovalDraft = { approval_mode: HrLeaveSettings['approval_mode'] }
+const { draft: approvalDraft, state: approvalState, save: saveApproval, revert: revertApproval, reload: reloadApproval } = useSettingsForm<HrLeaveSettings, ApprovalDraft>({
+  source: () => props.settings,
+  read: ({ approval_mode }) => ({ approval_mode }),
+  save: (values, { cancellation_policy, revision }) => saveSettings({ cancellation_policy, approval_mode: values.approval_mode, revision }),
+  reload: () => props.reloadSettings(),
+})
+const isLocked = ({ saving, reloading, conflict }: typeof state.value) => !hydrated.value || !props.canEdit || saving || reloading || conflict
+const locked = computed(() => isLocked(state.value))
+const approvalLocked = computed(() => isLocked(approvalState.value))
 const options = computed(() => [
   { value: 'manager_approval', label: t('hr.leaveSettings.managerApproval'), description: t('hr.leaveSettings.managerApprovalHint') },
   { value: 'direct_employee', label: t('hr.leaveSettings.directEmployee'), description: t('hr.leaveSettings.directEmployeeHint') },
   { value: 'manager_only', label: t('hr.leaveSettings.managerOnly'), description: t('hr.leaveSettings.managerOnlyHint') },
 ])
+const approvalOptions = computed(() => [
+  { value: 'manager_then_hr', label: t('hr.leaveSettings.managerThenHr'), description: t('hr.leaveSettings.managerThenHrHint') },
+  { value: 'hr_only', label: t('hr.leaveSettings.hrOnly'), description: t('hr.leaveSettings.hrOnlyHint') },
+])
 async function submit() {
   if (!hydrated.value || !props.canEdit) return
   await save()
+}
+async function submitApproval() {
+  if (!hydrated.value || !props.canEdit) return
+  await saveApproval()
 }
 </script>
 
@@ -32,6 +50,11 @@ async function submit() {
   <SharedSettingsCard id="leave-policy" v-bind="state" :title="t('hr.leaveSettings.title')" :description="t('hr.leaveSettings.hint')" :can-edit="canEdit" @save="submit" @revert="revert" @reload="reload">
     <SharedSettingRow id="leave-cancellation-policy" stacked :label="t('hr.leaveSettings.reference')" :description="t('hr.leaveSettings.defaultHint')">
       <SharedOptionCards v-model="draft.cancellation_policy" :options="options" :label="t('hr.leaveSettings.reference')" :disabled="locked" />
+    </SharedSettingRow>
+  </SharedSettingsCard>
+  <SharedSettingsCard id="leave-approval-mode" v-bind="approvalState" :title="t('hr.leaveSettings.approvalTitle')" :description="t('hr.leaveSettings.approvalHint')" :can-edit="canEdit" @save="submitApproval" @revert="revertApproval" @reload="reloadApproval">
+    <SharedSettingRow id="leave-approval-path" stacked :label="t('hr.leaveSettings.approvalReference')">
+      <SharedOptionCards v-model="approvalDraft.approval_mode" :options="approvalOptions" :label="t('hr.leaveSettings.approvalReference')" :disabled="approvalLocked" />
     </SharedSettingRow>
   </SharedSettingsCard>
 </template>
