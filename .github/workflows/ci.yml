@@ -170,6 +170,7 @@ jobs:
         if: steps.profile.outputs.mode != 'docs'
         with:
           npm-ci: ${{ startsWith(matrix.part, 'deploy') && 'false' || 'true' }}
+          npm-cache: ${{ startsWith(matrix.part, 'deploy') && 'false' || 'true' }}
           playwright: ${{ matrix.part == 'tests' && 'true' || 'false' }}
           python: 'true'
       - name: Python tools
@@ -463,6 +464,7 @@ jobs:
         with:
           node: 'true'
           npm-ci: 'false'
+          npm-cache: 'false'
           odoo: 'true'
       - name: Run the atomic restore drill
         run: |

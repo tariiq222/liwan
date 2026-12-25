@@ -21,11 +21,12 @@ install_dependencies() {
   fi
 }
 
-install_pyyaml() {
-  # Deployment suites parse Compose files. CI uses the interpreter prepared by the
-  # setup action; local callers supply PyYAML in their own test environment.
+install_python_packages() {
+  # The third-party modules the Python unit tests import: PyYAML parses Compose files, deploy/tiktok_webhook.py uses
+  # requests (the version of deploy/odoo/requirements-python312-linux.txt). CI uses the interpreter prepared by the
+  # setup action; local callers supply both in their own test environment.
   if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    python3 -m pip install --quiet pyyaml==6.0.3
+    python3 -m pip install --quiet pyyaml==6.0.3 requests==2.34.2
   fi
 }
 
@@ -58,7 +59,7 @@ split_deploy_tests() {
 # The Python unit tests of the deploy and release code, without the files of the two groups.
 deploy() {
   split_deploy_tests
-  install_pyyaml
+  install_python_packages
   PYTHONPATH=deploy python3 -B -m unittest "${DEPLOY_TESTS[@]}"
   # The environment templates live in their own package, so `deploy/test_*.py` does not
   # match them; run it explicitly or its checks silently never execute in CI.
@@ -78,13 +79,14 @@ deploy-restore() {
 # The stage scripts themselves and the real edge proxy.
 deploy-slow() {
   split_deploy_tests
+  install_python_packages
   PYTHONPATH=deploy python3 -B -m unittest "${DEPLOY_SLOW_TESTS[@]}"
 }
 
 # Python lint, repository policies, the Node and remaining Python unit tests, and the web type check.
 policies() {
   ruff check odoo-addons
-  install_pyyaml
+  install_python_packages
   python3 -B -m unittest tools/shared_saas_lifecycle/test_*.py
   python3 -B tools/catalog_check.py
   python3 -B tools/migration_guard.py --base "$BASE_REF"

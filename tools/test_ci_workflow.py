@@ -270,8 +270,9 @@ class StaticStageTest(unittest.TestCase):
         self.assertEqual(self.script.count('playwright install'), 1)
         self.assertIn('playwright install', self.body('tests'))
 
-    def test_only_the_deploy_parts_skip_the_npm_install(self):
-        self.assertIn("npm-ci: ${{ startsWith(matrix.part, 'deploy') && 'false' || 'true' }}", self.static_job())
+    def test_only_the_deploy_parts_skip_the_npm_install_and_its_cache(self):
+        for name in ('npm-ci', 'npm-cache'):
+            self.assertIn(name + ": ${{ startsWith(matrix.part, 'deploy') && 'false' || 'true' }}", self.static_job())
         for part in self.parts():
             with self.subTest(part=part):
                 self.assertNotEqual(part.startswith('deploy'), 'install_dependencies' in self.body(part))
@@ -313,10 +314,10 @@ class DeployTestSplitTest(unittest.TestCase):
         python.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n')
         python.chmod(0o755)
 
-    def run_part(self, part):
+    def run_part(self, part, **environment):
         """The result of one part and the deploy/test_*.py files it handed to unittest."""
         self.calls.write_text('')
-        env = {'PATH': f"{self.root / 'bin'}:{os.environ['PATH']}", 'CALLS': str(self.calls)}
+        env = {'PATH': f"{self.root / 'bin'}:{os.environ['PATH']}", 'CALLS': str(self.calls), **environment}
         result = subprocess.run(['bash', str(self.root / 'deploy/ci/static.sh'), part], env=env, capture_output=True, text=True, check=False)
         return result, re.findall(r'(?<=\s)deploy/test_\S+', self.calls.read_text())
 
@@ -341,6 +342,34 @@ class DeployTestSplitTest(unittest.TestCase):
         for one, other in itertools.combinations(self.PARTS, 2):
             self.assertEqual(set(ran[one]) & set(ran[other]), set(), (one, other))
         self.assertEqual(sorted(sum(ran.values(), [])), self.files)
+
+    def test_each_part_installs_every_package_its_tests_import(self):
+        # -S leaves site-packages out, so an import works only from the standard library, the repository or the stand-ins
+        # for what the part installs, whatever this interpreter has.
+        probe = textwrap.dedent('''
+            import importlib, sys
+            from unittest import mock
+            installed, *modules = sys.argv[1:]
+            sys.modules.update({name: mock.MagicMock() for name in installed.split()})
+            for module in modules:
+                try:
+                    importlib.import_module(module)
+                except ModuleNotFoundError as error:
+                    print(f'{module}: {error.name}')
+        ''')
+        import_names = {'pyyaml': 'yaml'}
+        for part in self.PARTS:
+            result, files = self.run_part(part, GITHUB_ACTIONS='true')
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            calls = self.calls.read_text()
+            packages = [import_names.get(name, name) for name in re.findall(r'(\S+)==', calls)]
+            for folder in re.findall(r'discover -s (\S+)', calls):
+                files += [path.relative_to(ROOT).as_posix() for path in (ROOT / folder).rglob('test_*.py')]
+            modules = [name.removesuffix('.py').replace('/', '.') for name in files]
+            with self.subTest(part=part):
+                done = subprocess.run([sys.executable, '-S', '-B', '-c', probe, ' '.join(packages), *modules], cwd=ROOT,
+                                      env={**os.environ, 'PYTHONPATH': 'deploy'}, capture_output=True, text=True, check=False)
+                self.assertEqual((done.returncode, done.stdout), (0, ''), done.stderr)
 
     def test_a_new_file_runs_in_one_part_without_being_listed(self):
         for name, owner in (('deploy/test_brand_new.py', 'deploy'), ('deploy/test_workspace_restore_brand_new.py', 'deploy-restore')):

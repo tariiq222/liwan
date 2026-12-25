@@ -178,6 +178,8 @@ class Runs:
                 continue
             reference = re.fullmatch(r'\$\{(\w+)\[@\]\}', argument)
             if reference:
+                # Reads the list as written, not what the script removes from it later: that each deploy/test_*.py file really
+                # runs, and in one part, is guarded by DeployTestSplitTest in tools/test_ci_workflow.py.
                 kind, *listed = shell_arrays.get(reference.group(1), ('literal', []))
                 if kind == 'literal':
                     self.unittest(listed[0], cwd, shell_arrays)
