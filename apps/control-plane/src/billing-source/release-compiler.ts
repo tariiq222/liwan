@@ -1,4 +1,5 @@
-import { CommercialError, compileEntitlements, ModuleChoiceError } from '@liwan/commercial-contracts/server'
+import type { CatalogRelease } from '@liwan/commercial-contracts'
+import { CommercialError, compileEntitlements, isModuleFeature, ModuleChoiceError } from '@liwan/commercial-contracts/server'
 import { latestPublishedRelease } from '../commercial/catalog-releases.js'
 import type { ReleaseEntitlement } from '../entitlements/store.js'
 import { storageCreditMb } from './credits.js'
@@ -21,16 +22,34 @@ function chosenModules(lines: readonly LineChoice[]): Map<string, string[]> {
 }
 
 /**
+ * Refuses to open, for an application whose lines carry no options, a module the applied release of this source names closed.
+ * Only a choice closes a module of an open application, so its lines carried options before: the choice was withdrawn, not
+ * widened. Part of the bridge for a sender without options; delete it with that branch.
+ */
+function assertChoiceKept(release: CatalogRelease, apps: readonly string[], chosen: ReadonlyMap<string, string[]>, applied: ReleaseEntitlement | undefined): void {
+  if (!applied) return
+  for (const app of release.applications) {
+    if (!apps.includes(app.id) || chosen.has(app.id)) continue
+    // The parent open and the module closed: when a parent is itself a closed module, that one is found under its own parent.
+    const closed = app.features.find(f => isModuleFeature(f) && applied.features[f.parent!] === true && applied.features[f.key] === false)
+    if (closed) throw new ModuleChoiceError('module_choice_withdrawn', { app: app.id, feature: closed.key })
+  }
+}
+
+/**
  * The entitlement of the mapped lines: the base plus the lines plus the storage credited by paid packs, compiled against the
  * latest published catalog release by the commercial compiler (never copied). A `CommercialError` means the mapping and the
  * catalog disagree (an unknown application, a dependency, the users cap, a missing platform limit), or that the modules chosen on
  * the lines cannot be granted as chosen (`ModuleChoiceError`): the caller holds the subscription and the team fixes the cause.
+ * `applied` is what the tenant runs from this source, undefined before its first delivery or while another source's release runs.
  */
-export async function compileRelease(client: Queryable, mapping: BillingSourceMapping, mapped: MappedLines, tenantId: string): Promise<ReleaseEntitlement> {
+export async function compileRelease(client: Queryable, mapping: BillingSourceMapping, mapped: MappedLines, tenantId: string, applied: ReleaseEntitlement | undefined): Promise<ReleaseEntitlement> {
   const release = await latestPublishedRelease(client)
   if (!release) throw new CommercialError('catalog_release_missing')
+  const modules = chosenModules(mapped.choices)
+  assertChoiceKept(release, mapped.apps, modules, applied)
   const compiled = compileEntitlements({
-    release, apps: mapped.apps, modules: chosenModules(mapped.choices),
+    release, apps: mapped.apps, modules,
     quantities: { users: mapped.users, storage_mb: mapped.storageMb + Number(await storageCreditMb(client, tenantId)), extra_branches: mapped.extraBranches },
     limits: mapping.platform_limits,
   })

@@ -33,8 +33,10 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    nothing restrictive applies (section 8). For the coordinator: a new snapshot key needs this schema changed first.
    `lines[].options` was added that way: accepted here before Liwan sends it. Liwan must raise a subscription's `revision`
    when it first sends the key: at an unchanged revision it is a second body (`revision_conflict`) and the stored snapshot,
-   which grants the application whole, stays. The catalog release that declares the modules (`parent`) must be published
-   first too: against one that predates them an application has no modules, so `[]` grants it whole.
+   which grants the application whole, stays. A catalog that turns a base feature into a module closes it for every stored
+   line of that application whose `options` do not list it. So publishing one is safe only when each of those lines already
+   lists the key: Liwan lists it first, with a revision bump, then the catalog is published. Nothing enforces this yet: the
+   publication gate that does is added in the next change.
 7. `entitlements/lifecycle.ts:7,20` says C2 adds a read-only "ended" reason in Odoo; the plan gives C2 no Odoo file.
    Resolution: an end is written in two steps (read-only `suspended/non_payment` confirmed by Odoo, then `ended`).
 8. The keep-or-delete table deletes `commercial/catalog-releases.ts`, but the compiler needs a `CatalogRelease`: D4
@@ -308,15 +310,23 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
   line's application. A module is a boolean of the catalog release that names a `parent`.
   - Key absent: the application is granted whole, every selectable boolean. This is a bridge for a sender that does not
     send the key yet; delete it, and make the key required, once Liwan always sends it.
-  - Key present: the root and the other booleans that are not modules are granted as before, exactly the listed modules
-    are granted, and every other module of the application is an explicit `false` in the release. `[]` is the base alone.
+  - The bridge is one-way. While the applied release of this source names a module of the application closed, a line without
+    the key never opens it: `module_choice_withdrawn`, with the `app` and one such `feature`. The applied release stays, a
+    status change in the same revision still applies, and a revision that carries `options` clears the hold. A line that is
+    gone closes the application with no hold. Two residuals compile whole: a choice that was never delivered, and an
+    application whose line was removed, that release applied, and the line then added again without the key. A choice of
+    every module closes none, so it is no different from the whole application. This rule, its guard
+    (`assertChoiceKept`) and its code are deleted with the bridge.
+  - Key present: the root and the other booleans that are not modules are granted as before, listed or not (naming one has
+    no effect and leaves the digest as it was), exactly the listed modules are granted, and every other module of the
+    application is an explicit `false` in the release. `[]` is the base alone.
   - Two lines of one application grant the union of their options. When only some of them carry the key the choice is
     refused: the whole application and a part of it cannot both be what was sold.
   - Nothing is completed or dropped. A choice that cannot be granted as made is a refusal of section 6 step 5, with the
     code and the `app`, `feature` and `needs` it is about in the issue: `module_unknown` (not a key of the release),
-    `module_of_other_app`, `feature_not_module` (a root, a limit or a boolean without a parent), `module_parent_missing`,
-    `module_requirement_missing`, `module_choice_without_app` (options on a line that buys no application),
-    `module_choice_mixed`.
+    `module_of_other_app`, `feature_not_module` (a limit of the application), `module_parent_missing`,
+    `module_requirement_missing`, `module_choice_without_app` (non-empty options on a line that buys no
+    application), `module_choice_mixed`, `module_choice_withdrawn`.
   - The step that completes a release at sending (`entitlements/required-features.ts`) opens only keys the release does
     not name. A later catalog that makes a granted module require a closed one fails the delivery with `features_invalid`.
 - A pack code on a subscription line grants nothing and counts as unmapped there.

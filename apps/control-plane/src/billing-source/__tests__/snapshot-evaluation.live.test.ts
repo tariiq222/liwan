@@ -5,6 +5,8 @@ import { createRelease } from '../../commercial/catalog-releases.js'
 import { url, setup } from '../../__tests__/commercial-helpers.js'
 import { transaction } from '../../db.js'
 import { recordStatusPushed } from '../../entitlements/lifecycle.js'
+import { switchSource } from '../../entitlements/source.js'
+import { insertRelease, markApplied } from '../../entitlements/store.js'
 import type { SubscriptionSnapshot } from '../../events/catalogue.js'
 import { EventRejected } from '../../events/handler.js'
 import { activateManually, revokeActivation } from '../activation.js'
@@ -458,23 +460,108 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   })
 
   // Last in the suite: it publishes a catalog of its own, which every later evaluation would compile against.
-  it('delivers the modules a line chose, and holds a choice that cannot be granted with its fault in the issue', async () => {
-    const modular = structuredClone(solution)
-    Object.assign(modular.tiers.find(tier => tier.id === 'people')!, { feature_modules: {
-      'hr.leave': { parent: 'hr.enabled' }, 'hr.shifts': { parent: 'hr.enabled' }, 'hr.payroll': { parent: 'hr.enabled', requires: ['hr.leave'] },
-    } })
-    const version = `modules-${randomUUID()}`
-    await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
-      [randomUUID(), version, modular, createHash('sha256').update(JSON.stringify(modular)).digest('hex')])
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source modules' })
-    const people = (options: string[]) => [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options }]
-    const { id, tenantId } = await active({ lines: people(['hr.leave', 'hr.payroll']) })
-    const [release] = await releases(tenantId)
-    expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.payroll': true, 'hr.shifts': false })
-    await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people(['hr.payroll']) }))
-    expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
-    expect(await openIssues('subscription_held')).toContainEqual({ subject: `subscription:${id}`,
-      detail: { hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' } })
-    expect(await releases(tenantId)).toHaveLength(1)
+  describe('the modules chosen on a line', () => {
+    const people = (options?: string[]) => [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, ...(options ? { options } : {}) }]
+    const crm = { product_code: 'APP-CRM', quantity: 1, free_until: null }
+    const issueOf = async (id: number) => (await openIssues('subscription_held')).find(issue => issue.subject === `subscription:${id}`)
+    const appliedOf = async (tenantId: string) => (await pool.query('SELECT applied_release_id AS id FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0].id
+    /** The tenant confirmed its newest release: the job is done and the release applied, as the engine records it. */
+    async function deliver(id: number, tenantId: string) {
+      const newest = (await releases(tenantId)).at(-1)!
+      await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1 AND state='queued'", [tenantId])
+      await transaction(pool, client => markApplied(client, newest.id))
+      await evaluate(id)
+      expect(await row(id)).toMatchObject({ hold: null })
+      return newest
+    }
+    /** A tenant that runs a delivered choice of the leave module alone. */
+    async function delivered() {
+      const subscription = await active({ lines: people(['hr.leave']) })
+      const release = await deliver(subscription.id, subscription.tenantId)
+      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.shifts': false })
+      return { ...subscription, release }
+    }
+
+    beforeAll(async () => {
+      const modular = structuredClone(solution)
+      Object.assign(modular.tiers.find(tier => tier.id === 'people')!, { feature_modules: {
+        'hr.leave': { parent: 'hr.enabled' }, 'hr.shifts': { parent: 'hr.enabled' }, 'hr.payroll': { parent: 'hr.enabled', requires: ['hr.leave'] },
+      } })
+      const version = `modules-${randomUUID()}`
+      await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
+        [randomUUID(), version, modular, createHash('sha256').update(JSON.stringify(modular)).digest('hex')])
+      await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source modules' })
+      clock = new Date()
+    })
+
+    it('are delivered, and a choice that cannot be granted is held with its fault in the issue', async () => {
+      const { id, tenantId } = await active({ lines: people(['hr.leave', 'hr.payroll']) })
+      const [release] = await releases(tenantId)
+      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.payroll': true, 'hr.shifts': false })
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people(['hr.payroll']) }))
+      expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
+      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' })
+      expect(await releases(tenantId)).toHaveLength(1)
+    })
+
+    it('stay as delivered when a later revision drops the key, until one carries it again', async () => {
+      const { id, tenantId, release } = await delivered()
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people() }))
+      expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
+      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_choice_withdrawn', app: 'people', feature: expect.stringMatching(/^hr\.(shifts|payroll)$/) })
+      expect(await releases(tenantId)).toHaveLength(1)
+      expect(await appliedOf(tenantId)).toBe(release.id)
+      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: people(['hr.leave', 'hr.shifts']) }))
+      expect(await row(id)).toMatchObject({ revision: 3, hold: 'delivery_in_flight' })
+      expect(await issueOf(id)).toBeUndefined()
+      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'hr.leave': true, 'hr.shifts': true, 'hr.payroll': false })
+    })
+
+    it('do not hold back a suspension or a reactivation that comes without the key', async () => {
+      const { id, tenantId, release } = await delivered()
+      await apply(snapshotOf({ id, revision: 2, status: 'suspended', lines: people() }), 'pull')
+      expect(await state(tenantId)).toMatchObject({ status: 'suspended', suspension_reason: 'non_payment' })
+      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: people() }))
+      expect(await state(tenantId)).toMatchObject({ status: 'active' })
+      expect(await row(id)).toMatchObject({ revision: 3, hold: 'compile_refused' })
+      expect(await releases(tenantId)).toHaveLength(1)
+      expect(await appliedOf(tenantId)).toBe(release.id)
+    })
+
+    it('close with the application when its line is gone, without a hold; added again without the key it is whole', async () => {
+      const { id, tenantId } = await delivered()
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: [crm] }))
+      expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
+      expect((await deliver(id, tenantId)).entitlement.features).toMatchObject({ 'crm.enabled': true, 'hr.enabled': false, 'hr.leave': false })
+      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: [crm, ...people()] }))
+      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.shifts': true })
+    })
+
+    it('leave no trace when they were never delivered: a revision without the key compiles whole', async () => {
+      const { id, tenantId } = await active({ lines: people(['hr.leave']) })
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people() }))
+      expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
+      const all = await releases(tenantId)
+      expect(all.map(release => release.authorized)).toEqual([false, true])
+      expect(all[1]!.entitlement.features).toMatchObject({ 'hr.leave': true, 'hr.shifts': true, 'hr.payroll': true })
+    })
+
+    it('are not read from the applied release of another source', async () => {
+      const { release } = await delivered()
+      const id = nextId()
+      const tenantId = await seedTenant(pool, 'manual')
+      const manualId = randomUUID()
+      await transaction(pool, async client => {
+        await insertRelease(client, { id: manualId, tenantId, source: 'manual', revisionId: randomUUID(), entitlement: release.entitlement })
+        await markApplied(client, manualId)
+        await switchSource(client, { tenantId, to: 'billing_source', actor: 'test', reason: 'moved to the source' })
+      })
+      expect(await appliedOf(tenantId)).toBe(manualId)
+      await apply(snapshotOf({ id, revision: 1, status: 'active', lines: people() }))
+      await bind(id, tenantId)
+      await evaluate(id)
+      expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
+      expect((await releases(tenantId)).at(-1)).toMatchObject({ source: 'billing_source', entitlement: { features: { 'hr.leave': true, 'hr.shifts': true } } })
+    })
   })
 })

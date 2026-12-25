@@ -45,7 +45,7 @@ export function assertQuantities(quantities: { users: number; storage_mb: number
 
 /** Why a choice of modules is refused. */
 export type ModuleChoiceRefusal = 'module_unknown' | 'module_of_other_app' | 'feature_not_module' | 'module_parent_missing' | 'module_requirement_missing'
-  | 'module_choice_without_app' | 'module_choice_mixed'
+  | 'module_choice_without_app' | 'module_choice_mixed' | 'module_choice_withdrawn'
 /** What the refusal is about: the application, the key at fault and the key it needs. The billing archive names each of these. */
 export const MODULE_CHOICE_FAULT_KEYS = ['app', 'feature', 'needs'] as const
 export type ModuleChoiceFault = Partial<Record<typeof MODULE_CHOICE_FAULT_KEYS[number], string>>
@@ -61,17 +61,24 @@ export class ModuleChoiceError extends CommercialError {
 }
 
 /** A module is a part of an application that can be sold or left out: a boolean that names its parent. */
-const isModule = (feature: CatalogFeature) => feature.kind === 'boolean' && feature.parent !== undefined
+export const isModuleFeature = (feature: CatalogFeature) => feature.kind === 'boolean' && feature.parent !== undefined
 
-/** The keys chosen for one application, each proven to be one of its modules. */
+/**
+ * The modules among the keys chosen for one application, each key proven to be one of its booleans. A boolean that is not a
+ * module is granted anyway, so naming it changes nothing: a seller may list it before a later catalog makes it a module.
+ */
 function chosenModules(release: CatalogRelease, app: CatalogApplication, keys: readonly string[]): Set<string> {
+  const modules = new Set<string>()
   for (const key of keys) {
     const own = app.features.find(f => f.key === key)
-    if (own && isModule(own)) continue
+    if (own?.kind === 'boolean') {
+      if (isModuleFeature(own)) modules.add(key)
+      continue
+    }
     const known = own || release.applications.some(a => a.features.some(f => f.key === key))
     throw new ModuleChoiceError(own ? 'feature_not_module' : known ? 'module_of_other_app' : 'module_unknown', { app: app.id, feature: key })
   }
-  return new Set(keys)
+  return modules
 }
 
 /**
@@ -118,7 +125,7 @@ export function compileEntitlements(input: EntitlementInput): EntitlementSnapsho
   // Selecting an application grants every selectable boolean it owns (spec §4.2.7), except the modules a choice leaves out.
   const closedModules = new Set<string>()
   for (const id of selectedApps) for (const f of (apps.get(id) as CatalogApplication).features) {
-    const chosen = isModule(f) ? choices.get(id) : undefined
+    const chosen = isModuleFeature(f) ? choices.get(id) : undefined
     if (chosen && !chosen.has(f.key)) closedModules.add(f.key)
     else if (chosen || (f.kind === 'boolean' && f.selectable)) booleanFeatures.add(f.key)
   }

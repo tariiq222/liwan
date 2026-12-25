@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg'
+import type { PLATFORM_SUBSCRIPTION_HOLDS } from '@liwan/commercial-contracts/platform/read'
 import { CommercialError, ModuleChoiceError } from '@liwan/commercial-contracts/server'
 import { writeSourceStatus } from '../entitlements/lifecycle.js'
 import { newestRelease, releaseOf, type Release, type ReleaseEntitlement } from '../entitlements/store.js'
@@ -20,9 +21,8 @@ export const MAX_DELIVERY_ATTEMPTS = 5
 /** Past the cap, one more release is authored this long after the newest one, so a refusal never becomes "never retried". */
 export const CAPPED_RETRY_INTERVAL_MS = 24 * 3_600_000
 
-/** Why a subscription is not (fully) evaluated; null means it is in step with its source. The same list is the CHECK of `hold`. */
-export type Hold = 'unbound' | 'other_source' | 'unmapped_code' | 'compile_refused' | 'awaiting_pull' | 'awaiting_status_push'
-  | 'delivery_in_flight' | 'delivery_failed' | 'tenant_unavailable'
+/** Why a subscription is not (fully) evaluated; null means it is in step with its source. The same list is the CHECK of `hold` (hold-list.test.ts). */
+export type Hold = typeof PLATFORM_SUBSCRIPTION_HOLDS[number]
 
 type SubscriptionRow = { subscription_id: string; revision: number; pull_seen_revision: number | null; delivery_attempts: number; delivery_attempts_key: string | null; snapshot: SubscriptionSnapshot; stored_at: Date; control_tenant_id: string | null; hold: Hold | null }
 type TenantState = {
@@ -125,9 +125,9 @@ async function holdUnmapped(client: Queryable, row: SubscriptionRow, state: Tena
 }
 
 /** The compiled entitlement, or the hold when the mapping and the catalog disagree or a line's modules are refused. Any other error is not a refusal and propagates. */
-async function compileOrHold(client: Queryable, row: SubscriptionRow, tenantId: string, state: TenantState, mapped: MappedLines, ctx: BillingSourceContext): Promise<ReleaseEntitlement | Hold> {
+async function compileOrHold(client: Queryable, row: SubscriptionRow, tenantId: string, state: TenantState, mapped: MappedLines, applied: Release | undefined, ctx: BillingSourceContext): Promise<ReleaseEntitlement | Hold> {
   try {
-    return await compileRelease(client, ctx.mapping, mapped, tenantId)
+    return await compileRelease(client, ctx.mapping, mapped, tenantId, applied?.entitlement)
   } catch (error) {
     if (!(error instanceof CommercialError)) throw error
     const fault = error instanceof ModuleChoiceError ? error.fault : {}
@@ -168,10 +168,15 @@ async function bindingOf(client: Queryable, tenantId: string): Promise<Record<st
   return (await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true AND NOT retired', [tenantId])).rows[0]
 }
 
-/** Decides, from the compiled digest, whether the tenant already has it, is getting it, or needs a fresh release. */
-async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: string, state: TenantState, entitlement: ReleaseEntitlement, ctx: BillingSourceContext): Promise<Hold | null> {
+/** The release the tenant runs, when this source authored it. */
+async function appliedRelease(client: Queryable, state: TenantState): Promise<Release | undefined> {
   const applied = state.applied_release_id ? await releaseOf(client, state.applied_release_id) : undefined
-  if (applied?.source === SOURCE && applied.entitlement.digest === entitlement.digest) {
+  return applied?.source === SOURCE ? applied : undefined
+}
+
+/** Decides, from the compiled digest, whether the tenant already has it, is getting it, or needs a fresh release. */
+async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: string, state: TenantState, applied: Release | undefined, entitlement: ReleaseEntitlement, ctx: BillingSourceContext): Promise<Hold | null> {
+  if (applied?.entitlement.digest === entitlement.digest) {
     await retireUnapplied(client, tenantId)
     await resolveIssue(client, 'delivery_failed', subjectOf(row))
     await client.query('UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1', [row.subscription_id])
@@ -202,9 +207,10 @@ async function evaluateEntitlement(client: PoolClient, row: SubscriptionRow, ten
   const { mapped, unmapped } = mapLines(ctx.mapping, row.snapshot.lines)
   if (unmapped.length) return holdUnmapped(client, row, state, unmapped)
   await resolveNamedCodes(client, ctx.mapping)
-  const entitlement = await compileOrHold(client, row, tenantId, state, mapped, ctx)
+  const applied = await appliedRelease(client, state)
+  const entitlement = await compileOrHold(client, row, tenantId, state, mapped, applied, ctx)
   if (typeof entitlement === 'string') return entitlement
-  return deliver(client, row, tenantId, state, entitlement, ctx)
+  return deliver(client, row, tenantId, state, applied, entitlement, ctx)
 }
 
 async function evaluateLocked(client: PoolClient, row: SubscriptionRow, ctx: BillingSourceContext): Promise<Hold | null> {

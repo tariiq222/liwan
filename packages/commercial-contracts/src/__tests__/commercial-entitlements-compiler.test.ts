@@ -117,11 +117,21 @@ describe('compileEntitlements takes the modules chosen for an application', () =
   it('refuses a choice it cannot grant as made, naming the key', () => {
     expect(fault({ fieldwork: ['field.nope'] })).toEqual({ code: 'module_unknown', app: 'fieldwork', feature: 'field.nope' })
     expect(fault({ fieldwork: ['ledger.audit'] }, ['fieldwork', 'ledger'])).toEqual({ code: 'module_of_other_app', app: 'fieldwork', feature: 'ledger.audit' })
-    for (const feature of ['field.enabled', 'field.export', 'field.max_sites']) expect(fault({ fieldwork: [feature] })).toEqual({ code: 'feature_not_module', app: 'fieldwork', feature })
-    expect(fault({ plain: ['plain.extra'] }, ['plain'])).toEqual({ code: 'feature_not_module', app: 'plain', feature: 'plain.extra' })
+    expect(fault({ fieldwork: ['ledger.enabled'] }, ['fieldwork', 'ledger'])).toEqual({ code: 'module_of_other_app', app: 'fieldwork', feature: 'ledger.enabled' })
+    expect(fault({ fieldwork: ['field.max_sites'] })).toEqual({ code: 'feature_not_module', app: 'fieldwork', feature: 'field.max_sites' })
     expect(fault({ fieldwork: ['field.live'] })).toEqual({ code: 'module_parent_missing', app: 'fieldwork', feature: 'field.live', needs: 'field.routes' })
     expect(fault({ fieldwork: ['field.routes'] })).toEqual({ code: 'module_requirement_missing', app: 'fieldwork', feature: 'field.routes', needs: 'field.maps' })
     expect(fault({ ledger: [] })).toEqual({ code: 'module_choice_without_app', app: 'ledger' })
+  })
+  it('accepts the root and a base feature of the application with no effect', () => {
+    expect(choose({ fieldwork: ['field.enabled', 'field.export', 'field.maps'] }).digest).toBe(choose({ fieldwork: ['field.maps'] }).digest)
+    expect(choose({ plain: ['plain.enabled', 'plain.extra'] }, ['plain']).digest).toBe(choose({}, ['plain']).digest)
+  })
+  it('keeps a listed base feature open once a later catalog makes it a module', () => {
+    const later = structuredClone(modular)
+    later.applications.find(a => a.id === 'plain')!.features.find(f => f.key === 'plain.extra')!.parent = 'plain.enabled'
+    const extra = (keys: string[]) => compile({ release: later, apps: ['plain'], modules: new Map([['plain', keys]]) }).features['plain.extra']
+    expect([extra(['plain.extra']), extra([])]).toEqual([true, false])
   })
   it('refuses a base feature that needs a module the choice leaves out', () => {
     const needy = structuredClone(modular)
