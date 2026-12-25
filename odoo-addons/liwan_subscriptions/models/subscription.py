@@ -120,9 +120,17 @@ class LiwanSubscription(models.Model):
     revised_at = fields.Datetime(required=True, default=fields.Datetime.now, readonly=True, copy=False)
     # The moment ``delivery_state`` became ``failed`` from another state, null otherwise: the 72-hour refund clock starts here.
     delivery_failed_at = fields.Datetime(readonly=True, copy=False)
-    # The moment the system marked the subscription as owing a refund (a paid deal whose delivery stayed failed 72 hours).
+    # The moment the system marked the subscription as owing a refund: a paid deal whose delivery stayed failed 72 hours, or
+    # money that arrived after the end.
     refund_due_at = fields.Datetime(readonly=True, copy=False)
     refund_due = fields.Boolean(compute='_compute_refund_due')
+    # Whether a refund is due and no invoice is to come: money still open may go back wherever it was received.
+    ended_refund_due = fields.Boolean(compute='_compute_ended_refund_due')
+    # Prepaid money, which only a bridge that hands payments over holds and computes: whether some is open, and the charges whose
+    # invoice took some and has not given it back. Elevated: a reader of subscriptions may not read payments. Read through
+    # ``_liwan_held_payments``, which never trusts the cache.
+    open_payment = fields.Boolean(compute='_compute_held_payments', compute_sudo=True)
+    prepaid_charge_ids = fields.Many2many('liwan.subscription.charge', compute='_compute_held_payments', compute_sudo=True)
     line_ids = fields.One2many('liwan.subscription.line', 'subscription_id')
     charge_ids = fields.One2many('liwan.subscription.charge', 'subscription_id')
     log_ids = fields.One2many('liwan.subscription.log', 'subscription_id')
@@ -165,6 +173,15 @@ class LiwanSubscription(models.Model):
     def _compute_refund_due(self):
         for subscription in self:
             subscription.refund_due = bool(subscription.refund_due_at)
+
+    @api.depends('status', 'refund_due_at')
+    def _compute_ended_refund_due(self):
+        for subscription in self:
+            subscription.ended_refund_due = subscription.status == 'ended' and bool(subscription.refund_due_at)
+
+    def _compute_held_payments(self):
+        self.open_payment = False
+        self.prepaid_charge_ids = False
 
     @api.depends('company_id')
     def _compute_reference(self):
@@ -353,7 +370,8 @@ class LiwanSubscription(models.Model):
 
     def _liwan_transition(self, to, trigger, reason=None, values=None, charge=None):
         """Move ``status`` to ``to`` along one of the seven legal edges, with the other ``values`` of the same write,
-        and log it; any other pair is 409 ``illegal_transition``. Reaching ``ended`` stamps the day and calls the hook."""
+        and log it; any other pair is 409 ``illegal_transition``. Reaching ``ended`` stamps the day and calls the hook. No
+        delivery report counts after it, so a retry that is pending then is a failed delivery."""
         self.ensure_one()
         before = self.status
         if (before, to) not in LEGAL_EDGES:
@@ -361,6 +379,8 @@ class LiwanSubscription(models.Model):
         vals = {'status': to, **(values or {})}
         if to == 'ended':
             vals.update(ended_on=self._liwan_today(self.company_id), grace_ends_on=False, suspension_ends_on=False)
+            if self.delivery_failed_at:
+                vals['delivery_state'] = 'failed'
         self._liwan_write(vals)
         self._liwan_log('status', trigger, reason, from_status=before, to_status=to, charge=charge)
         if to == 'ended':

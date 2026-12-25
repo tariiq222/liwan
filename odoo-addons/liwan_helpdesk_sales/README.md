@@ -21,4 +21,5 @@ hidden ticket is the same 404). A create takes `lines`,
 (`customer_id`) or that is closed (`ticket_id`). It calls `liwan.sales.serializers.order.parse_order_body` and
 `liwan.sales.service._liwan_create` in the ticket's company, so pricing, discount limits and visibility apply
 unchanged, then writes the link and answers the sales detail shape. The customer of the quotation is the ticket's own; an agent who may not
-quote asks a seller instead. The bridge uses no `sudo()`. `tests/test_ticket_quotations.py` covers both routes.
+quote asks a seller instead. A quotation vendor support writes has the salesperson it names, else none, and naming
+itself is 422 on `salesperson_id`. The bridge uses no `sudo()`. `tests/test_ticket_quotations.py` covers both routes.

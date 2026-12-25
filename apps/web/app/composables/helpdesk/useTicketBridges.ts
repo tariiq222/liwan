@@ -103,12 +103,13 @@ export function useTicketDocuments(ticketId: MaybeRefOrGetter<number>, enabled: 
   })
 }
 
-/** What a refused task or quotation says: 403 lacks a right, 422 on `ticket_id` is a closed ticket and on `customer_id` a ticket with no customer, 404 a ticket the user cannot see. */
+/** What a refused task or quotation says: 403 lacks a right, 422 on `ticket_id` is a closed ticket, on `customer_id` a ticket with no customer and on `assignees` someone who takes no task, 404 a ticket the user cannot see. */
 export function ticketBridgeErrorMessage(error: unknown, t: Translate): string {
   const failure = (error ?? {}) as Refusal
   if (failure.status === 403) return t('helpdeskLinks.errors.forbidden')
   if (failure.status === 422 && failure.field === 'ticket_id') return t('helpdeskLinks.errors.closed')
   if (failure.status === 422 && failure.field === 'customer_id') return t('helpdeskLinks.errors.noCustomer')
+  if (failure.status === 422 && failure.field === 'assignees') return t('helpdeskLinks.errors.assignees')
   if (failure.status === 404) return t('helpdeskLinks.errors.missing')
   return t('errors.generic')
 }

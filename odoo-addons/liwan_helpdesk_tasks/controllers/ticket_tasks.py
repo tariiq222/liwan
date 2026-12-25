@@ -32,15 +32,14 @@ CREATE_FIELDS = frozenset({'name', 'description', 'date_deadline', 'priority', '
 
 
 def create_values(ticket, payload):
-    """The service's wire values: the payload with the default assignee and a required due date."""
+    """The service's wire values: the payload with its assignees and a required due date."""
     if not payload.get('date_deadline'):
         raise ApiError(422, 'invalid', 'date_deadline is required for a follow-up task', field='date_deadline')
     for key in payload:
         if key not in CREATE_FIELDS:
             raise ApiError(422, 'invalid', f'{key} is not supported', field=key)
-    assignees = payload.get('assignees')
-    default = ticket.user_id or request.env.user
-    return {**payload, 'assignees': [default.id] if assignees is None else assignees}
+    assignees = request.env['liwan.my.task.service']._liwan_follow_up_assignees(ticket.user_id, payload.get('assignees'))
+    return {**payload, 'assignees': assignees}
 
 
 class HelpdeskTicketTasksController(http.Controller):

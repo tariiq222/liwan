@@ -242,6 +242,7 @@ function settingsCardsOpeningPage(path: string): Array<{ capability: string; pat
 export function canReachPath(identity: AccessIdentity, path: string): boolean {
   const normalized = normalizedPath(path)
   if (isPersonalPath(normalized)) identity = personalIdentity(identity)
+  if (manifestForPath(normalized)?.membersOnly && isVendorSupportSession(identity)) return false
   if (/^\/settings\/team\/users\/[^/]+\/branches$/.test(normalized) && !hasCapability(identity, 'access.roles.read')) return false
   // Editing a member needs the delegation keys on top of the grant the members part asks for.
   if (/^\/settings\/team\/members\/[^/]+\/edit$/.test(normalized) && !(hasCapability(identity, 'access.users.assign_roles') && hasCapability(identity, 'access.roles.read'))) return false
