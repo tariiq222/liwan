@@ -171,15 +171,14 @@ class TestTenantFounding(LiwanApiCase):
     def test_a_value_that_makes_stock_or_the_image_library_fail_costs_only_itself(self):
         wide = BytesIO()
         Image.new('RGB', (3000, 1), (0, 85, 255)).save(wide, format='PNG')
+        # Pictures every release of the library refuses. A broken gAMA, cHRM or tRNS chunk is not one: stock lets the
+        # library read past it, so the picture is kept.
         for label, profile, picture, name in (
             ('website open bracket', {'website': 'http://[x'}, None, 'website'),
             ('website closed bracket', {'website': 'https://exa]mple.com'}, None, 'website'),
             ('website without a scheme', {'website': '//a]b'}, None, 'website'),
             ('eXIf', {}, png_with(b'eXIf', b'not exif at all'), 'logo'),
             ('eXIf before the pixels', {}, png_with(b'eXIf', b'not exif at all', after_pixels=False), 'logo'),
-            ('gAMA', {}, png_with(b'gAMA', b'\x00'), 'logo'),
-            ('cHRM', {}, png_with(b'cHRM', b'\x00\x00\x00'), 'logo'),
-            ('tRNS', {}, png_with(b'tRNS', b'\x00'), 'logo'),
             ('iCCP', {}, png_with(b'iCCP', b''), 'logo'),
             ('one pixel high', {}, wide.getvalue(), 'logo'),
         ):
