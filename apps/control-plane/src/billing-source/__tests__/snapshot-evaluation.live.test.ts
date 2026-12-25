@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { createRelease } from '../../commercial/catalog-releases.js'
@@ -22,11 +22,13 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   let clock = new Date()
   const ctx = (): BillingSourceContext => ({ mapping, now: () => clock })
   let counter = 0
+  let solution: Awaited<ReturnType<typeof setup>>['solution']
   const nextId = () => Date.now() * 10 + ++counter
 
   beforeAll(async () => {
-    const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source tests' })
+    const catalog = await setup(pool)
+    solution = catalog.solution
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: catalog.version, reason: 'billing source tests' })
   })
   beforeEach(async () => { await watermark('NULL') })
   afterAll(async () => { await pool.end() })
@@ -453,5 +455,26 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + 1)
       expect(await attempts(id)).toBe(1)
     })
+  })
+
+  // Last in the suite: it publishes a catalog of its own, which every later evaluation would compile against.
+  it('delivers the modules a line chose, and holds a choice that cannot be granted with its fault in the issue', async () => {
+    const modular = structuredClone(solution)
+    Object.assign(modular.tiers.find(tier => tier.id === 'people')!, { feature_modules: {
+      'hr.leave': { parent: 'hr.enabled' }, 'hr.shifts': { parent: 'hr.enabled' }, 'hr.payroll': { parent: 'hr.enabled', requires: ['hr.leave'] },
+    } })
+    const version = `modules-${randomUUID()}`
+    await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
+      [randomUUID(), version, modular, createHash('sha256').update(JSON.stringify(modular)).digest('hex')])
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source modules' })
+    const people = (options: string[]) => [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options }]
+    const { id, tenantId } = await active({ lines: people(['hr.leave', 'hr.payroll']) })
+    const [release] = await releases(tenantId)
+    expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.payroll': true, 'hr.shifts': false })
+    await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people(['hr.payroll']) }))
+    expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
+    expect(await openIssues('subscription_held')).toContainEqual({ subject: `subscription:${id}`,
+      detail: { hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' } })
+    expect(await releases(tenantId)).toHaveLength(1)
   })
 })

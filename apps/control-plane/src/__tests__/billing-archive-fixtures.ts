@@ -19,7 +19,7 @@ export const ID = {
   outboxRefund: uuid(90), outboxIntervention: uuid(91), outboxOther: uuid(92), outboxToken: uuid(93),
   auditStep: uuid(100), auditSettings: uuid(101), auditOther: uuid(102), auditMetadata: uuid(103),
   auditGrant: uuid(104), auditAdopted: uuid(105), auditSuspended: uuid(106), auditActivated: uuid(107),
-  sourceTenant: uuid(4), sourceRelease: uuid(301), sourceRevision: uuid(302), sourceSwitch: uuid(303), activationAutomatic: uuid(304), activationManual: uuid(305), sourceIssue: uuid(306), sourceIssueResolved: uuid(307),
+  sourceTenant: uuid(4), sourceRelease: uuid(301), sourceRevision: uuid(302), sourceSwitch: uuid(303), activationAutomatic: uuid(304), activationManual: uuid(305), sourceIssue: uuid(306), sourceIssueResolved: uuid(307), sourceIssueModule: uuid(308),
 }
 /** Values that must never appear in any data file of an archive. */
 export const SECRETS = {
@@ -187,7 +187,7 @@ async function seedBillingSource(client: Client) {
   const snapshot = (id: number, status: string, contact: boolean) => ({ id, revision: 3, external_ref: `ref-${id}`, customer: { id: 7, external_ref: 'customer-7' },
     company_profile: { name: 'Fixture Source Co', legal_name: 'Fixture Source LLC', tax_number: '300000000000003', commercial_registration: '1010000001',
       address: contact ? { street: SECRETS.sourceStreet, city: 'Riyadh', postal_code: '11111', country_code: 'SA' } : null, phone: contact ? SECRETS.sourcePhone : null, email: contact ? SECRETS.sourceEmail : null, logo_url: contact ? SECRETS.sourceLogo : null },
-    admin: { name: SECRETS.sourceAdminName, login: SECRETS.sourceAdminLogin }, lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null }, { product_code: 'USERS', quantity: 5, free_until: '2027-01-31' }],
+    admin: { name: SECRETS.sourceAdminName, login: SECRETS.sourceAdminLogin }, lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null, options: ['crm.import'] }, { product_code: 'USERS', quantity: 5, free_until: '2027-01-31' }],
     cycle: 'yearly', status, founding_ends_on: null, renewal_date: '2027-12-01', covered_until: '2027-11-30', delivery_state: 'delivered',
     customer_portal_url: contact ? `https://billing.example.test/my/statement?access_token=${SECRETS.portalToken}` : null, updated_at: '2026-12-22T09:00:00.000Z' })
   // two- and one-digit ids: the archive orders them as numbers
@@ -202,6 +202,8 @@ async function seedBillingSource(client: Client) {
     [JSON.stringify({ state: 'delivered', workspace_url: `https://${SECRETS.workspaceHost}` }), JSON.stringify({ lines: [{ product_code: 'USERS', used: 3, limit: 5 }] })])
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'delivery_failed','subscription:41',$2)", [ID.sourceIssue, JSON.stringify({ code: 'tenant_unreachable' })])
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail,resolved_at) VALUES($1,'event_gap','sequence:206-208',$2,now())", [ID.sourceIssueResolved, JSON.stringify({ from: '206', to: '208' })])
+  await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'subscription_held','subscription:5',$2)",
+    [ID.sourceIssueModule, JSON.stringify({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' })])
   const audit = (id: string, action: string, subject: string, metadata: unknown) => q("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'cli:fixture',$2,$3,'fixture',$4)", [id, action, subject, JSON.stringify(metadata)])
   await audit(ID.auditGrant, 'entitlement.manual_granted', ID.sourceTenant, { apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true, ended_trial_ends_at: '2026-12-30T09:00:00.000Z' })
   await audit(ID.auditAdopted, 'tenant.billing_source_adopted', ID.sourceTenant, { subscription_id: '41', from_source: 'manual' })

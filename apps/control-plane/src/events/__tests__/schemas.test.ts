@@ -48,6 +48,15 @@ describe('catalogue data schemas', () => {
     const { email: _email, ...profileMissing } = profile
     expect(subscriptionSnapshotSchema.safeParse({ ...data, company_profile: profileMissing }).success).toBe(false)
   })
+  it('parses lines with their chosen modules, with an empty choice and without one, and refuses any other shape', () => {
+    const [line] = data.lines as Record<string, unknown>[]
+    for (const options of [['hr.leave', 'hr.payroll'], []]) {
+      const chosen = { ...data, lines: [{ ...line, options }, line] }
+      expect(subscriptionSnapshotSchema.parse(chosen)).toEqual(chosen)
+    }
+    expect(subscriptionSnapshotSchema.parse(data).lines[0]).not.toHaveProperty('options')
+    for (const options of [null, 'hr.leave', [1], { 'hr.leave': true }]) expect(subscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, options }] }).success).toBe(false)
+  })
   it('refuses a non-https portal URL, a malformed date and a local timestamp', () => {
     expect(subscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: 'http://billing.example.com/x' }).success).toBe(false)
     expect(subscriptionSnapshotSchema.safeParse({ ...data, renewal_date: '2027-3-1' }).success).toBe(false)

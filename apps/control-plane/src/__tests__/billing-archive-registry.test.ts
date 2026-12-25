@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { AUDIT_ACTIONS, catalogApplicationSchema, catalogFeatureSchema } from '@liwan/commercial-contracts'
+import { MODULE_CHOICE_FAULT_KEYS } from '@liwan/commercial-contracts/server'
 import { ArchiveAbort, checkJson, secretShape, serializeRow } from '../billing-archive/canonical.js'
 import { runCli } from '../billing-archive/cli.js'
 import { grantStatements } from '../billing-archive/grants.js'
@@ -54,7 +55,18 @@ describe('billing archive registry', () => {
     const placed = (kept: object, path: string) => [...Object.keys(kept), ...withheld.filter(w => w.startsWith(`${path}.`) && !w.slice(path.length + 1).includes('.')).map(w => w.slice(path.length + 1))].sort()
     expect(placed(tree, 'snapshot')).toEqual(Object.keys(subscriptionSnapshotSchema.shape).sort())
     expect(placed(tree.company_profile!, 'snapshot.company_profile')).toEqual(Object.keys(subscriptionSnapshotSchema.shape.company_profile.shape).sort())
+    expect(placed(tree.customer!, 'snapshot.customer')).toEqual(Object.keys(subscriptionSnapshotSchema.shape.customer.shape).sort())
+    expect(placed(tree.lines!, 'snapshot.lines')).toEqual(Object.keys(subscriptionSnapshotSchema.shape.lines.element.shape).sort())
     expect(withheld).toEqual(expect.arrayContaining(['snapshot.customer_portal_url', 'snapshot.admin']))
+  })
+
+  it('lets the modules a line chose and every key of a refused choice through', () => {
+    const treeOf = (table: string, column: string) => tableSpec(table).columns.find(c => c.name === column)!.json!.tree
+    const where = { table: 't', column: 'c', pk: 'k1' }
+    const lines = [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options: ['hr.leave', 'hr.payroll'] }, { product_code: 'APP-CRM', quantity: 1, free_until: null, options: [] }]
+    expect(() => checkJson(JSON.stringify({ lines }), treeOf('billing_source_subscriptions', 'snapshot'), where)).not.toThrow()
+    const detail = { hold: 'compile_refused', code: 'module_requirement_missing', ...Object.fromEntries(MODULE_CHOICE_FAULT_KEYS.map(key => [key, 'hr.leave'])) }
+    expect(() => checkJson(JSON.stringify(detail), treeOf('billing_source_issues', 'detail'), where)).not.toThrow()
   })
 
   it('names every key a stored catalog release may carry, so a key the contract gains cannot stop the export', () => {

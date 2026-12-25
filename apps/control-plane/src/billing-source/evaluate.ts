@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg'
-import { CommercialError } from '@liwan/commercial-contracts/server'
+import { CommercialError, ModuleChoiceError } from '@liwan/commercial-contracts/server'
 import { writeSourceStatus } from '../entitlements/lifecycle.js'
 import { newestRelease, releaseOf, type Release, type ReleaseEntitlement } from '../entitlements/store.js'
 import type { SubscriptionSnapshot } from '../events/catalogue.js'
@@ -124,13 +124,14 @@ async function holdUnmapped(client: Queryable, row: SubscriptionRow, state: Tena
   return 'unmapped_code'
 }
 
-/** The compiled entitlement, or the hold when the mapping and the catalog disagree. Any other error is not a refusal and propagates. */
+/** The compiled entitlement, or the hold when the mapping and the catalog disagree or a line's modules are refused. Any other error is not a refusal and propagates. */
 async function compileOrHold(client: Queryable, row: SubscriptionRow, tenantId: string, state: TenantState, mapped: MappedLines, ctx: BillingSourceContext): Promise<ReleaseEntitlement | Hold> {
   try {
     return await compileRelease(client, ctx.mapping, mapped, tenantId)
   } catch (error) {
     if (!(error instanceof CommercialError)) throw error
-    await openIssue(client, { kind: 'subscription_held', subject: subjectOf(row), detail: { hold: 'compile_refused', code: error.code } })
+    const fault = error instanceof ModuleChoiceError ? error.fault : {}
+    await openIssue(client, { kind: 'subscription_held', subject: subjectOf(row), detail: { hold: 'compile_refused', code: error.code, ...fault } })
     await reportPending(client, row, state, 'configuration_refused')
     return 'compile_refused'
   }
