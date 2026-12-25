@@ -4,6 +4,7 @@
 An application's test class takes ``SupportSettingsMixin`` before its own ``HttpCase`` fixture and names its settings; the
 rules themselves are the same for all of them.
 """
+from odoo.exceptions import AccessError
 from odoo.fields import Command
 from odoo.tests import new_test_user
 
@@ -125,6 +126,22 @@ class SupportSettingsMixin(SupportApprovalAsserts):
         record.write(self.protected_settings)
         self.assert_approval_refused_in_orm(record.with_env(self.env(user=self.settings_support.id, su=True)).unlink)
         self.assertEqual(self.stored_values(self.protected_settings), self.protected_settings)
+        self.assertFalse(self.support_entries())
+
+    def test_support_moves_no_settings_row_to_another_company(self):
+        """The company it leaves would fall back to the defaults. A row of the whole tenant has no company to leave."""
+        record = self.stored_settings()
+        for name in {'company_id'} & set(record._fields):
+            record.write(self.protected_settings)
+            other = self.env['res.company'].create({'name': 'Takes the settings'})
+            self.env.flush_all()
+            as_support = record.with_user(self.settings_support)
+            # Without sudo the settings model itself may refuse the write first.
+            with self.assertRaises(AccessError):
+                as_support.write(self.settings_vals(as_support, {name: other.id}))
+            self.assert_approval_refused_in_orm(lambda: as_support.sudo().write({name: other.id}))
+            self.env.invalidate_all()
+            self.assertEqual(record[name], self.env.company)
         self.assertFalse(self.support_entries())
 
     def test_support_still_saves_the_other_settings(self):

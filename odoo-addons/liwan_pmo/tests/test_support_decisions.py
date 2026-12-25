@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.exceptions import UserError
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanPmoCase
@@ -311,6 +312,30 @@ class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
         self.assertFalse(self.support_entries())
         edited = self.api('PATCH', path, {'name': 'Renamed by support', 'user_id': self.manager.id})
         self.assertEqual((edited.status_code, edited.json()['name']), (200, 'Renamed by support'), edited.text)
+
+    def test_support_names_itself_as_nobody_who_decides_in_a_project(self):
+        project = self.env['project.project'].create({'name': 'Without a sponsor', 'user_id': self.manager.id})
+        self.assertFalse(project.liwan_sponsor_id)
+        for su in (False, True):
+            as_support = project.with_env(self.env(user=self.support.id, su=su))
+            with self.subTest(named='sponsor', sudo=su):
+                self.assert_approval_refused_in_orm(lambda: as_support.write({'liwan_sponsor_id': self.support.id}))
+        # The route refuses it too (``test_support_creates_a_project_without_naming_a_manager``).
+        self.set_completion_default('project_manager')
+        with self.assertRaisesRegex(UserError, 'Vendor support cannot be the project manager'):
+            self.env['project.project'].with_user(self.support).sudo().create({
+                'name': 'Decided by support', 'user_id': self.support.id, 'liwan_completion_approval': 'project_manager',
+            })
+        self.assertFalse(self.support_entries())
+
+    def test_support_moves_no_project_to_another_company_and_archives_one(self):
+        other = self.env['res.company'].create({'name': 'Takes the project'})
+        as_support = self.project.with_user(self.support).sudo()
+        self.assert_approval_refused_in_orm(lambda: as_support.write({'company_id': other.id}))
+        as_support.write({'active': False})
+        self.assertFalse(self.project.active)
+        self.assertEqual((self.project.user_id, self.project.liwan_sponsor_id), (self.manager, self.sponsor))
+        self.assertFalse(self.support_entries())
 
     def test_support_creates_a_project_under_a_company_approval_default(self):
         """The create fills the company's own mode, which the customer chose: that is no choice of support."""

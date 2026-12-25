@@ -26,7 +26,7 @@ class LiwanHrExpenseCategory(models.Model):
     _order = 'sequence, id'
     # It overrides the receipt policy, which is an approval setting itself (``liwan.hr.expense.settings``), for the
     # expenses its name covers while it is active.
-    _liwan_approval_fields = frozenset({'name', 'requires_receipt', 'active'})
+    _liwan_approval_fields = frozenset({'name', 'requires_receipt'})
 
     company_id = fields.Many2one(
         'res.company', required=True, index=True, ondelete='cascade', default=lambda self: self.env.company,
@@ -43,9 +43,11 @@ class LiwanHrExpenseCategory(models.Model):
     _name_unique = models.Constraint('UNIQUE(company_id, name)', 'a company has one expense category per name')
 
     def _liwan_approval_matters(self, changes):
-        """While a category of the company, archived or not, carries a receipt rule, another category or name is a way round it."""
+        """While a category of the company, or of the one it moves to, carries a receipt rule, archived or not, another category
+        or name is a way round it."""
+        companies = self.company_id | changes.get('company_id', (None, self.company_id))[1]
         return 'requires_receipt' in changes or bool(self.with_context(active_test=False).search_count([
-            ('company_id', '=', self.company_id.id), ('requires_receipt', '!=', False),
+            ('company_id', 'in', companies.ids), ('requires_receipt', '!=', False),
         ], limit=1))
 
     def _liwan_finance_view(self):

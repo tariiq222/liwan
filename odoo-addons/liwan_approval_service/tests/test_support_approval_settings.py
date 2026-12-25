@@ -48,6 +48,9 @@ class TestProcessSupportApprovalSettings(SupportApprovalAsserts, ApprovalCase):
             ('configure', lambda: draft.with_user(self.support).action_configure(0, 'Draft', '', 'approval', self.stages())),
             ('publish', lambda: ready.with_user(self.support).action_publish(ready.revision)),
             ('archive', lambda: published.with_user(self.support).action_archive(published.revision)),
+            ('itself as a reviewer', lambda: ready.step_ids.with_user(self.support).sudo().write({
+                'reviewer_ids': [Command.link(self.support.id)],
+            })),
         ):
             with self.subTest(refused=label):
                 self.assert_approval_refused_in_orm(call, label)

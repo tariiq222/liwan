@@ -26,6 +26,12 @@ approves, up to what limit, and how far other people's roles reach. The addon th
 `_liwan_approval_matters` narrow what counts, `_liwan_approval_company` names the owning company where it is not
 `company_id`, and a settings model with nothing to protect says why in `_liwan_approval_exempt`.
 
+Where a row applies is part of what it decides: `company_id` and `active` of a declaring model are protected with its
+fields, unless `_liwan_approval_open` names one with the reason it changes nothing about who decides. A link that places
+the row in another way is declared like a value. Support never decides, so it may not name itself either: only the
+`res.users` fields in `_liwan_approval_self_open`, each with its reason, take it. Leaving a field it is in stays open.
+`test_approval_settings_census.py` of `liwan_api` checks the answers of every installed addon.
+
 The switch is `res.company.liwan_support_approval_settings` on the root company, off by default. The customer's system
 administrator changes it (`_liwan_set_support_approval_settings`); it is account identity, so support never can, whether it
 is on or off. Off: support gets `403 forbidden`. On: the change goes through and is recorded as

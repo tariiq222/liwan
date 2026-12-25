@@ -65,6 +65,10 @@ class ProjectProject(models.Model):
     _liwan_approval_fields = frozenset({
         'user_id', 'liwan_sponsor_id', 'liwan_completion_approval', 'liwan_completion_approver_id',
     })
+    _liwan_approval_open = {'active': 'An archived project keeps the people who decide in it.'}
+    _liwan_approval_self_open = {
+        'user_id': 'Whoever creates a project manages it; ``_liwan_check_deciding_manager`` refuses support where the manager decides.',
+    }
 
     liwan_completion_approval = fields.Selection(
         [
@@ -296,7 +300,7 @@ class ProjectProject(models.Model):
             for project in projects:
                 if project.liwan_completion_approval == 'specific_user':
                     project._liwan_check_approver_eligible(project.liwan_completion_approver_id)
-            projects._liwan_check_deciding_manager({})
+        projects._liwan_check_deciding_manager({})
         return projects
 
     def _liwan_write_vals(self, vals):

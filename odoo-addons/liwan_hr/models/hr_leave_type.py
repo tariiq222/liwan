@@ -13,19 +13,26 @@ EXEMPTIONS = {
 
 class HrLeaveType(models.Model):
     _inherit = 'hr.leave.type'
-    # Who agrees to a leave, whether it needs a balance, and how far below that balance an employee may go.
+    # Who agrees to a leave, whether it needs a balance, how far below that balance an employee may go, and, beside the
+    # company, the country whose employees are offered the type.
     _liwan_approval_fields = frozenset({
         'responsible_ids', 'leave_validation_type', 'allocation_validation_type',
-        'requires_allocation', 'allows_negative', 'max_allowed_negative', 'active',
+        'requires_allocation', 'allows_negative', 'max_allowed_negative', 'country_id',
     })
 
     def _liwan_approval_baseline(self, name):
-        # The create below turns stock's default into this.
-        return 'both' if name == 'leave_validation_type' else super()._liwan_approval_baseline(name)
+        if name == 'leave_validation_type':
+            # The create below turns stock's default into this.
+            return 'both'
+        # Like the company, a new type has some country or none; only moving it counts.
+        return self[name] if name == 'country_id' else super()._liwan_approval_baseline(name)
 
     def _liwan_approval_matters(self, changes):
-        """Restoring a type that carries an exemption brings it back; any other archive or restore is open."""
-        return changes.keys() != {'active'} or bool(changes['active'][1] and self._liwan_carries_exemption())
+        """Restoring a type that carries an exemption, or moving it to other employees, brings the exemption there; any other
+        archive, restore or move is open."""
+        if changes.keys() - {'active', 'company_id', 'country_id'}:
+            return True
+        return bool((changes.keys() != {'active'} or changes['active'][1]) and self._liwan_carries_exemption())
 
     def _liwan_carries_exemption(self):
         return any(self[name] == value for name, value in EXEMPTIONS.items())

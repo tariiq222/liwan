@@ -6,7 +6,11 @@ The three overrides of ``account_fence`` ask it for every ORM write. The addon t
 its fields:
 
 * ``_liwan_approval_fields``: the protected fields, or ``ALL_FIELDS`` when every row is one. Several addons may declare
-  one model: the declarations add up.
+  one model: the declarations add up. Where a row applies is part of what it decides, so ``SCOPE_FIELDS`` the model has
+  are protected with them; another field that places the row (its owner, its country) is declared like a value.
+* ``_liwan_approval_open``: ``{scope field: reason}``, the ones that change nothing about who decides.
+* ``_liwan_approval_self_open``: ``{res.users field: reason}``, where support may name itself: it decides nothing there
+  and stands in nobody's way. Anywhere else support naming itself counts, because it never decides.
 * ``_liwan_approval_baseline``: the value a field takes when nobody chooses it, where that is not its default.
 * ``_liwan_approval_matters``: the model's own answer, for a shared model only some of whose rows matter.
 * ``_liwan_approval_company``: the company a row belongs to, where it is not ``company_id``.
@@ -20,25 +24,46 @@ from .account_fence import ALL_FIELDS
 
 AUDITED_SCALARS = (bool, int, float, str)
 LONG_TEXT_TYPES = frozenset({'text', 'html'})
+# The company a row governs, and whether it is in force at all.
+SCOPE_FIELDS = ('company_id', 'active')
 
 
 class LiwanApprovalFence(models.AbstractModel):
     _inherit = 'base'
 
     _liwan_approval_fields = None
+    _liwan_approval_open = None
+    _liwan_approval_self_open = None
     _liwan_approval_exempt = None
 
     @api.model
+    def _liwan_approval_declarations(self, attribute):
+        """What each addon sets ATTRIBUTE to on this model: the class attribute alone would keep the last one only."""
+        return [vars(cls)[attribute] for cls in type(self).__mro__ if vars(cls).get(attribute) is not None]
+
+    @api.model
+    def _liwan_approval_reasons(self, attribute):
+        """The ``{field: reason}`` every addon declares in ATTRIBUTE, together."""
+        return {name: reason for reasons in self._liwan_approval_declarations(attribute) for name, reason in reasons.items()}
+
+    @api.model
     def _liwan_approval_declared(self):
-        """What every addon declares on this model, together: a class attribute alone would keep the last one only."""
-        declared = [vars(cls).get('_liwan_approval_fields') for cls in type(self).__mro__]
+        """Every protected field of this model: what the addons declare, and where such a row applies."""
+        declared = self._liwan_approval_declarations('_liwan_approval_fields')
         if ALL_FIELDS in declared:
             return ALL_FIELDS
-        return frozenset().union(*(names for names in declared if names is not None))
+        names = frozenset().union(*declared)
+        if not names:
+            return names
+        opened = self._liwan_approval_reasons('_liwan_approval_open')
+        return names | {name for name in SCOPE_FIELDS if name in self._fields and name not in opened}
 
     def _liwan_approval_baseline(self, name):
-        """The value the field NAME of this row takes when nobody chooses it: a create that carries it names nobody."""
-        return self._liwan_field_default(name)
+        """The value the field NAME of this row takes when nobody chooses it: a create that carries it names nobody.
+
+        A new row belongs to some company; only moving it to another one is a change.
+        """
+        return self[name] if name == 'company_id' else self._liwan_field_default(name)
 
     def _liwan_approval_matters(self, changes):
         """Whether CHANGES (``{name: (before, after)}``) of this row decide an approval or widen what a role reaches."""
@@ -66,10 +91,7 @@ class LiwanApprovalFence(models.AbstractModel):
             self.env['liwan.access.service']._liwan_support_changes_approvals(record, before, after)
 
     def _liwan_approval_changes(self, vals):
-        """The protected fields VALS changes on this row, or that its create or delete carries: ``{name: (before, after)}``.
-
-        Support adding or removing only itself is left out: it hands nothing to anyone else, and support never decides.
-        """
+        """The protected fields VALS changes on this row, or that its create or delete carries: ``{name: (before, after)}``."""
         self.ensure_one()
         declared = self._liwan_approval_declared()
         changes = self._liwan_declared_changes(declared, vals, self._liwan_approval_baseline)
@@ -78,9 +100,15 @@ class LiwanApprovalFence(models.AbstractModel):
             changes.update(self._liwan_declared_changes(self._liwan_entered_fields(), vals, self._liwan_approval_baseline))
         return {
             name: (before, after) for name, (before, after) in changes.items()
-            if self._fields[name].comodel_name != 'res.users' or before is None
-            or self._liwan_changed_records(before, after) != self.env.user
+            if not self._liwan_moves_only_itself(name, before, after)
         }
+
+    def _liwan_moves_only_itself(self, name, before, after):
+        """Whether support, the caller, only leaves the field NAME of this row, or enters one the model opens to it."""
+        user = self.env.user
+        if self._fields[name].comodel_name != 'res.users' or before is None or self._liwan_changed_records(before, after) != user:
+            return False
+        return user not in after or name in self._liwan_approval_reasons('_liwan_approval_self_open')
 
     @api.model
     def _liwan_entered_fields(self):

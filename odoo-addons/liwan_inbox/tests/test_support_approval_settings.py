@@ -64,9 +64,12 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
             with self.subTest(members=members):
                 self.assert_approval_refused(self.api('PATCH', path, {'member_ids': members}))
         self.assert_approval_refused(self.api('DELETE', path))
-        self.assert_approval_refused_in_orm(
-            lambda: self.department.with_user(self.settings_support).sudo().write({'member_ids': [Command.link(self.agent2.id)]}),
-        )
+        # Support itself included: the only member of a department would get its conversations instead of everybody.
+        for member in (self.agent2, self.settings_support):
+            with self.subTest(member=member.login):
+                self.assert_approval_refused_in_orm(
+                    lambda: self.department.with_user(self.settings_support).sudo().write({'member_ids': [Command.link(member.id)]}),
+                )
         self.env.invalidate_all()
         self.assertEqual((self.department.name, self.department.member_ids), ('Support desk', self.agent))
         self.assertEqual(self.api('DELETE', f"{DEPARTMENTS}/{created.json()['id']}").status_code, 204)

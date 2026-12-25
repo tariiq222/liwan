@@ -64,6 +64,10 @@ class LiwanHrEmployee(models.Model):
     # Who approves the employee's requests, and the address an account made for the employee later would sign in with,
     # which stock takes from the work contact.
     _liwan_approval_fields = frozenset({'parent_id', 'leave_manager_id', 'work_email', 'work_contact_id'})
+    _liwan_approval_open = {
+        'active': 'Support archives employees and leaves their accounts open, so an archived manager still decides; stock taking'
+                  ' one off somebody else is a write of that employee, which counts.',
+    }
 
     # Version fields behind a group are redeclared on the employee, like stock hr does.
     contract_date_start = fields.Date(

@@ -9,6 +9,8 @@ class LiwanHrApplicant(models.Model):
     _inherit = 'hr.applicant'
     # An interviewer reads the applicant, and stock gives them its interviewer group.
     _liwan_approval_fields = frozenset({'interviewer_ids'})
+    _liwan_approval_open = {'active': 'Refusing or reopening an application is recruitment work, and it keeps its interviewers.'}
+    _liwan_approval_self_open = {'interviewer_ids': 'Support administers recruitment already, so it gains nothing and replaces no interviewer.'}
 
     # A commercial party (liwan_customers' ``liwan_party``, present only when that service is installed) has one
     # writer, the customers service. Stock links an applicant to the partner of its email and then writes the

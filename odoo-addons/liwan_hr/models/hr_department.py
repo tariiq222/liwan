@@ -21,6 +21,7 @@ class LiwanHrDepartment(models.Model):
     _inherit = 'hr.department'
     # Stock hands the department's manager to its employees, who then approve their requests.
     _liwan_approval_fields = frozenset({'manager_id'})
+    _liwan_approval_open = {'active': 'The employees of an archived department keep the manager they have.'}
 
     @api.model
     def _search(

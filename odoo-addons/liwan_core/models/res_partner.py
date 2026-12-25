@@ -32,6 +32,10 @@ class LiwanResPartner(models.Model):
     _liwan_account_fields = frozenset({'email', 'user_ids'})
     # The same stock paths write these, and they are how the people of the customer know whom they choose.
     _liwan_approval_fields = frozenset({'name', 'phone'})
+    _liwan_approval_open = {
+        'company_id': 'The company of a contact places no approval: who the person is stays the same.',
+        'active': 'An archived contact keeps its name, and stock archives none of an active account.',
+    }
 
     def check_access(self, operation):
         if operation == 'create' and self.env.uid in self.env.cr.precommit.data.get(PARTNER_CREATE_MARKER, set()):

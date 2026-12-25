@@ -107,7 +107,7 @@ class TestApprovalFence(TransactionCase):
     def test_two_addons_declaring_one_model_are_both_enforced(self):
         self.declare({'name'}, IrFilters)
         self.declare({'is_default'})
-        self.assertEqual(self.env[PROBE]._liwan_approval_declared(), {'name', 'is_default'})
+        self.assertEqual(self.env[PROBE]._liwan_approval_declared(), {'name', 'is_default', 'active'})
         setting = self.as_support(self.setting)
         for vals in ({'name': 'Other'}, {'is_default': True}):
             with self.subTest(vals=vals):
@@ -126,12 +126,34 @@ class TestApprovalFence(TransactionCase):
                 self.as_support(self.setting).write({'name': 'By support'})
         self.assertFalse(self.entries())
 
-    def test_naming_only_itself_hands_nothing_over(self):
+    def declare_reasons(self, attribute, reasons, model_class=None):
+        self.startPatcher(mock.patch.object(model_class or type(self.env[PROBE]), attribute, reasons, create=True))
+
+    def test_archiving_a_row_counts_unless_the_model_says_why_not(self):
+        for su in (False, True):
+            with self.subTest(sudo=su):
+                self.assert_refused(lambda: self.as_support(self.setting, su).write({'active': False}))
+        # One addon opens it for all of them.
+        self.declare_reasons('_liwan_approval_open', {'active': 'An archived filter keeps its users.'}, IrFilters)
+        self.declare_reasons('_liwan_approval_open', {})
+        self.assertNotIn('active', self.env[PROBE]._liwan_approval_declared())
+        self.as_support(self.setting).write({'active': False})
+        self.assertFalse(self.setting.active)
+        self.assertFalse(self.entries())
+
+    def test_support_names_itself_only_where_the_model_opens_the_field(self):
+        naming = {'user_ids': [Command.link(self.support.id)]}
+        for su in (False, True):
+            with self.subTest(sudo=su):
+                self.assert_refused(lambda: self.as_support(self.setting, su).write(naming))
+        self.setting.write(naming)
         setting = self.as_support(self.setting)
-        setting.write({'user_ids': [Command.link(self.support.id)]})
-        self.assertIn(self.support, self.setting.user_ids)
+        # Leaving hands nothing to anybody.
         setting.write({'user_ids': [Command.unlink(self.support.id)]})
         self.assertEqual(self.setting.user_ids, self.person)
+        self.declare_reasons('_liwan_approval_self_open', {'user_ids': 'A user of a filter decides nothing.'})
+        setting.write(naming)
+        self.assertIn(self.support, self.setting.user_ids)
         self.assert_refused(lambda: setting.write({'user_ids': [Command.set(self.support.ids)]}))
         self.assertFalse(self.entries())
 

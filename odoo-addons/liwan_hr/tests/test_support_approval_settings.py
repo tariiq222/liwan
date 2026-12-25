@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.exceptions import AccessError
 from odoo.fields import Command
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
 from .common import LiwanHrCase, live_support_user
 from .leave_approval_case import PROCESS, STAGE_OFFICERS
@@ -40,6 +41,24 @@ class TestLeaveApprovalSettings(SupportSettingsMixin, LiwanHrCase):
         saved = self.save_settings(self.settings_support, {'approval_mode': 'manager_then_hr'})
         self.assertEqual((saved.status_code, saved.json().get('revision')), (200, 1), saved.text)
         self.assertFalse(self.support_entries())
+
+    def test_support_moves_the_leave_policy_to_another_company_only_while_the_switch_is_on(self):
+        company, model = self.env.company, self.env[self.settings_model]
+        row = self.stored_settings()
+        row.write(self.protected_settings)
+        other = self.env['res.company'].create({'name': 'Takes the leave policy'})
+        self.env.flush_all()
+        as_support = row.with_user(self.settings_support).sudo()
+        self.assert_approval_refused_in_orm(lambda: as_support.write({'company_id': other.id}))
+        self.env.invalidate_all()
+        self.assertEqual(
+            (model._liwan_effective_approval_mode(company), model._liwan_effective_policy(company)), ('hr_only', 'direct_employee'),
+        )
+        allow_support_approvals(self.env)
+        as_support.write({'company_id': other.id})
+        self.assertEqual(row.company_id, other)
+        entry = self.support_entries()
+        self.assertEqual((entry.before['values'], entry.after['values']), ({'company_id': company.id}, {'company_id': other.id}))
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -136,6 +155,72 @@ class TestLeaveApprovers(SupportApprovalAsserts, LiwanHrCase):
         self.assertFalse(employee.leave_manager_id)
         self.assertFalse(self.env['hr.employee'].search([('name', '=', new_name)]))
         self.assertFalse(self.support_entries())
+
+    def test_support_names_itself_as_no_time_off_approver(self):
+        """Stock keeps an approver who is not the previous manager's account, so support would stand in the way of the next one."""
+        company = self.env.company
+        user = new_test_user(
+            self.env, login='leave_next_manager', groups='liwan_core.group_employee', company_id=company.id,
+            company_ids=[Command.set(company.ids)],
+        )
+        manager, employee = self.env['hr.employee'].create([
+            {'name': 'Next manager', 'user_id': user.id, 'company_id': company.id},
+            {'name': 'No approver yet', 'company_id': company.id},
+        ])
+        self.env.flush_all()
+        for su in (False, True):
+            env = self.env(user=self.support.id, su=su)
+            with self.subTest(path='write', sudo=su):
+                self.assert_approval_refused_in_orm(
+                    lambda: employee.with_env(env).write({'leave_manager_id': self.support.id}),
+                )
+            with self.subTest(path='create', sudo=su):
+                self.assert_approval_refused_in_orm(lambda: env['hr.employee'].create({
+                    'name': 'Approved by support', 'company_id': company.id, 'leave_manager_id': self.support.id,
+                }))
+        self.env.invalidate_all()
+        employee.write({'parent_id': manager.id})
+        self.assertEqual(employee.leave_manager_id, user)
+        # Where the customer named support, it may step back.
+        employee.write({'leave_manager_id': self.support.id})
+        employee.with_user(self.support).write({'leave_manager_id': False})
+        self.assertFalse(employee.leave_manager_id)
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        employee.with_user(self.support).write({'leave_manager_id': self.support.id})
+        self.assertEqual(self.support_entries().after['values'], {'leave_manager_id': self.support.id})
+
+    def test_support_moves_no_exempt_leave_type_to_other_employees(self):
+        company = self.env.company
+        other = self.env['res.company'].create({'name': 'Owner of the type'})
+        # The test company may be in any country, so take one it is not in.
+        country = self.env['res.country'].search([('id', '!=', company.country_id.id)], limit=1)
+        exemption = {'leave_validation_type': 'no_validation', 'requires_allocation': False}
+        exempt, foreign, plain = self.env['hr.leave.type'].create([
+            {'name': 'Free elsewhere', 'company_id': other.id, **exemption},
+            {'name': 'Free abroad', 'company_id': False, 'country_id': country.id, **exemption},
+            {'name': 'Plain elsewhere', 'company_id': other.id},
+        ])
+        self.env.flush_all()
+        support = self.env(user=self.support.id, su=True)
+        moves = ((exempt, {'company_id': company.id}), (foreign, {'country_id': False}))
+        for leave_type, vals in moves:
+            with self.subTest(refused=leave_type.name):
+                # Without sudo the access rights may refuse the write before the fence does.
+                with self.assertRaises(AccessError):
+                    leave_type.with_user(self.support).write(vals)
+                self.assert_approval_refused_in_orm(lambda: leave_type.with_env(support).write(vals))
+        self.env.invalidate_all()
+        self.assertEqual((exempt.company_id, foreign.country_id), (other, country))
+        plain.with_env(support).write({'company_id': company.id})
+        self.assertEqual(plain.company_id, company)
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        for leave_type, vals in moves:
+            with self.subTest(allowed=leave_type.name):
+                known = self.support_entries()
+                leave_type.with_env(support).write(vals)
+                self.assertEqual((self.support_entries() - known).before['record_id'], leave_type.id)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -251,6 +336,19 @@ class TestExpenseApprovalSettings(SupportSettingsMixin, LiwanHrCase):
             lambda: self.as_user(self.settings_support, categories).write({'requires_receipt': False}),
         )
         self.assertEqual(self.stored_categories(), before)
+
+    def test_support_moves_no_category_beside_a_receipt_rule_of_another_company(self):
+        other = self.env['res.company'].create({'name': 'Without a receipt rule'})
+        moved, earlier = self.env[CATEGORY].create([{'name': name, 'company_id': other.id} for name in ('Moved in', 'Moved before')])
+        self.as_user(self.settings_support, earlier).write({'company_id': self.env.company.id})
+        self.assertEqual(earlier.company_id, self.env.company)
+        ruled = self.make_categories()[0]
+        for category, company in ((moved, self.env.company), (ruled, other)):
+            with self.subTest(moved=category.name):
+                self.assert_approval_refused_in_orm(
+                    lambda: self.as_user(self.settings_support, category).write({'company_id': company.id}),
+                )
+        self.assertFalse(self.support_entries())
 
     def test_support_keeps_the_categories_while_none_carries_a_receipt_rule(self):
         self.authenticate(self.settings_support.login, PASSWORD)
