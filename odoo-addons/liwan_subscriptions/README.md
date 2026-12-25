@@ -215,7 +215,8 @@ mark; it does not refund (the billing bridge reads the mark).
   only the seller's `double_payment`. An invoice of a period that was served unpaid (`_liwan_served_unpaid()`: the bridge keeps the
   period, `_liwan_bills_past_period()`) is settled money too: the charge is `paid`, nothing is due for refund and only the seller is
   told (`owed_invoice_paid`). What a payment brings beyond that invoice stays late money, handed over or recorded in Finance: it is
-  marked and the team is told. When the delivery had failed
+  marked and the team is told. When a payment recorded in Finance settles that invoice while a mark stands and other late money is still
+  held, the team knows already and only the seller is rung (`payment_on_ended`), whether it brought more or not. When the delivery had failed
   (`_liwan_delivery_had_failed()`) the period was not delivered, so either payment is late money like any other.
 - An automatic charge captured after the end is late money too, unless its invoice is that of a period served unpaid. When its invoice was already paid another way, the
   charge stays as open credit of the customer in Finance, nothing is marked and only the seller is told (`double_payment`). Once the bridge has cancelled the invoice of the ended subscription

@@ -324,8 +324,11 @@ class LiwanSubscriptionBilling(models.Model):
             subscription._liwan_stamp_charge(charge, 'paid')
             subscription._liwan_log('payment', 'invoice_paid', detail=SERVED_PERIOD_PAID, charge=charge)
             subscription._liwan_notify('owed_invoice_paid', today, step=charge.id)
-            if not known and not self.env.context.get(PAYMENT_HANDED_OVER):
-                subscription._liwan_mark_payment_on_ended()
+            if not self.env.context.get(PAYMENT_HANDED_OVER):
+                if not known:
+                    subscription._liwan_mark_payment_on_ended()
+                elif subscription._liwan_refund_owed_now():
+                    subscription._liwan_notify('payment_on_ended', today, step=charge.id)
             subscription._liwan_payment_given_back()
             return APPLIED
         return subscription._liwan_settle_charge(charge, 'paid', 'invoice_paid')

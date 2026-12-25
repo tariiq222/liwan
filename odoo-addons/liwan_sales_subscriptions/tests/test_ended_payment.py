@@ -1181,3 +1181,16 @@ class TestPaymentOfAServedPeriod(BilledDealMoves):
                 # Sales gives back only what came through it; the rest of a receipt is Finance's.
                 self.assert_due(order, subscription, since, offered)
                 self.assertEqual((self.arrivals(subscription), self.told_owed(subscription)), (1, 1))
+
+    def test_what_a_receipt_brings_beyond_the_served_period_beside_known_late_money_rings_the_seller(self):
+        for amount in (845.0, 345.0):
+            with self.subTest(amount=amount):
+                order, subscription, [tx], bill, cheque = self.served(100.0, cheque_stays=True)
+                since = self.capture(tx, 1)
+                self.bounce(cheque)
+                self.assertEqual((self.told(subscription), self.told(subscription, 'seller')), (1, 0))
+                self.receipt(order, bill, amount)
+                self.assertEqual((bill.amount_residual, subscription.charge_ids.paid_on_ended), (0.0, False))
+                self.hourly_run(2)
+                self.assert_due(order, subscription, since, 100.0)
+                self.assertEqual((self.told(subscription, 'seller'), self.told_owed(subscription)), (1, 1))
