@@ -1,4 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import timedelta
+
+from odoo import fields
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanMeetingsCase
@@ -41,6 +44,73 @@ class TestMeetingNotificationTypes(LiwanMeetingsCase):
         changed = Message.search([('liwan_meeting_id', '=', meeting.id), ('liwan_notification_kind', '=', 'meeting_changed')])
         self.assertEqual(len(changed), 2, 'meeting_changed has no idempotency key')
         self.assertEqual(set(changed.mapped('liwan_notification_key')), {False})
+
+    def test_support_as_organizer_gets_no_meeting_bell(self):
+        support = new_test_user(self.env, login='meeting_bell_support', groups='liwan_core.group_vendor_support')
+        soon = fields.Datetime.now() + timedelta(hours=1)
+
+        def meeting_of(attendees, start):
+            meeting = self.env['liwan.meeting.minute'].with_user(support).create({
+                'name': 'By support', 'attendee_ids': [(6, 0, attendees.ids)],
+                'start_datetime': start, 'end_datetime': start + timedelta(hours=1),
+            })
+            self.assertEqual(meeting.organizer_id, support)
+            return meeting.with_env(self.env)
+
+        def bells(meeting):
+            return self.env['mail.message'].search([('liwan_meeting_id', '=', meeting.id), ('liwan_notification', '=', True)])
+
+        meetings = [meeting_of(self.employee, soon), meeting_of(self.env['res.users'], soon + timedelta(hours=2))]
+        for meeting in meetings:
+            self.env['liwan.meeting.resolution'].create({
+                'meeting_id': meeting.id, 'name': 'Late', 'responsible_id': support.id,
+                'deadline': fields.Date.today() - timedelta(days=2),
+            })
+            meeting.write({'location': 'Room 2'})
+        self.env['liwan.meeting.minute']._liwan_run_meeting_reminders()
+        for meeting in meetings:
+            meeting.write({'state': 'cancelled'})
+        shared, alone = meetings
+        self.assertEqual(bells(shared).partner_ids, self.employee.partner_id)
+        self.assertEqual(
+            set(bells(shared).mapped('liwan_notification_kind')),
+            {'meeting_invite', 'meeting_changed', 'meeting_reminder', 'meeting_cancelled'},
+        )
+        self.assertFalse(bells(alone))
+
+    def test_a_branch_administrator_rings_no_support_they_cannot_read(self):
+        root = self.env.company
+        branch = self.env['res.company'].create({'name': 'Meeting bell branch', 'parent_id': root.id})
+        support = new_test_user(
+            self.env, login='meeting_branch_support', groups='liwan_core.group_vendor_support',
+            company_id=root.id, company_ids=[(6, 0, [root.id, branch.id])],
+        )
+        native, admin = (
+            new_test_user(
+                self.env, login=login, groups='liwan_core.group_employee', company_id=branch.id, company_ids=[(6, 0, branch.ids)],
+            ) for login in ('meeting_branch_native', 'meeting_branch_admin')
+        )
+        manage = self.env['liwan.access.role'].with_company(branch).create({
+            'name_ar': 'إدارة الاجتماعات', 'company_id': branch.id,
+            'permission_ids': [(6, 0, self.env['liwan.access.permission'].search([
+                ('key', 'in', ['meetings.read', 'meetings.create', 'meetings.manage']),
+            ]).ids)],
+        })
+        for role in (manage, self.env.ref('liwan_core.role_system_admin')):
+            self.env['liwan.access.assignment'].create({'user_id': admin.id, 'role_id': role.id, 'company_id': branch.id})
+        start = fields.Datetime.now() + timedelta(days=2)
+        meeting = self.env['liwan.meeting.minute'].with_company(branch).create({
+            'name': 'Branch meeting', 'organizer_id': native.id, 'attendee_ids': [(6, 0, support.ids)],
+            'start_datetime': start, 'end_datetime': start + timedelta(hours=1),
+        })
+        self.env.invalidate_all()
+        seen = meeting.with_user(admin).with_company(branch)
+        self.assertFalse(support.with_user(admin).with_company(branch).has_access('read'))
+        seen.write({'location': 'Room 3'})
+        seen.write({'state': 'cancelled'})
+        bells = self.env['mail.message'].search([('liwan_meeting_id', '=', meeting.id), ('liwan_notification', '=', True)])
+        self.assertEqual(bells.partner_ids, native.partner_id)
+        self.assertLessEqual({'meeting_changed', 'meeting_cancelled'}, set(bells.mapped('liwan_notification_kind')))
 
 
 @tagged('post_install', '-at_install', 'liwan')

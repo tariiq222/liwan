@@ -166,3 +166,23 @@ class TestMeetingInvitationMail(LiwanMeetingEngineCase):
         with patch(SENDER, return_value='no-reply@example.com'):
             meeting.with_user(self.organizer).write({'attendee_ids': [(4, self.outsider.id)]})
         self.assertEqual(self.env['mail.mail'].sudo().search([('liwan_kind', 'like', 'meetings.')]), before)
+
+    def test_no_invitation_mail_for_vendor_support(self):
+        support = self._user('engine_support', [], groups='liwan_core.group_vendor_support')
+        support.partner_id.email = 'support@vendor.example'
+        meeting = self._schedule(attendee_ids=[(6, 0, (self.attendee | support).ids)])
+        self.assertIn(support.partner_id, meeting.calendar_event_id.partner_ids)
+        start = meeting.start_datetime + timedelta(days=1)
+        with patch(SENDER, return_value='no-reply@example.com'):
+            meeting.with_user(self.organizer).write({'start_datetime': start, 'end_datetime': start + timedelta(hours=1)})
+        rows = self.env['mail.mail'].sudo().search([('model', '=', meeting._name), ('res_id', '=', meeting.id)])
+        self.assertEqual(sorted((row.liwan_kind, row.email_to) for row in rows), [
+            (kind, address) for kind in ('meetings.invitation', 'meetings.update')
+            for address in ('attendee@example.com', 'secretary@example.com')
+        ])
+        # Archived support, and support as the only recipient: nothing is queued and nothing fails.
+        support.active = False
+        with patch(SENDER, return_value='no-reply@example.com'):
+            self.assertFalse(self.env['liwan.meeting.invitation']._liwan_send(
+                meeting, meeting.calendar_event_id, support.partner_id, 'meetings.invitation',
+            ))
