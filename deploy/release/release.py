@@ -2047,8 +2047,9 @@ class Releaser:
             database = item['database']
             if run['snapshots'].get(database):
                 continue
-            run['access'][database] = self.acl(checkout, database, item['control'])
+            access = self.acl(checkout, database, item['control'])
             self.note_stores(run, checkout, item)
+            run['access'][database] = access  # last: from here on the copy counts as begun, and what is not found must be proven gone
             self.save_run(run)  # before anything is made: the names of both halves follow from it (`remove_unfinished_copies`)
             self.psql_terminating(checkout, databases.snapshot_sql(database), item)
             oid = self.database_oid(checkout, databases.snapshot_name(database), item['control'])
