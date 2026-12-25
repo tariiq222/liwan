@@ -40,7 +40,7 @@ def full_ci_job_names():
     """GitHub names for the full main run; expand the module groups as the scope job does."""
     names = ['scope', 'static (policies)', 'static (deploy)', 'static (deploy-restore)', 'static (deploy-slow)', 'static (tests)',
              'ai-service', 'control-plane', 'vendor-admin', 'upgrade', 'restore-drill', 'image', 'e2e-odoo', 'contract-fixtures', 'ci-result']
-    for name, count in (('odoo', 6), ('e2e-mock', 3), ('rtl-stories', 2), ('contract-fixtures-record', 4)):
+    for name, count in (('odoo', 12), ('e2e-mock', 3), ('rtl-stories', 2), ('contract-fixtures-record', 4)):
         names.extend(f'{name} (shard {shard})' for shard in range(1, count + 1))
     for name, kind in (('odoo-app-standalone', 'apps'), ('odoo-bridge', 'bridges')):
         groups = json.loads(subprocess.check_output(

@@ -105,8 +105,10 @@ The switch to `none` counts open deliveries and goods of every branch through In
 
 ## Tests
 
-`tests/test_sales_modes.py` runs the existing `liwan_sales` and `liwan_sales_finance` suites again as subclasses under
-(`none`, `ordered`), (`picking`, `ordered`) and (`picking`, `delivered`), and asserts that none of them collects zero tests. Those
+`tests/test_sales_modes_<mode>_<policy>.py` run the existing `liwan_sales` and `liwan_sales_finance` suites again as subclasses
+under (`none`, `ordered`), (`picking`, `ordered`) and (`picking`, `delivered`): one file per mode, so the CI shards can run them
+apart. `tests/sales_modes.py` generates the classes, and `tests/test_sales_modes.py` asserts that each mode has its file and that
+none of the classes collects zero tests. Those
 suites sell services, so the rerun proves that the modes leave service sales alone; the goods flows and the credit limit at a
 real delivery are added beside it. The mode is written in each class's own transaction, so it never reaches another class.
 The two races, `TestInvoiceConcurrency` and `TestDeliveryHoldRaces`, are left to their own suite (`EXCLUDED` gives the
