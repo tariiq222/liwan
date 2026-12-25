@@ -191,7 +191,6 @@ async function confirmEos() {
       :estimate="estimate.data.value ?? null"
       :estimate-loading="estimate.isLoading.value"
       :can-manage="can('hr.payroll.manage')"
-      :can-approve="can('hr.payroll.approve')"
       :saving="saveSettlement.isPending.value"
       :confirming="confirmSettlement.isPending.value"
       :error="eosError"

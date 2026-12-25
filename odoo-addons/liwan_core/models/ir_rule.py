@@ -2,6 +2,7 @@
 from odoo import api, models
 from odoo.fields import Domain
 
+from .account_fence import ALL_FIELDS
 from .protected_write import marked
 
 NATIVE_DOMAIN_MARKER = 'liwan_core.native_domain_computation'
@@ -9,6 +10,8 @@ NATIVE_DOMAIN_MARKER = 'liwan_core.native_domain_computation'
 
 class IrRule(models.Model):
     _inherit = 'ir.rule'
+    # A record rule opens rows to other people, so every row is fenced.
+    _liwan_account_fields = ALL_FIELDS
 
     @api.model
     def _liwan_native_domain(self, model_name, mode):

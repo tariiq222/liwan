@@ -4,10 +4,13 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
+from .account_fence import ALL_FIELDS
 from .res_partner import PARTNER_GRANT_MARKER
 
 USER_CREATE_MARKER = 'liwan_core.access_user_create_depth'
 USER_WRITE_MARKER = 'liwan_core.access_user_write'
+# The accounts ``res.company.create`` itself makes members of the company it creates: its caller and the superuser.
+COMPANY_CREATION_MARKER = 'liwan_core.company_creation_user_ids'
 # The account service's two writes of the holder's own number: saving it (unverified) and stamping it verified.
 SELF_MOBILE_MARKER = 'liwan_core.self_mobile_write'
 SELF_MOBILE_FIELDS = frozenset({'liwan_mobile', 'liwan_mobile_verified_at'})
@@ -17,6 +20,7 @@ MOBILE_PATTERN = re.compile(r'\+[1-9][0-9]{7,14}')
 
 class LiwanResUsers(models.Model):
     _inherit = 'res.users'
+    _liwan_account_fields = ALL_FIELDS
 
     liwan_access_assignment_ids = fields.One2many(
         'liwan.access.assignment', 'user_id', string='LiwanOS access assignments',
@@ -58,6 +62,8 @@ class LiwanResUsers(models.Model):
         self.env['liwan.access.service']._liwan_clear_branch_cache()
         if not self.ids:
             return self
+        # Raw SQL, out of the account fence's reach: managing an account takes away its legacy group capabilities.
+        self.env['liwan.access.service']._liwan_require_account_administrator()
         self.env.cr.execute(
             'UPDATE res_users SET liwan_access_managed = TRUE '
             'WHERE id = ANY(%s) AND NOT liwan_access_managed',
@@ -79,6 +85,32 @@ class LiwanResUsers(models.Model):
         return not self.has_group('base.group_system') and bool(
             service._liwan_capability_keys(self) & service._liwan_customer_actor_keys(),
         )
+
+    def _liwan_is_machine_account(self):
+        """Whether the account is no person: it has no user type (neither internal nor portal)."""
+        self.ensure_one()
+        return not (self._is_internal() or self._is_portal())
+
+    def _liwan_concerns_other_account(self, changes):
+        """Everything counts on another account, and on the caller's own all but what its holder may write.
+
+        Three system side effects pass: a new company makes its creator, the superuser and the machine accounts its
+        members; stock gives and takes groups that open nothing (several companies, display options) on these same
+        accounts; and an application names the groups support may still manage.
+        """
+        names = set(changes)
+        own = self == self.env.user
+        if names == {'company_ids'} and (
+            self._liwan_is_machine_account() or self.id in self.env.cr.precommit.data.get(COMPANY_CREATION_MARKER, ())
+        ):
+            return False
+        if names == {'group_ids'}:
+            groups = changes['group_ids'] - changes['group_ids']._liwan_support_managed_groups()
+            if not groups:
+                return False
+            if (own or self._is_superuser() or self._liwan_is_machine_account()) and not groups._liwan_bearing_access():
+                return False
+        return not own or bool(names - self._self_accessible_fields()[1] - {'password'})
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -252,3 +284,15 @@ class LiwanResUsers(models.Model):
                 'access.users.assign_roles',
             )
         return True
+
+
+class LiwanResUsersApikeys(models.Model):
+    _inherit = 'res.users.apikeys'
+    _liwan_account_fields = ALL_FIELDS
+    _liwan_account_owner = 'user_id'
+
+
+class LiwanResUsersDeletion(models.Model):
+    _inherit = 'res.users.deletion'
+    # A queued request makes the stock cron delete the account as the system, so every row is fenced.
+    _liwan_account_fields = ALL_FIELDS

@@ -15,12 +15,13 @@ const router = useRouter()
 const { t } = useI18n()
 const { can } = useAccess()
 const { me } = useMe()
-const { can: canCommercial } = useCustomerCapabilities()
+const { can: canCommercial, vendorSupport } = useCustomerCapabilities()
 const { $api } = useApi()
 const recordLink = useRecordLink()
 const hydrated = useHydrated()
 const allowed = computed(() => can('settings.company.manage'))
-const canBuy = computed(() => allowed.value && me.value?.commercial?.mode === 'saas' && canCommercial('subscription.manage'))
+const storageIsBought = computed(() => me.value?.commercial?.mode === 'saas')
+const canBuy = computed(() => allowed.value && storageIsBought.value && canCommercial('subscription.manage'))
 const filter = computed<Filter>(() => {
   const value = firstQuery(route.query.over_limit)
   return value === 'true' ? 'overLimit' : value === 'false' ? 'withinLimit' : 'all'
@@ -84,6 +85,7 @@ const stateLabel = (overLimit: boolean) => t(overLimit ? 'settings.storage.overL
     </template>
     <SharedForbiddenState v-if="!allowed" :description="t('settings.forbidden')" />
     <div v-else class="grid gap-(--liwan-gap-card)" data-testid="storage-inventory">
+      <SubscriptionSupportNotice v-if="storageIsBought && vendorSupport" />
       <SharedRecordSection v-if="inventory?.summary" variant="panel" :title="t('settings.storage.tenantTotals')" :description="t('settings.storage.tenantScope')" data-testid="storage-summary">
         <SharedPropertiesPanel>
           <SharedPropertyRow :label="t('settings.storage.used')" :value="bytes(inventory.summary.used_bytes)" />

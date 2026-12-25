@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessDenied, UserError
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanPmoCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.project.models.project_project import (
     ProjectProject as StockProjectProject,
 )
@@ -62,7 +63,9 @@ class TestProjectSettingsControls(LiwanPmoCase):
         self.authenticate('api_mgr', 'api_mgr_pass_123')
         defaults = self.api('GET', '/api/v1/settings/projects/create-defaults')
         self.assertEqual(defaults.status_code, 200)
-        self.assertEqual(set(defaults.json()), {'require_manager_on_create', 'require_end_date_on_create', 'default_manager_id'})
+        self.assertEqual(set(defaults.json()), {
+            'require_manager_on_create', 'require_end_date_on_create', 'default_completion_approval', 'default_manager_id',
+        })
         self.assertEqual(defaults.json()['default_manager_id'], self.manager.id)
         self.assertNotIn('default_stages', defaults.json())
 
@@ -191,11 +194,27 @@ class TestProjectSettingsControls(LiwanPmoCase):
         self.assertEqual((paired.json()['date_start'], paired.json()['date_end']), ('2030-01-01', '2031-01-01'))
         self.assertIn(StockProjectProject, type(self.env['project.project']).__mro__)
 
-    def test_vendor_support_user_reads_no_projects_and_creates_none(self):
-        new_test_user(self.env, login='pmo_support_live', password='pmo_support_live_123', groups='liwan_core.group_vendor_support')
+    def _support_user(self, support_access_enabled):
+        self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write({
+            'support_access_enabled': support_access_enabled,
+        })
+        return new_test_user(
+            self.env, login='pmo_support_live', password='pmo_support_live_123',
+            groups='base.group_user,liwan_core.group_vendor_support',
+        )
+
+    def test_vendor_support_user_administers_projects_while_support_access_is_on(self):
+        self._support_user(support_access_enabled=True)
         self.authenticate('pmo_support_live', 'pmo_support_live_123')
         listed = self.api('GET', '/api/v1/projects')
-        self.assertEqual((listed.status_code, listed.json()['code']), (403, 'forbidden'))
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertIn(self.project.id, [item['id'] for item in listed.json()['items']])
         created = self.api('POST', '/api/v1/projects', {'name': 'Support project'})
-        self.assertEqual((created.status_code, created.json()['code']), (403, 'create_forbidden'))
-        self.assertEqual(self.api('GET', '/api/v1/settings/projects').status_code, 200)
+        self.assertEqual(created.status_code, 201, created.text)
+        saved = self.api('PATCH', '/api/v1/settings/projects', {'project_creators': 'employees'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+    def test_vendor_support_user_cannot_sign_in_while_support_access_is_off(self):
+        self._support_user(support_access_enabled=False)
+        with self.assertRaises(AccessDenied):
+            self.authenticate('pmo_support_live', 'pmo_support_live_123')

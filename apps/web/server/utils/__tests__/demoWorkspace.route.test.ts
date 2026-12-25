@@ -253,6 +253,12 @@ describe('POST /api/commercial/demo/quote', () => {
     expect([paying.status, paying.body.data?.code]).toEqual([404, 'not_found'])
     expect(controlCalls).toHaveLength(0)
   })
+  it('refuses vendor support in a demo, and nothing reaches the control plane', async () => {
+    me = { status: 200, body: { ...actor(true), role: 'vendor' } }
+    const res = await quote()
+    expect([res.status, res.body.data?.code]).toEqual([403, 'support_cannot_decide'])
+    expect(controlCalls).toHaveLength(0)
+  })
   it.each([
     ['demo_expired', 403, 'demo_expired'],
     ['tenant_suspended', 401, 'unauthorized'],
