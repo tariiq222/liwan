@@ -9,7 +9,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_finance.controllers.write_support import company_records
 from odoo.addons.liwan_hr.controllers.expenses.claims import find_claim
-from odoo.addons.liwan_hr.controllers.expenses.custody import find_custody
+from odoo.addons.liwan_hr.controllers.expenses.custody import custody_to_decide
 from odoo.addons.liwan_hr.serializers.expenses.claim import dump_claim
 from odoo.addons.liwan_hr.serializers.expenses.custody import dump_custody
 from odoo.addons.liwan_hr.serializers.warnings.warning import parse_revision_only
@@ -26,6 +26,7 @@ CUSTODY_FEATURES = ('hr.enabled', 'hr.expenses', 'hr.custody', 'finance.enabled'
 POST = ('hr.expenses.post', 'finance.entries.post')
 PAY = ('hr.expenses.post', 'finance.payments.post')
 ISSUE = ('hr.custody.manage', 'finance.payments.post')
+CLOSE = ('hr.custody.manage',)
 
 
 def journal_of(journal_id, company):
@@ -66,26 +67,23 @@ class HrExpensePostingController(http.Controller):
     @http.route(f'{CUSTODY}/issue', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature(*CUSTODY_FEATURES, operation='write')
-    @requires_capability(*ISSUE, match='all')
     def issue_custody(self, custody_id, **payload):
+        custody = custody_to_decide(custody_id, ISSUE)
         revision, journal_id, day = parse_booking(payload)
-        custody = find_custody(custody_id)
         custody.action_issue(revision, journal_of(journal_id, custody.company_id), day)
         return dump_custody(custody)
 
     @http.route(f'{CUSTODY}/returns', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature(*CUSTODY_FEATURES, operation='write')
-    @requires_capability(*ISSUE, match='all')
     def return_custody(self, custody_id, **payload):
+        custody = custody_to_decide(custody_id, ISSUE)
         revision, journal_id, day, amount, note = parse_return(payload)
-        custody = find_custody(custody_id)
         custody.action_return(revision, journal_of(journal_id, custody.company_id), day, amount, note)
         return dump_custody(custody)
 
     @http.route(f'{CUSTODY}/close', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature(*CUSTODY_FEATURES, operation='write')
-    @requires_capability('hr.custody.manage')
     def close_custody(self, custody_id, **payload):
-        return dump_custody(find_custody(custody_id).action_close(parse_revision_only(payload)))
+        return dump_custody(custody_to_decide(custody_id, CLOSE).action_close(parse_revision_only(payload)))

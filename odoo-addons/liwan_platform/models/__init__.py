@@ -1,11 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from . import (
     access_service,
+    auth_passkey_key,
     base,
     entitlement_service,
     entitlement_service_seats,
     entitlement_service_storage,
     feature_registry,
+    first_administrator,
     ir_attachment,
     ir_binary,
     ir_http,

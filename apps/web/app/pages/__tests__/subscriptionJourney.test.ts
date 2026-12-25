@@ -45,7 +45,8 @@ describe('permission gating', () => {
     expect(page('change.vue')).toContain("can('subscription.manage')"); expect(page('change.vue')).toContain('useHydrated')
     expect(page('branches/new.vue')).toContain("can('branches.manage')"); expect(page('invoices/index.vue')).toContain("can('billing.read')")
     expect(read('app/components/subscription/AutoRenewControl.vue')).toContain('consent')
-    expect(deriveCustomerCapabilities(['access.users.read'])).not.toContain('subscription.manage')
+    expect(deriveCustomerCapabilities({ role: 'employee', capabilities: ['access.users.read'] })).toEqual(['subscription.read'])
+    expect(deriveCustomerCapabilities({ role: 'employee', capabilities: ['access.roles.manage'] })).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
   })
   it('uses shared structure: page state, create panel, unsaved changes, the shared price breakdown', () => {
     expect(page('index.vue')).toContain('SharedPageState'); expect(page('index.vue')).toContain('isMissing'); expect(page('branches/new.vue')).toContain('SharedCreatePanel')

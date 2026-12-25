@@ -50,7 +50,8 @@ def dump_leave(leave, cancellation=None):
     can_review = bool(cancellation and cancellation.requester_id != leave.env.user)
     policy = leave.env['liwan.hr.leave.settings']._liwan_effective_policy(leave.company_id)
     can_request = own and model._liwan_can('hr.leave.request', company=leave.company_id)
-    can_manage = not own and model._liwan_can('hr.leave.approve', company=leave.company_id)
+    decides = leave.env['liwan.access.service']._liwan_may_decide()
+    can_manage = decides and not own and model._liwan_can('hr.leave.approve', company=leave.company_id)
     eligible = False
     if (can_request or can_manage) and leave.state == 'validate':
         try:

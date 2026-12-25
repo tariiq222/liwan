@@ -24,14 +24,14 @@ const Textarea = Vue.defineComponent({
   setup: (props, { attrs, emit }) => () => Vue.h('textarea', { ...attrs, value: props.modelValue, onType: (value: string) => emit('update:modelValue', value) }),
 })
 
-function open(fetch: (url: string, options?: unknown) => Promise<unknown>, hydrated = true) {
+function open(fetch: (url: string, options?: unknown) => Promise<unknown>, hydrated = true, vendorSupport = false) {
   const $fetch = vi.fn(fetch)
   vi.stubGlobal('window', {})
   vi.stubGlobal('$fetch', $fetch)
   const Page = loadShared(resolve(import.meta.dirname, '../demo/quote.vue'), {
     hydrated,
     modules: { '~/components/auth/loginFlow': loginFlow, '~/utils/tenantSuspension': tenantSuspension },
-    globals: { definePageMeta: () => {} },
+    globals: { definePageMeta: () => {}, useCustomerCapabilities: () => ({ vendorSupport: Vue.ref(vendorSupport) }) },
   })
   const app = hostRenderer.createApp(Page)
   const stubs = {
@@ -45,11 +45,12 @@ function open(fetch: (url: string, options?: unknown) => Promise<unknown>, hydra
   const node = (type: string) => findNode(root, candidate => candidate.type === type)
   const alert = () => findNode(root, candidate => candidate.type === 'p' && /^(demo|errors|auth)\./.test(candidate.text ?? ''))?.text
   return {
-    $fetch, node, alert,
+    $fetch, root, node, alert,
     type: async (value: string) => { (node('textarea')!.props.onType as (text: string) => void)(value); await Vue.nextTick() },
     send: async () => { (node('form')!.props.onSubmit as (event: { preventDefault(): void }) => void)({ preventDefault: () => {} }); await settle() },
   }
 }
+const findText = (root: ReturnType<typeof createHostNode>, text: string) => findNode(root, candidate => candidate.text === text)
 const answers = async (url: string) => (url === '/api/commercial/csrf' ? { token: 'csrf-token' } : { status: 'received' })
 const refuses = (statusCode: number, code: string) => async (url: string) => {
   if (url === '/api/commercial/csrf') return { token: 'csrf-token' }
@@ -68,6 +69,13 @@ describe('/demo/quote', () => {
     ])
     expect(view.alert()).toBe('demo.quote.received')
     expect(view.node('form')).toBeUndefined()
+  })
+
+  it('shows vendor support why in place of the form', () => {
+    const view = open(answers, true, true)
+    expect(view.alert()).toBe('demo.quote.support.title')
+    expect(findText(view.root, 'demo.quote.support.description')).toBeDefined()
+    for (const absent of ['form', 'textarea', 'button']) expect(view.node(absent)).toBeUndefined()
   })
 
   it('takes a request with no message, and caps the message at 2000 characters', async () => {

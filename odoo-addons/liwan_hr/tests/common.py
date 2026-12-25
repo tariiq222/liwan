@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import date
 
+from odoo import Command
+from odoo.tests import new_test_user
+
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
@@ -27,6 +30,15 @@ def use_hr_decision_path(case):
         if hasattr(processes, '_hr_leave_governing_process'):
             case.classPatch(type(processes), '_hr_leave_governing_process', lambda model, company: model.browse())
             case.classPatch(type(processes), '_hr_leave_is_being_edited', lambda model, company: False)
+
+
+def live_support_user(env, login):
+    """A vendor support account of the current company whose tenant keeps support access on; signs in with ``<login>_pass_123``."""
+    env['liwan.entitlement.service']._liwan_profile().with_context(**{OPERATOR_CONTEXT: True}).write({'support_access_enabled': True})
+    return new_test_user(
+        env, login=login, password=f'{login}_pass_123', name=login, groups='liwan_core.group_vendor_support',
+        company_id=env.company.id, company_ids=[Command.set(env.company.ids)],
+    )
 
 
 def make_archivable(env, employees):

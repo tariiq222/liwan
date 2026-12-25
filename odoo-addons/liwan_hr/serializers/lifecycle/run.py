@@ -61,7 +61,7 @@ def dump_run(run):
     }
 
 
-def dump_run_step(activity, *, manage, caller, cancelled=False):
+def dump_run_step(activity, *, manage, caller, closed=False):
     return {
         'id': activity.id,
         'summary': activity.summary or '',
@@ -69,16 +69,17 @@ def dump_run_step(activity, *, manage, caller, cancelled=False):
         'date_deadline': date_str(activity.date_deadline),
         'state': activity.state,
         'date_done': date_str(activity.date_done),
-        'can_complete': not cancelled and activity.state != 'done' and (manage or activity.user_id == caller),
+        'can_complete': not closed and activity.state != 'done' and (manage or activity.user_id == caller),
     }
 
 
 def dump_run_detail(run, *, manage, caller):
     summary = dump_run(run)
+    closed = run.state == 'cancelled' or not run._liwan_may_complete_steps()
     return {
         **summary,
         'steps': [
-            dump_run_step(activity, manage=manage, caller=caller, cancelled=run.state == 'cancelled')
+            dump_run_step(activity, manage=manage, caller=caller, closed=closed)
             for activity in run_activities(run)
         ],
         'can_cancel': manage and summary['state'] == 'open',

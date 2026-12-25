@@ -304,6 +304,10 @@ class LiwanHrLeaveCancellation(models.Model):
         return self._liwan_submit(leave, reason)
 
     def action_approve(self, revision, reason=''):
+        self.env['liwan.access.service']._liwan_require_decider()
+        return self._liwan_approve(revision, reason)
+
+    def _liwan_approve(self, revision, reason):
         self.ensure_one()
         reason = self._liwan_reason(reason)
         with self.env.cr.savepoint():
@@ -320,6 +324,7 @@ class LiwanHrLeaveCancellation(models.Model):
         return self
 
     def action_refuse(self, revision, reason):
+        self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         reason = self._liwan_reason(reason, required=True)
         with self.env.cr.savepoint():
@@ -333,6 +338,7 @@ class LiwanHrLeaveCancellation(models.Model):
 
     @api.model
     def action_direct_cancel(self, leave_id, reason='', revision=None):
+        self.env['liwan.access.service']._liwan_require_decider()
         reason = self._liwan_reason(reason)
         with self.env.cr.savepoint():
             leave = self._liwan_leave(leave_id)
@@ -341,12 +347,12 @@ class LiwanHrLeaveCancellation(models.Model):
             row = self.search([('leave_id', '=', leave.id)], limit=1)
             if row and row.state == 'pending':
                 row._liwan_check_revision(revision)
-                return row.action_approve(revision, reason)
+                return row._liwan_approve(revision, reason)
             if leave.state != 'validate':
                 raise ApiError(422, 'invalid', 'only approved leave can be directly cancelled by a manager')
             self._liwan_owner_leave(leave)
             row = self._liwan_submit(leave, reason, manager=True)
-            return row.action_approve(row.revision, reason)
+            return row._liwan_approve(row.revision, reason)
 
     def _liwan_execute_native(self):
         self.ensure_one()

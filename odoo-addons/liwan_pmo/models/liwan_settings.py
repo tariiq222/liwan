@@ -286,10 +286,12 @@ class LiwanPmoSettings(models.AbstractModel):
 
     def get_create_defaults(self):
         values = self._company_psc_values()
+        mode = values['default_completion_approval']
         return {
             'require_manager_on_create': values['require_manager_on_create'],
             'require_end_date_on_create': values['require_end_date_on_create'],
-            'default_manager_id': self.env.uid,
+            'default_completion_approval': mode,
+            'default_manager_id': self.env['project.project']._liwan_default_manager(mode).id or None,
         }
 
     def _can_edit(self):
