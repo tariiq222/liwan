@@ -10,7 +10,7 @@ from odoo import api, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from odoo.models import MAGIC_COLUMNS
-from odoo.tools import escape_psql, ormcache
+from odoo.tools import ormcache
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.account_fence import ALL_FIELDS
@@ -57,7 +57,7 @@ class LiwanTenantProfile(models.Model):
                 raise ValidationError(self.env._('liwan_platform: support_account is not a vendor support account.'))
             return account
         Users = self.env['res.users']
-        if Users.with_context(active_test=False).search_count([('login', '=ilike', escape_psql(login))], limit=1):
+        if self.env['liwan.access.service']._liwan_account_of_login(Users.with_context(active_test=False), login):
             raise ValidationError(self.env._('liwan_platform: the support account login belongs to another account.'))
         root = profile.root_company_id
         companies = root.with_context(active_test=False).search([('id', 'child_of', root.id)])
@@ -98,9 +98,9 @@ class LiwanSupportAccountFence(models.AbstractModel):
     giving itself a way to sign in that would outlive the visit."""
     _inherit = 'base'
 
-    def _liwan_fence_accounts(self, vals=None):
-        super()._liwan_fence_accounts(vals)
-        if not self.env.uid or self.env.user._is_superuser():
+    def _liwan_fence_support(self, vals=None, *, deleted=False):
+        super()._liwan_fence_support(vals, deleted=deleted)
+        if self._liwan_account_fields is None or not self.env.uid or self.env.user._is_superuser():
             return
         account_id, contact_id = self.env['liwan.tenant.profile']._liwan_support_account_ids()
         if not account_id:

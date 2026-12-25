@@ -108,6 +108,8 @@ DECLARED = {
         guard='_liwan_membership_reader_partners', count=2),
     'liwan_notify/models/user_access_notification.py::LiwanNotifyAccessService._liwan_access_changed': Declared(
         NOT_SUPPORT, 'support holds no role assignment, and the access operations that call this refuse it'),
+    'liwan_notify/models/support_approval_notification.py::LiwanNotifySupportService._liwan_tell_root_administrators': Declared(
+        AT_SOURCE, guard='_liwan_root_administrators'),
     'liwan_notify/models/tenant_export_notification.py::LiwanNotifyTenantExport._liwan_notify_outcome': Declared(
         NOT_SUPPORT, 'the requester holds tenant.export, which only the customer administrator role grants'),
     'liwan_notify/controllers/mail_domain.py::MailDomainController.test_send': Declared(

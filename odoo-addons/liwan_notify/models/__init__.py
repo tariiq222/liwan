@@ -16,6 +16,7 @@ from . import (
     res_users,
     stock_mail_cleanup,
     storage_limit_notification,
+    support_approval_notification,
     tenant_export_notification,
     user_access_notification,
     user_membership_notification,

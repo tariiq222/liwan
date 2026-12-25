@@ -121,7 +121,7 @@ describe('team settings overview page', () => {
         globals: {
           useAccess: () => ({ can: (cap: string) => capabilities.includes(cap) }),
           useSettingsPage: () => ({
-            parts: Vue.ref(['users', 'roles', 'branches', 'access-policy', 'access-log'].map(id => ({ id }))),
+            parts: Vue.ref(['users', 'roles', 'branches', 'access-policy', 'support-access', 'access-log'].map(id => ({ id }))),
             shows: () => true,
           }),
         },
@@ -134,6 +134,8 @@ describe('team settings overview page', () => {
           '@/composables/useAdminAudit': { useAdminAuditLog: () => query(eventsData) },
           '@/composables/useBranchAccess': { useBranchPolicy: () => query(undefined) },
           '@/composables/useAccessPolicy': { useAccessPolicy: () => query({ mode: 'restricted', revision: 1 }) },
+          '@/components/access/support/SupportAccessCard.vue': { __esModule: true, default: passthrough },
+          '@/composables/useSupportAccess': { useSupportAccess: () => query({ approval_settings: false, version: 'p1' }) },
           '@/components/access/audit/auditActionLabels': { AUDIT_ACTION_LABELS },
           '@/utils/settingsPreview': { userPreview, rolePreview, eventPreview },
         },
@@ -146,7 +148,7 @@ describe('team settings overview page', () => {
 
   it('orders sections to match the sidebar, shows exact counts and exposes capability-gated create actions', async () => {
     const html = await renderTeam()
-    const order = ['id="users"', 'id="roles"', 'id="branches"', 'id="access-policy"', 'id="access-log"'].map(id => html.indexOf(id))
+    const order = ['id="users"', 'id="roles"', 'id="branches"', 'id="access-policy"', 'id="support-access"', 'id="access-log"'].map(id => html.indexOf(id))
     expect(order.every(index => index >= 0)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
     expect(html).toContain('data-description="Latest 1 of 12"')

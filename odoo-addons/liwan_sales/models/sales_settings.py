@@ -52,6 +52,7 @@ class LiwanSalesSettings(models.Model):
     _description = 'LiwanOS Sales settings'
     # Every branch reads the same policy.
     _liwan_scope = 'tenant'
+    _liwan_approval_fields = frozenset({'discount_limit_percent', 'visibility'})
 
     # own: a reader sees the documents they own and the unassigned ones; all: every document of the company.
     visibility = fields.Selection([(mode, mode) for mode in VISIBILITY_MODES], required=True, default='own')

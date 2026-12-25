@@ -3,6 +3,7 @@ from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanPmoCase
+from odoo.addons.liwan_api.tests.support_settings import allow_support_approvals
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
@@ -102,7 +103,9 @@ class TestProjectFollowers(LiwanPmoCase):
             records.message_subscribe(partner_ids=both.ids)
         self.assertEqual(self.api('GET', path).status_code, 200)
         self.assertEqual(self.api('PATCH', path, {'user_id': support.id}).status_code, 200)
-        # Handing it over would hide it from support itself: refused whole, like any change that does.
+        # Handing it over would hide it from support itself: refused whole, like any change that does, also where the customer
+        # lets support choose who manages.
+        allow_support_approvals(self.env)
         handed = self.api('PATCH', path, {'user_id': self.manager.id})
         self.assertEqual((handed.status_code, handed.json()['code']), (403, 'forbidden'), handed.text)
         self.env.invalidate_all()

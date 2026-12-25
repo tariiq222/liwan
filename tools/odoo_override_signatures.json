@@ -281,7 +281,7 @@
     {
       "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_partner.py",
-      "line": 120,
+      "line": 133,
       "class": "LiwanPartnerMerge",
       "model": "base.partner.merge.automatic.wizard",
       "method": "_merge",
@@ -1327,7 +1327,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_applicant.py",
-      "line": 19,
+      "line": 31,
       "class": "LiwanHrApplicant",
       "model": "hr.applicant",
       "method": "_partner_find_from_emails",
@@ -1346,7 +1346,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_applicant.py",
-      "line": 29,
+      "line": 41,
       "class": "LiwanHrApplicant",
       "model": "hr.applicant",
       "method": "_inverse_partner_email",
@@ -1365,7 +1365,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_applicant.py",
-      "line": 33,
+      "line": 45,
       "class": "LiwanHrApplicant",
       "model": "hr.applicant",
       "method": "_get_employee_create_vals",
@@ -1393,7 +1393,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_department.py",
-      "line": 22,
+      "line": 58,
       "class": "LiwanHrDepartment",
       "model": "hr.department",
       "method": "_search",
@@ -1414,7 +1414,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 107,
+      "line": 188,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_search",
@@ -1446,7 +1446,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 143,
+      "line": 224,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_has_field_access",
@@ -1476,7 +1476,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 456,
+      "line": 561,
       "class": "LiwanHrEmployeePublic",
       "model": "hr.employee.public",
       "method": "_search",
@@ -1550,6 +1550,25 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "c4d036b4d548aece"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/res_users.py",
+      "line": 11,
+      "class": "LiwanHrResUsers",
+      "model": "res.users",
+      "method": "_clean_leave_responsible_users",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/res_users.py",
+          "line": 48,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "fce8b611f732fbed"
         }
       ]
     },
@@ -1957,7 +1976,7 @@
     {
       "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/mail_thread.py",
-      "line": 40,
+      "line": 43,
       "class": "MailThread",
       "model": "mail.thread",
       "method": "_message_subscribe",
@@ -1976,7 +1995,7 @@
     {
       "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/mail_thread.py",
-      "line": 49,
+      "line": 55,
       "class": "MailThread",
       "model": "mail.thread",
       "method": "_message_auto_subscribe",
@@ -2900,7 +2919,7 @@
     {
       "addon": "liwan_pmo",
       "file": "odoo-addons/liwan_pmo/models/project_project.py",
-      "line": 141,
+      "line": 165,
       "class": "ProjectProject",
       "model": "project.project",
       "method": "_search",
@@ -2921,7 +2940,7 @@
     {
       "addon": "liwan_pmo",
       "file": "odoo-addons/liwan_pmo/models/project_project.py",
-      "line": 162,
+      "line": 186,
       "class": "ProjectProject",
       "model": "project.project",
       "method": "_check_access",

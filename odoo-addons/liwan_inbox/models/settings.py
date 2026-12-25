@@ -33,6 +33,7 @@ class LiwanInboxSettings(models.Model):
     _name = 'liwan.inbox.settings'
     _description = 'Customer Messages settings'
     _liwan_scope = 'company'
+    _liwan_approval_fields = frozenset({'visibility_policy'})
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                  default=lambda self: self.env.company)

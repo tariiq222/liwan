@@ -443,9 +443,9 @@ class TestSupportAccountProtection(SupportAccountCase):
         self.env.invalidate_all()
         for vals in ({'role_id': self.role.id}, {'user_id': self.person.id}, {}, None):
             with self.subTest(vals=vals):
-                unread._liwan_fence_accounts(vals)
+                unread._liwan_fence_support(vals)
         with self.assertRaises(AccessError) as caught:
-            unread._liwan_fence_accounts({'user_id': self.account.id})
+            unread._liwan_fence_support({'user_id': self.account.id})
         self.assertEqual(caught.exception.code, 'protected_user')
         for value, named in (
             (self.account.id, True), (self.account, True), ([self.account.id], True), ([Command.set(self.account.ids)], True),

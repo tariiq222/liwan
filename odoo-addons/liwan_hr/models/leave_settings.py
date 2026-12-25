@@ -14,6 +14,7 @@ class LiwanHrLeaveSettings(models.Model):
     _name = 'liwan.hr.leave.settings'
     _description = 'LiwanOS leave settings'
     _liwan_scope = 'company'
+    _liwan_approval_fields = frozenset({'cancellation_policy', 'approval_mode'})
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     cancellation_policy = fields.Selection([
