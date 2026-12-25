@@ -56,7 +56,7 @@ describe('usage collector yields to shared runtime jobs (no database)', () => {
   const rows = ['t1', 't2', 't3'].map(id => ({ tenant_id: id, database_name: 'liwan_scratch_' + id.repeat(16).slice(0, 32).replace(/[^a-f0-9]/g, 'a'), registry_revision: '1' }))
   const fakePool = () => ({
     connect: async () => ({ query: async () => ({ rows: [{ ok: true }] }), release() {} }),
-    query: async (sql: string) => (String(sql).includes('SELECT x.tenant_id') ? { rows, rowCount: rows.length } : { rows: [], rowCount: 0 }),
+    query: async (sql: string) => (String(sql).includes('SELECT x.tenant_id') || String(sql).startsWith('SELECT 1 FROM shared_registry_bindings') ? { rows, rowCount: rows.length } : { rows: [], rowCount: 0 }),
   })
   it('observes nothing while busy and reports busy', async () => {
     const seen: string[] = []

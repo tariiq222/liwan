@@ -5,6 +5,7 @@ import { INVITATION_MAX_ATTEMPTS, settleFailedInvitationOutbox } from './invitat
 import type { MailAdapter } from './mail-adapter.js'
 import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import type { ReturnOrigin } from './return-origin.js'
+import { routeStandsSql } from '../shared/workspace-maintenance-read.js'
 
 /** Kind of the queued "find my workspace" requests; the scheduler turns each into the lookup. */
 export const WORKSPACE_LOOKUP_KIND = 'workspace.lookup'
@@ -31,10 +32,11 @@ export async function queueWorkspaceLookup(pool: Pool, i: { email: string; clien
   await enqueueOutbox(pool, { kind: WORKSPACE_LOOKUP_KIND, aggregate_id: id, dedupe_key: id, payload: { email: i.email, client_address: i.client_address } })
 }
 
-/** Workspaces a manager may be told about: delivered (a first plan applied) and bound to an enabled host. A suspended
- *  subscription or a deletion request does not hide one: the manager must be able to reach it to pay or to withdraw. */
+/** Workspaces a manager may be told about: delivered (a first plan applied) and bound to an enabled host, or to one closed for
+ *  maintenance, whose address stays. A suspended subscription or a deletion request does not hide one: the manager must be able to
+ *  reach it to pay or to withdraw. */
 const MATCHES = `SELECT c.id, c.name FROM customers c
-  JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND b.enabled
+  JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND ${routeStandsSql('b')}
   JOIN subscriptions s ON s.customer_id=c.id AND s.applied_revision_id IS NOT NULL
   WHERE c.admin_login IS NOT NULL AND lower(c.admin_login)=$1 ORDER BY c.created_at, c.id`
 
@@ -110,10 +112,10 @@ export async function sendWorkspaceLookupNotices(pool: Pool, o: { key: string; m
     if (o.signal?.aborted) return sent
     if (!await leaseOutboxRow(pool, row.id)) continue
     try {
-      // The match is proven again now: only customers still on the matched address, with an enabled binding, are listed, and the mail goes to that address.
+      // The match is proven again now: only customers still on the matched address, with a binding that still stands, are listed, and the mail goes to that address.
       const candidates = (await pool.query(
         `SELECT c.id, c.name, c.admin_login FROM customers c
-         JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND b.enabled
+         JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND ${routeStandsSql('b')}
          WHERE c.id = ANY($1::uuid[]) AND c.admin_login IS NOT NULL ORDER BY c.created_at, c.id`, [row.payload.customer_ids])).rows as { id: string; name: string; admin_login: string }[]
       const live = candidates.filter(c => addressHash(o.key, c.admin_login) === row.payload.address_hash)
       if (!live.length) { await close(row.id, 'address_changed'); continue }

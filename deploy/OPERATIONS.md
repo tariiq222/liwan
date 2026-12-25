@@ -796,7 +796,7 @@ LIWAN_TENANT_REGISTRY_PATH # absolute path to the trusted shared tenant registry
 
 ### Scheduled tenant backups
 
-The default `liwan-tenant-backup.timer` starts a run at minute 15 of every UTC hour. The same
+The default `liwan-tenant-backup.timer` starts a run at minutes 15 and 45 of every UTC hour. The same
 `python3 -B -m deploy.backup.schedule` module serves control captures and checks
 ([control runbook](../docs/operations/control-plane-backup-restore.md)). Keep their service accounts, environment files,
 timeouts and independent checks separate. A tenant's binding comes from the published registry. Suspension keeps it in
@@ -810,21 +810,38 @@ is reported separately. Freshness is measured after an attempt even when capture
 
 **One hour is a target.** The prior copy must cover the interval until a new upload completes. The scheduler measures
 that gap, including time spent waiting behind other tenants, and reports a breach even if the new copy is fresh by then.
-It cannot claim a measured gap without the previous observation. An hourly timer can exceed 3600 seconds by the duration
-of a capture. There is no continuous WAL archive or point-in-time recovery. Keep checking independent observations after
+It cannot claim a measured gap without the previous observation. An hourly timer exceeds 3600 seconds by the duration
+of a capture, so the timer starts every 30 minutes. There is no continuous WAL archive or point-in-time recovery. Keep checking independent observations after
 a missed cycle. A short drill on a single tenant cannot establish whole-host RTO.
 
-For a shorter cadence after checking capacity, set a timer drop-in for `liwan-tenant-backup.timer`:
+**The cadence rule.** Twice the largest interval between two timer starts must fit in the RPO of 3600 seconds
+(`deploy/backup/cadence.py`), so the calendar may not pass 30 minutes between starts. Bring-up reads the loaded timers,
+drop-ins included: `tenant-backup-cadence` and `control-backup-cadence`. A drop-in may shorten the cadence; write its
+calendar as a minute list (`*-*-* *:15,45:00 UTC`), because bring-up refuses a form it cannot read. A tick during an active
+service does not start a parallel run and is lost, so a whole run over all tenants must end within 30 minutes. Size the
+host for that: add up `duration_seconds` in `<work-root>/tenant-runs/<tenant>.json`. Keep the size-based service limits.
+For the control database the rule judges `liwan-control-backup.timer` alone, the one that keeps the RPO; the daily timer
+neither fails nor satisfies it. The two items parse `systemctl show --property=TimersCalendar`, one
+`{ OnCalendar=... ; next_elapse=... }` line per entry, as captured on staging (systemd 255). No captured host has a timer with
+several entries; that case follows systemd's documented form.
 
-```ini
-[Timer]
-OnCalendar=
-OnCalendar=*-*-* *:15,45:00 UTC
-```
+**Storage cost.** Every copy is full and the 7-day and 30-day windows do not thin it, so copies kept per tenant rise from
+198 (168 of the `hourly` kind and 30 daily) to 366 (336 and 30), and upload traffic doubles. This stays so until a
+thinning follow-up exists.
 
-Reload systemd and restart the timer after changing its drop-in. Keep the size-based service limits.
-A tick during an active service does not start a parallel run. Inspect the effective service, next two trigger times and elapsed time through upload.
-To return to the hourly default, remove just these overrides and reload. Budget the additional uploads and storage first.
+**A host that already runs the hourly timer.** No `init-host.sh` run and no env file change is needed.
+
+1. Check that the capture durations in `<work-root>/tenant-runs/*.json` sum well under 30 minutes. If they do not, stop:
+   the host cannot meet the RPO with any calendar.
+2. Reinstall the timer:
+   `install -m 0644 /opt/liwan/current/deploy/control-plane/liwan-tenant-backup.timer /etc/systemd/system/`.
+3. Look for an old drop-in with `systemctl cat liwan-tenant-backup.timer` and remove it. This includes the stopgap
+   `liwan-tenant-backup.timer.d/30min.conf`: it is harmless if left, but it would hide a later change of the shipped cadence.
+4. `systemctl daemon-reload && systemctl restart liwan-tenant-backup.timer && systemctl reset-failed liwan-tenant-backup.service`.
+   The restart itself starts a capture (the timer is `Persistent=true`), so do not start a second one by hand.
+5. `systemctl list-timers liwan-tenant-backup.timer` shows the next start at minute 15 or 45. The first run may still
+   report `backup_stale` once, because the previous copy can be up to an hour old. After two starts the service exits 0.
+
 The 7-day periodic and 30-day daily windows remain unchanged. A single complete inventory feeds each prune. With the
 separate prune identity, only the expired, recognized members are eligible. The newest complete copy of each kind is
 retained. Before the first deletion, authenticate each affected survivor and verify the listing, size and
@@ -844,7 +861,7 @@ Each run writes the tenant's duration, `database_bytes` (the encrypted database 
 run) and `object_bytes` (the total size of all the tenant's objects at the last capture, not what the run copied) to
 `<work-root>/tenant-runs/<tenant>.json` (the latest run only; records of tenants no longer in the registry are removed);
 `python3 -B -m deploy.backup status --record <drill record> --work-root <work root>` lists them under `tenant_runs`, so a growing capture time
-shows before it fills the hour between two runs.
+shows before a whole run outgrows the 30 minutes between two starts.
 
 Run capture from this checkout with the repository's Node version on PATH. The CLI
 uses the tenant's published registry binding to derive the database and filestore.
@@ -870,7 +887,7 @@ no-overwrite condition against the selected provider before scheduling captures.
 ### On-demand backup of one workspace
 
 A person with the grant can ask the control plane for a backup of one workspace now. The shared worker passes the request to
-`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled hourly capture for that workspace alone
+`liwan-tenant-backup-now.socket`, and `liwan-tenant-backup-now@.service` runs the scheduled capture for that workspace alone
 (`tools/shared_saas_lifecycle/tenant_backup_effect.py`, behind the effect gate with `--scope backup`). It reads the environment file of the scheduled
 backup, writes to the same store as an `hourly` copy and takes the same locks. The scheduled run prunes the copy by the same 7-day rule.
 It prunes nothing, writes no run record, daily state or report, and never holds the prune key. Installation: A6.4b in
@@ -1065,7 +1082,8 @@ schema, unpacks the files into the filestore with the same member checks as the 
 every module of the current release installed and none stuck, every referenced attachment present with its size and SHA-1,
 no digest mismatch. Once the artifact is fetched, which can take a long time, it repeats checks 4 and 5 (no `odoo`, `proxy`
 or `-effect-` container that can run, and no database or filestore of that name) immediately before the database is
-created, and that both disks still have room, because the hold keeps out releases and captures only, not a provisioning effect for the same name. It checks
+created, and that both disks still have room, because the hold keeps out releases and captures only, not a provisioning effect for the same name.
+Last before the create it reads the registry again: a tenant that was retired, unbound or bound to another database meanwhile is refused. It checks
 the `odoo` and `proxy` containers once more before the classification file is written. A refusal at either point removes
 what the run created and ends with exit 3. Only then is the
 classification file written, last. For external attachments, configure the [trusted binding](#registry-bound-external-attachments) first.
@@ -1158,6 +1176,73 @@ Two hard rules hold for the old copy, and the command checks neither:
 
 Once the new host is live, its own cleanup may delete objects the old copy still references. From then on the old copy is
 not a complete way back; the final artifact, captured after the old copy was locked, is what holds every byte.
+
+## Restore one workspace on a shared host (`deploy.restore`)
+
+`python3 -B -m deploy.restore` works on one tenant while every other one, and the tenant itself, goes on: no command stops,
+restarts or recreates a service. Today it builds, shows and removes a restored copy beside the live database. Putting the
+copy in the place of the live workspace is not built yet: never swap the databases by hand. What can still work in a workspace that is
+closed for maintenance is in [Before the database is switched](control-plane/OPERATIONS.md#before-the-database-is-switched).
+`deploy.restore` is **not yet drilled on a host**. Never use `restore-original` for a workspace that still exists.
+
+```sh
+python3 -B -m deploy.restore prepare --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
+  (--captured-at <YYYY-MM-DDTHHMMSSZ> | --artifact-ref '<JSON from pin>') \
+  --record /absolute/new/path/prepare-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
+python3 -B -m deploy.restore status --runtime-config <config dir>/shared-runtime.json [--tenant <tenant-id>]
+python3 -B -m deploy.restore discard --copy --tenant <tenant-id> --runtime-config <config dir>/shared-runtime.json \
+  --record /absolute/new/path/discard-<tenant-id>.json --operator "<who>" --reason "<why, one line>" [--dry-run]
+```
+
+Run it as root with the variables `restore-original` needs; `status` and `discard` need only `LIWAN_TENANT_REGISTRY_PATH`.
+
+- **`prepare`** restores the named backup into the database and filestore `liwan_copy_<digest>`; the digest is the first 16 digits of
+  the SHA-256 of the live database's name. The database is a template from its first moment, so neither the web hosts nor the cron of
+  the shared Odoo see it. Captures go on meanwhile, and no release starts on this host, whichever tenant the run is for; the same holds
+  for `discard`. One `prepare` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. It is
+  refused (`storage_insufficient`, also with `--dry-run`) when the finished copy would bring the Docker disk to the default level of
+  the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. No
+  timer measures the disk, so watch it yourself (`df -h`) for as long as a copy is kept. A dry run names a finished copy before it
+  asks about the disk; beside the remains of a killed run it reports a full disk in `storage` and exits 0, because the run removes
+  them first and asks again. `prepare` is also refused while a release of this host is unfinished or halted (`release.py status`
+  shows a `run` or `halted` record): end that first, with `release.py run` or `release.py rollback`. A bucket object the backup names and the bucket
+  lacks is put back; none is overwritten. The record holds the capture time, the data-loss window and `report`: the rows of every
+  table that has any, live and in the copy, and how many of the live ones were created since the capture (null for a relation
+  table, which carries no time). A live database that cannot be read leaves its numbers null, named in `report.unavailable`, and
+  the copy stays. `upgrade_required` names the modules an older backup is behind on.
+- **`status`** changes nothing. It shows the state of each copy (`preparing`, `ready`, `removing`, `unproven`, `none`), its source backup and
+  capture time, and `age_seconds` since it was ready. `preparing` is a run that is still working or one that was killed.
+- **`discard --copy`** removes the copy, its files, its helper containers and any decrypted work directory of that tenant, and
+  nothing else. With no copy it says so and exits 0.
+
+A killed `prepare` or `discard` is finished by running `discard --copy` again, also when the tenant is gone by then; the next
+`prepare` cleans up as well. Each run needs a new `--record` path, outside the state directory and the lock directory: the
+record of a killed run still says `started`. A full disk does not stop `discard`. When the database cannot be dropped, its
+filestore stays with it.
+
+**Orphan copy.** Deleting a workspace does not remove what a `prepare` left, finished or killed, and does not wait for it: the customer's
+data stays in it until `discard --copy` is run by hand. So look for a copy before the deletion completes; when and why is in the
+[deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish). `status` shows an orphan
+with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or `bound_to_another_database`, and
+`discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion too.
+
+**Unproven copy.** Something with a copy's name that no readable state file and no matching database comment prove is
+refused (`copy_unproven`) and left alone, by both commands. Find out who made it before removing it by hand. While a
+state file nobody can read, or a work directory `<state dir>/.restore-copy-<digest>-*` without a state file, is on the host, a tenant
+without a copy of its own gets this refusal in place of "no copy": the remains may be its own.
+
+**Copy of another tenant.** When a database name was bound to another tenant after the copy was made, `prepare` and `discard` for the
+new one are refused (`copy_of_another_tenant`). Run `discard --copy` for the tenant `status` names.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done, or nothing to do |
+| 2 | Refused: nothing was made, and at most the remains of a killed run were removed; also a dry run that finds the run would be refused |
+| 3 | Failed; the live workspace is as it was. `rollback_incomplete` (`prepare`) and `not_removed` (`discard`) name what is still there |
+| 4 | Done, but the record could not be written: the JSON on stdout is the record |
+| 75 | Try again later: a release or `restore-original` holds the database; another `prepare` or `discard` of this tenant, or a `prepare` of any tenant while this is one, runs (`restore_in_progress`); a release of this host is unfinished or halted (`release_in_progress`, `prepare` only) |
+
+Exit 6 (halted between two steps) is kept for the switch and is not used yet.
 
 ## Alerts (owner decisions 2026-11-06)
 
@@ -1372,7 +1457,7 @@ back, not refunded automatically.
 | RPO | Decided: 1 hour. Proven by a drill only when the drill record exists. |
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |
 | Compose volume export procedure | Not implemented; operator must present host paths. |
-| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). Hourly full snapshots can exceed the one-hour target during upload. Monitor measured gaps. |
+| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). Full snapshots start every 30 minutes; a run that takes longer than that loses the next start and can exceed the one-hour target. Monitor measured gaps. |
 | Routing of the gateway reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Gateway checkout reconciliation](#gateway-checkout-reconciliation). |
 
 ## Verification of these files

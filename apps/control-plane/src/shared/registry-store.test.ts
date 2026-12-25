@@ -16,7 +16,7 @@ function fixture() {
   let state = { revision: 0, targets: [] as Record<string, unknown>[], audit: [] as unknown[][] }
   let backup = structuredClone(state)
   let tail = Promise.resolve()
-  const flags = { authorized: true, commitUnknown: false, reservedHost: false, failInsert: false, onboarding: false, onboardingStage: 'activating', operationsEnabled: true, operationsCapability: true, hosting: 'shared_managed' }
+  const flags = { authorized: true, commitUnknown: false, reservedHost: false, failInsert: false, onboarding: false, onboardingStage: 'activating', operationsEnabled: true, operationsCapability: true, hosting: 'shared_managed', maintenance: false }
   const queries: string[] = []
   const pool = { connect: async () => {
     let releaseLock: () => void = () => {}
@@ -40,6 +40,7 @@ function fixture() {
       if (sql.includes('FROM shared_registry_state')) return result([{ revision: state.revision }])
       if (sql.startsWith('SELECT id FROM shared_restore_approvals WHERE control_tenant_id=$1')) return result()
       if (sql.includes('FROM tenant_deletion_requests')) return result()
+      if (sql.includes('FROM workspace_maintenance')) return result(flags.maintenance ? [{}] : [])
       if (sql.includes('FROM tenants')) return result(sql.includes('operations_enabled=true') && !flags.operationsEnabled ? [] : [{ id: values[0], hosting_model: flags.hosting }])
       if (sql.includes('FROM shared_registry_hosts')) return result(flags.reservedHost ? [{ control_tenant_id: 'different-owner' }] : [])
       if (sql.includes('FROM shared_registry_bindings')) return result(state.targets)
@@ -382,6 +383,16 @@ it.each(['dedicated_managed', 'customer_hosted'])('refuses a mutation of a %s te
   f.flags.hosting = hosting
   const before = structuredClone(f.state())
   await expect(publishRegistryMutation(f.pool, path, actor, { ...input, expectedSnapshotRevision: 1, target: { ...input.target, registryRevision: 2 } })).rejects.toMatchObject({ code: 'tenant_hosted_elsewhere', status: 409 })
+  expect(f.state()).toEqual(before)
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+
+it.each([true, false])('refuses a mutation (enabled: %s) of a workspace closed for maintenance before the barrier: only its own command publishes it', async enabled => {
+  const f = fixture(), path = await publicationPath()
+  await publishRegistryMutation(f.pool, path, actor, input)
+  f.flags.maintenance = true
+  const before = structuredClone(f.state())
+  await expect(publishRegistryMutation(f.pool, path, actor, { ...input, expectedSnapshotRevision: 1, target: { ...input.target, enabled, registryRevision: 2 } })).rejects.toMatchObject({ code: 'workspace_maintenance_open', status: 409 })
   expect(f.state()).toEqual(before)
   await expect(access(`${path}.pending`)).rejects.toThrow()
 })
