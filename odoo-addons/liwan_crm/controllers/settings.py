@@ -82,9 +82,12 @@ def _dump_current():
 def _existing_company_users(user_ids):
     users = request.env['res.users'].search([
         ('id', 'in', user_ids), ('company_ids', 'in', request.env.company.id),
-    ])
+    ]).filtered(lambda user: not request.env['liwan.access.service']._liwan_is_vendor_support(user))
     if set(users.ids) != set(user_ids):
-        raise ApiError(422, 'invalid', 'every user must belong to the current company', field='distribution_user_ids')
+        raise ApiError(
+            422, 'invalid', 'every user must belong to the current company and take opportunities',
+            field='distribution_user_ids',
+        )
     return users.ids
 
 

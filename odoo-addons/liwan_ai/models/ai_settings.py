@@ -26,6 +26,8 @@ class LiwanAiSettings(models.Model):
     _description = 'LiwanOS AI settings'
     # Every run of every employee reads it (the run policy), whichever company they work in.
     _liwan_scope = 'tenant'
+    # The fields whose change by vendor support waits for the tenant's approval; that step reads it, nothing here does yet.
+    _liwan_approval_fields = frozenset({'external_send', 'monthly_spend_ceiling', 'messages_per_user_monthly'})
 
     provider_mode = fields.Selection([(mode, mode) for mode in PROVIDER_MODES], required=True, default='platform')
     # 0 means no cap per user beyond the package's monthly messages.

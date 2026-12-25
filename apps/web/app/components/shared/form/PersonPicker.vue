@@ -22,7 +22,7 @@ const props = withDefaults(defineProps<{
   exclude?: number[]
   options?: PickedPerson[]
   endpoint?: string
-  /** The choice of an approver, a reviewer or a sponsor: only people who may decide. */
+  /** The choice of an approver, a reviewer, a sponsor or someone who does the customer's work: never vendor support. */
   deciders?: boolean
   id?: string
   ariaLabel?: string

@@ -12,7 +12,8 @@ export function peopleSearch(endpoint: string, q: string, deciders = false) {
 }
 
 // `endpoint` is another route answering the same person list (for example the people one application accepts for a role).
-// `deciders` leaves out the vendor support account, for the choice of an approver, a reviewer or a sponsor.
+// `deciders` leaves out the vendor support account, for the choice of an approver, a reviewer, a sponsor or someone who does the
+// customer's work (an opportunity agent, a ticket assignee, a phone's user).
 export function usePeople(q: Ref<string>, enabled: Ref<boolean> = ref(true), endpoint: Ref<string> = ref(PEOPLE_ENDPOINT), deciders: Ref<boolean> = ref(false)) {
   const { $api } = useApi()
   return useQuery({

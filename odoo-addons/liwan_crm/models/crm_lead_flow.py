@@ -58,15 +58,18 @@ class CrmLeadFlow(models.Model):
         settings = self.env['liwan.crm.settings'].with_company(self.company_id)._liwan_effective()
         if not settings['discount_allowed']:
             raise ApiError(422, 'invalid', 'discounts are not allowed', field='discount_percent')
-        if discount > settings['discount_max_percent'] and not self.env['liwan.access.service']._liwan_has_capability(
-            user, APPROVE_DISCOUNT, company=self.company_id,
-        ):
-            raise ApiError(403, 'forbidden', f'{APPROVE_DISCOUNT} capability is required')
+        if discount > settings['discount_max_percent']:
+            service = self.env['liwan.access.service']
+            service._liwan_require_decider()
+            if not service._liwan_has_capability(user, APPROVE_DISCOUNT, company=self.company_id):
+                raise ApiError(403, 'forbidden', f'{APPROVE_DISCOUNT} capability is required')
         return discount
 
     def _liwan_check_price_above_list(self, user):
         """A sale above the package price follows the company's policy: refused, a manager decision, or open."""
         policy = self.env['liwan.crm.settings'].with_company(self.company_id)._liwan_effective()['price_above_list']
+        if policy == 'managers':
+            self.env['liwan.access.service']._liwan_require_decider()
         if policy == 'forbid' or (policy == 'managers' and not self.env['liwan.access.service']._liwan_has_capability(
             user, APPROVE_DISCOUNT, company=self.company_id,
         )):
@@ -253,12 +256,9 @@ class CrmLeadFlow(models.Model):
             )
 
     def _liwan_notify_managers(self):
-        """Tell the holders of ``crm.leads.assign`` that this opportunity waits for a decision."""
+        """Tell the tenant's holders of ``crm.leads.assign`` that this opportunity waits for a decision (never vendor support)."""
         service = self.env['liwan.notify.service']
-        visibility = self._liwan_visibility()
+        access = self.env['liwan.access.service']
         for lead in self:
-            candidates = self.env['res.users'].search([('company_ids', 'in', lead.company_id.id), ('share', '=', False)])
-            managers = (candidates - self.env.user).filtered(
-                lambda user, company=lead.company_id: visibility._liwan_can_assign(user, company),
-            )
+            managers = access._liwan_users_with_capability(lead.company_id, ASSIGN_CAPABILITY) - self.env.user
             service._liwan_deliver('crm.lead', lead.id, 'crm.needs_manager', managers.partner_id, lead.name)

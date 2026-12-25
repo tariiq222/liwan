@@ -12,6 +12,8 @@ class LiwanAiAgentSetting(models.Model):
     _description = 'LiwanOS AI agent setting'
     _liwan_scope = 'tenant'
     _order = 'agent_key'
+    # The fields whose change by vendor support waits for the tenant's approval; that step reads it, nothing here does yet.
+    _liwan_approval_fields = frozenset({'enabled', 'read_only', 'role_ids'})
 
     agent_key = fields.Char(required=True)
     enabled = fields.Boolean(required=True, default=True)

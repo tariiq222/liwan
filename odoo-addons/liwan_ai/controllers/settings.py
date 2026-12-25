@@ -75,6 +75,7 @@ class AiSettingsController(http.Controller):
     @requires_feature(AI_SERVICE_FEATURE, operation='write')
     @requires_capability(AI_SETTINGS_MANAGE)
     def sign_consent(self, **payload):
+        request.env['liwan.access.service']._liwan_require_decider()
         require_tenant_manager()
         parse_consent(payload)
         Consent = request.env['liwan.ai.consent']
@@ -92,6 +93,7 @@ class AiSettingsController(http.Controller):
     @requires_feature(AI_SERVICE_FEATURE, operation='read')
     @requires_capability(AI_SETTINGS_MANAGE)
     def revoke_consent(self, **_):
+        request.env['liwan.access.service']._liwan_require_decider()
         # Withdrawing the acknowledgement is the tenant's own erase of its AI consent, not a business write: it must work
         # while the tenant is read-only, so the data it protects leaves the platform whatever the invoice says.
         require_tenant_manager()
@@ -128,7 +130,9 @@ class AiSettingsController(http.Controller):
     @requires_capability(AI_SETTINGS_MANAGE)
     def authorize_company_memory(self, **_):
         """Names the company whose notes the caller may change: the current one, where they manage AI settings. The Nuxt
-        server asks before it approves or deletes company notes in the AI service, and uses only this answer."""
+        server asks before it approves or deletes company notes in the AI service, and uses only this answer. What the
+        assistant remembers about the company is the company's decision, so vendor support is refused."""
+        request.env['liwan.access.service']._liwan_require_decider()
         return {'company_id': require_company_manager().id}
 
     @http.route('/api/v1/ai/monitoring', type='json2', auth='user', methods=['GET'], readonly=True)

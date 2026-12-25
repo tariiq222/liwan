@@ -1189,6 +1189,8 @@ BANK_FILES = ('pages/finance/bank/statements/index.vue', 'pages/finance/bank/sta
               'components/finance/bank/BankStatementForm.vue', 'components/finance/bank/BankStatementBody.vue', 'components/finance/bank/BankStatementAside.vue',
               'components/finance/bank/ReconcileBody.vue', 'components/finance/bank/BankRuleProposalCard.vue', 'components/finance/bank/BankProposalBatch.vue')
 
+# A people search that asks for the customer's own people alone (`deciders` of SharedPersonPicker).
+DECIDERS_PICKER = re.compile(r'<SharedPersonPicker\b[^>]*\sdeciders\s')
 PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tuple[str | re.Pattern[str], ...]], ...] = (
     # --- finance setup records: chart of accounts, journals, taxes, payment terms, asset profiles ------------------
     (RECORD_LIST_PAGES, ('<SharedListPage', ':create-to="allowed && canManage ?', 'returnToQuery', '<SharedForbiddenState', "can('finance."),
@@ -1657,6 +1659,12 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('components/hr/DepartmentForm.vue', ('<SharedFormSection panel', '<SharedFormActions'), HR_FORM_EDGES),
     (HR_AREA_PAGES, ('v-if="isListRoute"', '<NuxtPage'), ()),
     (HR_CREATE_PAGES, ('<SharedCreatePanel',), ()),
+    # --- the pickers of someone who does the customer's work leave the vendor support account out ---------------------
+    ('components/crm/settings/CrmDistributionCard.vue', (DECIDERS_PICKER,), ()),
+    ('components/crm/settings/CrmIntakeForm.vue', (DECIDERS_PICKER,), ()),
+    ('components/helpdesk/settings/HelpdeskTeamForm.vue', (DECIDERS_PICKER,), ()),
+    ('components/telephony/TelephonyExtensionsCard.vue', (DECIDERS_PICKER,), ()),
+    ('pages/helpdesk/[id].vue', (DECIDERS_PICKER,), ()),
 )
 
 

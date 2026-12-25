@@ -124,7 +124,7 @@ batches of 100 with `FOR UPDATE SKIP LOCKED`, so two workers never take the same
 is asked again in a fresh one (3 attempts), then the run ends cleanly and a later run is requested. For each lead, in its own savepoint:
 
 - an open lead nobody holds yet goes to the intake's agent when the intake names one (the agent named at that moment) and the agent is still
-  eligible (holds `crm.leads.work` in the lead's company, in the distribution pool), else to the
+  eligible (holds `crm.leads.work` in the lead's company, in the distribution pool, and is not vendor support), else to the
   company's distribution (round robin, on import or manual, as the company set it); the agent gets the `crm.assigned` bell;
 - a lead somebody took, closed or archived meanwhile is left as it is;
 - the flag is cleared in the same transaction, so a second run does nothing and nobody is told twice.
@@ -140,3 +140,7 @@ cron worker at that moment). A `manual` company leaves the lead in the pool, as 
 and the dependency on `liwan_integrations_sa`.
 
 `19.0.1.13.0` adds `liwan.crm.lead.reference` and the lead's matched intakes (both start empty).
+
+`19.0.1.14.0` links the capability groups of CRM and of its products to the vendor support group. The support account administers
+CRM while the tenant keeps support access on, but it is never an agent: what it creates goes to the company's distribution, and a
+price outside the company's policy is the tenant's own decision (403 `support_cannot_decide`).

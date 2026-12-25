@@ -82,6 +82,7 @@ async function submit() {
           id="helpdesk-team-members"
           :model-value="memberIds"
           multiple
+          deciders
           :known="known"
           :disabled="disabled"
           :aria-label="t('helpdesk.settings.teams.members')"

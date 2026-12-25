@@ -140,6 +140,10 @@ class LiwanCrmSettings(models.Model):
     _name = 'liwan.crm.settings'
     _description = 'LiwanOS CRM settings'
     _liwan_scope = 'company'
+    # The fields whose change by vendor support waits for the tenant's approval; that step reads it, nothing here does yet.
+    _liwan_approval_fields = frozenset({
+        'discount_allowed', 'discount_max_percent', 'price_above_list', 'visibility', 'distribution_user_ids',
+    })
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     revision = fields.Integer(required=True, default=1)

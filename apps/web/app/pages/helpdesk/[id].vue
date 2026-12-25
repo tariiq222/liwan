@@ -19,7 +19,7 @@ import { normalizedPath } from '@/utils/routePath'
 
 const route = useRoute()
 const { t } = useI18n()
-const { can } = useAccess()
+const { can, mayDecide } = useAccess()
 const { me } = useMe()
 const hydrated = useHydrated()
 const id = computed(() => {
@@ -101,7 +101,8 @@ const secondaryActions = computed<RowAction[]>(() => {
       to: recordChildTo(`/helpdesk/${ticket.value.id}/edit`, route.query, sourcePaths.value, route.hash),
     })
   }
-  if (canAssign.value && !assignedToMe.value) {
+  // Vendor support works no ticket itself: it assigns one to the customer's people and never takes it.
+  if (canAssign.value && mayDecide.value && !assignedToMe.value) {
     items.push({
       label: t('helpdesk.record.take'),
       icon: 'i-lucide-user-check',
@@ -207,7 +208,7 @@ const secondaryActions = computed<RowAction[]>(() => {
       </SharedPropertiesPanel>
       <SharedRecordSection v-if="canAssign" variant="panel" :title="t('helpdesk.record.assignTo')">
         <div class="flex flex-col gap-2">
-          <SharedPersonPicker v-model="colleagueId" :aria-label="t('helpdesk.record.assignTo')" :disabled="!hydrated || action.isPending.value" class="w-full" data-testid="helpdesk-assignee-picker" />
+          <SharedPersonPicker v-model="colleagueId" deciders :aria-label="t('helpdesk.record.assignTo')" :disabled="!hydrated || action.isPending.value" class="w-full" data-testid="helpdesk-assignee-picker" />
           <UButton
             color="neutral"
             variant="outline"

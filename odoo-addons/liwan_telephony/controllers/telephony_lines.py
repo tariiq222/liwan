@@ -330,14 +330,17 @@ def parse_line(payload, creating, line=None):
 
 
 def _extension_user(user_id):
-    """The active internal user of the current company that ``userId`` names, or 422 naming ``userId``."""
+    """The active internal user of the current company that ``userId`` names, or 422 naming ``userId``.
+
+    Vendor support answers like an outsider: it administers the phones and answers none.
+    """
     if type(user_id) is not int or user_id <= 0:
         _refuse('userId', 'userId must be a user id')
     user = request.env['res.users'].search([
         ('id', '=', user_id), ('active', '=', True), ('share', '=', False),
         ('company_ids', 'in', request.env.company.ids),
     ], limit=1)
-    if not user:
+    if not user or request.env['liwan.access.service']._liwan_is_vendor_support(user):
         _refuse('userId', 'The user is not an active internal user of the current company.')
     return user
 

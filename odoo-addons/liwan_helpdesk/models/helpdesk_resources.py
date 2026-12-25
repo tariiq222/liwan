@@ -120,11 +120,11 @@ class LiwanHelpdeskResources(models.AbstractModel):
 
     @api.model
     def _liwan_members(self, payload):
-        """The team members: internal users of the working company."""
+        """The team members: internal users of the working company who may work the desk."""
         ids = payload.get('member_ids', [])
         if not isinstance(ids, list) or any(type(item) is not int or item <= 0 for item in ids):
             raise invalid(self.env._('must be a list of user ids'), field='member_ids')
-        users = self.env['res.users'].search([('id', 'in', ids), ('share', '=', False)])
+        users = self.env['liwan.helpdesk.service']._liwan_staff(self.env['res.users'].search([('id', 'in', ids)]))
         if len(users) != len(set(ids)):
             raise invalid(self.env._('a member is not an internal user'), field='member_ids')
         return users
@@ -158,7 +158,7 @@ class LiwanHelpdeskResources(models.AbstractModel):
             if leader_id in (None, False):
                 values['user_id'] = False
             else:
-                if type(leader_id) is not int or leader_id not in members.ids:
+                if type(leader_id) is not int or leader_id not in self.env['liwan.helpdesk.service']._liwan_staff(members).ids:
                     raise invalid(self.env._('the leader must be a member of the team'), field='leader_id')
                 values['user_id'] = leader_id
         if 'calendar_id' in payload:

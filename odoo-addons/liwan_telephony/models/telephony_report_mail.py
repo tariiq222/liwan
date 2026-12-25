@@ -30,7 +30,7 @@ class LiwanOSTelephonyReportMail(models.Model):
         service = self.env['liwan.telephony.report.service']
         user = attempt.recipient_id
         if (not schedule.active or schedule.revision != attempt.revision or user not in schedule.recipient_ids
-                or not service._liwan_recipient_allowed(schedule.owner_id, schedule.company_id, require_email=False)
+                or not service._liwan_reader_allowed(schedule.owner_id, schedule.company_id)
                 or not service._liwan_recipient_allowed(user, schedule.company_id)):
             return False
         # Only the exact current authorized address may receive it; stale addresses cannot become new recipients.

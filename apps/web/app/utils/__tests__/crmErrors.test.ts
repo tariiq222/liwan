@@ -40,6 +40,9 @@ describe('crmErrorMessage', () => {
     expect(crmErrorMessage({ ...fail(403), code: 'feature_not_included' }, t)).toBe('crm.opportunities.errors.noSales')
     expect(crmErrorMessage({ ...fail(403), code: 'forbidden' }, t)).toBe('crm.opportunities.errors.forbidden')
   })
+  it('says the price is the customer\'s decision to vendor support, in a sale and outside it', () => {
+    for (const sale of [true, false]) expect(crmErrorMessage({ ...fail(403), code: 'support_cannot_decide' }, t, { sale })).toBe('errors.codes.support_cannot_decide')
+  })
   it('names an opportunity that is gone or hidden (404)', () => {
     expect(crmErrorMessage(fail(404), t)).toBe('crm.opportunities.errors.notFound')
   })

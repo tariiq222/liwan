@@ -15,7 +15,6 @@ from odoo.addons.liwan_crm.models.ai_agent import FEATURE
 from odoo.addons.liwan_crm.models.crm_lead import DUPLICATE_PHONE_REASON
 
 _logger = logging.getLogger(__name__)
-WORK_CAPABILITY = 'crm.leads.work'
 OPEN_DOMAIN = [('active', '=', True), ('type', '=', 'opportunity')]
 
 
@@ -149,16 +148,14 @@ class LiwanCrmFollowup(models.AbstractModel):
         (`user_id != False`) and wait unseen. The holders of ``crm.leads.assign`` are told instead, the same
         ``crm.needs_manager`` bell the follow-up engine sends when attempts are exhausted.
         """
-        service = self.env['liwan.access.service']
+        distribution = self.env['liwan.crm.distribution']
         released = self._liwan_due_follow_ups(company, now).filtered(
-            lambda lead: not lead.user_id.active or not service._liwan_has_capability(
-                lead.user_id, WORK_CAPABILITY, company=company,
-            ),
+            lambda lead: not lead.user_id.active or not distribution._liwan_may_own(lead.user_id, company),
         )
         for lead in released:
             with self._liwan_isolated(f'release of opportunity {lead.id}'):
                 lead._liwan_release_agent()
-                self.env['liwan.crm.distribution']._liwan_assign(lead)
+                distribution._liwan_assign(lead)
                 if not lead.user_id:
                     lead._liwan_notify_managers()
 

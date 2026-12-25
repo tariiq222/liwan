@@ -125,8 +125,15 @@ class LiwanHelpdeskService(models.AbstractModel):
         return record
 
     @api.model
+    def _liwan_staff(self, users):
+        """The internal users among ``users`` who may work the desk (assignee, team member, leader): never vendor support,
+        which administers it and does none of the tenant's work."""
+        service = self.env['liwan.access.service']
+        return users.filtered(lambda user: not user.share and not service._liwan_is_vendor_support(user))
+
+    @api.model
     def _liwan_assignee(self, user_id):
-        user = self.env['res.users'].search([('id', '=', user_id), ('share', '=', False)], limit=1)
+        user = self._liwan_staff(self.env['res.users'].search([('id', '=', user_id)], limit=1))
         if not user or self.env.company not in user.company_ids:
             raise invalid(self.env._('the assignee is not an internal user of the company'), field='assignee_id')
         return user
@@ -236,10 +243,11 @@ class LiwanHelpdeskService(models.AbstractModel):
         else:
             ticket_values['partner_id'] = self.env.user.partner_id.id
             ticket_values['liwan_requester_user_id'] = self.env.user.id
-        # An agent takes the ticket they open; a request waits for whoever dispatches it.
+        # An agent takes the ticket they open; a request, or a ticket vendor support opens, waits for whoever dispatches it.
         assignee = None
         if agent:
-            assignee = self._liwan_assignee(values['assignee_id']) if values.get('assignee_id') else self.env.user
+            assignee = self._liwan_assignee(values['assignee_id']) if values.get('assignee_id') \
+                else self._liwan_staff(self.env.user)
         ticket_values['user_id'] = assignee.id if assignee else False
         # The customer's page token exists from the first moment: the ticket detail is a read-only route and may
         # not write it later, so a link is never a request that mutates the record it displays.

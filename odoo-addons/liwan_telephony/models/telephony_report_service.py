@@ -70,10 +70,21 @@ class LiwanOSTelephonyReportService(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_recipient_allowed(self, user, company, require_email=True):
+    def _liwan_recipient_allowed(self, user, company):
+        """Whether ``user`` may receive the reports of ``company``: a reader with an address who is not vendor support,
+        which schedules reports for the tenant's people and receives none."""
+        return (
+            bool(email_normalize(user.email or ''))
+            and not self.env['liwan.access.service']._liwan_is_vendor_support(user)
+            and self._liwan_reader_allowed(user, company)
+        )
+
+    @api.model
+    def _liwan_reader_allowed(self, user, company):
+        """Whether ``user`` may own a schedule of ``company``: they may read its queue reports."""
         # Never let with_user(root) turn a report reader into a superuser.
         if (not user or user._is_superuser() or not user.active or user.share or not company.active
-                or company not in user.company_ids or (require_email and not email_normalize(user.email or ''))):
+                or company not in user.company_ids):
             return False
         effective = self.with_user(user).with_context(allowed_company_ids=[company.id]).with_company(company)
         try:

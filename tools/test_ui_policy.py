@@ -1090,6 +1090,7 @@ class StaticGateTest(unittest.TestCase):
         policy.notice_first("finance-vat-return-notice").pattern: '<UAlert data-testid="finance-vat-return-notice" />\n<SharedDataTable',
         policy.notice_first("finance-cash-flow-notice").pattern: '<UAlert data-testid="finance-cash-flow-notice" />\n<SharedDataTable',
         r"blocker\.message": "blocker.message",
+        policy.DECIDERS_PICKER.pattern: '<SharedPersonPicker v-model="userId" deciders value-key="user_id" />',
         r"<UCard[^>]*rounded-lg ring ring-default bg-default overflow-hidden": '<UCard class="rounded-lg ring ring-default bg-default overflow-hidden">',
         r"rounded-lg ring ring-default bg-default overflow-hidden": "rounded-lg ring ring-default bg-default overflow-hidden",
         r"</?(?:Dialog|AlertDialog|Sheet|Drawer|UModal)\b": "<UModal",
