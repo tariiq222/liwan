@@ -610,6 +610,8 @@ Statement portal, under `/api/v1/public/payments/statements/<id>` with the token
 Its staff side, behind `payments.enabled` and `payments.links.manage`: `GET`, `POST`, `DELETE
 /api/v1/payments/statements/<customer id>` and `POST .../rotate` — `{customer_id, issued_at, path}`; 403
 `link_access_required` (a right missing in the root company or, but for `DELETE`, in an active branch), 409 `statement_off` or `conflict`, 422 `contact_has_no_statement`.
+Whoever holds the right in the root company alone revokes a link through `DELETE` only: the customer page hides its link card
+when `GET` is refused.
 
 Gateways, behind `payments.enabled` and the sensitive capability `payments.providers.manage`
 (granted to `system_admin`):
