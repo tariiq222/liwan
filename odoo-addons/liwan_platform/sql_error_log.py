@@ -1,0 +1,202 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""A failed SQL statement never writes the values it carried to the log.
+
+Stock Odoo writes them twice. ``Cursor.execute`` (``odoo/sql_db.py``) logs ``bad query`` with the statement as it was sent,
+every value filled in, and with the driver's text, whose DETAIL line repeats the row (``Key (phone)=(...) already exists``,
+``Failing row contains (...)``). The same text then follows the exception into every traceback, into the ``ValidationError``
+that ``odoo.service.model.retrying`` builds from it, and into the lines of the schema, cron and http loggers.
+
+Two parts, because the statement has one logger and the driver's text has all of them:
+
+- ``StatementLogFilter`` on ``odoo.sql_db`` replaces the statement with its verb, table and column names;
+- ``SafeLogRecordFactory`` builds the records of every logger. When a server error is in the record, in its exception chain
+  or being handled while the line is written, the exact texts of that error are replaced. No value is looked for by its shape.
+
+What stays is what an engineer needs: the SQLSTATE and class of the error, its primary message where PostgreSQL only names
+schema objects in it, and the table, column and constraint. The exception itself is not touched, so callers and the answer
+the user gets do not change.
+
+Local workaround over Odoo: entry 7 of docs/odoo-update-assessment.md section 9 says what to check on an update. Delete this
+module, its installation in ``hooks.py`` and its tests when stock Odoo stops logging values:
+``test_canary_stock_still_logs_the_values`` in ``tests/test_sql_error_log.py`` fails then.
+"""
+import logging
+import re
+import sys
+import traceback
+
+import psycopg2
+
+VALUES_WITHHELD = '[values withheld]'
+MESSAGE_WITHHELD = '[message withheld]'
+STATEMENT_WITHHELD = '[statement withheld]'
+
+# The start of a statement, where the grammar allows keywords and names only: a value can stand in none of these places.
+_NAME = r'(?:"[^"]+"|[A-Za-z_]\w*)'
+_TABLE = rf'{_NAME}(?:\.{_NAME})?'
+STATEMENT_HEAD = re.compile(
+    rf'\s*(?:INSERT\s+INTO\s+{_TABLE}(?:\s*\(\s*{_NAME}(?:\s*,\s*{_NAME})*\s*\))?'
+    rf'|UPDATE\s+(?:ONLY\s+)?{_TABLE}'
+    rf'|DELETE\s+FROM\s+(?:ONLY\s+)?{_TABLE}'
+    r'|SELECT\s+"[^"]+"\."[^"]+"'
+    r'|(?:SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|COPY|LOCK|CREATE|ALTER|DROP|TRUNCATE|COMMENT|SET|SAVEPOINT|ROLLBACK|RELEASE)\b)',
+    re.IGNORECASE,
+)
+
+# The SQLSTATE classes whose primary message names schema objects, limits or states and never quotes a value. Any other
+# message is withheld: class 22 quotes the input it cannot read, and a RAISE says whatever its author wrote.
+NAMING_CLASSES = frozenset((
+    '08', '0A', '21', '23', '25', '26', '28', '2D', '34', '3B', '3D', '3F', '40', '42', '53', '54', '55', '57', '58',
+))
+# Class 22 messages without the input: value too long for the column's type, division by zero.
+NAMING_CODES = frozenset(('22001', '22012'))
+# Class 42 messages that quote a piece of the statement: a syntax error and an invalid name.
+QUOTING_CODES = frozenset(('42601', '42602'))
+# The PostgreSQL function that reports a PL/pgSQL RAISE, whatever SQLSTATE its author gave it.
+RAISE_FUNCTION = 'exec_stmt_raise'
+
+
+class StatementLogFilter(logging.Filter):
+    """Replace the statement of a failed query, and the text of an error that is not the driver's, before any handler.
+
+    Stock logs ``'bad query: %s\\nERROR: %s'`` with the statement and the exception; it is the only ERROR line of the logger.
+    """
+
+    def filter(self, record):
+        if record.levelno >= logging.ERROR and isinstance(record.args, tuple) and len(record.args) == 2:
+            statement, error = record.args
+            if isinstance(error, BaseException) and not isinstance(error, psycopg2.Error):
+                # Raised while the values were being adapted, so its text may quote one; its caller still gets it whole.
+                error = type(error).__name__
+            record.args = (describe_statement(statement), error)
+        return True
+
+
+class SafeLogRecordFactory:
+    """The log record factory in place before it, whose records carry no driver text that may hold a value."""
+
+    def __init__(self, factory):
+        self.factory = factory
+
+    def __call__(self, *args, **kwargs):
+        record = self.factory(*args, **kwargs)
+        try:
+            _withhold_driver_text(record)
+        except Exception as error:  # noqa: BLE001 (a log call must not raise into its caller, whatever a logged object does)
+            record.msg, record.args = 'log line withheld: it could not be cleaned (%s)', (type(error).__name__,)
+            record.exc_info = record.exc_text = None
+        return record
+
+
+def install():
+    """Install both parts, once per process."""
+    logger = logging.getLogger('odoo.sql_db')
+    if not any(isinstance(existing, StatementLogFilter) for existing in logger.filters):
+        logger.addFilter(StatementLogFilter())
+    factory = logging.getLogRecordFactory()
+    if not isinstance(factory, SafeLogRecordFactory):
+        logging.setLogRecordFactory(SafeLogRecordFactory(factory))
+
+
+def describe_statement(statement):
+    """The verb, table and column names a statement starts with; nothing of it when it starts any other way."""
+    text = statement.decode(errors='replace') if isinstance(statement, bytes) else str(statement)
+    head = STATEMENT_HEAD.match(text)
+    return f'{head.group().strip()} {VALUES_WITHHELD}' if head else STATEMENT_WITHHELD
+
+
+def describe_error(error):
+    """A server error without its values: the primary message, then the SQLSTATE, class and schema objects."""
+    diag = error.diag
+    facts = [f'SQLSTATE {error.pgcode} {type(error).__name__}']
+    for label, name in (('table', diag.table_name), ('column', diag.column_name), ('constraint', diag.constraint_name)):
+        if name:
+            facts.append(f'{label} {name}')
+    message = diag.message_primary if _names_only(error) else MESSAGE_WITHHELD
+    return f'{message}\n{", ".join(facts)} {VALUES_WITHHELD}'
+
+
+def driver_text_cleaner(*sources):
+    """A function that replaces, in a text, what the server errors of ``sources`` say; ``None`` when there is no such error."""
+    replacements = {}
+    for error in _server_errors(sources):
+        diag = error.diag
+        for part in (diag.message_detail, diag.message_hint, diag.context, diag.internal_query):
+            replacements[(part or '').strip()] = VALUES_WITHHELD
+        if not _names_only(error):
+            replacements[(diag.message_primary or '').strip()] = MESSAGE_WITHHELD
+        for whole in (str(error), error.pgerror or ''):
+            replacements[whole.strip()] = describe_error(error)
+    replacements.pop('', None)
+    if not replacements:
+        return None
+    # The same texts as ``%r``, or a printed list or dict, writes them.
+    replacements = {repr(text)[1:-1]: safe for text, safe in replacements.items()} | replacements
+    pattern = re.compile('|'.join(re.escape(text) for text in sorted(replacements, key=len, reverse=True)))
+    return lambda text: pattern.sub(lambda match: replacements[match.group()], text)
+
+
+def _names_only(error):
+    """Whether the primary message of a server error can hold no value of the statement."""
+    code = error.pgcode
+    if error.diag.source_function == RAISE_FUNCTION or code in QUOTING_CODES:
+        return False
+    return code in NAMING_CODES or code[:2] in NAMING_CLASSES
+
+
+def _server_errors(sources):
+    """Every error the database server reported among ``sources``, what they contain and the chains of their exceptions.
+
+    An error of the driver itself has no SQLSTATE: it describes a connection or a type, not a row.
+    """
+    errors, seen, pending = [], set(), list(sources)
+    while pending:
+        item = pending.pop()
+        if not isinstance(item, (BaseException, list, tuple, set, dict)) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, BaseException):
+            if isinstance(item, psycopg2.Error) and item.pgcode:
+                errors.append(item)
+            pending.extend((item.__cause__, item.__context__, *item.args))
+        else:
+            pending.extend(item)
+    return errors
+
+
+def _withhold_driver_text(record):
+    exc_info = record.exc_info if isinstance(record.exc_info, tuple) else (None, None, None)
+    # The error being handled covers a line that was given its text alone: ``_schema.warning(*error.args)``.
+    clean = driver_text_cleaner(exc_info[1], record.msg, record.args, sys.exc_info()[1])
+    if clean is None:
+        return
+
+    def cleaned(value):
+        if not isinstance(value, (str, BaseException, list, tuple, set, dict)):
+            return value
+        text = str(value)
+        safe = clean(text)
+        return value if safe == text else safe
+
+    record.msg = cleaned(record.msg)
+    if isinstance(record.args, dict):
+        record.args = {key: cleaned(value) for key, value in record.args.items()}
+    elif record.args:
+        record.args = tuple(cleaned(value) for value in record.args)
+    if exc_info[1] is not None:
+        # A formatter writes ``exc_text`` when it is set, and the exception is left whole for whoever reads ``exc_info``.
+        record.exc_text = _traceback_text(exc_info, clean)
+
+
+def _traceback_text(exc_info, clean):
+    """The traceback the standard formatter prints, with the text of every exception of the chain cleaned."""
+    report = traceback.TracebackException(*exc_info, compact=True)
+    pending = [report]
+    while pending:
+        node = pending.pop()
+        lines = [clean(line) for line in node.format_exception_only()]
+        node.format_exception_only = lambda lines=lines, **_options: lines
+        pending.extend(child for child in (node.__cause__, node.__context__, *(node.exceptions or ())) if child)
+    return ''.join(report.format()).rstrip('\n')
