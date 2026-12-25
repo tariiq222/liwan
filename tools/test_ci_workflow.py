@@ -38,8 +38,8 @@ def load_gate():
 @functools.cache
 def full_ci_job_names():
     """GitHub names for the full main run; expand the module groups as the scope job does."""
-    names = ['scope', 'static (policies)', 'static (deploy)', 'static (deploy-restore)', 'static (deploy-slow)', 'static (tests)',
-             'ai-service', 'control-plane', 'vendor-admin', 'upgrade', 'restore-drill', 'image', 'e2e-odoo', 'contract-fixtures', 'ci-result']
+    names = ['scope', 'static (policies)', 'static (deploy)', 'static (deploy-restore)', 'static (deploy-restore-upgrade)',
+             'static (deploy-slow)', 'static (tests)', 'ai-service', 'control-plane', 'vendor-admin', 'upgrade', 'restore-drill', 'image', 'e2e-odoo', 'contract-fixtures', 'ci-result']
     for name, count in (('odoo', 6), ('e2e-mock', 3), ('rtl-stories', 2), ('contract-fixtures-record', 4)):
         names.extend(f'{name} (shard {shard})' for shard in range(1, count + 1))
     for name, kind in (('odoo-app-standalone', 'apps'), ('odoo-bridge', 'bridges')):
@@ -223,6 +223,7 @@ class StaticStageTest(unittest.TestCase):
         'deploy': ('unittest "${DEPLOY_TESTS[@]}"', 'discover -s deploy/environments', 'discover -s deploy/release',
                    'discover -s deploy/stack'),
         'deploy-restore': ('unittest "${DEPLOY_RESTORE_TESTS[@]}"',),
+        'deploy-restore-upgrade': ('unittest "${DEPLOY_RESTORE_UPGRADE_TESTS[@]}"',),
         'deploy-slow': ('unittest "${DEPLOY_SLOW_TESTS[@]}"',),
         'tests': ('npm -w apps/web run postinstall', 'npm -w apps/vendor-admin run postinstall',
                   'npx playwright install chromium', 'npm test'),
@@ -277,6 +278,11 @@ class StaticStageTest(unittest.TestCase):
             with self.subTest(part=part):
                 self.assertNotEqual(part.startswith('deploy'), 'install_dependencies' in self.body(part))
 
+    def test_pgvector_is_installed_for_each_part_whose_tests_create_the_extension(self):
+        step = re.search(r'(?ms)^      - name: Postgres extensions\n(.*?)(?=^      - )', self.static_job()).group(1)
+        self.assertEqual(re.findall(r"matrix\.part == '([a-z-]+)'", step), ['policies', 'deploy-restore-upgrade'])
+        self.assertIn('postgresql-16-pgvector', step)
+
     def test_the_stage_stays_one_job_for_the_aggregate_and_the_cache(self):
         self.assertNotIn('stage-pass', self.static_job())
         aggregate = re.search(r'(?ms)^  ci-result:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
@@ -296,8 +302,8 @@ class StaticStageTest(unittest.TestCase):
 
 
 class DeployTestSplitTest(unittest.TestCase):
-    """The three deploy parts run every deploy/test_*.py file exactly once; static.sh runs with a recording python3."""
-    PARTS = ('deploy', 'deploy-restore', 'deploy-slow')
+    """The deploy parts run every deploy/test_*.py file exactly once; static.sh runs with a recording python3."""
+    PARTS = ('deploy', 'deploy-restore', 'deploy-restore-upgrade', 'deploy-slow')
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -372,12 +378,16 @@ class DeployTestSplitTest(unittest.TestCase):
                 self.assertEqual((done.returncode, done.stdout), (0, ''), done.stderr)
 
     def test_a_new_file_runs_in_one_part_without_being_listed(self):
-        for name, owner in (('deploy/test_brand_new.py', 'deploy'), ('deploy/test_workspace_restore_brand_new.py', 'deploy-restore')):
+        for name, owner in (('deploy/test_brand_new.py', 'deploy'), ('deploy/test_workspace_restore_brand_new.py', 'deploy-restore'),
+                            ('deploy/test_workspace_restore_undo.py', 'deploy')):
             (self.root / name).touch()
             self.assertEqual([part for part, files in self.split().items() if name in files], [owner])
 
+    def test_the_upgrade_file_has_a_part_to_itself(self):
+        self.assertEqual(self.split()['deploy-restore-upgrade'], ['deploy/test_workspace_restore_upgrade.py'])
+
     def test_a_listed_file_that_is_gone_fails_before_any_test(self):
-        for name in (*self.split()['deploy-slow'], 'deploy/test_restore_original.py'):
+        for name in (*self.split()['deploy-slow'], 'deploy/test_restore_original.py', 'deploy/test_workspace_restore_upgrade.py'):
             (self.root / name).rename(self.root / 'deploy/test_renamed.py')
             self.assert_every_part_refuses(name)
             (self.root / 'deploy/test_renamed.py').rename(self.root / name)
@@ -385,12 +395,14 @@ class DeployTestSplitTest(unittest.TestCase):
     def test_a_listed_glob_that_matches_nothing_fails_before_any_test(self):
         for path in (self.root / 'deploy').glob('test_workspace_restore_*.py'):
             path.unlink()
-        self.assert_every_part_refuses('deploy/test_workspace_restore_*.py')
+        self.assert_every_part_refuses('deploy/test_workspace_restore_[!u]*.py')
 
-    def test_a_file_of_both_groups_fails_before_any_test(self):
+    def test_a_file_of_two_groups_fails_before_any_test(self):
         script = self.root / 'deploy/ci/static.sh'
-        script.write_text(script.read_text().replace('DEPLOY_SLOW_TESTS=(', 'DEPLOY_SLOW_TESTS=(deploy/test_restore_original.py'))
-        self.assert_every_part_refuses('deploy/test_restore_original.py')
+        text = script.read_text()
+        for name in ('deploy/test_restore_original.py', 'deploy/test_workspace_restore_upgrade.py'):
+            script.write_text(text.replace('DEPLOY_SLOW_TESTS=(', f'DEPLOY_SLOW_TESTS=({name}'))
+            self.assert_every_part_refuses(name)
 
 
 class ContractFixturesJobTest(unittest.TestCase):
@@ -568,7 +580,7 @@ class PublishCIGateTest(unittest.TestCase):
         self.assertEqual(sorted(set(declared) - set(stages)),
                          ['ci-result', 'contract-fixtures', 'contract-fixtures-record', 'main-alert', 'scope'])
         static = workflow.split('\n  static:\n', 1)[1].split('\n  ai-service:\n', 1)[0]
-        self.assertEqual(re.findall(r'(?m)^        part: \[([^\n]+)\]$', static), ['policies, deploy, deploy-restore, deploy-slow, tests'])
+        self.assertEqual(re.findall(r'(?m)^        part: \[([^\n]+)\]$', static), ['policies, deploy, deploy-restore, deploy-restore-upgrade, deploy-slow, tests'])
 
     def test_a_green_run_passes(self):
         self.assertEqual('', self.verdict())

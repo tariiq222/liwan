@@ -167,12 +167,14 @@ and `contract-fixtures` (downloads the four recordings, merges and compares them
 `main` and on manual dispatch with `full: true`, independently of scope selection. On both events `ci-result`
 requires successful recording and comparison, including when the comparison was skipped after a failed shard.
 
-The `static` stage is one job with five matrix parts: `policies` (the policy scripts, the Node tests, the remaining Python unit
+The `static` stage is one job with six matrix parts: `policies` (the policy scripts, the Node tests, the remaining Python unit
 tests and the web type check), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
-`deploy-restore` and `deploy-slow` (the `deploy/test_*.py` files that take minutes) and `tests` (`npm test`). `deploy/ci/static.sh`
-lists the two groups in `DEPLOY_RESTORE_TESTS` (`deploy/test_workspace_restore_*.py` included, so a new restore test joins it) and
-`DEPLOY_SLOW_TESTS`; `deploy` runs every other file of the glob, so a new file needs no entry, and all three parts fail when a listed
-file is gone or a listed glob matches nothing.
+`deploy-restore`, `deploy-restore-upgrade` and `deploy-slow` (the `deploy/test_*.py` files that take minutes) and `tests` (`npm test`).
+`deploy/ci/static.sh` lists the groups in `DEPLOY_RESTORE_TESTS` (a glob, so a new `deploy/test_workspace_restore_*.py` joins it unless its
+next letter is `u`), `DEPLOY_RESTORE_UPGRADE_TESTS` (the copy upgrade file alone) and `DEPLOY_SLOW_TESTS`; `deploy` runs every other file of
+`deploy/test_*.py`, so a new file needs no entry, and all the deploy parts fail when a listed file is gone or listed twice, or a listed glob
+matches nothing. The workspace restore tests need PostgreSQL 16 programs and Node, the upgrade file also pgvector and the docker CLI:
+without one of them they fail on CI and skip elsewhere.
 Two serial lanes limit concurrency while other jobs, including the four contract recordings, compete for runners: `ai-service`, then `vendor-admin`,
 then `control-plane`; and `upgrade`, then `restore-drill`, then `image`. A chained job runs when its predecessor
 failed or was skipped (`!cancelled()`), but not when `scope` itself did not succeed.
@@ -352,8 +354,8 @@ manual runs and merge groups always use the full static profile.
 ### CI job pass cache
 
 In a pull request or merge-queue entry, an individual job that already passed on exactly the same inputs
-is omitted from the next run. `static` always runs with five parallel parts
-(`deploy/ci/static.sh policies|deploy|deploy-restore|deploy-slow|tests`; without an argument the script runs them all in order).
+is omitted from the next run. `static` always runs with six parallel parts
+(`deploy/ci/static.sh policies|deploy|deploy-restore|deploy-restore-upgrade|deploy-slow|tests`; without an argument the script runs them all in order).
 Every other stage job ends with `.github/actions/stage-pass`, which saves a key from
 `python3 -B tools/ci_stage_cache.py key`: a hash of the tracked files the stage reads (the `RULES` of
 `tools/ci_scope.py`) and its matrix entry. The `scope` job trusts keys from the same ref only.
