@@ -149,15 +149,25 @@ describe('CompanyProfileForm: the VAT controls as rendered', () => {
   const vatRow = (nodes: { name: string, props: Record<string, unknown> }[]) =>
     nodes.find(node => node.name === 'UFormField' && node.props.name === 'vat_registered')?.props
 
-  it('shows the branch switch read-only with its reason and keeps the VAT number editable', async () => {
+  it('shows the branch switch and the establishment number read-only, each with its reason', async () => {
     const nodes = await renderControls(
       ['settings.company.manage', 'settings.company.vat.manage'],
       { ...PROFILE, vat_registered: true, vat_registration_editable: false, is_root_company: false } as CompanyProfile,
     )
     expect(vatRow(nodes)).toMatchObject({ name: 'vat_registered', help: 'settings.company.tax.changedFromRoot' })
     expect(find(nodes, 'USwitch', 'company-vat-registered')).toMatchObject({ 'data-testid': 'company-vat-registered', disabled: true })
-    // A branch keeps its own number; the server accepts that write, so only the card's own lock disables the field.
-    expect(find(nodes, 'UInput', 'company-vat')).toMatchObject({ 'data-testid': 'company-vat', disabled: false })
+    // The number is its root's: the server answers 403 `vat_is_set_on_the_root` to another one.
+    expect(find(nodes, 'UInput', 'company-vat')).toMatchObject({ 'data-testid': 'company-vat', disabled: true })
+    expect(nodes.find(node => node.name === 'UFormField' && node.props.name === 'vat')?.props).toMatchObject({ help: 'settings.company.tax.changedFromRoot' })
+  })
+
+  it('locks the number of a branch while the tax card owns the registration', async () => {
+    const nodes = await renderControls(
+      ['settings.company.manage', 'settings.company.vat.manage'],
+      { ...PROFILE, vat_registered: true, vat_registration_editable: false, is_root_company: false, vat: '300000000000003' } as CompanyProfile,
+      true,
+    )
+    expect(find(nodes, 'UInput', 'company-vat')).toMatchObject({ disabled: true })
   })
 
   it('keeps the switch and the number editable when the server allows it, with no disabled reason', async () => {
@@ -212,13 +222,6 @@ describe('CompanyProfileForm: the tax card owns the registration', () => {
     await save({ name: 'ليوان الجديدة', vat_registered: false })
     expect(mutateAsync).toHaveBeenCalledWith({ name: 'ليوان الجديدة' })
   })
-
-  it('lets a branch clear its own number while the tax card owns the registration', async () => {
-    const branch = { ...PROFILE, vat_registered: true, vat_registration_editable: false, is_root_company: false, vat: '300000000000003' } as CompanyProfile
-    const { save, mutateAsync } = run(caps, branch, true)
-    await save({ vat: '' })
-    expect(mutateAsync).toHaveBeenCalledWith({ vat: null })
-  })
 })
 
 describe('CompanyProfileForm: the VAT number check', () => {
@@ -243,11 +246,11 @@ describe('CompanyProfileForm: the VAT number check', () => {
     expect(mutateAsync).toHaveBeenCalledWith({ vat_registered: true, vat: '300000000000003' })
   })
 
-  it('does not hold a branch to the establishment rule on its own number, which the server accepts', async () => {
+  it('never sends the number in a branch save of another field', async () => {
     const branch = { ...PROFILE, vat_registered: true, vat_registration_editable: false, is_root_company: false, vat: '300000000000003' } as CompanyProfile
     const { save, mutateAsync } = run(caps, branch)
-    await save({ vat: '' })
-    expect(mutateAsync).toHaveBeenCalledWith({ vat: null })
+    await save({ company_registry: '2020' })
+    expect(mutateAsync).toHaveBeenCalledWith({ company_registry: '2020' })
   })
 })
 
@@ -262,6 +265,13 @@ describe('CompanyProfileForm: hints, required and help as rendered', () => {
     expect(props(nodes, 'UInput', 'company-tagline')).toMatchObject({ placeholder: 'settings.company.taglineHint' })
     expect(props(nodes, 'UInput', 'company-vat')?.placeholder).toBeUndefined()
     expect(nodes.find(node => node.name === 'UFormField' && node.props.name === 'vat')?.props).toMatchObject({ help: 'settings.company.vatHint' })
+  })
+
+  it('asks for the name on the VAT certificate only in the registered root company, which is the seller', async () => {
+    const help = (nodes: Nodes) => nodes.find(node => node.name === 'UFormField' && node.props.name === 'name')?.props.help
+    expect(help(await renderControls(caps, registered))).toBe('settings.company.nameHint')
+    expect(help(await renderControls(caps, PROFILE))).toBeUndefined()
+    expect(help(await renderControls(caps, { ...registered, vat_registration_editable: false, is_root_company: false } as CompanyProfile))).toBeUndefined()
   })
 
   it('exposes the required fields on the inputs: the name always, the VAT number only while registered', async () => {
