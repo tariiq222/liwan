@@ -33,10 +33,16 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    nothing restrictive applies (section 8). For the coordinator: a new snapshot key needs this schema changed first.
    `lines[].options` was added that way: accepted here before Liwan sends it. Liwan must raise a subscription's `revision`
    when it first sends the key: at an unchanged revision it is a second body (`revision_conflict`) and the stored snapshot,
-   which grants the application whole, stays. A catalog that turns a base feature into a module closes it for every stored
-   line of that application whose `options` do not list it. So publishing one is safe only when each of those lines already
-   lists the key: Liwan lists it first, with a revision bump, then the catalog is published. Nothing enforces this yet: the
-   publication gate that does is added in the next change.
+   which grants the application whole, stays. The same holds after Liwan is rolled back and forward again: each subscription
+   edited in between needs another `revision` bump, because the key that returns at an unchanged revision is a
+   `revision_conflict` and the `module_choice_withdrawn` hold stays. The catalog that declares the modules (`parent`) must be
+   published before any `options` are sent, not only `[]`: against one without `parent` keys an application has no modules,
+   so `['hr.leave']` too is accepted as a base boolean and the whole application is granted. The release order guarantees it:
+   `catalog-sync` publishes the catalog before `control-api` starts (`deploy/release/README.md`, steps 7 and 8). A catalog
+   that turns a base feature into a module closes it for every stored line of that application whose `options` do not
+   list it. So publishing one is safe only when each of those lines already lists the key: Liwan lists it first, with a
+   revision bump, then the catalog is published. Nothing enforces this yet: the publication gate that does is added in the
+   next change.
 7. `entitlements/lifecycle.ts:7,20` says C2 adds a read-only "ended" reason in Odoo; the plan gives C2 no Odoo file.
    Resolution: an end is written in two steps (read-only `suspended/non_payment` confirmed by Odoo, then `ended`).
 8. The keep-or-delete table deletes `commercial/catalog-releases.ts`, but the compiler needs a `CatalogRelease`: D4
@@ -313,10 +319,18 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
   - The bridge is one-way. While the applied release of this source names a module of the application closed, a line without
     the key never opens it: `module_choice_withdrawn`, with the `app` and one such `feature`. The applied release stays, a
     status change in the same revision still applies, and a revision that carries `options` clears the hold. A line that is
-    gone closes the application with no hold. Two residuals compile whole: a choice that was never delivered, and an
-    application whose line was removed, that release applied, and the line then added again without the key. A choice of
-    every module closes none, so it is no different from the whole application. This rule, its guard
-    (`assertChoiceKept`) and its code are deleted with the bridge.
+    gone closes the application with no hold. A choice of every module closes none, so it is no different from the whole
+    application. The guard reads the applied release and not a record of the choice, which leaves four residuals:
+    - Compiles whole: a choice that was never delivered.
+    - Compiles whole: an application whose line was removed, that release applied, and the line then added again without
+      the key.
+    - Compiles whole: a delivered choice, then a manual grant that is applied, then the tenant handed back while the stored
+      snapshot has no key. The applied release is the manual writer's, so the guard ignores it.
+    - Held without a choice: a later catalog moves a key of an application the customer did not buy under one they own
+      whole, so the applied release shows the parent open and the key closed. Nothing opens or closes; a revision that
+      carries `options` clears it.
+
+    This rule, its residuals, its guard (`assertChoiceKept`) and its code are deleted with the bridge.
   - Key present: the root and the other booleans that are not modules are granted as before, listed or not (naming one has
     no effect and leaves the digest as it was), exactly the listed modules are granted, and every other module of the
     application is an explicit `false` in the release. `[]` is the base alone.

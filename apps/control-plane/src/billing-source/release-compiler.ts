@@ -23,8 +23,10 @@ function chosenModules(lines: readonly LineChoice[]): Map<string, string[]> {
 
 /**
  * Refuses to open, for an application whose lines carry no options, a module the applied release of this source names closed.
- * Only a choice closes a module of an open application, so its lines carried options before: the choice was withdrawn, not
- * widened. Part of the bridge for a sender without options; delete it with that branch.
+ * The signal proves that the tenant runs with that key closed while its parent is open, not that a choice was made: against one
+ * catalog only a choice does that, but a later catalog that moves a key of an application the customer never bought under one
+ * they own whole gives the same picture, and that customer is held too (the safe side: nothing opens, the issue names the key).
+ * Part of the bridge for a sender without options; delete it with that branch.
  */
 function assertChoiceKept(release: CatalogRelease, apps: readonly string[], chosen: ReadonlyMap<string, string[]>, applied: ReleaseEntitlement | undefined): void {
   if (!applied) return
