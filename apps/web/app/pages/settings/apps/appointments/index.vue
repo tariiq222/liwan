@@ -4,7 +4,7 @@ import AppointmentCancelPolicyCard from '@/components/appointments/settings/Appo
 import AppointmentCancelReasonsCard from '@/components/appointments/settings/AppointmentCancelReasonsCard.vue'
 import AppointmentPresetCard from '@/components/appointments/settings/AppointmentPresetCard.vue'
 import AppointmentRequesterCard from '@/components/appointments/settings/AppointmentRequesterCard.vue'
-import { useAppointmentReasons } from '@/composables/appointments/useAppointmentReasons'
+import { mergeReasonRows, useAppointmentReasons } from '@/composables/appointments/useAppointmentReasons'
 import { useAppointmentSettings } from '@/composables/appointments/useAppointmentSettings'
 
 // The appointment policy of the company: a sector preset, the booking timing rules, requester fields and cancel reasons.
@@ -17,10 +17,10 @@ const settings = useAppointmentSettings(enabled)
 const activeCancelReasons = useAppointmentReasons({ kind: 'cancel', active: 'true', limit: 200 }, enabled)
 const archivedCancelReasons = useAppointmentReasons({ kind: 'cancel', active: 'false', limit: 200 }, enabled)
 const canEdit = computed(() => can('appointments.bookings.manage'))
-const cancelReasonRows = computed(() => [
-  ...(activeCancelReasons.data.value?.items ?? []),
-  ...(archivedCancelReasons.data.value?.items ?? []),
-])
+const cancelReasonRows = computed(() => mergeReasonRows(
+  { items: activeCancelReasons.data.value?.items ?? [], updatedAt: activeCancelReasons.dataUpdatedAt.value },
+  { items: archivedCancelReasons.data.value?.items ?? [], updatedAt: archivedCancelReasons.dataUpdatedAt.value },
+))
 const hasActiveCancelReasons = computed(() => (activeCancelReasons.data.value?.items.length ?? 0) > 0)
 const cancelReasonsLoading = computed(() => activeCancelReasons.isLoading.value || archivedCancelReasons.isLoading.value)
 const cancelReasonsError = computed(() =>

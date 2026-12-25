@@ -5,8 +5,8 @@ import {
   AppointmentReasonListSchema, AppointmentReasonSchema,
 } from '@liwan/contracts'
 import {
-  appointmentReasonKeys, bookingCancelBody, canSubmitBookingCancel, isCancelReasonRequired,
-  useAppointmentReasonMutation, useAppointmentReasons,
+  appointmentReasonKeys, bookingCancelBody, bookingCancelGate, canSubmitBookingCancel, isCancelReasonRefusal,
+  isCancelReasonRequired, mergeReasonRows, useAppointmentReasonMutation, useAppointmentReasons,
 } from '../useAppointmentReasons'
 import { useAppointmentBookingMutation } from '../useAppointments'
 
@@ -144,5 +144,54 @@ describe('staff cancel body in both setting modes', () => {
     await m.onSuccess()
     expect(mocks.client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['appointments', 'bookings'] })
     expect(mocks.client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['appointments', 'booking'] })
+  })
+})
+
+describe('bookingCancelGate', () => {
+  const answered = { data: {}, isError: false }
+  const loading = { data: undefined, isError: false }
+  const failed = { data: undefined, isError: true }
+
+  it('waits while either read has no answer yet', () => {
+    expect(bookingCancelGate(loading, answered)).toBe('loading')
+    expect(bookingCancelGate(answered, loading)).toBe('loading')
+    expect(bookingCancelGate(failed, loading)).toBe('loading')
+  })
+
+  it('blocks when either read failed with no data', () => {
+    expect(bookingCancelGate(failed, answered)).toBe('error')
+    expect(bookingCancelGate(answered, failed)).toBe('error')
+  })
+
+  it('stays ready on cached data even after a failed refetch', () => {
+    expect(bookingCancelGate(answered, answered)).toBe('ready')
+    expect(bookingCancelGate({ data: {}, isError: true }, answered)).toBe('ready')
+  })
+
+  it('recognises only a 422 on reason_id as a reason refusal', () => {
+    expect(isCancelReasonRefusal({ status: 422, field: 'reason_id' })).toBe(true)
+    expect(isCancelReasonRefusal({ status: 422, field: 'start' })).toBe(false)
+    expect(isCancelReasonRefusal({ status: 409, field: 'reason_id' })).toBe(false)
+    expect(isCancelReasonRefusal(undefined)).toBe(false)
+  })
+})
+
+describe('mergeReasonRows', () => {
+  const kept = { id: 1, active: true }
+  const moved = (active: boolean) => ({ id: 2, active })
+  const old = { id: 3, active: false }
+
+  it('takes an archived row from the archived list when that answer is newer', () => {
+    expect(mergeReasonRows(
+      { items: [kept, moved(true)], updatedAt: 10 },
+      { items: [moved(false), old], updatedAt: 20 },
+    )).toEqual([kept, moved(false), old])
+  })
+
+  it('takes a restored row from the active list when that answer is newer', () => {
+    expect(mergeReasonRows(
+      { items: [kept, moved(true)], updatedAt: 30 },
+      { items: [moved(false), old], updatedAt: 20 },
+    )).toEqual([kept, moved(true), old])
   })
 })

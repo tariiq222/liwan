@@ -7,7 +7,8 @@ import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { STATUS_COLOR } from '@liwan/ui/app/utils/statusTone'
 import { ApiError } from '@/composables/useApi'
 import {
-  bookingCancelBody, canSubmitBookingCancel, isCancelReasonRequired, useAppointmentReasons,
+  bookingCancelBody, bookingCancelGate, canSubmitBookingCancel, isCancelReasonRefusal, isCancelReasonRequired,
+  useAppointmentReasons,
 } from '@/composables/appointments/useAppointmentReasons'
 import { useAppointmentSettings } from '@/composables/appointments/useAppointmentSettings'
 import { useAppointmentBooking, useAppointmentBookingMutation } from '@/composables/appointments/useAppointments'
@@ -77,10 +78,19 @@ const cancelReasonModel = computed<string | undefined>({
     confirmError.value = null
   },
 })
+const cancelGate = computed(() => bookingCancelGate(
+  { data: settings.data.value, isError: settings.isError.value },
+  { data: cancelReasons.data.value, isError: cancelReasons.isError.value },
+))
 const canConfirmAction = computed(() =>
   confirming.value?.kind !== 'cancel'
-  || canSubmitBookingCancel(settings.data.value?.cancel_reason_required, activeCancelReasons.value, cancelReasonId.value),
+  || (cancelGate.value === 'ready'
+    && canSubmitBookingCancel(settings.data.value?.cancel_reason_required, activeCancelReasons.value, cancelReasonId.value)),
 )
+function refetchCancelReads() {
+  void settings.refetch()
+  void cancelReasons.refetch()
+}
 function openConfirm(action: ConfirmAction) {
   confirming.value = action
   cancelReasonId.value = undefined
@@ -140,8 +150,12 @@ async function run(command: Parameters<typeof mutation.mutateAsync>[0]) {
     await booking.refetch()
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : t('errors.generic')
-    if (command.action === 'cancel') confirmError.value = message
-    else failure.value = message
+    if (command.action !== 'cancel') failure.value = message
+    else if (isCancelReasonRefusal(cause)) {
+      cancelReasonId.value = undefined
+      confirmError.value = t('appointments.record.cancelReasonPlaceholder')
+      refetchCancelReads()
+    } else confirmError.value = message
   }
 }
 
@@ -334,8 +348,14 @@ const attendanceTone = computed(() => {
         @confirm="act"
         @cancel="dismissConfirm"
       >
+        <SharedLoadingSkeleton v-if="confirming.kind === 'cancel' && cancelGate === 'loading'" :count="1" />
+        <SharedErrorState
+          v-else-if="confirming.kind === 'cancel' && cancelGate === 'error'"
+          :error="settings.error.value ?? cancelReasons.error.value"
+          @retry="refetchCancelReads"
+        />
         <UFormField
-          v-if="confirming.kind === 'cancel' && activeCancelReasons.length"
+          v-else-if="confirming.kind === 'cancel' && activeCancelReasons.length"
           :label="t('appointments.record.cancelReason')"
           :required="cancelReasonRequired"
           class="mt-3"
