@@ -8,8 +8,10 @@ class LiwanHrPartner(models.Model):
     _liwan_approval_fields = frozenset({'email'})
 
     def _liwan_approval_matters(self, changes):
+        """Stock copies the email with the phone, so another phone also moves an address that differs from the contact's."""
         return super()._liwan_approval_matters(changes) or (
-            'email' in changes and self._liwan_moves_a_work_email(changes['email'][1])
+            bool(changes.keys() & {'email', 'phone'})
+            and self._liwan_moves_a_work_email(changes['email'][1] if 'email' in changes else self.email)
         )
 
     def _liwan_moves_a_work_email(self, email):
@@ -22,3 +24,11 @@ class LiwanHrPartner(models.Model):
             [('work_contact_id', 'in', self.ids), ('work_email', '!=', email)],
             active_test=False, bypass_access=True, limit=1,
         ))
+
+    def _liwan_fence_merge(self, destination):
+        """The merge gives the employees of these work contacts DESTINATION for theirs."""
+        super()._liwan_fence_merge(destination)
+        employees = self.env['hr.employee']
+        employees.browse(
+            employees._search([('work_contact_id', 'in', self.ids)], active_test=False, bypass_access=True),
+        )._liwan_fence_support({'work_contact_id': destination.id})

@@ -151,6 +151,16 @@ class ProjectProject(models.Model):
             return self.env['liwan.pmo.settings'].with_company(self.company_id)._core_values()['default_completion_approval']
         return super()._liwan_approval_baseline(name)
 
+    def _liwan_approval_changes(self, vals):
+        """Stock moves a project to the company of its analytic account, or one without a company to its customer's, without a
+        write of the company."""
+        if vals and vals.keys() & {'account_id', 'partner_id'} and 'company_id' not in vals:
+            # Only an account that is written counts: one that stays has given its company already.
+            account = self._liwan_field_value(self._fields['account_id'], vals.get('account_id'))
+            partner = self._liwan_field_value(self._fields['partner_id'], vals['partner_id']) if 'partner_id' in vals else self.partner_id
+            vals = {**vals, 'company_id': (account.company_id or self.company_id or partner.company_id).id}
+        return super()._liwan_approval_changes(vals)
+
     @api.model
     def _search(
         self, domain, offset=0, limit=None, order=None, *,

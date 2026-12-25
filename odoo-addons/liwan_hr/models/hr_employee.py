@@ -135,6 +135,13 @@ class LiwanHrEmployee(models.Model):
         contact = changes['work_contact_id'][1]
         return bool(contact) and (contact.email or False) != (self.work_email or False)
 
+    def _liwan_approval_changes(self, vals):
+        """The company of an employee is a stored copy of its resource's: another resource changes it without a write of it."""
+        if vals and vals.get('resource_id') and 'company_id' not in vals:
+            resource = self._liwan_field_value(self._fields['resource_id'], vals['resource_id'])
+            vals = {**vals, 'company_id': resource.company_id.id}
+        return super()._liwan_approval_changes(vals)
+
     def _liwan_fence_approvals(self, vals=None, *, deleted=False):
         """Deleting a manager empties the manager of an employee or a department too, through the foreign key and without
         a write: the fence is asked about each of them as if it were written."""
@@ -513,6 +520,18 @@ class LiwanHrResource(models.Model):
     # ``hr.employee.user_id`` is a stored copy of this field.
     _liwan_account_fields = frozenset({'user_id'})
     _liwan_account_owner = 'user_id'
+    # Nothing of the resource itself: its company places the employee.
+    _liwan_approval_fields = frozenset()
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """``hr.employee.company_id`` is a stored copy too: the fence is asked about the employee as if it were written. One who
+        already holds the new company is the one whose own change, already asked about, reaches the resource here."""
+        super()._liwan_fence_approvals(vals, deleted=deleted)
+        if vals and 'company_id' in vals:
+            employees = self.env['hr.employee']
+            employees.browse(
+                employees._search([('resource_id', 'in', self.ids)], active_test=False, bypass_access=True),
+            )._liwan_fence_approvals({'company_id': vals['company_id']})
 
     def write(self, vals):
         if not self.env.is_superuser():

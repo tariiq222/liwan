@@ -29,8 +29,16 @@ approves, up to what limit, and how far other people's roles reach. The addon th
 Where a row applies is part of what it decides: `company_id` and `active` of a declaring model are protected with its
 fields, unless `_liwan_approval_open` names one with the reason it changes nothing about who decides. A link that places
 the row in another way is declared like a value. Support never decides, so it may not name itself either: only the
-`res.users` fields in `_liwan_approval_self_open`, each with its reason, take it. Leaving a field it is in stays open.
+`res.users` fields in `_liwan_approval_self_open`, each with its reason, take it. Leaving a field it is in stays open,
+unless the model says the empty place decides something: a department of `liwan_inbox` without an active member hands its
+conversations to every agent, so support leaving the last place counts (`_liwan_moves_only_itself`).
 `test_approval_settings_census.py` of `liwan_api` checks the answers of every installed addon.
+
+A stored field that stock computes changes without a write, so the write that causes it is what counts. The addon that owns
+the row adds the value stock will give it (`_liwan_approval_changes`: a department follows its parent's company), or, when
+the cause is a row of another model, asks the fence about the rows it moves (`_liwan_fence_approvals`: the company of a
+resource moves its employee). A contact merge repoints links with raw SQL: `_liwan_fence_merge` of `res.partner` lets the
+owner of such a link ask before it.
 
 The switch is `res.company.liwan_support_approval_settings` on the root company, off by default. The customer's system
 administrator changes it (`_liwan_set_support_approval_settings`); it is account identity, so support never can, whether it

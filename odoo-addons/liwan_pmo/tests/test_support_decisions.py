@@ -337,6 +337,67 @@ class TestPmoSupportDecisions(SupportApprovalAsserts, LiwanPmoCase):
         self.assertEqual((self.project.user_id, self.project.liwan_sponsor_id), (self.manager, self.sponsor))
         self.assertFalse(self.support_entries())
 
+    def test_support_moves_no_project_through_its_analytic_account(self):
+        """Stock gives a project the company of its account without a write of the project."""
+        home = self.env.company
+        other = self.env['res.company'].create({'name': 'Takes the account'})
+        plan = self.env['account.analytic.plan'].create({'name': 'Support plan'})
+        account, neighbour, foreign = self.env['account.analytic.account'].create([
+            {'name': name, 'plan_id': plan.id, 'company_id': company.id}
+            for name, company in (('Linked', home), ('Same company', home), ('Elsewhere', other))
+        ])
+        project = self.env['project.project'].create({
+            'name': 'Stays here', 'company_id': home.id, 'user_id': self.manager.id, 'account_id': account.id,
+        })
+        self.env.flush_all()
+        support = self.env(user=self.support.id, su=True)
+        for label, call in (
+            ('company of the account', lambda: account.with_env(support).write({'company_id': other.id})),
+            ('another account', lambda: project.with_env(support).write({'account_id': foreign.id})),
+        ):
+            with self.subTest(refused=label):
+                self.assert_approval_refused_in_orm(call, label)
+        self.env.invalidate_all()
+        self.assertEqual((project.company_id, project.account_id), (home, account))
+        # What moves no project stays open.
+        account.with_env(support).write({'name': 'Renamed'})
+        foreign.with_env(support).write({'company_id': home.id})
+        project.with_env(support).write({'account_id': neighbour.id})
+        self.env.flush_all()
+        self.assertEqual(project.company_id, home)
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        neighbour.with_env(support).write({'company_id': other.id})
+        self.env.flush_all()
+        self.assertEqual(project.company_id, other)
+        logged, entry = {'model': 'project.project', 'record_id': project.id}, self.support_entries()
+        self.assertEqual(
+            (entry.before, entry.after),
+            ({**logged, 'values': {'company_id': home.id}}, {**logged, 'values': {'company_id': other.id}}),
+        )
+
+    def test_support_places_no_project_without_a_company_through_its_customer(self):
+        other = self.env['res.company'].create({'name': 'Company of the customer'})
+        customer, placed = self.env['res.partner'].create([
+            {'name': 'Of no company'}, {'name': 'Of the other company', 'company_id': other.id},
+        ])
+        project, settled = self.env['project.project'].create([
+            {'name': 'Of no company', 'company_id': False, 'user_id': self.manager.id, 'partner_id': customer.id},
+            {'name': 'Of its own company', 'company_id': self.env.company.id, 'user_id': self.manager.id},
+        ])
+        self.env.flush_all()
+        self.assertFalse(project.company_id)
+        support = self.env(user=self.support.id, su=True)
+        self.assert_approval_refused_in_orm(lambda: customer.with_env(support).write({'company_id': other.id}))
+        self.assert_approval_refused_in_orm(lambda: project.with_env(support).write({'partner_id': placed.id}))
+        self.env.invalidate_all()
+        self.assertFalse(project.company_id)
+        # A project that has a company keeps it, whoever its customer is.
+        settled.with_env(support).write({'partner_id': placed.id})
+        self.env.flush_all()
+        self.assertEqual(settled.company_id, self.env.company)
+        self.assertFalse(self.support_entries())
+
     def test_support_creates_a_project_under_a_company_approval_default(self):
         """The create fills the company's own mode, which the customer chose: that is no choice of support."""
         self.set_completion_default('project_manager')

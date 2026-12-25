@@ -16,6 +16,10 @@ its fields:
 * ``_liwan_approval_company``: the company a row belongs to, where it is not ``company_id``.
 * ``_liwan_approval_exempt``: why a settings model holds nothing to protect.
 
+A stored field that stock computes changes without a write. The model whose write causes it says so: it adds the value
+stock will give its own row in ``_liwan_approval_changes``, or asks the fence about the rows of another model, as if they
+were written, in ``_liwan_fence_approvals``. A model with nothing else to protect declares an empty set to be asked at all.
+
 ``liwan.access.service._liwan_support_changes_approvals`` refuses the change, or records it while the switch is on.
 """
 from odoo import api, fields, models

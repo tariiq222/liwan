@@ -44,6 +44,14 @@ class LiwanInboxDepartment(models.Model):
             return changes
         return {'member_ids': (self.member_ids.browse(), self.member_ids)}
 
+    def _liwan_moves_only_itself(self, name, before, after):
+        """A department without an active member hands its conversations to every agent (``_liwan_agents``), so support leaving
+        the last place counts."""
+        # bypass_access: a member may be an account support does not see. The fence reads archived ones too, so active is asked for.
+        return super()._liwan_moves_only_itself(name, before, after) and bool(self.env['res.users']._search(
+            [('id', 'in', after.ids), ('active', '=', True)], bypass_access=True, limit=1,
+        ))
+
 
 class LiwanInboxTag(models.Model):
     _name = 'liwan.inbox.tag'

@@ -23,6 +23,13 @@ class LiwanHrDepartment(models.Model):
     _liwan_approval_fields = frozenset({'manager_id'})
     _liwan_approval_open = {'active': 'The employees of an archived department keep the manager they have.'}
 
+    def _liwan_approval_changes(self, vals):
+        """Stock moves a department to the company of its new parent without a write of the company."""
+        if vals and vals.get('parent_id') and 'company_id' not in vals:
+            parent = self._liwan_field_value(self._fields['parent_id'], vals['parent_id'])
+            vals = {**vals, 'company_id': (parent.company_id or self.company_id).id}
+        return super()._liwan_approval_changes(vals)
+
     @api.model
     def _search(
         self,

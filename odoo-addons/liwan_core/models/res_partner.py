@@ -84,6 +84,10 @@ class LiwanResPartner(models.Model):
     def _liwan_approval_matters(self, changes):
         return (self - self.env.user.partner_id)._liwan_has_account()
 
+    def _liwan_fence_merge(self, destination):
+        """Extension point: these contacts are about to be merged into DESTINATION, which repoints with raw SQL every row that
+        links to them. An addon that protects such a link asks the fence about its rows, as if they were written."""
+
     def write(self, vals):
         if self.env.is_superuser() or self.env.user.has_group('base.group_system'):
             return super().write(vals)
@@ -130,11 +134,15 @@ class LiwanPartnerMerge(models.TransientModel):
         """R9 override of a private stock method: the merge repoints ``res.users.partner_id`` with raw SQL.
 
         That gives an account another sign-in email where the account fence cannot see it, and the merge has no public
-        hook before the write.
+        hook before the write. The other links it repoints are asked about in ``_liwan_fence_merge``.
         """
         partners = self.env['res.partner'].browse(partner_ids)
+        merged = partners.exists()
+        # The contact stock keeps when the caller names none of them.
+        destination = dst_partner if dst_partner and dst_partner in merged else self._get_ordered_partner(merged.ids)[-1:]
         if dst_partner:
             partners |= dst_partner
         if partners._liwan_has_account():
             self.env['liwan.access.service']._liwan_require_account_administrator()
+        (merged - destination)._liwan_fence_merge(destination)
         return super()._merge(partner_ids, dst_partner=dst_partner, extra_checks=extra_checks)

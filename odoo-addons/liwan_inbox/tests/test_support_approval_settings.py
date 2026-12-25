@@ -77,6 +77,41 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
         named = self.api('PATCH', path, {'member_ids': (self.agent | self.agent2).ids})
         self.assertEqual(named.status_code, 200, named.text)
 
+    def test_support_leaves_no_department_without_an_active_member(self):
+        """A department nobody is in hands its conversations to every agent."""
+        support = self.settings_support
+        conversation = self.make_conversation(department_id=self.department.id)
+        path = f'{DEPARTMENTS}/{self.department.id}'
+        as_support = self.department.with_env(self.env(user=support.id, su=True))
+        leave = {'member_ids': [Command.unlink(support.id)]}
+        self.department.member_ids = support
+        self.env.flush_all()
+        self.authenticate(support.login, PASSWORD)
+        self.assert_approval_refused(self.api('PATCH', path, {'member_ids': []}))
+        self.assert_approval_refused_in_orm(lambda: as_support.write(leave))
+        # A disabled member takes no conversation.
+        self.department.member_ids = support | self.agent2
+        self.agent2.active = False
+        self.env.flush_all()
+        self.assert_approval_refused_in_orm(lambda: as_support.write(leave))
+        self.env.invalidate_all()
+        self.assertEqual(self.department.with_context(active_test=False).member_ids, support | self.agent2)
+        self.department.member_ids = support | self.agent
+        self.env.flush_all()
+        left = self.api('PATCH', path, {'member_ids': self.agent.ids})
+        self.assertEqual(left.status_code, 200, left.text)
+        self.env.invalidate_all()
+        self.assertEqual(self.department.member_ids, self.agent)
+        self.assertFalse(self.support_entries())
+        self.department.member_ids = support
+        allow_support_approvals(self.env)
+        emptied = self.api('PATCH', path, {'member_ids': []})
+        self.assertEqual(emptied.status_code, 200, emptied.text)
+        entry = self.support_entries()
+        self.assertEqual((entry.before['values'], entry.after['values']), ({'member_ids': support.ids}, {'member_ids': []}))
+        self.env.invalidate_all()
+        self.assertIn(self.agent, conversation._liwan_agents())
+
     def test_support_deletes_no_department_a_conversation_still_names(self):
         """The conversations of a deleted department have none, so every reader sees them under the department visibility."""
         held, managed, empty = self.env['liwan.inbox.department'].create([{'name': name} for name in ('Held', 'Managed', 'Empty')])
