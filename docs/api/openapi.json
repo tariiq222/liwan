@@ -44144,6 +44144,9 @@
           "ref": {
             "type": "string"
           },
+          "reminder_email_missing": {
+            "type": "boolean"
+          },
           "schedule": {
             "additionalProperties": false,
             "properties": {
@@ -44501,6 +44504,7 @@
           "debit_origin",
           "credit_origin",
           "zatca",
+          "reminder_email_missing",
           "lines",
           "allowed_actions",
           "blocked_actions"
@@ -46291,6 +46295,9 @@
           "ref": {
             "type": "string"
           },
+          "reminder_email_missing": {
+            "type": "boolean"
+          },
           "schedule": {
             "additionalProperties": false,
             "properties": {
@@ -46656,6 +46663,7 @@
           "debit_origin",
           "credit_origin",
           "zatca",
+          "reminder_email_missing",
           "lines",
           "allowed_actions",
           "blocked_actions",
@@ -136779,6 +136787,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "statement_cards": {
+            "type": "boolean"
+          },
+          "statement_portal": {
+            "type": "boolean"
+          },
           "system_admin_links": {
             "type": "boolean"
           },
@@ -136794,6 +136808,8 @@
           "refund_policy",
           "refund_amounts",
           "system_admin_links",
+          "statement_portal",
+          "statement_cards",
           "revision"
         ],
         "type": "object"
@@ -136823,6 +136839,12 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "statement_cards": {
+            "type": "boolean"
+          },
+          "statement_portal": {
+            "type": "boolean"
           },
           "system_admin_links": {
             "type": "boolean"
@@ -155266,6 +155288,776 @@
         },
         "required": [
           "ids"
+        ],
+        "type": "object"
+      },
+      "StatementBalanceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_due": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "credit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "credit",
+          "amount_due"
+        ],
+        "type": "object"
+      },
+      "StatementCardRemoveSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "access_token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token"
+        ],
+        "type": "object"
+      },
+      "StatementCardRemovedSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "const": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "StatementInvoiceListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount_due": {
+                  "type": "number"
+                },
+                "amount_total": {
+                  "type": "number"
+                },
+                "credit": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "currency": {
+                  "maxLength": 3,
+                  "minLength": 3,
+                  "type": "string"
+                },
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "due_date": {
+                  "anyOf": [
+                    {
+                      "format": "date",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "number": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "overdue": {
+                  "type": "boolean"
+                },
+                "status": {
+                  "enum": [
+                    "payable",
+                    "processing",
+                    "paid",
+                    "not_payable",
+                    "covered"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "number",
+                "date",
+                "due_date",
+                "currency",
+                "amount_total",
+                "credit",
+                "amount_due",
+                "status",
+                "overdue"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "StatementInvoiceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_due": {
+            "type": "number"
+          },
+          "amount_total": {
+            "type": "number"
+          },
+          "credit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "number": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "overdue": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "payable",
+              "processing",
+              "paid",
+              "not_payable",
+              "covered"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "date",
+          "due_date",
+          "currency",
+          "amount_total",
+          "credit",
+          "amount_due",
+          "status",
+          "overdue"
+        ],
+        "type": "object"
+      },
+      "StatementInvoiceStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "payable",
+          "processing",
+          "paid",
+          "not_payable",
+          "covered"
+        ],
+        "type": "string"
+      },
+      "StatementLinkSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "anyOf": [
+              {
+                "pattern": "^\\/pay\\/statement\\/\\d+\\?access_token=[\\w-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "customer_id",
+          "issued_at",
+          "path"
+        ],
+        "type": "object"
+      },
+      "StatementPayableInvoiceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_due": {
+            "type": "number"
+          },
+          "amount_paid": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "amount_tax": {
+            "type": "number"
+          },
+          "amount_total": {
+            "type": "number"
+          },
+          "amount_untaxed": {
+            "type": "number"
+          },
+          "company_contact": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phone",
+              "email"
+            ],
+            "type": "object"
+          },
+          "company_registry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company_vat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "last_attempt_failed": {
+            "type": "boolean"
+          },
+          "merchant": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "number": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "method": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "method_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "method_name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "provider": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "provider_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "provider_id",
+                "provider",
+                "method_id",
+                "method",
+                "method_name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "type": "number"
+                  },
+                  "method": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "method_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "paid_at": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reference": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reference",
+                  "paid_at",
+                  "method",
+                  "method_name",
+                  "amount"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settleable": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "payable",
+              "processing",
+              "paid",
+              "not_payable",
+              "covered"
+            ],
+            "type": "string"
+          },
+          "tax_applies": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "merchant",
+          "company_contact",
+          "company_vat",
+          "company_registry",
+          "number",
+          "currency",
+          "amount_untaxed",
+          "amount_tax",
+          "amount_total",
+          "tax_applies",
+          "amount_due",
+          "amount_paid",
+          "status",
+          "receipt",
+          "last_attempt_failed",
+          "options",
+          "due_date",
+          "credit",
+          "settleable"
+        ],
+        "type": "object"
+      },
+      "StatementPaymentListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "currency": {
+                  "maxLength": 3,
+                  "minLength": 3,
+                  "type": "string"
+                },
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "invoice_numbers": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "enum": [
+                    "payment",
+                    "refund"
+                  ],
+                  "type": "string"
+                },
+                "online": {
+                  "type": "boolean"
+                },
+                "reference": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reference",
+                "date",
+                "kind",
+                "amount",
+                "currency",
+                "online",
+                "invoice_numbers"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "StatementPaymentSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "invoice_numbers": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "payment",
+              "refund"
+            ],
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "reference": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "date",
+          "kind",
+          "amount",
+          "currency",
+          "online",
+          "invoice_numbers"
+        ],
+        "type": "object"
+      },
+      "StatementSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "balances": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount_due": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "credit": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "currency": {
+                  "maxLength": 3,
+                  "minLength": 3,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "currency",
+                "credit",
+                "amount_due"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "card_provider_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cards": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "brand": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "last_four": {
+                  "pattern": "^\\d{4}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "brand",
+                "last_four"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "company_contact": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phone",
+              "email"
+            ],
+            "type": "object"
+          },
+          "company_registry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company_vat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "merchant": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "merchant",
+          "company_contact",
+          "company_vat",
+          "company_registry",
+          "customer_name",
+          "balances",
+          "cards",
+          "card_provider_id"
+        ],
+        "type": "object"
+      },
+      "StatementSettleSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "access_token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token"
+        ],
+        "type": "object"
+      },
+      "StatementSettledSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "payable",
+              "processing",
+              "paid",
+              "not_payable",
+              "covered"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ],
         "type": "object"
       },
@@ -222410,6 +223202,214 @@
         }
       }
     },
+    "/api/v1/payments/statements/{customer_id}": {
+      "delete": {
+        "operationId": "liwan_payments.StatementLinkController.revoke_statement_link.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "revoke_statement_link",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "payments",
+          "controller": "StatementLinkController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "revoke_statement_link",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "get": {
+        "operationId": "liwan_payments.StatementLinkController.get_statement_link.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_statement_link",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "payments",
+          "controller": "StatementLinkController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_statement_link",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_payments.StatementLinkController.issue_statement_link.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "issue_statement_link",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "payments",
+          "controller": "StatementLinkController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "issue_statement_link",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/payments/statements/{customer_id}/rotate": {
+      "post": {
+        "operationId": "liwan_payments.StatementLinkController.rotate_statement_link.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "rotate_statement_link",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "payments",
+          "controller": "StatementLinkController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "rotate_statement_link",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/people": {
       "get": {
         "operationId": "liwan_directory.PeopleController.list_people.get",
@@ -227595,86 +228595,6 @@
         }
       }
     },
-    "/api/v1/public/payments/invoices/{document_id}/card-setups": {
-      "post": {
-        "operationId": "liwan_payments.CardController.begin_invoice_card.post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "document_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          }
-        },
-        "security": [],
-        "summary": "begin_invoice_card",
-        "tags": [
-          "liwan_payments"
-        ],
-        "x-liwan": {
-          "addon": "liwan_payments",
-          "api_handler": true,
-          "auth": "public",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": null,
-          "controller": "CardController",
-          "feature_keys": [
-            "payments.enabled"
-          ],
-          "feature_operation": "write",
-          "handler": "begin_invoice_card",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
-    "/api/v1/public/payments/invoices/{document_id}/cards": {
-      "post": {
-        "operationId": "liwan_payments.CardController.finish_invoice_card.post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "document_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          }
-        },
-        "security": [],
-        "summary": "finish_invoice_card",
-        "tags": [
-          "liwan_payments"
-        ],
-        "x-liwan": {
-          "addon": "liwan_payments",
-          "api_handler": true,
-          "auth": "public",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": null,
-          "controller": "CardController",
-          "feature_keys": [
-            "payments.enabled"
-          ],
-          "feature_operation": "write",
-          "handler": "finish_invoice_card",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
     "/api/v1/public/payments/invoices/{document_id}/transactions": {
       "post": {
         "operationId": "liwan_payments.PayerController.start_invoice_payment.post",
@@ -227755,86 +228675,6 @@
         }
       }
     },
-    "/api/v1/public/payments/orders/{document_id}/card-setups": {
-      "post": {
-        "operationId": "liwan_payments.CardController.begin_order_card.post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "document_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          }
-        },
-        "security": [],
-        "summary": "begin_order_card",
-        "tags": [
-          "liwan_payments"
-        ],
-        "x-liwan": {
-          "addon": "liwan_payments",
-          "api_handler": true,
-          "auth": "public",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": null,
-          "controller": "CardController",
-          "feature_keys": [
-            "payments.enabled"
-          ],
-          "feature_operation": "write",
-          "handler": "begin_order_card",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
-    "/api/v1/public/payments/orders/{document_id}/cards": {
-      "post": {
-        "operationId": "liwan_payments.CardController.finish_order_card.post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "document_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          }
-        },
-        "security": [],
-        "summary": "finish_order_card",
-        "tags": [
-          "liwan_payments"
-        ],
-        "x-liwan": {
-          "addon": "liwan_payments",
-          "api_handler": true,
-          "auth": "public",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": null,
-          "controller": "CardController",
-          "feature_keys": [
-            "payments.enabled"
-          ],
-          "feature_operation": "write",
-          "handler": "finish_order_card",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
     "/api/v1/public/payments/orders/{document_id}/transactions": {
       "post": {
         "operationId": "liwan_payments.PayerController.start_order_payment.post",
@@ -227870,6 +228710,398 @@
           ],
           "feature_operation": "write",
           "handler": "start_order_payment",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}": {
+      "get": {
+        "operationId": "liwan_payments.StatementController.get_statement.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "get_statement",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_statement",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/card-setups": {
+      "post": {
+        "operationId": "liwan_payments.CardController.begin_statement_card.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "begin_statement_card",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CardController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "begin_statement_card",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/cards": {
+      "post": {
+        "operationId": "liwan_payments.CardController.finish_statement_card.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "finish_statement_card",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CardController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "finish_statement_card",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/cards/{card_id}/remove": {
+      "post": {
+        "operationId": "liwan_payments.CardController.remove_statement_card.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "remove_statement_card",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CardController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "remove_statement_card",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices": {
+      "get": {
+        "operationId": "liwan_payments.StatementController.list_statement_invoices.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "list_statement_invoices",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_statement_invoices",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}": {
+      "get": {
+        "operationId": "liwan_payments.StatementController.get_statement_invoice.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "get_statement_invoice",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_statement_invoice",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/settlement": {
+      "post": {
+        "operationId": "liwan_payments.StatementController.settle_statement_invoice.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "Close an invoice the customer's credit covers, with that credit; nothing is charged.",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "settle_statement_invoice",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/transactions": {
+      "post": {
+        "operationId": "liwan_payments.StatementController.start_statement_payment.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "start_statement_payment",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "start_statement_payment",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/payments/statements/{statement_id}/payments": {
+      "get": {
+        "operationId": "liwan_payments.StatementController.list_statement_payments.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "list_statement_payments",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "StatementController",
+          "feature_keys": [
+            "payments.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_statement_payments",
           "readonly": false,
           "route_type": "json2"
         }

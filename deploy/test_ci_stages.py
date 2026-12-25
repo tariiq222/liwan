@@ -167,6 +167,17 @@ elif "SELECT state" in ' '.join(args): print('installed')
                 for drop in (x for x in calls if x[0] == 'dropdb'):
                     self.assertEqual(drop[drop.index('-p') + 1], '55432')
 
+    def test_a_part_of_an_application_installs_the_application_and_runs_the_tags_of_that_part(self):
+        self.calls.write_text('')
+        process = self.execute('odoo-app-standalone', 'liwan_tasks:1/2')
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        odoo = next(x for x in calls if x[0] == 'odoo-python' and 'shell' not in x)
+        self.assertEqual(odoo[odoo.index('-i') + 1], 'liwan_tasks')
+        self.assertEqual(odoo[odoo.index('--test-tags') + 1], '/liwan_tasks:1/2')  # the fake prints the run it was asked for
+        self.assertEqual(odoo[odoo.index('-d') + 1], 'liwan_scratch_ci_iso_liwan_tasks_123')
+        self.assertIn(['python3', '-B', 'tools/app_isolation.py', 'check', 'liwan_tasks'], [x[:5] for x in calls])
+
     def test_a_bridge_with_one_stock_side_installs_and_checks_it_without_a_probe_of_its_own(self):
         self.calls.write_text('')
         process = self.execute('odoo-bridge', 'liwan_api_account')

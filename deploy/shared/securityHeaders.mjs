@@ -21,9 +21,9 @@ export const DOCUMENT_SECURITY_HEADERS = Object.freeze({
 })
 
 /** Cloudflare Turnstile on the find-workspace page (`/find-workspace`, the only page that shows the widget). The script, the
- * challenge iframe and its calls all come from one origin; every other document keeps `frame-src 'none'` and no
- * third-party script or connect origin. Dedicated `non_saas` edges (`deploy/shared/dedicated_guard.mjs`) pass `''` as the
- * path so commercial origins are never added. */
+ * challenge iframe and its calls all come from one origin; every other document but the card pages below keeps
+ * `frame-src 'none'` and no third-party script or connect origin. Dedicated `non_saas` edges
+ * (`deploy/shared/dedicated_guard.mjs`) pass `commercial: false` so commercial origins are never added. */
 const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com'
 const FIND_WORKSPACE_PATH = /^\/find-workspace\/?$/
 const findWorkspacePolicy = DOCUMENT_SECURITY_HEADERS['content-security-policy']
@@ -31,7 +31,7 @@ const findWorkspacePolicy = DOCUMENT_SECURITY_HEADERS['content-security-policy']
   .replace("connect-src 'self'", `connect-src 'self' ${TURNSTILE_ORIGIN}`)
   .replace("frame-src 'none'", `frame-src ${TURNSTILE_ORIGIN}`)
 
-/** The card payment page (`/subscription/pay/<order>`, the only page that mounts the Moyasar card form). The form package is
+/** The card payment page (`/subscription/pay/<order>`, which mounts the Moyasar card form). The form package is
  * bundled with our own scripts and styles and its card-brand images are data URIs, so the page needs one extra origin and only
  * for `connect-src`: the provider's API, where the form fulfils the payment intent with the publishable key. Its error reporter
  * would call a second origin (`appsignal-endpoint.net`); that stays blocked on purpose. The 3-D Secure pages open by navigating
@@ -42,10 +42,17 @@ export const PAY_PATH = /^\/subscription\/pay\/[A-Za-z0-9_-]+\/?$/
 const payPolicy = DOCUMENT_SECURITY_HEADERS['content-security-policy']
   .replace("connect-src 'self'", `connect-src 'self' ${MOYASAR_API_ORIGIN}`)
 
+/** The page of a customer's statement portal that saves a card (`/pay/statement/<id>/card`): its form posts the card to the
+ * same provider API, with the tenant's own publishable key. The tenant's customers pay the tenant, so this one is not a
+ * commercial page and dedicated `non_saas` edges open it too. */
+const STATEMENT_CARD_PATH = /^\/pay\/statement\/\d+\/card\/?$/
+
 /** The referrer policy is a default: an upstream value that is already set survives. */
 export const DEFAULT_ONLY_HEADERS = Object.freeze(new Set(['referrer-policy']))
 
-function policyFor(path, defaultPolicy) {
+function policyFor(path, defaultPolicy, commercial) {
+  if (STATEMENT_CARD_PATH.test(path)) return payPolicy
+  if (!commercial) return defaultPolicy
   if (FIND_WORKSPACE_PATH.test(path)) return findWorkspacePolicy
   return PAY_PATH.test(path) ? payPolicy : defaultPolicy
 }
@@ -54,10 +61,10 @@ function policyFor(path, defaultPolicy) {
  * A fixed header always wins over an upstream value (`defer` on the dedicated edge);
  * a default-only header never overwrites one the app already sent.
  */
-export function applyDocumentHeaders(headers, path = '') {
+export function applyDocumentHeaders(headers, path = '', { commercial = true } = {}) {
   for (const [name, value] of Object.entries(DOCUMENT_SECURITY_HEADERS)) {
     if (DEFAULT_ONLY_HEADERS.has(name) && headers[name] !== undefined) continue
-    headers[name] = name === 'content-security-policy' ? policyFor(path.split('?')[0], value) : value
+    headers[name] = name === 'content-security-policy' ? policyFor(path.split('?')[0], value, commercial) : value
   }
   return headers
 }

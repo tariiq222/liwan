@@ -46,6 +46,7 @@ const billWithDifferentDates: FinanceInvoiceDetail = {
   fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
+  reminder_email_missing: false,
   zatca: null,
   schedule: { auto_post: 'monthly', until: null, origin_id: 61, author: { id: 2, name: 'Manager' }, held: null },
   approval: {

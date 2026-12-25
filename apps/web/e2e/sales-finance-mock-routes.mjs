@@ -139,7 +139,7 @@ function financeDetail({ order, invoice }) {
     id: invoice.id, name: invoice.number, move_type: 'out_invoice', state: invoice.state, payment_state: base.payment_state, partner: { id: order.customer_id, name: order.customer_name }, journal: JOURNAL,
     date: base.invoice_date ?? '2026-11-14', invoice_date: base.invoice_date, invoice_date_due: base.invoice_date_due, payment_term: null, currency: 'SAR',
     amount_untaxed: round2(invoice.total / 1.15), amount_tax: round2(invoice.total - invoice.total / 1.15), amount_total: invoice.total, amount_residual: base.amount_residual,
-    ref: order.number, fiscal_position: null, debit_origin: null, credit_origin: null, zatca: null, zatca_environment: null,
+    ref: order.number, fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, zatca: null, zatca_environment: null,
     schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
     approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null },
     lines: [{ id: invoice.id * 10, name: invoice.kind === 'down_payment' ? 'دفعة مقدمة' : order.number, product: null, account: null, quantity: 1, price_unit: invoice.total, discount: 0, taxes: [], price_subtotal: invoice.total, price_total: invoice.total, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
