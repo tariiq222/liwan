@@ -7744,37 +7744,206 @@ class ReleaseTest(unittest.TestCase):
                     self.end_a_run(ending)
                 self.assertEqual(seen, [(True, True, True)])
 
-    def test_a_snapshot_that_failed_half_way_outlives_the_rollback_and_a_later_deletion_and_release(self):
-        """Nothing of the release command drops it once its tenant is gone: it was never recorded."""
-        self.two_tenants()
-        partial = self.filestore('tenant_two').with_name('tenant_two.pre')
+    # --- a copy that was begun and never recorded ---------------------------------------------------------------
+    def copies_on_the_host(self):
+        """Every snapshot database and every folder a snapshot or a swap makes beside a filestore."""
+        return self.kept_snapshot_databases() + sorted(path.name for path in (self.root / 'data/filestore').iterdir() if path.suffix)
 
-        def the_copy_stops_half_way(argv, _stdin):
+    def break_the_copy_of_tenant_two(self, how):
+        """The snapshot of ``tenant_two`` fails or dies at its ``cp -al``, with nothing or half of the folder made; or its database is
+        never made."""
+        partial, real = self.filestore('tenant_two').with_name('tenant_two.pre'), self.runner.answer
+
+        def broken(argv, stdin):
+            if how == 'no database' and f'CREATE DATABASE "{databases.snapshot_name("tenant_two")}"' in stdin:
+                return 1, 'ERROR: could not extend file: No space left on device'
             if argv[0] == 'cp' and argv[-1] == str(partial.resolve()):
-                partial.mkdir()
-                (partial / 'f').write_text('old')
-                raise CommandFailed(argv, 1)
+                if 'half' in how:
+                    partial.mkdir()
+                    (partial / 'f').write_text('old')
+                if 'killed' in how:
+                    raise KeyboardInterrupt
+                return 1, 'cp: cannot create hard link: No space left on device'
+            return real(argv, stdin)
 
-        self.freeze_time()
-        self.on_command = the_copy_stops_half_way
-        self.assertEqual(self.main(), release.EXIT_FAILED)
-        self.on_command = None
-        self.assertEqual(self.result(), 'rolled back snapshotted_failed')
-        copy = databases.snapshot_name('tenant_two')
-        self.assertEqual(self.kept_snapshot_databases(), [copy])
-        self.assertTrue(partial.is_dir() and self.permit.exists() and self.worker_running)
-        self.assertFalse(self.pool.grace.exists() or (self.state / 'run.json').exists())
-        self.assertEqual(self.emergency(OLD), release.EXIT_REFUSED)
-        self.assertEqual(self.result(), 'refused no_grace_record')
-        self.delete_tenant_two()
-        self.tags['release/19.0.1.0.8'] = self.THIRD
-        self.document = document(self.THIRD)
-        self.expected_worker_commit = self.THIRD
-        self.assertEqual(self.main(), release.EXIT_OK)
-        self.assertEqual(self.served(), self.THIRD)
-        self.assertIn(copy, self.kept_snapshot_databases())
-        self.assertNotIn('tenant_two', self.grace()['snapshots'])
-        self.assertTrue(partial.is_dir())
+        return mock.patch.object(self.runner, 'answer', broken)
+
+    def assert_rolled_back_without_a_copy(self):
+        self.assertEqual(self.copies_on_the_host(), [])
+        self.assertEqual([(self.filestore(name) / 'f').read_text() for name in ('tenant_one', 'tenant_two')], ['old', 'old'])
+        self.assertLessEqual({'liwan_control', 'tenant_one', 'tenant_two'}, self.postgres.databases)
+        self.assertFalse({'liwan_control', 'tenant_one', 'tenant_two'} & self.postgres.closed or (self.state / 'run.json').exists() or (self.state / 'halted.json').exists())
+        self.assertEqual((self.served(), self.worker_running, self.pool.marker.exists()), (OLD, True, False))
+
+    def test_a_copy_that_was_begun_and_never_recorded_goes_with_the_rollback(self):
+        for how in ('no database', 'failed', 'failed half way', 'killed', 'killed half way'):
+            with self.subTest(how):
+                self.setUp()
+                self.two_tenants()
+                with self.break_the_copy_of_tenant_two(how):
+                    if 'killed' in how:
+                        with self.assertRaises(KeyboardInterrupt):
+                            self.main()
+                        self.assertIn(databases.snapshot_name('tenant_two'), self.kept_snapshot_databases())
+                        self.main('rollback', '--environment', 'staging')
+                    else:
+                        self.main()
+                self.assertEqual(self.result(), f'rolled back {"operator_rollback" if "killed" in how else "snapshotted_failed"}')
+                self.assert_rolled_back_without_a_copy()
+
+    def test_a_begun_copy_that_is_not_proven_gone_keeps_the_run_until_it_is_settled(self):
+        """The previous release serves meanwhile, every command names the copy, and the workspace may be deleted before it is settled."""
+        folder, disk, copy = self.root / 'data/filestore', 'disk', databases.snapshot_name('tenant_two')
+
+        def unmount():
+            folder.rename(self.root / disk)
+            folder.mkdir()
+
+        def another_cluster():
+            self.postgres.databases.discard(copy)
+            self.postgres.identifier += 1
+
+        def mount_again():
+            shutil.rmtree(folder)
+            (self.root / disk).rename(folder)
+
+        def the_cluster_again():
+            self.postgres.identifier -= 1
+
+        for name, lose, bring_back, named in (
+                ('the disk is not mounted', unmount, mount_again, 'tenant_two.pre (copy_not_proven_gone: '),
+                ('another cluster answers', another_cluster, the_cluster_again, f'{copy} (the copy of tenant_two in container liwan-db-1: copy_not_proven_gone: '),
+                ('the database cannot be dropped', lambda: self.undroppable.add(copy), lambda: self.undroppable.clear(), f'{copy} (the copy of tenant_two in container liwan-db-1: ')):
+            with self.subTest(name):
+                self.setUp()
+                folder = self.root / 'data/filestore'
+                self.two_tenants()
+                lost = self.once_at(lambda argv, _stdin: argv[:2] == ['systemctl', 'start'], lose)  # the last command before the copies go
+                with self.break_the_copy_of_tenant_two('failed half way'):
+                    self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+                self.assertTrue(lost)
+                self.assertIn(named, self.last_detail())
+                self.assertEqual((self.served(), self.worker_running, self.pool.marker.exists()), (OLD, True, False))
+                self.delete_tenant_two()
+                commands = self.assert_prune_is_refused_for_the_run('the snapshot copies it began of tenant_two')
+                for command in commands:
+                    self.assertEqual((self.main(*command), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+                    self.assertIn(named, self.last_detail())
+                    self.assertTrue((self.state / 'run.json').exists())
+                bring_back()
+                self.assertEqual((self.main(*commands[-1]), self.result()), (release.EXIT_FAILED, 'rolled back snapshotted_failed'))
+                self.assertEqual(self.copies_on_the_host(), [])
+                self.assertFalse((self.state / 'run.json').exists())
+
+    def test_a_begun_copy_of_an_older_tool_is_dropped_when_it_is_seen_and_named_when_it_is_not(self):
+        """The journal of a tool that recorded no ``stores`` before a copy: only the way out of the README says that a half is gone."""
+        self.two_tenants()
+        with self.break_the_copy_of_tenant_two('killed'), self.assertRaises(KeyboardInterrupt):
+            self.main()
+        run = self.phase_record()
+        del run['stores']
+        release.write_json(self.state / 'run.json', run)
+        self.main('rollback', '--environment', 'staging')
+        self.assertEqual((self.result(), self.copies_on_the_host()), ('failed snapshot_grace_drop_failed', []))
+        partial = self.filestore('tenant_two').resolve().with_name('tenant_two.pre')
+        self.assertIn(f'not removed: {partial} (copy_not_proven_gone: ', self.last_detail())
+        partial.mkdir()  # both at once: without `stores` an attempt does not know what the one before it dropped
+        self.postgres.databases.add(databases.snapshot_name('tenant_two'))
+        self.main('rollback', '--environment', 'staging')
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
+        self.assert_rolled_back_without_a_copy()
+
+    def test_a_run_resumed_on_another_disk_does_not_forget_the_copy_it_began_on_the_first(self):
+        folder, disk = self.root / 'data/filestore', self.root / 'disk'
+        real = self.runner.answer
+
+        def killed_half_way(argv, stdin):
+            if argv[0] == 'cp':
+                Path(argv[-1]).mkdir()
+                raise KeyboardInterrupt
+            return real(argv, stdin)
+
+        with mock.patch.object(self.runner, 'answer', killed_half_way), self.assertRaises(KeyboardInterrupt):
+            self.main()
+        folder.rename(disk)
+        shutil.copytree(disk, folder, ignore=shutil.ignore_patterns('*.pre'))  # an older copy of the volume, with the live files
+        for _attempt in range(2):
+            self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'failed snapshot_grace_drop_failed'))
+            self.assertIn('tenant_one.pre (copy_not_proven_gone: ', self.last_detail())
+            self.assertTrue((self.state / 'run.json').exists() and (disk / 'tenant_one.pre').is_dir())
+        shutil.rmtree(folder)
+        disk.rename(folder)
+        self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back copy_not_proven_gone'))
+        self.assert_rolled_back_without_a_copy()
+
+    KILLED_IN = (release.Releaser.snapshot, release.Releaser.note_stores, release.Releaser.restore, release.Releaser.swap_back,
+                 release.Releaser.drop_begun_copies, release.Releaser.drop_snapshots, release.Releaser.drop_snapshot_database,
+                 release.Releaser.clear_run, databases.sync_filestore_copy, databases.restore_filestore, databases.remove_filestore_copy,
+                 databases.remove_tree)
+
+    def host_effects(self):
+        """What a command or a call of a snapshot or a swap changes on the host, the journal included."""
+        journal = self.state / 'run.json'
+        return (frozenset(self.postgres.databases), tuple(self.copies_on_the_host()),
+                tuple((self.filestore(name) / 'f').exists() for name in ('tenant_one', 'tenant_two')),
+                journal.stat().st_mtime_ns if journal.exists() else None)
+
+    @contextlib.contextmanager
+    def killed_at(self, step, changed):
+        """The process dies just before line number ``step`` that the functions of ``KILLED_IN`` run together; ``changed`` collects the
+        numbers of the lines that found the host changed since the line before them, each with its function."""
+        codes = {function.__code__ for function in self.KILLED_IN}
+        count, last = 0, self.host_effects()
+
+        def trace(frame, event, _arg):
+            nonlocal count, last
+            if frame.f_code not in codes:
+                return None
+            if event == 'line':
+                count += 1
+                if count == step:
+                    sys.settrace(None)
+                    raise KeyboardInterrupt
+                if step is None and (now := self.host_effects()) != last:
+                    last = now
+                    changed[count] = frame.f_code.co_name
+            return trace
+
+        before = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            yield
+        finally:
+            sys.settrace(before)
+
+    def test_a_kill_right_after_any_step_of_a_snapshot_or_a_swap_leaves_no_copy_behind_the_next_rollback(self):
+        def broken_copy():
+            return self.break_the_copy_of_tenant_two('failed half way')
+
+        def broken_upgrade():
+            self.fail_upgrade_of = 'tenant_two'
+            return contextlib.nullcontext()
+
+        for name, failure, changing in (('the copy fails', broken_copy, {'snapshot', 'swap_back', 'drop_snapshots', 'clear_run'}),
+                                        ('the upgrade fails', broken_upgrade, {'snapshot', 'swap_back', 'restore_filestore'})):
+            steps, pending = {}, [None]
+            while pending:
+                step = pending.pop(0)
+                with self.subTest(name, step=step, after=steps.get(step)):
+                    self.setUp()
+                    self.two_tenants()
+                    with failure():
+                        if step is None:
+                            with self.killed_at(None, steps):
+                                self.main()
+                            pending = list(steps)
+                        else:
+                            with self.killed_at(step, {}), self.assertRaises(KeyboardInterrupt):
+                                self.main()
+                            self.assertTrue((self.state / 'run.json').exists() or not self.copies_on_the_host())
+                            self.main('rollback', '--environment', 'staging')
+                    self.assert_rolled_back_without_a_copy()
+            self.assertLessEqual(changing, set(steps.values()))
 
     def test_a_committed_run_that_cannot_remove_its_work_folder_blocks_the_restore_the_prune_and_the_next_release(self):
         self.freeze_time()
