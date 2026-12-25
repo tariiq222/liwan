@@ -19,6 +19,10 @@ export function useUpdateAccessPolicy() {
   return useMutation({
     gcTime: 0,
     mutationFn: (body: AccessPolicyPatch) => $api('/api/v1/admin/access/policy', { method: 'PATCH', body: AccessPolicyPatchSchema.parse(body), schema: AccessPolicySchema }),
-    onSuccess: policy => queryClient.setQueryData(['access', 'policy', me.value?.id, me.value?.company.id], policy),
+    onSuccess: (policy) => {
+      queryClient.setQueryData(['access', 'policy', me.value?.id, me.value?.company.id], policy)
+      // The support access settings share this version: read them again, or their next save answers 409.
+      return queryClient.invalidateQueries({ queryKey: ['access', 'support'] })
+    },
   })
 }

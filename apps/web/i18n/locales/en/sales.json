@@ -288,6 +288,7 @@
         "hint": "A preset sets several of the settings below at once. Choose one to see what it would change; nothing is written until you confirm. The default terms are never changed.",
         "apply": "Apply preset",
         "current": "current",
+        "protectedLeftOut": "Values about approval or permissions are left out of this preset.",
         "nothingToChange": "The settings already match this preset.",
         "preview": "{count} setting would change | {count} settings would change",
         "confirmTitle": "Apply the {name} preset?",

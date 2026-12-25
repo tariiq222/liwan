@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { HrLeaveSettings } from '@liwan/contracts'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // The company policies for cancelling an approved leave and for who approves a request, one card each. A card saves
 // its own field with the newest revision the page knows: a save after someone else's answers 409, keeps the draft and
@@ -8,6 +9,8 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ settings: HrLeaveSettings; canEdit: boolean; reloadSettings: () => Promise<HrLeaveSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
+const editable = computed(() => props.canEdit && !supportLocked.value)
 const { mutateAsync: saveSettings } = useSaveHrLeaveSettings()
 
 type Draft = { cancellation_policy: HrLeaveSettings['cancellation_policy'] }
@@ -24,7 +27,7 @@ const { draft: approvalDraft, state: approvalState, save: saveApproval, revert: 
   save: (values, { cancellation_policy, revision }) => saveSettings({ cancellation_policy, approval_mode: values.approval_mode, revision }),
   reload: () => props.reloadSettings(),
 })
-const isLocked = ({ saving, reloading, conflict }: typeof state.value) => !hydrated.value || !props.canEdit || saving || reloading || conflict
+const isLocked = ({ saving, reloading, conflict }: typeof state.value) => !hydrated.value || !editable.value || saving || reloading || conflict
 const locked = computed(() => isLocked(state.value))
 const approvalLocked = computed(() => isLocked(approvalState.value))
 const options = computed(() => [
@@ -37,22 +40,22 @@ const approvalOptions = computed(() => [
   { value: 'hr_only', label: t('hr.leaveSettings.hrOnly'), description: t('hr.leaveSettings.hrOnlyHint') },
 ])
 async function submit() {
-  if (!hydrated.value || !props.canEdit) return
+  if (!hydrated.value || !editable.value) return
   await save()
 }
 async function submitApproval() {
-  if (!hydrated.value || !props.canEdit) return
+  if (!hydrated.value || !editable.value) return
   await saveApproval()
 }
 </script>
 
 <template>
-  <SharedSettingsCard id="leave-policy" v-bind="state" :title="t('hr.leaveSettings.title')" :description="t('hr.leaveSettings.hint')" :can-edit="canEdit" @save="submit" @revert="revert" @reload="reload">
+  <SharedSettingsCard id="leave-policy" v-bind="state" :title="t('hr.leaveSettings.title')" :description="supportReason ?? t('hr.leaveSettings.hint')" :can-edit="editable" @save="submit" @revert="revert" @reload="reload">
     <SharedSettingRow id="leave-cancellation-policy" stacked :label="t('hr.leaveSettings.reference')" :description="t('hr.leaveSettings.defaultHint')">
       <SharedOptionCards v-model="draft.cancellation_policy" :options="options" :label="t('hr.leaveSettings.reference')" :disabled="locked" />
     </SharedSettingRow>
   </SharedSettingsCard>
-  <SharedSettingsCard id="leave-approval-mode" v-bind="approvalState" :title="t('hr.leaveSettings.approvalTitle')" :description="t('hr.leaveSettings.approvalHint')" :can-edit="canEdit" @save="submitApproval" @revert="revertApproval" @reload="reloadApproval">
+  <SharedSettingsCard id="leave-approval-mode" v-bind="approvalState" :title="t('hr.leaveSettings.approvalTitle')" :description="supportReason ?? t('hr.leaveSettings.approvalHint')" :can-edit="editable" @save="submitApproval" @revert="revertApproval" @reload="reloadApproval">
     <SharedSettingRow id="leave-approval-path" stacked :label="t('hr.leaveSettings.approvalReference')">
       <SharedOptionCards v-model="approvalDraft.approval_mode" :options="approvalOptions" :label="t('hr.leaveSettings.approvalReference')" :disabled="approvalLocked" />
     </SharedSettingRow>

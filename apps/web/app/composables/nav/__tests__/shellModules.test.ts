@@ -151,7 +151,7 @@ describe('contextual module links', () => {
     expect(contextLinksForModule('settings', employee)).toEqual([])
     const ids = (identity: typeof admin, path?: string) => contextLinksForModule('settings', identity, path).map(link => link.id)
     expect(ids(admin)).toEqual(['settings-company', 'settings-team'])
-    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'users', 'roles', 'access-policy', 'access-log'])
+    expect(ids(admin, '/settings/team/roles/3')).toEqual(['settings-company', 'settings-team', 'users', 'roles', 'access-policy', 'support-access', 'access-log'])
     expect(ids(admin, '/settings/company')).toEqual(['settings-company', 'settings-team', 'branding'])
     expect(ids({ ...admin, capabilities: [...admin.capabilities, 'settings.company.read'] }, '/settings/company#contact')).toEqual(['settings-company', 'settings-team', 'profile', 'address', 'contact', 'tax', 'branding'])
     const taxSection = { capabilities: ['settings.company.read'], platform: { readable_features: ['company_tax.enabled'], writable_features: ['company_tax.enabled'] } }

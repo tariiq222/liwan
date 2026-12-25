@@ -20,6 +20,7 @@ COLUMNS = {
         'liwan_branch_access_mode',
         'liwan_self_grant_policy',
         'liwan_setup_closed_at',
+        'liwan_support_approval_settings',
         'liwan_vat_registered',
         'name',
         'paperformat_id',
