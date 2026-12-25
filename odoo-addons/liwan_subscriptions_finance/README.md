@@ -160,9 +160,10 @@ The pause of the grace ends with the billed period at the latest; the pause of a
   paused, 5 or 7. The customer is told that the service stopped in either case. A settlement in 4 to 7 lifts the suspension.
 - **ENDING.** The timer ends a suspended subscription only when its days are over and no uncollected cheque covers the invoice,
   even one past its date: the suspension days and their notices run on, the end alone waits. A cheque collected meanwhile
-  settles as in its row; when it is gone after the last day, the next run ends the subscription. The end also waits while a
-  touched `P` has no invoice (voided and not reissued), because an ended subscription is never invoiced; the seller gets the
-  `await_invoice` alert each day of that wait. After the reissue, when the suspension days are over, the next run ends the
+  settles as in its row; when it is gone after the last day, the next run ends the subscription. The end also waits while the
+  invoice of a touched `P` is still to come (voided and not reissued yet), because an ended subscription is never invoiced; the seller
+  gets the `await_invoice` alert each day of that wait. With nothing to bill, or without Finance, none comes and the end does not
+  wait. After the reissue, when the suspension days are over, the next run ends the
   subscription and keeps the invoice, unless a cheque covers it. The seller's own end and a refund end it at once. Ending keeps
   the open invoice of a touched `P` as a receivable: `P` was served on the cheque, so money that settles it after the end is settled
   money. The charge is `paid`, nothing is due for refund and the seller is told (`owed_invoice_paid`). Money beyond that invoice, the

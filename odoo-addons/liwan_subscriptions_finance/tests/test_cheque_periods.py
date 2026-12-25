@@ -10,6 +10,8 @@ from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from .test_cheque_pause import PauseCase
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_subscriptions.models import gate
 from odoo.addons.liwan_subscriptions.tests.common import period_json, refusal_json
 
 FIRST, SECOND, THIRD, FOURTH = (0, 30), (31, 60), (61, 91), (92, 121)
@@ -426,6 +428,25 @@ class TestEnding(PeriodCase):
                 self.go_to(50)
                 self.assertEqual(reissued.state, 'posted')
                 self.assertEqual(self.seller_alerts(subscription), [47, 48])
+
+    def test_a_touched_period_no_invoice_can_come_for_ends_with_its_days(self):
+        for why in ('nothing to bill', 'finance off'):
+            with self.subTest(why=why):
+                self.today = self.START
+                set_probe_feature(self, key='finance.enabled', enabled=True)
+                subscription, invoice = self.suspended_touched()
+                with self.finance_refuses():
+                    invoice.button_cancel()
+                    if why == 'finance off':
+                        set_probe_feature(self, key='finance.enabled', enabled=False)
+                    else:
+                        with gate.opened('liwan.subscription.line'):
+                            subscription.line_ids.write({'unit_price': 0.0})
+                    self.go_to(46)
+                    self.assert_suspension_ends(subscription, 46)
+                    self.go_to(47)
+                self.assert_ended(subscription)
+                self.assertEqual(self.seller_alerts(subscription), [])
 
     def test_an_untouched_period_without_an_invoice_ends_as_before(self):
         subscription, invoice = self.suspended_untouched()

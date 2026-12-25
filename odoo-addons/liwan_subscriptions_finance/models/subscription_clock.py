@@ -102,17 +102,22 @@ class LiwanSubscription(models.Model):
 
     def _liwan_timer_decision(self, today):
         """A suspension whose days are over does not end yet while an uncollected cheque covers the invoice, past its date or
-        not, nor while a touched period has no invoice (the seller is alerted: an ended subscription is never invoiced). A user
-        who may not read the settlement leaves the end to the hourly run."""
+        not, nor while the invoice of a touched period is still to come (the seller is alerted: an ended subscription is never
+        invoiced). A user who may not read the settlement leaves the end to the hourly run."""
         decision = super()._liwan_timer_decision(today)
         if decision != END_SUSPENSION:
             return decision
         charge = self._liwan_unsettled_charge()
         invoice = self._liwan_charge_invoice(charge)
         if not invoice:
-            return AWAIT_INVOICE if charge.liwan_clock_resumes_on else decision
+            return AWAIT_INVOICE if charge.liwan_clock_resumes_on and self._liwan_invoice_to_come(today) else decision
         cheques = invoice._liwan_covering_cheques()
         return None if cheques is None or cheques else decision
+
+    def _liwan_invoice_to_come(self, today):
+        """Whether the hourly run can still invoice the due period: Finance is linked and there is something to bill."""
+        due = self._liwan_expected_period(strict=False) and self._liwan_due_charge(today)
+        return bool(due) and due['amount'] > 0 and self._liwan_invoicing_linked()
 
     def _liwan_bills_past_period(self, charge):
         """A touched period is billed as itself however late it is settled."""
