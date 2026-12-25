@@ -1316,45 +1316,39 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       expect(looks).toBe(1) // a deleted request is not looked at again
     })
 
-    it('defers and alerts while a copy remains, sends no mail, and finishes once it is gone', async () => {
-      const cases: [Record<string, unknown>, string][] = [
-        [{ verdict: 'ok', fenced: false, checks: { marker: 'match' } }, 'database_still_present'],
-        [{ verdict: 'refused', code: 'database_fence_unproven', fenced: true }, 'database_still_present'],
-        [{ verdict: 'absent', remaining: ['release_snapshot'] }, 'database_still_present'],
-        [{ verdict: 'absent', remaining: ['filestore_pre', 'release_snapshot'] }, 'database_still_present'],
-        ...['filestore', 'filestore_pre', 'filestore_failed', 'restore_work', 'release_work', 'a_later_kind'].map((word): [Record<string, unknown>, string] => [{ verdict: 'absent', remaining: [word] }, 'files_still_present']),
-      ]
-      for (const [answer, code] of cases) {
-        const f = await fixture()
-        effects = new FakeEffects()
-        effects.finalAnswers = [answer]
+    it.each<[Record<string, unknown>, string]>([
+      [{ verdict: 'ok', fenced: false, checks: { marker: 'match' } }, 'database_still_present'],
+      [{ verdict: 'refused', code: 'database_fence_unproven', fenced: true }, 'database_still_present'],
+      [{ verdict: 'absent', remaining: ['release_snapshot'] }, 'database_still_present'],
+      [{ verdict: 'absent', remaining: ['filestore_pre', 'release_snapshot'] }, 'database_still_present'],
+      ...['filestore', 'filestore_pre', 'filestore_failed', 'restore_work', 'release_work', 'a_later_kind'].map((word): [Record<string, unknown>, string] => [{ verdict: 'absent', remaining: [word] }, 'files_still_present']),
+    ])('defers and alerts while a copy remains, sends no mail, and finishes once it is gone: %j is %s', async (answer, code) => {
+      const f = await fixture()
+      effects.finalAnswers = [answer]
+      await run()
+      for (let look = 1; look <= 3; look++) {
+        const label = `look ${look}`
+        expect((await steps(f)).finish, label).toMatchObject({ state: 'pending', error_code: code, failures: 0, attempts: look, evidence: answer })
+        expect(await req(f), label).toMatchObject({ stuck_code: `finish:${code}` })
+        await expectNotDeleted(f)
+        await settle()
+        if (look === 3) effects.finalAnswers = []
         await run()
-        for (let look = 1; look <= 3; look++) {
-          const label = `${JSON.stringify(answer)} look ${look}`
-          expect((await steps(f)).finish, label).toMatchObject({ state: 'pending', error_code: code, failures: 0, attempts: look, evidence: answer })
-          expect(await req(f), label).toMatchObject({ stuck_code: `finish:${code}` })
-          await expectNotDeleted(f)
-          await settle()
-          if (look === 3) effects.finalAnswers = []
-          await run()
-        }
-        expect(await req(f), code).toMatchObject({ state: 'deleted', stuck_code: null })
-        await drive(2)
-        expect(await deletedMails(f)).toBe(1)
       }
+      expect(await req(f)).toMatchObject({ state: 'deleted', stuck_code: null })
+      await drive(2)
+      expect(await deletedMails(f)).toBe(1)
     })
 
-    it('sends no mail when the effect answers without the list, as a tool that looks for no copy does', async () => {
-      for (const answer of [{ verdict: 'absent' }, { verdict: 'absent', remaining: null }, { verdict: 'absent', remaining: 'none' }, { verdict: 'absent', remaining: [1] }]) {
+    it.each<Record<string, unknown>>([{ verdict: 'absent' }, { verdict: 'absent', remaining: null }, { verdict: 'absent', remaining: 'none' }, { verdict: 'absent', remaining: [1] }])(
+      'sends no mail when the effect answers without the list, as a tool that looks for no copy does: %j', async answer => {
         const f = await fixture()
-        effects = new FakeEffects()
         effects.finalAnswers = [answer]
         await run()
-        expect((await steps(f)).finish, JSON.stringify(answer)).toMatchObject({ state: 'pending', error_code: 'operation_unavailable', evidence: answer })
+        expect((await steps(f)).finish).toMatchObject({ state: 'pending', error_code: 'operation_unavailable', evidence: answer })
         expect(await req(f)).toMatchObject({ stuck_code: 'finish:operation_unavailable' })
         await expectNotDeleted(f)
-      }
-    })
+      })
 
     it('sends no mail when the final check cannot run', async () => {
       const f = await fixture()
@@ -1851,23 +1845,21 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       expect(effects.armLog.filter(c => c.startsWith('disarm:'))).toHaveLength(2)
     })
 
-    it('keeps the entry of a request that waits at any step before `finish`, and arms it again when the entry dies', async () => {
-      const waits: [string, string][] = [['drop_database', 'drop_database'], ['remove_filestore', 'remove_filestore'], ['purge_offsite', 'purge_offsite'], ['remove_side_files', 'remove_side_files']]
-      for (const [call, step] of waits) {
-        effects = new FakeEffects()
-        const f = await fixture()
-        effects.failures.set(call, Array(3).fill('crash_injected'))
-        await run(quiet); await settle(); await run(quiet)
-        expect((await steps(f))[step], step).toMatchObject({ state: 'failed', error_code: 'crash_injected' })
-        expect(effects.ledger.has(f.slug), step).toBe(true)
-        expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([])
-        effects.clock += 30 * 86_400
-        await settle(); await run(quiet)
-        expect(effects.ledger.get(f.slug)?.armedAt, step).toBe(effects.clock)
-      }
+    it.each(['drop_database', 'remove_filestore', 'purge_offsite', 'remove_side_files'])('keeps the entry of a request that waits at %s, before `finish`, and arms it again when the entry dies', async step => {
+      const f = await fixture()
+      effects.failures.set(step, Array(3).fill('crash_injected'))
+      await run(quiet); await settle(); await run(quiet)
+      expect((await steps(f))[step]).toMatchObject({ state: 'failed', error_code: 'crash_injected' })
+      expect(effects.ledger.has(f.slug)).toBe(true)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([])
+      effects.clock += 30 * 86_400
+      await settle(); await run(quiet)
+      expect(effects.ledger.get(f.slug)?.armedAt).toBe(effects.clock)
+    })
+
+    it('keeps the entry of a request that waits at `clean_registry_rows`', async () => {
       // `clean_registry_rows` asks nothing of the gate, but it is a step before `finish`: the entry stays until it is done.
       const f = await fixture()
-      effects = new FakeEffects()
       await run()
       expect((await req(f)).state).toBe('deleted')
       await pool.query("UPDATE tenant_deletion_requests SET state='deleting',deleted_at=NULL WHERE id=$1", [f.request])
