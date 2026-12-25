@@ -373,12 +373,6 @@ def rebuilding(run: dict) -> bool:
     return run.get('mode') == REBUILD_MODE
 
 
-def begun_copies(run: dict) -> list[str]:
-    """The databases ``snapshot`` began to copy without recording the copy: it journals ``access`` before it makes the first half and
-    ``snapshots`` when both are there."""
-    return [database for database in run.get('access', {}) if not run.get('snapshots', {}).get(database)]
-
-
 class FencePersistenceError(ReleaseError):
     """An ambiguous durable write is never handled as a failed release step or rolled back from memory."""
 
@@ -2047,8 +2041,7 @@ class Releaser:
             if run['snapshots'].get(database):
                 continue
             run['access'][database] = self.acl(checkout, database, item['control'])
-            self.note_stores(run, checkout, item)
-            self.save_run(run)  # before anything is made: the names of both halves follow from it (`drop_begun_copies`)
+            self.save_run(run)
             self.psql_terminating(checkout, databases.snapshot_sql(database), item)
             oid = self.database_oid(checkout, databases.snapshot_name(database), item['control'])
             if oid is None:
@@ -2066,17 +2059,6 @@ class Releaser:
                 snapshot['filestoreInode'] = inode
             run['snapshots'][database] = snapshot
             self.save_run(run)
-
-    def note_stores(self, run: dict, checkout: Path, item: dict) -> None:
-        """Where the copy of ``item`` is about to be made, for ``run.json``: a half that is not found there later was never made or is
-        gone. A run resumed on another store is refused, because what it began stays in the first one. ``cleanup`` records the stores
-        again from the copies it sees."""
-        stores = run.setdefault('stores', {})
-        cluster, _ = self.look_up_copy(checkout, item)
-        databases.require_same_cluster(cluster, stores.setdefault(CONTROL_STORE if item['control'] else TENANT_STORE, cluster))
-        if item['filestore']:
-            folder = Path(item['filestore']).parent
-            databases.require_same_store(folder.lstat().st_ino, stores.setdefault(FILESTORE_STORE, folder.lstat().st_ino), folder)
 
     def activate(self, commit: str, odoo_commit: str) -> None:
         self.adopt_odoo_config()
@@ -2543,7 +2525,7 @@ class Releaser:
         """Keep the snapshots for the grace period or drop them, then prune everything older than the previous release; the
         run is over. The choice is journaled once, so a resumed cleanup repeats it and never reverses it."""
         checkout = self.checkout(run['commit'])
-        if 'keepSnapshots' not in run or 'stores' not in run:  # nothing is dropped before the choice below is journaled
+        if 'stores' not in run:
             run['stores'] = self.copy_stores(run, checkout)
             self.save_run(run)
         if 'keepSnapshots' not in run:
@@ -2719,19 +2701,6 @@ class Releaser:
         return keep
 
     # --- rollback --------------------------------------------------------------------------------------
-    def drop_begun_copies(self, run: dict) -> None:
-        """Drop both halves of every copy ``run`` began and never recorded: the snapshot or the process failed between the first command
-        and the journal. No rollback uses one, and once the journal is gone nothing names it. ``prepare`` dropped every kept copy or
-        ended the run, so what has the name now is this run's."""
-        begun = begun_copies(run)
-        if not begun:
-            return
-        try:
-            self.drop_snapshots({**run, 'snapshots': dict.fromkeys(begun, True)}, self.pool.current.resolve())
-        except ReleaseError as error:
-            raise ReleaseError(error.reason, detail=f'{error.detail}. The run began these copies and stays unfinished until they are '
-                               f'gone; then end it with {self.ending_commands(run)}') from error
-
     def remove_capture_work(self, run: dict) -> None:
         """Remove the work folder of the run's captures and migration rehearsal, where a killed one leaves a plain dump, and only
         then the marker that says so (``mark_copies``). Nothing reads the folder once the run is over; the logs and restore records
@@ -2828,7 +2797,6 @@ class Releaser:
         work or a copy it began, or was killed there, is still unfinished and ``finish_ended`` takes it up."""
         self.remove_unfinished_copies(run)
         self.remove_capture_work(run)
-        self.drop_begun_copies(run)
         path = self.file('run.json')
         try:
             unlink_synced(path)
@@ -3004,7 +2972,7 @@ class Releaser:
                 raise ReleaseError('rollback_database_missing')
             if database in run.get('access', {}):
                 self.psql(checkout, databases.reopen_sql(database), control=control)  # a failed snapshot may leave it closed
-            return  # a liwan_pre_* without its record is not swapped in: `clear_run` drops the one this run began
+            return  # an older liwan_pre_* is not ours to swap in
         recorded = run['access'][database]
         if live != snapshot['oid']:
             if self.database_oid(checkout, snap, control) != snapshot['oid']:
@@ -3255,8 +3223,6 @@ class Releaser:
         if 'ended' in run:
             work = self.file(f'runs/{run["commit"]}/backup')
             state = f'its ending is done except for the removal of {work}, which may hold an unencrypted copy of a database'
-            if begun := begun_copies(run):
-                state += f', and of the snapshot copies it began of {", ".join(begun)}'
         elif halted is not None and run['phase'] in POST_OPEN_PHASES:  # no command writes this pair, so none ends it
             state = (f'it opened, so rollback refuses it, and {self.file("halted.json")} ({halted.get("reason", "unknown")}) stops every other '
                      'command: find out who left that file there and remove it by hand, then this command prints what ends the run')
