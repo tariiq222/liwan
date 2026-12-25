@@ -183,13 +183,22 @@ for (const kind of kinds) {
     let answer
     const f = await fixture(t, kind, { reply: (req, res) => answer(req, res) })
     const internalPage = 'odoo-internal-page'
-    for (const [status, seen, code] of [[400, 502, 'export_download_unavailable'], [401, 401, 'unauthorized'], [403, 403, 'forbidden'], [404, 404, 'not_found'], [416, 416, 'range_not_satisfiable'], [429, 429, 'rate_limited'], [500, 502, 'export_download_unavailable'], [303, 502, 'export_download_unavailable']]) {
+    for (const [status, seen, code] of [[400, 502, 'export_download_unavailable'], [401, 401, 'unauthorized'], [403, 403, 'forbidden'], [404, 404, 'not_found'], [412, 412, 'precondition_failed'], [416, 416, 'range_not_satisfiable'], [429, 429, 'rate_limited'], [500, 502, 'export_download_unavailable'], [303, 502, 'export_download_unavailable']]) {
       answer = (_req, res) => { res.writeHead(status, { 'content-type': 'text/html', 'x-odoo-trace': internalPage, location: `http://db_a/${internalPage}`, 'content-range': 'bytes */10', 'set-cookie': `session_id=${internalPage}` }); res.end(internalPage.repeat(5000)) }
       const reply = await finished(await f.open())
       assert.deepEqual([reply.status, JSON.parse(reply.body).code], [seen, code], String(status))
       assert.ok(!JSON.stringify([reply.headers, reply.body]).includes(internalPage), String(status))
       assert.equal(reply.headers['content-range'], status === 416 ? 'bytes */10' : undefined)
     }
+    // A resume of a file that was replaced: Odoo judges the condition the browser sent, and the browser learns that the file changed.
+    answer = (req, res) => { res.writeHead(req.headers['if-match'] === '"file-1"' ? 200 : 412); res.end(internalPage) }
+    for (const condition of [{ 'if-match': '"file-0"' }, { 'if-unmodified-since': 'Wed, 21 Oct 2015 07:28:00 GMT' }]) for (const method of ['GET', 'HEAD']) {
+      const reply = await finished(await f.open(DOWNLOAD, { method, headers: { range: 'bytes=2-', ...condition } }))
+      const [[name, value]] = Object.entries(condition)
+      assert.deepEqual([reply.status, f.seen.at(-1).name, f.seen.at(-1).headers[name]], [412, 'evented', value], `${method} ${name}`)
+      assert.equal(reply.body, method === 'HEAD' ? '' : '{"code":"precondition_failed","message":"The export file changed. Start the download again."}')
+    }
+    assert.equal((await finished(await f.open(DOWNLOAD, { headers: { 'if-match': '"file-1"' } }))).status, 200)
     // Odoo gone before it answered.
     answer = req => req.socket.destroy()
     assert.equal((await finished(await f.open())).status, 502)

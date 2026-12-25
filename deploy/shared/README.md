@@ -574,8 +574,9 @@ limit. Both guards therefore send it to Odoo's evented port (`LIWAN_GUARD_WS_URL
   only as its envelope, which expires after an hour while a large file may take longer. To stop a running download, disable
   the tenant or put it in maintenance.
 - **A cut connection never looks complete**, and the browser may resume with `Range` and `If-Range`.
-- **Refusals are the guard's own JSON** (`code`, `message`, `no-store`): Odoo's 401, 403, 404, 416 and 429 keep their status, and
-  anything else but 200, 206 and 304 becomes 502 `export_download_unavailable`. Nothing of Odoo's page or headers passes.
+- **Refusals are the guard's own JSON** (`code`, `message`, `no-store`): Odoo's 401, 403, 404, 412, 416 and 429 keep their status, and
+  anything else but 200, 206 and 304 becomes 502 `export_download_unavailable`. Nothing of Odoo's page or headers passes. The 412
+  `precondition_failed` answers a resume with `If-Match` or `If-Unmodified-Since` of a file that was replaced: start again.
 
 `node --test deploy/shared/export-download.test.mjs` covers both guards against loopback servers. Only a host proves a real evented
 Odoo, a file of many gigabytes over a slow line through the outer edge (that this edge honours `X-Accel-Buffering`, and the lowest

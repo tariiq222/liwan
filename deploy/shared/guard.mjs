@@ -299,6 +299,7 @@ const DOWNLOAD_REFUSALS = {
   401: { code: 'unauthorized', message: 'Sign in again to download the export.' },
   403: { code: 'forbidden', message: 'The download is not allowed.' },
   404: { code: 'not_found', message: 'The export file is not available.' },
+  412: { code: 'precondition_failed', message: 'The export file changed. Start the download again.' },
   416: { code: 'range_not_satisfiable', message: 'The requested range is outside the export file.' },
   429: { code: 'rate_limited', message: 'Too many downloads are running. Try again in a minute.' },
   502: { code: 'export_download_unavailable', message: 'The export file could not be served.' },
