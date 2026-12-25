@@ -16,7 +16,7 @@ name from being reused. See docs/operations/tenant-deletion-effects.md for the s
 
 A release keeps a copy of every workspace beside it (`deploy/release/databases.py`). The copies of this tenant go with what they
 were made from, by the names derived from `plan.database` and never from a record of the release: a copy that no record names
-goes too. `verify` lists what is left once the live database is gone.
+goes too. `verify` lists which of the kinds it knows are left once the live database is gone.
 """
 from __future__ import annotations
 
@@ -57,7 +57,9 @@ OPTIONAL_CONFIG_KEYS = frozenset({'aiEgressDir'})
 SERVICES = {'tenant': ('db', 'odoo'), 'restore': ('restore-db', 'restore-odoo')}
 FENCE_WAIT_SECONDS = 30
 # The copies of a workspace beside the live one, by the word `verify` reports each with, and how each name follows from the
-# database's. The removal and the proof both walk these tables: a new kind of copy is one row.
+# database's. The removal and the proof both walk these tables: a new kind of copy is one row. Not so the `liwan_copy_*` of
+# `deploy.restore prepare`: it is a template database, which the plain DROP of `_drop_database` cannot remove (`drop_template_script`
+# of `deploy/backup/tenant_restore.py` can). Neither table nor proof knows it: the operator's `status` and `discard --copy` do.
 DATABASE_COPIES = {'release_snapshot': release_copies.snapshot_name}
 FILESTORE_COPIES = {
     'filestore_pre': lambda database: database + release_copies.FILESTORE_SNAPSHOT_SUFFIX,
@@ -498,7 +500,8 @@ class TenantDrop:
 
         `ok` means a drop would pass its identity gate now. A refusal is returned, not raised, so a caller can log
         every fact; name and plan errors still raise because nothing can be said about a database then. `absent` comes
-        with `remaining`, the copies this host still holds (`_remaining`); only an empty list says that none is left.
+        with `remaining`, the copies of the kinds `_remaining` looks for that this host still holds; only an empty list says
+        that none of those kinds is left.
         """
         database = validate_tenant_database(self.plan)
         state = self._database_state('db', database)
@@ -514,7 +517,7 @@ class TenantDrop:
         return {'database': database, 'verdict': 'ok', 'fenced': False, 'checks': checks}
 
     def _remaining(self, database):
-        """One word for each copy of an absent workspace that is still on this host, each looked up by its exact name. What cannot
+        """One word for each kind of copy below that an absent workspace still has on this host, looked up by its exact name. What cannot
         be read raises, or for the release's work is reported as held: it never reads as nothing left."""
         try:
             entries = os.listdir(self.state_dir)

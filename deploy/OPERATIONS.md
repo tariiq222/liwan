@@ -1182,9 +1182,11 @@ A killed `prepare` or `discard` is finished by running `discard --copy` again, a
 record of a killed run still says `started`. A full disk does not stop `discard`. When the database cannot be dropped, its
 filestore stays with it.
 
-**Orphan copy.** Deleting a workspace does not remove a copy that a finished `prepare` left: the customer's data stays in it until
-`discard --copy` is run by hand. `status` shows it with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or
-`bound_to_another_database`, and `discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion.
+**Orphan copy.** Deleting a workspace does not remove what a `prepare` left, finished or killed, and does not wait for it: the customer's
+data stays in it until `discard --copy` is run by hand. So look for a copy before the deletion completes; when and why is in the
+[deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish). `status` shows an orphan
+with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or `bound_to_another_database`, and
+`discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion too.
 
 **Unproven copy.** Something with a copy's name that no readable state file and no matching database comment prove is
 refused (`copy_unproven`) and left alone, by both commands. Find out who made it before removing it by hand. While a

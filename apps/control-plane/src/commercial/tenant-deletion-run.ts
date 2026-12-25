@@ -697,7 +697,7 @@ const DATABASE_COPY_WORDS = ['release_snapshot']
 const isWordList = (value: unknown): value is string[] => Array.isArray(value) && value.every(word => typeof word === 'string')
 
 /**
- * Asks the drop effect, read-only, whether the host still holds any copy of the workspace. Null only when the database is gone and the list of copies is empty; anything
+ * Asks the drop effect, read-only, whether the host still holds a copy of the workspace of a kind the effect looks for. Null only when the database is gone and the list of copies is empty; anything
  * else is a deferral with the effect's answer. An answer without the list comes from a tool that did not look for copies.
  */
 async function remainingCopies(ctx: Ctx, row: Row): Promise<Extract<Outcome, { defer: string }> | null> {
@@ -710,7 +710,7 @@ async function remainingCopies(ctx: Ctx, row: Row): Promise<Extract<Outcome, { d
   return answer.remaining.length ? waiting('files_still_present') : null
 }
 
-/** S13: once no copy of the workspace is left on the host, the request is `deleted`, the proof is the audit event, and the confirmation mail is queued for the address on record. */
+/** S13: once none of the kinds of copy that the drop effect looks for is left on the host, the request is `deleted`, the proof is the audit event, and the confirmation mail is queued for the address on record. */
 async function finish(ctx: Ctx): Promise<Outcome> {
   const seen = await currentRow(ctx)
   if (seen.state === 'deleted') return { evidence: { resumed: true } }
@@ -905,7 +905,7 @@ const AFTER_COMMIT: [TenantDeletionStepName, string, (ctx: Ctx, info: StepInfo) 
   ['purge_offsite', 'purge the off-site prefix and verify it is empty', purgeOffsite],
   ['remove_side_files', 'remove the tenant side files', ctx => dropStage(ctx, 'remove_side_files')],
   ['clean_registry_rows', 'remove the operational rows of the tenant', cleanRegistryRows],
-  ['finish', 'prove that no copy is left, mark the request deleted and queue the final mail', finish],
+  ['finish', 'prove that no copy of the kinds the drop effect looks for is left, mark the request deleted and queue the final mail', finish],
   ['anonymise_contacts', 'remove the administrator contact from the records', anonymiseContacts],
 ]
 
