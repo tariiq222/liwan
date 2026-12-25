@@ -1093,6 +1093,15 @@ error and is never sent; for an invoice that was never accepted (no chain index)
 draft and post it again. Stock deletes the waiting document of an invoice that is cancelled or reset to draft (`account.move.button_draft`), so a document posted again is a new one stamped with the company's current environment. An invoice whose document carries another
 environment than the company's offers no `credit_note` or `debit_note` action, and `POST /invoices/<id>/credit-note` and
 `.../debit-note` answer 422 `zatca_test_document`: the note would be reported to ZATCA against an invoice it never received.
+
+**Changed buyer.** `guarded_post` also refuses, as `blocked` and before a chain index is taken, a document whose booked customer
+(`commercial_partner_id`) is no longer the customer of its contact (stock would name the present one to ZATCA), and a credit or debit note
+booked on another customer than the document it corrects, unless it was already sent without an answer. For a moved contact, undo its change and send again; a document that can return to
+draft (unpaid, open period, no chain index) can be saved on the booked customer instead, which the error names. A note is saved on the customer
+of its original document. An unanswered document (it keeps its chain index) that is blocked holds every later invoice of its journal until it is
+sent. The text is stored in Arabic, or in English where Arabic is not installed. It is a
+[local workaround over Odoo](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo).
+
 A switch to production also needs `acknowledge_responsibility: true`
 (422 `zatca_responsibility_not_acknowledged`): the
 customer, as taxpayer, owns its FATOORA portal access, OTPs, certificate revocations and the correctness of its

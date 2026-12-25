@@ -1376,6 +1376,36 @@ msgstr "المستند يتبع بيئة زاتكا أخرى ولن يُرسل �
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/models/zatca_runtime.py:0
+msgid ""
+"Booked for %(booked)s but its contact is now under %(present)s. It cannot "
+"return to draft: undo the change of the contact, then send again."
+msgstr ""
+"مسجّل على %(booked)s لكن جهة اتصاله تتبع الآن %(present)s. لا يمكن إعادته إلى "
+"مسودة: تراجع عن تغيير جهة الاتصال ثم أعد الإرسال."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/zatca_runtime.py:0
+msgid ""
+"Booked for %(booked)s, not the customer of the invoice it corrects. Reset it "
+"to draft (cancel any payment first), choose %(original)s, save and post."
+msgstr ""
+"مسجّل على %(booked)s لا على عميل الفاتورة التي يصحّحها. أعده إلى مسودة (ألغِ "
+"مدفوعاته أولًا إن وُجدت) واختر %(original)s ثم احفظ ورحّل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/zatca_runtime.py:0
+msgid ""
+"Its contact is now under %(present)s. Undo that change and send again, or, if "
+"it can return to draft, choose %(booked)s as booked, save and post."
+msgstr ""
+"جهة اتصاله تتبع الآن %(present)s. تراجع عن ذلك وأعد الإرسال، أو أعده إلى مسودة إن "
+"أمكن واختر %(booked)s، وهو العميل المسجّل عليه، ثم احفظ ورحّل."
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/controllers/finance_approval.py:0
 msgid "The approval could not be completed. No decision was saved."
 msgstr "تعذّر إتمام الموافقة. لم يُحفظ أي قرار."
