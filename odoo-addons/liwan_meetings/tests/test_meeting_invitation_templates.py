@@ -264,9 +264,13 @@ class TestMeetingInvitationTemplates(LiwanMeetingEngineCase):
                 start_datetime=start,
                 end_datetime=start + timedelta(hours=1),
             ))
-            # Act from a session whose working company is the parent company while editing the branch meeting.
+            # Act from a session whose working company is the parent company while allowed to access the branch.
             moved = start + timedelta(days=1)
-            meeting.with_user(branch_org).with_company(self.company).write({
+            parent_session = meeting.with_user(branch_org).with_context(
+                allowed_company_ids=[self.company.id, branch.id],
+            )
+            self.assertEqual(parent_session.env.company, self.company)
+            parent_session.write({
                 'start_datetime': moved,
                 'end_datetime': moved + timedelta(hours=1),
             })
