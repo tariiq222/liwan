@@ -7,6 +7,7 @@ import { lstat, open, readFile } from 'node:fs/promises'
 import { withPublicationLock, beginPublication, completePublication } from './registry-publisher.js'
 import { prepareCommercialRestorePublication, revalidateCommercialRestorePublication, type CommercialRestoreRunner } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
+import { maintenanceOpenSql } from './workspace-maintenance-read.js'
 
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1)
 const resource = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)
@@ -155,6 +156,8 @@ export async function publishRegistryMutation(pool: Pool, path: string, actor: R
     const previous = await lockedTarget(client, input.controlTenantId)
     const target = input.target
     await requireNotRetiring(client, actor, input.controlTenantId, previous, target)
+    // A workspace closed for maintenance is published by `workspace-maintenance` alone, whoever asks: its database may be half switched.
+    if ((await client.query(`SELECT 1 WHERE ${maintenanceOpenSql('$1')}`, [input.controlTenantId])).rowCount) throw new RegistryError('workspace_maintenance_open')
     if (target.enabled) await requireOnboardingPublicationAuthority(client, input.controlTenantId, actor)
     if (previous && (previous.tenantId !== target.tenantId || previous.database !== target.database || previous.filestore !== target.filestore)) throw new RegistryError('tenant_binding_immutable')
     if (target.registryRevision !== (previous?.registryRevision ?? 0) + 1) throw new RegistryError('registry_revision_conflict')

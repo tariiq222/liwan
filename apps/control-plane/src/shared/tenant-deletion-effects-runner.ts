@@ -12,7 +12,8 @@ import type { SharedRuntimeConfig } from './runtime-config.js'
 /** Refusal codes of the drop effect that may reach the ledger by name; anything else is `script_failed`. They name a check, never a value. */
 const CODE = /^[a-z][a-z0-9_]{2,63}$/
 const DROP_TIMEOUT_MS = 30 * 60 * 1000
-const HEARTBEAT_MS = 15_000
+/** How often a running deletion effect proves that the request is still this worker's. */
+export const DELETION_HEARTBEAT_MS = 15_000
 const OFFSITE_TIMEOUT_MS = 60 * 60 * 1000
 const RELAY_TIMEOUT_MS = 15_000
 const RELAY_TOKEN_MIN_BYTES = 32
@@ -74,7 +75,7 @@ function runPermitted(input: { deps: ChannelDeps; config: Config; effect: Effect
       if (checking || failed) return
       checking = true
       input.assertOwned().catch(() => fail('deletion_lease_lost')).finally(() => { checking = false })
-    }, input.heartbeatMs ?? HEARTBEAT_MS)
+    }, input.heartbeatMs ?? DELETION_HEARTBEAT_MS)
   })
 }
 
@@ -183,7 +184,7 @@ export function createDeletionEffects(config: Config, runtime: SharedRuntimeConf
         if (checking) return
         checking = true
         assertOwned().catch(() => { lost = true; owned.abort() }).finally(() => { checking = false })
-      }, options.heartbeatMs ?? HEARTBEAT_MS)
+      }, options.heartbeatMs ?? DELETION_HEARTBEAT_MS)
       try {
         await assertOwned()
         return storageDropResponseSchema.parse(await storageDrop({ tenantId, database, requestId, signal: owned.signal }))

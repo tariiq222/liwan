@@ -31,10 +31,11 @@ export const PENDING_STATUS_SQL = `SELECT st.control_tenant_id AS tenant_id,st.s
       AND (st.status_next_at IS NULL OR st.status_next_at <= now())
     ORDER BY (st.suspension_reason IS NOT DISTINCT FROM 'vendor') DESC, st.status_next_at NULLS FIRST, st.control_tenant_id`
 
-/** The wanted and the confirmed status of one tenant, or undefined when it has nothing to push (no row, or ended). */
+/** The wanted and the confirmed status of one tenant, or undefined when it has nothing to push (no row, ended, or its route was closed since it was selected). */
 export async function statusToPush(client: Queryable, tenantId: string): Promise<StatusToPush | undefined> {
-  return (await client.query(`SELECT status AS wanted,suspension_reason AS reason,status_pushed AS pushed,suspension_reason_pushed AS pushed_reason
-    FROM entitlement_state WHERE control_tenant_id=$1 AND status<>'ended'`, [tenantId])).rows[0]
+  return (await client.query(`SELECT st.status AS wanted,st.suspension_reason AS reason,st.status_pushed AS pushed,st.suspension_reason_pushed AS pushed_reason
+    FROM entitlement_state st JOIN shared_registry_bindings b ON b.control_tenant_id=st.control_tenant_id AND b.enabled=true AND NOT b.retired
+    WHERE st.control_tenant_id=$1 AND st.status<>'ended'`, [tenantId])).rows[0]
 }
 
 /** Odoo confirmed this status and reason. */

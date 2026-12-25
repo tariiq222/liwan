@@ -58,6 +58,7 @@ const EVENTS = {
   form_rejection_suppressed: { title: 'سجل رفض دفعات البطاقة توقف لطلب واحد', plural: 'طلبات توقف سجل رفض دفعاتها', need: 'yes', collapsible: false, todo: 'تجاوز طلب واحد حدّ السجل في الساعة فلم تُكتب بقية الرفضات له. افتح صفحة العميل وراجع دفعاته عند مزود الدفع، فقد يكون أحدهم يرسل دفعات بالمفتاح العام.' },
   liwan_event_rejected: { title: 'حدث من ليوان رُفض ولم يُطبَّق', plural: 'أحداث من ليوان رُفضت', need: 'yes', collapsible: true, todo: 'راجع سبب الرفض المذكور وأصلح سببه في ليوان أو هنا. بعدها يعالج النظام الحدث من جديد عند إعادة إرساله من ليوان.' },
   billing_source_issue: { title: 'مشكلة في اشتراك قادم من ليوان تحتاج مراجعة', plural: 'مشكلات في اشتراكات ليوان', need: 'yes', collapsible: true, todo: 'افتح قائمة المشكلات المفتوحة لمصدر الفوترة وأصلح سبب المشكلة. تُغلق المشكلة وحدها عند زوال سببها.' },
+  workspace_maintenance_open: { title: 'مساحة عميل ما زالت مغلقة للصيانة', plural: 'مساحات مغلقة للصيانة', need: 'yes', collapsible: false, todo: 'أكمل التبديل أو افتح المساحة بالأمر workspace-maintenance مع الخيار --off. ما دامت مغلقة لا يدخلها أحد، والطلبات المدفوعة تنتظر دون استرداد.' },
   attention: { title: 'يحتاج انتباهك', plural: 'بنود تحتاج انتباهك', need: 'yes', collapsible: true, todo: 'افتح قائمة الانتباه في لوحة التحكم.' },
 } as const satisfies Record<string, { title: string; plural: string; need: Need; collapsible: boolean; todo: string }>
 export type AlertEvent = keyof typeof EVENTS
@@ -250,6 +251,15 @@ async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candi
     add(`trial-end:${row.id}:${new Date(row.trial_ended_at).getTime()}`, free ? 'trial_free_base' : 'trial_converted', row,
       { lines: row.trial_outcome === 'kept_subset' ? ['أبقى جزءًا من الباقة ورجع الباقي إلى الباقة المجانية.'] : [] })
   }
+
+  // A workspace left closed for maintenance: told after an hour, then once for each further day. It has no lookback, because it lasts until someone opens it.
+  for (const row of (await pool.query(`SELECT m.id,m.operator,m.reason,floor(extract(epoch FROM $1::timestamptz-m.opened_at)/3600)::int AS hours,c.id AS customer_id,COALESCE(c.name,t.name) AS name,
+      (SELECT count(*)::int FROM orders o JOIN subscriptions s ON s.id=o.subscription_id WHERE s.tenant_id=t.id AND o.payment_state='paid' AND NOT o.cancelled AND o.fulfillment_state<>'applied') AS paid_waiting
+    FROM workspace_maintenance m JOIN tenants t ON t.id=m.control_tenant_id LEFT JOIN customers c ON c.tenant_id=t.id
+    WHERE m.closed_at IS NULL AND m.opened_at <= $1::timestamptz - interval '1 hour'`, [now])).rows)
+    out.push({ key: `workspace-maintenance:${row.id}:${Math.floor(row.hours / 24)}`, event: 'workspace_maintenance_open', customerId: row.customer_id, name: row.name,
+      lines: [`مغلقة منذ ${row.hours} ساعة.`, `أغلقها: ${cleanAlertText(row.operator, 80)}`, `السبب: ${cleanAlertText(row.reason, DETAIL_MAX)}`,
+        ...(row.paid_waiting ? [`طلبات مدفوعة تنتظر التسليم: ${row.paid_waiting}`] : [])] })
   return out
 }
 

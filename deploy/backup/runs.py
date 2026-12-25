@@ -3,7 +3,7 @@
 
 ``deploy.backup.schedule`` writes one small JSON file per tenant under ``<work-root>/tenant-runs/`` after its captures (the
 newest run replaces the previous one, so the record stays bounded by the tenant count) and ``status --work-root`` reads them
-back, so the growth of a tenant's capture time is visible long before it fills the hour between two runs.
+back, so the growth of a tenant's capture time is visible long before a whole run outgrows the 30 minutes between two starts.
 """
 from __future__ import annotations
 
