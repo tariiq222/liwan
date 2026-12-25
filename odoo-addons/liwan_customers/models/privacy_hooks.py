@@ -194,7 +194,7 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
     def _liwan_subject_erase(self, partners):
         """Anonymise the parties and archive and clear their bank accounts; the parties keep ``liwan_party``. The tax
         residence is cleared unless an application retains records it applies to
-        (``_liwan_subject_retained_tax_residence``)."""
+        (``_liwan_subject_retained_tax_residence``). The owner stays: it names an employee, not the customer."""
         service = self.env['liwan.customers.service']
         # The files of the customer record go through the ORM, so the storage accounting follows.
         tag_count = len(self._liwan_subject_tags(partners))

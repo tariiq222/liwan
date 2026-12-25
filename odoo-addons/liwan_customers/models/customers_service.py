@@ -21,7 +21,7 @@ DEFAULT_PHONE_COUNTRY = 'base.sa'
 NAME_MAX = 200
 EMAIL_MAX = 254
 # The identity values a caller gives for a new or an edited customer.
-IDENTITY_KEYS = frozenset({'name', 'phone', 'email', 'is_company', 'parent_id'})
+IDENTITY_KEYS = frozenset({'name', 'phone', 'email', 'is_company', 'parent_id', 'owner_id'})
 # The texts of a commercial party's documents: ``{wire key: (res.partner field, max length)}``.
 DOCUMENT_TEXTS = {
     'external_ref': ('ref', 64),
@@ -46,6 +46,8 @@ DOCUMENT_KEYS = (*DOCUMENT_TEXTS, ADDRESS_KEY, LOGO_FIELD)
 # ``{key: value}``.
 CUSTOMER_KEYS = IDENTITY_KEYS | {'properties'} | set(DOCUMENT_KEYS)
 ORDER = 'name, id'
+# Stock mails the new responsible user a link into the Odoo client, which LiwanOS closes.
+QUIET = {'mail_auto_subscribe_no_notify': True}
 # Adoption moves a legacy phone that does not validate into the partner's internal note, where staff still read it.
 LEGACY_PHONE_NOTE = Markup('<p>Legacy phone, not a valid number: %s</p>')
 
@@ -297,12 +299,12 @@ class LiwanCustomersService(models.AbstractModel):
     @api.model
     def _liwan_create(self, values):
         """A new party from ``values`` (``name`` required; ``phone``, ``email``, ``is_company``, ``parent_id``,
-        ``properties``)."""
+        ``owner_id``, ``properties``)."""
         company = self._liwan_new_company()
         vals = self._liwan_identity_values(values, required=True, company=company)
         vals.update(liwan_party=True, company_id=company.id)
         with marked(self.env, {PARTY_CREATE_MARKER: [self.env.uid]}):
-            return self.env['res.partner'].create(vals)
+            return self.env['res.partner'].with_context(**QUIET).create(vals).with_env(self.env)
 
     @api.model
     def _liwan_check_party_kind(self, values):
@@ -367,7 +369,7 @@ class LiwanCustomersService(models.AbstractModel):
     @api.model
     def _liwan_write(self, customer, vals):
         with marked(self.env, {PARTY_MARKER: customer.ids}):
-            customer.write(vals)
+            customer.with_context(**QUIET).write(vals)
 
     @api.model
     def _liwan_identity_values(self, values, required, company, customer=None):
@@ -398,6 +400,9 @@ class LiwanCustomersService(models.AbstractModel):
         if 'parent_id' in values:
             parent_id = values['parent_id']
             vals['parent_id'] = False if parent_id is None else self._liwan_parent(parent_id, company, customer).id
+        if 'owner_id' in values:
+            owner_id = values['owner_id']
+            vals['user_id'] = False if owner_id is None else self._liwan_owner(owner_id).id
         if 'properties' in values:
             vals[PROPERTIES_FIELD] = self._liwan_property_values(values['properties'], customer)
         vals.update(self._liwan_document_values(values, company, customer))
@@ -558,6 +563,20 @@ class LiwanCustomersService(models.AbstractModel):
         if parent.company_id and parent.company_id != company:
             _refuse_invalid('parent_id', 'the parent must be shared with the customer')
         return parent
+
+    @api.model
+    def _liwan_owner(self, owner_id):
+        """The employee responsible for a customer is someone the people picker offers in the working company: an active
+        internal user of it who is not vendor support. 422 ``invalid`` on ``owner_id`` otherwise. The population is
+        spelled out here because ``liwan_directory`` is a service of the same layer (R4)."""
+        support = self.env['liwan.access.service']._liwan_vendor_support_users()
+        owner = self.env['res.users'].search([
+            ('id', '=', owner_id), ('id', 'not in', support.ids), ('active', '=', True), ('share', '=', False),
+            ('company_ids', 'in', self.env.company.ids),
+        ])
+        if not owner:
+            _refuse_invalid('owner_id', 'the owner must be an active employee of the working company')
+        return owner
 
     # ---- migrations ----
 

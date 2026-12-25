@@ -25,6 +25,9 @@ from odoo.addons.liwan_customers.serializers.customer import (
 SERVICE = 'liwan.customers.service'
 FEATURE_HOOK = '_liwan_customers_feature_keys'
 FEATURE_KEYS = ('registry:liwan.customers.service',)
+# The one tracked field of a customer that is no personal data: an erase leaves the tracked names, phones, emails and tax
+# numbers in the chatter, so none of them may join it.
+HISTORY_FIELDS = ('user_id',)
 
 
 class CustomersController(http.Controller):
@@ -80,6 +83,16 @@ class CustomersController(http.Controller):
     @requires_capability(CUSTOMERS_READ)
     def get_customer(self, customer_id, **_):
         return dump_customer(request.env['liwan.customers.service']._liwan_customer(customer_id, include_archived=True))
+
+    @http.route('/api/v1/customers/<int:customer_id>/history', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_registered_feature(SERVICE, FEATURE_HOOK, keys=FEATURE_KEYS, operation='read', match='any')
+    @requires_capability(CUSTOMERS_READ)
+    def list_history(self, customer_id, **_):
+        """The changes of who is responsible for the customer, newest first."""
+        customer = request.env['liwan.customers.service']._liwan_customer(customer_id, include_archived=True)
+        limit, offset = parse_page(request.httprequest.args)
+        return request.env['liwan.tracking.history']._liwan_history(customer, HISTORY_FIELDS, limit, offset)
 
     @http.route('/api/v1/customers', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

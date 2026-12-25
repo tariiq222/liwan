@@ -32,6 +32,7 @@ COLUMNS = {
         'liwan_non_resident',
         'ref',
         'liwan_legal_name',
+        'user_id',
     ),
     'customer_bank_accounts': (
         'id',

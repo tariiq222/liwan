@@ -12,6 +12,7 @@ PICK = f'{CUSTOMERS}/pick'
 SETTINGS = f'{CUSTOMERS}/settings'
 EXPORT = f'{CUSTOMERS}/export'
 COUNTRIES = f'{SETTINGS}/countries'
+NOT_FOUND = 999999999
 # A core capability that stands for an application's pick capability: it has nothing to do with customers.
 PICK_PROBE = 'access.roles.read'
 PHONE_LOCAL = '0501234567'

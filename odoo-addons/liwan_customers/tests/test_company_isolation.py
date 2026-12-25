@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Company isolation of the customer record and export routes under branch sharing.
+"""Company isolation of the customer record, history and export routes under branch sharing.
 
-``GET /api/v1/customers/<id>`` and ``GET /api/v1/customers/export`` are the GET record routes. Under establishment sharing a customer has no
-company and is shared on purpose (test_customers_routes.py); under branch sharing it belongs to its branch.
+``GET /api/v1/customers/<id>``, its ``/history`` and ``GET /api/v1/customers/export`` are the GET record routes. Under
+establishment sharing a customer has no company and is shared on purpose (test_customers_routes.py); under branch sharing
+it belongs to its branch.
 """
 import csv
 import io
@@ -18,8 +19,9 @@ from odoo.addons.liwan_api.tests.common import (
     set_probe_feature,
 )
 
-EXPECTED_GET_RECORD_ROUTES = 2
+EXPECTED_GET_RECORD_ROUTES = 3
 DETAIL = '/api/v1/customers/{}'
+HISTORY = f'{DETAIL}/history'
 EXPORT = '/api/v1/customers/export'
 # The descendants each company's session may see besides its own records.
 DESCENDANTS = {'p': {'p1', 'p2'}, 'p1': set(), 'p2': set(), 'c': set()}
@@ -49,16 +51,22 @@ class TestCustomersCompanyIsolation(CompanyIsolationCase):
         register_probe_feature(self)
         set_probe_feature(self)
 
-    def test_customer_detail_matrix(self):
+    def assert_record_route_matrix(self, route):
         for current, company in self.by_tag.items():
             self.assertEqual(self.customers[current].company_id, company)
             self.env_in(company)
-            self.assertVisible(DETAIL.format(self.customers[current].id))
+            self.assertVisible(route.format(self.customers[current].id))
             for tag, customer in self.customers.items():
                 if tag == current or tag in DESCENDANTS[current]:
                     continue
                 with self.subTest(current=current, hidden=tag):
-                    self.assertHiddenEveryWay('GET', DETAIL.format(customer.id), self.by_tag[tag].id)
+                    self.assertHiddenEveryWay('GET', route.format(customer.id), self.by_tag[tag].id)
+
+    def test_customer_detail_matrix(self):
+        self.assert_record_route_matrix(DETAIL)
+
+    def test_customer_history_matrix(self):
+        self.assert_record_route_matrix(HISTORY)
 
     def test_export_never_includes_another_company(self):
         for current, company in self.by_tag.items():
@@ -71,7 +79,10 @@ class TestCustomersCompanyIsolation(CompanyIsolationCase):
                     self.assertNotIn(f'Isolated {tag}', names, f'{tag} leaked into {current}')
 
 
-cover_isolation_routes(('/api/v1/customers/<int:customer_id>', EXPORT), 'liwan_customers/tests/test_company_isolation.py')
+cover_isolation_routes(
+    ('/api/v1/customers/<int:customer_id>', '/api/v1/customers/<int:customer_id>/history', EXPORT),
+    'liwan_customers/tests/test_company_isolation.py',
+)
 
 
 @tagged('post_install', '-at_install', 'liwan')

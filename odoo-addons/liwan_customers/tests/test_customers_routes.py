@@ -3,6 +3,7 @@
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
+from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_customers.models.res_partner import PARTY_MARKER
@@ -11,13 +12,12 @@ from odoo.addons.liwan_customers.tests.common import (
     COUNTRIES,
     CUSTOMERS,
     EXPORT,
+    NOT_FOUND,
     PHONE_E164,
     PHONE_LOCAL,
     SETTINGS,
     CustomersCase,
 )
-
-NOT_FOUND = 999999999
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -95,8 +95,8 @@ class TestCustomersRoutes(CustomersCase):
         contact = self.created({'name': 'House contact', 'parent_id': company['id'], 'phone': '0551234567'})
         self.assertEqual(contact, {
             'id': contact['id'], 'name': 'House contact', 'erased': False, 'phone': '+966551234567', 'email': None,
-            'is_company': False, 'parent': {'id': company['id'], 'name': 'Trading house'}, 'active': True,
-            'company': None, 'external_ref': None, 'legal_name': None, 'tax_number': None,
+            'is_company': False, 'parent': {'id': company['id'], 'name': 'Trading house'}, 'owner': None, 'active': True,
+            'created_at': iso(self.env['res.partner'].browse(contact['id']).create_date), 'company': None, 'external_ref': None, 'legal_name': None, 'tax_number': None,
             'commercial_registration': None,
             'address': {'street': None, 'street2': None, 'city': None, 'zip': None, 'country': None},
             'has_logo': False, 'properties': [],
@@ -185,7 +185,8 @@ class TestCustomersRoutes(CustomersCase):
         customer = self.env['liwan.customers.service']._liwan_create({'name': 'Gated', 'phone': PHONE_LOCAL})
         detail = f'{CUSTOMERS}/{customer.id}'
         calls = (
-            ('GET', CUSTOMERS, None), ('GET', detail, None), ('POST', CUSTOMERS, {'name': 'X'}),
+            ('GET', CUSTOMERS, None), ('GET', detail, None), ('GET', f'{detail}/history', None),
+            ('POST', CUSTOMERS, {'name': 'X'}),
             ('PATCH', detail, {'name': 'X'}), ('POST', f'{detail}/archive', None), ('POST', f'{detail}/restore', None),
             ('GET', SETTINGS, None), ('PATCH', SETTINGS, {'sharing': 'branch', 'revision': 1}),
             ('GET', EXPORT, None), ('GET', COUNTRIES, None), ('GET', f'{CANDIDATES}?phone={PHONE_LOCAL}', None),
@@ -203,7 +204,7 @@ class TestCustomersRoutes(CustomersCase):
     def test_each_route_is_closed_without_a_registered_feature(self):
         self.patch(type(self.env['liwan.customers.service']), '_liwan_customers_feature_keys', lambda model: ())
         self.sign_in('wc_root_admin')
-        for method, path in (('GET', CUSTOMERS), ('GET', f'{CUSTOMERS}/1'), ('POST', CUSTOMERS),
+        for method, path in (('GET', CUSTOMERS), ('GET', f'{CUSTOMERS}/1'), ('GET', f'{CUSTOMERS}/1/history'), ('POST', CUSTOMERS),
                              ('PATCH', f'{CUSTOMERS}/1'), ('POST', f'{CUSTOMERS}/1/archive'),
                              ('POST', f'{CUSTOMERS}/1/restore'), ('GET', SETTINGS), ('PATCH', SETTINGS),
                              ('GET', EXPORT), ('GET', COUNTRIES), ('GET', f'{CANDIDATES}?phone={PHONE_LOCAL}')):

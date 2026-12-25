@@ -1,8 +1,8 @@
 # liwan_customers
 
 Shared service (rank 3) that owns the commercial party: the customer or vendor on `res.partner`. It is the only
-writer of a party's identity (`name`, `phone`, `email`, `is_company`, `parent_id`, `active`, `company_id`) and names
-no application.
+writer of a party's identity (`name`, `phone`, `email`, `is_company`, `parent_id`, `active`, `company_id`) and of its
+owner (`user_id`), and names no application.
 
 - `liwan_party` marks a party, its contacts included. A user's or a company's partner is never one.
 - `liwan_non_resident` declares the commercial party non-resident for tax (false until declared, never guessed from
@@ -32,6 +32,17 @@ no application.
   it is skipped when any member is a user's partner, a company's partner or an employee work contact (the stored
   `employee` flag of `res.partner`), or when the root's parent is no party. A phone is normalised in the partner's
   country, else the tenant's; one that does not validate is cleared and kept at the top of the internal note.
+- The owner is the employee responsible for the customer: stock `res.partner.user_id`, served as `owner` (a `PersonRef`)
+  next to `created_at` in the detail and the list. `owner_id` on create and edit sets it and null clears it; it needs
+  `customers.manage` and names an active internal user of the working company who is not vendor support, as the people
+  picker offers (`422 invalid` on `owner_id` otherwise). A contact created or moved under a company without an owner of
+  its own takes the company's (stock). The new owner gets no stock assignment mail, whose link leads into Odoo.
+- `GET /api/v1/customers/{id}/history?limit=&offset=` (`customers.read`) lists the changes of the owner, newest first, as
+  the `{items, total}` page of `liwan.tracking.history` (`liwan_api`): the author, the time and the old and new user with
+  their ids. An owner given at creation is not a change, so the first entry is the first change after it.
+- An erase keeps the owner and this history: both name employees, not the customer. It leaves what stock tracked of the
+  name, phone, email and tax number in the chatter (`chatter_history` in `not_covered`), so the route serves `user_id`
+  alone and none of those fields may join it.
 - A parent party is shared with at least everyone its contact is shared with: its company is unset or the contact's.
 - `liwan.customers.settings` is the tenant's policy: customer sharing (`establishment`, `branch`), the phone
   country, the party kinds and the custom fields. `GET /api/v1/customers/settings` is read by a holder of
@@ -86,15 +97,15 @@ no application.
   shared (`422 invalid` on `external_ref`). The service checks what the caller sees before writing, a constraint on
   `res.partner` checks every branch, and the unique index `res_partner_liwan_party_ref_unique` covers the same
   company and two shared parties under concurrent writes.
-- The list and the export also filter on `is_company=true|false` (anything else is `422 invalid`), so a form can search
-  company customers to pick a parent.
+- The list and the export also filter on `is_company=true|false`, so a form can search company customers to pick a
+  parent, and on `owner_id=<user id>|none` (`none`: nobody is responsible). Anything else is `422 invalid`.
 - `customers.enabled` is a derived key, not an entitlement: `liwan.entitlement.service` of this addon adds it to
   `_liwan_readable_features` when one key of `_liwan_customers_feature_keys()` is readable, and to
   `_liwan_writable_features` when one is writable, so `/me` tells the web client whether the routes are open and
   whether the tenant is read-only. It is in no registry, plan or catalog; the route gate is unchanged. A test that
   asserts the exact contents of those lists sees it whenever `liwan_customers` is installed.
 - `customers.export` (sensitive, depends on `customers.read`) opens `GET /api/v1/customers/export`: a CSV of the
-  parties the caller can see with the list filters (`q`, `archived`, `property.<key>`), the identity columns and one
+  parties the caller can see with the list filters (`q`, `archived`, `property.<key>`, `is_company`, `owner_id`), the identity columns and one
   column per custom field, with the formula-safe cells of `liwan_api/serializers/csv_export.py`. A result of more than
   `EXPORT_MAX_ROWS` (50 000, the one limit of every row export) is refused with `422 export_too_large` and
   `details: {rows, max_rows}`; it is counted before any row is loaded, and narrowing the filters brings it under.
