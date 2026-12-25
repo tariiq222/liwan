@@ -58,6 +58,7 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
             'provider_id': cls.paymob.id, 'payment_method_id': cls.card.id, 'payment_details': '4242',
             'partner_id': cls.customer.id, 'provider_ref': 'gateway-token-1', 'liwan_consent_at': fields.Datetime.now(),
         })
+        cls.statement = cls.env['liwan.payments.service']._liwan_statement_issue(cls.customer, cls.env.company)
 
     def chatter(self, *records):
         """How many messages the records carry, whatever their models."""
@@ -76,6 +77,7 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
             payments_hooks.ORDER_KEY: ('retain', 1), payments_hooks.ORDER_LINE_KEY: ('retain', 1),
             payments_hooks.ORDER_SIGNATURE_KEY: ('erase', 1),
             payments_hooks.TRANSACTION_KEY: ('erase', 1), payments_hooks.TOKEN_KEY: ('erase', 1),
+            payments_hooks.STATEMENT_KEY: ('erase', 1),
         }
         self.assertEqual({key: (items[key]['action'], items[key]['count']) for key in expected}, expected)
         self.assertTrue(all(items[key]['complete'] and items[key]['owner'] == 'liwan_payments_customers' for key in expected))
@@ -87,6 +89,35 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
         self.assertEqual((len(orders) - 1, orders[1][1], orders[1][9]), (1, self.order.name, SIGNER))
         transactions = list(workbook['Payment transactions'].values)
         self.assertEqual((transactions[1][1], transactions[1][8]), ('PRIV-TX-1', EMAIL))
+
+    def test_the_export_names_the_statement_link_without_the_link_itself(self):
+        path = self.env['liwan.payments.service']._liwan_statement_path(self.statement)
+        content, _filename, _logged = self.service._liwan_export(self.customer.id, 'Access request')
+        workbook = openpyxl.load_workbook(io.BytesIO(content))
+        rows = list(workbook['Statement links'].values)
+        self.assertEqual(rows[1][:3], (self.statement.id, self.customer.id, self.env.company.id))
+        cells = [str(cell) for sheet in workbook for row in sheet.values for cell in row]
+        for secret in (path.rpartition('=')[2], self.statement.token_enc):
+            self.assertFalse(any(secret in cell for cell in cells))
+
+    def test_an_erase_deletes_the_statement_link(self):
+        token = self.service._liwan_erase_preview(self.customer.id)['token']
+        logged, counts = self.service._liwan_erase(self.customer.id, token, NAME, 'Request')
+        self.assertEqual((counts[payments_hooks.STATEMENT_KEY], logged.counts[payments_hooks.STATEMENT_KEY]), (1, 1))
+        self.assertFalse(self.statement.exists())
+
+    def test_an_erase_is_refused_while_the_caller_cannot_delete_the_statement_link(self):
+        self.env['ir.rule'].create({
+            'name': 'privacy test: block statement deletion',
+            'model_id': self.env['ir.model']._get_id('liwan.payments.statement'),
+            'domain_force': '[(0, "=", 1)]',
+            'perm_read': False, 'perm_write': False, 'perm_create': False, 'perm_unlink': True,
+        })
+        token = self.service._liwan_erase_preview(self.customer.id)['token']
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.service._liwan_erase(self.customer.id, token, NAME, 'Request')
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
+        self.assertEqual((self.statement.exists(), self.customer.name), (self.statement, NAME))
 
     def test_an_erase_keeps_the_order_and_the_transaction_and_clears_the_copy_and_the_token(self):
         order_before = (self.order.name, self.order.amount_total, self.order.state, self.order.partner_id.id, self.order.signed_on)

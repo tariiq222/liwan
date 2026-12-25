@@ -6,6 +6,11 @@ import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { STATUS_COLOR } from '@liwan/ui/app/utils/statusTone'
 import { ApiError } from '@/composables/useApi'
+import {
+  bookingCancelBody, bookingCancelGate, canSubmitBookingCancel, isCancelReasonRefusal, isCancelReasonRequired,
+  useAppointmentReasons,
+} from '@/composables/appointments/useAppointmentReasons'
+import { useAppointmentSettings } from '@/composables/appointments/useAppointmentSettings'
 import { useAppointmentBooking, useAppointmentBookingMutation } from '@/composables/appointments/useAppointments'
 import { appointmentAttendanceOptions, appointmentHeroTone, appointmentStateTone } from '@/utils/appointmentKpis'
 
@@ -23,7 +28,11 @@ const id = computed(() => {
 // The edit page is a child route: this page draws the record only on the record's own path, so the two do not stack.
 const isRecord = computed(() => route.path.replace(/\/+$/, '') === `/appointments/${route.params.id}`)
 const backTo = computed(() => safeReturnTo(route.query.returnTo, '/appointments', ['/appointments']))
-const booking = useAppointmentBooking(id, computed(() => hydrated.value && isRecord.value && can('appointments.bookings.read')))
+const canRead = computed(() => hydrated.value && isRecord.value && can('appointments.bookings.read'))
+const canManage = computed(() => can('appointments.bookings.manage'))
+const booking = useAppointmentBooking(id, canRead)
+const settings = useAppointmentSettings(computed(() => canRead.value && canManage.value))
+const cancelReasons = useAppointmentReasons({ kind: 'cancel', active: 'true', limit: 200 }, computed(() => canRead.value && canManage.value))
 const mutation = useAppointmentBookingMutation()
 
 const record = computed(() => booking.data.value ?? null)
@@ -44,14 +53,61 @@ const headerTags = computed<PageHeaderTag[]>(() => {
   }]
 })
 
-const canManage = computed(() => can('appointments.bookings.manage'))
 const pending = computed(() => mutation.isPending.value)
 const failure = ref<string | null>(null)
+const confirmError = ref<unknown>(null)
 type ConfirmAction =
   | { kind: 'cancel' }
   | { kind: 'confirm' }
   | { kind: 'attendance'; outcome: AppointmentAttendance }
 const confirming = ref<ConfirmAction | null>(null)
+const NO_REASON = 'none'
+const cancelReasonId = ref<number | undefined>(undefined)
+const activeCancelReasons = computed(() => cancelReasons.data.value?.items ?? [])
+const cancelReasonRequired = computed(() => isCancelReasonRequired(settings.data.value?.cancel_reason_required, activeCancelReasons.value))
+const cancelReasonItems = computed(() => {
+  const options = activeCancelReasons.value.map(reason => ({ value: String(reason.id), label: reason.name }))
+  return cancelReasonRequired.value
+    ? options
+    : [{ value: NO_REASON, label: t('appointments.record.noCancelReason') }, ...options]
+})
+const cancelReasonModel = computed<string | undefined>({
+  get: () => (cancelReasonId.value === undefined ? (cancelReasonRequired.value ? undefined : NO_REASON) : String(cancelReasonId.value)),
+  set: (value) => {
+    cancelReasonId.value = !value || value === NO_REASON ? undefined : Number(value)
+    confirmError.value = null
+  },
+})
+const cancelGate = computed(() => bookingCancelGate(
+  { data: settings.data.value, isError: settings.isError.value },
+  { data: cancelReasons.data.value, isError: cancelReasons.isError.value },
+))
+const canConfirmAction = computed(() =>
+  confirming.value?.kind !== 'cancel'
+  || (cancelGate.value === 'ready'
+    && canSubmitBookingCancel(settings.data.value?.cancel_reason_required, activeCancelReasons.value, cancelReasonId.value)),
+)
+// A refusal over the reason asks for one only while the rule just read still requires it.
+const cancelErrorText = computed(() => {
+  const cause = confirmError.value
+  if (!cause) return null
+  if (isCancelReasonRefusal(cause)) return cancelReasonRequired.value ? t('appointments.record.cancelReasonPlaceholder') : null
+  return cause instanceof Error ? cause.message : t('errors.generic')
+})
+function refetchCancelReads() {
+  void settings.refetch()
+  void cancelReasons.refetch()
+}
+function openConfirm(action: ConfirmAction) {
+  confirming.value = action
+  cancelReasonId.value = undefined
+  confirmError.value = null
+}
+function dismissConfirm() {
+  confirming.value = null
+  cancelReasonId.value = undefined
+  confirmError.value = null
+}
 const shareUrl = ref<string | null>(null)
 const shareCopied = ref(false)
 function clearShareUrl() {
@@ -92,13 +148,21 @@ async function copyBookingLink() {
 async function run(command: Parameters<typeof mutation.mutateAsync>[0]) {
   if (!hydrated.value || pending.value) return
   failure.value = null
+  confirmError.value = null
   try {
     await mutation.mutateAsync(command)
     confirming.value = null
+    cancelReasonId.value = undefined
     if (command.action === 'cancel') clearShareUrl()
     await booking.refetch()
   } catch (cause) {
-    failure.value = cause instanceof Error ? cause.message : t('errors.generic')
+    if (command.action !== 'cancel') failure.value = cause instanceof Error ? cause.message : t('errors.generic')
+    else {
+      confirmError.value = cause
+      if (!isCancelReasonRefusal(cause)) return
+      cancelReasonId.value = undefined
+      refetchCancelReads()
+    }
   }
 }
 
@@ -122,14 +186,14 @@ const primaryAction = computed<{ label: string; testId: string; onSelect: () => 
   const item = record.value
   if (!item || !canManage.value || !item.is_modifiable) return null
   if (item.state === 'scheduled') {
-    return { label: t('appointments.record.confirm'), testId: 'appointments-confirm', onSelect: () => { confirming.value = { kind: 'confirm' } } }
+    return { label: t('appointments.record.confirm'), testId: 'appointments-confirm', onSelect: () => { openConfirm({ kind: 'confirm' }) } }
   }
   const firstAttendance = attendanceOptions.value[0]
   if (firstAttendance) {
     return {
       label: t(attendanceLabels[firstAttendance]),
       testId: `appointments-attendance-${firstAttendance}`,
-      onSelect: () => { confirming.value = { kind: 'attendance', outcome: firstAttendance } },
+      onSelect: () => { openConfirm({ kind: 'attendance', outcome: firstAttendance }) },
     }
   }
   return null
@@ -145,7 +209,7 @@ const secondaryActions = computed<RowAction[]>(() => {
         label: t(attendanceLabels[outcome]),
         icon: outcome === 'no_show' ? 'i-lucide-user-x' : 'i-lucide-check-circle',
         destructive: outcome === 'no_show',
-        onSelect: () => { confirming.value = { kind: 'attendance', outcome } },
+        onSelect: () => { openConfirm({ kind: 'attendance', outcome }) },
       })
     }
     if (item.state !== 'canceled') {
@@ -168,7 +232,7 @@ const secondaryActions = computed<RowAction[]>(() => {
       label: t('appointments.record.cancel'),
       icon: 'i-lucide-calendar-x',
       destructive: true,
-      onSelect: () => { confirming.value = { kind: 'cancel' } },
+      onSelect: () => { openConfirm({ kind: 'cancel' }) },
     })
   }
   return items
@@ -191,7 +255,10 @@ const confirmCopy = computed(() => {
 function act() {
   const action = confirming.value
   if (!action || !record.value) return
-  if (action.kind === 'cancel') return void run({ action: 'cancel', id: record.value.id, body: {} })
+  if (action.kind === 'cancel') {
+    if (!canConfirmAction.value) return
+    return void run({ action: 'cancel', id: record.value.id, body: bookingCancelBody(cancelReasonId.value) })
+  }
   if (action.kind === 'confirm') return void run({ action: 'confirm', id: record.value.id })
   return void run({ action: 'attendance', id: record.value.id, body: { outcome: action.outcome } })
 }
@@ -283,11 +350,41 @@ const attendanceTone = computed(() => {
         :confirm-label="confirmCopy.label"
         :color="confirmCopy.color"
         :pending="pending"
-        :disabled="!hydrated"
+        :disabled="!hydrated || !canConfirmAction"
         data-testid="appointments-confirm-action"
         @confirm="act"
-        @cancel="confirming = null"
-      />
+        @cancel="dismissConfirm"
+      >
+        <SharedLoadingSkeleton v-if="confirming.kind === 'cancel' && cancelGate === 'loading'" :count="1" />
+        <SharedErrorState
+          v-else-if="confirming.kind === 'cancel' && cancelGate === 'error'"
+          :error="settings.error.value ?? cancelReasons.error.value"
+          @retry="refetchCancelReads"
+        />
+        <UFormField
+          v-else-if="confirming.kind === 'cancel' && activeCancelReasons.length"
+          :label="t('appointments.record.cancelReason')"
+          :required="cancelReasonRequired"
+          class="mt-3"
+        >
+          <USelect
+            v-model="cancelReasonModel"
+            :items="cancelReasonItems"
+            :placeholder="cancelReasonRequired ? t('appointments.record.cancelReasonPlaceholder') : undefined"
+            :disabled="!hydrated || pending"
+            class="w-full max-w-sm"
+            data-testid="appointments-cancel-reason-select"
+          />
+        </UFormField>
+        <p
+          v-if="confirming.kind === 'cancel' && cancelErrorText"
+          role="alert"
+          class="mt-2 text-sm font-medium text-error"
+          data-testid="appointments-cancel-error"
+        >
+          {{ cancelErrorText }}
+        </p>
+      </SharedInlineConfirm>
       <SharedRecordSection variant="panel" :title="t('appointments.record.notes')" data-testid="appointments-notes">
         <p v-if="record.notes" class="whitespace-pre-line text-sm text-default">{{ record.notes }}</p>
         <p v-else class="text-sm text-muted">{{ t('appointments.record.noNotes') }}</p>

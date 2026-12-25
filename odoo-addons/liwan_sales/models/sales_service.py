@@ -188,8 +188,10 @@ class LiwanSalesService(models.AbstractModel):
         customer = order.partner_id
         if 'customer_id' in values:
             customer = self._liwan_customer(values['customer_id'], order.company_id)
-            header['partner_id'] = customer.id
         retax = customer != order.partner_id
+        # Stock derives the addresses, price list and terms again from a written customer, the same one included.
+        if retax:
+            header['partner_id'] = customer.id
         # An edit that leaves the stored date as it is saves even after the date has passed; only a changed date is checked.
         if 'validity_date' in values and (values['validity_date'] or False) != (order.validity_date or False):
             header['validity_date'] = self._liwan_validity(values['validity_date'])

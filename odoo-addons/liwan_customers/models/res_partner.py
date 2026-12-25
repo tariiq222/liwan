@@ -34,6 +34,8 @@ REF_TAKEN = 'this external reference is already used by another customer'
 # liwan.customers.service marks the caller's uid while it creates a party: nobody else creates one.
 PARTY_CREATE_MARKER = 'liwan_customers.party_create'
 PARTY_WRITER_GROUP = 'liwan_customers.group_customers_party_writer'
+# The fields that decide which customer (commercial partner) a contact belongs to.
+CONTACT_LINK_FIELDS = frozenset({'parent_id', 'is_company'})
 # The erase of one contact clears the copies stock keeps of its company's address and tax number; with this context key the
 # write skips the sync up to the parent (it would write the parent as the caller, which the liwan_core guard refuses), and the
 # parent keeps its own values.
@@ -95,7 +97,74 @@ class ResPartner(models.Model):
                 _refuse('write', vals)
             if not all(self.mapped('liwan_party')) and self._liwan_party_writer_only('write'):
                 _refuse('write', vals)
-        return super().write(vals)
+        links = {}
+        if CONTACT_LINK_FIELDS.intersection(vals):
+            self._liwan_refuse_join_with_documents(vals)
+            links = self._liwan_contact_links()
+        result = super().write(vals)
+        former = self._liwan_former_customers(links)
+        if former:
+            self._liwan_contacts_left(former)
+        return result
+
+    def _liwan_refuse_join_with_documents(self, vals):
+        """422 ``customer_has_documents`` when writing ``vals`` makes a customer of ``self`` that owns financial documents a
+        contact of a company: its first parent, or a company under a parent that stops being one. Stock would re-book the
+        documents on the company. The message names no document: the caller may not be allowed to see any."""
+        joining = self.filtered(
+            lambda partner: partner.commercial_partner_id == partner
+            and vals.get('parent_id', partner.parent_id.id) and not vals.get('is_company', partner.is_company),
+        )
+        if joining and joining._liwan_owns_documents():
+            code = 'customer_has_documents'
+            raise LiwanAccessRule(code, self.env._(
+                'This customer has financial documents of its own, so it cannot become a contact of a company. Create a new '
+                'contact under the company instead.',
+            ))
+
+    def _liwan_owns_documents(self):
+        """Whether a customer of ``self`` (each its own commercial partner) has a financial document of its own, one made
+        with a contact under it included. A cancelled document does not count; one in a company the caller cannot read does.
+        False here: the owner of a kind of document extends it through ``super()``."""
+        return False
+
+    def _liwan_contact_links(self):
+        """``{contact: (its parent, its customer)}`` of the contacts in ``self``; a customer is its own commercial partner
+        and is left out."""
+        return {
+            partner: (partner.parent_id, partner.commercial_partner_id)
+            for partner in self if partner.commercial_partner_id != partner
+        }
+
+    @api.model
+    def _liwan_former_customers(self, links):
+        """``{contact: the customer it left}`` once the contacts of ``links`` (``_liwan_contact_links``) were written.
+
+        A contact left when its own parent or company flag changed and its customer with it; the contacts under it follow
+        it, archived ones included. One that only follows a customer that became a contact did not leave it. The followers
+        are searched elevated: stock moves the ones a record rule hides from the caller too. The keys are in the caller's
+        environment.
+        """
+        former = {
+            contact: customer for contact, (parent, customer) in links.items()
+            if contact.commercial_partner_id != customer and (contact.is_company or contact.parent_id != parent)
+        }
+        partners = self.env['res.partner'].sudo().with_context(active_test=False)
+        level = list(former)
+        while level:
+            level = partners.search([
+                ('parent_id', 'in', [contact.id for contact in level]), ('is_company', '=', False),
+                ('id', 'not in', [contact.id for contact in former]),
+            ])
+            former.update({contact.with_env(self.env): former[contact.parent_id] for contact in level})
+        return former
+
+    @api.model
+    def _liwan_contacts_left(self, former):
+        """Contacts left their customer in the write that just ended: ``former`` is ``{contact: the res.partner that was its
+        commercial partner before}``. Called once per write, in the caller's own environment, and only when a contact left.
+        The map may hold contacts the caller cannot read, so an override reads their fields with ``sudo()``.
+        Nothing here: the owner of a document that names a contact extends it through ``super()``."""
 
     def _fields_sync(self, values):
         """Stock's sync, without its two writes up to the parent when ``SKIP_UPSTREAM_SYNC`` is set: only the children

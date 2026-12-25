@@ -762,6 +762,20 @@
       "handler": "delete_attachment",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/payments/statements/{customer_id}": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "revoke_statement_link",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/project-charter/catalogs/{resource}/{item_id}": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -7350,6 +7364,20 @@
       "handler": "get_settings",
       "no_capability_reason": null
     },
+    "GET /api/v1/payments/statements/{customer_id}": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "get_statement_link",
+      "no_capability_reason": null
+    },
     "GET /api/v1/people": {
       "addon": "liwan_directory",
       "auth": "user",
@@ -7872,7 +7900,7 @@
         "payments.enabled"
       ],
       "handler": "get_invoice",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
     "GET /api/v1/public/payments/orders/{document_id}": {
       "addon": "liwan_payments",
@@ -7884,7 +7912,55 @@
         "payments.enabled"
       ],
       "handler": "get_order",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "GET /api/v1/public/payments/statements/{statement_id}": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "get_statement",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "GET /api/v1/public/payments/statements/{statement_id}/invoices": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "list_statement_invoices",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "GET /api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "get_statement_invoice",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "GET /api/v1/public/payments/statements/{statement_id}/payments": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "list_statement_payments",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
     "GET /api/v1/public/sales/quotations/{order_id}": {
       "addon": "liwan_sales",
@@ -17347,6 +17423,34 @@
       "handler": "sync_provider",
       "no_capability_reason": null
     },
+    "POST /api/v1/payments/statements/{customer_id}": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "issue_statement_link",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/payments/statements/{customer_id}/rotate": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "rotate_statement_link",
+      "no_capability_reason": null
+    },
     "POST /api/v1/pmo/change-categories": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -17881,30 +17985,6 @@
       "handler": "gateway_callback",
       "no_capability_reason": "Server-to-server gateway notification and payer return relayed by Nuxt (auth='public', type='http'): the stock provider controller verifies the gateway signature; no user and no capability exist."
     },
-    "POST /api/v1/public/payments/invoices/{document_id}/card-setups": {
-      "addon": "liwan_payments",
-      "auth": "public",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
-      "feature_keys": [
-        "payments.enabled"
-      ],
-      "handler": "begin_invoice_card",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
-    },
-    "POST /api/v1/public/payments/invoices/{document_id}/cards": {
-      "addon": "liwan_payments",
-      "auth": "public",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
-      "feature_keys": [
-        "payments.enabled"
-      ],
-      "handler": "finish_invoice_card",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
-    },
     "POST /api/v1/public/payments/invoices/{document_id}/transactions": {
       "addon": "liwan_payments",
       "auth": "public",
@@ -17915,31 +17995,7 @@
         "payments.enabled"
       ],
       "handler": "start_invoice_payment",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
-    },
-    "POST /api/v1/public/payments/orders/{document_id}/card-setups": {
-      "addon": "liwan_payments",
-      "auth": "public",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
-      "feature_keys": [
-        "payments.enabled"
-      ],
-      "handler": "begin_order_card",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
-    },
-    "POST /api/v1/public/payments/orders/{document_id}/cards": {
-      "addon": "liwan_payments",
-      "auth": "public",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
-      "feature_keys": [
-        "payments.enabled"
-      ],
-      "handler": "finish_order_card",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
     "POST /api/v1/public/payments/orders/{document_id}/transactions": {
       "addon": "liwan_payments",
@@ -17951,7 +18007,67 @@
         "payments.enabled"
       ],
       "handler": "start_order_payment",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/card-setups": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "begin_statement_card",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/cards": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "finish_statement_card",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/cards/{card_id}/remove": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "remove_statement_card",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/settlement": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "settle_statement_invoice",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/transactions": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "start_statement_payment",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
     "POST /api/v1/public/sales/quotations/{order_id}/accept": {
       "addon": "liwan_sales",

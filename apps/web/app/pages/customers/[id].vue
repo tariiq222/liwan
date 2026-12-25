@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
+import StatementLinkCard from '@/components/payments/StatementLinkCard.vue'
 import { owningListBack, recordChildTo } from '@/utils/recordListOrigin'
 import { normalizedPath } from '@/utils/routePath'
 import { ApiError } from '@/composables/useApi'
@@ -104,6 +105,8 @@ const menuActions = computed<RowAction[]>(() => {
       @cancel="confirmArchive = false; archiveError = null"
     />
     <SharedIdentityCard v-if="customer" :id="customer.id" :name="displayName" :subtitle="t(customer.is_company ? 'customers.kind.company' : 'customers.kind.person')" />
+    <!-- A contact pays through its company: only a commercial party has a statement. -->
+    <StatementLinkCard v-if="customer && !customer.parent" :key="customer.id" :customer-id="customer.id" />
     <template v-if="customer" #aside>
       <SharedPropertiesPanel :title="t('customers.record.details')">
         <SharedPropertyRow v-if="customer.phone" :label="t('customers.form.phone')"><a :href="`tel:${customer.phone}`" class="hover:underline"><bdi dir="ltr" class="tabular-nums" data-testid="customer-phone-value">{{ customer.phone }}</bdi></a></SharedPropertyRow>
