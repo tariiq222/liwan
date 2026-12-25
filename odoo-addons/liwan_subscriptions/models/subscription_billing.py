@@ -19,6 +19,7 @@ from . import gate
 from .errors import conflict, invalid
 from .periods import CYCLE_MONTHS, next_period, period_end
 from .subscription_charge import DUE
+from .subscription_log import SERVED_PERIOD_PAID
 from .subscription_timers import FEATURE
 
 # What ``_liwan_report_invoice_paid`` answers.
@@ -295,6 +296,7 @@ class LiwanSubscriptionBilling(models.Model):
         subscription._liwan_lock()
         charge.invalidate_recordset()
         if charge.settlement == 'paid' or charge.refunded_on:
+            subscription._liwan_payment_given_back()
             return ALREADY
         today = subscription._liwan_today(subscription.company_id)
         ended = subscription.status == 'ended'
@@ -317,9 +319,14 @@ class LiwanSubscriptionBilling(models.Model):
             subscription._liwan_notify('double_payment', today, step=charge.id)
             return APPLIED
         if ended:
+            # Judged before the stamp: money held beside this period is known already, what came on top of its invoice is not.
+            known = subscription.ended_refund_due and subscription._liwan_holds_unearned_money()
             subscription._liwan_stamp_charge(charge, 'paid')
-            subscription._liwan_log('payment', 'invoice_paid', 'invoice of a served period settled after the end', charge=charge)
+            subscription._liwan_log('payment', 'invoice_paid', detail=SERVED_PERIOD_PAID, charge=charge)
             subscription._liwan_notify('owed_invoice_paid', today, step=charge.id)
+            if not known and not self.env.context.get(PAYMENT_HANDED_OVER):
+                subscription._liwan_mark_payment_on_ended()
+            subscription._liwan_payment_given_back()
             return APPLIED
         return subscription._liwan_settle_charge(charge, 'paid', 'invoice_paid')
 
@@ -409,7 +416,7 @@ class LiwanSubscriptionBilling(models.Model):
             self._liwan_write({'delivery_failed_at': False})
 
     def _liwan_payment_given_back(self):
-        """Money no charge counts was refunded, under the lock of the caller: a refund mark with nothing left goes. Without a
+        """Money no charge counts was refunded or settled a served period, under the lock of the caller: a refund mark with nothing left goes. Without a
         mark nothing changes: clearing would also stop the clock of an ended subscription, and its 72 hours would never end
         with the notice that nothing is left to refund."""
         self.ensure_one()
@@ -450,12 +457,17 @@ class LiwanSubscriptionBilling(models.Model):
 
     def _liwan_receive_payment(self):
         """A payment was just handed to this subscription, under the lock of the caller: the invoice that waits takes what it
-        needs, and after the end all that settles no served period is late money. An arrival is told once: when it pays the invoice and no mark stood, the
-        report of that invoice marks and tells it already."""
+        needs, and after the end all that goes to no served period is late money. An arrival is told once: when it pays the invoice and no mark stood, the
+        report of that invoice marks and tells it already. One that a served period took whole is only logged."""
         self.ensure_one()
-        before = self._liwan_late_payment()
+        before, waiting = self._liwan_late_payment(), self._liwan_unsettled_charge()
+        served = self.status == 'ended' and self._liwan_served_unpaid(waiting)
         self.with_context(**{PAYMENT_HANDED_OVER: True})._liwan_apply_prepayment()
-        if self._liwan_late_payment() == before:
+        if served and not self._liwan_refund_owed_now():
+            if not waiting.settlement and waiting in self._liwan_held_payments()[1]:
+                self._liwan_log('payment', 'system', detail=SERVED_PERIOD_PAID, charge=waiting)
+            self._liwan_payment_given_back()
+        elif self._liwan_late_payment() == before:
             self._liwan_mark_payment_on_ended()
 
     def _liwan_mark_payment_on_ended(self):

@@ -214,7 +214,8 @@ mark; it does not refund (the billing bridge reads the mark).
 - **An invoice of a period settled by hand** that is paid after the end is settled money, not late money: no mark, no team notice,
   only the seller's `double_payment`. An invoice of a period that was served unpaid (`_liwan_served_unpaid()`: the bridge keeps the
   period, `_liwan_bills_past_period()`) is settled money too: the charge is `paid`, nothing is due for refund and only the seller is
-  told (`owed_invoice_paid`). What is paid beyond that invoice stays late money. When the delivery had failed
+  told (`owed_invoice_paid`). What a payment brings beyond that invoice stays late money, handed over or recorded in Finance: it is
+  marked and the team is told. When the delivery had failed
   (`_liwan_delivery_had_failed()`) the period was not delivered, so either payment is late money like any other.
 - An automatic charge captured after the end is late money too, unless its invoice is that of a period served unpaid. When its invoice was already paid another way, the
   charge stays as open credit of the customer in Finance, nothing is marked and only the seller is told (`double_payment`). Once the bridge has cancelled the invoice of the ended subscription
@@ -230,10 +231,12 @@ mark; it does not refund (the billing bridge reads the mark).
   `refund_due` is then still sent, once, for the late money the team knows of. `_liwan_refund_owed_now()` is what the notice of late money and the
   mark that comes back ask: all that is owed, without the second part while that clock runs, which announces it itself.
 - The hourly run never drops a mark: what an accountant does by hand may be undone. A refund that was recorded
-  (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left.
+  (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left, and so does late
+  money that settles a period served unpaid, or goes to its invoice as it is handed over.
 - A mark that a refund cleared comes back when money is owed again, such as a payout the bank rejected: the next hourly run
   marks it from then on and tells the team (`_liwan_restore_late_marks()`, which locks only a subscription that owes money). After a late arrival all such money is due, older money
-  too. A subscription that no payment reached after its end is never marked this way.
+  too. So does late money that a period served unpaid had taken and an accountant took off it again: its arrival is only a `payment`
+  row of the log (`SERVED_PERIOD_PAID`), which the run looks for. A subscription that no payment reached after its end is never marked this way.
 - Nothing is marked or announced when a subscription ends without a failed delivery, whatever money it still holds.
 - `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. A refund that leaves
   nothing to give back clears `refund_due_at`, and `delivery_failed_at` only when the subscription is ended: a live one that is still
@@ -295,8 +298,8 @@ who the caller is, and none uses `sudo()`.
 | `_liwan_refund_allowed()` | `{allowed, reason}` |
 | `open_payment`, `prepaid_charge_ids` | computed, empty here; the bridge that hands payments over computes whether prepaid money is open, and the charges whose invoice took some and has not given it back. Read them through `_liwan_held_payments()`, which reads them again |
 | `_liwan_apply_prepayment()` | hook, nothing here; the bridge settles the invoice of the unsettled charge with the prepaid money |
-| `_liwan_receive_payment()` | after a payment was handed over: the open invoice takes it, and after the end it is marked and told |
-| `_liwan_payment_given_back()` | after such money was refunded: drops a refund mark with nothing left |
+| `_liwan_receive_payment()` | after a payment was handed over: the open invoice takes it, and after the end what goes to no period that was served is marked and told |
+| `_liwan_payment_given_back()` | after such money was refunded or settled a period served unpaid: drops a refund mark with nothing left |
 
 No report runs the timers first and none raises for a business state; an id that is not a positive integer answers `unknown`.
 

@@ -42,6 +42,27 @@ class LiwanSubscriptionCharge(GatedMixin, models.Model):
 class LiwanSubscription(models.Model):
     _inherit = 'liwan.subscription'
 
+    # Whether what paid a period a cheque had paused brought more than its invoice asked, and the rest is still open. Computed
+    # elevated: a seller who reads no accounting is told that something is owed, nothing more.
+    liwan_paid_beyond = fields.Boolean(compute='_compute_liwan_paid_beyond', compute_sudo=True)
+
+    def _compute_liwan_paid_beyond(self):
+        for subscription in self:
+            touched = subscription.charge_ids.filtered(
+                lambda charge: charge.liwan_clock_resumes_on and charge.settlement == 'paid' and not charge.paid_on_ended,
+            )
+            invoices = self.env['account.move'].browse(touched.mapped('invoice_id')).exists()
+            subscription.liwan_paid_beyond = any(invoice._liwan_paid_beyond() for invoice in invoices)
+
+    def _liwan_held_payments(self):
+        """After the end the rest of what paid a touched period is open money too: no charge says that it arrived late, as
+        ``paid_on_ended`` says of any other period."""
+        open_payment, prepaid = super()._liwan_held_payments()
+        if self.status != 'ended' or open_payment:
+            return open_payment, prepaid
+        self.invalidate_recordset(['liwan_paid_beyond'])
+        return self.liwan_paid_beyond, prepaid
+
     def _liwan_clock_fields(self):
         """The fields of the clock that runs in this state: its last day here, and the day it runs again on the charge."""
         if self.status == 'suspended':

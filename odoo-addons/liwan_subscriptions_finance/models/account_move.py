@@ -107,6 +107,14 @@ class AccountMove(models.Model):
         self.ensure_one()
         return self.payment_state in SETTLED_STATES and any(self._liwan_money()) and not self._liwan_uncollected_cheques()
 
+    def _liwan_paid_beyond(self):
+        """Whether a payment that settled this invoice keeps money that settled nothing: part of it is open on the customer's
+        account."""
+        lines = self._liwan_money()[0].move_id.line_ids.filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted',
+        )
+        return any(line.amount_residual < 0 for line in lines)
+
     def _liwan_covering_cheques(self):
         """The uncollected cheques, past their date or not, that settled this invoice in full (a short cheque leaves it partly
         paid and covers nothing), or None when the user may not read everything that settled it."""

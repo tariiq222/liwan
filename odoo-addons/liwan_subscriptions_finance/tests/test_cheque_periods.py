@@ -623,6 +623,37 @@ class TestAfterTheEnd(PeriodCase):
             self.assert_settled(subscription)
         self.assertEqual(self.invoices_of(subscription), invoice)
 
+    def test_what_a_payment_brought_beyond_a_touched_period_is_due_and_told_only_when_it_came_after_the_end(self):
+        for by in ('cheque', 'receipt', 'before the end'):
+            with self.subTest(by=by):
+                self.today = self.START
+                subscription, invoice = self.suspended_touched()
+                asked = invoice.amount_total
+                if by == 'before the end':
+                    self.collect(self.record_cheque(invoice, asked + 500.0, day=self.today))
+                    self.assert_paid_until(subscription, FIRST[1])
+                    cheque = None
+                elif by == 'cheque':
+                    cheque = self.record_cheque(invoice, asked + 500.0, day=self.today)
+                subscription.with_user(self.manager)._liwan_end('the customer left')
+                if by == 'cheque':
+                    self.collect(cheque)
+                elif by == 'receipt':
+                    receipt = self.env['account.payment'].create({
+                        'payment_type': 'inbound', 'partner_type': 'customer', 'partner_id': invoice.partner_id.id,
+                        'date': self.today, 'amount': asked + 500.0, 'journal_id': self.bank.id,
+                    })
+                    receipt.action_post()
+                    (self.receivable(invoice) | self.receivable(receipt.move_id)).reconcile()
+                    self.env.invalidate_all()
+                self.go_to(18)
+                late = by != 'before the end'
+                self.assertEqual(subscription.charge_ids.paid_on_ended, False)
+                self.assertEqual((bool(subscription.refund_due_at), self.told_of_payment(subscription)), (late, (int(late), int(late))))
+                self.assertEqual(subscription._liwan_refund_allowed()['allowed'], late)
+                # The manager reads no accounting: the answer is the same and nobody is refused.
+                self.assertEqual(subscription.with_user(self.manager)._liwan_refund_allowed()['allowed'], late)
+
     def test_a_replaced_cheque_paid_back_later_leaves_no_mark(self):
         subscription, invoice, cheque = self.ended_with_cheque()
         self.today = self.on_day(20)

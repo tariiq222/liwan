@@ -664,8 +664,7 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.assertEqual((subscription._liwan_refund_allowed(), order.liwan_refund_due_amount), (ALLOWED, 0.0))
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
+class BilledDealMoves(LateCaptureMoves, FinanceDealCase):
 
     def billed_with_open_checkout(self, amount, delivery_failed=False):
         """``(order, subscription, tx, bill)``: the first bill of 345 is open when the subscription ends."""
@@ -686,6 +685,10 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
         }, expect=201)
         self.ask(self.accountant, 'POST', f"/api/v1/finance/payments/{payment['id']}/allocate", {'invoice_ids': bill.ids})
         self.env.invalidate_all()
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestPaymentOnEndedWithFinance(BilledDealMoves):
 
     def credited(self, order, bill, amount):
         """A posted credit of ``amount`` to the customer, allocated to ``bill``."""
@@ -1057,3 +1060,124 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
         self.env.invalidate_all()
         self.assertEqual(order.liwan_refund_due_amount, 0.0)
         self.refund_in_sales(order, 345.0, expect=422)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestPaymentOfAServedPeriod(BilledDealMoves):
+    """Late payments of the real checkouts of a deal whose first bill of 345 a cheque had covered in its grace: the period was
+    served, so what settles it is not owed back, and what is open is."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env['liwan.finance.settings']._liwan_ensure(cls.company).module_cheques = True
+        cls.cheques = cls.env['account.journal']._liwan_setup_cheque_journal()
+
+    def record_cheque(self, bill):
+        cheque = self.env['account.payment'].create({
+            'payment_type': 'inbound', 'partner_type': 'customer', 'partner_id': bill.partner_id.id, 'date': self.today,
+            'amount': bill.amount_residual, 'journal_id': self.cheques.id,
+            'payment_method_line_id': self.cheques.inbound_payment_method_line_ids.filtered(lambda line: line.code == 'manual')[:1].id,
+            'liwan_is_cheque': True, 'liwan_cheque_number': f'CH-{bill.id}', 'liwan_cheque_bank_name': 'Drawer Bank',
+        })
+        cheque.action_post()
+        (cheque.move_id | bill).line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable').reconcile()
+        self.env.invalidate_all()
+        return cheque
+
+    def bounce(self, cheque):
+        cheque._liwan_bounce_cheque(self.today, 'Returned')
+        self.env.invalidate_all()
+
+    def served(self, *amounts, cheque_stays=False):
+        """``(order, subscription, checkouts, bill, cheque)``: the subscription ended while the bill was open, or while the cheque
+        still covered it; the customer had opened a checkout of each of ``amounts``."""
+        self.today, self.moment = self.START, self.MOMENT
+        order, subscription, first = self.confirmed_with_open_checkout(amounts[0], lines=[self.deal_line(self.seats, 3, 115.0)])
+        checkouts = [first, *(self.checkout(order, amount) for amount in amounts[1:])]
+        _subscription, bill = self.first_bill(order)
+        cheque = self.record_cheque(bill)
+        self.assertTrue(subscription.charge_ids.liwan_clock_resumes_on)
+        if not cheque_stays:
+            self.bounce(cheque)
+        self.end_by_route(subscription)
+        self.assertEqual((bill.state, bill.amount_residual), ('posted', 0.0 if cheque_stays else 345.0))
+        return order, subscription, checkouts, bill, cheque
+
+    def allocation(self, tx, action, **body):
+        self.ask(self.accountant, 'POST', f'/api/v1/finance/payments/{tx.payment_id.id}/{action}', body)
+        self.env.invalidate_all()
+
+    def told_owed(self, subscription):
+        """How often the seller was told that the invoice the subscription still owed was paid."""
+        return self.env['liwan.subscription.notice'].search_count([
+            ('subscription_id', '=', subscription.id), ('kind', '=', 'owed_invoice_paid'), ('audience', '=', 'seller'),
+        ])
+
+    def test_late_money_taken_off_the_served_period_again_is_due_and_offered_in_sales(self):
+        for amount, settles in ((345.0, 1), (172.5, 0)):
+            for paid_in_cash in (False, True):
+                with self.subTest(amount=amount, paid_in_cash=paid_in_cash):
+                    order, subscription, [tx], bill, _cheque = self.served(amount)
+                    self.capture(tx, 1)
+                    self.hourly_run(2)
+                    self.assertEqual(bill.amount_residual, 345.0 - amount)
+                    self.assert_nothing_due(order, subscription)
+                    self.assertEqual((self.arrivals(subscription), self.told_owed(subscription)), (0, settles))
+                    self.allocation(tx, 'unallocate')
+                    self.moment = self.MOMENT + timedelta(hours=3)
+                    if paid_in_cash:
+                        self.receipt(order, bill, 345.0)
+                    self.hourly_run(3)
+                    self.assert_due(order, subscription, self.moment, amount)
+                    self.hourly_run(4)
+                    self.assert_due(order, subscription, self.MOMENT + timedelta(hours=3), amount)
+                    self.refund_in_sales(order, amount)
+                    self.hourly_run(5)
+                    self.assert_nothing_due(order, subscription, notices=1)
+
+    def test_a_mark_goes_when_the_money_it_stands_for_settles_the_served_period(self):
+        order, subscription, [tx], bill, cheque = self.served(345.0, cheque_stays=True)
+        since = self.capture(tx, 1)
+        self.assert_due(order, subscription, since, 345.0)
+        self.bounce(cheque)
+        self.allocation(tx, 'allocate', invoice_ids=bill.ids)
+        self.assertEqual((bill.amount_residual, subscription.charge_ids.settlement), (0.0, 'paid'))
+        self.assert_nothing_due(order, subscription, notices=1)
+        self.hourly_run(2)
+        self.assert_nothing_due(order, subscription, notices=1)
+        # Off the bill and on it again: the mark comes back and goes, although the period was reported paid before.
+        self.allocation(tx, 'unallocate')
+        self.hourly_run(3)
+        self.assert_due(order, subscription, self.moment, 345.0, notices=2)
+        self.allocation(tx, 'allocate', invoice_ids=bill.ids)
+        self.assert_nothing_due(order, subscription, notices=2)
+
+    def test_a_mark_goes_when_a_second_late_payment_brings_the_first_to_the_served_period(self):
+        for amounts, left in (((200.0, 145.0), 0.0), ((100.0, 100.0), 145.0)):
+            with self.subTest(amounts=amounts):
+                order, subscription, [first, second], bill, cheque = self.served(*amounts, cheque_stays=True)
+                since = self.capture(first, 1)
+                self.assert_due(order, subscription, since, amounts[0])
+                self.bounce(cheque)
+                self.capture(second, 2)
+                self.assertEqual((bill.amount_residual, self.money_left(subscription)), (left, 0.0))
+                self.assert_nothing_due(order, subscription, notices=1)
+                self.hourly_run(3)
+                self.assert_nothing_due(order, subscription, notices=1)
+
+    def test_what_a_late_payment_brings_beyond_the_served_period_is_due_and_told_once(self):
+        for by, offered in (('checkout', 155.0), ('receipt', 0.0)):
+            with self.subTest(by=by):
+                order, subscription, [tx], bill, _cheque = self.served(500.0)
+                if by == 'checkout':
+                    self.capture(tx, 1)
+                else:
+                    self.moment = self.MOMENT + timedelta(hours=1)
+                    self.receipt(order, bill, 500.0)
+                since = self.moment
+                self.assertEqual((bill.amount_residual, subscription.charge_ids.paid_on_ended), (0.0, False))
+                self.hourly_run(2)
+                # Sales gives back only what came through it; the rest of a receipt is Finance's.
+                self.assert_due(order, subscription, since, offered)
+                self.assertEqual((self.arrivals(subscription), self.told_owed(subscription)), (1, 1))

@@ -13,6 +13,8 @@ from datetime import timedelta
 
 from odoo import api, models
 
+from .subscription_log import SERVED_PERIOD_PAID
+
 _logger = logging.getLogger(__name__)
 
 END_SUSPENSION, END_UNRENEWED, SETTLE_FREE, START_GRACE, AWAIT_INVOICE, SUSPEND, PERIOD_MISMATCH = (
@@ -178,10 +180,13 @@ class LiwanSubscriptionTimers(models.Model):
 
     @api.model
     def _liwan_restore_late_marks(self):
-        """The mark a refund cleared comes back, and the team hears of it, when money is held again (a payout the bank rejected) on
-        an ended subscription that a payment reached after its end: all it owes is due, older money too. Only one that
-        holds money is locked, and it is judged again under the lock."""
-        arrived = [('kind', '=', 'refund_due'), ('trigger', '=', 'system')]
+        """The refund mark is made, and the team hears of it, when money is held again (a payout the bank rejected, a payment taken
+        off the served period it had paid) on an ended subscription that a payment reached after its end: all it owes is
+        due, older money too. Only one that holds money is locked, and it is judged again under the lock."""
+        arrived = [
+            '|', '&', ('kind', '=', 'refund_due'), ('trigger', '=', 'system'),
+            '&', ('kind', '=', 'payment'), ('detail', '=', SERVED_PERIOD_PAID),
+        ]
         for subscription in self.search([('status', '=', 'ended'), ('refund_due_at', '=', False), ('log_ids', 'any', arrived)]):
             try:
                 with self.env.cr.savepoint():
