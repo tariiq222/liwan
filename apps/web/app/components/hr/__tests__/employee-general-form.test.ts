@@ -11,13 +11,13 @@ import { ApiError } from '../../../composables/useApi'
 const filename = resolve(dirname(fileURLToPath(import.meta.url)), '../EmployeeGeneralForm.vue')
 const source = readFileSync(filename, 'utf8')
 
-function loadComponent() {
+function loadComponent({ supportLocked = false, mutate = async (_body: unknown): Promise<unknown> => ({}) } = {}) {
   const script = compileScript(parse(source, { filename }).descriptor, { id: 'employee-general-form-test' }).content
   const code = ts.transpileModule(script, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
   const module = { exports: {} as Record<string, unknown> }
-  const createMutation = () => ({ mutateAsync: async () => ({}), isPending: Vue.ref(false) })
+  const createMutation = () => ({ mutateAsync: mutate, isPending: Vue.ref(false) })
   const focusFormField = vi.fn(() => true)
   const require = (name: string) => {
     if (name === 'vue') return Vue
@@ -26,6 +26,7 @@ function loadComponent() {
     if (name === '@/composables/useApi') return { ApiError }
     if (name === '@/composables/useHrCountries') return { useHrCountries: () => ({ data: Vue.ref({ items: [{ id: 192, name: 'Saudi Arabia', code: 'SA' }], total: 1 }), isFetching: Vue.ref(false) }) }
     if (name === '@/components/hr/EmployeeSearchSelect.vue') return { __esModule: true, default: {} }
+    if (name === '@/composables/settings/useApprovalSettingsLock') return { useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(undefined) }) }
     if (name === '@vueuse/core') return { refDebounced: (value: Vue.Ref<string>) => value }
     if (name === '@/composables/useHrEmployees') return {
       useCreateHrEmployee: createMutation,
@@ -50,6 +51,23 @@ function loadComponent() {
 }
 
 describe('EmployeeGeneralForm production setup', () => {
+  it('leaves the fields a locked support account may not change out of its writes', async () => {
+    const mutate = vi.fn(async (_body: unknown) => ({ id: 7 }))
+    const component = loadComponent({ supportLocked: true, mutate })
+    const base = { departments: [], employees: [] }
+    const setup = (employee: unknown) => component.setup(Vue.reactive({ ...base, employee }), { expose: () => {}, emit: vi.fn() }) as { name: Vue.Ref<string>; submit: () => Promise<void> }
+
+    const created = setup(null)
+    created.name.value = 'Mona'
+    await created.submit()
+    expect(mutate.mock.lastCall![0]).not.toHaveProperty('parent_id')
+    expect(mutate.mock.lastCall![0]).toHaveProperty('work_email')
+
+    await setup({ id: 7, name: 'Mona', work_email: 'mona@example.test', work_phone: '1', job_title: '', department: null, manager: null, nationality: null, user_id: 3, access: null }).submit()
+    const { patch } = mutate.mock.lastCall![0] as { patch: Record<string, unknown> }
+    for (const field of ['parent_id', 'work_email', 'work_phone']) expect(patch).not.toHaveProperty(field)
+  })
+
   it('seeds managerId from the saved remote manager and exposes multiple validation errors for summary', async () => {
     const component = loadComponent()
     const props = Vue.reactive({

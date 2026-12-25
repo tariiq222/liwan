@@ -2,6 +2,7 @@
 import { InboxDepartmentWriteSchema, type InboxAssignmentPolicy, type InboxDepartment } from '@liwan/contracts'
 import { useInboxAutomationEnabled } from '@/composables/inbox/inboxFeatures'
 import { useSaveInboxDepartment } from '@/composables/inbox/useInboxSettings'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // Form for creating a department or editing its name, members and optional assignment policy.
@@ -9,6 +10,7 @@ const props = defineProps<{ department?: InboxDepartment }>()
 const emit = defineEmits<{ done: []; cancel: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const automationOn = useInboxAutomationEnabled()
 const { mutateAsync: save, isPending: saving } = useSaveInboxDepartment()
 
@@ -63,8 +65,11 @@ async function submit() {
   attempted.value = true
   if (locked.value || !valid.value) return
   failure.value = null
+  // A locked edit leaves the members out: a disabled member is not listed here, so sending the list would remove them.
+  const { member_ids, ...unprotected } = draft.value
+  const body = props.department && supportLocked.value ? unprotected : { ...unprotected, member_ids }
   try {
-    await save({ id: props.department?.id, body: draft.value })
+    await save({ id: props.department?.id, body })
     initialName.value = name.value
     initialMemberIds.value = [...memberIds.value]
     initialAssignmentPolicy.value = assignmentPolicy.value
@@ -83,8 +88,8 @@ async function submit() {
     <UFormField :label="t('inbox.settings.name')" name="inbox-department-name" required :error="attempted ? nameError : undefined">
       <UInput id="inbox-department-name" v-model="name" class="w-full" maxlength="128" :disabled="locked" data-testid="inbox-department-name" />
     </UFormField>
-    <UFormField :label="t('inbox.settings.departments.members')" name="inbox-department-members" :description="t('inbox.settings.departments.membersHint')">
-      <SharedPersonPicker :model-value="memberIds" multiple value-key="user_id" :known="known" :disabled="locked" :aria-label="t('inbox.settings.departments.members')" @update:model-value="setMembers" />
+    <UFormField :label="t('inbox.settings.departments.members')" name="inbox-department-members" :description="supportReason ?? t('inbox.settings.departments.membersHint')">
+      <SharedPersonPicker :model-value="memberIds" multiple value-key="user_id" :known="known" :disabled="locked || supportLocked" :aria-label="t('inbox.settings.departments.members')" @update:model-value="setMembers" />
     </UFormField>
     <UFormField :label="t('inbox.settings.departments.assignmentPolicy')" name="inbox-department-assignment-policy" :description="automationReason ?? t('inbox.settings.departments.assignmentPolicyHint')">
       <USelect

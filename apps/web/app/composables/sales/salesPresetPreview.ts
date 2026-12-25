@@ -2,11 +2,22 @@ import type { SalesSettings, SalesSettingsPatch, SalesSettingsPreset } from '@li
 
 type PresetKey = keyof SalesSettingsPreset['values']
 
+/** A preset as it is applied: the whole server preset, or one with some of its values left out. */
+export type AppliedSalesPreset = Omit<SalesSettingsPreset, 'values'> & { values: Partial<SalesSettingsPreset['values']> }
+
 /** One setting a preset would change: what it holds now and what the preset sets. */
 export interface SalesPresetChange { key: PresetKey; from: SalesSettings[PresetKey]; to: NonNullable<SalesSettingsPreset['values'][PresetKey]> }
 
+// The settings that decide who approves or widen other people's access; a locked account applies a preset without them.
+const APPROVAL_KEYS: readonly PresetKey[] = ['visibility', 'discount_limit_percent', 'invoice_actor']
+
+/** The preset without its approval values, for an account that may not change them. */
+export function salesPresetWithoutApprovalValues(preset: SalesSettingsPreset): AppliedSalesPreset {
+  return { ...preset, values: Object.fromEntries(Object.entries(preset.values).filter(([key]) => !APPROVAL_KEYS.includes(key as PresetKey))) }
+}
+
 /** The settings a preset would change, in the order of its values; a value the settings already hold is left out. */
-export function salesPresetChanges(preset: SalesSettingsPreset, settings: SalesSettings): SalesPresetChange[] {
+export function salesPresetChanges(preset: AppliedSalesPreset, settings: SalesSettings): SalesPresetChange[] {
   return (Object.keys(preset.values) as PresetKey[]).flatMap((key) => {
     const to = preset.values[key]
     return to === undefined || settings[key] === to ? [] : [{ key, from: settings[key], to } as SalesPresetChange]
@@ -14,7 +25,7 @@ export function salesPresetChanges(preset: SalesSettingsPreset, settings: SalesS
 }
 
 /** The settings write that applies the preset: only the values that change, with the revision the page read them at. */
-export function salesPresetPatch(preset: SalesSettingsPreset, settings: SalesSettings): SalesSettingsPatch {
+export function salesPresetPatch(preset: AppliedSalesPreset, settings: SalesSettings): SalesSettingsPatch {
   const values = Object.fromEntries(salesPresetChanges(preset, settings).map(({ key, to }) => [key, to]))
   return { ...values, revision: settings.revision }
 }

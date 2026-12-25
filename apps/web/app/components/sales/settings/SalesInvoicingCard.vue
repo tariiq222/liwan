@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SalesInvoiceActor, SalesInvoiceDownPayment, SalesSettings } from '@liwan/contracts'
 import { useSalesSettingsCard } from '@/composables/sales/useSalesSettingsCard'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // Whether a confirmed order may be invoiced in advance (a down payment by percent or by amount) or only as a whole, and who may
 // invoice an order: its salesperson (or an assign holder) or any caller who holds both rights. Both are read each time an invoice
@@ -9,6 +10,7 @@ import { useSalesSettingsCard } from '@/composables/sales/useSalesSettingsCard'
 const props = defineProps<{ settings: SalesSettings; canEdit: boolean; reloadSettings: () => Promise<SalesSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { draft, state, save, revert, reload } = useSalesSettingsCard(['invoice_down_payment', 'invoice_actor'] as const, { settings: () => props.settings, reload: () => props.reloadSettings() })
 const modes: SalesInvoiceDownPayment[] = ['allow', 'refuse']
 const actors: SalesInvoiceActor[] = ['owner', 'any_biller']
@@ -23,8 +25,8 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
     <UFormField :label="t('sales.settings.invoicing.downPayment')" :help="t('sales.settings.invoicing.downPaymentHint')">
       <SharedOptionCards v-model="draft.invoice_down_payment" :options="items" :disabled="locked" :label="t('sales.settings.invoicing.downPayment')" data-testid="sales-invoicing-down-payment" />
     </UFormField>
-    <UFormField :label="t('sales.settings.invoicing.actor')" :help="t('sales.settings.invoicing.actorHint')">
-      <SharedOptionCards v-model="draft.invoice_actor" :options="actorItems" :disabled="locked" :label="t('sales.settings.invoicing.actor')" data-testid="sales-invoicing-actor" />
+    <UFormField :label="t('sales.settings.invoicing.actor')" :help="supportReason ?? t('sales.settings.invoicing.actorHint')">
+      <SharedOptionCards v-model="draft.invoice_actor" :options="actorItems" :disabled="locked || supportLocked" :label="t('sales.settings.invoicing.actor')" data-testid="sales-invoicing-actor" />
     </UFormField>
   </SharedSettingsCard>
 </template>

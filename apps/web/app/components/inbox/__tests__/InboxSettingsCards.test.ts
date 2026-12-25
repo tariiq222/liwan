@@ -24,12 +24,14 @@ type CardProps<Settings> = { settings: Settings; canEdit?: boolean; reloadSettin
 // The component script is compiled and run against stubbed composables, as the other card tests do.
 function mountCard<Settings>(filename: string, props: CardProps<Settings>, bindings: Record<string, unknown>) {
   const automationOn = bindings.automationOn ?? true
+  const supportLocked = bindings.supportLocked ?? false
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-settings-card' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const mutateAsync = vi.fn()
   const all = {
     _defineComponent: Vue.defineComponent, computed: Vue.computed, ApiError, useSettingsForm,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(supportLocked ? 'LOCKED' : undefined) }),
     useUpdateInboxSettings: () => ({ mutateAsync }), useUpdateInboxCampaignSettings: () => ({ mutateAsync }),
     useInboxAutomationEnabled: () => Vue.ref(automationOn),
     InboxSettingsPatchSchema, InboxCampaignSettingsPatchSchema, InboxConsentPolicySchema, ...bindings,
@@ -39,7 +41,7 @@ function mountCard<Settings>(filename: string, props: CardProps<Settings>, bindi
   const card = component.setup(Vue.reactive({ canEdit: true, reloadSettings: vi.fn(), ...props }), { expose: () => {}, emit: () => {} })
   return { card, mutateAsync }
 }
-const mountPolicy = (props: CardProps<InboxSettings>, automationOn = true) => mountCard(policyFile, props, { automationOn })
+const mountPolicy = (props: CardProps<InboxSettings>, automationOn = true, supportLocked = false) => mountCard(policyFile, props, { automationOn, supportLocked })
 const mountCampaigns = (props: CardProps<InboxCampaignSettings>) => mountCard(campaignFile, props, {})
 
 beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: (key: string) => key })) })
@@ -55,6 +57,15 @@ describe('the inbox settings cards', () => {
 })
 
 describe('InboxPolicyCard', () => {
+  it('disables only the visibility choice for a locked support account, with the reason', () => {
+    const template = parse(readFileSync(policyFile, 'utf8'), { filename: policyFile }).descriptor.template!.content
+    expect(template).toMatch(/:disabled-reason="supportReason"[\s\S]*?:disabled="locked \|\| supportLocked" data-testid="inbox-visibility"/)
+    expect([...template.matchAll(/supportLocked/g)]).toHaveLength(1)
+    const { card } = mountPolicy({ settings: policy() }, true, true)
+    expect(card.supportReason.value).toBe('LOCKED')
+    expect(card.locked.value).toBe(false)
+  })
+
   it('saves the whole policy through its save and adopts the answer', async () => {
     const { card, mutateAsync } = mountPolicy({ settings: policy() })
     mutateAsync.mockResolvedValue(policy({ visibility_policy: 'all' }))

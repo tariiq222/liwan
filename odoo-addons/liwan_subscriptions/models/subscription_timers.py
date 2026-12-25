@@ -93,6 +93,18 @@ class LiwanSubscriptionTimers(models.Model):
         else:
             self._liwan_alert('await_invoice', today, detail='the customer has no invoice for the period that is due')
 
+    def _liwan_state_after(self, step, today):
+        """``(status, overdue)`` as ``_liwan_perform_decision`` leaves them after ``step`` (as they are now without one, or
+        when the step moves neither). A free settlement covers ``today``, so nothing is overdue after it. A pure read."""
+        self.ensure_one()
+        if step in (END_SUSPENSION, END_UNRENEWED):
+            return 'ended', False
+        if step == SUSPEND:
+            return 'suspended', False
+        if step == SETTLE_FREE:
+            return 'active', False
+        return self.status, self._liwan_is_overdue(today)
+
     def _liwan_settle_timers(self, today=None):
         """Perform the due step of each subscription (one hop each) and answer ``[(subscription, decision)]``."""
         done = []

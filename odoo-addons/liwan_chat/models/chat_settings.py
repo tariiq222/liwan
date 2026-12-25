@@ -13,6 +13,7 @@ class LiwanChatSettings(models.Model):
     _name = 'liwan.chat.settings'
     _description = 'LiwanOS chat settings'
     _liwan_scope = 'company'
+    _liwan_approval_exempt = 'What deleting a message leaves behind: it gives nobody a right.'
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     revision = fields.Integer(required=True, default=1)

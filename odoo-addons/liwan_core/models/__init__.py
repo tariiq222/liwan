@@ -10,6 +10,7 @@ from . import (
     account_fence,
     account_mail,
     account_token,
+    approval_fence,
     ir_attachment,
     ir_model_access,
     ir_rule,
