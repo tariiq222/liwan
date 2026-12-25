@@ -135,7 +135,7 @@ jobs:
 
   # One job, one stage: the parts of deploy/ci/static.sh run in parallel as the matrix, and the job (so ci-result)
   # passes only when every part passes; fail-fast is off so a red run reports every failing part. A documentation-only
-  # pull request runs its light checks in the policies part and nothing in the other.
+  # pull request runs its light checks in the policies part and nothing in the others.
   static:
     name: static (${{ matrix.part }})
     needs: scope
@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [policies, tests]
+        part: [policies, deploy, deploy-restore, deploy-slow, tests]
     env:
       CI_BASE_REF: ${{ needs.scope.outputs.base }}
     steps:
@@ -165,9 +165,11 @@ jobs:
         if: steps.profile.outputs.mode == 'docs' && matrix.part == 'policies'
         run: bash deploy/ci/lib/docs-static.sh
       # Only the tests part drives Chromium (two web tests in npm test); the policies part also runs the web type check.
+      # The deploy parts run Python tests that start plain Node scripts, so they need Node but no npm package.
       - uses: ./.github/actions/setup
         if: steps.profile.outputs.mode != 'docs'
         with:
+          npm-ci: ${{ startsWith(matrix.part, 'deploy') && 'false' || 'true' }}
           playwright: ${{ matrix.part == 'tests' && 'true' || 'false' }}
           python: 'true'
       - name: Python tools
@@ -180,8 +182,8 @@ jobs:
         with:
           path: ~/.cache/liwan-semgrep-rules
           key: semgrep-rules-${{ hashFiles('tools/semgrep_rules.lock.json') }}
-      # The policies tests build a cluster from deploy/ai/tenant_schema.sql, which creates the vector
-      # extension; the runner's PostgreSQL 16 packages do not carry its control file.
+      # The tools/shared_saas_lifecycle tests (policies part) build a cluster from deploy/ai/tenant_schema.sql, which
+      # creates the vector extension; the runner's PostgreSQL 16 packages do not carry its control file.
       - name: Postgres extensions
         if: matrix.part == 'policies' && !(steps.profile.outputs.mode == 'docs')
         run: |
