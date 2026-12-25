@@ -309,7 +309,8 @@
         "payment_order_lines": "Payment order lines",
         "payment_order_signatures": "Order signatures",
         "payment_transactions": "Payment transactions",
-        "payment_tokens": "Saved payment cards"
+        "payment_tokens": "Saved payment cards",
+        "payment_statements": "Statement links"
       },
       "keptWhy": {
         "finance_documents": "Posted accounting documents must be kept with their numbers and amounts.",

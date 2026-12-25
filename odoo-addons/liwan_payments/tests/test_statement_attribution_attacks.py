@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Whose row it is, cell by cell: a contact of customer A moves, leaves, becomes a company or is archived."""
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
@@ -7,6 +9,7 @@ from odoo.tests import tagged
 from .common import branch_values, company_values
 from .test_refunds import LiwanRefundCase
 from .test_saved_cards import SavedCardCase
+from odoo.addons.liwan_payments.models.payment_transaction import PaymentTransaction
 
 # What happens to contact C of customer A, and whose an unallocated receipt made on C and one that paid A's invoice are.
 COLUMNS = {
@@ -16,6 +19,10 @@ COLUMNS = {
     'contact_archived': ('payer', 'payer'),
     'customer_archived': ('payer', 'payer'),
 }
+STOCK_FIXED = (
+    'Stock Odoo now books it on the customer of what it settles, gives back or corrects: delete the workaround, this canary and '
+    'its half of row 5 of docs/odoo-update-assessment.md, section 9.'
+)
 
 
 class AttributionHelpers:
@@ -81,10 +88,10 @@ class AttributionHelpers:
             lambda line: line.account_id.account_type == 'asset_receivable' and not line.reconciled,
         ).reconcile()
 
-    def online(self, document, amount=115.0):
-        """A gateway payment of ``document`` by the contact it is addressed to."""
+    def online(self, document, amount=115.0, payer=None):
+        """A gateway payment of ``document`` by ``payer``, the contact it is addressed to by default."""
         tx = self.paymob_transaction(amount, invoice_ids=[Command.set(document.ids)])
-        tx.partner_id = document.partner_id
+        tx.partner_id = payer or document.partner_id
         tx._set_done()
         tx._post_process()
         return tx
@@ -182,6 +189,33 @@ class TestAttributionCells(AttributionHelpers, SavedCardCase):
                     debit.action_post()
                     self.assertEqual(self.booked_on(debit), ['Attribution A'])
                     self.assert_owner(debit, 'payer', p)
+
+    def test_canary_stock_still_books_a_payment_on_the_present_customer(self):
+        """Fails once stock books a payment and a refund right without ``payment.transaction._create_payment``."""
+        p = self.parties()
+        paid_before, open_one = (self.invoice_for(p['contact']) for _index in range(2))
+        earlier = self.online(paid_before)
+        self.apply('reparent', p)
+        self.patch(PaymentTransaction, '_create_payment', lambda tx, **values: super(PaymentTransaction, tx)._create_payment(**values))
+        for payment in (self.online(open_one, payer=p['contact']).payment_id, self.gateway_refund(earlier, 40.0)):
+            with self.subTest(payment_type=payment.payment_type):
+                self.assertEqual(payment.partner_id, p['new_customer'], STOCK_FIXED)
+
+    def test_canary_stock_still_books_a_note_on_the_present_customer(self):
+        """Fails once stock books a note right without ``account.move._liwan_note_values``."""
+        p = self.parties()
+        invoice = self.invoice_for(p['contact'])
+        # Without the hook of ``liwan_finance`` too, which addresses the invoice itself to its customer.
+        with patch.object(self.registry['res.partner'], '_liwan_contacts_left', lambda _partners, _former: None, create=True):
+            self.apply('reparent', p)
+        self.assertEqual(invoice.partner_id, p['contact'])
+        self.patch(self.registry['account.move'], '_liwan_note_values', lambda _moves, vals: vals)
+        notes = [self.credit_by_wizard(invoice)]
+        if 'debit_origin_id' in self.env['account.move']._fields:
+            notes.append(self.debit_by_wizard(invoice))
+        for note in notes:
+            with self.subTest(move_type=note.move_type):
+                self.assertEqual(self.booked_on(note), ['Attribution B'], STOCK_FIXED)
 
     def test_a_note_drafted_before_the_move_and_posted_after(self):
         if 'debit_origin_id' not in self.env['account.move']._fields:

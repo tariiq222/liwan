@@ -370,8 +370,9 @@ These new documents are booked where the document they come from is, so the fact
 
 - A credit or debit note of an invoice whose contact has left the customer is addressed to the invoiced customer
   (`account.move.create`).
-- A gateway payment or refund is booked on the customer of the documents it settles, else of the payment it refunds
-  (`payment.transaction._create_payment`), not on the contact's present customer.
+- A gateway payment or refund is booked on the customer of the invoices it settles, else of the payment it refunds, else
+  of its online orders when they have one customer (`payment.transaction._create_payment`), not on the contact's present
+  customer.
 
 Odoo re-books all items of a partner together when its parent changes, so an invoice and what settles it stay together.
 The exception is a receipt booked on the contact itself: it goes with the contact while the invoice it settled stays (D1).
@@ -380,12 +381,10 @@ Any other new document of a moved contact is booked on the contact's present cus
 with its customer: `liwan_finance` addresses its invoices and notes to that customer and `liwan_payments_customers` its
 orders and quotations, so saving a draft or invoicing an order after the move changes no owner.
 
-Known gap: an online payment of an order that started before its contact moved and is confirmed after, while the order has no
-invoice, is booked on the contact's present customer.
-
 | Row (contact C of A moves to B, or leaves) | Owner | Moved by Odoo |
 | --- | --- | --- |
 | Invoice; its notes, payments and refunds, early or late | A | no |
+| Payment or refund of an online order without an invoice, early or late | A | no |
 | Receipt booked on A | A | no |
 | Receipt booked on C, unallocated | C's present customer | yes |
 | Receipt booked on C that settled A's invoice | nobody | yes |

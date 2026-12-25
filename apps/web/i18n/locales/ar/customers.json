@@ -309,7 +309,8 @@
         "payment_order_lines": "بنود طلبات الدفع",
         "payment_order_signatures": "توقيعات الطلبات",
         "payment_transactions": "عمليات الدفع",
-        "payment_tokens": "بطاقات الدفع المحفوظة"
+        "payment_tokens": "بطاقات الدفع المحفوظة",
+        "payment_statements": "روابط كشف الحساب"
       },
       "keptWhy": {
         "finance_documents": "مستندات محاسبية مرحّلة يجب حفظها بأرقامها ومبالغها.",

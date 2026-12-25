@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""A refund recorded after the payer left its customer is booked where the payment it gives back was booked."""
+"""A payment or a refund recorded after the payer left its customer is booked on the customer it settles or gives back for."""
+from odoo import Command
 from odoo.tests import tagged
 
 from .test_contact_orders import ContactOrdersCase
@@ -53,6 +54,44 @@ class TestContactRefunds(ContactOrdersCase, LiwanRefundCase):
         self.assertFalse(self.credit_notes(order))
         self.assert_booked_on_old(order, refund)
 
+    def confirmed_after_move(self, orders):
+        """The payment of ``orders``, none invoiced, that the contact started before it left and the gateway confirms after."""
+        self.env['ir.config_parameter'].set_param('sale.automatic_invoice', 'False')
+        amount = sum(orders.mapped('amount_total'))
+        payment = self.paymob_transaction(amount, sale_order_ids=[Command.set(orders.ids)])
+        self.leave()
+        payment._process('paymob', self.paymob_notification(payment, round(amount * 100)))
+        payment._post_process()
+        self.assertFalse(orders.invoice_ids)
+        self.assertEqual((payment.partner_id, self.contact.commercial_partner_id), (self.contact, self.new))
+        return payment
+
+    def on_statements(self):
+        """The payments the statement portal lists for the former and for the new customer."""
+        return tuple(
+            self.service_api._liwan_statement_payments(self.statement_link(customer)[0], None, 0)[0]
+            for customer in (self.old, self.new)
+        )
+
+    def test_a_payment_confirmed_after_the_move_and_its_refund_are_the_former_customers(self):
+        order, nothing = self.online_order(), self.env['account.payment']
+        paid = self.confirmed_after_move(order).payment_id
+        self.assertEqual((order.partner_id, order.state), (self.old, 'sale'))
+        self.assertEqual((paid.partner_id, paid.move_id.partner_id, paid.move_id.line_ids.partner_id), (self.old,) * 3)
+        self.assertEqual(self.on_statements(), (paid, nothing))
+        self.service_api._liwan_request_cancel(order)
+        refund = self.record(order, 115.0, 'LATE-R-1')
+        self.assert_booked_on_old(order, refund)
+        self.assertEqual(self.on_statements(), (paid | refund.payment_id, nothing))
+
+    def test_a_payment_of_two_customers_orders_is_stocks(self):
+        other = self.service_api._liwan_new_order(self.env.company, self.elsewhere)
+        self.service_api._liwan_add_line(other, self.service)
+        orders = self.online_order() | self.env['sale.order'].browse(other.id)
+        payment = self.confirmed_after_move(orders)
+        self.assertEqual(orders.partner_id, self.old | self.elsewhere)
+        self.assertEqual(payment.payment_id.partner_id, self.new)
+
     def refund_after_move(self, reference):
         order = self.online_order()
         self.service_api._liwan_request_cancel(order)
@@ -90,7 +129,7 @@ class TestContactRefunds(ContactOrdersCase, LiwanRefundCase):
         self.assertEqual((payment.payment_id.partner_id, payment.payment_id.move_id.ids), (self.contact, []))
         self.assertEqual(self.record(order, 115.0, reference).payment_id.partner_id, self.new)
 
-    def test_a_refund_whose_source_has_no_recorded_payment_is_stocks(self):
+    def test_a_refund_whose_source_has_no_recorded_payment_is_the_customers_of_its_order(self):
         order, payment, reference = self.refund_after_move('MOVED-R-3')
         payment.payment_id = False
-        self.assertEqual(self.record(order, 115.0, reference).payment_id.partner_id, self.new)
+        self.assertEqual(self.record(order, 115.0, reference).payment_id.partner_id, self.old)

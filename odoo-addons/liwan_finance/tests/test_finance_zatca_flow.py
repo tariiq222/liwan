@@ -768,6 +768,27 @@ class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
                 self._book_again(note, self.b2b_buyer)
                 self._accepted(note)
 
+    def test_a_note_of_an_invoice_whose_customer_joined_a_company_goes_to_that_company(self):
+        """Stock re-books the items of the invoice on the company its customer joined and leaves its header on the customer."""
+        self._accepted(self.move)
+        self.new_customer.vat = self.b2b_buyer.vat  # stock joins only parties of one VAT number
+        # Data written before the refusal of a customer with documents may hold it.
+        with patch.object(self.registry['res.partner'], '_liwan_owns_documents', lambda _self: False):
+            self.b2b_buyer.write({'is_company': False, 'parent_id': self.new_customer.id})
+        self.assertEqual((self.move.commercial_partner_id, self.move.line_ids.partner_id), (self.b2b_buyer, self.new_customer))
+        for route, body in (('credit-note', {}), ('debit-note', {'copy_lines': True})):
+            with self.subTest(route):
+                note = self._posted_note(route, body)
+                self.assertEqual(note.commercial_partner_id, self.new_customer)
+                self._accepted(note)
+        third = self.new_customer.copy({'name': 'Third Company', 'liwan_party': True})
+        self._move_contact(third)
+        wrong = self._note_as_stock_books_it('credit-note', {})
+        self.assertEqual(wrong.commercial_partner_id, third)
+        self.assertEqual(self._refused_message(wrong), self.NOTE.replace(self.NEW, third.name).replace(self.OLD, self.NEW))
+        self._book_again(wrong, self.new_customer)
+        self._accepted(wrong)
+
     def test_an_ordinary_note_is_sent(self):
         self._accepted(self.move)
         for route, body in (('credit-note', {}), ('debit-note', {'copy_lines': True})):

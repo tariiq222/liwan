@@ -23,7 +23,9 @@ class AccountMove(models.Model):
     def _liwan_note_values(self, vals):
         """``vals`` of a new entry; a note of a sale document whose contact left the customer is addressed to the customer.
 
-        Stock copies the contact on a credit or debit note and books the note on the contact's present customer.
+        A local workaround over stock Odoo (docs/odoo-update-assessment.md, section 9): stock copies the contact on a credit
+        or debit note and books the note on the contact's present customer. Remove it when
+        ``test_canary_stock_still_books_a_note_on_the_present_customer`` fails.
         """
         origin = self.browse(vals.get('reversed_entry_id') or vals.get('debit_origin_id'))
         if not origin.is_sale_document(include_receipts=True) or vals.get('partner_id') != origin.partner_id.id:

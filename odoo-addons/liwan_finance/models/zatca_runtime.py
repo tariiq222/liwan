@@ -150,9 +150,10 @@ class AccountEdiFormat(models.Model):
     def _liwan_buyer_error(self, invoice):
         """Why ZATCA would get the wrong buyer for ``invoice``, with what the user can do about it, or None.
 
-        A note goes to the booked customer of the document it corrects. That is checked first: undoing the change of the
-        contact does not book a note again. A note with a chain index is not compared: ZATCA may already have it, so it is
-        sent again as it was, even if its original was booked again since.
+        A note goes to the customer that the items of the document it corrects name: the header of a document whose customer
+        joined a company may still name the customer that joined. That is checked first: undoing the change of the contact
+        does not book a note again. A note with a chain index is not compared: ZATCA may already have it, so it is sent
+        again as it was, even if its original was booked again since.
 
         The text is stored once and read by every user, while a manual send runs in English and the cron in no language,
         so it is in Arabic, the language of the UI unless a user picks another one, wherever Arabic is installed. A draft
@@ -162,7 +163,11 @@ class AccountEdiFormat(models.Model):
         env = self.with_context(lang=self.env['res.lang']._get_code(DEFAULT_LANG) or 'en_US').env
         booked = invoice.commercial_partner_id
         present = invoice.partner_id.commercial_partner_id
-        original = ((invoice.reversed_entry_id | invoice.debit_origin_id).commercial_partner_id - booked)[:1]
+        Partner = env['res.partner']
+        corrected = Partner.union(*(
+            Partner._liwan_booked_customer(move).commercial_partner_id for move in invoice.reversed_entry_id | invoice.debit_origin_id
+        ))
+        original = (corrected - booked)[:1]
         if original and not invoice.l10n_sa_chain_index:
             return env._(
                 'Booked for %(booked)s, not the customer of the invoice it corrects. '
