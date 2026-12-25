@@ -126,6 +126,24 @@ To back up a Compose customer, the operator must supply **host paths** for
 mounting the volume themselves. This tool does not `docker exec`, `docker cp`,
 `docker compose stop`, or read secrets from `deploy/.env`.
 
+### What the database log keeps
+
+Every PostgreSQL server that a Compose file under `deploy/` starts (`db`, `restore-db`, both `control-db` definitions, the
+telephony `cell-db` and the outage fixture) runs with `log_min_error_statement=panic` and `log_error_verbosity=terse`. By
+default a failed statement is logged whole, with its values, and its `DETAIL` line repeats the row. With the two settings the
+log keeps the error line itself (`ERROR:  duplicate key value violates unique constraint "..."`) and drops the `STATEMENT`,
+`DETAIL`, `HINT`, `QUERY` and `CONTEXT` lines. The other ways a value could get in stay at PostgreSQL's defaults, off:
+`log_statement=none`, `log_min_duration_statement=-1`, `log_parameter_max_length_on_error=0`.
+`deploy/test_container_hardening.py` refuses a server without the two settings or with any other `log_*` one.
+
+One gap stays: the error line can quote a value itself. An error of class 22 quotes the input it could not read
+(`invalid input syntax for type integer: "..."`) and a PL/pgSQL `RAISE` says what its author wrote. PostgreSQL has no
+setting that withholds them, so treat this log as confidential. Odoo's own log withholds them
+(`odoo-addons/liwan_platform/sql_error_log.py`), and it is the one that names the SQLSTATE, table and constraint of a failure.
+
+The settings are arguments of the server, so they take effect when Compose recreates the container: the first release that
+carries them restarts PostgreSQL once. A host whose PostgreSQL is not started by these files needs both set by its operator.
+
 ### First administrator of a non-SaaS workspace
 
 A customer-hosted (`commercial_mode` = `non_saas`) install starts with one account, `base.user_admin`, which is vendor support and

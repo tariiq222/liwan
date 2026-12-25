@@ -16,6 +16,15 @@ What stays is what an engineer needs: the SQLSTATE and class of the error, its p
 schema objects in it, and the table, column and constraint. The exception itself is not touched, so callers and the answer
 the user gets do not change.
 
+What stays open:
+
+- the log of an upgrade before this addon is loaded: ``post_load`` installs both parts, so a statement that fails in an addon
+  loaded earlier (``base``, stock addons) is logged as stock logs it;
+- the standard error of an ``odoo shell`` whose own code raises: Python prints that traceback, no logger does;
+- PostgreSQL's own log. ``deploy/`` starts every server with ``log_min_error_statement=panic`` and
+  ``log_error_verbosity=terse``, which leave out the statement and the DETAIL and CONTEXT lines but keep the primary message,
+  and that message quotes the input of a class 22 error and whatever a RAISE says.
+
 Local workaround over Odoo: entry 7 of docs/odoo-update-assessment.md section 9 says what to check on an update. Delete this
 module, its installation in ``hooks.py`` and its tests when stock Odoo stops logging values:
 ``test_canary_stock_still_logs_the_values`` in ``tests/test_sql_error_log.py`` fails then.
@@ -24,6 +33,7 @@ import logging
 import re
 import sys
 import traceback
+from collections.abc import Mapping
 
 import psycopg2
 
@@ -130,10 +140,35 @@ def driver_text_cleaner(*sources):
     replacements.pop('', None)
     if not replacements:
         return None
-    # The same texts as ``%r``, or a printed list or dict, writes them.
-    replacements = {repr(text)[1:-1]: safe for text, safe in replacements.items()} | replacements
-    pattern = re.compile('|'.join(re.escape(text) for text in sorted(replacements, key=len, reverse=True)))
-    return lambda text: pattern.sub(lambda match: replacements[match.group()], text)
+    replacements = {written: safe for text, safe in replacements.items() for written in _as_written(text)}
+    longest_first = sorted(replacements.items(), key=lambda replacement: len(replacement[0]), reverse=True)
+    return lambda text: _replace(text, longest_first)
+
+
+def _as_written(text):
+    """A text as it is, and as ``%r`` or a printed list or dict writes it, alone or in a text that holds both quotes."""
+    return repr(text)[1:-1], repr(f'{text}"\'')[1:-4], text
+
+
+def _replace(text, replacements):
+    """``text`` with every part replaced, in the given order. What replaced a part is not searched for the next one."""
+    pieces = [(text, True)]
+    for part, safe in replacements:
+        if part in text:
+            pieces = list(_replace_in_pieces(pieces, part, safe))
+    return ''.join(piece for piece, _searched in pieces)
+
+
+def _replace_in_pieces(pieces, part, safe):
+    for piece, searched in pieces:
+        if not searched:
+            yield piece, False
+            continue
+        first, *others = piece.split(part)
+        yield first, True
+        for other in others:
+            yield safe, False
+            yield other, True
 
 
 def _names_only(error):
@@ -152,10 +187,10 @@ def _server_errors(sources):
     errors, seen, pending = [], set(), list(sources)
     while pending:
         item = pending.pop()
-        if not isinstance(item, (BaseException, list, tuple, set, dict)) or id(item) in seen:
+        if not isinstance(item, (BaseException, list, tuple, set, Mapping)) or id(item) in seen:
             continue
         seen.add(id(item))
-        if isinstance(item, dict):
+        if isinstance(item, Mapping):
             pending.extend(item.values())
         elif isinstance(item, BaseException):
             if isinstance(item, psycopg2.Error) and item.pgcode:
@@ -174,17 +209,20 @@ def _withhold_driver_text(record):
         return
 
     def cleaned(value):
-        if not isinstance(value, (str, BaseException, list, tuple, set, dict)):
+        if not isinstance(value, (str, BaseException, list, tuple, set, Mapping)):
             return value
         text = str(value)
         safe = clean(text)
         return value if safe == text else safe
 
+    # The template stays a template: ``error_reporting`` sends it, and never the arguments.
     record.msg = cleaned(record.msg)
-    if isinstance(record.args, dict):
+    if isinstance(record.args, Mapping):
         record.args = {key: cleaned(value) for key, value in record.args.items()}
     elif record.args:
         record.args = tuple(cleaned(value) for value in record.args)
+    # A line that cannot be formatted raises here and is withheld: ``logging`` would print the error itself to stderr.
+    record.getMessage()
     if exc_info[1] is not None:
         # A formatter writes ``exc_text`` when it is set, and the exception is left whole for whoever reads ``exc_info``.
         record.exc_text = _traceback_text(exc_info, clean)

@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import contextlib
 import io
 import logging
+import time
+from types import MappingProxyType
 
 import psycopg2
 
@@ -13,9 +16,11 @@ from odoo.addons.liwan_platform.hooks import post_load
 from odoo.addons.liwan_platform.sql_error_log import (
     MESSAGE_WITHHELD,
     STATEMENT_WITHHELD,
+    VALUES_WITHHELD,
     SafeLogRecordFactory,
     StatementLogFilter,
     describe_statement,
+    driver_text_cleaner,
 )
 
 # Invented values. Each is one a log line must never show, whatever table it belongs to.
@@ -23,6 +28,9 @@ IBAN = 'SA00FIXTURE0000000000001'
 WAGE = '48213.77'
 NOTE = 'fixture note\nwith %s and "quotes"'
 LEAKS = (IBAN, WAGE, 'fixture note', 'with %s and')
+MEGABYTE = 1_000_000
+# Seconds, generous for a loaded machine: the work these bound takes a few hundredths of one.
+TIME_LIMIT = 2
 
 SQL_LOGGER = logging.getLogger('odoo.sql_db')
 CALLER = logging.getLogger('odoo.addons.liwan_platform.tests.sql_error_log')
@@ -131,12 +139,16 @@ class TestSqlErrorLog(TransactionCase):
                 CALLER.warning(*caught.args)
                 CALLER.info('merge failed: %s', caught.pgerror)
                 CALLER.info('merge failed: %(detail)s', {'detail': caught.diag.message_detail})
+                CALLER.info('merge failed: %(detail)s', MappingProxyType({'detail': caught.diag.message_detail}))
+                CALLER.info('merge failed: %s %s', 7, MappingProxyType({'detail': caught.diag.message_detail}))
                 CALLER.info('merge failed: %r', caught)
             CALLER.info('merges failed: %s', [error])
 
         output = self._logged(fail_and_log)
         self._assert_no_value(output)
         self.assertEqual(output.count('duplicate key value violates unique constraint "sql_log_probe_iban_unique"'), 5)
+        self.assertEqual(output.count(f'merge failed: {VALUES_WITHHELD}'), 2)
+        self.assertIn("merge failed: 7 {'detail': '" + VALUES_WITHHELD, output)
 
     def test_a_message_that_quotes_a_value_is_withheld(self):
         for query, params, sqlstate in (
@@ -150,6 +162,59 @@ class TestSqlErrorLog(TransactionCase):
                 output = self._logged(lambda query=query, params=params: self._failure(query, params))
                 self._assert_no_value(output)
                 self.assertIn(f'ERROR: {MESSAGE_WITHHELD}\nSQLSTATE {sqlstate} ', output)
+
+    def test_a_megabyte_quoted_by_the_error_is_withheld_in_no_time(self):
+        value = (IBAN + ' ') * (MEGABYTE // len(IBAN))
+        error = self._failure_unlogged('SELECT %s::integer', (value,))
+        self.assertGreater(len(str(error)), MEGABYTE)
+        started = time.perf_counter()
+        output = self._logged(lambda: CALLER.error('refused: %s', error, exc_info=error))
+        self.assertLess(time.perf_counter() - started, TIME_LIMIT)
+        self._assert_no_value(output)
+        self.assertEqual(output.count(f'{MESSAGE_WITHHELD}\nSQLSTATE 22P02 '), 2)
+
+    def test_large_arguments_logged_while_an_error_is_handled_cost_little(self):
+        payload = 'payload ' * (MEGABYTE // 8)
+        records = logging.getLogRecordFactory()
+        try:
+            raise self._failure_unlogged(INSERT, (IBAN, WAGE, NOTE))
+        except psycopg2.Error:
+            started = time.perf_counter()
+            for _line in range(100):
+                record = records(CALLER.name, logging.INFO, __file__, 1, 'sent %s', (payload,), None)
+            self.assertLess(time.perf_counter() - started, TIME_LIMIT)
+        self.assertEqual(record.getMessage(), f'sent {payload}')
+        self.assertEqual(record.msg, 'sent %s')
+
+    def test_the_template_of_a_line_is_kept_apart_from_its_arguments(self):
+        """``error_reporting`` sends the template as it is, so no argument may be written into it."""
+        records = logging.getLogRecordFactory()
+        try:
+            raise self._failure_unlogged(INSERT, (IBAN, WAGE, NOTE))
+        except psycopg2.Error as error:
+            for args in ({'detail': error.diag.message_detail}, MappingProxyType({'detail': error.diag.message_detail})):
+                record = records(CALLER.name, logging.INFO, __file__, 1, 'failed: %(detail)s', (args,), None)
+                self.assertEqual(record.msg, 'failed: %(detail)s')
+                self.assertEqual(record.getMessage(), f'failed: {VALUES_WITHHELD}')
+
+    def test_what_replaces_one_text_is_not_searched_for_the_next(self):
+        """A RAISE whose message is a word of the replacements themselves."""
+        error = self._failure_unlogged("DO $$ BEGIN RAISE EXCEPTION 'values' USING DETAIL = 'withheld'; END $$", None)
+        clean = driver_text_cleaner(error)
+        self.assertEqual(clean('withheld, values.'), f'{VALUES_WITHHELD}, {MESSAGE_WITHHELD}.')
+
+    def test_a_text_inside_the_repr_of_a_longer_one_is_withheld(self):
+        """``%r`` escapes a single quote only when the whole text holds a double one, as the name of the constraint does."""
+        error = self._failure_unlogged(INSERT, (IBAN, WAGE, NOTE))
+        quoted = self._failure_unlogged(
+            "DO $$ BEGIN RAISE EXCEPTION 'x' USING DETAIL = 'Key (name)=(O''Brien) exists'; END $$", None)
+        for cause in (error, quoted):
+            refusal = ValidationError(f'Refused by "a_constraint": {cause.diag.message_detail}')
+            refusal.__cause__ = cause
+            output = self._logged(lambda refusal=refusal: CALLER.warning('%r', refusal))
+            self._assert_no_value(output)
+            self.assertNotIn('Brien', output)
+            self.assertIn(VALUES_WITHHELD, output)
 
     def test_an_error_that_is_not_the_servers_is_named_by_its_class(self):
         output = self._logged(lambda: self._failure(INSERT, (IBAN + '\x00', WAGE, NOTE)))
@@ -193,6 +258,21 @@ class TestSqlErrorLog(TransactionCase):
         output = self._logged(fail_and_log)
         self._assert_no_value(output)
         self.assertIn('log line withheld: it could not be cleaned (RuntimeError)', output)
+
+    def test_a_line_that_cannot_be_formatted_does_not_print_the_error_to_stderr(self):
+        """``logging`` prints the traceback of the failed formatting, and the error being handled is in its chain."""
+        def fail_and_log():
+            try:
+                raise self._failure(INSERT, (IBAN, WAGE, NOTE))
+            except psycopg2.Error:
+                CALLER.warning('%s %s', 'one argument')
+                CALLER.warning('%(missing)s', {'other': 1})
+
+        with contextlib.redirect_stderr(io.StringIO()) as printed:
+            output = self._logged(fail_and_log)
+        self._assert_no_value(output + printed.getvalue())
+        self.assertIn('log line withheld: it could not be cleaned (TypeError)', output)
+        self.assertIn('log line withheld: it could not be cleaned (KeyError)', output)
 
     def test_both_parts_are_installed_once(self):
         # A second install (an upgrade) stacks nothing.
