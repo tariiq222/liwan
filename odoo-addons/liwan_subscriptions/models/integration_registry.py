@@ -5,6 +5,18 @@ from odoo import api, models
 
 FEATURE = 'subscriptions.enabled'
 EVENT_CREATED, EVENT_UPDATED, EVENT_ENDED = 'subscription.created', 'subscription.updated', 'subscription.ended'
+EVENT_TYPES = (EVENT_CREATED, EVENT_UPDATED, EVENT_ENDED)
+# What replaces the personal values of a stored snapshot when its customer is erased: the snapshot contract requires a text
+# for the names and the login and allows null elsewhere. The portal address goes too: it carries the customer's token.
+SNAPSHOT_PERSONAL = {
+    'customer': {'external_ref': None},
+    'company_profile': {
+        'name': 'Erased', 'legal_name': None, 'tax_number': None, 'commercial_registration': None, 'address': None,
+        'phone': None, 'email': None, 'logo_url': None,
+    },
+    'admin': {'name': 'Erased', 'login': 'erased'},
+    'customer_portal_url': None,
+}
 SCOPE_READ, SCOPE_DELIVERY_WRITE, SCOPE_USAGE_WRITE = (
     'subscriptions.read', 'subscriptions.delivery.write', 'subscriptions.usage.write',
 )
@@ -17,9 +29,10 @@ class LiwanSubscriptionsIntegrationRegistry(models.AbstractModel):
     def _liwan_event_type_definitions(self):
         return (
             *super()._liwan_event_type_definitions(),
-            *({'type': event, 'owner': 'liwan_subscriptions', 'feature': FEATURE} for event in (
-                EVENT_CREATED, EVENT_UPDATED, EVENT_ENDED,
-            )),
+            *(
+                {'type': event, 'owner': 'liwan_subscriptions', 'feature': FEATURE, 'personal': SNAPSHOT_PERSONAL}
+                for event in EVENT_TYPES
+            ),
         )
 
     @api.model

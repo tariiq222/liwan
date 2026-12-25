@@ -159,15 +159,18 @@ class LiwanChatService(models.AbstractModel):
 
     @api.model
     def _liwan_last_comments(self, channels):
-        if not channels:
-            return {}
-        messages = self.env['mail.message'].search(
-            self._liwan_comment_domain(channels.ids),
-            order='id desc',
-        )
+        """Return ``{channel_id: newest_comment}`` for ``channels``, omitting channels with no comment."""
+        # mail.message._search (used by _read_group too) scans every matching row for access checks; limit=1 per channel bounds SQL.
+        Message = self.env['mail.message']
         last = {}
-        for message in messages:
-            last.setdefault(message.res_id, message)
+        for channel in channels:
+            message = Message.search(
+                self._liwan_comment_domain([channel.id]),
+                order='id desc',
+                limit=1,
+            )
+            if message:
+                last[channel.id] = message
         return last
 
     @api.model
