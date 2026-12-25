@@ -38,13 +38,14 @@ describe('tenant.delete in the customer BFF', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('is derived from the system administrator capability only, on top of the manager capabilities', () => {
-    expect(deriveCustomerCapabilities(ADMIN)).toContain('tenant.delete')
-    expect(deriveCustomerCapabilities(MANAGER)).not.toContain('tenant.delete')
-    expect(deriveCustomerCapabilities(['settings.branding.manage'])).not.toContain('tenant.delete')
-    expect(deriveCustomerCapabilities(['access.roles.manage', 'access.users.read'])).not.toContain('tenant.delete')
+    const derive = (capabilities: string[] | undefined) => deriveCustomerCapabilities({ role: 'employee', capabilities })
+    expect(derive(ADMIN)).toContain('tenant.delete')
+    expect(derive(MANAGER)).not.toContain('tenant.delete')
+    expect(derive(['settings.branding.manage'])).not.toContain('tenant.delete')
+    expect(derive(['access.roles.manage', 'access.users.read'])).not.toContain('tenant.delete')
     // The VAT capability alone is not a manager: the deletion screen also needs the subscription capabilities.
-    expect(deriveCustomerCapabilities(['settings.company.vat.manage'])).toEqual([])
-    expect(deriveCustomerCapabilities(undefined)).toEqual([])
+    expect(derive(['settings.company.vat.manage'])).toEqual([])
+    expect(derive(undefined)).toEqual([])
   })
 
   it('allows only the four deletion routes and ties each write to tenant.delete', () => {

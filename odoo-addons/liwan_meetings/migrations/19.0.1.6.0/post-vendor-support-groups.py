@@ -3,7 +3,7 @@ from odoo import SUPERUSER_ID, Command, api
 
 
 def migrate(cr, version):
-    """Vendor support is closed by default: drop the meetings manage group it was implied to hold.
+    """Drop the meetings manage group vendor support was implied to hold at this version.
 
     Removing a group link from XML never unlinks an existing one, so it is removed here.
     """

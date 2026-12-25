@@ -5,7 +5,7 @@ import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/ut
 import { queryText } from '@/utils/routeQuery'
 import { fitStorageMb, hasTrialPreview, initialBundleSelection, QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction, sameQuoteEconomics, storageOptions, storageUnlisted, trialBundleNames, trialEndActions, usersOverCap } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const requestedAddId = computed(() => queryText(route.query.add))
 const allowed = computed(() => can('subscription.manage'))
 // A branch session reads the subscription but places no order: name the root company instead of a generic refusal (owner decision 2026-11-29).
@@ -184,7 +184,11 @@ definePageMeta({ middleware: 'customer-commercial' })
 <template>
   <SharedSettingsPage>
     <SharedPageHeader :title="t('subscription.change.title')" back-to="/subscription" />
-    <SharedForbiddenState v-if="!allowed && !rootRequired" />
+    <div v-if="vendorSupport" class="space-y-3">
+      <SubscriptionSupportNotice />
+      <UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>
+    </div>
+    <SharedForbiddenState v-else-if="!allowed && !rootRequired" />
     <div v-else-if="rootRequired" class="space-y-3" data-testid="change-root-company-required">
       <UAlert color="warning" variant="subtle" role="status" :title="t('subscription.change.rootCompanyRequired')" />
       <UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>

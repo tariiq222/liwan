@@ -43,7 +43,7 @@ const canRetry = computed(() => !forbidden.value && !notFound.value)
 // This file replaces the app, so the shell's sidebar and top bar (which read counts through vue-query) need the session's query client here too.
 const queryOwner = useSessionQueryScope().current
 // A closed application names itself and the way forward; the view needs the identity and the failed route.
-const { can } = useCustomerCapabilities()
+const { can, vendorSupport } = useCustomerCapabilities()
 const locked = computed(() => (planCode.value && me.value ? lockedApplicationView(me.value, route.path, planCode.value, can('subscription.manage')) : null))
 const lockedApplicationName = computed(() => (locked.value?.labelKey ? t(locked.value.labelKey) : null))
 const productName = computed(() => branding.value?.name ?? t('app.productName'))
@@ -75,7 +75,7 @@ function goBack() {
 <template>
   <UApp :locale="locale === 'ar' ? ar : en">
     <DefineBody v-slot="{ heading }">
-      <SubscriptionLockedApplication v-if="locked" :application="lockedApplicationName" :cause="locked.cause" :audience="locked.audience" :data-path="locked.dataPath" :heading="heading" />
+      <SubscriptionLockedApplication v-if="locked" :application="lockedApplicationName" :cause="locked.cause" :audience="locked.audience" :data-path="locked.dataPath" :vendor-support="vendorSupport" :heading="heading" />
       <section v-else-if="sectionDisabled" class="mx-auto grid max-w-md justify-items-center gap-3 py-12 text-center" data-testid="section-disabled">
         <UIcon name="i-lucide-toggle-left" class="size-8 text-muted" aria-hidden="true" />
         <h1 v-if="heading" class="text-xl font-semibold text-highlighted">{{ t('errors.sectionDisabled.title') }}</h1>

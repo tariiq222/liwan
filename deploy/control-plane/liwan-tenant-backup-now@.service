@@ -1,6 +1,6 @@
 # One on-demand backup of one workspace per connection, started by liwan-tenant-backup-now.socket (Accept=yes): stdin and stdout are the
-# accepted socket. It runs the same gate as liwan-effect@.service with `--scope backup`, so it serves only `tenant_backup_effect`: the hourly
-# capture liwan-tenant-backup.service runs for every tenant, for the workspace the request names. It prunes nothing and writes no
+# accepted socket. It runs the same gate as liwan-effect@.service with `--scope backup`, so it serves only `tenant_backup_effect`: the
+# capture liwan-tenant-backup.service runs for every tenant every 30 minutes, for the workspace the request names. It prunes nothing and writes no
 # schedule state or report.
 #
 # Example, not an installer. Adjust the /opt/liwan/current prefix to the host; keep the shape. Install after liwan-tenant-backup.service,

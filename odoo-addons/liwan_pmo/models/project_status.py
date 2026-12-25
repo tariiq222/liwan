@@ -153,15 +153,38 @@ class ProjectProject(models.Model):
             elif vals.get('liwan_completion_approver_id'):
                 raise UserError(self.env._("A specific approver is only valid for specific_user mode."))
 
+    @api.model
+    def _liwan_default_manager(self, mode):
+        """The manager of a new project that names none, under the completion approval ``mode``: the caller.
+
+        Nobody when that manager would decide the completion requests and the caller is vendor support.
+        """
+        if mode == 'project_manager' and not self.env['liwan.access.service']._liwan_may_decide():
+            return self.env['res.users']
+        return self.env.user
+
+    def _liwan_check_deciding_manager(self, vals):
+        """Under ``project_manager`` the manager decides the completion requests, which vendor support never does.
+
+        ``vals`` are the values about to be written, if any.
+        """
+        service = self.env['liwan.access.service']
+        for project in self:
+            mode = vals.get('liwan_completion_approval', project.liwan_completion_approval)
+            manager = self.env['res.users'].browse(vals.get('user_id', project.user_id.id))
+            if mode == 'project_manager' and manager and service._liwan_is_vendor_support(manager):
+                raise UserError(self.env._(
+                    "Vendor support cannot be the project manager who decides completion. Choose someone from your team.",
+                ))
+
     def _liwan_check_approver_eligible(self, user):
         self.ensure_one()
         if not user or user.share or not user.active:
             raise UserError(self.env._("The selected approver must be an active internal user."))
         if self.env.company not in user.company_ids:
             raise UserError(self.env._("The selected approver is outside the current company."))
-        if not self.env['liwan.access.service']._liwan_has_capability(
-            user, 'pmo.tasks.approve', record=self,
-        ):
+        service = self.env['liwan.access.service']
+        if service._liwan_is_vendor_support(user) or not service._liwan_has_capability(user, 'pmo.tasks.approve', record=self):
             raise UserError(self.env._("The selected approver must already have approval capability."))
         try:
             self.with_user(user).with_company(self.env.company)._liwan_check_visible_current()

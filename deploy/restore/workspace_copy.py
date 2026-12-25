@@ -31,7 +31,7 @@ from deploy.backup.errors import (
 )
 from deploy.backup.lock import databases_with_helpers, helpers_hold, prepare_run
 from deploy.backup.recover import PinnedArtifact, strict_json
-from deploy.backup.tenant_restore import drop_template_script
+from deploy.backup.tenant_restore import bound_database, drop_template_script
 from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE, identifier
 from deploy.restore.record import (
     disk_is_full,
@@ -49,12 +49,12 @@ from deploy.restore.stack import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator, Mapping
     from pathlib import Path
 
     from deploy.restore.stack import Stack
 
-STATE_SCHEMA_VERSION = 1
+STATE_SCHEMA_VERSION = 2
 # `fetching` is a run that has decrypted files and has made neither database nor filestore, `preparing` a copy that is being
 # built, `upgrading` one whose upgrade is running or did not end well, `removing` one whose removal was interrupted. The next
 # `prepare` removes each of them when its own run is gone. Only `ready` is a copy to keep.
@@ -137,6 +137,15 @@ class CopyNames:
 def require_unbound(names: CopyNames, bound: Iterable[str]) -> None:
     """Refuse when the registry binds the copy's name to a tenant: it would be that tenant's live database."""
     require(names.database not in bound, f'the registry binds {names.database}, the name of this copy, to a tenant')
+
+
+def require_still_bound(names: CopyNames, tenant: str, binding: Mapping[str, object], bound: Iterable[str]) -> None:
+    """Refuse unless the registry, read again, still binds ``tenant`` to the live database and the copy's name to nobody.
+
+    The registry is how this host learns of a deletion: it marks the tenant retired before the deletion removes anything.
+    """
+    require(bound_database(tenant, binding) == names.live, f'the registry no longer binds tenant {tenant} to database {names.live}')
+    require_unbound(names, bound)
 
 
 def _is_moment(value: object) -> bool:

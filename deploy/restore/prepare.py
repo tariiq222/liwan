@@ -94,6 +94,7 @@ from deploy.restore.workspace_copy import (
     CopyState,
     CopyUnprovenError,
     WorkspaceCopy,
+    require_still_bound,
     require_unbound,
     writing_run,
 )
@@ -288,10 +289,7 @@ class _Prepare:
             raise BackupError(message) from error
 
     def require_still_bound(self) -> None:
-        """The registry still binds the tenant to the live database, and the copy's name to nobody."""
-        require(bound_database(self.request.tenant, self.read_binding()) == self.live,
-                f'the registry no longer binds tenant {self.request.tenant} to database {self.live}')
-        require_unbound(self.copy.names, self.bound_databases())
+        require_still_bound(self.copy.names, self.request.tenant, self.read_binding(), self.bound_databases())
 
     def open_artifact(self, work: Path) -> _Opened:
         """Fetch the artifact and rule out what it, the running code or the bucket can refuse."""

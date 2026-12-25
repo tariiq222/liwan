@@ -81,6 +81,7 @@ from deploy.restore.workspace_copy import (
     Upgraded,
     UpgradeRun,
     WorkspaceCopy,
+    require_still_bound,
     require_unbound,
     writing_run,
 )
@@ -227,8 +228,12 @@ def upgrade_copy(
 
     ``current`` (this release upgraded the copy already) and ``dry_run`` change nothing and write no record. ``refused`` is an AI step
     that failed and left the copy as it was. In a failed record ``copy_status`` says how the copy is: ``ready`` was not touched,
-    ``upgrading`` can only be discarded. Raises
-    :class:`BackupError` for a refusal, with nothing changed: among them :class:`BackupHeldError` while a release or
+    ``upgrading`` can only be discarded.
+
+    ``read_binding`` and ``bound_databases`` read the published registry, once more right before the first write: a tenant whose
+    deletion has begun is refused. One that begins later does not stop the run; the copy is then an orphan, for ``discard`` to remove.
+
+    Raises :class:`BackupError` for a refusal, with nothing changed: among them :class:`BackupHeldError` while a release or
     ``restore-original`` holds the live database, :class:`ReleaseUnfinishedError`, :class:`RestoreBusyError` while another run makes,
     upgrades or removes this copy or makes or upgrades any other on this host, and :class:`NamedRefusalError` with a code of its own.
     """
@@ -241,16 +246,17 @@ def upgrade_copy(
         require_no_unfinished_release()  # under the lock: a release that starts from here on waits before it stops anything
         copy.require_no_other_writer()
         served = served_release(request.runtime.project_name)
-        run = _Upgrade(request, copy, served, as_utc(now), clock, hostname or socket.gethostname())
+        run = _Upgrade(request, copy, served, read_binding, bound_databases, as_utc(now), clock, hostname or socket.gethostname())
         return run.run()
 
 
 class _Upgrade:
     """One run, after the tenant and the served release were accepted and the live database is held."""
 
-    def __init__(self, request: UpgradeRequest, copy: WorkspaceCopy, served: ServedRelease, started_at: datetime,
-                 clock: Callable[[], float], hostname: str) -> None:
+    def __init__(self, request: UpgradeRequest, copy: WorkspaceCopy, served: ServedRelease, read_binding: Callable[[], Mapping[str, object]],
+                 bound_databases: Callable[[], Iterable[str]], started_at: datetime, clock: Callable[[], float], hostname: str) -> None:
         self.request, self.copy, self.served = request, copy, served
+        self.read_binding, self.bound_databases = read_binding, bound_databases
         self.started_at, self.clock, self.hostname = started_at, clock, hostname
         self.stack, self.name = copy.stack, copy.names.database
         self.began = clock()
@@ -274,6 +280,7 @@ class _Upgrade:
         self.facts['external_attachments'] = {'before': len(external), 'removed': None}
         accepted = _Accepted(state, decision, release.required, copy.ai, storages, external)
         self.require_disk()
+        require_still_bound(self.copy.names, self.request.tenant, self.read_binding(), self.bound_databases())
         if self.request.dry_run:
             return self.unchanged(DRY_RUN)
         reserve_record(self.request.record_path, self._record(STARTED, None))

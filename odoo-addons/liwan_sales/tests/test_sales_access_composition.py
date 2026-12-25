@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.tests import TransactionCase, new_test_user, tagged
+from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.liwan_sales.models.access_service import (
     AGENT_PERMISSIONS,
@@ -52,9 +52,8 @@ class TestSalesAccessComposition(TransactionCase):
             self.assertEqual(self._keys(xmlid), expected)
         self.assertEqual(set(AGENT_PERMISSIONS), self._keys('liwan_sales.role_sales_agent'))
 
-    def test_no_sales_capability_reaches_the_employee_or_support_role(self):
+    def test_no_sales_capability_reaches_the_employee_role(self):
         self.assertFalse(self._keys('liwan_core.role_employee') & SEVEN)
-        self.assertFalse(self._keys('liwan_core.role_vendor_support') & SEVEN)
 
     def test_five_capabilities_require_read_and_settings_require_nothing(self):
         for key in (
@@ -74,7 +73,3 @@ class TestSalesAccessComposition(TransactionCase):
         self.assertEqual(implied['sales.read'], {'sales_team.group_sale_salesman'})
         for key in SEVEN - {'sales.read'}:
             self.assertFalse(implied[key], key)
-
-    def test_vendor_support_holds_no_sales_capability(self):
-        support = new_test_user(self.env, login='sales_support', groups='liwan_core.group_vendor_support')
-        self.assertFalse(self.service._liwan_capability_keys(support) & SEVEN)

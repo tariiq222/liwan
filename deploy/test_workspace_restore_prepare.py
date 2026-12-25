@@ -109,6 +109,9 @@ from tools.shared_saas_lifecycle.test_tenant_drop_effect import (
 )
 
 REPO = Path(__file__).resolve().parents[1]
+# The clients beside the server's own initdb. A capture runs a client by its resolved path, and on Debian and Ubuntu
+# /usr/bin/pg_dump and /usr/bin/psql link to pg_wrapper, which picks its program by the name it is called by.
+CLIENTS = Path(POSTGRES['initdb'] or '').parent
 DATABASE = 'customerdb'
 PROJECT = 'liwan-shared-test'
 
@@ -590,18 +593,20 @@ class Host:
             socket = str(self.cluster.socket)
             arguments = [socket if value == 'db' and arguments[index - 1] == '-h' else value.replace('-h db ', f'-h {socket} ')
                          for index, value in enumerate(arguments)]
-            environment = {**cluster_environment(self.cluster), 'AI_DB_PASSWORD': 'unused-under-trust-auth' if self.ai else ''}
+            environment = {**cluster_environment(self.cluster), 'PATH': f'{CLIENTS}{os.pathsep}{os.environ["PATH"]}',
+                           'AI_DB_PASSWORD': 'unused-under-trust-auth' if self.ai else ''}
         elif service == 'ai':
             assert (argv[entrypoint - 10:entrypoint - 8], program) == (['--file', '-'], 'python'), argv
             assert kwargs.pop('input') == release_state.NO_NETWORK_OVERRIDE, 'the versions are read without a network'
-            program, environment = sys.executable, {**os.environ, 'PYTHONPATH': str(self.root / 'code' / 'ai')}
+            program = sys.executable
+            environment = {**os.environ, 'PYTHONPATH': str(self.root / 'code' / 'ai'), 'PYTHONDONTWRITEBYTECODE': '1'}  # as apps/ai-service/Dockerfile sets it
         else:
             assert (service, program) == ('odoo', '/opt/venv/bin/python'), argv
             program = sys.executable
             for container, here in (('/var/lib/odoo', self.root / 'data'), ('/opt/odoo', self.root / 'code' / 'odoo'),
                                     ('/opt/liwan', self.root / 'code' / 'liwan')):
                 arguments = [value.replace(container, str(here)) for value in arguments]
-            environment = None
+            environment = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}  # as deploy/odoo/Dockerfile sets it
         given = {key: kwargs[key] for key in ('input', 'stdin') if kwargs.get(key) is not None} or {'stdin': subprocess.DEVNULL}
         return subprocess.run([program, *arguments], **given, capture_output=True, text=True, check=False, env=environment)
 
@@ -679,7 +684,7 @@ class PrepareCase(unittest.TestCase):
         storage = cls.storage()
         source = CaptureSource(
             db_name=database, bucket=storage.capture_bucket(cls.live_files) if storage else DirectoryBucket(cls.live_files),
-            pg_dump=Path(PG_DUMP), pg_host=str(cls.cluster.socket), pg_port=cls.cluster.port, pg_user='postgres',
+            pg_dump=CLIENTS / 'pg_dump', pg_host=str(cls.cluster.socket), pg_port=cls.cluster.port, pg_user='postgres',
             attachment_storage=storage and storage.source)
         return capture(store=store, tenant=tenant, source=source, kind=kind, work_root=cls.fixture / 'work', keyring=cls.keyring,
                        now=captured_at, runner=subprocess.run)
@@ -1041,7 +1046,7 @@ class TestPrepare(PrepareCase):
 
     def test_a_binding_that_changed_during_the_fetch_is_a_refusal(self):
         self.host.after['module-versions'] = lambda: setattr(self, 'registry', lambda: {**self.binding, 'retired': True})
-        self.assert_refused('is retired')
+        self.assertEqual(self.assert_refused('is retired').CODE, 'tenant_retiring')
         self.registry = lambda: self.binding
         self.host.after['module-versions'] = lambda: self.bound.append(self.names.database)
         self.assert_refused('the name of this copy')
@@ -1058,7 +1063,7 @@ class TestPrepare(PrepareCase):
         self.assertEqual(self.host.commands(), [])
 
     def test_a_retired_or_malformed_binding_and_a_bound_copy_name_are_refused_before_any_command(self):
-        self.assert_refused('is retired', binding={**self.binding, 'retired': True})
+        self.assertEqual(self.assert_refused('is retired', binding={**self.binding, 'retired': True}).CODE, 'tenant_retiring')
         self.assert_refused('malformed', binding={**self.binding, 'filestore': OTHER})
         self.bound.append(self.names.database)
         self.assert_refused('the name of this copy')
@@ -1163,7 +1168,7 @@ class TestPrepare(PrepareCase):
         self.assert_refused(CopyUnprovenError)
         self.assertTrue((self.host.filestore / copy).is_dir())
         (self.host.filestore / copy).rmdir()
-        self.names.state_path(self.state).write_text('{"schema_version": 1}', encoding='utf-8')
+        self.names.state_path(self.state).write_text('{"schema_version": 2}', encoding='utf-8')
         self.assert_refused(CopyUnprovenError)
         self.assertFalse({'drop', 'remove-files'} & set(self.host.stages()))
 
@@ -1477,11 +1482,11 @@ class CommandCase(PrepareCase):
         return {REGISTRY_ENVIRONMENT_VARIABLE: str(self.registry_path), KEYRING_ENVIRONMENT_VARIABLE: str(self.fixture / 'keyring'),
                 KEY_ID_ENVIRONMENT_VARIABLE: 'k1'}
 
-    def publish(self, *, retired: tuple[str, ...] = (), unbound: tuple[str, ...] = (), databases=None) -> None:
-        """The registry as the control plane publishes it, with both tenants bound unless said otherwise."""
+    def publish(self, *, retired: tuple[str, ...] = (), closed: tuple[str, ...] = (), unbound: tuple[str, ...] = (), databases=None) -> None:
+        """The registry as the control plane publishes it, with both tenants bound unless said otherwise; ``closed`` ones are under maintenance."""
         databases = {TENANT: LIVE, OTHER_TENANT: OTHER, **(databases or {})}
         targets = [{'host': f'{tenant}.example', 'tenantId': tenant, 'database': database, 'filestore': database,
-                    'enabled': tenant not in retired, 'registryRevision': 1, **({'retired': True} if tenant in retired else {})}
+                    'enabled': tenant not in (*retired, *closed), 'registryRevision': 1, **({'retired': True} if tenant in retired else {})}
                    for tenant, database in databases.items() if tenant not in unbound]
         self.registry_path.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': targets}), encoding='utf-8')
 
@@ -1838,7 +1843,7 @@ class TestCommands(CommandCase):
         self.cluster.sql('postgres', f"COMMENT ON DATABASE {copy} IS 'somebody else made this'")
         self.assertEqual(self.run_status()['state'], 'unproven')
         self.assert_changes_nothing(self.run_discard, 2, 'copy_unproven')
-        self.names.state_path(self.state).write_text('{"schema_version": 1}', encoding='utf-8')
+        self.names.state_path(self.state).write_text('{"schema_version": 2}', encoding='utf-8')
         self.assertEqual(self.run_status()['state'], 'unproven')
         for registry in ({}, {'unbound': (TENANT,)}):
             self.publish(**registry)

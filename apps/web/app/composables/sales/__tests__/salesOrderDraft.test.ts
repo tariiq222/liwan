@@ -16,6 +16,7 @@ const ORDER: SalesOrder = {
   ],
   actions: { edit: true, confirm: true, cancel: true, reopen: false, lock: false, unlock: false, duplicate: true, assign: false, send: true },
   resend_refused: false,
+  support_refused: false,
 }
 const PICK: ProductPick = { id: 11, name: 'Oil', code: null, type: 'goods', unit_price: 50, amount_untaxed: 50, amount_tax: 7.5, amount_total: 57.5, currency }
 

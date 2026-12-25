@@ -37,6 +37,9 @@ TRANSITIONS = {
 QUIET = {'mail_auto_subscribe_no_notify': True}
 # The actions an expired quotation is refused with 422 `quotation_expired`, ahead of the state table's 403.
 EXPIRY_REFUSED = ('send', 'confirm')
+# The actions that commit the customer to an order another application bills, never open to vendor support; sharing its
+# link is refused the same way, and so is reopening a sent one, which erases the customer's answer and closes their page.
+COMMITTING = ('send', 'confirm', 'cancel')
 
 
 def _invalid(field, message):
@@ -78,11 +81,15 @@ class LiwanSalesService(models.AbstractModel):
     @api.model
     def _liwan_writable(self, order_id, action):
         """The order, once the caller may do ``action`` on it: 404 unreadable, 403 ``forbidden`` not theirs to write,
+        403 ``support_cannot_decide`` for vendor support on a ``COMMITTING`` action, or the reopen of a sent one, of an order
+        another application bills,
         422 ``quotation_expired`` (before any answered check), 409 ``quotation_answered`` and last 403
         ``transition_forbidden`` when the state table refuses the move. The 409 applies only to a caller for whom
         refusing the resend is the sole reason send is not offered; one who lacks the send capability gets the 403."""
         order = self._liwan_order(order_id)
         self.env['liwan.sales.visibility']._liwan_check_write(order, self.env.user)
+        if action in COMMITTING or (action == 'reopen' and order.state == 'sent'):
+            order._liwan_require_committer()
         if action in EXPIRY_REFUSED and order.is_expired:
             _invalid_code('quotation_expired', 'the quotation has expired; reopen it and extend its validity date')
         if action == 'send' and order._liwan_resend_blocked(self.env.user):
@@ -255,6 +262,7 @@ class LiwanSalesService(models.AbstractModel):
             code = 'mail_unavailable'
             raise LiwanAccessRule(code, 'no sender address is configured, the quotation cannot be mailed', status=503)
         order = order.with_context(**QUIET)
+        order._liwan_renew_link()
         order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
         if order.state == 'draft':
             order.action_quotation_sent()
@@ -267,6 +275,7 @@ class LiwanSalesService(models.AbstractModel):
         """The customer's public quotation path for ``order_id`` (``/quote/<id>?access_token=<token>``), without mailing.
 
         404 unreadable, 403 ``forbidden`` not a staff document the caller owns or may assign, 403
+        ``support_cannot_decide`` for vendor support on an order another application bills, 403
         ``transition_forbidden`` when cancelled, 422 ``quotation_expired`` on an expired draft and 422 ``invalid`` on
         ``lines`` when a draft has no product line. A draft is moved to ``sent`` with the current answer settings so the
         public page opens; a sent or confirmed order keeps its existing state, answer and snapshot (a directly confirmed
@@ -274,6 +283,7 @@ class LiwanSalesService(models.AbstractModel):
         """
         order = self._liwan_order(order_id)
         self.env['liwan.sales.visibility']._liwan_check_write(order, self.env.user)
+        order._liwan_require_committer()
         if order.state == 'cancel':
             code = 'transition_forbidden'
             raise LiwanAccessRule(code, 'a cancelled quotation cannot be shared', status=403)
@@ -282,9 +292,11 @@ class LiwanSalesService(models.AbstractModel):
             if order.is_expired:
                 _invalid_code('quotation_expired', 'the quotation has expired; extend its validity date before sharing')
             self._liwan_require_product_line(order)
+            order._liwan_renew_link()
             order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
             order.action_quotation_sent()
         elif not order.liwan_answer_mode:
+            order._liwan_renew_link()
             order.write(self._liwan_answer_snapshot() if order.state == 'sent' else {'liwan_answer_mode': 'none'})
         token = order._portal_ensure_token()
         return f'/quote/{order.id}?access_token={token}'
@@ -422,11 +434,13 @@ class LiwanSalesService(models.AbstractModel):
             unchanged = line and (line.product_id, line.product_uom_qty, line.discount) == (
                 variant, entry['quantity'], entry['discount'],
             )
-            if limit and entry['discount'] > limit and not approves and not unchanged:
-                _forbidden(
-                    f'a discount above {limit}% needs {DISCOUNTS_APPROVE}', field=f'{field}.discount_percent',
-                    details={'reason': 'discount_above_limit'},
-                )
+            if limit and entry['discount'] > limit and not unchanged:
+                self.env['liwan.access.service']._liwan_require_decider()
+                if not approves:
+                    _forbidden(
+                        f'a discount above {limit}% needs {DISCOUNTS_APPROVE}', field=f'{field}.discount_percent',
+                        details={'reason': 'discount_above_limit'},
+                    )
             plan.append((line, vals))
         return plan
 

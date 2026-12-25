@@ -7,12 +7,14 @@ describe('project settings controls client contracts', () => {
     const defaults = ProjectCreateDefaultsSchema.parse({
       require_manager_on_create: true,
       require_end_date_on_create: true,
+      default_completion_approval: 'none',
       default_manager_id: 7,
     })
     expect(defaults.default_manager_id).toBe(7)
     expect(() => ProjectCreateDefaultsSchema.parse({
       require_manager_on_create: true,
       require_end_date_on_create: true,
+      default_completion_approval: 'none',
       default_manager_id: 7,
       default_stages: [],
     })).toThrow()

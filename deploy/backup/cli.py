@@ -231,7 +231,7 @@ def main(
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return EXIT_TRANSIENT if args.command == 'capture' else EXIT_REFUSED
     except NamedRefusalError as error:
-        # The word is for a caller that reports it (the hourly run, the release); the line is for a reader.
+        # The word is for a caller that reports it (the scheduled run, the release); the line is for a reader.
         _write_json({'status': 'refused', 'reason': error.CODE})
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return NAMED_REFUSAL_EXITS.get(type(error), EXIT_REFUSED)

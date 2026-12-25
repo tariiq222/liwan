@@ -7,7 +7,8 @@ class HrOperationsAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_builtin_role_grants(self):
-        # The HR manager decides leave requests on their workflow page, which the operations application opens by read.
+        # Leave requests are worked on their workflow page, which the operations application opens by read.
         grants = super()._liwan_builtin_role_grants()
-        grants['liwan_hr.role_hr_manager'] = grants.get('liwan_hr.role_hr_manager', set()) | {'operations.requests.read'}
+        for role in ('liwan_hr.role_hr_manager', 'liwan_core.role_vendor_support'):
+            grants[role] = grants.get(role, set()) | {'operations.requests.read'}
         return grants

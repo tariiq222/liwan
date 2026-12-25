@@ -10,10 +10,12 @@ export default meta
 type Story = StoryObj<typeof meta>
 export const NotInPlanManager: Story = {}
 export const NotInPlanMember: Story = { args: { audience: 'member' } }
+export const NotInPlanVendorSupport: Story = { args: { audience: 'member', vendorSupport: true } }
 export const PaymentSuspendedManager: Story = { args: { cause: 'payment_suspended', dataPath: '/crm' } }
 export const PaymentSuspendedMember: Story = { args: { cause: 'payment_suspended', audience: 'member', dataPath: '/crm' } }
 export const ReadOnlyReadable: Story = { args: { cause: 'read_only', dataPath: '/crm' } }
 export const DemoReadOnly: Story = { args: { cause: 'demo', dataPath: '/inbox' } }
+export const DemoVendorSupport: Story = { args: { cause: 'demo', dataPath: '/inbox', vendorSupport: true } }
 export const NonSaas: Story = { args: { cause: 'not_enabled', audience: 'non_saas' } }
 export const NoApplicationName: Story = { args: { application: null } }
 export const NotInPlanTrialRequest: Story = {

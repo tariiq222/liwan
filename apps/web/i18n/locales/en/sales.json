@@ -94,6 +94,7 @@
       "resendAnsweredHint": "The customer gets a new e-mail. Their earlier answer and signature are removed, and they must answer again.",
       "resendConfirmAction": "Send again",
       "sendRefused": "The customer answered this quotation. Reopen it to send it again.",
+      "supportRefused": "This document is billed by another application. The vendor support account prepares it. Sharing, sending, confirming and cancelling it, and returning it to a draft once sent, belong to the organization's own staff.",
       "creditWarningTitle": "Order confirmed despite exceeding the credit limit",
       "creditWarningBody": "This order exceeds the customer's credit limit. It was confirmed because the credit-limit setting is «Warn only»; review the limit or contact finance.",
       "confirmKeep": "Keep it",

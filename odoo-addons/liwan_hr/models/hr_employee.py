@@ -53,6 +53,9 @@ EMPLOYEE_HISTORY_MODELS = (
 
 class LiwanHrEmployee(models.Model):
     _inherit = 'hr.employee'
+    # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
+    # ``user_id`` is a stored copy of the resource's, so another resource is another account too.
+    _liwan_account_fields = frozenset({'user_id', 'resource_id', 'work_contact_id', 'work_email'})
 
     # Version fields behind a group are redeclared on the employee, like stock hr does.
     contract_date_start = fields.Date(
@@ -88,6 +91,17 @@ class LiwanHrEmployee(models.Model):
     departure_date = fields.Date(
         related='version_id.departure_date', readonly=False,
         inherited=True, groups=PAYROLL_OFFBOARDING_GROUPS)
+
+    def _liwan_concerns_other_account(self, changes):
+        """The employee is, or becomes, linked to another person's account or on that account's contact.
+
+        The contact counts without a link: stock leaves a contact two employees share out of the work email, so the
+        employee would keep another address and a later ordinary edit would write it onto the account.
+        """
+        user = self.env.user
+        contacts = (self.work_contact_id | changes.get('work_contact_id', self.work_contact_id)) - user.partner_id
+        users = self.user_id | changes.get('user_id', self.user_id) | changes.get('resource_id', self.resource_id).user_id
+        return bool(users - user) or contacts._liwan_has_account()
 
     @api.model
     def _search(
@@ -251,20 +265,19 @@ class LiwanHrEmployee(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if self.env.is_superuser():
-            return super().create(vals_list)
-        self._liwan_require_capability('hr.employees.manage')
-        for vals in vals_list:
-            if 'user_id' in vals or 'active' in vals:
-                raise LiwanHrRule(
-                    INVALID_FIELD_CODE,
-                    'user access is managed by the access actions',
-                    field='user_id',
-                )
-            company_id = vals.get('company_id')
-            company = self.env['liwan.access.service']._liwan_native_hire_company() or self.env.company
-            if company_id and company_id != company.id:
-                raise AccessError(EMPLOYEE_SCOPE_ERROR)
+        if not self.env.is_superuser():
+            self._liwan_require_capability('hr.employees.manage')
+            for vals in vals_list:
+                if 'user_id' in vals or 'active' in vals:
+                    raise LiwanHrRule(
+                        INVALID_FIELD_CODE,
+                        'user access is managed by the access actions',
+                        field='user_id',
+                    )
+                company_id = vals.get('company_id')
+                company = self.env['liwan.access.service']._liwan_native_hire_company() or self.env.company
+                if company_id and company_id != company.id:
+                    raise AccessError(EMPLOYEE_SCOPE_ERROR)
         return super().create(vals_list)
 
     def _liwan_create(self, vals):
@@ -411,6 +424,9 @@ class LiwanHrEmployee(models.Model):
 
 class LiwanHrResource(models.Model):
     _inherit = 'resource.resource'
+    # ``hr.employee.user_id`` is a stored copy of this field.
+    _liwan_account_fields = frozenset({'user_id'})
+    _liwan_account_owner = 'user_id'
 
     def write(self, vals):
         if not self.env.is_superuser():

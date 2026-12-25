@@ -646,9 +646,56 @@ class TestUpgrade(UpgradeCase):
         self.publish(databases={'newco': LIVE}, unbound=(TENANT,))
         self.assert_changes_nothing(lambda: self.upgrade(tenant='newco'), 2, 'copy_of_another_tenant')
 
-    def test_a_tenant_that_is_gone_is_refused(self):
+    def test_a_copy_whose_state_is_of_another_version_is_touched_by_no_command(self):
+        """The release that made it removes it: what the fields of its state mean is not guessed."""
+        path = self.names.state_path(self.state)
+        path.write_text(json.dumps({**json.loads(self.ready), 'schema_version': 1, 'upgrade_required': ['liwan_core']}), encoding='utf-8')
+        for run in (self.upgrade, self.run_prepare, self.run_discard):
+            self.assert_changes_nothing(run, 2, 'copy_unproven', message='the state is of another version')
+        self.assertEqual(self.run_status()['state'], 'unproven')
+
+    def test_a_workspace_whose_deletion_has_begun_is_refused(self):
         self.publish(retired=(TENANT,))
-        self.assert_changes_nothing(self.upgrade, 2, message='is retired')
+        for extra in ((), ('--dry-run',)):
+            self.assert_changes_nothing(lambda extra=extra: self.upgrade(*extra), 2, 'tenant_retiring', message='is retired')
+        self.assertEqual(self.upgrade_commands(), [])
+
+    def test_a_deletion_that_begins_before_the_first_write_refuses_the_run(self):
+        """Also a registry that cannot be read by then: it is never read as one without a deletion."""
+        for changed, reason in ((lambda: self.publish(retired=(TENANT,)), {'status': 'refused', 'reason': 'tenant_retiring'}),
+                                (lambda: self.publish(unbound=(TENANT,)), None), (lambda: self.registry_path.write_text('{', encoding='utf-8'), None),
+                                (self.registry_path.unlink, None)):
+            for extra in ((), ('--dry-run',)):
+                with self.subTest(reason=reason, extra=extra):
+                    self.publish()
+                    self.host.after['copy-size'] = changed
+                    self.assertEqual(self.upgrade(*extra)[:2], (2, reason))
+                    self.assert_untouched()
+                    self.assertFalse(self.record_path.exists())
+        self.assertFalse({*CHANGING_STAGES, *STORAGE_STAGES} & {entry['stage'] for entry in self.upgrade_commands()})
+
+    def test_a_deletion_that_begins_during_the_upgrade_leaves_an_orphan_the_discard_removes(self):
+        self.host.before['upgrade-odoo'] = lambda: self.publish(retired=(TENANT,))
+        self.assertEqual(self.upgrade()[0], 0)
+        self.assert_upgraded()
+        shown = self.run_status()
+        self.assertEqual((shown['state'], shown['tenant_state'], shown['orphan']), ('ready', 'retired', True))
+        self.record_path.unlink()
+        self.assert_changes_nothing(self.upgrade, 2, 'tenant_retiring')
+        self.assertEqual(self.run_discard()[0], 0)
+        self.assert_no_copy()
+
+    def test_a_workspace_closed_for_maintenance_is_prepared_and_upgraded_like_an_open_one(self):
+        """The maintenance disables the route in the registry both commands read, and the binding stays."""
+        self.publish(closed=(TENANT,))
+        self.assertEqual(self.upgrade()[0], 0)
+        self.assert_upgraded()
+        self.record_path.unlink()
+        self.assertEqual(self.run_discard()[0], 0)
+        self.record_path.unlink()
+        self.assertEqual(self.run_prepare()[0], 0)
+
+    def test_a_tenant_that_is_not_bound_is_refused(self):
         self.publish(unbound=(TENANT,))
         self.assert_changes_nothing(self.upgrade, 2)
         self.publish(databases={'newco': self.names.database})
@@ -1067,7 +1114,7 @@ class TestUpgradeWithAi(UpgradeCase):
             raise unittest.SkipTest(message)
         cls.cluster.sql('postgres', 'CREATE ROLE liwan_ai LOGIN')
         super().make_live_database()
-        subprocess.run([*cls.cluster.argv, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-v', f'tenant_db={LIVE}', '-d', 'postgres', '-f', str(AI_TENANT_SCHEMA)],
+        subprocess.run([str(prepared.CLIENTS / 'psql'), *cls.cluster.argv[1:], '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-v', f'tenant_db={LIVE}', '-d', 'postgres', '-f', str(AI_TENANT_SCHEMA)],
                        capture_output=True, check=True)
         cls.cluster.sql(LIVE, ai_state_sql('1', 9, 1), role='liwan_ai')
 
@@ -1323,7 +1370,7 @@ class TestUpgradeWithAi(UpgradeCase):
                 self.cluster.sql(self.names.database, sql, role='liwan_ai')
                 artifact = self.root / 'artifact'
                 artifact.mkdir(exist_ok=True)
-                subprocess.run([prepared.PG_DUMP, '-Fc', '-h', str(self.cluster.socket), '-p', self.cluster.port, '-U', 'postgres', '-d', self.names.database,
+                subprocess.run([str(prepared.CLIENTS / 'pg_dump'), '-Fc', '-h', str(self.cluster.socket), '-p', self.cluster.port, '-U', 'postgres', '-d', self.names.database,
                                 '-f', str(artifact / 'database.dump')], check=True, capture_output=True)
                 dumped = release_difference.artifact_facts(self.copy().stack, artifact, self.root / 'work', ai_served=True)
                 read = release_difference.copy_facts(self.copy().stack, self.names.database, None, ai_served=True)
@@ -1347,7 +1394,7 @@ class TestCopyState(unittest.TestCase):
 
     def payload(self, **changes) -> dict[str, object]:
         moment = prepared.NOW.isoformat()
-        return {'schema_version': 1, 'restore_id': '0a' * 16, 'status': 'ready', 'started_at': moment, 'ready_at': moment, 'upgrade_required': None,
+        return {'schema_version': 2, 'restore_id': '0a' * 16, 'status': 'ready', 'started_at': moment, 'ready_at': moment, 'upgrade_required': None,
                 'artifact': {'source': TENANT, 'scope': LIVE, 'kind': 'hourly', 'captured_at': prepared.STAMP, 'manifest_sha256': 'cd' * 32}, 'upgrade': None, 'upgraded': None,
                 **changes}
 
@@ -1361,7 +1408,7 @@ class TestCopyState(unittest.TestCase):
                 self.assertEqual(state.payload(), self.payload(**changes))
         bad = ({'status': 'upgrading'}, {'upgrade': run}, {'status': 'removing', 'upgrade': run}, {'status': 'upgrading', 'upgrade': run, 'ready_at': None},
                *({'status': 'upgrading', 'upgrade': {**run, **change}} for change in ({'id': 'x'}, {'started_at': 'now'}, {'storage_suspended': 'tenant_files'}, {'work': None}, {'more': 1})),
-               {'status': 'upgrading', 'upgrade': ['a']}, {'status': 'upgrading', 'upgrade': 'a'}, {'upgrade_required': []}, {'upgrade_required': ['liwan_core']},
+               {'schema_version': 1}, {'schema_version': 3}, {'status': 'upgrading', 'upgrade': ['a']}, {'status': 'upgrading', 'upgrade': 'a'}, {'upgrade_required': []}, {'upgrade_required': ['liwan_core']},
                {'upgrade_required': {**PLAN, 'ai': 'soon'}}, {'upgraded': {'commit': COMMIT}}, {'upgraded': {**upgraded, 'at': 'now'}})
         with tempfile.TemporaryDirectory() as directory:
             path = CopyNames(LIVE).state_path(Path(directory))
@@ -1414,7 +1461,7 @@ class TestRealStack(unittest.TestCase):
         copy = WorkspaceCopy(names, Stack(runtime, self.runner, container_mark=names.container_mark), tenant=TENANT)
         request = upgrade.UpgradeRequest(TENANT, runtime, self.root / 'record.json', 'operator-one', 'a test')
         served = release_state.ServedRelease(COMMIT, ODOO_COMMIT, REPO)
-        run = upgrade._Upgrade(request, copy, served, prepared.NOW, lambda: 0.0, 'host-one')
+        run = upgrade._Upgrade(request, copy, served, dict, list, prepared.NOW, lambda: 0.0, 'host-one')
         run.ai = release_state.served_ai(run.stack, served)
         return run
 
