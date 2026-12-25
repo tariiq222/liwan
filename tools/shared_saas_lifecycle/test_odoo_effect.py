@@ -92,18 +92,26 @@ class AdministratorScriptTests(unittest.TestCase):
             if step == failing:
                 raise RuntimeError(step)
             writes.append((step,))
+        # The ORM and the script share one cursor, as in Odoo: any ORM access may query, and then the unfetched row is gone.
+        unfetched = []
+
+        class Record(SimpleNamespace):
+            def __getattribute__(self, name):
+                if name != 'id':
+                    unfetched.clear()
+                return super().__getattribute__(name)
         # The team account as the bootstrap leaves it; `account` states a broken one on purpose.
-        team = SimpleNamespace(**{'id': 7, 'active': True, 'share': False, 'email': False, 'password': None, 'support_member': True,
-                                  'excluded': True, 'login': founding and founding['supportAccount']['login'], **(account or {})})
+        team = Record(**{'id': 7, 'active': True, 'share': False, 'email': False, 'password': None, 'support_member': True,
+                         'excluded': True, 'login': founding and founding['supportAccount']['login'], **(account or {})})
         team.has_group = lambda xmlid: xmlid == 'liwan_core.group_vendor_support' and team.support_member
         # A snapshot reads what an earlier apply pinned; `origin` and `marker` state other values on purpose.
         params = ({'web.base.url': origin or 'https://' + self.HOST, 'web.base.url.freeze': 'True',
                    **({} if marker is None else {odoo_effect.TENANT_MARKER_PARAMETER: marker})} if snapshot else {})
         roles = {'existing_customer_role'}
-        company = SimpleNamespace(id=1, name='Company')
+        company = Record(id=1, name='Company')
         company.write = lambda values: (writes.append(('company', values)), setattr(company, 'name', values['name']))
 
-        class Admin:
+        class Admin(Record):
             id = 2
             active = True
             share = False
@@ -167,7 +175,6 @@ class AdministratorScriptTests(unittest.TestCase):
 
         class Cursor:
             dbname = 'liwan_scratch_' + 'a' * 32
-            user_id = None
             def rollback(self):
                 rollbacks.append(1)
                 if failing == 'rollback' and len(rollbacks) == 2:  # the one that ends a snapshot
@@ -176,9 +183,10 @@ class AdministratorScriptTests(unittest.TestCase):
                 closing('commit')
             def execute(self, sql, params=None):
                 assert sql == 'SET TRANSACTION READ ONLY' or sql == 'SELECT password FROM res_users WHERE id=%s'
-                self.user_id = params and params[0]
+                row = (team.password if params and params[0] == team.id else 'hash',)
+                unfetched[:] = [row]
             def fetchone(self):
-                return (team.password if self.user_id == team.id else 'hash',)
+                return unfetched.pop() if unfetched else None
 
         class Environment:
             su = True
@@ -186,6 +194,7 @@ class AdministratorScriptTests(unittest.TestCase):
             cr = Cursor()
             registry = SimpleNamespace(signal_changes=lambda: closing('signal'))
             def __getitem__(self, model):
+                unfetched.clear()
                 if model == 'liwan.tenant.profile':
                     return SimpleNamespace(search=lambda *args, **kwargs: Records([1]))
                 if model == 'liwan.tenant.founding':
@@ -205,6 +214,7 @@ class AdministratorScriptTests(unittest.TestCase):
                     return SimpleNamespace(get_param=params.get, set_param=lambda key, value: (writes.append(('param', key, value)), params.update({key: value})))
                 raise AssertionError(model)
             def ref(self, xmlid):
+                unfetched.clear()
                 if xmlid == 'base.user_admin':
                     return admin
                 if xmlid == 'liwan_core.group_vendor_support':

@@ -530,6 +530,10 @@ class Runner:
         prefix = 'import json\nvalues = json.loads(' + repr(json.dumps(values)) + ')\nsecret = ' + repr(secret) + '\nsnapshot = ' + repr(snapshot) + '\n'
         return prefix + '''
 result = {'verified': False}
+def stored_password(user_id):
+    # The ORM reads through this same cursor and would replace a result that is not fetched yet: fetch at once.
+    env.cr.execute('SELECT password FROM res_users WHERE id=%s', [user_id])
+    return env.cr.fetchone()[0]
 try:
     from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
     if snapshot:
@@ -590,8 +594,7 @@ try:
     assert params.get_param(values['markerParameter']) == values['controlTenantId']
     assigned = env['liwan.access.assignment'].search([('user_id', '=', admin.id), ('company_id', '=', profile.root_company_id.id)]).mapped('role_id.key')
     assert set(keys) <= set(assigned)
-    env.cr.execute('SELECT password FROM res_users WHERE id=%s', [admin.id])
-    hashed = env.cr.fetchone()[0]
+    hashed = stored_password(admin.id)
     assert admin._crypt_context().verify(secret, hashed) and not admin._crypt_context().verify('admin', hashed)
     if values.get('founded'):
         # The team account: vendor support, outside the customer's seats, and without anything to sign in with.
@@ -599,8 +602,7 @@ try:
         assert account.id not in (1, admin.id) and account.active and not account.share
         assert account.has_group('liwan_core.group_vendor_support')
         assert account.id in service._liwan_excluded_user_ids()
-        env.cr.execute('SELECT password FROM res_users WHERE id=%s', [account.id])
-        assert not account.email and not env.cr.fetchone()[0]
+        assert not account.email and not stored_password(account.id)
     report = {'verified': True, 'uid': admin.id}
     if 'founding' in values:
         report['foundingSkipped'] = skipped
