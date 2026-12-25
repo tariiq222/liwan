@@ -536,7 +536,7 @@ test.describe('Finance R1 recurring entries & schedules (mocked)', () => {
 
   test('saves recurring_on_lock policy and requires inline confirmation before disabling recurring', async ({ page }) => {
     await interceptApi(page)
-    await page.goto(`${baseUrl}/settings/apps/finance?tab=sections`)
+    await page.goto(`${baseUrl}/settings/apps/finance?tab=compliance`)
     const lockSelect = page.getByTestId('finance-recurring-on-lock-select')
     await expect(lockSelect).toBeVisible()
     await expect(lockSelect).toBeEnabled()
@@ -545,6 +545,7 @@ test.describe('Finance R1 recurring entries & schedules (mocked)', () => {
     await expect.poll(() => settingsPatches.length).toBe(1)
     expect(settingsPatches[0]).toEqual({ recurring_on_lock: 'next_open_day', revision: 1 })
 
+    await page.getByTestId('settings-tab-settings').click()
     const recurringSwitch = page.getByTestId('finance-module-switch-recurring')
     await expect(recurringSwitch).toBeEnabled()
     await recurringSwitch.click()

@@ -387,7 +387,7 @@ test.describe('Finance A1 approvals (mocked)', () => {
 
   test('recovers atomically from 422 payment_posting_mode conflict in settings', async ({ page }) => {
     await interceptApi(page)
-    await page.goto(`${baseUrl}/settings/apps/finance?tab=sections`)
+    await page.goto(`${baseUrl}/settings/apps/finance?tab=compliance`)
     await expect(page.getByTestId('finance-approval-policies')).toBeVisible()
     const paymentSegregation = page.getByTestId('finance-policy-payment-segregation')
     await expect(paymentSegregation).toBeEnabled()

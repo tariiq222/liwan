@@ -19,6 +19,7 @@ const manifest: AppManifest = {
   ],
   settings: {
     id: 'sales', labelKey: 'sales.title', icon: 'i-lucide-receipt-text', to: '/settings/apps/sales',
+    domain: 'sales-customers', tint: 'blue',
     parts: [
       // A sector preset sets several of the cards below at once; the templates are a list of their own.
       { id: 'presets', labelKey: 'sales.settings.presets.title', icon: 'i-lucide-wand-sparkles', capability: 'sales.settings.manage' },

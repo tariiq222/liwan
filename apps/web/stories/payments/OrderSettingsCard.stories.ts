@@ -16,7 +16,7 @@ const meta = {
   component: OrderSettingsCard,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/payments/index.vue:43', 'إعدادات الطلبات الإلكترونية: مهلة دفع الطلب غير المدفوع (للشركة الحالية) وإصدار الفاتورة عند الدفع (للحساب كله)، تُحفظ مع رقم المراجعة ويُعاد التحميل عند التعارض.'),
+    ...storyContext('apps/web/app/pages/settings/apps/payments/index.vue:84', 'إعدادات الطلبات الإلكترونية: مهلة دفع الطلب غير المدفوع (للشركة الحالية) وإصدار الفاتورة عند الدفع (للحساب كله)، تُحفظ مع رقم المراجعة ويُعاد التحميل عند التعارض.'),
     msw: { handlers: { api: [manage, save] } },
   },
   args: { settings, canEdit: true, reloadSettings: async () => changedElsewhere },

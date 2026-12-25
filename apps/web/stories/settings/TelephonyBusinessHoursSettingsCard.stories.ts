@@ -5,7 +5,7 @@ import { telephonyHandlers } from './telephonyHandlers'
 
 const meta = {
   title: 'Settings/TelephonyBusinessHoursSettingsCard', component: TelephonyBusinessHoursSettingsCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/telephony.vue:37', 'ساعات عمل الشركة الحالية والأرقام الواردة التي تتبعها.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/telephony.vue:86', 'ساعات عمل الشركة الحالية والأرقام الواردة التي تتبعها.') },
   args: { id: 'businessHours', canEdit: true },
   render: args => ({ components: { TelephonyBusinessHoursSettingsCard }, setup: () => ({ args }), template: '<div dir="rtl" lang="ar" class="max-w-4xl"><TelephonyBusinessHoursSettingsCard v-bind="args" /></div>' }),
 } satisfies Meta<typeof TelephonyBusinessHoursSettingsCard>

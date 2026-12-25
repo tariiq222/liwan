@@ -60,14 +60,25 @@ export function mayDecide(identity: AccessIdentity): boolean {
   return !isVendorSupportSession(identity)
 }
 
+/** Runtime flag for the customer commercial BFF / SaaS-only features; false in tests/non_saas unless runtime config enables it. */
+export function isCustomerCommercialEnabled(): boolean {
+  try {
+    const flag = typeof useRuntimeConfig === 'function' ? (useRuntimeConfig() as { public?: { customerCommercialEnabled?: unknown } }).public?.customerCommercialEnabled : false
+    return flag === true || flag === 'true'
+  } catch { return false }
+}
+
 type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[]]
 const FOUNDATION_RETURN_TO = ['/', '/account', '/search', '/notifications']
 /** The destinations of a settings page's parts: a part with its own or full list page opens it, a card opens the page. */
 function pageDestinations(pages: readonly SettingsPage[]): Destination[] {
-  return pages.flatMap(page => page.parts.map((part): Destination => [part.to ?? part.within ?? page.to, part.capability]))
+  const commercialOn = isCustomerCommercialEnabled()
+  return pages.flatMap(page => page.parts
+    .filter(part => !part.saasOnly || commercialOn)
+    .map((part): Destination => [part.to ?? part.within ?? page.to, part.capability]))
 }
 const settingsPage = (id: string) => settingsPages().filter(page => page.id === id)
-/** Application landings in rail order, then team settings, then the landings that sort after settings, the applications' settings pages, then company and system settings. */
+/** Application landings in rail order, then team settings, then the landings that sort after settings, the applications' settings pages, then company, integrations, messaging and system settings. */
 function destinations(): readonly Destination[] {
   const landing = activeManifests().flatMap(manifest => manifest.landing ?? [])
   const toDestination = (entry: { path: string; capability: string; anyCapabilities?: string[] }): Destination =>
@@ -79,6 +90,7 @@ function destinations(): readonly Destination[] {
     ...pageDestinations(appSettingsPages()),
     ...pageDestinations(settingsPage('company')),
     ...pageDestinations(settingsPage('integrations')),
+    ...pageDestinations(settingsPage('messaging')),
     ...pageDestinations(settingsPage('system')),
   ]
 }
@@ -203,13 +215,18 @@ export function requiredCapabilityForPath(path: string): string | null {
   if (/^\/settings\/team\/users\/[^/]+\/(access|branches)$/.test(normalized)) return 'access.users.assign_roles'
   if (/^\/settings\/team\/roles\/(new|[^/]+\/edit)$/.test(normalized)) return 'access.roles.manage'
   const targets = destinations()
-  return (targets.find(([target]) => target === normalized) ?? targets.find(([target]) => isNavPathActive(normalized, target)))?.[1] ?? null
+  const exact = targets.find(([target]) => target === normalized)
+  if (exact) return exact[1]
+  return targets
+    .filter(([target]) => isNavPathActive(normalized, target))
+    .sort((a, b) => b[0].length - a[0].length)[0]?.[1] ?? null
 }
 /** The cards of a settings page when `path` is that page itself: it opens for anyone who may see one of them. */
 function settingsCardsOpeningPage(path: string): string[] | null {
   const page = settingsPageForPath(path)
   if (!page || normalizedPath(path) !== page.to) return null
-  const cards = page.parts.filter(part => part.to === undefined)
+  const commercialOn = isCustomerCommercialEnabled()
+  const cards = page.parts.filter(part => part.to === undefined && (!part.saasOnly || commercialOn))
   return cards.length ? cards.flatMap(({ capability, anyCapabilities }) => [capability, ...(anyCapabilities ?? [])]) : null
 }
 /**

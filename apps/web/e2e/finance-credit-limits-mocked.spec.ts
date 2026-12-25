@@ -522,7 +522,7 @@ const partnerSection = (page: Page) => page.getByTestId('finance-partner-credit-
 const chooseOption = (root: Locator, label: string | RegExp) => root.locator('label.liwan-option-card', { hasText: label }).click()
 
 async function openCreditSettings(page: Page) {
-  await openPage(page, '/settings/apps/finance?tab=accounting#credit-limits')
+  await openPage(page, '/settings/apps/finance?tab=compliance#credit-limits')
   await expect(settingsCard(page)).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('#credit-limits')).toHaveCount(1)
 }
@@ -631,7 +631,7 @@ test('an empty or non-numeric default is refused before sending and focuses the 
 })
 
 test('the trading preset previews the credit-limit mode change and applies it with the section switches', async ({ page }) => {
-  await openPage(page, '/settings/apps/finance?tab=sections')
+  await openPage(page, '/settings/apps/finance?tab=settings')
   const presets = page.getByTestId('finance-presets')
   await expect(presets).toBeVisible({ timeout: 15_000 })
   await chooseOption(presets, /^تجارة/)

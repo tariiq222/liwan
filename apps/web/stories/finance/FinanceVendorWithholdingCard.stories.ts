@@ -49,7 +49,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:105', 'بطاقة الاستقطاع من الموردين في قسم الإعداد بإعدادات المالية: الأوضاع الثلاثة (إيقاف/اقتراح/إلزام) وأثر كل منها على الفواتير غير المدفوعة ونطاق الشركة ورابط ضرائب الاستقطاع المؤرشفة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:208', 'بطاقة الاستقطاع من الموردين في قسم الإعداد بإعدادات المالية: الأوضاع الثلاثة (إيقاف/اقتراح/إلزام) وأثر كل منها على الفواتير غير المدفوعة ونطاق الشركة ورابط ضرائب الاستقطاع المؤرشفة.'),
   },
   render: args => ({
     components: { FinanceVendorWithholdingCard },

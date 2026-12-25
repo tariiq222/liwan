@@ -517,7 +517,7 @@ const chooseOption = (root: Locator, label: string | RegExp) => root.locator('la
 const noSidewaysScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
 
 async function openSetup(page: Page, locale?: 'ar' | 'en') {
-  await openPage(page, '/settings/apps/finance', locale)
+  await openPage(page, '/settings/apps/finance?tab=compliance', locale)
   await expect(card(page)).toBeVisible({ timeout: 15_000 })
 }
 

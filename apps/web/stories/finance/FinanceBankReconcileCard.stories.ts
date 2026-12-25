@@ -45,7 +45,7 @@ const settings = FinanceSettingsSchema.parse({
 
 const meta = {
   title: 'Finance/FinanceBankReconcileCard', component: FinanceBankReconcileCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:148', 'نطاق المطابقة التلقائية لكشف الحساب البنكي (المؤكدة فقط أو مع اقتراح القواعد للمراجعة)، في تبويب الأقسام بإعدادات المالية.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:210', 'نطاق المطابقة التلقائية لكشف الحساب البنكي (المؤكدة فقط أو مع اقتراح القواعد للمراجعة)، في تبويب الأقسام بإعدادات المالية.') },
   render: args => ({
     components: { FinanceBankReconcileCard },
     setup() {
