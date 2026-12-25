@@ -35,6 +35,11 @@ class TestLeaveFeatureMigration(TransactionCase):
         profile = self.tenant_profile
         return profile.features, profile.post_trial_features, profile.retained_read_features
 
+    def assert_no_trial_policy_stored(self):
+        """The ORM reads SQL NULL and an empty JSON value alike as ``False``; a tenant without a trial stores SQL NULL."""
+        self.env.cr.execute('SELECT post_trial_features IS NULL FROM liwan_tenant_profile WHERE id = %s', [self.tenant_profile.id])
+        self.assertEqual(self.env.cr.fetchone(), (True,))
+
     def test_a_tenant_with_hr_keeps_leave_over_a_closed_value(self):
         # The registry load may have closed the unknown key before the script ran.
         stored = {**OTHERS, 'hr.enabled': True, 'hr.leave': False}
@@ -49,8 +54,10 @@ class TestLeaveFeatureMigration(TransactionCase):
 
     def test_a_retained_hr_keeps_leave_for_reading_only(self):
         features, post_trial, retained = self.migrated({**OTHERS, 'hr.enabled': False}, retained=['hr.enabled'])
-        self.assertEqual((features['hr.leave'], post_trial, retained), (False, None, ['hr.enabled', 'hr.leave']))
+        self.assertEqual((features['hr.leave'], post_trial, retained), (False, False, ['hr.enabled', 'hr.leave']))
+        self.assert_no_trial_policy_stored()
 
     def test_a_tenant_without_hr_and_a_fresh_install_are_unchanged(self):
-        self.assertEqual(self.migrated(OTHERS, None, ['tasks.enabled']), (OTHERS, None, ['tasks.enabled']))
+        self.assertEqual(self.migrated(OTHERS, None, ['tasks.enabled']), (OTHERS, False, ['tasks.enabled']))
+        self.assert_no_trial_policy_stored()
         self.assertEqual(self.migrated({'hr.enabled': True}, None, version=False)[0], {'hr.enabled': True})

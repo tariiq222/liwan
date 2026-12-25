@@ -1476,6 +1476,25 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
+      "line": 236,
+      "class": "LiwanHrEmployee",
+      "model": "hr.employee",
+      "method": "_compute_leave_status",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/hr_employee.py",
+          "line": 137,
+          "class": "HrEmployee",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "02667bca613e5005"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/hr_employee.py",
       "line": 538,
       "class": "LiwanHrEmployeePublic",
       "model": "hr.employee.public",
@@ -1550,6 +1569,27 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "c4d036b4d548aece"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/res_users.py",
+      "line": 12,
+      "class": "LiwanHrResUsers",
+      "model": "res.users",
+      "method": "_get_on_leave_ids",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/res_users.py",
+          "line": 34,
+          "class": "ResUsers",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, partner ~ False",
+          "body_sha256": "293697955fabe816"
         }
       ]
     },
