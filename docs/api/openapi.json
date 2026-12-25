@@ -234417,7 +234417,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The caller card: the partner the number belongs to and the latest calls with it, newest first.",
+        "summary": "The caller card: the one customer the number belongs to and the latest calls with it, newest first.",
         "tags": [
           "liwan_telephony"
         ],
