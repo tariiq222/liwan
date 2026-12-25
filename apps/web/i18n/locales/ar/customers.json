@@ -328,7 +328,8 @@
         "stored_documents": "الملفات والمستندات المحفوظة خارج سجل العميل",
         "backups": "النسخ الاحتياطية",
         "accounting_name_copies": "الاسم المنسوخ داخل المستندات المحاسبية",
-        "inbox_provider_events": "أحداث مزوّد الرسائل المحفوظة كما وصلت"
+        "inbox_provider_events": "أحداث مزوّد الرسائل المحفوظة كما وصلت",
+        "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل"
       },
       "owners": {
         "liwan_customers": "العملاء",

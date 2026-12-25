@@ -328,7 +328,8 @@
         "stored_documents": "Files and documents stored outside the customer record",
         "backups": "Backups",
         "accounting_name_copies": "The name copied into accounting documents",
-        "inbox_provider_events": "Messaging provider events kept as received"
+        "inbox_provider_events": "Messaging provider events kept as received",
+        "telephony_shared_calls": "Calls with a number several customers share"
       },
       "owners": {
         "liwan_customers": "Customers",

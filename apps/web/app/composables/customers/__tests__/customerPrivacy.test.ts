@@ -57,6 +57,8 @@ describe('telephony calls in the preview', () => {
       expect(privacy.items.telephony_calls).toBeTruthy()
       expect(privacy.items.telephony_shared_calls).toBeTruthy()
       expect(privacy.keptWhy.telephony_shared_calls).toBeTruthy()
+      // The counted item and the standing notice name the same calls the same way.
+      expect(privacy.notCoveredKeys.telephony_shared_calls).toBe(privacy.items.telephony_shared_calls)
       expect(privacy.owners.liwan_telephony).toBeTruthy()
     }
   })

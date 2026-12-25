@@ -12,7 +12,7 @@ const preview = {
   ],
   incomplete: [],
   empty_models: [],
-  not_covered: ['chatter_history', 'free_text_notes', 'stored_documents', 'backups', 'accounting_name_copies'],
+  not_covered: ['chatter_history', 'free_text_notes', 'stored_documents', 'backups', 'accounting_name_copies', 'telephony_shared_calls'],
   reach: { shared: false, covers_all: true },
   token: 'token',
   expires_in: 600,
