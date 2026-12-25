@@ -25,8 +25,8 @@ class LiwanSubscription(models.Model):
         return super()._liwan_invoicing_linked() or self.env['liwan.entitlement.service']._liwan_feature_read(FINANCE_FEATURE)
 
     def _liwan_on_ended(self):
-        """The subscription ended: its open invoices are cancelled by the next run, which this asks for. Nothing is voided
-        in the seller's own session."""
+        """The subscription ended: the next run, which this asks for, cancels the open invoices that are not kept
+        (``_liwan_invoice_due``). Nothing is voided in the seller's own session."""
         super()._liwan_on_ended()
         self.env.ref(BILLING_CRON)._trigger()
 

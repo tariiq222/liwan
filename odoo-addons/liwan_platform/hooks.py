@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
 
+from . import sql_error_log
 from .error_reporting import init_error_reporting
 from .secret_mask import mask_access_tokens
 
@@ -28,12 +29,14 @@ class AccessTokenLogFilter(logging.Filter):
 def post_load():
     """Install the masking filter once, when this addon is loaded, on every logger that writes a request line.
 
-    Error reporting starts here too, and only when ``LIWAN_SENTRY_DSN`` is set.
+    From here on ``sql_error_log`` withholds the values of a failed SQL statement. Error reporting starts here too, and only
+    when ``LIWAN_SENTRY_DSN`` is set.
     """
     for name in LOGGERS:
         logger = logging.getLogger(name)
         if not any(isinstance(existing, AccessTokenLogFilter) for existing in logger.filters):
             logger.addFilter(AccessTokenLogFilter())
+    sql_error_log.install()
     init_error_reporting()
 
 

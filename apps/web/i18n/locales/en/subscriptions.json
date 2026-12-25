@@ -324,6 +324,7 @@
       "refund_due": "Delivery has failed for 72 hours, a refund is due",
       "delivery_unpaid": "Delivery has failed for 72 hours, no payment is left to refund",
       "charge_failed": "The automatic renewal charge failed, the invoice is still open",
+      "owed_invoice_paid": "The invoice the ended subscription still owed was paid",
       "charge_unknown": "The result of the automatic renewal charge is not confirmed and is being checked"
     }
   }
