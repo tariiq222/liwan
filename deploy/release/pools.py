@@ -73,6 +73,11 @@ class PoolPaths:
         return self.state / 'unsettled-copies.json'
 
     @property
+    def settled(self) -> Path:
+        """What ``settle-copy`` recorded, one file for each copy it took off that list; the release removes none."""
+        return self.state / 'settled-copies'
+
+    @property
     def maintenance(self) -> Path:
         """The directory ``LIWAN_MAINTENANCE_DIR`` of this pool's compose invocation names."""
         return self.state / 'maintenance'

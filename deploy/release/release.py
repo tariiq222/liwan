@@ -6,6 +6,7 @@
   release.py status   --environment <name> [--pool <id>]   print every pool's served release, unfinished run and halt record
   release.py rollback --environment <name> [--pool <id>]   clear a halt and finish the rollback of an unfinished run
   release.py prune-snapshots --environment <name> [--pool <id>]   drop the kept snapshots of a committed release once their grace period ended
+  release.py settle-copy --environment <name> [--pool <id>] --copy <id> --note <text>   record that an unsettled copy was disposed of by hand
   release.py emergency-restore --environment <name> --release <commit|tag> [--pool <id>]   restore the kept snapshots of a committed release
   release.py rebuild  --environment <name> --tag <tag>   bring a host rebuilt after a loss, whose restored control plane lists tenants, back to serving; run twice
 
@@ -20,8 +21,8 @@ candidate and its release document (the image ``liwan-release:<commit>`` in the 
 the read-only credentials in ``LIWAN_GHCR_READ_USER``, ``LIWAN_GHCR_READ_TOKEN`` and, optionally,
 ``LIWAN_GITHUB_READ_TOKEN`` (the source repository is public today). The command never waits for
 input. The last log line is ``RESULT: committed <commit>``, ``RESULT: rolled back <reason>``, ``RESULT: nothing to do``,
-``RESULT: refused <reason>``, ``RESULT: halted <reason>``, ``RESULT: waiting <commit> restore`` or ``RESULT: incomplete <commit> <reason>``;
-the exit code is 0 (committed, nothing to do), 2 (refused), 3 (halted, or waiting for the operator's restores), 4 (rolled back or
+``RESULT: settled <id>``, ``RESULT: refused <reason>``, ``RESULT: halted <reason>``, ``RESULT: waiting <commit> restore`` or ``RESULT: incomplete <commit> <reason>``;
+the exit code is 0 (committed, settled, nothing to do), 2 (refused), 3 (halted, or waiting for the operator's restores), 4 (rolled back or
 incomplete) or 5 (rollback failed).
 
 An environment with both ``LIWAN_RELEASE_REQUIRE_PROOF_URL`` and ``LIWAN_RELEASE_PROOF_PUBLIC_KEY`` applies a candidate
@@ -62,6 +63,7 @@ import os
 import platform
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import sys
@@ -69,7 +71,7 @@ import uuid
 import tempfile
 import time
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator
@@ -259,6 +261,7 @@ UPSTREAM_PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY'
 GRACE_HOURS_KEY = 'LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS'
 DEFAULT_GRACE_HOURS = 24
 MAX_GRACE_HOURS = 720  # thirty days
+MAX_NOTE_CHARACTERS = 200  # of `settle-copy --note`
 
 
 @dataclass(frozen=True)
@@ -2618,7 +2621,7 @@ class Releaser:
     def settle_all(self, copies: list[kept_copies.Copy], *, stop_at_failure: bool = False) -> list[kept_copies.Left]:
         left = []
         for copy in copies:
-            stayed = self.settle(copy)
+            stayed = self.settle(copy, record_stays=stop_at_failure)
             if stayed is None:
                 continue
             left.append(stayed)
@@ -2638,8 +2641,9 @@ class Releaser:
                 left.append(stayed)
         return left
 
-    def settle(self, copy: kept_copies.Copy, claimed: frozenset = frozenset()) -> kept_copies.Left | None:
-        """Drop ``copy`` when it is ours. None when it is gone; else what stays and why, which is logged."""
+    def settle(self, copy: kept_copies.Copy, claimed: frozenset = frozenset(), *, record_stays: bool = False) -> kept_copies.Left | None:
+        """Drop ``copy`` when it is ours. None when it is gone; else what stays and why, which is logged with the command that settles it.
+        With ``record_stays`` a copy that cannot be dropped is not listed, so no command settles it."""
         settle = self.settle_database if copy.kind == kept_copies.DATABASE else kept_copies.settle_files
         holds_name = False
         try:
@@ -2655,8 +2659,26 @@ class Releaser:
             why = {kept_copies.WAITING: 'a newer copy that is still recorded has its name, so it waits until that one is dropped',
                    kept_copies.OTHER: 'something else has its name, which this command leaves alone',
                    kept_copies.UNKNOWN: kept_copies.why_unknown(copy, seen)}[state]
-        self.log(f'unsettled copy {copy.id}, of {copy.workspace} {self.place_of(copy)}: {why}')
+        if state == kept_copies.OTHER and copy.thing(seen.at_name) not in claimed | self.listed_things():
+            why += f'. When nothing needs it, this removes it as root: {self.removal_command(copy)}'
+        command = settle_command(self.environment, self.pool.id, copy.id)
+        if state != kept_copies.OURS:
+            next_step = f'Only when the copy is known to be gone: {command}'
+        elif record_stays:
+            next_step = 'Fix the cause, then start the release again'
+        else:
+            next_step = f'Fix the cause and the next hour removes it. Only when it was removed by hand: {command}'
+        self.log(f'unsettled copy {copy.id}, of {copy.workspace} {self.place_of(copy)}: {why}. {next_step}')
         return kept_copies.Left(copy, state, holds_name)
+
+    def listed_things(self) -> frozenset:
+        return frozenset(entry.copy.thing(entry.copy.identity) for entry in self.unsettled())
+
+    def removal_command(self, copy: kept_copies.Copy) -> str:
+        if copy.kind == kept_copies.FILES:
+            return f'rm -rf -- {shlex.quote(copy.path)}'
+        role = CONTROL_DB_USER if copy.control else POSTGRES_ADMIN_ROLE
+        return f'docker exec {self.container_of(copy)} psql -U {role} -d postgres -c {shlex.quote(databases.drop_snapshot_sql(copy.name).strip())}'
 
     def settle_database(self, copy: kept_copies.Copy, claimed: frozenset) -> tuple[str, kept_copies.Seen]:
         seen = self.look_at_database(copy)
@@ -3297,6 +3319,54 @@ class Releaser:
                                f'{record["expiresAt"]}')
         return self.finish(EXIT_OK, 'pruned the unsettled copies of earlier releases' if listed else 'nothing to do: no snapshots are kept')
 
+    def settle_copy(self, copy_id: str, note: str) -> int:
+        """Operator command: record that one listed copy was disposed of by hand, and take it off the list. It removes nothing: a copy
+        that is still there, or something else at its name, is a refusal. The record is written first, so a crash repeats it."""
+        pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
+        self.require_current_symlink()
+        self.require_no_unfinished_run()
+        entries = self.unsettled()
+        entry = next((entry for entry in entries if entry.copy.id == copy_id), None)
+        if entry is None:
+            raise ReleaseError('copy_not_listed', EXIT_REFUSED, f'{self.pool.unsettled} names no such copy: "status" lists those it names, '
+                               'and the kept snapshots of the grace record are not among them')
+        others = self.claimed() | {other.copy.thing(other.copy.identity) for other in entries if other is not entry}
+        seen = self.look_for(entry.copy)
+        if seen is not None:
+            self.require_not_there(entry.copy, seen, frozenset(others))
+        at = now()
+        record = {**kept_copies.entry_payload(entry), 'settledAt': at, 'uid': os.getuid(), 'sudoUser': self.environ.get('SUDO_USER'), 'note': note,
+                  'seen': None if seen is None else asdict(seen)}
+        kept_copies.write_settled(self.pool.settled, record, at)
+        kept_copies.write_list(self.pool.unsettled, [other for other in entries if other is not entry])
+        return self.finish(EXIT_OK, f'settled {copy_id}')
+
+    def look_for(self, copy: kept_copies.Copy) -> kept_copies.Seen | None:
+        """What is there of ``copy``; None when not even the folder of a filestore copy is there. A place that cannot be looked into is a refusal."""
+        try:
+            return self.look_at_database(copy) if copy.kind == kept_copies.DATABASE else kept_copies.look_at_files(copy)
+        except FileNotFoundError as error:
+            if copy.kind == kept_copies.FILES:
+                return None
+            cause = error
+        except (ReleaseError, CommandFailed, OSError) as error:
+            cause = error
+        raise ReleaseError('copy_not_checked', EXIT_REFUSED, f'whether {copy.id} is gone {self.place_of(copy)} could not be checked '
+                           f'({nameless_cause(cause)})') from cause
+
+    def require_not_there(self, copy: kept_copies.Copy, seen: kept_copies.Seen, others: frozenset) -> None:
+        where = self.place_of(copy)
+        if copy.thing(copy.identity) not in others and seen.renamed:
+            raise ReleaseError('copy_still_there', EXIT_REFUSED, f'a database with the recorded number of {copy.id} has another name {where}: '
+                               f'SELECT datname FROM pg_database WHERE oid = {copy.identity} shows it. Remove it by hand only when it is the copy, '
+                               'never when a workspace uses it')
+        if copy.thing(copy.identity) not in others and (seen.at_name == copy.identity or seen.deleting):
+            raise ReleaseError('copy_still_there', EXIT_REFUSED, f'{copy.id} is still there {where}, with its recorded number: "prune-snapshots" '
+                               'removes it when its place shows its token; otherwise remove it by hand first')
+        if seen.at_name not in (None, copy.identity) and copy.thing(seen.at_name) not in others:
+            raise ReleaseError('copy_name_taken', EXIT_REFUSED, f'something no record names has the name of {copy.id} {where}: find out what '
+                               'it is, then remove or rename it')
+
     def unfinished_run_detail(self, run: dict) -> str:
         """Why ``prune-snapshots`` drops nothing beside ``run``, what that keeps, and the commands that end the run from its state."""
         try:
@@ -3437,7 +3507,13 @@ class Releaser:
                 raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is not there as it was recorded')
 
 
-def status_report(plan: pools.Plan, only: str | None = None) -> dict:
+def settle_command(environment: str, pool_id: str, copy_id: str) -> str:
+    """The command that settles one listed copy, complete but for the operator's own words."""
+    return (f'python3 -B {ROOT}/deploy/release/release.py settle-copy --environment {environment} --pool {pool_id} '
+            f"--copy {shlex.quote(copy_id)} --note '<what was done with the copy>'")
+
+
+def status_report(environment: str, plan: pools.Plan, only: str | None = None) -> dict:
     """Every pool's served release, unfinished run, halt record and kept snapshots, or only the pool ``only`` names."""
     selected = [plan.paths(only)] if only is not None else plan.ordered_paths()  # paths() refuses an unknown id
     report = {'order': list(plan.order), 'pools': {}}
@@ -3453,7 +3529,8 @@ def status_report(plan: pools.Plan, only: str | None = None) -> dict:
             entry['grace'] = grace and {'commit': grace['commit'], 'previous': grace['previous']['commit'], 'snapshots': sorted(grace['snapshots']),
                                         'committedAt': grace['committedAt'], 'expiresAt': grace['expiresAt']}
         try:
-            entry['unsettled'] = [kept_copies.entry_payload(listed) for listed in kept_copies.read_list(pool.unsettled)]
+            entry['unsettled'] = [{**kept_copies.entry_payload(listed), 'settle': settle_command(environment, pool.id, listed.copy.id)}
+                                  for listed in kept_copies.read_list(pool.unsettled)]
         except ReleaseError as error:
             entry['unsettled'] = {'invalid': error.detail}
         if not any(entry.values()):  # before the first release, or the state is not mounted: that does not say that nothing is kept
@@ -3491,20 +3568,22 @@ def run_pools(releasers: list[Releaser]) -> int:
 
 
 def lock_busy(releaser: Releaser, command: str) -> int:
-    """Another run holds a lock: every command but the emergency restore and the rebuild has nothing to do. Those two were
-    asked for by name and must not look done, so they are refused."""
-    if command in ('emergency-restore', 'rebuild'):
+    """Another run holds a lock: every command but the emergency restore, the rebuild and the settling of a copy has nothing to do.
+    Those were asked for by name and must not look done, so they are refused."""
+    if command in ('emergency-restore', 'rebuild', 'settle-copy'):
         raise ReleaseError('lock_held', EXIT_REFUSED, f'another run holds the lock: start the {command} when it has ended')
     return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
 
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n', 1)[0])
-    parser.add_argument('command', choices=('run', 'status', 'rollback', 'prune-snapshots', 'emergency-restore', 'rebuild'))
+    parser.add_argument('command', choices=('run', 'status', 'rollback', 'prune-snapshots', 'settle-copy', 'emergency-restore', 'rebuild'))
     parser.add_argument('--environment', required=True)
     parser.add_argument('--tag', action='append', help='production, and required by rebuild on every environment: the release/19.0.X.Y.Z tag to apply (once)')
     parser.add_argument('--pool', help='every command but run and rebuild: the pool to report, roll back, prune or restore')
     parser.add_argument('--release', help='emergency-restore only, and required there: the commit or tag whose snapshots are restored')
+    parser.add_argument('--copy', help='settle-copy only, and required there: the id of the copy as the log and status print it')
+    parser.add_argument('--note', help=f'settle-copy only, and required there: what was done with the copy, 1 to {MAX_NOTE_CHARACTERS} characters')
     parser.add_argument('--restore-plan', type=Path, help='rebuild only: private JSON plan with pinned restore approvals')
     parser.add_argument('--confirm-recovery-keys', action='store_true',
                         help='rebuild only: the independent recovery keys and provider credentials are restored and verified')
@@ -3538,11 +3617,18 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
             raise ReleaseError('release_required', EXIT_REFUSED, 'emergency-restore needs --release <commit|tag>: the release it restores from')
         if args.command != 'emergency-restore' and args.release is not None:
             raise ReleaseError('release_not_allowed', EXIT_REFUSED, '--release belongs to the emergency-restore command only')
+        if args.command != 'settle-copy' and (args.copy is not None or args.note is not None):
+            raise ReleaseError('copy_not_allowed', EXIT_REFUSED, '--copy and --note belong to the settle-copy command only')
+        note = (args.note or '').strip()
+        if args.command == 'settle-copy' and not args.copy:
+            raise ReleaseError('copy_required', EXIT_REFUSED, 'settle-copy needs --copy <id>, as the log and status print it')
+        if args.command == 'settle-copy' and not 1 <= len(note) <= MAX_NOTE_CHARACTERS:
+            raise ReleaseError('note_required', EXIT_REFUSED, f'settle-copy needs --note, 1 to {MAX_NOTE_CHARACTERS} characters: what was done with the copy')
         config = load_config(paths, args.environment)
         log.secrets.extend(sensitive_values(config, read_env_file(Path(config['LIWAN_SHARED_ENV_FILE']))))
         plan = pools.plan(config, args.environment, paths.state_root)
         if args.command == 'status':
-            report = status_report(plan, args.pool)  # read-only: it must answer while a run holds the lock
+            report = status_report(args.environment, plan, args.pool)  # read-only: it must answer while a run holds the lock
             sys.stdout.write(json.dumps(report, indent=2, sort_keys=True) + '\n')
             return EXIT_HALTED if any(entry['halted'] for entry in report['pools'].values()) else EXIT_OK
         if args.command == 'run':
@@ -3569,6 +3655,7 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
                 return run_pools(releasers)
             releaser = releasers[0]
             operation = {'rollback': releaser.rollback, 'prune-snapshots': releaser.prune_snapshots,
+                         'settle-copy': lambda: releaser.settle_copy(args.copy, note),
                          'rebuild': lambda: releaser.rebuild(restore_plan=args.restore_plan,
                                                              confirm_keys=args.confirm_recovery_keys,
                                                              confirm_financial=args.confirm_financial_reconciliation,

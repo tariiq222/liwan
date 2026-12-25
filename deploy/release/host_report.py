@@ -105,7 +105,7 @@ def build_report(status: dict, host_id: str, observed_at: datetime) -> dict:
 def read_status(environment: str, paths: Paths) -> dict:
     try:
         config = load_config(paths, environment)
-        return status_report(pools.plan(config, environment, paths.state_root))
+        return status_report(environment, pools.plan(config, environment, paths.state_root))
     except ReleaseError:
         raise
     except (OSError, ValueError, KeyError, TypeError) as error:  # json.JSONDecodeError is a ValueError

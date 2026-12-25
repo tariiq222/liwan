@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
 import os
 import re
 import stat
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
 from deploy.release import databases
-from deploy.release.common import EXIT_REFUSED, ReleaseError, read_json, unlink_synced, write_json, zoned_time
+from deploy.release.common import EXIT_REFUSED, ReleaseError, read_json, sync_mkdir, sync_path, unlink_synced, write_json, zoned_time
 from deploy.release.source import COMMIT
 from deploy.release.tenant_postgres import identifier
 
@@ -256,3 +258,17 @@ def with_outcome(entries: list[Entry], copies: list[Copy], left: list[Copy], at:
     """``entries`` after a look at ``copies`` of which ``left`` stayed; one that was listed before keeps its time."""
     since = {entry.copy: entry.since for entry in entries}
     return [entry for entry in entries if entry.copy not in copies] + [Entry(copy, since.get(copy, at)) for copy in left]
+
+
+def write_settled(folder: Path, record: dict, at: str) -> None:
+    """The audit of one ``settle-copy``: a file of its own, synced, and never written over. A repeated command after a crash writes another."""
+    sync_mkdir(folder)
+    moment = datetime.fromisoformat(at).astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    again = len(list(folder.glob(f'{record["id"]}.{moment}*')))
+    name = f'{record["id"]}.{moment}{f"-{again}" if again else ""}.json'
+    handle = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(handle, 'w', encoding='utf-8') as file:
+        file.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
+        file.flush()
+        os.fsync(file.fileno())
+    sync_path(folder)
