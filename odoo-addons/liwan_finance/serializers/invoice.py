@@ -112,6 +112,7 @@ def dump_invoice_detail(move):
         'debit_origin': dump_ref(move.debit_origin_id),
         'credit_origin': dump_ref(move.reversed_entry_id),
         'zatca': dump_invoice_zatca(move),
+        'reminder_email_missing': move._liwan_reminder_email_missing(),
         'lines': [dump_invoice_line(line, shares, kinds) for line in move.invoice_line_ids],
         **move.env['liwan.finance.actions']._liwan_invoice_actions(move),
         **move._liwan_detail_extras(),

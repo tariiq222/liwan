@@ -6,19 +6,22 @@ import {
   PAY_RETURN_MAX_AGE_SECONDS,
   type PayableInvoice,
   type PayableOrder,
-  type PayableStatus,
   type PayDocumentKind,
+  type PayReturn,
   type PaymentOption,
   type PaymentRedirect,
   type PaymentStart,
+  type StatementPayableInvoice,
 } from '@liwan/contracts'
 import { errorKeyFor } from './paymentErrors'
 
 /** The gateway page the browser must open, as the start answer describes it. */
 export type GatewayRedirect = PaymentRedirect['redirect']
 
-/** What the holder of a pay link reads: a customer invoice or an online order. */
-export type PayableDocument = PayableInvoice | PayableOrder
+/** What a payer reads: a customer invoice (from a statement, less the customer's credit) or an online order. */
+export type PayableDocument = PayableInvoice | StatementPayableInvoice | PayableOrder
+/** Where the document stands; only an invoice read from a statement is ever `covered`. */
+export type PayableDocumentStatus = PayableDocument['status']
 
 /** The document (its kind and id) and access token a pay-page address names. */
 export interface PayLink {
@@ -26,6 +29,21 @@ export interface PayLink {
   id: number
   token: string
 }
+
+/** A statement portal's address: the statement and its access token. */
+export interface StatementAddress {
+  id: number
+  token: string
+}
+
+/** An invoice opened from a statement portal. */
+export interface StatementInvoiceLink extends StatementAddress {
+  kind: 'statement'
+  invoiceId: number
+}
+
+/** What a payment is started on: a document of its own link, or an invoice of a statement. */
+export type PayTarget = PayLink | StatementInvoiceLink
 
 /** Localized display metadata for a payment method code, never exposing raw gateway provider names. */
 export interface PaymentMethodPresentation {
@@ -50,6 +68,24 @@ export function payLinkOf(kind: unknown, id: unknown, token: unknown): PayLink |
   if (typeof id !== 'string' || !DOCUMENT_ID.test(id)) return null
   if (typeof token !== 'string' || !ACCESS_TOKEN.test(token)) return null
   return { kind: documentKind, id: Number(id), token }
+}
+
+/** The statement of a portal address, or null when the id or the token is missing or not of the shape the server issues. */
+export function statementAddressOf(id: unknown, token: unknown): StatementAddress | null {
+  if (typeof id !== 'string' || !DOCUMENT_ID.test(id)) return null
+  if (typeof token !== 'string' || !ACCESS_TOKEN.test(token)) return null
+  return { id: Number(id), token }
+}
+
+export function statementInvoiceLinkOf(id: unknown, invoiceId: unknown, token: unknown): StatementInvoiceLink | null {
+  const address = statementAddressOf(id, token)
+  if (!address || typeof invoiceId !== 'string' || !DOCUMENT_ID.test(invoiceId)) return null
+  return { kind: 'statement', ...address, invoiceId: Number(invoiceId) }
+}
+
+/** The portal page of a statement, or one of its pages below it (`card`, `invoices/12`). */
+export function statementPagePath(address: StatementAddress, page = ''): string {
+  return `/pay/statement/${address.id}${page && `/${page}`}?access_token=${encodeURIComponent(address.token)}`
 }
 
 /** Whether a failed read says the link names no payable document: a wrong token, a wrong id and an expired link all answer 404. */
@@ -86,7 +122,7 @@ export function paymentMethodPresentation(method: string): PaymentMethodPresenta
 }
 
 /** The start request body: the amount, currency and payer always come from the document, so only the token and the choice travel. */
-export function startBody(link: PayLink, option: PaymentOption): PaymentStart {
+export function startBody(link: PayTarget, option: PaymentOption): PaymentStart {
   return { access_token: link.token, provider_id: option.provider_id, payment_method_id: option.method_id }
 }
 
@@ -95,6 +131,7 @@ const startErrorKeys = (kind: PayDocumentKind): Readonly<Record<string, string>>
   not_payable: `payments.pay.${kind}.errors.notPayable`,
   payment_unavailable: 'payments.pay.errors.unavailable',
   payment_in_progress: `payments.pay.${kind}.errors.inProgress`,
+  rate_limited: 'payments.pay.errors.busy',
 })
 
 /** The locale key of a refused start this page words itself, or null for any other failure (the page then says it generically). */
@@ -102,9 +139,23 @@ export function startErrorKey(kind: PayDocumentKind, error: unknown): string | n
   return errorKeyFor(error, startErrorKeys(kind))
 }
 
+const SETTLE_ERROR_KEYS: Readonly<Record<string, string>> = {
+  credit_unavailable: 'payments.statement.settle.unavailable',
+  payment_in_progress: 'payments.pay.invoice.errors.inProgress',
+  rate_limited: 'payments.pay.errors.busy',
+}
+
+/** The locale key of a refused settlement of an invoice with the customer's credit. */
+export function settleErrorKey(error: unknown): string {
+  return errorKeyFor(error, SETTLE_ERROR_KEYS) ?? 'payments.statement.settle.failed'
+}
+
 /** The cookie string the pay page writes before it leaves: it carries the payer back to the status page from the gateway's return. */
-export function payReturnCookie(link: PayLink, secure: boolean): string {
-  return `${PAY_RETURN_COOKIE}=${encodePayReturn({ kind: link.kind, id: link.id, accessToken: link.token })}; Path=${PAY_RETURN_COOKIE_PATH}; Max-Age=${PAY_RETURN_MAX_AGE_SECONDS}; SameSite=Lax${secure ? '; Secure' : ''}`
+export function payReturnCookie(link: PayTarget, secure: boolean): string {
+  const back: PayReturn = link.kind === 'statement'
+    ? { kind: link.kind, id: link.id, accessToken: link.token, invoiceId: link.invoiceId }
+    : { kind: link.kind, id: link.id, accessToken: link.token }
+  return `${PAY_RETURN_COOKIE}=${encodePayReturn(back)}; Path=${PAY_RETURN_COOKIE_PATH}; Max-Age=${PAY_RETURN_MAX_AGE_SECONDS}; SameSite=Lax${secure ? '; Secure' : ''}`
 }
 
 /** The gateway's address; the browser is only ever sent to a web page, whatever the server's text says. */
@@ -130,16 +181,16 @@ export const PAY_POLL_WINDOW_MS = 60_000
  * the return, or processing) is re-read, and only while the window is open. When the server already recorded a cancelled
  * or failed latest attempt on a still-payable document, polling stops at once so the payer can retry immediately.
  */
-export function pollDelay(status: PayableStatus | undefined, windowOpen: boolean, lastAttemptFailed = false): number | false {
+export function pollDelay(status: PayableDocumentStatus | undefined, windowOpen: boolean, lastAttemptFailed = false): number | false {
   if (status === 'payable' && lastAttemptFailed) return false
   return windowOpen && (status === 'payable' || status === 'processing') ? PAY_POLL_INTERVAL_MS : false
 }
 
-/** What the status page tells the payer. `confirming`: the gateway's answer has not reached us yet. `notPaid`: it never came in the window or the last attempt failed. */
-export type PayStatusView = 'paid' | 'processing' | 'confirming' | 'notPaid' | 'notPayable'
+/** What the status page tells the payer. `confirming`: the gateway's answer has not reached us yet. `notPaid`: it never came in the window or the last attempt failed. `covered`: the customer's credit pays what is left. */
+export type PayStatusView = 'paid' | 'covered' | 'processing' | 'confirming' | 'notPaid' | 'notPayable'
 
-export function payStatusView(status: PayableStatus, windowOpen: boolean, lastAttemptFailed = false): PayStatusView {
-  if (status === 'paid') return 'paid'
+export function payStatusView(status: PayableDocumentStatus, windowOpen: boolean, lastAttemptFailed = false): PayStatusView {
+  if (status === 'paid' || status === 'covered') return status
   if (status === 'processing') return 'processing'
   if (status === 'not_payable') return 'notPayable'
   if (lastAttemptFailed) return 'notPaid'

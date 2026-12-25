@@ -1,0 +1,28 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+# 	* liwan_customers
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 19.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-25 09:00+0000\n"
+"PO-Revision-Date: 2026-12-25 09:00+0000\n"
+"Last-Translator: LiwanOS\n"
+"Language-Team: Arabic\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 "
+"&& n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+
+#. module: liwan_customers
+#. odoo-python
+#: code:addons/liwan_customers/models/res_partner.py:0
+msgid ""
+"This customer has financial documents of its own, so it cannot become a "
+"contact of a company. Create a new contact under the company instead."
+msgstr ""
+"لهذا العميل مستندات مالية باسمه، لذلك لا يمكن جعله جهة اتصال تابعة لشركة. "
+"أنشئ جهة اتصال جديدة تحت الشركة بدلًا من ذلك."

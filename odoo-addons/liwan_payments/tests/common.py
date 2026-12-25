@@ -69,6 +69,13 @@ class LiwanPaymentsCase(LiwanApiCase):
     def login_admin(self):
         self.authenticate('payments_admin', 'payments_admin_pass_123')
 
+    def join_before_the_refusal(self):
+        """Lets a customer with documents become a contact, as data written before ``customer_has_documents`` may hold it.
+
+        ``liwan_customers`` refuses it; without that addon the method does not exist and nothing does.
+        """
+        return patch.object(self.registry['res.partner'], '_liwan_owns_documents', lambda _partners: False, create=True)
+
     def set_commercial_mode(self, mode):
         """Fixture-only conversion of the tenant between the two commercial modes (the ORM refuses it in production)."""
         source = {'saas': 'control_plane', 'non_saas': 'local_policy'}[mode]
@@ -136,6 +143,13 @@ class LiwanPayerCase(LiwanPaymentsCase):
         if post:
             invoice.action_post()
         return invoice
+
+    @classmethod
+    def statement_link(cls, partner=None, company=None):
+        """The statement link of ``partner`` (the payer customer by default) and its token, issued as the server does."""
+        service = cls.env['liwan.payments.service']
+        statement = service._liwan_statement_issue(partner or cls.customer, company or cls.env.company)
+        return statement, service._liwan_statement_path(statement).rpartition('=')[2]
 
     def summary_url(self, invoice=None, token=None):
         invoice = invoice or self.invoice

@@ -52,9 +52,7 @@ class AccountMove(models.Model):
         bounce reopens the invoice instead. The cheques section of the settings is not asked: closing it does not
         collect the cheques already recorded.
         """
-        return self._get_reconciled_payments()._liwan_customer_cheques().filtered(
-            lambda cheque: cheque._liwan_cheque_status() != 'cleared',
-        )
+        return self._get_reconciled_payments()._liwan_uncollected()
 
     def _liwan_announce_paid(self):
         """Claim the paid invoices of ``self``, store what each announces and emit its event, in id order, in this transaction.
@@ -159,6 +157,10 @@ class AccountPayment(models.Model):
 
     def _liwan_customer_cheques(self):
         return self.filtered(lambda payment: payment.liwan_is_cheque and payment.payment_type == 'inbound')
+
+    def _liwan_uncollected(self):
+        """The customer cheques among these payments whose money the bank has not collected: any status but cleared."""
+        return self._liwan_customer_cheques().filtered(lambda cheque: cheque._liwan_cheque_status() != 'cleared')
 
     def _liwan_serialize_collection(self):
         """Make the transactions that decide on the collection of these cheques conflict on their rows.
