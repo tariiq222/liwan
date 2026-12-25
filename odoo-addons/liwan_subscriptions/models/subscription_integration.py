@@ -151,19 +151,21 @@ class LiwanSubscriptionIntegration(models.Model):
 
     def _liwan_holds_unearned_money(self):
         """Whether money is held that no period of the subscription stands for: prepaid money that is open or on the invoice of
-        an unsettled charge, or an invoice paid after the end. After an end it is always owed back."""
+        an unsettled charge that was not served (``_liwan_served_unpaid``), or an invoice paid after the end. After an end it is
+        always owed back."""
         self.ensure_one()
         open_payment, prepaid = self._liwan_held_payments()
         paid_late = self.charge_ids.filtered(lambda charge: charge.paid_on_ended and not charge.refunded_on)
-        return bool(open_payment or paid_late or prepaid.filtered(lambda charge: not charge.settlement))
+        unserved = prepaid.filtered(lambda charge: not charge.settlement and not self._liwan_served_unpaid(charge))
+        return bool(open_payment or paid_late or unserved)
 
     def _liwan_holds_settled_money(self):
         """Whether money is held for a settled period: a paid charge that is not refunded, or prepaid money on the invoice of
-        one settled by hand. After an end it is owed back only when the delivery had failed."""
+        one settled by hand or served unpaid. After an end it is owed back only when the delivery had failed."""
         self.ensure_one()
         _open_payment, prepaid = self._liwan_held_payments()
         paid = self.charge_ids.filtered(lambda charge: charge.settlement == 'paid' and not (charge.paid_on_ended or charge.refunded_on))
-        return bool(paid or prepaid.filtered(lambda charge: charge.settlement == 'manual'))
+        return bool(paid or prepaid.filtered(lambda charge: charge.settlement == 'manual' or self._liwan_served_unpaid(charge)))
 
     @staticmethod
     def _liwan_episode_key(started):

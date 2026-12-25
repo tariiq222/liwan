@@ -2,7 +2,7 @@
 {
     'name': 'liwan Notify',
     'summary': 'liwan platform: the shared notification bell — delivery, type registry, /api/v1/notifications',
-    'version': '19.0.1.4.0',
+    'version': '19.0.1.5.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -17,6 +17,7 @@
     'data': [
         'security/mail_domain_groups.xml',
         'security/ir.model.access.csv',
+        'security/message_template_rules.xml',
         'data/mail_domain_permissions.xml',
         'data/mail_crons.xml',
     ],

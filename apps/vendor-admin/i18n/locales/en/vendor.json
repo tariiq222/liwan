@@ -1436,6 +1436,7 @@
         "hr_enabled": "HR",
         "hr_expenses": "Expense claims",
         "hr_insurance": "Medical insurance",
+        "hr_leave": "Leave",
         "hr_offboarding": "Employee offboarding",
         "hr_onboarding": "Employee onboarding",
         "hr_payroll": "Payroll",

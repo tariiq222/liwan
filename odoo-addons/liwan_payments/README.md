@@ -398,8 +398,11 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
   off are the same not-found, and `uniform_refusal` (`controllers/statements.py`) gives a switched-off feature that same
   404. A valid link is told what is wrong (409, 422, 429).
 - What the link shows. The posted customer invoices, the received or refunded payments and the saved cards of the customer
-  in the root company, the invoices and payments of its branches too. "Whose row it is" below says which rows are the
-  customer's. An invoice or card outside these is a missing one.
+  in the root company, the invoices and payments of its active branches too. "Whose row it is" below says which rows are the
+  customer's. An invoice or card outside these is a missing one, also for paying and settling. An invoice of an archived
+  branch is outside, while its own pay link keeps working and a payment already started is recorded with its credit (where the
+  branch uses the root's chart: stock posts nothing on an account that belongs to an archived company alone). The customer's
+  credit still counts the archived branch, or its debts there would become money to spend.
 - Budgets. Each request that proves the token is counted on a cursor of its own, so a refused one counts too: 120 a minute
   for every route, and 10 a minute for the four POST routes, which may reach a gateway (`liwan.api.public.limit`).
 - Paying uses the payer service's `_liwan_start`, so the portal and the invoice's own link share one open checkout. A start
@@ -408,8 +411,16 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
   credit" below).
 - Cards. A new card is saved only where `statement_cards` is on and an enabled gateway of the root company keeps cards with
   a publishable key; removing one always works, at the gateway first (`card_not_removed` keeps it here).
-- Staff. The four staff routes need `payments.links.manage` and `finance.invoices.read` in the root company, whatever
-  company the session works in, or a system administrator there with `system_admin_links` on. A contact is refused.
+- Staff. Issuing and replacing a link tell its address, which shows the root company and every branch. They need the right in
+  the root company and in each active branch. With the right in the root company alone, reading tells when the link was issued
+  and no address (`path` is null), and revoking works. The right in a company is
+  `payments.links.manage` with `finance.invoices.read`, or a system administrator there while that company's own
+  `system_admin_links` is on: the root's setting does not cover a branch. A branch counts whether or not it has rows of
+  the customer, and one the person is no member of refuses. The live branch policy decides: a role held in the branch
+  counts in every mode, a role of the parent only in `inherited` mode where the branch inherits it. An archived branch does
+  not count, since nobody works in it and the link shows none of its rows. The session may work in any company where the person
+  manages links. A role that a branch only inherits is judged while working in the root company: in the branch's own session
+  the product does not know it and answers 403 `forbidden` first. A contact is refused.
 
 ### Whose row it is
 
@@ -448,7 +459,8 @@ orders and quotations, so saving a draft or invoicing an order after the move ch
   back if it later leaves.
 - A company filed under a parent that is no longer marked as one gives its rows to the parent, whose cards may then
   pay its invoices. Its own card is on no statement, and may still be charged for an invoice addressed to it.
-- Archiving moves nothing and the link keeps working. A partner merge gives the rows to the surviving partner; LiwanOS
+- Archiving a customer moves nothing and the link keeps working. A customer who is paying a branch's invoice from the
+  statement while the branch is archived comes back to a not-found page; the payment itself is recorded. A partner merge gives the rows to the surviving partner; LiwanOS
   offers no merge.
 - Posted documents do not change company and a branch does not change root; each root company has its own link.
 - Credit notes are never listed. One applied to an invoice shows as a lower amount due on it; an open one is part of the
@@ -653,8 +665,10 @@ Statement portal, under `/api/v1/public/payments/statements/<id>` with the token
   `POST /cards/<card id>/remove`.
 
 Its staff side, behind `payments.enabled` and `payments.links.manage`: `GET`, `POST`, `DELETE
-/api/v1/payments/statements/<customer id>` and `POST .../rotate` — `{customer_id, issued_at, path}`; 403
-`link_access_required`, 409 `statement_off` or `conflict`, 422 `contact_has_no_statement`.
+/api/v1/payments/statements/<customer id>` and `POST .../rotate` — `{customer_id, issued_at, path, can_issue}`; 403
+`link_access_required` (the right is missing in the root company or, for the two `POST`, in an active branch), 409
+`statement_off` or `conflict`, 422 `contact_has_no_statement`. `can_issue` is the right in every active branch:
+without it a caller reads `issued_at` with `path` null, and may only revoke.
 
 Gateways, behind `payments.enabled` and the sensitive capability `payments.providers.manage`
 (granted to `system_admin`):

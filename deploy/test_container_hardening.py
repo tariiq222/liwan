@@ -27,6 +27,9 @@ LOGGING_ANCHOR = re.compile(
 LOGGING_ALIAS = '    logging: *liwan-logging'
 # A service that must not log at all (its output could carry a secret) is the one declared exception.
 UNLOGGED = {'tenant-storage'}
+POSTGRES_IMAGE = re.compile(r'^    image: (?:postgres|pgvector/pgvector)[:@]', re.M)
+# What each PostgreSQL server may say in its own log: the error line, and nothing of the statement or its values.
+POSTGRES_LOG_SETTINGS = {'log_min_error_statement': 'panic', 'log_error_verbosity': 'terse'}
 PROXY_ADMISSION_SETTINGS = {
     'NUXT_ODOO_MAX_CONCURRENCY', 'NUXT_SESSION_CHECK_CACHE_SIZE', 'NUXT_SESSION_CHECK_CONCURRENCY',
     'NUXT_SESSION_CHECK_TIMEOUT_MS', 'NUXT_SESSION_CHECK_TTL_MS',
@@ -182,6 +185,18 @@ class TestBoundedLogs(unittest.TestCase):
                         self.assertIn('      driver: none', block)
                     else:
                         self.assertEqual(line, LOGGING_ALIAS)
+
+    def test_every_postgresql_server_logs_no_statement_and_no_detail(self):
+        servers = {}
+        for path in COMPOSE_FILES:
+            for name, block in services(path.read_text(encoding='utf-8')).items():
+                if POSTGRES_IMAGE.search(block):
+                    servers[f'{path.relative_to(ROOT / "deploy")}:{name}'] = dict(re.findall(r'"(log_\w+)=([^"]*)"', block))
+        # Any other log setting is refused too: log_statement or log_min_duration_statement would write the statements again.
+        self.assertEqual(servers, dict.fromkeys((
+            'control-plane-outage/compose.yml:postgres', 'control-plane/compose.production.yml:control-db',
+            'control-plane/compose.yml:control-db', 'stack/compose.yml:db', 'stack/compose.yml:restore-db',
+            'telephony/compose.yml:cell-db'), POSTGRES_LOG_SETTINGS))
 
     def test_guard_rejects_unbounded_logging(self):
         self.assertIsNone(LOGGING_ANCHOR.search('x-logging: &liwan-logging\n  driver: json-file\n'))

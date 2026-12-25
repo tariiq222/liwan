@@ -123,11 +123,14 @@ subscription with it.
 
 A customer may finish a checkout that was opened before staff confirmed the order by hand, once the subscription has ended. The
 payment is handed over like any other, also when the order was cancelled in between, and all of it is due at once, whether a
-delivery failed or not: in the same transaction `refund_due_at` is set (kept when it was set already) and the team is told
+delivery failed or not, except what goes to the invoice of a period that was served unpaid (below): in the same transaction `refund_due_at` is set (kept when it was set already) and the team is told
 `payment_on_ended` (a bell each and one mail). While `subscriptions.enabled` is closed the mark is made and the team is not told; the
 first hourly run after it opens sends one notice, for the last arrival, unless the money was given back by then.
 
-- An invoice of the subscription that is still open takes the late payment first. The money is due all the same: what the invoice
+- An invoice of the subscription that is still open takes the late payment first. The money is due all the same, unless the invoice
+  bills a period that was served although it was unpaid (a cheque had paused its grace, see `liwan_subscriptions_finance`) and no
+  delivery failed: it then settles that period, nothing of it is due and the team is not told; only what is left over is due and told.
+  When an accountant takes it off that invoice again it is open, and due from the next hourly run on. For any other invoice what the invoice
   took is Finance's to give back, by a credit note paid out in money, and Sales offers only what it did not need. The same holds
   when a receipt, a credit or a second checkout pays that invoice after the end, whoever recorded it.
 - Every arrival is told once, to the whole team, the seller included; the arrivals of a time when `subscriptions.enabled` was closed

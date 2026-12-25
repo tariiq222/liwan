@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import tagged
 
+from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_pmo.tests.common import LiwanPmoCase
 
@@ -27,7 +28,8 @@ class TestMeetingFeatureGates(LiwanPmoCase):
         self.authenticate('api_emp', 'api_emp_pass_123')
         for path in owners:
             self.assertEqual(self.api('GET', path).status_code, 200, path)
-        operator.write({'features': {**profile.features, 'pmo.enabled': False}, 'retained_read_features': retained})
+        operator.write({'retained_read_features': retained})
+        set_probe_feature(self, key='pmo.enabled', enabled=False)
         for path in owners:
             self.assertEqual(self.api('GET', path).status_code, 200, path)
         # Closing the owners one at a time leaves each route open until its last owner is off.
@@ -39,11 +41,9 @@ class TestMeetingFeatureGates(LiwanPmoCase):
             always_open.add('/api/v1/notifications')
         if self.env['liwan.directory']._liwan_directory_has_base_consumer():
             always_open.add('/api/v1/people')
-        closed = {}
         remaining = {path: {key for key in keys if profile.features.get(key)} for path, keys in owners.items()}
         for key in sorted(gated):
-            closed[key] = False
-            operator.write({'features': {**profile.features, **closed}, 'retained_read_features': retained})
+            set_probe_feature(self, key=key, enabled=False)
             for path, keys in owners.items():
                 remaining[path].discard(key)
                 response = self.api('GET', path)
@@ -70,10 +70,7 @@ class TestMeetingFeatureGates(LiwanPmoCase):
         body = {'name': 'Linked', 'meeting_date': '2026-11-20', 'project_id': self.project.id}
         created = self.api('POST', '/api/v1/meetings', body)
         self.assertEqual(created.status_code, 201, created.text)
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        operator = profile.with_context(**{OPERATOR_CONTEXT: True})
-        retained = [key for key in (profile.retained_read_features or []) if key != 'pmo.enabled']
-        operator.write({'features': {**profile.features, 'pmo.enabled': False}, 'retained_read_features': retained})
+        set_probe_feature(self, key='pmo.enabled', enabled=False)
         refused = self.api('POST', '/api/v1/meetings', body)
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'feature_not_included'), refused.text)
         patched = self.api('PATCH', f'/api/v1/meetings/{created.json()["id"]}', {'project_id': self.project.id})

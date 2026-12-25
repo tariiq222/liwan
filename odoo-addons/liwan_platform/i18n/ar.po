@@ -982,8 +982,65 @@ msgstr "مفتاح %(kind)s مكرر: %(key)s"
 #. module: liwan_platform
 #. odoo-python
 #: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s has a parent %(parent)s of another owner"
+msgstr "الميزة %(key)s أصلها %(parent)s يملكه تطبيق آخر"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s has a parent %(parent)s that has a parent "
+"itself"
+msgstr "الميزة %(key)s أصلها %(parent)s له أصل آخر"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s has a parent %(parent)s that is not a "
+"boolean"
+msgstr "الميزة %(key)s أصلها %(parent)s ليس قيمة منطقية"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid "liwan_platform: feature %(key)s has a parent and cannot have presets"
+msgstr "الميزة %(key)s لها أصل، فلا تقبل باقات جاهزة"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s has a parent and needs both label_ar and "
+"label_en"
+msgstr "الميزة %(key)s لها أصل، فتحتاج label_ar وlabel_en معًا"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid "liwan_platform: feature %(key)s has an unknown parent %(parent)s"
+msgstr "الميزة %(key)s أصلها غير معروف: %(parent)s"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
 msgid "liwan_platform: feature %(key)s has invalid type"
 msgstr "الميزة %(key)s نوعها غير صالح"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid "liwan_platform: feature %(key)s has requires but no parent"
+msgstr "الميزة %(key)s تعتمد على غيرها وليس لها أصل"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s is a limit and cannot have a parent, "
+"requires or presets"
+msgstr "الميزة %(key)s حد رقمي، فلا تقبل أصلًا ولا اعتمادات ولا باقات جاهزة"
 
 #. module: liwan_platform
 #. odoo-python
@@ -994,8 +1051,42 @@ msgstr "الميزة %(key)s بلا مالك أو وحدة"
 #. module: liwan_platform
 #. odoo-python
 #: code:addons/liwan_platform/models/entitlement_service.py:0
+msgid ""
+"liwan_platform: feature %(key)s is on but needs these keys on: %(needed)s"
+msgstr "الميزة %(key)s مفعّلة وتحتاج تفعيل: %(needed)s"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/entitlement_service.py:0
 msgid "liwan_platform: feature %(key)s must be a boolean"
 msgstr "يجب أن تكون الميزة %(key)s قيمة منطقية"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid "liwan_platform: feature %(key)s repeats the preset %(preset)s"
+msgstr "الميزة %(key)s تكرر الباقة الجاهزة %(preset)s"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s requires %(needed)s, which has a different "
+"parent"
+msgstr "الميزة %(key)s تعتمد على %(needed)s وأصلها مختلف"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid "liwan_platform: feature %(key)s requires an unknown feature %(needed)s"
+msgstr "الميزة %(key)s تعتمد على ميزة غير معروفة: %(needed)s"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s requires itself through a dependency cycle"
+msgstr "الميزة %(key)s تعتمد على نفسها ضمن حلقة اعتماد"
 
 #. module: liwan_platform
 #. odoo-python
@@ -1029,6 +1120,34 @@ msgstr "يجب أن يكون الحد %(key)s عددًا صحيحًا غير س�
 #: code:addons/liwan_platform/models/tenant_profile.py:0
 msgid "liwan_platform: multiple tenant profiles exist; refuse to guess."
 msgstr "عدة ملفات شركة موجودة؛ لن نخمّن."
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: preset %(preset)s of %(key)s lists %(feature)s without "
+"%(needed)s, which it requires"
+msgstr "الباقة الجاهزة %(preset)s في %(key)s فيها %(feature)s بدون %(needed)s التي تعتمد عليها"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: preset %(preset)s of %(key)s lists %(feature)s, which is not"
+" its child"
+msgstr "الباقة الجاهزة %(preset)s في %(key)s فيها %(feature)s وليست من ميزاتها"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid "liwan_platform: preset %(preset)s of %(key)s needs a list of features"
+msgstr "الباقة الجاهزة %(preset)s في %(key)s تحتاج قائمة ميزات في features"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid "liwan_platform: preset %(preset)s of %(key)s needs a text %(field)s"
+msgstr "الباقة الجاهزة %(preset)s في %(key)s تحتاج نصًا في %(field)s"
 
 #. module: liwan_platform
 #. odoo-python

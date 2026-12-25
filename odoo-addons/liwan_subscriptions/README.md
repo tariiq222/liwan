@@ -19,11 +19,11 @@ picked through the product service), `liwan_notify` (the seller's bell and the c
   starts. Every start is computed from `A`, never from the previous start, so an anchor on the 31st or on 29 February returns
   to its own day whenever the month allows it (`models/periods.py`).
 - `paid_until` is the last paid day, null until the first payment. The next period is the one that starts the day after
-  `paid_until`, or the first one while nothing is paid. It is derived from the coverage, never from the calendar.
+  `paid_until` (or on the later day the series restarts on), or the first one while nothing is paid. It is derived from the coverage, never from the calendar.
 - The calendar ends with the year 9999. A period exists only when the one after it starts by then; a first billing day too late
   for that is accepted, and there is no period to bill or settle.
-- `covered_until` (computed) is `paid_until`. `renewal_date` (computed) is `paid_until + 1`, or `founding_ends_on` while nothing
-  is paid; it is null when the subscription is ended or its renewal is stopped.
+- `covered_until` (computed) is `paid_until`. `renewal_date` (computed) is `paid_until + 1`, or the later day a restarted series
+  begins on (see Re-anchor), or `founding_ends_on` while nothing is paid; it is null when the subscription is ended or its renewal is stopped.
 - The **coverage end** (internal) is `paid_until`, or `founding_ends_on - 1` while nothing is paid. A subscription is
   **overdue** when it is founding or active, its renewal is not stopped and today is after the coverage end.
 
@@ -34,6 +34,13 @@ or the period is already over (its end is before today), the paid period starts 
 the series restarts there, and `paid_until` is `period_end(today, m, 0)`. The charge's own period is rewritten to the period
 that was really covered. A subscription is therefore never active and overdue on the same day. A payment inside its period
 keeps the calendar.
+
+The one exception is the bridge's: when `_liwan_bills_past_period(charge)` answers True, the payment pays for that very period
+with its own dates. Settled while the subscription is live, or suspended before that period's end, the calendar stays and the
+next period follows it. Settled while suspended after that end, the series restarts today without moving `paid_until`:
+`anchor_date` is then later than `paid_until`, the next period starts on it, `renewal_date` shows it, and nothing is billed for
+the days between. In both cases the subscription may be active and overdue until the next period is invoiced, with its own
+full grace.
 
 ## States and transitions
 
@@ -205,27 +212,33 @@ mark; it does not refund (the billing bridge reads the mark).
   while a mark stands does not ask whether the feature is open, so it can still ring then. When the feature opens the hourly
   run sends one notice, for the last arrival, however many there were, if money is still owed (`_liwan_refund_owed_now()`, below).
 - **An invoice of a period settled by hand** that is paid after the end is settled money, not late money: no mark, no team notice,
-  only the seller's `double_payment`. When the delivery had failed (`_liwan_delivery_had_failed()`) the period was not delivered, so
-  that payment is late money like any other.
-- An automatic charge captured after the end is late money too, with one exception: when its invoice was already paid another way, the
+  only the seller's `double_payment`. An invoice of a period that was served unpaid (`_liwan_served_unpaid()`: the bridge keeps the
+  period, `_liwan_bills_past_period()`) is settled money too: the charge is `paid`, nothing is due for refund and only the seller is
+  told (`owed_invoice_paid`). What a payment brings beyond that invoice stays late money, handed over or recorded in Finance: it is
+  marked and the team is told. When a payment recorded in Finance settles that invoice while a mark stands and other late money is still
+  held, the team knows already and only the seller is rung (`payment_on_ended`), whether it brought more or not. When the delivery had failed
+  (`_liwan_delivery_had_failed()`) the period was not delivered, so either payment is late money like any other.
+- An automatic charge captured after the end is late money too, unless its invoice is that of a period served unpaid. When its invoice was already paid another way, the
   charge stays as open credit of the customer in Finance, nothing is marked and only the seller is told (`double_payment`). Once the bridge has cancelled the invoice of the ended subscription
   no charge carries that payment: it stays open on the customer in Finance and nothing is marked, the team is told `charge_unknown` and
   the seller `unknown_payment`.
 - A payment from the pay link of an invoice that is already paid stays as open credit of the customer in Finance too, and nobody is
   told: it settles nothing, so nothing is reported here, and only the automatic charge checks for money beyond the invoice.
 - **What is owed back** has one definition in two parts. `_liwan_holds_unearned_money()`: prepaid money that is open or on the
-  invoice of an unsettled charge, and an invoice paid after the end that is not refunded. `_liwan_holds_settled_money()`: a charge
-  paid before the end and not refunded, and prepaid money on the invoice of a period settled by hand. After an end the first part is
+  invoice of an unsettled charge that was not served, and an invoice paid after the end that is not refunded. `_liwan_holds_settled_money()`: a charge
+  paid before the end and not refunded, and prepaid money on the invoice of a period settled by hand or served unpaid. After an end the first part is
   always owed, the second only when the delivery had failed (`_liwan_delivery_had_failed()`), also once its clock stopped, because
   those periods were delivered otherwise. Late money therefore stops that clock unless the second part is held; then the clock goes on until that part is refunded, and `refund_due` is sent
   when the 72 hours are over although the mark exists already. An accountant who returns that part by hand does not stop the clock:
   `refund_due` is then still sent, once, for the late money the team knows of. `_liwan_refund_owed_now()` is what the notice of late money and the
   mark that comes back ask: all that is owed, without the second part while that clock runs, which announces it itself.
 - The hourly run never drops a mark: what an accountant does by hand may be undone. A refund that was recorded
-  (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left.
+  (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left, and so does late
+  money that settles a period served unpaid, or goes to its invoice as it is handed over.
 - A mark that a refund cleared comes back when money is owed again, such as a payout the bank rejected: the next hourly run
   marks it from then on and tells the team (`_liwan_restore_late_marks()`, which locks only a subscription that owes money). After a late arrival all such money is due, older money
-  too. A subscription that no payment reached after its end is never marked this way.
+  too. So does late money that a period served unpaid had taken and an accountant took off it again: its arrival is only a `payment`
+  row of the log (`SERVED_PERIOD_PAID`), which the run looks for. A subscription that no payment reached after its end is never marked this way.
 - Nothing is marked or announced when a subscription ends without a failed delivery, whatever money it still holds.
 - `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. A refund that leaves
   nothing to give back clears `refund_due_at`, and `delivery_failed_at` only when the subscription is ended: a live one that is still
@@ -251,7 +264,8 @@ unsettled charge that has no live invoice from today's lines and period before i
 A manual settlement names the period it means by its first and last day (`period_start` and `period_end`, both required).
 `_liwan_settle_answer()` is the one judge of the two actions and of the detail: it says why each action is refused, and which
 period the accepted one covers: the period after the coverage (the invoice that waits for its payment must bill it),
-re-anchored to today by the rule the settlement itself uses (`_liwan_covered_period()`). The detail shows that period as
+re-anchored to today by the rule the settlement itself uses (`_liwan_covered_period()`), which keeps the dates of a period that
+`_liwan_bills_past_period()` keeps. The detail shows that period as
 `settle_period`, judged as if the due timer step were already done (`_liwan_state_after()`), because the actions perform that
 step first; the read itself writes nothing. Under the row lock and after the state refusals, any other start or end is refused
 with 409 `period_changed`, before anything is written, so a repeated or stale request never settles a period it did not name. A
@@ -261,7 +275,7 @@ Every 409 of the two actions (`founding_not_ended`, `not_activatable`, `not_acti
 `period_changed`) names both periods in `details`: `requested_period_start` and `requested_period_end` as the request gave them,
 and `period_start` and `period_end`, the period a settlement would cover now. Both are null, like `settle_period`, exactly when
 both actions are refused: before the first billing day, while nothing is overdue, for a founding or active subscription whose
-due period has nothing to bill (the timer step settles it), when the subscription has ended or its end is due, and when the due charge or the paid-until day does
+due period has nothing to bill (the timer step settles it, and nothing is due after it unless the period kept its past dates), when the subscription has ended or its end is due, and when the due charge or the paid-until day does
 not fit the periods. They are never null for `period_changed`.
 
 ### What the billing bridge calls (all on `liwan.subscription`)
@@ -272,7 +286,9 @@ who the caller is, and none uses `sudo()`.
 | Method | Answer |
 | --- | --- |
 | `_liwan_invoicing_linked()` | hook, False here; the bridge answers True. Then the grace clock waits for an invoice |
-| `_liwan_on_ended()` | hook, nothing here; the bridge voids the open invoices |
+| `_liwan_on_ended()` | hook, nothing here; the bridge voids the unpaid invoices it does not keep |
+| `_liwan_clock_resumes_on()`, `_liwan_refresh_clock()` | hooks, None and nothing here; the bridge pauses the clocks (see Timers) |
+| `_liwan_bills_past_period(charge)` | hook, False here; the bridge answers True for a period whose grace a cheque paused (see Re-anchor) |
 | `_liwan_billing_subscriptions()` | the subscriptions that can be invoiced: founding, active or suspended, renewal not stopped |
 | `_liwan_due_charge(today=None, ahead=False)` | the description of the charge due, or None; `ahead` gives the next one before its day |
 | `_liwan_due_charges(today=None, ahead=False)` | on these subscriptions, the due charges with an amount above 0; none on an empty recordset; a subscription whose paid-until day ends no period is skipped and its seller told |
@@ -284,13 +300,14 @@ who the caller is, and none uses `sudo()`.
 | `_liwan_refund_allowed()` | `{allowed, reason}` |
 | `open_payment`, `prepaid_charge_ids` | computed, empty here; the bridge that hands payments over computes whether prepaid money is open, and the charges whose invoice took some and has not given it back. Read them through `_liwan_held_payments()`, which reads them again |
 | `_liwan_apply_prepayment()` | hook, nothing here; the bridge settles the invoice of the unsettled charge with the prepaid money |
-| `_liwan_receive_payment()` | after a payment was handed over: the open invoice takes it, and after the end it is marked and told |
-| `_liwan_payment_given_back()` | after such money was refunded: drops a refund mark with nothing left |
+| `_liwan_receive_payment()` | after a payment was handed over: the open invoice takes it, and after the end what goes to no period that was served is marked and told |
+| `_liwan_payment_given_back()` | after such money was refunded or settled a period served unpaid: drops a refund mark with nothing left |
 
 No report runs the timers first and none raises for a business state; an id that is not a positive integer answers `unknown`.
 
 - **Paid.** Moves the coverage as above. After a manual cover of the same period it only stamps the charge `paid`, moves
-  nothing and rings the seller (`double_payment`). That holds after the end too, unless the delivery had failed. Any
+  nothing and rings the seller (`double_payment`). That holds after the end too, unless the delivery had failed. After the end the
+  payment of a period served unpaid is stamped `paid` and rings the seller (`owed_invoice_paid`), with the same exception. Any
   other payment on an ended subscription stamps the charge `paid_on_ended`, marks the refund as due and tells the team
   (`payment_on_ended`, see the refund clock; the method answers `ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
 - **Voided.** An unsettled charge loses its invoice, its invoice day and the grace clock; the voided number stays in the log. A
@@ -321,7 +338,7 @@ invoice to its ordinary pay link, and the coverage moves only when the bridge re
 | State | Meaning | Leaves it |
 | --- | --- | --- |
 | null | not a candidate | an invoice of a renewal is reported: `due` |
-| `due` | waits for its charge | voided: null; claimed: `requested`; settled, not active or renewal stopped: `skipped` |
+| `due` | waits for its charge | voided: null; claimed: `requested`; settled, not active, renewal stopped, or covered by a cheque (the bridge): `skipped` |
 | `requested` | claimed and committed, then the service is called | an attempt exists: `pending`; a passing refusal (`busy`, another payment on its way): `due`; any other refusal: `skipped`; no invoice left: null; an earlier invoice is gone (`invoice_missing`): `unknown` |
 | `pending` | an attempt waits for its outcome | `paid`, `failed` or `unknown` |
 | `paid` | the attempt paid | final |
@@ -373,6 +390,13 @@ the renewal date and the day the invoice was reported. With an invoicing link an
 the seller is alerted daily (`await_invoice`) and a customer who was never invoiced is never suspended. A change of a setting
 never moves a date already stored.
 
+A billing bridge may pause the grace and suspension clocks through two hooks. `_liwan_clock_resumes_on()` answers the day the
+clock runs again (None here: no clock pauses), and `_liwan_refresh_clock()` brings that day and the stored deadline up to date
+(nothing here); the hourly run calls it under the row lock before it settles, and a suspension calls it when it starts, before
+its notice. Until that day `suspend` and `end_suspension` are
+not due and `payment_overdue`, `suspended` and `suspension_ending` are not sent; a grace that starts meanwhile stores its date
+with the wait added (one whose days already ran out ends with the wait). The notices then go with the deadline as it stands, so a moved date is told once.
+
 `_liwan_settle_timers()` performs one step per subscription (so a state's own clock starts on the real day it is reached). The
 hourly cron (`ir.cron`, run as `base.user_root`) locks each live subscription (skipping one another transaction holds), settles
 it and sends its due notices inside a savepoint, and commits in batches. It does the same for two kinds of ended subscriptions: one
@@ -388,7 +412,7 @@ day), `payment_overdue` (when the grace date is set), `suspended`, `suspension_e
 the cron for subscriptions ended in the last three days whose mail a closed outward door held back). The seller gets a bell of
 the kind `subscriptions.notice` whose `event` is one of: those five, `activated`, `await_invoice`,
 `period_mismatch`, `void_after_settlement`, `unknown_payment`, `double_payment`, `refund_ignored`, `refund_old_period`,
-`charge_failed`. The team
+`charge_failed`, `owed_invoice_paid`. The team
 (audience `team`: the seller and the holders of `subscriptions.manage`) gets a bell each and one mail for `delivery_failed`,
 `refund_due`, `delivery_unpaid` and `payment_on_ended` (see the refund clock) and for `charge_unknown` (see the automatic charge). A seller
 alert the system found (a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, a missing

@@ -20,7 +20,7 @@ class TestOwnApprovalFollowsTheHomeCompany(WorkingCompanyCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        set_hr_feature(cls, 'hr.enabled')
+        set_hr_feature(cls, 'hr.leave')
         cls.annual = cls.env.ref('hr_holidays.leave_type_paid_time_off')
         cls.annual.leave_validation_type = 'both'
         cls.branch_a.country_id = cls.env.ref('base.sa')

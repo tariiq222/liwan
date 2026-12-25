@@ -1,0 +1,2 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_liwan_message_template_integration_key,liwan.message.template.integration_key,liwan_notify.model_liwan_message_template,liwan_integrations_sa.group_integration_key,1,0,0,0

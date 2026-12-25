@@ -299,7 +299,7 @@ function staffStatement(method, customerId, rotate) {
   else if (method === 'POST' && (rotate || !statementLinks.has(customerId))) {
     statementLinks.set(customerId, { issued_at: '2026-10-31T10:15:00Z', path: `/pay/statement/${STATEMENT_ID}?access_token=${accessToken(STATEMENT_ID)}` })
   }
-  return { status: 200, body: { customer_id: customerId, ...(statementLinks.get(customerId) ?? { issued_at: null, path: null }) } }
+  return { status: 200, body: { customer_id: customerId, ...(statementLinks.get(customerId) ?? { issued_at: null, path: null }), can_issue: true } }
 }
 
 /** Answers the public payer routes (no session) and returns true; any other path returns false. */

@@ -90,7 +90,7 @@ TEAM_SUBJECTS = {
 # What the seller's bell can say: the customer's kinds plus the events only the seller needs.
 SELLER_EVENTS = (
     *CUSTOMER_TEXTS, *TEAM_TEXTS, 'activated', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
-    'refund_ignored', 'refund_old_period', 'charge_failed',
+    'refund_ignored', 'refund_old_period', 'charge_failed', 'owed_invoice_paid',
 )
 
 
@@ -226,12 +226,35 @@ class LiwanSubscriptionNotices(models.Model):
                 notice = self._liwan_claim_notice(kind, reference_date, step, 'customer')
                 if not notice:
                     return
-                arabic, english = CUSTOMER_TEXTS[kind]
-                values = {'reference': self.reference, 'date': fields.Date.to_string(reference_date)}
+                date_str = fields.Date.to_string(reference_date) or ''
+                template_values = {
+                    'reference': self.reference or '',
+                    'date': date_str,
+                    'company_name': self.company_id.name or '',
+                    'customer_name': self.partner_id.name or '',
+                }
+                rendered = self.env['liwan.message.template.registry']._liwan_render_email(
+                    f'subscriptions.{kind}', template_values, company=self.company_id,
+                )
+                if rendered is not None:
+                    subject = rendered['subject']
+                    blocks = []
+                    body_ar = rendered.get('body_ar_html')
+                    if body_ar and str(body_ar).strip():
+                        blocks.append(Markup('<div dir="rtl">{}</div>').format(body_ar))
+                    body_en = rendered.get('body_en_html')
+                    if body_en and str(body_en).strip():
+                        blocks.append(Markup('<div dir="ltr">{}</div>').format(body_en))
+                    body = Markup('<hr/>').join(blocks)
+                else:
+                    arabic, english = CUSTOMER_TEXTS[kind]
+                    values = {'reference': self.reference, 'date': date_str}
+                    subject = f'{SUBJECTS[kind]}: {self.reference}'
+                    body = Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(
+                        escape(arabic % values), escape(english % values),
+                    )
                 mail = self.env['liwan.mail.send']._liwan_send(
-                    self._name, self.id, MAIL_KIND, [email],
-                    f'{SUBJECTS[kind]}: {self.reference}',
-                    Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
+                    self._name, self.id, MAIL_KIND, [email], subject, body,
                 )
                 if not mail:
                     # No sender address is set up: nothing was queued, so the claim is undone.
