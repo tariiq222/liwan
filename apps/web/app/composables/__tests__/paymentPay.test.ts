@@ -148,6 +148,7 @@ describe('the status page window', () => {
     expect(pollDelay('payable', false)).toBe(false)
     expect(pollDelay('processing', false)).toBe(false)
     expect(pollDelay('paid', true)).toBe(false)
+    expect(pollDelay('under_review', true)).toBe(false)
     expect(pollDelay('not_payable', true)).toBe(false)
     expect(pollDelay('covered', true)).toBe(false)
     expect(pollDelay(undefined, true)).toBe(false)
@@ -160,6 +161,7 @@ describe('the status page window', () => {
     expect(payStatusView('paid', false)).toBe('paid')
     expect(payStatusView('processing', true)).toBe('processing')
     expect(payStatusView('processing', false)).toBe('processing')
+    expect(payStatusView('under_review', true)).toBe('underReview')
     expect(payStatusView('not_payable', true)).toBe('notPayable')
   })
 
@@ -238,7 +240,7 @@ describe('payDeadline', () => {
     status: 'payable' as const, options: [], receipt: null, last_attempt_failed: false,
   }
   const invoice: PayableInvoice = { ...shared, due_date: '2026-10-31' }
-  const order: PayableOrder = { ...shared, expires_at: '2026-10-31T12:30:00Z' }
+  const order: PayableOrder = { ...shared, expires_at: '2026-10-31T12:30:00Z', invoice: null }
 
   it('is the due day of an invoice, as a date only', () => {
     expect(payDeadline(invoice, 'en')).toBe('October 31, 2026')

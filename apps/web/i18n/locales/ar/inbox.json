@@ -1921,6 +1921,7 @@
       "payment": {
         "payable": "بانتظار الدفع",
         "processing": "جارٍ الدفع",
+        "under_review": "قيد المراجعة",
         "paid": "مدفوع",
         "not_payable": "غير قابل للدفع",
         "cancelled": "ملغى"

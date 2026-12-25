@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PayableStatusSchema, PaymentCompanyContactSchema } from './document'
+import { PayableOrderInvoiceSchema, PayableOrderStatusSchema, PayableStatusSchema, PaymentCompanyContactSchema } from './document'
 import { StatementInvoiceStatusSchema } from './statement'
 
 export * from './cards'
@@ -135,10 +135,15 @@ export const StatementPayableInvoiceSchema = PayableInvoiceSchema.extend({
   status: StatementInvoiceStatusSchema,
 }).strict()
 
-/** An online order: all of it or a deposit is paid now; unpaid at `expires_at`, it is cancelled. */
+/**
+ * An online order: all of it or a deposit is paid now; unpaid at `expires_at`, it is cancelled. `invoice` is null while the
+ * order is not paid, and for a company that issues its invoices by hand.
+ */
 export const PayableOrderSchema = z.object({
   ...PayableDocumentShape,
+  status: PayableOrderStatusSchema,
   expires_at: z.string().datetime().nullable(),
+  invoice: PayableOrderInvoiceSchema.nullable(),
 }).strict()
 
 /** POST body that starts a payment. The amount, currency and payer always come from the document. */
@@ -268,7 +273,7 @@ export type RefundRules = z.infer<typeof RefundRulesSchema>
  * `amount_to_refund` what it must give back. `needs_attention`: money was received but has not been
  * recorded on the order for an hour, so a person must look at it.
  */
-export const PaymentOrderStatusSchema = z.enum(['payable', 'processing', 'paid', 'not_payable', 'cancelled'])
+export const PaymentOrderStatusSchema = z.enum([...PayableOrderStatusSchema.options, 'cancelled'])
 
 export const PaymentOrderItemSchema = z.object({
   id: z.number().int().positive(),

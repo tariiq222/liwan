@@ -2,7 +2,7 @@
 import type { PayDocumentKind } from '@liwan/contracts'
 import type { PayStatusView } from '@/composables/paymentPay'
 
-// What a payer back from the gateway is told: paid, covered by their credit, on its way, being checked, or not paid with the way to try again.
+// What a payer back from the gateway is told: paid, covered by their credit, on its way, received and under review, being checked, or not paid with the way to try again.
 const props = defineProps<{
   kind: PayDocumentKind
   view: PayStatusView
@@ -25,6 +25,7 @@ const text = (name: string) => t(`payments.pay.${props.kind}.${name}`)
       <UAlert role="status" color="info" variant="subtle" icon="i-lucide-clock" :title="t('payments.pay.states.processing.title')" :description="t('payments.pay.states.processing.body')" data-testid="pay-status-processing" />
       <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="fetching" :disabled="!hydrated" :label="t('payments.pay.refresh')" data-testid="pay-status-refresh" @click="$emit('refresh')" />
     </template>
+    <UAlert v-else-if="view === 'underReview'" role="status" color="info" variant="subtle" icon="i-lucide-clock" :title="t('payments.pay.states.underReview.title')" :description="t('payments.pay.states.underReview.body')" data-testid="pay-status-under-review" />
     <SharedSubCard v-else-if="view === 'confirming'" tone="tinted" role="status" class="flex flex-col items-center gap-3 py-6 text-center" data-testid="pay-status-confirming">
       <SharedSaduLoader variant="mark" :label="t('payments.status.confirming.title')" />
       <p class="text-sm font-semibold text-highlighted">{{ t('payments.status.confirming.title') }}</p>

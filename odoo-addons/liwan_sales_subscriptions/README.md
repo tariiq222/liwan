@@ -86,7 +86,8 @@ invoice does not count it.
 transactions are handed over once each, when the subscription opens and after each later payment is recorded. The
 subscription is locked before they are written, so an invoice being posted and a payment being handed over never miss each
 other. A refund recorded in Sales is reconciled with the payment it gives back, at the hand-over when it came before the
-confirmation and as it is recorded afterwards, so only the money kept prepays.
+confirmation and as it is recorded afterwards, so only the money kept prepays. A hand-over that is refused after the payment is
+recorded never undoes the payment: it is tried again every hour (`liwan_payments`, "A receipt is always recorded").
 
 When an invoice of the subscription is reported created (inside its posting), the open lines of the handed payments are
 reconciled with it on the same receivable account, whoever posts it: the hourly run or an accountant. An invoice settled whole
@@ -164,10 +165,9 @@ quotations.
   refused whole (422 `invalid`): set the account back, then record it again.
 - A refund recorded on another account before the confirmation is accepted, and the hand-over that the confirmation runs is
   refused: a staff confirm answers 422 `invalid`; an acceptance that would confirm the order is refused the same way and not
-  recorded; a payment that would confirm it stays done at the gateway with no payment entry, and stock retries it for four days.
-  Within four days: set the customer's account back, cancel the refund's payment in Finance, record the same amount there as a
-  new outbound payment to the customer, allocate it to the prepayment, then confirm. After that nothing records a waiting
-  payment, and the order's refund stays refused while it is unrecorded. `liwan_payments` posting a refund on the account of the
+  recorded; a payment that would confirm it is recorded, the order stays `sent`, and the confirmation is tried again every hour.
+  To end it: set the customer's account back, cancel the refund's payment in Finance, record the same amount there as a
+  new outbound payment to the customer, allocate it to the prepayment, then confirm or wait for the next run. `liwan_payments` posting a refund on the account of the
   payment it gives back would end both refusals (follow-up).
 - After an activation or a cover by hand, money the customer adds on the order does not go to the invoice left open: it waits
   for the next invoice or for an accountant who allocates it.

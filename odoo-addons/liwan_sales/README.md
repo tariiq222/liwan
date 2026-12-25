@@ -9,7 +9,7 @@ Plan: `docs/superpowers/plans/2026-11-14-liwan-sales.md`. Design: `docs/superpow
 - `liwan.sales.settings`, one record per tenant.
 - `liwan.sales.visibility` (who reads and writes which document) and `liwan.sales.service` (the write side).
 - `liwan.sales.billing` (the billing plan of a confirmed order: what it may invoice now, and what a gateway receipt
-  settles; the finance bridge's invoice route and stock's `payment.transaction._invoice_sale_orders` hook both use it).
+  settles; the finance bridge's invoice route and the `payment.transaction._liwan_make_order_invoices` hook of `liwan_payments` both use it).
 - `sale.order.liwan_staff_document`: set on create by the service. The wire `source` is `staff` when it is set and
   `online` otherwise. Every write route refuses a document without it.
 - The send state of a quotation on `sale.order`: `liwan_answer_mode`, `liwan_acceptance_confirms` and
@@ -81,7 +81,7 @@ actor rule (the salesperson, or an assign holder) that every write and a bridge'
 
 `liwan.sales.billing` (`models/staff_billing.py`) owns what a confirmed staff order bills and what the money that reached it
 settles. Both ways of billing a staff order use it: the finance bridge's invoice route and stock's settlement hook
-`payment.transaction._invoice_sale_orders` (below). It reads the order's total and invoice status, then its customer
+`payment.transaction._liwan_make_order_invoices` (below). It reads the order's total and invoice status, then its customer
 invoices and credit notes, names neither Finance nor the payment service, and keeps three facts apart:
 
 - **What is invoiceable** is stock's `invoice_status`: a final invoice needs a sold quantity left to invoice, whatever a
@@ -435,8 +435,8 @@ confirm an unpaid quotation by hand.
 
 ### Confirmation by payment
 
-`payment.transaction._check_amount_and_confirm_order` sends a staff quotation to `sale.order._liwan_confirm_by_payment`,
-which locks the order row and reads it again, then confirms through `liwan.sales.service._liwan_move` in the order's
+`payment.transaction._liwan_confirm_paid_order`, the hook of `liwan_payments`, sends a staff quotation to
+`sale.order._liwan_confirm_received`, which locks the order row and reads it again, then confirms through `liwan.sales.service._liwan_move` in the order's
 company (the path staff confirm uses) only from `sent`, not expired, signed when a signature is asked, with what the
 quotation asks received. The customer then gets the Sales confirmation e-mail once
 (`liwan.sales.document._liwan_queue_confirmation_mail`): kind `sales.order_confirmed` through the tenant mail contract, the quotation's own `/quote/<id>`
@@ -444,6 +444,10 @@ link and no Odoo portal link, built like the send e-mail. Without a sender, a se
 confirmed and a chatter note says no e-mail went. A repeated callback finds the order confirmed and sends nothing. A row another transaction holds
 raises `LockError` on the payment callback (stock retries it) and answers 409 `conflict` on the customer's acceptance.
 Every other order, online orders and transactions shared by several orders included, is stock's.
+
+A confirmation that fails for another reason never undoes the payment: it stays recorded with the cause `order_refused` and is
+tried again every hour (`liwan_payments`, "A receipt is always recorded"). `liwan_sales` adds the cause `order_held` for a
+confirmation that a policy holds (`ConfirmationHeld`): an online order keeps it until its deadline, when it is tried once more.
 
 A payment for a quotation that cannot be confirmed now (expired, reopened to a draft, or cancelled) is never refused and
 never confirms the order, as `liwan_payments` does for its own late payments: the transaction stays recorded on the order,

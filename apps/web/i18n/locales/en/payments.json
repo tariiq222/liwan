@@ -109,6 +109,10 @@
           "title": "Payment is being confirmed",
           "body": "We received the payment request and are waiting for the gateway to confirm it. This can take a few minutes, and you can close this page."
         },
+        "underReview": {
+          "title": "We received your payment and the order is under review",
+          "body": "Your order is not confirmed yet. If it cannot be confirmed, the amount is due back to you."
+        },
         "invalidLink": {
           "title": "The payment link is not valid",
           "body": "The link is wrong or has expired. Ask the issuer for a new link."

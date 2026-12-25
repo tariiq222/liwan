@@ -29,14 +29,50 @@ establishment not registered for VAT carries no tax, lives in `liwan_orders` on 
 
 An order still unpaid at its deadline (the company's unpaid-order expiry, 60 minutes by default) is
 cancelled by a cron every five minutes through stock `_action_cancel`; an order with a payment on its
-way, or a checkout opened in the last 15 minutes, waits for a later run. A payment that arrives after
+way or not recorded yet, or a checkout opened in the last 15 minutes, waits for a later run. A payment that arrives after
 cancellation is recorded and makes the refund due; it is never refused or refunded automatically.
 
 Money is never left in limbo. A payment the gateway reported as pending or authorized holds its
-order for a day; a received payment whose recording on the order keeps failing holds it while stock
-retries (four days) and is shown as needing attention after an hour; after that the order is
-released and the money is due back. No pay link is offered for an order that could not be invoiced
-once paid (invoice when paid on, and no sales journal in the company).
+order for a day. A received payment holds it until it is recorded, however long that takes, and is shown as
+needing attention after an hour. No pay link is offered for an order that could not be invoiced once paid (invoice when
+paid on, and no sales journal in the company), nor for one that its payment could not confirm
+(`sale.order._liwan_confirmation_held`, 422 `order_held` for the staff who ask for the link).
+
+"Invoice when paid" is one choice for the tenant. While a company is registered for VAT it cannot be switched off (422
+`invoice_when_paid_required`), and registering a company switches it on: an advance it receives owes a tax invoice.
+
+### A receipt is always recorded
+
+A captured amount always ends as one posted payment entry (`models/payment_receipt.py`). Stock confirms the order and makes and
+posts its invoice before it creates that entry, so a refusal of either undid the entry too. Here each of the two runs in a
+savepoint of its own (`_check_amount_and_confirm_order`, `_invoice_sale_orders`), and so does what listens to a recorded
+payment (`_liwan_after_receipt`). A refusal is undone alone and leaves its cause on the receipt; a conflict with another
+transaction is no refusal: the whole recording is undone and runs again. The confirmation e-mail is sent once the savepoint is out.
+Applications take their own orders over through `_liwan_confirm_paid_order`, `_liwan_make_order_invoices`,
+`_liwan_make_due_invoice` and `_liwan_mail_confirmation`.
+
+| `liwan_invoice_cause` of a receipt | The order | What the payer reads |
+| --- | --- | --- |
+| empty | nothing waits | `paid`, invoice `issued` (null when the tenant invoices by hand) |
+| `pending`: not tried yet, or not by whoever brought the payment | confirmed | `paid`, invoice `preparing` |
+| `not_linked` of `liwan_finance`: the sales journal is not linked to ZATCA | confirmed | `paid`, invoice `preparing` |
+| `other`: the invoice, or what listens to the payment, was refused | confirmed | `paid`, invoice `preparing` |
+| `order_refused`, and `order_held` of `liwan_sales` | open until its deadline | `under_review` |
+
+The payer never reads the cause. The cron `ir_cron_finish_due_invoices` (hourly, and at once for a `pending` receipt) records
+every captured payment that has no entry yet and finishes every receipt with a cause, the longest untried first, each once a run
+and in a transaction of its own, without an age limit. Stock's own retry stops after four days; this one does not.
+
+`liwan.payments.service._liwan_finish_order(order)` is that finish: it matches the open receipts of the order with its open
+invoices, confirms the order if it is still open, and gives each receipt that waits its invoice, the oldest first: a deposit
+invoice linked to that receipt alone, or the final one when the receipts up to it pay the order whole. The first refusal stops
+the rest and is the cause of all of them. A draft invoice of the order is someone's work in progress: nothing is posted or made
+beside it. Every recording and every finish changes the order's row first (`liwan_finish_revision`), so of two at once the second
+waits, fails serialization and runs again on what the first one left. The invoices a finish issued are mailed by the same cron
+once they may be sent, because stock mails an invoice only within two days of the payment.
+
+While the confirmation is held (`_liwan_confirmation_held`) no run tries it; the first run after it is released does. An order that
+received what it asks and is still open at its deadline is finished once more, then cancelled, and the money is due back. A cancelled order owes no invoice, so its causes are cleared; `order_held` stays until nothing is due back.
 
 ## Gateway keys
 

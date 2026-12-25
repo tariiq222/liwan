@@ -5,12 +5,14 @@ from datetime import timedelta
 
 from odoo.exceptions import UserError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .common import DealCase
+from odoo.addons.liwan_payments.tests.receipt_common import LOGGER, ReceiptMoves
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestPrepayment(DealCase):
+class TestPrepayment(ReceiptMoves, DealCase):
 
     def prepaid(self, amount=300.0, percent=None):
         order = self.deal('percent' if percent else 'full', percent)
@@ -77,6 +79,21 @@ class TestPrepayment(DealCase):
         self.assertEqual(self.left(subscription), 300.0)
         move = self.report_created(subscription, self.subscription_invoice(order, 500.0))
         self.assertEqual(move.amount_residual, 200.0)
+
+    @mute_logger(LOGGER)
+    def test_a_hand_over_that_is_refused_keeps_the_payment_and_is_retried(self):
+        order = self.deal('full')
+        refusal = self.refuse('sale.order', '_liwan_prepay_subscription', lambda orders: orders.transaction_ids.payment_id)
+        tx = self.pay(order, 300.0)
+        subscription = self.opened(order)
+        self.assert_recorded(tx, 300.0)
+        self.assertEqual((self.left(subscription), tx.liwan_invoice_cause), (0.0, 'other'))
+        self.finish_due()
+        self.assertEqual((self.left(subscription), tx.liwan_invoice_cause), (0.0, 'other'))
+        refusal['on'] = False
+        self.finish_due()
+        self.assertEqual((self.left(subscription), tx.liwan_invoice_cause), (300.0, False))
+        self.assertEqual(tx.payment_id.liwan_subscription_id, subscription)
 
     def test_an_invoice_of_someone_else_a_draft_and_a_number_that_is_none_take_nothing(self):
         for case in ('another customer', 'draft', 'missing'):

@@ -467,6 +467,13 @@ class SaleOrder(models.Model):
     # ---- confirmation by payment ----
 
     def _liwan_confirm_by_payment(self, transaction=None):
+        """``_liwan_confirm_received``, then the confirmation e-mail: what the customer's acceptance of a paid quotation runs."""
+        confirmed = self._liwan_confirm_received(transaction)
+        if confirmed:
+            confirmed._liwan_mail_confirmed()
+        return confirmed
+
+    def _liwan_confirm_received(self, transaction=None):
         """Confirm this staff quotation now that it has received what it asks, through the path staff confirm uses.
 
         The order row is locked and read again first (``LockError`` when another transaction holds it), so two callbacks
@@ -475,7 +482,7 @@ class SaleOrder(models.Model):
         confirmed now (expired, back to a draft or cancelled). In the last case the payment stays recorded on the order, a
         note per ``transaction`` says the money is due back, and sending the quotation again confirms it. A confirmed order
         is left as it is. In ``accept`` mode the payment is also the customer's acceptance and is recorded as one. The
-        customer gets the Sales confirmation e-mail once; without a sender the order says none was sent.
+        caller mails the confirmation (``_liwan_mail_confirmed``).
         """
         self.ensure_one()
         nothing = self.browse()
@@ -499,9 +506,14 @@ class SaleOrder(models.Model):
         except ConfirmationHeld:
             order.invalidate_recordset()
             return nothing
+        return self
+
+    def _liwan_mail_confirmed(self):
+        """Send the customer the Sales confirmation e-mail; without a sender the order says none was sent."""
+        self.ensure_one()
+        order = self.with_company(self.company_id)
         if not self.env['liwan.sales.document']._liwan_queue_confirmation_mail(order):
             order.message_post(body=NO_MAIL_NOTE, subtype_xmlid='mail.mt_note')
-        return self
 
     def _liwan_note_held(self, reason, transaction):
         """Say once per ``transaction`` why its payment did not confirm the order; nothing without a transaction."""

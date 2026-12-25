@@ -18,5 +18,6 @@ export const Confirming: Story = {}
 export const Paid: Story = { args: { view: 'paid' } }
 export const Covered: Story = { args: { view: 'covered' } }
 export const Processing: Story = { args: { view: 'processing' } }
+export const UnderReview: Story = { args: { kind: 'order', view: 'underReview' } }
 export const NotPaid: Story = { args: { view: 'notPaid' } }
 export const NotPayable: Story = { args: { view: 'notPayable' } }

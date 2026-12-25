@@ -1921,6 +1921,7 @@
       "payment": {
         "payable": "Awaiting payment",
         "processing": "Paying",
+        "under_review": "Under review",
         "paid": "Paid",
         "not_payable": "Not payable",
         "cancelled": "Cancelled"

@@ -39,13 +39,13 @@ export const AppointmentTypePaymentUpdateSchema = z.object({
 }).strict().refine(body => Object.keys(body).length > 0, { message: 'send at least one field' })
 
 /**
- * The payment of one booking's online order: the pay-page statuses (`payable`, `processing`, `paid`,
- * `not_payable`) plus `none` (no order: a free type, or a tenant without online payments) and
+ * The payment of one booking's online order: the pay-page statuses (`payable`, `processing`, `under_review`,
+ * `paid`, `not_payable`) plus `none` (no order: a free type, or a tenant without online payments) and
  * `cancelled` (the order expired or the booking was cancelled). `amount_received` is what the order
  * received less its refunds, `amount_to_refund` what it must give back (staff refund it). `needs_attention`:
  * money was received but has not been recorded on the order for an hour, so a person must look at it.
  */
-export const AppointmentBookingPaymentStatusSchema = z.enum(['none', 'payable', 'processing', 'paid', 'not_payable', 'cancelled'])
+export const AppointmentBookingPaymentStatusSchema = z.enum(['none', 'payable', 'processing', 'under_review', 'paid', 'not_payable', 'cancelled'])
 
 export const AppointmentBookingPaymentSchema = z.object({
   status: AppointmentBookingPaymentStatusSchema,

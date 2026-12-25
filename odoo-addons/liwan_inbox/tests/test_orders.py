@@ -8,6 +8,7 @@ import requests
 from odoo import fields
 from odoo.exceptions import AccessError, LockError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .catalog_common import BASE_URL, CATALOG_ID, LiwanCatalogCase
 from odoo.addons.liwan_inbox.models.order import OrderLocked
@@ -482,6 +483,26 @@ class TestOrderStatus(OrderCase):
         self.pay(other._liwan_sale_orders(), 200.0)
         self.assertFalse(closed.message_ids.filtered(lambda m: m.automated and m.direction == 'out'))
         self.assertTrue(closed.message_ids.filtered(lambda m: m.direction == 'note' and other.reference in m.body))
+
+    def test_a_notice_that_fails_leaves_the_payment_recorded_and_the_order_confirmed(self):
+        order = self.ordered()
+        sale_order = order._liwan_sale_orders().sudo()
+
+        def failing(_order):
+            message = 'the conversation is closed'
+            raise ValueError(message)
+        self.patch(type(order), '_liwan_on_paid', failing)
+        with mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
+            self.pay(sale_order, 200.0)
+        tx = sale_order.transaction_ids
+        self.assertEqual((sale_order.state, tx.is_post_processed, tx.payment_id.amount), ('sale', True, 200.0))
+        self.assertIn(sale_order.invoice_ids.payment_state, ('paid', 'in_payment'))
+
+    def test_a_second_payment_of_a_paid_order_says_nothing_again(self):
+        order = self.ordered()
+        for _payment in range(2):
+            self.pay(order._liwan_sale_orders(), 200.0)
+        self.assertEqual(self.notes().count(f'تم دفع الطلب {order.reference}'), 1)
 
     def test_the_expiry_cancels_the_order_with_a_note(self):
         order = self.ordered()

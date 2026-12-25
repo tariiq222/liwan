@@ -4,6 +4,7 @@ import logging
 from odoo import Command, api, fields, models
 from odoo.exceptions import LockError
 
+from .order_service import OPEN_STATES
 from .payer_service import (
     OPEN_CHECKOUT,
     awaiting_gateway,
@@ -14,6 +15,8 @@ from .payer_service import (
 _logger = logging.getLogger(__name__)
 
 PAY_PATH = '/pay/order/%s'
+# Context key of a confirmation by payment: its e-mail is sent by ``_liwan_mail_confirmation`` once it can not be undone.
+MAIL_AFTER_CONFIRMATION = 'liwan_payments_mail_after_confirmation'
 
 
 class SaleOrder(models.Model):
@@ -28,6 +31,8 @@ class SaleOrder(models.Model):
     # The money this order holds that it must give back: what it received less its refunds, beyond what it
     # keeps (its total while it stands, the retained amount once cancelled). Stored so staff filter on it.
     liwan_refund_due_amount = fields.Monetary(compute='_compute_liwan_refund_due_amount', store=True)
+    # Changed by every recording and every finish of this order (``_liwan_take``).
+    liwan_finish_revision = fields.Integer(copy=False, readonly=True)
 
     def _compute_access_url(self):
         # The customer pays an online order on the LiwanOS pay page; the stock /my/orders page is closed by the guard.
@@ -43,13 +48,32 @@ class SaleOrder(models.Model):
         return self.require_payment
 
     def _liwan_pay_state(self):
-        """``paid`` once the payment the order asked for confirmed it, ``payable`` while it may still be paid."""
+        """``paid`` once the payment the order asked for confirmed it, ``under_review`` once it is received and the order is
+        still open, ``payable`` while it may still be paid and would be confirmed by it."""
         self.ensure_one()
         if self.state == 'sale' and self._is_confirmation_amount_reached():
             return 'paid'
-        if self._has_to_be_paid() and not self._liwan_past_deadline() and self._liwan_payment_recordable():
-            return 'payable'
-        return 'not_payable'
+        if self._liwan_under_review():
+            return 'under_review'
+        return 'payable' if self._liwan_may_be_paid() and not self._liwan_confirmation_held() else 'not_payable'
+
+    def _liwan_may_be_paid(self):
+        """Whether this order asks for a payment now that could be recorded."""
+        return self._has_to_be_paid() and not self._liwan_past_deadline() and self._liwan_payment_recordable()
+
+    def _liwan_under_review(self):
+        """Whether this open online order received what it asks: its confirmation was refused and is retried until its deadline."""
+        self.ensure_one()
+        received = self._liwan_net_received()
+        return bool(
+            self.liwan_payment_deadline and self.state in OPEN_STATES and self.currency_id.compare_amounts(received, 0.0) > 0
+            and self.currency_id.compare_amounts(received, self._get_prepayment_required_amount()) >= 0,
+        )
+
+    def _liwan_confirmation_held(self):
+        """Extension point: whether this open order could not be confirmed once it is paid what it asks. No lock is taken."""
+        self.ensure_one()
+        return False
 
     def _liwan_pay_amount(self):
         """What the payer pays now: the part the order asks for (all of it, or the deposit) not received yet."""
@@ -128,6 +152,78 @@ class SaleOrder(models.Model):
         invoices, credit_notes = self._liwan_invoices_and_credit_notes()
         return sum(invoices.mapped('amount_total')) - sum(credit_notes.mapped('amount_total'))
 
+    def _liwan_unpaid_invoices(self):
+        """The posted customer invoices of this order that still owe something, the oldest first."""
+        return self._liwan_invoices_and_credit_notes()[0].filtered(
+            lambda move: move.currency_id == self.currency_id and move.currency_id.compare_amounts(move.amount_residual, 0.0) > 0,
+        ).sorted('id')
+
+    def _liwan_invoice_owed(self):
+        """What this order received and must invoice, less what it invoiced and has not credited."""
+        self.ensure_one()
+        kept = self.liwan_retained_amount if self.state == 'cancel' else self.amount_total
+        return self.currency_id.round(min(self._liwan_net_received(), kept) - self._liwan_open_invoiced())
+
+    def _liwan_invoice_state(self):
+        """What the payer is told of the invoice of this order: ``issued``, ``preparing`` (paid, and it waits) or None."""
+        self.ensure_one()
+        if self.state != 'sale':
+            return None
+        if self.transaction_ids.filtered('liwan_invoice_cause'):
+            return 'preparing'
+        return 'issued' if self.invoice_ids.filtered(lambda move: move.state == 'posted' and move.move_type == 'out_invoice') else None
+
+    # ---- the receipts of this order ----
+
+    def _liwan_take(self):
+        """Take these order rows for one recording or finish: a real change of each, so of two at once the second waits for
+        the first to commit and then fails serialization instead of deciding on what it read before."""
+        for order in self.sorted('id'):
+            order.liwan_finish_revision += 1
+        self.flush_recordset(['liwan_finish_revision'])
+
+    def _liwan_receipts(self):
+        """The recorded payments of this order alone, the oldest first."""
+        self.ensure_one()
+        return self.transaction_ids.filtered(
+            lambda tx: tx._liwan_is_receipt() and tx.payment_id and tx.sale_order_ids == self,
+        ).sorted('id')
+
+    def _liwan_due_receipts(self):
+        """The open receipts of this confirmed online order that nothing waits for yet, although the order owes an invoice or
+        one of its invoices is unpaid. A draft of the order is someone's work in progress, so nothing is due beside it."""
+        self.ensure_one()
+        if (
+            self.state != 'sale' or not self.liwan_payment_deadline or self.invoice_ids.filtered(lambda move: move.state == 'draft')
+            or not self.env['liwan.payments.settings']._liwan_invoices_when_paid()
+        ):
+            return self.env['payment.transaction']
+        waiting = self._liwan_receipts().filtered(lambda tx: not tx.liwan_invoice_cause and tx._liwan_awaits_invoice())
+        owes = waiting and (self.currency_id.compare_amounts(self._liwan_invoice_owed(), 0.0) > 0 or self._liwan_unpaid_invoices())
+        return waiting if owes else waiting.browse()
+
+    def _send_order_confirmation_mail(self):
+        if self.env.context.get(MAIL_AFTER_CONFIRMATION):
+            return None
+        return super()._send_order_confirmation_mail()
+
+    def _action_cancel(self):
+        """A cancelled order owes no invoice: its receipts stop waiting."""
+        result = super()._action_cancel()
+        self._liwan_drop_causes()
+        return result
+
+    def _liwan_drop_causes(self):
+        """Clear the causes on the receipts of the cancelled orders among these. A cause that outlives the cancel stays while
+        some of the money is due back."""
+        service = self.env['liwan.payments.service']
+        for order in service._liwan_elevated(self).filtered(lambda order: order.state == 'cancel'):
+            waiting = order.transaction_ids.filtered('liwan_invoice_cause')
+            if order.currency_id.compare_amounts(order.liwan_refund_due_amount, 0.0) > 0:
+                outliving = service._liwan_causes_outliving_cancel()
+                waiting = waiting.filtered(lambda tx, outliving=outliving: tx.liwan_invoice_cause not in outliving)
+            waiting.liwan_invoice_cause = False
+
     def _liwan_credit_notes(self, amount):
         """Draft credit notes for ``amount`` of what this cancelled order invoiced, newest invoice first.
 
@@ -167,7 +263,7 @@ class SaleOrder(models.Model):
         a payment committed meanwhile is seen. A failure on one order is logged and left to the next
         run; it never holds the others back.
         """
-        orders = self.search([('liwan_payment_deadline', '<=', fields.Datetime.now()), ('state', 'in', ('draft', 'sent'))])
+        orders = self.search([('liwan_payment_deadline', '<=', fields.Datetime.now()), ('state', 'in', OPEN_STATES)])
         Cron = self.env['ir.cron']
         Cron._commit_progress(remaining=len(orders))
         for order in orders:
@@ -179,7 +275,10 @@ class SaleOrder(models.Model):
             Cron._commit_progress(1)
 
     def _liwan_expire_if_unpaid(self):
-        """Cancel this order through stock ``_action_cancel`` if it is still unpaid past its deadline.
+        """Cancel this order through stock ``_action_cancel`` if it is still open past its deadline.
+
+        An order that holds a recorded payment is finished once first: what refused its confirmation may be over. If it is
+        still open then, it is cancelled and the money is due back.
 
         An order with a payment on its way, with a checkout opened less than ``OPEN_CHECKOUT`` ago, or with a
         gateway checkout still unanswered less than ``AWAIT_GATEWAY`` after it was created (the
@@ -195,9 +294,12 @@ class SaleOrder(models.Model):
         self.invalidate_recordset()
         now = fields.Datetime.now()
         if (
-            self.state not in ('draft', 'sent') or not self._liwan_past_deadline()
+            self.state not in OPEN_STATES or not self._liwan_past_deadline()
             or payment_on_its_way(self.transaction_ids, now) or checkout_open(self.transaction_ids, now - OPEN_CHECKOUT)
             or awaiting_gateway(self.transaction_ids, now)
         ):
             return
-        self._action_cancel()
+        if self._liwan_receipts():
+            self.env['liwan.payments.service']._liwan_finish_order(self)
+        if self.state in OPEN_STATES:
+            self._action_cancel()

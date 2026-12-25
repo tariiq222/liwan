@@ -311,8 +311,9 @@ invoice to its ordinary pay link, and the coverage moves only when the bridge re
 - **Money in the wrong place.** Every row that becomes `paid` is checked. The seller gets `unknown_payment` when the attempt paid
   an invoice the row no longer carries (a deleted one is named by the row's latest `void` log entry), and `double_payment` when
   the period was covered by hand or the invoice received more than it asks (a part payment before the charge of the rest is
-  not that). They are the events and keys of the billing reports, so neither is repeated. A capture on an invoice that was cancelled meanwhile is refused by Finance (`not_posted`) and
-  never recorded: the row stays as it is, and after an hour the team gets `charge_unknown` and the seller `unknown_payment`.
+  not that). They are the events and keys of the billing reports, so neither is repeated. A capture on an invoice that was cancelled meanwhile is recorded
+  on the customer, open, and the row becomes `paid`: the invoice that replaced it is not charged, and the seller gets
+  `unknown_payment`.
 - **Known limit.** When a run dies after the attempt is stored and before it is sent, the payments cron may still send it after
   the subscription ended or was suspended: the payments service checks the invoice and the card only.
 

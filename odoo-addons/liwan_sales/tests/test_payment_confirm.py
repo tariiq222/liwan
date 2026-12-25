@@ -6,14 +6,19 @@ from unittest.mock import patch
 from odoo import Command, fields
 from odoo.exceptions import LockError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .common import SENDER
 from .payment_common import ORDERS, TOTAL, SalesPaymentsCase
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
+from odoo.addons.liwan_payments.tests.receipt_common import (
+    LOGGER as RECORDING_LOGGER,
+)
+from odoo.addons.liwan_payments.tests.receipt_common import ReceiptMoves
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestConfirmByPayment(SalesPaymentsCase):
+class TestConfirmByPayment(ReceiptMoves, SalesPaymentsCase):
 
     def note_count(self, order, text):
         return len(order.message_ids.filtered(lambda message: text in (message.body or '')))
@@ -302,6 +307,41 @@ class TestConfirmByPayment(SalesPaymentsCase):
         self.patch(type(self.env['sale.order']), 'lock_for_update', lambda records, **_: (_ for _ in ()).throw(LockError('held')))
         with self.assertRaises(LockError):
             tx._check_amount_and_confirm_order()
+
+    @mute_logger(RECORDING_LOGGER)
+    def test_a_confirmation_that_is_refused_keeps_the_payment_and_is_retried(self):
+        self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', 'True')
+        order = self.payable('full')
+        refusal = self.refuse('liwan.sales.service', '_liwan_move')
+        tx = self.pay(order, TOTAL)
+        self.assert_recorded(tx, TOTAL)
+        self.assertEqual((order.state, tx.liwan_invoice_cause), ('sent', 'order_refused'))
+        self.assertFalse(self.confirmation_mails(order))
+        self.finish_due()
+        self.assertEqual((order.state, tx.liwan_invoice_cause), ('sent', 'order_refused'))
+        refusal['on'] = False
+        self.finish_due()
+        self.assertEqual((order.state, tx.liwan_invoice_cause, len(self.confirmation_mails(order))), ('sale', False, 1))
+        self.assertEqual((tx.invoice_ids, order.invoice_ids.amount_total, order.invoice_ids.amount_residual), (order.invoice_ids, TOTAL, 0.0))
+
+    @mute_logger(RECORDING_LOGGER)
+    def test_a_refused_invoice_of_a_staff_order_is_made_later_by_the_sales_billing_plan(self):
+        self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', 'True')
+        refusal = self.refuse_invoices()
+        for mode, percent, amount in (('full', None, TOTAL), ('percent', 50, TOTAL / 2)):
+            with self.subTest(mode=mode):
+                refusal['on'] = True
+                order = self.payable(mode, percent)
+                tx = self.pay(order, amount)
+                self.assert_recorded(tx, amount)
+                self.assertEqual((order.state, tx.liwan_invoice_cause, order.invoice_ids.ids), ('sale', 'other', []))
+                refusal['on'] = False
+                self.finish_due()
+                invoice = order.invoice_ids
+                self.assertEqual((invoice.state, invoice.amount_total, invoice.amount_residual), ('posted', amount, 0.0))
+                self.assertEqual((tx.invoice_ids, tx.liwan_invoice_cause), (invoice, False))
+                self.finish_due()
+                self.assertEqual(order.invoice_ids, invoice)
 
     def test_any_money_on_a_dead_quotation_is_held_and_due_back(self):
         def deposit(order):

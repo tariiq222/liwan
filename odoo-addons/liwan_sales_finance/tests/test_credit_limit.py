@@ -6,12 +6,15 @@ from unittest.mock import patch
 from odoo import Command
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
+from odoo.tools import mute_logger
 
 from .common import ORDERS, SalesFinanceCase
 from .test_gateway_billing import GatewayBillingCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.models import credit_limit as f_cl
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
+from odoo.addons.liwan_payments.models.order_service import OrderHeld
+from odoo.addons.liwan_payments.tests.receipt_common import LOGGER, ReceiptMoves
 from odoo.addons.liwan_sales.models.sale_order import ConfirmationHeld
 from odoo.addons.liwan_sales_finance.models import credit_limit as sf_cl
 
@@ -378,7 +381,7 @@ class TestSalesCreditLimit(SalesFinanceCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestExemptPaidCreditLimit(GatewayBillingCase):
+class TestExemptPaidCreditLimit(ReceiptMoves, GatewayBillingCase):
 
     def _online_order(self, partner, price=115.0, prepayment_percent=1.0, company=None):
         company = company or self.fin
@@ -492,8 +495,8 @@ class TestExemptPaidCreditLimit(GatewayBillingCase):
 
         # 5. Fully paid STAFF quotation is NEVER exempt!
         staff_q = self.staff_order(percent=1.0)
-        staff_q.partner_id.with_company(self.fin).write({'credit_limit': 50.0})
         tx_staff = self.start_checkout(staff_q)
+        staff_q.partner_id.with_company(self.fin).write({'credit_limit': 50.0})
         self.settle(staff_q.amount_total, tx_staff.reference)
         staff_q.invalidate_recordset()
         self.assertEqual(staff_q.state, 'sent')
@@ -629,6 +632,102 @@ class TestExemptPaidCreditLimit(GatewayBillingCase):
                 payment = tx.payment_id
                 self.assertEqual((order.state, bool(order.invoice_ids)), ('sale', automatic_invoice == 'True'))
                 self.assertEqual((payment.amount, payment.partner_id, payment.move_id.line_ids.partner_id), (115.0, old, old))
+
+    def test_a_confirmation_retried_after_the_payment_is_recorded_exempts_a_contact_under_a_company(self):
+        """The payment is booked on the company, the order names its contact: the same customer, confirmed late."""
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        old, _new, contact = self._moving_contact('retried')
+        order = self._online_order(contact, price=115.0)
+        refusal = self.refuse('sale.order', '_action_confirm')
+        with mute_logger(LOGGER):
+            tx = self._done_tx(order, 115.0, ref='retried')
+            tx._post_process()
+        self.assert_recorded(tx, 115.0)
+        self.assertEqual((order.state, tx.payment_id.partner_id, order.partner_id), ('draft', old, contact))
+        refusal['on'] = False
+        self.finish_due()
+        self.assertEqual((order.state, tx.liwan_invoice_cause), ('sale', False))
+
+    def test_the_signed_webhook_of_a_tenant_without_finance_records_confirms_and_invoices(self):
+        set_probe_feature(self, 'finance.enabled', False)
+        order = self._online_order(self.party('No finance'), price=115.0)
+        order.partner_id.email = 'no_finance@example.test'
+        tx = self.settle(115.0, self.start_checkout(order).reference)
+        self.assert_recorded(tx, 115.0)
+        self.assertEqual((order.state, tx.liwan_invoice_cause, order.invoice_ids.state, order.invoice_ids.amount_residual),
+                         ('sale', False, 'posted', 0.0))
+
+    # ---- a deposit from a customer above the limit (owner decision 6) ----
+
+    def _over_limit(self, name, limit=10.0):
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        partner = self.party(name)
+        partner.with_company(self.fin).write({'credit_limit': limit})
+        return partner
+
+    def _payer_status(self, order):
+        return self.env['liwan.payments.payer']._liwan_status(order)
+
+    def test_a_deposit_that_could_not_confirm_its_order_is_not_offered(self):
+        partner = self._over_limit('Deposit above the limit')
+        order = self._online_order(partner, prepayment_percent=0.3)
+        self.assertEqual((order._liwan_pay_state(), self._payer_status(order)), ('not_payable', 'not_payable'))
+        with self.assertRaises(OrderHeld):
+            self.env['liwan.payments.service']._liwan_payment_path(order)
+        refused = self.api('POST', f'/api/v1/public/payments/orders/{order.id}/transactions', json={
+            'access_token': order._portal_ensure_token(), 'provider_id': self.paymob.id, 'payment_method_id': self.card.id,
+        })
+        self.assertEqual((refused.status_code, refused.json()['code']), (409, 'not_payable'))
+        # Paid whole it is exempt from the limit, and within the limit or in warn mode a deposit is offered.
+        self.assertEqual(self._online_order(partner)._liwan_pay_state(), 'payable')
+        partner.with_company(self.fin).write({'credit_limit': 500.0})
+        self.assertEqual(order._liwan_pay_state(), 'payable')
+        partner.with_company(self.fin).write({'credit_limit': 10.0})
+        _set_company_credit_mode(self.env, self.fin, 'warn')
+        self.assertEqual(order._liwan_pay_state(), 'payable')
+
+    def _deposit_captured_above_the_limit(self, name):
+        """A deposit whose checkout started within the limit and was captured above it: recorded, its order held."""
+        partner = self._over_limit(name, limit=500.0)
+        order = self._online_order(partner, prepayment_percent=0.3)
+        self.assertEqual(self._payer_status(order), 'payable')
+        partner.with_company(self.fin).write({'credit_limit': 10.0})
+        with mute_logger(LOGGER):
+            tx = self._done_tx(order, 34.5, ref=name)
+            tx._liwan_post_process_now()
+        self.assert_recorded(tx, 34.5)
+        self.assertEqual((order.state, tx.liwan_invoice_cause, self._payer_status(order)), ('draft', 'order_held', 'under_review'))
+        self.assertFalse(order.invoice_ids | tx.invoice_ids)
+        return partner, order, tx
+
+    @mute_logger(LOGGER)
+    def test_a_held_order_is_cancelled_at_its_deadline_and_its_deposit_is_due_back(self):
+        _partner, order, tx = self._deposit_captured_above_the_limit('Held to the end')
+        attempts = []
+        original = type(order).action_confirm
+        self.patch(type(order), 'action_confirm', lambda orders: attempts.append(orders.ids) or original(orders))
+        self.expire()
+        self.finish_due()
+        self.assertEqual((order.state, tx.liwan_invoice_cause, attempts), ('draft', 'order_held', []))
+        self.past_deadline(order)
+        self.expire()
+        self.assertEqual((order.state, attempts), ('cancel', [order.ids]))
+        self.assertEqual((order.liwan_refund_due_amount, tx.liwan_invoice_cause), (34.5, 'order_held'))
+        self.finish_due()
+        self.assertEqual((order.state, tx.liwan_invoice_cause, order.invoice_ids.ids), ('cancel', 'order_held', []))
+        self.env['liwan.payments.service']._liwan_record_refund(order, 34.5, 'HELD-R-1')
+        self.assertEqual((order.liwan_refund_due_amount, tx.liwan_invoice_cause), (0.0, False))
+
+    @mute_logger(LOGGER)
+    def test_a_held_order_is_confirmed_and_invoiced_once_the_limit_is_raised(self):
+        partner, order, tx = self._deposit_captured_above_the_limit('Raised in time')
+        partner.with_company(self.fin).write({'credit_limit': 500.0})
+        self.past_deadline(order)
+        self.expire()
+        invoice = order.invoice_ids
+        self.assertEqual((order.state, tx.liwan_invoice_cause, tx.invoice_ids), ('sale', False, invoice))
+        self.assertEqual((invoice.state, invoice.amount_total, invoice.amount_residual), ('posted', 34.5, 0.0))
+        self.assertEqual(self._payer_status(order), 'paid')
 
     def test_the_rest_paid_after_the_contact_left_exempts_before_it_is_recorded(self):
         _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)

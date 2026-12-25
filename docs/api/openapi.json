@@ -6992,6 +6992,7 @@
               "none",
               "payable",
               "processing",
+              "under_review",
               "paid",
               "not_payable",
               "cancelled"
@@ -7017,6 +7018,7 @@
           "none",
           "payable",
           "processing",
+          "under_review",
           "paid",
           "not_payable",
           "cancelled"
@@ -102047,6 +102049,7 @@
                             "enum": [
                               "payable",
                               "processing",
+                              "under_review",
                               "paid",
                               "not_payable",
                               "cancelled"
@@ -102684,6 +102687,7 @@
                                           "enum": [
                                             "payable",
                                             "processing",
+                                            "under_review",
                                             "paid",
                                             "not_payable",
                                             "cancelled"
@@ -104140,6 +104144,7 @@
                                     "enum": [
                                       "payable",
                                       "processing",
+                                      "under_review",
                                       "paid",
                                       "not_payable",
                                       "cancelled"
@@ -105431,6 +105436,7 @@
                         "enum": [
                           "payable",
                           "processing",
+                          "under_review",
                           "paid",
                           "not_payable",
                           "cancelled"
@@ -105922,6 +105928,7 @@
                           "enum": [
                             "payable",
                             "processing",
+                            "under_review",
                             "paid",
                             "not_payable",
                             "cancelled"
@@ -106098,6 +106105,7 @@
             "enum": [
               "payable",
               "processing",
+              "under_review",
               "paid",
               "not_payable",
               "cancelled"
@@ -106121,6 +106129,7 @@
         "enum": [
           "payable",
           "processing",
+          "under_review",
           "paid",
           "not_payable",
           "cancelled"
@@ -106390,6 +106399,7 @@
                     "enum": [
                       "payable",
                       "processing",
+                      "under_review",
                       "paid",
                       "not_payable",
                       "cancelled"
@@ -106480,6 +106490,7 @@
                 "enum": [
                   "payable",
                   "processing",
+                  "under_review",
                   "paid",
                   "not_payable",
                   "cancelled"
@@ -135526,6 +135537,14 @@
         ],
         "type": "object"
       },
+      "PayableOrderInvoiceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "issued",
+          "preparing"
+        ],
+        "type": "string"
+      },
       "PayableOrderSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -135601,6 +135620,20 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "invoice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "issued",
+                  "preparing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "last_attempt_failed": {
             "type": "boolean"
@@ -135707,7 +135740,8 @@
               "payable",
               "processing",
               "paid",
-              "not_payable"
+              "not_payable",
+              "under_review"
             ],
             "type": "string"
           },
@@ -135733,9 +135767,21 @@
           "receipt",
           "last_attempt_failed",
           "options",
-          "expires_at"
+          "expires_at",
+          "invoice"
         ],
         "type": "object"
+      },
+      "PayableOrderStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "payable",
+          "processing",
+          "paid",
+          "not_payable",
+          "under_review"
+        ],
+        "type": "string"
       },
       "PayableStatusSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -135920,6 +135966,7 @@
               "processing",
               "paid",
               "not_payable",
+              "under_review",
               "cancelled"
             ],
             "type": "string"
@@ -136066,6 +136113,7 @@
               "processing",
               "paid",
               "not_payable",
+              "under_review",
               "cancelled"
             ],
             "type": "string"
@@ -136150,6 +136198,7 @@
                     "processing",
                     "paid",
                     "not_payable",
+                    "under_review",
                     "cancelled"
                   ],
                   "type": "string"
@@ -136201,6 +136250,7 @@
           "processing",
           "paid",
           "not_payable",
+          "under_review",
           "cancelled"
         ],
         "type": "string"

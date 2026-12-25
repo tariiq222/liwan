@@ -988,6 +988,16 @@ the order and checks the amount and replay rules before generating any credits. 
 to its completed refund children use that authorization instead of manual invoice posting and approval. Accounting
 locks, VAT and ZATCA checks still apply. A gateway callback cannot adopt a draft invoice or a manual credit note.
 
+A captured gateway payment is always recorded, whatever became of the invoice it was paid for. One that was cancelled or went
+back to a draft meanwhile is never posted by the payment; the payment stays open on the customer that
+invoice was booked on (`_liwan_payment_customer`), for staff to allocate or refund, and settles the draft when staff post it. Starting a payment of such an invoice is
+still refused.
+
+The invoice a gateway settlement generates needs neither `finance.enabled` nor a posting right, whoever brings the payment: a
+tenant with online payments and without Finance issues it on the gateway's own notification. Every other posting still needs both.
+When its sales journal is not linked to ZATCA, the payment is recorded and the receipt waits with the cause `not_linked`
+(`liwan_payments`, "A receipt is always recorded").
+
 `payment_posting_mode` defaults to `immediate`, incompatible with active payment review or separation. Choose
 `draft_then_post` in the same settings write to enable them. Registering against invoices then records the intended
 allocations without settling invoices. Posting compares outstanding amounts and recalculates the settlement before

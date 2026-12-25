@@ -31,9 +31,6 @@ RECONCILE_BATCH = 50
 # 50-row batch that is the 40 recent / 10 overdue split, and it holds for any batch size.
 RECONCILE_OVERDUE_EVERY = 5
 RECONCILE_OVERDUE_INTERVAL = timedelta(hours=1)
-# How long stock keeps retrying the post-processing of a received payment (payment_transaction.py,
-# ``_cron_post_process``); after that nothing records it on its document any more.
-POST_PROCESS_RETRIES = timedelta(days=4)
 # A received payment not recorded on its document after this long needs a person (spec 5.2).
 STUCK_AFTER = timedelta(hours=1)
 
@@ -45,12 +42,11 @@ def _unrecorded(tx):
 def payment_on_its_way(transactions, now):
     """Whether one of ``transactions`` is paid or being paid and may still be recorded on its document.
 
-    A pending or authorized payment counts for ``SETTLE_WINDOW``; a received one that is not
-    recorded yet counts while stock still retries its post-processing.
+    A pending or authorized payment counts for ``SETTLE_WINDOW``; a received one that is not recorded yet counts for as long
+    as it takes, because its recording is retried without a limit.
     """
     return any(
-        (tx.state in WAITING_STATES and tx.last_state_change >= now - SETTLE_WINDOW)
-        or (_unrecorded(tx) and tx.last_state_change >= now - POST_PROCESS_RETRIES)
+        _unrecorded(tx) or (tx.state in WAITING_STATES and tx.last_state_change >= now - SETTLE_WINDOW)
         for tx in transactions
     )
 
@@ -117,7 +113,8 @@ class LiwanPaymentsPayer(models.AbstractModel):
 
     @api.model
     def _liwan_status(self, document):
-        """``paid``, ``processing`` (a payment is on its way), ``payable`` or ``not_payable``."""
+        """``paid``, ``processing`` (a payment is on its way), ``payable`` or ``not_payable``; an order also ``under_review``
+        (its payment is recorded and the order is not confirmed yet)."""
         state = document._liwan_pay_state()
         if state != 'paid' and payment_on_its_way(document.transaction_ids, fields.Datetime.now()):
             return 'processing'

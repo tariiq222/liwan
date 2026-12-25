@@ -53,6 +53,7 @@ from . import (
     notification_types,
     order,
     order_line,
+    payment_transaction,
     privacy_hooks,
     product,
     products_service,

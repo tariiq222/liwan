@@ -277,8 +277,8 @@ class LiwanSubscriptionAutocharge(models.Model):
 
     def _liwan_autocharge_check_overdue(self, attempt, reason):
         """Tell the team of an attempt that needs a person: its money arrived and is not recorded, or it has no answer for a
-        day (the ``reason`` of the report). Money that cannot be recorded because the invoice was replaced is told to the
-        seller as well: Finance refuses to record a payment on a cancelled invoice, so that row never becomes ``paid``."""
+        day (the ``reason`` of the report). The seller hears as well of unrecorded money taken for an invoice that was
+        replaced; once it is recorded the row becomes ``paid`` and says so itself (``_liwan_autocharge_check_money``)."""
         now = self.subscription_id._liwan_now()
         if payment_stuck(attempt, now):
             self._liwan_autocharge_tell_team(attempt, NOT_RECORDED)

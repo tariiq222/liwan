@@ -20,7 +20,7 @@ export type GatewayRedirect = PaymentRedirect['redirect']
 
 /** What a payer reads: a customer invoice (from a statement, less the customer's credit) or an online order. */
 export type PayableDocument = PayableInvoice | StatementPayableInvoice | PayableOrder
-/** Where the document stands; only an invoice read from a statement is ever `covered`. */
+/** Where the document stands; only an invoice read from a statement is ever `covered`, only an order `under_review`. */
 export type PayableDocumentStatus = PayableDocument['status']
 
 /** The document (its kind and id) and access token a pay-page address names. */
@@ -186,12 +186,13 @@ export function pollDelay(status: PayableDocumentStatus | undefined, windowOpen:
   return windowOpen && (status === 'payable' || status === 'processing') ? PAY_POLL_INTERVAL_MS : false
 }
 
-/** What the status page tells the payer. `confirming`: the gateway's answer has not reached us yet. `notPaid`: it never came in the window or the last attempt failed. `covered`: the customer's credit pays what is left. */
-export type PayStatusView = 'paid' | 'covered' | 'processing' | 'confirming' | 'notPaid' | 'notPayable'
+/** What the status page tells the payer. `confirming`: the gateway's answer has not reached us yet. `notPaid`: it never came in the window or the last attempt failed. `covered`: the customer's credit pays what is left. `underReview`: the payment is received and the order is not confirmed yet. */
+export type PayStatusView = 'paid' | 'covered' | 'processing' | 'underReview' | 'confirming' | 'notPaid' | 'notPayable'
 
 export function payStatusView(status: PayableDocumentStatus, windowOpen: boolean, lastAttemptFailed = false): PayStatusView {
   if (status === 'paid' || status === 'covered') return status
   if (status === 'processing') return 'processing'
+  if (status === 'under_review') return 'underReview'
   if (status === 'not_payable') return 'notPayable'
   if (lastAttemptFailed) return 'notPaid'
   return windowOpen ? 'confirming' : 'notPaid'

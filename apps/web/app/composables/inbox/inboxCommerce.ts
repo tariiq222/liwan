@@ -174,7 +174,7 @@ export function expiryCountdown(expiresAt: string | null, now: number = Date.now
 
 export const ORDER_STATE_TONE: Record<InboxOrderState, StatusTone> = { cart: 'info', ordered: 'warning', dismissed: 'neutral' }
 export const PAYMENT_STATUS_TONE: Record<InboxOrderPaymentStatus, StatusTone> = {
-  payable: 'warning', processing: 'info', paid: 'success', not_payable: 'neutral', cancelled: 'destructive',
+  payable: 'warning', processing: 'info', under_review: 'info', paid: 'success', not_payable: 'neutral', cancelled: 'destructive',
 }
 
 /** The one badge of an order: its payment once an online order exists, else its state. */

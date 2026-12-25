@@ -18,7 +18,7 @@ import { formatCurrency } from '@/utils/formatCurrency'
 const PAGE_SIZE = 20
 const ALL = 'all'
 const STATES = ['cart', 'ordered', 'dismissed'] as const
-const PAYMENTS = ['payable', 'processing', 'paid', 'not_payable', 'cancelled'] as const
+const PAYMENTS = ['payable', 'processing', 'under_review', 'paid', 'not_payable', 'cancelled'] as const
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()

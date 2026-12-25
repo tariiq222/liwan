@@ -493,6 +493,19 @@ class TestStatementCreditApplied(StatementCreditCase):
         self.assertEqual((self.invoice.payment_state, self.invoice.amount_residual), ('partial', 50.0))
         self.assertEqual((self.open_on(older.move_id), self.open_on(newer.move_id)), (0.0, -100.0))
 
+    def test_a_hook_that_clears_the_cache_as_the_credit_is_applied_loses_no_credit(self):
+        """Opening the savepoint runs the pending pre-commit hooks; one that clears the cache empties a record made in memory before it."""
+        self.receipt(50.0)
+        transaction = self.charged(self.invoice)
+        apply_credit = type(transaction)._liwan_apply_statement_credit
+
+        def with_a_pending_hook(tx):
+            tx.env.cr.precommit.add(tx.env.invalidate_all)
+            return apply_credit(tx)
+        with patch.object(type(transaction), '_liwan_apply_statement_credit', with_a_pending_hook):
+            self.settle(transaction)
+        self.assert_paid(self.invoice)
+
     def test_a_credit_that_was_used_meanwhile_leaves_its_part_due(self):
         receipt = self.receipt(50.0)
         transaction = self.charged(self.invoice)

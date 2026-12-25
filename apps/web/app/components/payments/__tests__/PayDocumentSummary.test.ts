@@ -183,7 +183,7 @@ describe('PayDocumentSummary', () => {
     expect(invoiceHtml).toMatch(/data-testid="pay-due-date"[^>]*>payments\.pay\.invoice\.deadlinestates\.noValue</)
 
     const { due_date: _dueDate, ...base } = invoice
-    const orderHtml = await render({ ...base, number: 'S00021', expires_at: null }, 'order')
+    const orderHtml = await render({ ...base, number: 'S00021', expires_at: null, invoice: null }, 'order')
     expect(orderHtml).toMatch(/data-testid="pay-expires-at"[^>]*>payments\.pay\.order\.deadlinestates\.noValue</)
   })
 })
