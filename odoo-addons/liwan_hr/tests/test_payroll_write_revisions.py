@@ -12,6 +12,7 @@ EOS = '/api/v1/hr/payroll/eos'
 IBAN = 'SA0380000000608010167519'
 NEW_IBAN = 'SA4420000001234567891234'
 DEPARTURE = date(2026, 11, 30)
+LATER_DEPARTURE = date(2026, 12, 31)
 PAY = {
     'basic_wage': 10000, 'housing_allowance': 2500, 'transport_allowance': 1000, 'other_allowance': 0,
     'iban': IBAN, 'bank_id': None, 'gosi_number': None, 'gosi_registration_date': '2024-01-01',
@@ -163,3 +164,61 @@ class TestPayrollWriteRevisions(PayrollCase):
         res = self._as(self.approver, 'POST', f'{self.eos_path}/confirm', {'revision': 1, 'open_deductions': 0})
         self.assertRefused(res, 422, 'invalid', 'open_deductions')
         self.assertEqual(self._settlement().state, 'draft')
+
+    def _new_draft_after_a_confirmed_one(self):
+        """The first settlement is read at revision 1 and confirmed, the departure moves, and a new draft is saved."""
+        first = self._as(self.first, 'PUT', self.eos_path, {**DRAFT, 'revision': 0}).json()
+        confirmed = self._as(self.approver, 'POST', f'{self.eos_path}/confirm', {'revision': first['revision']})
+        self.assertEqual((confirmed.status_code, confirmed.json()['revision']), (200, 2), confirmed.text)
+        self.leaver.departure_date = LATER_DEPARTURE
+        self.assertEqual(self._as(self.first, 'GET', self.eos_path).json()['revision'], 0)
+        new = self._as(self.first, 'PUT', self.eos_path, {**DRAFT, 'open_deductions': 700, 'revision': 0})
+        self.assertEqual((new.status_code, new.json()['state'], new.json()['revision']), (200, 'draft', 3), new.text)
+        self.assertNotEqual(new.json()['id'], first['id'])
+        return first, new.json()
+
+    def assertUntouched(self, first, new, events):
+        old, draft = self.Settlement.browse([first['id'], new['id']])
+        self.assertEqual((old.state, old.revision, old.open_deductions), ('confirmed', 2, 0))
+        self.assertEqual(
+            (draft.state, draft.revision, draft.case, draft.open_deductions, draft.departure_date),
+            ('draft', 3, 'resignation', 700, LATER_DEPARTURE),
+        )
+        self.assertEqual((self._events('settlement_saved'), self._events('settlement_confirmed')), events)
+
+    def test_a_confirmation_read_on_an_earlier_settlement_does_not_confirm_the_next_one(self):
+        first, new = self._new_draft_after_a_confirmed_one()
+        for revision in (first['revision'], 2):
+            res = self._as(self.approver, 'POST', f'{self.eos_path}/confirm', {'revision': revision})
+            self.assertRefused(res, 409, 'conflict')
+        self.assertUntouched(first, new, (2, 1))
+        res = self._as(self.approver, 'POST', f'{self.eos_path}/confirm', {'revision': new['revision']})
+        self.assertEqual((res.status_code, res.json()['id'], res.json()['state']), (200, new['id'], 'confirmed'), res.text)
+
+    def test_a_save_read_on_an_earlier_settlement_does_not_overwrite_the_next_one(self):
+        first, new = self._new_draft_after_a_confirmed_one()
+        for revision in (0, first['revision'], 2):
+            res = self._as(self.second, 'PUT', self.eos_path, {'case': 'termination', 'open_deductions': 900, 'revision': revision})
+            self.assertRefused(res, 409, 'conflict')
+        self.assertUntouched(first, new, (2, 1))
+        res = self._as(self.second, 'PUT', self.eos_path, {**DRAFT, 'revision': new['revision']})
+        self.assertEqual((res.status_code, res.json()['id'], res.json()['revision']), (200, new['id'], 4), res.text)
+
+    def test_a_new_settlement_starts_above_one_the_caller_cannot_see(self):
+        hidden = self.Settlement._liwan_save_draft(self.leaver, 'resignation', 0)
+        hidden.write({'state': 'confirmed'})
+        self.leaver.departure_date = LATER_DEPARTURE
+        self.env.flush_all()
+        elsewhere = self.env['res.company'].create({'name': 'Revision Elsewhere'})
+        self.env.cr.execute('UPDATE liwan_hr_payroll_eos_settlement SET company_id = %s WHERE id = %s', [elsewhere.id, hidden.id])
+        self.env.invalidate_all()
+        self.assertFalse(self.Settlement.with_user(self.first).search([('employee_id', '=', self.leaver.id)]))
+        res = self._as(self.first, 'PUT', self.eos_path, {**DRAFT, 'revision': 0})
+        self.assertEqual((res.status_code, res.json()['revision']), (200, hidden.revision + 1), res.text)
+
+    def test_a_first_settlement_is_refused_while_another_request_holds_the_departure(self):
+        for model in ('hr.employee', 'hr.version'):
+            with self.subTest(model=model), patch.object(type(self.env[model]), 'lock_for_update', side_effect=LockError('busy')):
+                self.assertRefused(self._as(self.first, 'PUT', self.eos_path, {**DRAFT, 'revision': 0}), 409, 'conflict')
+        self.assertFalse(self._settlement())
+        self.assertEqual(self._events('settlement_saved'), 0)

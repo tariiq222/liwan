@@ -6,7 +6,7 @@ from odoo.addons.liwan_hr.serializers.assets.common import reject_unknown
 def split_revision(payload, *, minimum=1):
     """``(revision, other keys)`` of a revision-checked payroll write; 422 when the revision is missing.
 
-    A stored row starts at revision 1; a row that was never saved is revision 0 (``minimum=0``).
+    A stored row has a revision of at least 1; a row that was never saved is revision 0 (``minimum=0``).
     """
     revision = payload.get('revision')
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < minimum:

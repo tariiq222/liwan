@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 from odoo import api, fields, models
+from odoo.exceptions import LockError
 
 from .eos_case import EOS_CASE_SELECTION
 from .payroll_calculator import ABSENCE_INPUT
@@ -16,6 +17,7 @@ from .payroll_math import (
     service_years,
     unpaid_leave_service_days,
 )
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 
 TRANSITION_FORBIDDEN = 'transition_forbidden'
@@ -294,7 +296,36 @@ class LiwanHrPayrollEosSettlement(models.Model):
         if settlement:
             settlement.write(values)
             return settlement
-        return self.create({'employee_id': employee.id, **values})
+        self._liwan_lock_departure(employee)
+        return self.create({'employee_id': employee.id, 'revision': self._liwan_last_revision(employee) + 1, **values})
+
+    @api.model
+    def _liwan_lock_departure(self, employee):
+        """Hold the departure date a new settlement is made for: the employee row and its current version.
+
+        Two first saves at the same moment then either read the same date, and the UNIQUE key refuses the second, or
+        the date changed in between, and Odoo replays the request that read the older one.
+        """
+        try:
+            employee.lock_for_update(allow_referencing=True)
+            employee.current_version_id.lock_for_update(allow_referencing=True)
+        except LockError:
+            raise ApiError(409, 'conflict', 'another change to this employee is in progress; try again') from None
+
+    @api.model
+    def _liwan_last_revision(self, employee):
+        """The highest revision any settlement of ``employee`` has reached, 0 without one.
+
+        The routes find a settlement by its employee, so a revision read on an earlier settlement must never match a
+        later one. The query names only the revision of the LiwanOS table, never an amount: a settlement the caller's
+        record rules hide counts too, where a search would skip it and hand its revision out again.
+        """
+        self.flush_model(['employee_id', 'revision'])
+        self.env.cr.execute(
+            'SELECT COALESCE(MAX(revision), 0) FROM liwan_hr_payroll_eos_settlement WHERE employee_id = %s',
+            [employee.id],
+        )
+        return self.env.cr.fetchone()[0]
 
     def _liwan_can_confirm(self):
         """Whether the caller may confirm this draft now, short of the figures ``_liwan_confirm`` recomputes."""
