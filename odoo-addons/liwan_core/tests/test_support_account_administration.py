@@ -20,7 +20,7 @@ from odoo.addons.liwan_core.models.protected_write import marked
 REFUSAL = ('forbidden', 403)
 SCOPE = 'fence_probe'
 # Without sudo, the protected write of ``res.company`` in this addon refuses these rows before the fence is reached.
-REFUSED_BEFORE_THE_FENCE = ('company branch mode', 'company self-grant policy')
+REFUSED_BEFORE_THE_FENCE = ('company branch mode', 'company self-grant policy', 'company support approval settings')
 # Every table that says who has an account, what it may do and how it signs in.
 IDENTITY_TABLES = (
     'res_users', 'res_groups', 'res_groups_users_rel', 'res_groups_implied_rel', 'res_company_users_rel',
@@ -31,7 +31,7 @@ IDENTITY_TABLES = (
 )
 IDENTITY_COLUMNS = (
     ('res_partner', ('id', 'email')),
-    ('res_company', ('id', 'liwan_branch_access_mode', 'liwan_self_grant_policy')),
+    ('res_company', ('id', 'liwan_branch_access_mode', 'liwan_self_grant_policy', 'liwan_support_approval_settings')),
 )
 
 
@@ -166,6 +166,7 @@ class TestSupportAccountAdministration(TransactionCase):
             on_service('_liwan_update_branch_policy', policy, 'isolated', []),
             on_service('_liwan_apply_branch_preset', policy, 'group_of_companies'),
             on_service('_liwan_set_self_grant_policy', self.service._liwan_access_policy_version(), 'allowed'),
+            on_service('_liwan_set_support_approval_settings', self.service._liwan_access_policy_version(), True),
             on_service('_liwan_set_branch_strict', SCOPE, True),
         ]
 
@@ -229,6 +230,7 @@ class TestSupportAccountAdministration(TransactionCase):
             write('company members', self.company, {'user_ids': [Command.link(self.newcomer.id)]}),
             write('company branch mode', self.company, {'liwan_branch_access_mode': 'isolated'}),
             write('company self-grant policy', self.company, {'liwan_self_grant_policy': 'allowed'}),
+            write('company support approval settings', self.company, {'liwan_support_approval_settings': True}),
             write('permission write', permission, {'sensitive': not permission.sensitive}),
             ('permission create', lambda env: env['liwan.access.permission'].create({
                 'key': 'fence.items.read', 'name_ar': 'Probe', 'domain': 'fence', 'resource': 'items', 'action': 'read',
@@ -263,7 +265,7 @@ class TestSupportAccountAdministration(TransactionCase):
     def test_support_is_refused_every_change_the_customers_administrator_makes(self):
         """Each row is refused to support, with sudo and without, and changes something for the customer's administrator.
 
-        With sudo the fence refuses every row; without it, the protected company write answers two rows first.
+        With sudo the fence refuses every row; without it, the protected company write answers three rows first.
 
         The access service answers the administrator as such. The generic ORM is closed to people, so those rows run in
         the administrator's elevated environment, the one stock side effects and services run in.

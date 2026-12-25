@@ -5,6 +5,7 @@ import { useOperationProcesses } from '@/composables/operations/useOperations'
 import { operationListLocation, safeOperationReturnTo } from '@/composables/operations/forms'
 import { operationsStateTone } from '@/composables/operations/state'
 import { useRouteListFilters } from '@/composables/useRouteListFilters'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 // The process setup list, on the same list template as the request lists. `background` is the list behind the create panel.
 const props = defineProps<{ background?: boolean }>()
@@ -13,6 +14,7 @@ const LIST_PATH = '/settings/apps/operations/processes'
 const route = useRoute()
 const { t } = useI18n()
 const { can } = useAccess()
+const { reason: supportReason } = useApprovalSettingsLock()
 const { hydrated, page, search, committedSearch, update } = useRouteListFilters({ background: () => props.background, fallbackPath: () => LIST_PATH, safeReturnTo: safeOperationReturnTo })
 const allowed = computed(() => can('operations.processes.manage'))
 const params = computed(() => ({ q: committedSearch.value || undefined, limit: PAGE_SIZE, offset: (page.value - 1) * PAGE_SIZE }))
@@ -47,6 +49,7 @@ const columns = computed<TableColumn<OperationProcess>[]>(() => [
         </template>
       </SharedFilterBar>
     </template>
+    <UAlert v-if="supportReason" color="info" variant="subtle" icon="i-lucide-info" class="m-(--liwan-card-pad-dense)" :title="supportReason" />
     <SharedPageState v-if="query.error.value" :error="query.error.value" @retry="query.refetch()" />
     <SharedEmptyState v-else-if="!query.isPending.value && !items.length" :icon="committedSearch ? 'i-lucide-filter-x' : 'i-lucide-workflow'" class="m-(--liwan-card-pad-dense)" :title="t(committedSearch ? 'app.noResults' : 'operations.emptyProcesses')">
       <template v-if="committedSearch" #action>

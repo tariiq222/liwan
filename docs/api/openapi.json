@@ -84,11 +84,13 @@
               "company.branding_changed",
               "company.vat_registration_changed",
               "employee.archived_access_disabled",
+              "employee.archived_access_kept",
               "role.created",
               "role.updated",
               "role.disabled",
               "role.enabled",
               "role.deleted",
+              "support.approval_settings_changed",
               "migration.legacy_admin_preserved"
             ],
             "type": "string"
@@ -248,11 +250,13 @@
                     "company.branding_changed",
                     "company.vat_registration_changed",
                     "employee.archived_access_disabled",
+                    "employee.archived_access_kept",
                     "role.created",
                     "role.updated",
                     "role.disabled",
                     "role.enabled",
                     "role.deleted",
+                    "support.approval_settings_changed",
                     "migration.legacy_admin_preserved"
                   ],
                   "type": "string"
@@ -385,11 +389,13 @@
               "company.branding_changed",
               "company.vat_registration_changed",
               "employee.archived_access_disabled",
+              "employee.archived_access_kept",
               "role.created",
               "role.updated",
               "role.disabled",
               "role.enabled",
               "role.deleted",
+              "support.approval_settings_changed",
               "migration.legacy_admin_preserved"
             ],
             "type": "string"
@@ -9285,11 +9291,13 @@
           "company.branding_changed",
           "company.vat_registration_changed",
           "employee.archived_access_disabled",
+          "employee.archived_access_kept",
           "role.created",
           "role.updated",
           "role.disabled",
           "role.enabled",
           "role.deleted",
+          "support.approval_settings_changed",
           "migration.legacy_admin_preserved"
         ],
         "type": "string"
@@ -124666,6 +124674,10 @@
             ],
             "type": "object"
           },
+          "can_change_approval_settings": {
+            "default": true,
+            "type": "boolean"
+          },
           "capabilities": {
             "default": [],
             "items": {
@@ -125023,6 +125035,7 @@
           "roles",
           "capabilities",
           "access_policy_version",
+          "can_change_approval_settings",
           "company",
           "is_root_company",
           "companies",
@@ -126204,6 +126217,10 @@
             ],
             "type": "object"
           },
+          "can_change_approval_settings": {
+            "default": true,
+            "type": "boolean"
+          },
           "capabilities": {
             "default": [],
             "items": {
@@ -126558,6 +126575,7 @@
           "roles",
           "capabilities",
           "access_policy_version",
+          "can_change_approval_settings",
           "company",
           "is_root_company",
           "companies",
@@ -158506,6 +158524,42 @@
         ],
         "type": "object"
       },
+      "SupportAccessPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "approval_settings": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_settings",
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "SupportAccessSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "approval_settings": {
+            "type": "boolean"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_settings",
+          "version"
+        ],
+        "type": "object"
+      },
       "TagListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -171809,6 +171863,80 @@
           "feature_keys": [],
           "feature_operation": null,
           "handler": "role_state",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/admin/support-access": {
+      "get": {
+        "operationId": "liwan_api.SupportAccessController.support_access.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "support_access",
+        "tags": [
+          "liwan_api"
+        ],
+        "x-liwan": {
+          "addon": "liwan_api",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "access",
+          "controller": "SupportAccessController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "support_access",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_api.SupportAccessController.update_support_access.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "update_support_access",
+        "tags": [
+          "liwan_api"
+        ],
+        "x-liwan": {
+          "addon": "liwan_api",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "access",
+          "controller": "SupportAccessController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "update_support_access",
           "readonly": false,
           "route_type": "json2"
         }

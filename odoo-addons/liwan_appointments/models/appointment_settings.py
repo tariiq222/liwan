@@ -79,6 +79,7 @@ class LiwanAppointmentSettings(models.Model):
     _name = 'liwan.appointment.settings'
     _description = 'LiwanOS appointment settings'
     _liwan_scope = 'company'
+    _liwan_approval_exempt = 'How customers book and what they fill in: nobody approves through it.'
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     default_slot_minutes = fields.Integer(required=True, default=DEFAULTS['default_slot_minutes'])
