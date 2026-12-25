@@ -217,6 +217,8 @@ class RuntimeRoleOnAClusterTests(unittest.TestCase):
             self.assertEqual(self.look('bound_a', unused, mine), (True, oid, False))
             self.cluster.sql('postgres', f'ALTER DATABASE {copy} RENAME TO kept_aside')
             self.assertEqual(self.look('bound_a', oid, mine), (True, None, True))
+            named = look_up_sql('bound_a', oid, mine, frozenset({'bound_b', 'kept_aside'}))
+            self.assertEqual(looked_up(self.cluster.sql('postgres', named)), (True, None, False))  # known to be something else
             self.assertEqual(self.look('kept_aside', oid, mine), (True, None, False))  # swapped in: it is the live database now
             with self.assertRaises(subprocess.CalledProcessError):
                 self.cluster.sql('postgres', drop_snapshot_sql(copy))  # so an exit code of 0 says that the copy was there

@@ -2692,9 +2692,26 @@ class Releaser:
         return kept_copies.GONE, seen
 
     def look_at_database(self, copy: kept_copies.Copy) -> kept_copies.Seen:
-        sql = databases.look_up_sql(copy.workspace, copy.identity, copy.token)
+        seen = self.ask_for_database(copy, frozenset())
+        return self.ask_for_database(copy, self.other_databases(copy)) if seen.renamed else seen
+
+    def ask_for_database(self, copy: kept_copies.Copy, others: frozenset[str]) -> kept_copies.Seen:
+        sql = databases.look_up_sql(copy.workspace, copy.identity, copy.token, others)
         token, at_name, renamed = databases.looked_up(self.psql(self.pool.current.resolve(), sql, control=copy.control))
         return kept_copies.Seen(token, at_name, renamed=renamed)
+
+    def other_databases(self, copy: kept_copies.Copy) -> frozenset[str]:
+        """The databases that are known to be something else than ``copy`` when they have its number: a cluster made anew gives the same
+        numbers again. The kept copies ``grace.json`` and ``run.json`` name with that number, and every database the registry binds."""
+        named = {name for kind, control, name, number in self.claimed()
+                 if (kind, control, number) == (kept_copies.DATABASE, copy.control, copy.identity)}
+        if copy.control:  # the registry binds the databases of the tenant cluster; the control database is the live one of its own
+            return frozenset(named)
+        try:
+            named.update(self.bound_databases(self.pool.current.resolve()))
+        except (ReleaseError, OSError) as error:
+            self.log(f'the tenant registry could not be read ({nameless_cause(error)}), so the database with the number of {copy.id} may be the copy')
+        return frozenset(named)
 
     def container_of(self, copy: kept_copies.Copy) -> str:
         return f'{CONTROL_PROJECT}-control-db-1' if copy.control else f'{self.config["LIWAN_RELEASE_PROJECT"]}-db-1'
@@ -3357,9 +3374,9 @@ class Releaser:
     def require_not_there(self, copy: kept_copies.Copy, seen: kept_copies.Seen, others: frozenset) -> None:
         where = self.place_of(copy)
         if copy.thing(copy.identity) not in others and seen.renamed:
-            raise ReleaseError('copy_still_there', EXIT_REFUSED, f'a database with the recorded number of {copy.id} has another name {where}: '
-                               f'SELECT datname FROM pg_database WHERE oid = {copy.identity} shows it. Remove it by hand only when it is the copy, '
-                               'never when a workspace uses it')
+            raise ReleaseError('copy_still_there', EXIT_REFUSED, f'a database with the recorded number of {copy.id} has another name {where}, and '
+                               'neither the tenant registry nor a record shows that it is something else: '
+                               f'SELECT datname FROM pg_database WHERE oid = {copy.identity} shows the name. Remove it by hand only when it is the copy')
         if copy.thing(copy.identity) not in others and (seen.at_name == copy.identity or seen.deleting):
             raise ReleaseError('copy_still_there', EXIT_REFUSED, f'{copy.id} is still there {where}, with its recorded number: "prune-snapshots" '
                                'removes it when its place shows its token; otherwise remove it by hand first')

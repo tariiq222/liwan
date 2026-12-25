@@ -180,7 +180,8 @@ class FakePostgres:
         token, copy, live = (re.search(pattern, script).group(1) for pattern in (r"token = '([^']*)'", r"datname = '([^']+)'", r"THEN 'copy' WHEN '([^']+)'"))
         oid = int(re.search(r'WHERE oid = ([0-9]+)', script).group(1))
         name = next((name for name in self.databases if self.oid(name) == oid), None)
-        where = {None: '', copy: 'copy', live: 'live'}.get(name, 'renamed')
+        others = dict.fromkeys(re.findall(r"WHEN '([^']+)' THEN 'other'", script), 'other')
+        where = {**others, None: '', copy: 'copy', live: 'live'}.get(name, 'renamed')
         return f'{int(token in (self.tokens or ()))}\n{self.oid(copy) if copy in self.databases else ""}|{where}\n'
 
     def run(self, script, case):
@@ -6434,7 +6435,7 @@ class ReleaseTest(unittest.TestCase):
                 before, self.postgres = self.postgres, FakePostgres()
                 self.postgres.tokens = tokens
                 copies = [databases.snapshot_name(name) for name in ('tenant_one', 'liwan_control')]
-                self.assert_moved_to_the_list('it was not found, and the place does not show the token|nothing shows that it is the copy', *copies)
+                self.assert_moved_to_the_list('it was not found, and the place does not show the token|has another name', *copies)
                 for name, container in (('tenant_one', 'liwan-db-1'), ('liwan_control', f'{release.CONTROL_PROJECT}-control-db-1')):
                     self.assertIn(f', of {name} in container {container}: ', self.log_stream.getvalue())
                 self.postgres = before
@@ -7423,7 +7424,7 @@ class ReleaseTest(unittest.TestCase):
         self.assert_prune_drops_everything('gone')
 
     def test_cell_prune_unknown(self):
-        self.assert_prune_lists_the_copy('unknown', '(does not show the token of its release|has another name now)')
+        self.assert_prune_lists_the_copy('unknown', '(does not show the token of its release|has another name, and nothing shows)')
 
     def test_cell_prune_no_token(self):
         self.assert_prune_lists_the_copy('no_token', 'the record of the release says nothing about the place')
@@ -7788,6 +7789,79 @@ class ReleaseTest(unittest.TestCase):
                 self.arrange_a_listed_copy_of_tenant_two(kind)
                 self.arrange(kind, how)
                 self.assert_settle_is_refused('copy_still_there', self.unsettled()[self.copy_name(kind)]['id'], 'recorded number')
+
+    def listed_with_its_number_at(self, holder, *, token, same_cluster=False):
+        """The copy of tenant_two is listed, its name is free, and the database ``holder`` has its number: the operator renamed the copy,
+        or the cluster was made anew and gave the number again. The entry and the log line that names it."""
+        self.two_tenants()
+        self.committed()
+        name, before = databases.snapshot_name('tenant_two'), self.postgres
+        number = before.oid(name)
+        if not token:
+            self.damage_the_grace_record(lambda record: record.pop('copiesToken'))
+        if same_cluster:
+            before.run(f'ALTER DATABASE "{name}" RENAME TO "{holder}";\n', self)
+        else:
+            self.postgres = FakePostgres()
+            self.postgres.next_oid = 900
+            self.postgres.databases.add(holder)
+            self.postgres.oids[holder] = number
+        self.pass_hours(24)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+        entry = self.unsettled()[name]
+        return entry, next(line for line in self.log_stream.getvalue().splitlines() if f'unsettled copy {entry["id"]}' in line)
+
+    def assert_the_holder_is_left_alone(self, holder, entry):
+        self.assertEqual((holder in self.postgres.databases, self.postgres.oid(holder)), (True, entry['identity']))
+        self.assertFalse([sql for sql in self.sql if f'DROP DATABASE "{holder}"' in sql or f'DROP DATABASE IF EXISTS "{holder}"' in sql])
+
+    def test_a_workspace_that_has_the_number_of_a_lost_copy_does_not_keep_its_entry_for_ever(self):
+        """A cluster made anew gives the same numbers again."""
+        for token in (True, False):
+            for holder in ('tenant_one', 'tenant_gone'):
+                with self.subTest(token=token, holder=holder):
+                    self.setUp()
+                    self.retired_names = ['tenant_gone']  # the registry still binds it
+                    entry, line = self.listed_with_its_number_at(holder, token=token)
+                    self.assertIn('it was not found', line)
+                    for said in ('another name', 'removes it as root', holder):
+                        self.assertNotIn(said, line)
+                    self.assertEqual((self.settle(entry['id']), self.result()), (release.EXIT_OK, f'settled {entry["id"]}'))
+                    self.assertNotIn(entry['name'], self.unsettled())
+                    self.assert_the_holder_is_left_alone(holder, entry)
+
+    def test_a_copy_that_was_renamed_by_hand_is_still_there_with_and_without_a_token(self):
+        for token in (True, False):
+            with self.subTest(token=token):
+                self.setUp()
+                entry, line = self.listed_with_its_number_at('kept_aside', token=token, same_cluster=True)
+                self.assertIn('a database with the recorded number has another name', line)
+                self.assert_settle_is_refused('copy_still_there', entry['id'], f'SELECT datname FROM pg_database WHERE oid = {entry["identity"]}')
+                self.assert_the_holder_is_left_alone('kept_aside', entry)
+                self.postgres.databases.discard('kept_aside')
+                self.assertEqual(self.settle(entry['id']) if not token else self.prune_snapshots(), release.EXIT_OK, self.result())
+                self.assertNotIn(entry['name'], self.unsettled())
+
+    def test_the_number_of_a_lost_copy_stays_found_while_the_registry_cannot_be_read(self):
+        entry, _line = self.listed_with_its_number_at('tenant_one', token=True)
+        real = self.runner.answer
+        with mock.patch.object(self.runner, 'answer', lambda argv, stdin: (1, 'broken') if argv[0] == 'node' else real(argv, stdin)):
+            self.assert_settle_is_refused('copy_still_there', entry['id'])
+        self.assertIn('the tenant registry could not be read (tenant_registry_unavailable', self.log_stream.getvalue())
+        away = self.registry_file.rename(self.root / 'registry-away')
+        self.assert_settle_is_refused('copy_still_there', entry['id'])
+        away.rename(self.registry_file)
+        self.assertEqual(self.settle(entry['id']), release.EXIT_OK, self.result())
+
+    def test_a_kept_copy_of_a_newer_record_that_has_the_number_of_a_lost_one_is_something_else(self):
+        self.two_tenants()
+        self.committed()
+        kept = databases.snapshot_name('tenant_one')
+        self.list_an_older_copy('database', self.postgres.oid(kept), None)
+        self.postgres.databases.discard(databases.snapshot_name('tenant_two'))
+        copy_id = self.unsettled()[self.copy_name('database')]['id']
+        self.assertEqual((self.settle(copy_id), self.result()), (release.EXIT_OK, f'settled {copy_id}'))
+        self.assertIn(kept, self.postgres.databases)
 
     def arrange_a_listed_copy_of_tenant_two(self, kind):
         """The copy of tenant_two as an earlier release left it: listed, in place, and named by no other record."""

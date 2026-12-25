@@ -60,8 +60,8 @@ class Copy:
 @dataclass(frozen=True)
 class Seen:
     """One look into the store of a copy: whether it shows the token, the number of what has the exact name, the names under which a
-    workspace deletion left the folder with the recorded number, and whether the recorded database has a name that is neither the
-    copy's nor that of the live database of its workspace."""
+    workspace deletion left the folder with the recorded number, and whether a database with the recorded number has a name that neither
+    the tenant registry nor a record knows."""
     token: bool
     at_name: int | None
     deleting: tuple[str, ...] = ()
@@ -131,10 +131,8 @@ def state(copy: Copy, seen: Seen, claimed: frozenset = frozenset()) -> str:
 def why_unknown(copy: Copy, seen: Seen) -> str:
     if seen.at_name == copy.identity or seen.deleting:
         return 'it is there with the recorded number, but the place does not show the token of its release'
-    if seen.renamed and seen.token:
-        return 'the recorded database has another name now'
-    if seen.renamed:  # another cluster gives the same numbers again
-        return 'a database with the recorded number has another name, and nothing shows that it is the copy'
+    if seen.renamed:
+        return 'a database with the recorded number has another name, and nothing shows that it is something else'
     if copy.token is None:
         return 'it was not found, and the record of the release says nothing about the place it was in'
     return 'it was not found, and the place does not show the token of its release: another disk or database cluster, or none, is there'

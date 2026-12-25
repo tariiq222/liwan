@@ -25,7 +25,7 @@ COPIES_MARKER_SUFFIX = '.json'
 # How a run marks each place it makes copies in, before it makes any: a file in `filestore/` and a row in the database `postgres`.
 COPIES_TOKEN_PREFIX = '.liwan-copies-'
 COPIES_TOKEN_TABLE = 'public.liwan_release_copies'
-LOOKED_UP = re.compile(r'([01])\n([0-9]*)\|(copy|live|renamed|)')
+LOOKED_UP = re.compile(r'([01])\n([0-9]*)\|(copy|live|other|renamed|)')
 
 
 def literal(value: str) -> str:
@@ -159,10 +159,12 @@ def write_token_sql(token: str, keep: set[str]) -> str:
             f'DELETE FROM {COPIES_TOKEN_TABLE} WHERE token NOT IN ({kept});\n')
 
 
-def look_up_sql(database: str, oid: int, token: str | None) -> str:
+def look_up_sql(database: str, oid: int, token: str | None, others: frozenset[str] = frozenset()) -> str:
     """Two rows from one session: whether the cluster shows ``token``; then the oid of the snapshot of ``database``, and which name the
-    recorded ``oid`` has. No name of the cluster is printed. A cluster no run has written to has no table."""
+    recorded ``oid`` has: the copy's, that of the live database, one of ``others`` or any other. No name of the cluster is printed. A
+    cluster no run has written to has no table."""
     copy = literal(snapshot_name(database))
+    known = ''.join(f' WHEN {literal(name)} THEN \'other\'' for name in sorted(others))
     return (f"SELECT to_regclass({literal(COPIES_TOKEN_TABLE)}) IS NOT NULL AS written \\gset\n"
             '\\if :written\n'
             f'SELECT count(*) FROM {COPIES_TOKEN_TABLE} WHERE token = {literal(token or "")};\n'
@@ -170,13 +172,13 @@ def look_up_sql(database: str, oid: int, token: str | None) -> str:
             'SELECT 0;\n'
             '\\endif\n'
             f'SELECT (SELECT oid FROM pg_database WHERE datname = {copy}), '
-            f"(SELECT CASE datname WHEN {copy} THEN 'copy' WHEN {literal(database)} THEN 'live' ELSE 'renamed' END "
+            f"(SELECT CASE datname WHEN {copy} THEN 'copy' WHEN {literal(database)} THEN 'live'{known} ELSE 'renamed' END "
             f'FROM pg_database WHERE oid = {oid});\n')
 
 
 def looked_up(answer: str) -> tuple[bool, int | None, bool]:
     """The answer to ``look_up_sql``: the token is shown, the oid at the name of the copy, and whether the recorded database has a name
-    that is neither the copy's nor the live one. Anything else is no answer, never a database that does not exist."""
+    that is none of those ``look_up_sql`` was told. Anything else is no answer, never a database that does not exist."""
     rows = LOOKED_UP.fullmatch(answer)
     if rows is None:
         raise ReleaseError('copy_not_checked', detail='the database service gave no usable answer')

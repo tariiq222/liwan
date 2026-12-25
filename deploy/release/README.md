@@ -471,7 +471,7 @@ copy is made and before anything but the worker stops. In `filestore/` the mark 
 a row of `public.liwan_release_copies` in the database `postgres`. A run that cannot write it ends there (`copies_token_not_written`).
 
 - **Dropped:** the copy has its number and its place shows the token. (A record of releases 22 to 27 has no token; there the number is enough.) A folder that a workspace deletion renamed to `<filestore>.pre.deleting-<request id>` is found by its number too.
-- **Gone:** nothing has the name in a place that shows the token, and for a database its number has no other name than that of the live database of the workspace.
+- **Gone:** nothing has the name in a place that shows the token, and for a database nothing unknown has its number: only the live database of the workspace, or one that is known to be something else (below).
 - **Not settled:** everything else. "Not found" is not "gone": a disk that is not mounted, a link that leads elsewhere or a database service on an empty volume shows nothing either.
 
 A rollback and `emergency-restore` compare the number alone, so a deleted mark never stops them.
@@ -490,7 +490,7 @@ but a folder (a link, a file) at a `<filestore>.pre`, recorded or not. Something
 | The disk is not mounted, a link is broken, the wrong database service runs | Put it right: mount the disk, repair the link, make `filestore` a real folder again. When the data folder was moved, link the old path to the new one (`ln -s <new folder> <old folder>`). The next hour settles it. When only the unit fails and the same command by hand works, the volume lies under `/home`, `/root` or `/run/user`, which the unit cannot see (`ProtectHome`): move it elsewhere |
 | 1. The disk or the cluster was lost, replaced or made anew | Dispose of the old one (wipe a retired volume: its copies and every live workspace are still on it), then `settle-copy` |
 | 2. The record is from releases 22 to 27, which wrote no token, and the copy is gone: its workspace was deleted in that one period, or an old drop was interrupted | List the copies by hand (step 2 of "A damaged grace record"), then `settle-copy`. Once per host |
-| 3. Something else has the name, for example after `rsync` or `cp -a` of the data | The log prints the command that removes it, unless a record names it. Run it when nothing needs the thing, or leave it to the next snapshot. The entry then clears itself where the token is shown; elsewhere `settle-copy`. The same for a copy that has its number in a place without the token, or a snapshot database that was renamed: remove it by hand, then `settle-copy`. Look first what a database with that number is, and never remove one a workspace uses |
+| 3. Something else has the name, for example after `rsync` or `cp -a` of the data | The log prints the command that removes it, unless a record names it. Run it when nothing needs the thing, or leave it to the next snapshot. The entry then clears itself where the token is shown; elsewhere `settle-copy`. The same for a copy that has its number in a place without the token, or a snapshot database that was renamed by hand: remove it, then `settle-copy` |
 | 4. The copy is there and cannot be dropped (permission, disk error, a database that refuses) | Fix the cause; the next hour drops it. `settle-copy` is refused while it is there |
 
 ```sh
@@ -504,12 +504,18 @@ python3 -B /opt/liwan/current/deploy/release/release.py settle-copy --environmen
 | Refusal of `settle-copy` (exit 2, nothing changed) | When |
 | --- | --- |
 | `copy_not_listed` | the list has no such id; a copy that `grace.json` still names is not in it |
-| `copy_still_there` | its number is still found, for a database under any name but that of the live database of its workspace, and no other record names that thing |
+| `copy_still_there` | its number is still found and no other record names that thing. For a database under any name but that of the live database of its workspace, unless the database that has the number is known to be something else |
 | `copy_name_taken` | something else has the name and no record names it: find out what it is, then remove or rename it |
 | `copy_not_checked` | the database service does not answer, or the folder gives another error than "not there" (a link in its place is one) |
 | `copy_required`, `note_required`, `copy_not_allowed` | `--copy` is missing; `--note` is missing, empty or longer than 200 characters; one of them was given to another command |
 | `run_unfinished`, `lock_held` | a run has to end first; another command holds the lock |
 | `unsettled_copies_invalid`, `grace_record_invalid` | the list or the grace record is damaged: "A damaged grace record" |
+
+**A database with the number of a copy and another name.** The oid of a database is given once in a cluster, but a cluster made anew gives the same oids again, so
+the database that has it can be a workspace of today. One that the tenant registry binds (retired tenants included), or that `grace.json` or `run.json` names with that number, is something else: it is ignored, the
+entry is judged by its place, and `settle-copy` accepts it. Any other one may be the copy, renamed by hand, also where no token is shown, as with a record of releases 22 to 27: the log says `a database
+with the recorded number has another name`, and `settle-copy` is refused `copy_still_there`. `SELECT datname FROM pg_database WHERE oid = <identity of the entry>` in the container the log names shows its name. Remove it only when it is the copy.
+When the registry is missing or cannot be read the refusal stays: repair the registry first.
 
 **What the mark does not show.** A volume backup made between the mark and the copies, put back later, has the token and no copy, and reads "gone": the copies are on the volume that was taken out of use. Wipe it like any retired volume.
 Mount a separate disk at the data folder or at Docker's data root, not at the `filestore` folder itself: that layout is not supported.
