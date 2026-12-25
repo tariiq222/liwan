@@ -763,8 +763,10 @@ class TestUpgrade(UpgradeCase):
 
     def test_a_state_that_cannot_be_written_leaves_the_copy_as_it_was(self):
         with self.refuse_writes(errno.ENOSPC, self.names.state_path(self.state)):
-            code, record, _stderr = self.upgrade()
+            code, record, stderr = self.upgrade()
         self.assertEqual((code, record['copy_status'], record['failure']), (3, 'ready', {'stage': 'restore', 'reason': 'OSError'}))
+        self.assertFalse(all(record['checks'].values()))
+        self.assertNotIn('run upgrade again', stderr)
         self.assert_untouched()
         self.record_path.unlink()
         with self.refuse_writes(errno.EACCES, self.record_path):
@@ -829,6 +831,7 @@ class TestUpgrade(UpgradeCase):
         self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
 
     def test_a_kill_inside_a_container_leaves_it_to_the_discard(self):
+        self.worked_on.append(OTHER)
         with self.stashed_copy() as put_back:
             for stage in ('upgrade-odoo', 'upgrade-smoke'):
                 for when in ('before', 'after'):
@@ -839,10 +842,45 @@ class TestUpgrade(UpgradeCase):
                         self.assertEqual(len([row for row in self.host.containers() if not row[1]]), 1)
                         self.assertEqual(json.loads(self.record_path.read_text(encoding='utf-8'))['status'], 'started')
                         self.assert_half_upgraded()
+                        self.assert_another_tenant_is_kept_out(True)
                         commands = len(self.host.commands())
                         self.assert_the_next_commands_settle_it()
                         stages = [entry['stage'] or entry['argv'][1] for entry in self.host.commands()[commands:]]
                         self.assertLess(stages.index('rm'), stages.index('drop'))
+                        self.assert_another_tenant_is_kept_out(False)
+
+    def assert_another_tenant_is_kept_out(self, kept_out: bool) -> None:
+        """An `upgrade` for another tenant is refused for what the first one left, or gets as far as to look for its own copy."""
+        second = ('--record', str(self.root / 'records' / 'second.json'))
+        code, reason, message = (75, 'restore_in_progress', self.names.database) if kept_out else (2, 'no_copy', '')
+        self.assert_changes_nothing(lambda: self.upgrade(*second, tenant=OTHER_TENANT), code, reason, message=message)
+
+    def test_a_client_that_outlives_its_run_before_any_container_exists_keeps_another_tenant_out(self):
+        self.worked_on.append(OTHER)
+        with self.stashed_copy() as put_back:
+            for stage in ('object-storage', 'upgrade-odoo', 'upgrade-smoke'):
+                with self.subTest(stage=stage):
+                    put_back()
+                    orphan = self.run_orphaned(stage, self.upgrade)
+                    self.assert_another_tenant_is_kept_out(True)
+                    self.end(orphan)
+                    self.wait_until_ended(orphan)
+                    self.assert_another_tenant_is_kept_out(False)
+
+    def test_a_final_mark_whose_sync_fails_is_told_from_an_untouched_copy(self):
+        path, sync = self.names.state_path(self.state), record_files._sync_directory
+
+        def failing(directory: Path) -> None:
+            if directory == path.parent and json.loads(path.read_text(encoding='utf-8'))['upgraded']:
+                raise OSError(errno.EIO, 'io')
+            sync(directory)
+
+        with mock.patch.object(record_files, '_sync_directory', failing):
+            code, record, stderr = self.upgrade()
+        self.assertEqual((code, record['status'], record['copy_status'], set(record['checks'].values())), (3, 'failed', 'ready', {True}))
+        self.assertIn('run upgrade again', stderr)
+        self.record_path.unlink()
+        self.assertEqual(self.assert_changes_nothing(self.upgrade, 0)['status'], 'current')
 
     def steps(self, act):
         """``act`` before and after every command, and every write of a file, of a run."""

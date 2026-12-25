@@ -54,6 +54,8 @@ from deploy.backup.lock import (
     RELEASE_DATABASE,
     ReleaseHold,
     database_lock,
+    databases_with_helpers,
+    helpers_hold,
     lock_directory,
     restore_lock,
     shared_hold,
@@ -191,6 +193,26 @@ class TestRestoreLock(test_backup.PipelineCase):
         (lock_directory() / f'{DATABASE}.restore').symlink_to(self.root / 'elsewhere')
         with self.assertRaisesRegex(BackupError, 'cannot open the backup lock'), restore_lock(DATABASE):
             self.fail('the run must not start')
+
+
+class TestHelpersHold(test_backup.PipelineCase):
+    def test_a_run_is_seen_by_every_other_database_for_as_long_as_one_of_its_processes_lives(self):
+        self.assertEqual(databases_with_helpers(besides=DATABASE), [])
+        with helpers_hold(DATABASE) as descriptor, helpers_hold(DATABASE):
+            left_behind = subprocess.Popen(['sleep', '60'], pass_fds=(descriptor,))
+        self.addCleanup(left_behind.wait)
+        self.addCleanup(left_behind.kill)
+        self.assertEqual((databases_with_helpers(besides='otherdb'), databases_with_helpers(besides=DATABASE)), ([DATABASE], []))
+        with helpers_hold(DATABASE):
+            pass
+        left_behind.kill()
+        left_behind.wait()
+        self.assertEqual(databases_with_helpers(besides='otherdb'), [])
+
+    def test_a_hold_that_cannot_be_looked_at_is_not_a_free_one(self):
+        (lock_directory() / f'{DATABASE}.helpers').symlink_to(self.root / 'elsewhere')
+        with self.assertRaisesRegex(BackupError, 'cannot open the backup lock'):
+            databases_with_helpers(besides='otherdb')
 
 
 class TestStackContainers(unittest.TestCase):
@@ -730,17 +752,58 @@ class PrepareCase(unittest.TestCase):
                 os._exit(1)
         return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 
-    def another_tenants_copy(self) -> None:
-        """A second tenant whose own run is alive: its database, files, state, work directory and container."""
+    def run_orphaned(self, stage: str, run=None) -> subprocess.Popen:
+        """Run as :meth:`run_killed` does, but the client that was to create the container of ``stage`` outlives the run."""
+        left_behind = self.root / 'left-behind.pid'
+        compose_run = self.host.compose_run
+
+        def client(argv, kwargs):
+            if argv[argv.index('--name') + 1].endswith(f'-{stage}'):
+                left_behind.write_text(str(subprocess.Popen(['sleep', '60'], pass_fds=kwargs['pass_fds']).pid), encoding='utf-8')
+                os.kill(os.getpid(), signal.SIGKILL)
+            return compose_run(argv, kwargs)
+
+        child = os.fork()
+        if child == 0:
+            try:
+                self.host.compose_run = client
+                (run or self.prepare)()
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), -signal.SIGKILL)
+        orphan = int(left_behind.read_text(encoding='utf-8'))
+        self.addCleanup(self.end, orphan)
+        self.assertEqual([row for row in self.host.containers() if not row[1]], [])
+        return orphan
+
+    def wait_for(self, question: str, answer: str) -> None:
+        deadline = time.monotonic() + 30
+        while self.cluster.sql('postgres', question) != answer:
+            self.assertLess(time.monotonic(), deadline, question)
+            time.sleep(0.05)
+
+    def wait_until_ended(self, pid: int) -> None:
+        deadline = time.monotonic() + 30
+        while databases_with_helpers(besides=OTHER):
+            self.assertLess(time.monotonic(), deadline, pid)
+            time.sleep(0.05)
+
+    @staticmethod
+    def end(pid: int) -> None:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+    def another_tenants_copy(self, state: str = 'exited') -> None:
+        """A second tenant with everything a run can leave: its database, files, state, work directory, and a container in ``state``."""
         names = CopyNames(OTHER)
-        state = CopyState('0a' * 16, 'ready', PinnedArtifact(OTHER_TENANT, OTHER, 'hourly', STAMP, 'cd' * 32), NOW.isoformat(), NOW.isoformat())
+        copy_state = CopyState('0a' * 16, 'ready', PinnedArtifact(OTHER_TENANT, OTHER, 'hourly', STAMP, 'cd' * 32), NOW.isoformat(), NOW.isoformat())
         self.cluster.sql('postgres', f"CREATE DATABASE {names.database} IS_TEMPLATE true")
-        self.cluster.sql('postgres', f"COMMENT ON DATABASE {names.database} IS '{state.comment}'")
+        self.cluster.sql('postgres', f"COMMENT ON DATABASE {names.database} IS '{copy_state.comment}'")
         self.addCleanup(self.drop_copy, names.database)
         (self.host.filestore / names.database).mkdir()
         (self.state / f'{names.work_prefix}abc').mkdir(mode=0o700)
-        names.state_path(self.state).write_text(json.dumps(state.payload()), encoding='utf-8')
-        self.host.save_containers([*self.host.containers(), [f'{PROJECT}{names.container_mark}0a1b2c3d-unpack', '', 'running']])
+        names.state_path(self.state).write_text(json.dumps(copy_state.payload()), encoding='utf-8')
+        self.host.save_containers([*self.host.containers(), [f'{PROJECT}{names.container_mark}0a1b2c3d-unpack', '', state]])
 
     def assert_the_other_tenant_was_left_alone(self) -> None:
         names = CopyNames(OTHER)
@@ -793,7 +856,7 @@ class TestPrepare(PrepareCase):
         commands = len(self.host.commands())
         with self.assertRaises(CopyExistsError):
             self.prepare()
-        self.assertEqual([entry['stage'] for entry in self.host.commands()[commands:]], ['exists-db', 'exists-copy'])
+        self.assertEqual([entry['stage'] for entry in self.host.commands()[commands:]], [None, 'writer-check', 'exists-db', 'exists-copy'])
         self.assertEqual((self.names.state_path(self.state).read_bytes(), self.record_path.exists()), (state, False))
         self.discard()
         self.assert_no_copy()
@@ -1188,12 +1251,6 @@ class TestPrepare(PrepareCase):
         blocker.stdin.flush()
         self.assertEqual(drop.communicate(timeout=60)[1].count('ERROR'), 0)
         self.assertEqual((drop.returncode, self.cluster.exists(self.names.database)), (0, False))
-
-    def wait_for(self, question: str, answer: str) -> None:
-        deadline = time.monotonic() + 30
-        while self.cluster.sql('postgres', question) != answer:
-            self.assertLess(time.monotonic(), deadline, question)
-            time.sleep(0.05)
 
     def test_the_addons_path_is_the_one_the_image_starts_odoo_with(self):
         entrypoint = (REPO / 'deploy' / 'odoo' / 'entrypoint.sh').read_text(encoding='utf-8')
@@ -1879,12 +1936,116 @@ class TestCommands(CommandCase):
         self.publish()
         self.assert_changes_nothing(self.run_prepare, 75, message='held by a release')
 
-    def test_two_tenants_are_never_prepared_at_once_and_a_discard_goes_on(self):
+    def second_tenant(self) -> None:
+        """Another live tenant with a backup of its own."""
         self.worked_on.append(OTHER)
         self.cluster.sql('postgres', f'CREATE DATABASE {OTHER} TEMPLATE {LIVE}')
         self.addCleanup(self.drop_copy, OTHER)
         self.addCleanup(self.drop_copy, CopyNames(OTHER).database)
         self.capture(self.store, CAPTURED_AT, tenant=OTHER_TENANT, database=OTHER)
+
+    def assert_the_second_tenant_is_kept_out(self, kept_out: bool) -> None:
+        """A `prepare` for the second tenant is refused, naming the first one's copy and changing nothing, or it would go on."""
+        def run(*extra: str):
+            return self.run_prepare('--record', str(self.root / 'records' / 'second.json'), *extra, tenant=OTHER_TENANT)
+
+        if kept_out:
+            for extra in ((), ('--dry-run',)):
+                self.assert_changes_nothing(lambda extra=extra: run(*extra), 75, 'restore_in_progress', message=self.names.database)
+        else:
+            self.assertEqual(run('--dry-run')[0], 0)
+
+    def test_what_a_run_killed_at_any_step_left_running_keeps_another_tenant_out_until_the_discard(self):
+        self.second_tenant()
+        for stage in ('inspect-modules', *BUILD_STAGES):
+            for when in ('before', 'after'):
+                with self.subTest(stage=stage, when=when):
+                    self.assertEqual(self.run_killed(stage, when, self.run_prepare), -signal.SIGKILL)
+                    self.host.before, self.host.after = {}, {}
+                    self.assert_the_second_tenant_is_kept_out(True)
+                    self.record_path.unlink(missing_ok=True)
+                    self.assertEqual(self.run_discard()[0], 0)
+                    self.record_path.unlink()
+                    self.assert_the_second_tenant_is_kept_out(False)
+
+    def test_a_client_that_outlives_its_run_before_any_container_exists_keeps_another_tenant_out(self):
+        self.second_tenant()
+        for stage in ('inspect-modules', 'create', 'unpack'):
+            with self.subTest(stage=stage):
+                orphan = self.run_orphaned(stage, self.run_prepare)
+                self.assert_the_second_tenant_is_kept_out(True)
+                self.assertNotEqual(self.run_status()['state'], 'none')
+                self.end(orphan)
+                self.wait_until_ended(orphan)
+                self.assert_the_second_tenant_is_kept_out(False)
+                self.record_path.unlink(missing_ok=True)
+                self.assertEqual(self.run_discard()[0], 0)
+                self.record_path.unlink()
+
+    def test_a_container_of_another_copy_keeps_a_prepare_out_unless_it_is_proven_finished(self):
+        services = self.host.containers()
+        other = CopyNames(OTHER)
+        for mark, state, kept_out in (*((other.container_mark, state, True) for state in ('created', 'running', 'paused', 'restarting', 'removing', 'a new state')),
+                                      ('-restore-something-', 'running', True), *((other.container_mark, state, False) for state in ('exited', 'dead')),
+                                      ('-restore-status-', 'running', False), (self.names.container_mark, 'running', False)):
+            with self.subTest(mark=mark, state=state):
+                self.host.save_containers([*services, [f'{PROJECT}{mark}0a1b2c3d-unpack', 'db', state]])
+                if kept_out:
+                    self.assert_changes_nothing(self.run_prepare, 75, 'restore_in_progress', message=f'liwan_copy_{mark.split("-")[2]}')
+                    self.assertEqual(self.run_discard('--dry-run')[0], 0)
+                else:
+                    self.assertEqual(self.run_prepare('--dry-run')[0], 0)
+        self.host.save_containers([row for row in services if row[1] != 'db'])
+        self.assert_changes_nothing(self.run_prepare, 2, message='incomplete_list')
+        self.host.save_containers(services)
+
+    def test_a_server_process_that_works_in_another_copy_keeps_a_prepare_out(self):
+        self.another_tenants_copy()
+        copy = CopyNames(OTHER).database
+        busy = f"SELECT count(*) FROM pg_stat_activity WHERE datname = '{copy}' AND state = "
+        session = subprocess.Popen([*self.cluster.argv, '-X', '-q', '-At', '-d', copy], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+        self.addCleanup(session.communicate)
+        session.stdin.write('BEGIN; SELECT 1;\n')
+        session.stdin.flush()
+        self.wait_for(busy + "'idle in transaction'", '1')
+        self.assertEqual(self.run_prepare('--dry-run')[0], 0)
+        session.stdin.write('SELECT pg_sleep(60);\n')
+        session.stdin.flush()
+        self.wait_for(busy + "'active'", '1')
+        self.assert_changes_nothing(self.run_prepare, 75, 'restore_in_progress', message=copy)
+        self.cluster.sql('postgres', f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{copy}'")
+        self.wait_for(busy + "'active'", '0')
+        self.assertEqual(self.run_prepare('--dry-run')[0], 0)
+
+    def test_a_server_process_that_still_makes_another_copy_keeps_a_prepare_out(self):
+        copy = CopyNames(OTHER).database
+        self.addCleanup(self.drop_copy, copy)
+        blocker = subprocess.Popen([*self.cluster.argv, '-X', '-q', '-At', '-d', 'postgres'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(blocker.communicate)
+        blocker.stdin.write('BEGIN; LOCK TABLE pg_database IN SHARE MODE; SELECT 1;\n')
+        blocker.stdin.flush()
+        self.assertEqual(blocker.stdout.readline().strip(), '1')
+        client = subprocess.Popen([*self.cluster.argv, '-X', '-d', 'postgres', '-c', f'CREATE DATABASE "{copy}" IS_TEMPLATE true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.wait_for("SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'CREATE DATABASE \"liwan_copy%'", '1')
+        client.kill()  # the server goes on without it
+        client.wait()
+        self.assert_changes_nothing(self.run_prepare, 75, 'restore_in_progress', message=copy)
+        blocker.stdin.write('ROLLBACK;\n')
+        blocker.stdin.flush()
+        self.wait_for("SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'CREATE DATABASE \"liwan_copy%'", '0')
+        self.assertEqual(self.run_prepare('--dry-run')[0], 0)
+
+    def test_an_answer_about_the_server_processes_that_cannot_be_read_refuses(self):
+        execute = self.host.execute
+        for answer in ('', '[', '{}', '[1]'):
+            def lying(argv, stage, kwargs, answer=answer):
+                return subprocess.CompletedProcess(argv, 0, answer, '') if stage == 'writer-check' else execute(argv, stage, kwargs)
+
+            with self.subTest(answer=answer), mock.patch.object(self.host, 'execute', lying):
+                self.assert_changes_nothing(self.run_prepare, 2, message='writer-check failed')
+
+    def test_two_tenants_are_never_prepared_at_once_and_a_discard_goes_on(self):
+        self.second_tenant()
         second = ('--record', str(self.root / 'records' / 'second.json'))
         seen = []
 

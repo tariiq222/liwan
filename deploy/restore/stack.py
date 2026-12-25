@@ -146,11 +146,13 @@ class Stack:
     def __init__(self, runtime: RuntimeConfig, runner: Callable[..., object], *, container_mark: str) -> None:
         self.runtime, self.runner, self.container_mark = runtime, runner, container_mark
         self.attempt = secrets.token_hex(4)
+        self.passed_on: tuple[int, ...] = ()  # the descriptors every process of this run gets (``lock.helpers_hold``)
 
     def _finished(self, argv: list[str], stage: str, *, name: str | None, **options):
         """The finished process of one command; its container ``name`` goes with a command that does not finish."""
         try:
-            return self.runner(argv, text=True, check=False, shell=False, timeout=STAGE_TIMEOUT_SECONDS, **options)
+            return self.runner(argv, text=True, check=False, shell=False, timeout=STAGE_TIMEOUT_SECONDS,
+                               pass_fds=self.passed_on, **options)
         except subprocess.TimeoutExpired:
             self.remove_container(name)
             raise RestoreStageError(stage, 'timeout') from None

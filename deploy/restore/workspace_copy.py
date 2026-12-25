@@ -17,12 +17,19 @@ from __future__ import annotations
 import json
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from deploy.backup.errors import BackupError, NamedRefusalError, require
+from deploy.backup.errors import (
+    BackupError,
+    NamedRefusalError,
+    RestoreBusyError,
+    require,
+)
+from deploy.backup.lock import databases_with_helpers, helpers_hold, prepare_run
 from deploy.backup.recover import PinnedArtifact, strict_json
 from deploy.backup.tenant_restore import drop_template_script
 from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE, identifier
@@ -35,12 +42,13 @@ from deploy.restore.record import (
 )
 from deploy.restore.stack import (
     DB_SERVICE,
+    STOPPED_STATES,
     RestoreStageError,
     remove_filestore_script,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Iterator
     from pathlib import Path
 
     from deploy.restore.stack import Stack
@@ -54,7 +62,8 @@ STATUSES = (FETCHING, PREPARING, READY, UPGRADING, REMOVING)
 # A copy that was finished once: its database carries the comment.
 FINISHED_ONCE = (READY, UPGRADING)
 # What a helper container of `status` carries in its name, whichever copy it looks at: no removal matches it.
-STATUS_CONTAINER_MARK = '-restore-status-'
+RESTORE_CONTAINER_MARK = '-restore-'
+STATUS_CONTAINER_MARK = f'{RESTORE_CONTAINER_MARK}status-'
 RESTORE_ID_RE = re.compile(r'[0-9a-f]{32}')
 # What the names of a copy begin with, each followed by the digest of the live database's name.
 DATABASE_PREFIX, STATE_FILE_PREFIX, WORK_DIRECTORY_PREFIX = 'liwan_copy_', 'restore-copy-', '.restore-copy-'
@@ -66,7 +75,13 @@ COPY_NAME_RE = re.compile(rf'(?:{DATABASE_PREFIX}(?=\w+$)|{STATE_FILE_PREFIX}(?=
 DATABASE, FILESTORE, CONTAINERS, WORK_DIRECTORY = 'database', 'filestore', 'containers', 'work_directory'
 STATE_FILE = 'state_file'
 # Stages, as a failure names them.
-LOOKUP, CONTAINER_CHECK = 'exists-copy', 'container-check'
+LOOKUP, CONTAINER_CHECK, WRITER_CHECK = 'exists-copy', 'container-check', 'writer-check'
+# The copies a server process works for now: one that is busy in a copy, or that is still making one. An idle session writes nothing.
+WRITERS_SQL = f"""SELECT coalesce(json_agg(DISTINCT found.copy), '[]') FROM (
+SELECT datname AS copy FROM pg_stat_activity WHERE backend_type = 'client backend' AND starts_with(datname, '{DATABASE_PREFIX}')
+AND (state IS NULL OR state NOT LIKE 'idle%')
+UNION SELECT (regexp_match(query, '^CREATE DATABASE "({DATABASE_PREFIX}[0-9a-f]+)"'))[1] FROM pg_stat_activity WHERE state = 'active'
+) found WHERE found.copy IS NOT NULL"""
 # Docker can still be removing a container somebody else asked it to remove.
 CONTAINER_REMOVAL_ATTEMPTS = 5
 CONTAINER_REMOVAL_WAIT_SECONDS = 1
@@ -108,7 +123,7 @@ class CopyNames:
     @property
     def container_mark(self) -> str:
         """What a helper container of this copy carries in its name. Never ``-effect-``: other jobs wait for those."""
-        return f'-restore-{self.digest}-'
+        return f'{RESTORE_CONTAINER_MARK}{self.digest}-'
 
     @property
     def work_prefix(self) -> str:
@@ -253,6 +268,14 @@ def unclaimed_digests(state_dir: Path) -> list[str]:
     return sorted(unclaimed & _digests_in(state_dir))  # without those of a run that ended meanwhile: its state file goes last
 
 
+@contextmanager
+def writing_run(copy: WorkspaceCopy) -> Iterator[None]:
+    """Everything a run that builds or upgrades ``copy`` holds; it then asks :meth:`WorkspaceCopy.require_no_other_writer`."""
+    with prepare_run(copy.names.live), helpers_hold(copy.names.live) as descriptor:
+        copy.stack.passed_on = (descriptor,)
+        yield
+
+
 class WorkspaceCopy:
     """The copy of one live database on this host, for the run of ``tenant``, or for ``status``, which has no tenant and only looks.
 
@@ -313,11 +336,54 @@ class WorkspaceCopy:
 
         A list without the database service, which every step works in, is not the list of the project: it proves no absence.
         """
+        prefix = f'{self.stack.runtime.project_name}{self.names.container_mark}'
+        return [name for name, _state in self._listed() if name.startswith(prefix)]
+
+    def _listed(self) -> list[tuple[str, str]]:
+        """The name and the state of every container of the project."""
         listed = self.stack.containers()
         if DB_SERVICE not in {service for _name, service, _state in listed}:
             raise RestoreStageError(CONTAINER_CHECK, 'incomplete_list')
-        prefix = f'{self.stack.runtime.project_name}{self.names.container_mark}'
-        return [name for name, _service, _state in listed if name.startswith(prefix)]
+        return [(name, state) for name, _service, state in listed]
+
+    def require_no_other_writer(self) -> None:
+        """Refuse while a helper of another copy may still write: what a killed run of another tenant left behind goes on without it.
+
+        A run of ``prepare`` or ``upgrade`` writes through four links, and each can only be started by the one before it: the
+        run itself, a process it started, a container that process created, and the server process that a client in the container
+        is connected to. They are asked in that order, so nothing can appear behind the question that was just answered:
+
+        1. the caller holds the host's one place (``lock.prepare_run``), so no other such run is alive;
+        2. nobody holds the helpers of another database, so no process such a run started through :class:`Stack` is alive, and none can
+           still create or start a container;
+        3. no container of another copy is in a state other than exited or dead: also one that was created and never started;
+        4. no server process works in another copy or creates one. The ``db`` service runs those; no container list shows them.
+
+        Neither command starts a writer with ``compose exec``. One process is outside the rule: the ``openssl`` that decrypts the
+        artifact of a killed ``prepare`` (``watch.run`` passes no descriptor on). Nothing stops it; it ends with its input, and
+        writes into the work directory of its own copy only.
+        """
+        busy = {CopyNames(live).database for live in databases_with_helpers(besides=self.names.live)}
+        prefix = f'{self.stack.runtime.project_name}{RESTORE_CONTAINER_MARK}'
+        for name, state in self._listed():
+            if name.startswith(prefix) and state not in STOPPED_STATES and not name.startswith(
+                    (f'{self.stack.runtime.project_name}{STATUS_CONTAINER_MARK}', f'{self.stack.runtime.project_name}{self.names.container_mark}')):
+                busy.add(DATABASE_PREFIX + name.removeprefix(prefix).partition('-')[0])
+        busy.update(self._server_writers())
+        if busy:
+            raise RestoreBusyError(f'a helper of another copy may still be writing: {", ".join(sorted(busy))}; try again when it has ended, or remove '
+                                   'that copy with discard --copy for the tenant `status` names')
+
+    def _server_writers(self) -> set[str]:
+        """The other copies a server process works for."""
+        try:
+            writers = json.loads(self.stack.psql(WRITER_CHECK, POSTGRES_ADMIN_ROLE, 'postgres', WRITERS_SQL))
+            readable = isinstance(writers, list) and all(isinstance(name, str) for name in writers)
+        except ValueError:
+            readable = False
+        if not readable:
+            raise RestoreStageError(WRITER_CHECK, 'unreadable_answer')
+        return set(writers) - {self.names.database}
 
     def is_finished(self, state: CopyState) -> bool:
         """Whether this is a copy to keep. One without its database is not, whatever its state says: a removal that could not mark

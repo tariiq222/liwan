@@ -32,7 +32,7 @@ from deploy.backup.errors import (
     StorageInsufficientError,
     require,
 )
-from deploy.backup.lock import lock_directory, prepare_run
+from deploy.backup.lock import lock_directory
 from deploy.backup.manifest import as_utc, require_tenant
 from deploy.backup.recover import require_pinned
 from deploy.backup.tenant_restore import (
@@ -90,6 +90,7 @@ from deploy.restore.workspace_copy import (
     CopyUnprovenError,
     WorkspaceCopy,
     require_unbound,
+    writing_run,
 )
 
 if TYPE_CHECKING:
@@ -192,10 +193,11 @@ def prepare_copy(
     pin = restore_pin(store, keyring, tenant=request.tenant, database=live, artifact_ref=request.artifact_ref,
                       captured_at=request.captured_at)
     manifest = require_pinned(store, keyring, pin)
-    stack = Stack(request.runtime, runner, container_mark=names.container_mark)
-    with prepare_run(live), terminating_on_signal():
+    copy = WorkspaceCopy(names, Stack(request.runtime, runner, container_mark=names.container_mark), tenant=request.tenant)
+    with terminating_on_signal(), writing_run(copy):
         require_no_unfinished_release()  # under the lock: a release that starts from here on waits before it stops anything
-        run = _Prepare(request, pin, manifest, WorkspaceCopy(names, stack, tenant=request.tenant), store, keyring, read_binding, bound_databases,
+        copy.require_no_other_writer()
+        run = _Prepare(request, pin, manifest, copy, store, keyring, read_binding, bound_databases,
                        as_utc(now), clock, hostname or socket.gethostname())
         return run.dry_run() if request.dry_run else run.run()
 

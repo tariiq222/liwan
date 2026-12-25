@@ -41,7 +41,7 @@ from deploy.restore import discard, prepare, upgrade
 from deploy.restore.record import json_bytes
 from deploy.restore.stack import RestoreTerminated, load_runtime_config
 from deploy.restore.status import workspace_status
-from deploy.restore.workspace_copy import UPGRADING
+from deploy.restore.workspace_copy import READY, UPGRADING
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -211,6 +211,8 @@ def _run_upgrade(args: argparse.Namespace, runner: Callable[..., object]) -> int
         return EXIT_OK
     if record['external_attachments']['removed']:
         _say(f'the upgrade removed {record["external_attachments"]["removed"]} attachment(s) kept in object storage; see external_attachments in the record')
+    if record['status'] == upgrade.FAILED and record['copy_status'] == READY and all(record['checks'].values()):
+        _say('the copy was upgraded and every check passed, but the last write is not sure to outlive a power loss: run upgrade again')
     if record['copy_status'] == UPGRADING:
         _say('the copy is half-upgraded and cannot be upgraded again: discard --copy, then prepare again')
     return _finished(record, upgrade.UPGRADED)

@@ -23,7 +23,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from deploy.backup.errors import BackupError, NamedRefusalError
-from deploy.backup.lock import lock_directory, prepare_run
+from deploy.backup.lock import lock_directory
 from deploy.backup.manifest import as_utc, require_tenant
 from deploy.backup.tenant_restore import bound_database, require_disk_room
 from deploy.release import tenant_upgrade
@@ -61,6 +61,7 @@ from deploy.restore.workspace_copy import (
     UpgradeRun,
     WorkspaceCopy,
     require_unbound,
+    writing_run,
 )
 
 if TYPE_CHECKING:
@@ -188,11 +189,12 @@ def upgrade_copy(
     live = bound_database(request.tenant, read_binding())
     names = CopyNames(live)
     require_unbound(names, bound_databases())
-    stack = Stack(request.runtime, runner, container_mark=names.container_mark)
-    with prepare_run(live), terminating_on_signal():
+    copy = WorkspaceCopy(names, Stack(request.runtime, runner, container_mark=names.container_mark), tenant=request.tenant)
+    with terminating_on_signal(), writing_run(copy):
         require_no_unfinished_release()  # under the lock: a release that starts from here on waits before it stops anything
+        copy.require_no_other_writer()
         served = served_release(request.runtime.project_name)
-        run = _Upgrade(request, WorkspaceCopy(names, stack, tenant=request.tenant), served, as_utc(now), clock, hostname or socket.gethostname())
+        run = _Upgrade(request, copy, served, as_utc(now), clock, hostname or socket.gethostname())
         return run.run()
 
 
@@ -401,8 +403,9 @@ class _Upgrade:
     def prove_external_attachments(self, before: dict[int, _Attachment]) -> None:
         """Every attachment that was in object storage and still exists has the bytes it had, and no other one is there now.
 
-        Odoo reads a file it cannot reach as an empty one, so one that was written back would be empty. An upgrade may remove
-        attachments: the record says how many of these are gone.
+        The object storage is out of reach meanwhile. The pinned ``s3fs`` raises botocore's ``EndpointConnectionError`` for that, which is
+        no ``OSError``, so a read fails loudly; ``fs_attachment`` answers an ``OSError`` with empty bytes, and what is written back after
+        one is what this proof catches. An upgrade may remove attachments: the record says how many of these are gone.
         """
         after = self.read_attachments()
         self.facts['external_attachments'] = {'before': len(before), 'removed': len(before.keys() - after.keys())}

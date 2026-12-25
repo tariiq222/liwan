@@ -1146,7 +1146,10 @@ Run it as root with the variables `restore-original` needs; `upgrade`, `status` 
 - **`prepare`** restores the named backup into the database and filestore `liwan_copy_<digest>`; the digest is the first 16 digits of
   the SHA-256 of the live database's name. The database is a template from its first moment, so neither the web hosts nor the cron of
   the shared Odoo see it. Captures go on meanwhile, and no release starts on this host, whichever tenant the run is for; the same holds
-  for `discard`. One `prepare` or `upgrade` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. It is
+  for `discard`. One `prepare` or `upgrade` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. What a
+  killed run left behind counts as one too: while a process, a container or a database session of another tenant's copy may still be
+  writing, both commands are refused (`restore_in_progress`, exit 75) and name that copy, `liwan_copy_<digest>`. Wait for it to end, or
+  find its tenant with `status` and run `discard --copy` for it; neither command touches it, and `status` and `discard` are never kept out. `prepare` is
   refused (`storage_insufficient`, also with `--dry-run`) when the finished copy would bring the Docker disk to the default level of
   the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. No
   timer measures the disk, so watch it yourself (`df -h`) for as long as a copy is kept. A dry run names a finished copy before it
@@ -1203,9 +1206,9 @@ new one are refused (`copy_of_another_tenant`). Run `discard --copy` for the ten
 | --- | --- |
 | 0 | Done, or nothing to do (`upgrade`: also `current`, and a dry run that would pass) |
 | 2 | Refused: nothing was made, and at most the remains of a killed run were removed; also a dry run that finds the run would be refused |
-| 3 | Failed; the live workspace is as it was. `rollback_incomplete` (`prepare`) and `not_removed` (`discard`) name what is still there. `upgrade`: `copy_status` says `ready` (the copy was not touched) or `upgrading` (half-upgraded: `discard --copy`, then `prepare` again) |
+| 3 | Failed; the live workspace is as it was. `rollback_incomplete` (`prepare`) and `not_removed` (`discard`) name what is still there. `upgrade`: `copy_status` says `upgrading` (half-upgraded: `discard --copy`, then `prepare` again) or `ready`. A `ready` copy whose record has every entry of `checks` true was upgraded, and only its last write to disk is unsure; with any entry false it was not touched. Either way run `upgrade` again: it answers `current` or upgrades |
 | 4 | Done, but the record could not be written: the JSON on stdout is the record |
-| 75 | Try again later: a release or `restore-original` holds the database; another `prepare`, `upgrade` or `discard` of this tenant, or a `prepare` or `upgrade` of any tenant while this is one of them, runs (`restore_in_progress`); a release of this host is unfinished or halted (`release_in_progress`, `prepare` and `upgrade` only) |
+| 75 | Try again later: a release or `restore-original` holds the database; another `prepare`, `upgrade` or `discard` of this tenant, or a `prepare` or `upgrade` of any tenant while this is one of them, runs, or a killed one left a helper that may still write (`restore_in_progress`); a release of this host is unfinished or halted (`release_in_progress`, `prepare` and `upgrade` only) |
 
 Exit 6 (halted between two steps) is kept for the switch and is not used yet.
 
