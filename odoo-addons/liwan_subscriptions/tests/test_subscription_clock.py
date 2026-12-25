@@ -347,6 +347,12 @@ class TestRefundClock(SubscriptionEventsCase):
         held[0] = (False, none)
         subscription._liwan_payment_given_back()
         self.assertFalse(subscription.refund_due_at)
+        # The money is back on that bill: it is due again.
+        held[0] = (False, charge)
+        self.cron(1)
+        self.cron(2)
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=1))
+        self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), 2)
 
     def test_an_invoice_paid_while_a_mark_stands_is_told_unless_money_is_held_already(self):
         for still_held, told in ((True, 1), (False, 2)):

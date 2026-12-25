@@ -824,14 +824,19 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
                     self.receipt(order, bill, bill.amount_residual)
                     self.assert_due(order, subscription, self.moment, 0.0)
 
+    def allocated(self, tx, bill):
+        """The accountant allocates the 172.5 of ``tx`` to ``bill`` of 345, which stays half open."""
+        self.ask(self.accountant, 'POST', f'/api/v1/finance/payments/{tx.payment_id.id}/allocate', {'invoice_ids': bill.ids})
+        self.env.invalidate_all()
+        self.assertEqual(bill.amount_residual, 172.5)
+
     def test_late_money_the_accountant_allocates_to_a_bill_settled_by_hand_stays_due_after_a_failed_delivery(self):
         order, subscription, bill = self.settled_by_hand(prepaid=False, delivery=('failed',))
         late, other = self.checkout(order, 172.5), self.checkout(order, 172.5)
         since = self.capture(late, 1)
         self.assertEqual(self.clock_of(subscription), (since, False))
-        self.ask(self.accountant, 'POST', f'/api/v1/finance/payments/{late.payment_id.id}/allocate', {'invoice_ids': bill.ids})
-        self.env.invalidate_all()
-        self.assertEqual((bill.amount_residual, subscription.charge_ids.settlement, self.money_left(subscription)), (172.5, 'manual', 0.0))
+        self.allocated(late, bill)
+        self.assertEqual((subscription.charge_ids.settlement, self.money_left(subscription)), ('manual', 0.0))
         self.assertEqual(self.ask(self.boss, 'GET', f'{SUBSCRIPTIONS}/{subscription.id}')['refund'], ALLOWED)
         self.capture(other, 2)
         self.refund_in_sales(order, 172.5)
@@ -843,6 +848,40 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
         self.receipt(order, bill, 172.5)
         self.assertTrue(subscription.charge_ids.paid_on_ended)
         self.assert_due(order, subscription, since, 0.0, notices=2)
+
+    def test_late_money_allocated_to_a_bill_settled_by_hand_while_closed_is_told_once_it_opens(self):
+        order, subscription, bill = self.settled_by_hand(prepaid=False, delivery=('failed',))
+        late = self.checkout(order, 172.5)
+        self.feature('subscriptions.enabled', False)
+        since = self.capture(late, 1)
+        self.allocated(late, bill)
+        self.hourly_run(2)
+        self.assertEqual((self.clock_of(subscription), self.told(subscription)), ((since, False), 0))
+        self.feature('subscriptions.enabled', True)
+        self.hourly_run(3)
+        self.hourly_run(4)
+        self.assertEqual(self.facts(order, subscription), {
+            'refund_due_at': since, 'team_notices': 1, 'refundable_in_sales': 0.0, 'refund': ALLOWED,
+        })
+
+    def test_a_payout_undone_onto_a_bill_settled_by_hand_after_the_mark_was_cleared_is_due_again(self):
+        order, subscription, bill = self.settled_by_hand(prepaid=False, delivery=('failed',))
+        late, other = self.checkout(order, 172.5), self.checkout(order, 172.5)
+        self.capture(late, 1)
+        payout = self.paid_out(late.payment_id, 172.5)
+        self.capture(other, 2)
+        self.refund_in_sales(order, 172.5)
+        self.hourly_run(3)
+        self.assert_nothing_due(order, subscription, notices=2)
+        # The bank rejects the payout, and the accountant puts the money on the open bill.
+        self.ask(self.accountant, 'POST', f'/api/v1/finance/payments/{payout.id}/unallocate', {})
+        self.allocated(late, bill)
+        self.hourly_run(4)
+        since = self.moment
+        self.hourly_run(5)
+        self.assertEqual(self.facts(order, subscription), {
+            'refund_due_at': since, 'team_notices': 3, 'refundable_in_sales': 0.0, 'refund': ALLOWED,
+        })
 
     def test_a_bill_paid_after_the_late_money_was_returned_by_hand_is_told_again(self):
         for failed in (False, True):

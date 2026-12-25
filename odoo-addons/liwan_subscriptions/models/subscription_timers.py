@@ -142,13 +142,13 @@ class LiwanSubscriptionTimers(models.Model):
     @api.model
     def _liwan_restore_late_marks(self):
         """The mark a refund cleared comes back, and the team hears of it, when money is held again (a payout the bank rejected) on
-        an ended subscription that a payment reached after its end: all its unearned money is due, older money too. Only one that
+        an ended subscription that a payment reached after its end: all it owes is due, older money too. Only one that
         holds money is locked, and it is judged again under the lock."""
         arrived = [('kind', '=', 'refund_due'), ('trigger', '=', 'system')]
         for subscription in self.search([('status', '=', 'ended'), ('refund_due_at', '=', False), ('log_ids', 'any', arrived)]):
             try:
                 with self.env.cr.savepoint():
-                    if subscription._liwan_holds_unearned_money() and subscription._liwan_try_lock() and not subscription.refund_due_at:
+                    if subscription._liwan_refund_owed_now() and subscription._liwan_try_lock() and not subscription.refund_due_at:
                         subscription._liwan_mark_payment_on_ended()
             except Exception:
                 _logger.exception('subscription %s refund mark not restored', subscription.id)

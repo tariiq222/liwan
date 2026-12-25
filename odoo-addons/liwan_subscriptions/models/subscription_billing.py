@@ -374,6 +374,12 @@ class LiwanSubscriptionBilling(models.Model):
             return self._liwan_holds_unearned_money()
         return self._liwan_has_refundable_payment()
 
+    def _liwan_refund_owed_now(self):
+        """Whether something is owed back that waits for no clock: what is left, but only the money no period stands for while the
+        clock of a failed delivery runs, which announces the settled periods itself."""
+        self.ensure_one()
+        return self._liwan_holds_unearned_money() if self.delivery_failed_at else self._liwan_refund_left()
+
     def _liwan_apply_prepayment(self):
         """Hook: settle the invoice of the unsettled charge with the prepaid money. Nothing here; the bridge that hands payments
         over does it."""
@@ -399,7 +405,7 @@ class LiwanSubscriptionBilling(models.Model):
         no 72 hours to wait, and the team is told. The clock of a failed delivery goes on only when money is held for a settled
         period, which it owes as well. Nothing is announced while the feature is closed: the hourly run does it when it opens."""
         self.ensure_one()
-        if self.status != 'ended' or not self._liwan_holds_unearned_money():
+        if self.status != 'ended' or not self._liwan_refund_owed_now():
             return
         values = {'refund_due_at': self.refund_due_at or self._liwan_now()}
         if not self._liwan_holds_settled_money():
@@ -424,5 +430,5 @@ class LiwanSubscriptionBilling(models.Model):
         is never dropped here: what an accountant does may be undone, and only a refund that was recorded or reported clears it."""
         self.ensure_one()
         arrival = self._liwan_late_payment()
-        if arrival and self._liwan_holds_unearned_money():
+        if arrival and self._liwan_refund_owed_now():
             self.with_company(self.company_id)._liwan_notify_team('payment_on_ended', arrival.at.date(), arrival.id)
