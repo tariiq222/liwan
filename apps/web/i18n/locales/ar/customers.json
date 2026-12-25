@@ -71,6 +71,7 @@
       "parentSearch": "ابحث عن شركة",
       "noParent": "بدون شركة",
       "parentRefused": "لا يمكن ربط العميل بهذه الشركة",
+      "formerParentKeepsHistory": "فواتير وطلبات البيع السابقة تبقى عند {name}.",
       "company": "هوية الشركة",
       "companyHint": "البيانات النظامية والضريبية والعنوان التي تظهر في المستندات. لعميل غير تابع لشركة أخرى فقط.",
       "legalName": "الاسم النظامي",
@@ -306,10 +307,12 @@
         "inbox_campaign_recipients": "استلام الحملات",
         "payment_orders": "طلبات الدفع",
         "payment_order_lines": "بنود طلبات الدفع",
+        "payment_order_signatures": "توقيعات الطلبات",
         "payment_transactions": "عمليات الدفع",
         "payment_tokens": "بطاقات الدفع المحفوظة",
         "telephony_calls": "مكالمات الهاتف",
         "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل",
+        "payment_statements": "روابط كشف الحساب",
         "integration_events": "أحداث التكامل المحفوظة"
       },
       "keptWhy": {

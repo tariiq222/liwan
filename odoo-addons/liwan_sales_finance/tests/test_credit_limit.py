@@ -507,10 +507,19 @@ class TestExemptPaidCreditLimit(GatewayBillingCase):
         with self.assertRaises(ConfirmationHeld):
             o_s1.action_confirm()
 
-        # 7. Wrong partner on transaction.
+        # 7. Another payer's money for an order whose own invoice is on another customer: it is recorded there.
         other_partner = self.party('Other Payer')
         o_wp = self._online_order(partner, price=115.0)
-        self._done_tx(o_wp, 115.0, ref='wrong_partner', partner=other_partner)
+        tx_wp = self._done_tx(o_wp, 115.0, ref='wrong_partner', partner=other_partner)
+        invoice = self.env['account.move'].with_company(self.fin).create({
+            'move_type': 'out_invoice', 'partner_id': other_partner.id, 'currency_id': o_wp.currency_id.id,
+            'invoice_line_ids': [Command.create({
+                'name': 'Ordered', 'quantity': 1, 'price_unit': 115.0, 'tax_ids': [],
+                'sale_line_ids': [Command.set(o_wp.order_line.ids)],
+            })],
+        })
+        tx_wp.invoice_ids = invoice
+        self.assertEqual((o_wp.invoice_ids, tx_wp._liwan_payment_customer()), (invoice, other_partner))
         with self.assertRaises(ConfirmationHeld):
             o_wp.action_confirm()
 
@@ -574,6 +583,117 @@ class TestExemptPaidCreditLimit(GatewayBillingCase):
         })
         o_ref_ok.invalidate_recordset()
         self.assertEqual(o_ref_ok.state, 'sale')
+
+    def _moving_contact(self, ref):
+        """A customer with a credit limit of 10, the customer its contact is about to leave it for, and that contact."""
+        service = self.env['liwan.customers.service']
+        old = service._liwan_create({'name': f'Former {ref}', 'is_company': True})
+        new = service._liwan_create({'name': f'Next {ref}', 'is_company': True})
+        contact = service._liwan_create({'name': f'Contact {ref}', 'parent_id': old.id})
+        old.with_company(self.fin).write({'credit_limit': 10.0})
+        return old, new, contact
+
+    def _paid_then_moved(self, ref):
+        """An online order of a contact that paid 50 of 115, recorded on its customer, and then left for another one."""
+        old, new, contact = self._moving_contact(ref)
+        order = self._online_order(contact, price=115.0)
+        first = self._done_tx(order, 50.0, ref=f'{ref}_first')
+        first._post_process()
+        self.assertEqual((order.state, first.payment_id.partner_id), ('draft', old))
+        contact.write({'parent_id': new.id})
+        self.assertEqual((order.partner_id, first.partner_id, contact.commercial_partner_id), (old, contact, new))
+        return order, first, contact
+
+    def test_a_paid_order_stays_exempt_after_its_contact_left_the_customer(self):
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        order, _first, _contact = self._paid_then_moved('moved')
+        rest = self._done_tx(order, 65.0, ref='moved_rest')
+        with patch.object(f_cl, 'credit_verdict', wraps=f_cl.credit_verdict) as spy:
+            rest._post_process()
+        spy.assert_not_called()
+        self.assertEqual(order.state, 'sale')
+
+    def test_a_payment_confirmed_after_its_contact_left_confirms_the_order_and_is_recorded(self):
+        """Stock confirms the order first: held there, the captured money would be recorded nowhere."""
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        for automatic_invoice in ('False', 'True'):
+            with self.subTest(automatic_invoice=automatic_invoice):
+                self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', automatic_invoice)
+                old, new, contact = self._moving_contact(f'started {automatic_invoice}')
+                order = self._online_order(contact, price=115.0)
+                tx = self._done_tx(order, 115.0, state='draft')
+                contact.write({'parent_id': new.id})
+                self.assertEqual((order.partner_id, tx.partner_id, contact.commercial_partner_id), (old, contact, new))
+                tx._process('paymob', self.paymob_notification(tx, 11500))
+                tx._post_process()
+                payment = tx.payment_id
+                self.assertEqual((order.state, bool(order.invoice_ids)), ('sale', automatic_invoice == 'True'))
+                self.assertEqual((payment.amount, payment.partner_id, payment.move_id.line_ids.partner_id), (115.0, old, old))
+
+    def test_the_rest_paid_after_the_contact_left_exempts_before_it_is_recorded(self):
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        order, first, contact = self._paid_then_moved('late')
+        rest = self._done_tx(order, 65.0, ref='late_rest', partner=contact)
+        self.assertFalse(rest.payment_id)
+        self.assertTrue(order._liwan_exempt_paid())
+        rest._post_process()
+        self.assertEqual((order.state, rest.payment_id.partner_id), ('sale', first.payment_id.partner_id))
+
+    def test_money_not_on_the_account_of_the_customer_never_exempts(self):
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        customer, stranger = self.party('Charged customer'), self.party('Foreign payer')
+        customer.with_company(self.fin).write({'credit_limit': 10.0})
+
+        foreign = self._online_order(customer, price=115.0)
+        first = self._done_tx(foreign, 50.0, ref='foreign_first', partner=stranger)
+        # By itself the payment goes to the customer of the order: a caller that names the payer keeps it on the payer.
+        Transaction = self.registry['payment.transaction']
+        create_payment = Transaction._create_payment
+        with patch.object(Transaction, '_create_payment', lambda tx: create_payment(tx, partner_id=stranger.id)):
+            first._post_process()
+        self.assertEqual((first.payment_id.partner_id, first.payment_id.move_id.line_ids.partner_id), (stranger, stranger))
+        self._done_tx(foreign, 65.0, ref='foreign_rest')
+
+        # Neither gets a payment any more: the first was post-processed, the second is refunded in part.
+        lost, first, _contact = self._paid_then_moved('lost')
+        self._done_tx(lost, 65.0, ref='lost_rest')
+        self.assertTrue(lost._liwan_exempt_paid())
+        first.payment_id = False
+
+        refunded, _first, contact = self._paid_then_moved('refunded')
+        rest = self._done_tx(refunded, 80.0, ref='refunded_rest', partner=contact)
+        self.assertTrue(refunded._liwan_exempt_paid())
+        rest._create_child_transaction(15.0, is_refund=True)._set_done()
+
+        cancelled, first, _contact = self._paid_then_moved('cancelled')
+        self._done_tx(cancelled, 65.0, ref='cancelled_rest')
+        self.assertTrue(cancelled._liwan_exempt_paid())
+        first.payment_id.action_cancel()
+
+        shared, first, _contact = self._paid_then_moved('shared')
+        self._done_tx(shared, 65.0, ref='shared_rest')
+        self.assertTrue(shared._liwan_exempt_paid())
+        first.sale_order_ids = shared | self._online_order(customer, price=115.0)
+
+        for name, order in {'foreign': foreign, 'lost': lost, 'refunded': refunded, 'cancelled': cancelled, 'shared': shared}.items():
+            with self.subTest(case=name):
+                self.assertGreaterEqual(order._liwan_net_received(), order.amount_total)
+                self.assertFalse(order._liwan_exempt_paid())
+                with self.assertRaises(ConfirmationHeld):
+                    order.action_confirm()
+                self.assertIn(order.state, ('draft', 'sent'))
+
+    def test_money_of_a_foreign_payer_recorded_on_the_customer_of_the_order_exempts(self):
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        customer = self.party('Charged customer')
+        customer.with_company(self.fin).write({'credit_limit': 10.0})
+        payer = self.party('Foreign payer')
+        order = self._online_order(customer, price=115.0)
+        first = self._done_tx(order, 50.0, ref='helped_first', partner=payer)
+        first._post_process()
+        self.assertEqual((order.state, first.payment_id.partner_id), ('draft', customer))
+        self._done_tx(order, 65.0, ref='helped_rest', partner=payer)
+        self.assertTrue(order._liwan_exempt_paid())
 
     def test_paymob_auth_only_notification_does_not_exempt_until_captured(self):
         partner = self.party('Paymob AuthOnly Online')

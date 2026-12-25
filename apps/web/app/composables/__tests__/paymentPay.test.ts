@@ -19,6 +19,9 @@ import {
   redirectUrl,
   startBody,
   startErrorKey,
+  statementAddressOf,
+  statementInvoiceLinkOf,
+  statementPagePath,
 } from '../paymentPay'
 
 const OPTION: PaymentOption = { provider_id: 7, provider: 'paymob', method_id: 12, method: 'mada', method_name: 'مدى' }
@@ -146,10 +149,13 @@ describe('the status page window', () => {
     expect(pollDelay('processing', false)).toBe(false)
     expect(pollDelay('paid', true)).toBe(false)
     expect(pollDelay('not_payable', true)).toBe(false)
+    expect(pollDelay('covered', true)).toBe(false)
     expect(pollDelay(undefined, true)).toBe(false)
   })
 
-  it('tells the payer paid, processing or not payable as they are', () => {
+  it('tells the payer paid, covered, processing or not payable as they are', () => {
+    expect(payStatusView('covered', true)).toBe('covered')
+    expect(payStatusView('covered', false, true)).toBe('covered')
     expect(payStatusView('paid', true)).toBe('paid')
     expect(payStatusView('paid', false)).toBe('paid')
     expect(payStatusView('processing', true)).toBe('processing')
@@ -246,5 +252,27 @@ describe('payDeadline', () => {
   it('is null for a document without one', () => {
     expect(payDeadline({ ...invoice, due_date: null }, 'en')).toBeNull()
     expect(payDeadline({ ...order, expires_at: null }, 'en')).toBeNull()
+  })
+})
+
+describe('statement portal addresses', () => {
+  it('reads a statement and one of its invoices', () => {
+    expect(statementAddressOf('3', 'tok-3')).toEqual({ id: 3, token: 'tok-3' })
+    expect(statementInvoiceLinkOf('3', '12', 'tok-3')).toEqual({ kind: 'statement', id: 3, invoiceId: 12, token: 'tok-3' })
+  })
+
+  it.each([['no token', '3', '12', undefined], ['a token of another shape', '3', '12', 'a b'], ['two tokens', '3', '12', ['a', 'b']], ['a bad id', 'x', '12', 'tok'], ['a bad invoice', '3', '0', 'tok']])('refuses %s', (_name, id, invoiceId, token) => {
+    expect(statementInvoiceLinkOf(id, invoiceId, token)).toBeNull()
+  })
+
+  it('names the portal and the pages below it with the token', () => {
+    expect(statementPagePath({ id: 3, token: 'tok-3' })).toBe('/pay/statement/3?access_token=tok-3')
+    expect(statementPagePath({ id: 3, token: 'tok-3' }, 'invoices/12')).toBe('/pay/statement/3/invoices/12?access_token=tok-3')
+  })
+
+  it('remembers the statement and its invoice for the way back from the gateway', () => {
+    const cookie = payReturnCookie({ kind: 'statement', id: 3, invoiceId: 12, token: 'tok-3' }, false)
+    const value = cookie.slice(cookie.indexOf('=') + 1, cookie.indexOf(';'))
+    expect(decodePayReturn(value)).toEqual({ kind: 'statement', id: 3, invoiceId: 12, accessToken: 'tok-3' })
   })
 })

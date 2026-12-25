@@ -4,19 +4,24 @@ import { renderToString } from 'vue/server-renderer'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
-import type { PayableInvoice, PayableOrder, PayDocumentKind } from '@liwan/contracts'
+import type { PayableInvoice, PayableOrder, PayDocumentKind, StatementPayableInvoice } from '@liwan/contracts'
 import * as pay from '../../../composables/paymentPay'
 import { vueBindings } from '../../../../tests/vueBindings'
 
-// The summary component compiled with its template and rendered on the server, with the shared pieces stubbed to plain rows.
-async function render(payable: PayableInvoice | PayableOrder, kind: PayDocumentKind = 'invoice') {
-  const filename = new URL('../PayDocumentSummary.vue', import.meta.url).pathname
-  const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'PayDocumentSummary', inlineTemplate: true }).content
+// One component compiled with its template for a server render. `bindings` stand in for its imports.
+function compile(name: string, bindings: Record<string, unknown> = {}) {
+  const filename = new URL(`../${name}.vue`, import.meta.url).pathname
+  const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: name, inlineTemplate: true }).content
     .replace(/^import\s*\{([^}]*)\}\s*from\s*['"]vue['"];?\s*$/gm, (_, names: string) => `const {${names.replace(/ as /g, ': ')}} = Vue`)
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
-  const base = { Vue, ...vueBindings, useHydrated: () => Vue.ref(true), useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), ...pay }
+  const base = { Vue, ...vueBindings, useHydrated: () => Vue.ref(true), useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), ...pay, ...bindings }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
-  const component = new Function(...Object.keys(base), code)(...Object.values(base))
+  return new Function(...Object.keys(base), code)(...Object.values(base))
+}
+
+// The summary component rendered on the server, with the shared pieces stubbed to plain rows.
+async function render(payable: pay.PayableDocument, kind: PayDocumentKind = 'invoice') {
+  const component = compile('PayDocumentSummary', { PayCompanyContact: compile('PayCompanyContact') })
   // Mirrors PropertyRow.vue: empty fallback renders only when no default slot is provided and value is null/empty.
   const row = Vue.defineComponent({
     props: { label: { type: String, default: '' }, value: { type: [String, Number], default: null } },
@@ -134,6 +139,33 @@ describe('PayDocumentSummary', () => {
       receipt: { reference: 'TX-4003', paid_at: null, method: 'custom_pos', method_name: 'نقطة بيع', amount: 16905 },
     })
     expect(unknownMethodHtml).toContain('نقطة بيع')
+  })
+
+  it('shows the credit taken off an invoice opened from a statement beside its total, and no row without one', async () => {
+    const lessCredit: StatementPayableInvoice = { ...invoice, credit: 1905, settleable: false, amount_due: 15000 }
+    const html = await render(lessCredit)
+    expect(html).toMatch(/data-testid="pay-amount-due"[^>]*>15,000\.00/)
+    expect(html).toMatch(/data-testid="pay-credit".*1,905\.00/)
+    expect(html).toContain('pay-total')
+    expect(await render({ ...lessCredit, credit: 0, settleable: false, amount_due: 16905 })).not.toContain('pay-credit')
+    expect(await render(invoice)).not.toContain('pay-credit')
+  })
+
+  it('confirms a net payment: what was paid, its receipt and the credit that covers the rest', async () => {
+    const covered: StatementPayableInvoice = { ...invoice, credit: 1905, settleable: false, amount_due: 0, amount_paid: 15000, status: 'covered' }
+    const html = await render({
+      ...covered,
+      receipt: { reference: 'TX-4004', paid_at: '2026-10-31T12:30:00Z', method: 'mada', method_name: 'مدى', amount: 15000 },
+    })
+    expect(html).toContain('payments.pay.amountPaid')
+    expect(html).toMatch(/data-testid="pay-amount-due"[^>]*>15,000\.00/)
+    expect(html).toMatch(/data-testid="pay-credit".*1,905\.00/)
+    expect(html).toContain('TX-4004')
+    expect(html).toContain('pay-print-receipt')
+    const withoutPayment = await render({ ...covered, credit: 16905, settleable: false, amount_paid: 0 })
+    expect(withoutPayment).toContain('payments.pay.amountDue')
+    expect(withoutPayment).not.toContain('pay-receipt')
+    expect(withoutPayment).not.toContain('pay-print-receipt')
   })
 
   it('shows VAT, commercial registry and merchant contact details when present', async () => {

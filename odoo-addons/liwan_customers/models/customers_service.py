@@ -403,6 +403,8 @@ class LiwanCustomersService(models.AbstractModel):
         vals.update(self._liwan_document_values(values, company, customer))
         if customer and vals.get('parent_id'):
             if not customer.parent_id:
+                # First: clearing the identity would not help a customer that owns documents.
+                customer._liwan_refuse_join_with_documents(vals)
                 self._liwan_check_becomes_contact(customer, vals)
             elif vals['parent_id'] != customer.parent_id.id:
                 # The copies of the old company would otherwise be pushed up onto the new parent by stock.
@@ -416,14 +418,16 @@ class LiwanCustomersService(models.AbstractModel):
         already has a parent and keeps one refuses every document key, null included (clearing an address key on a contact
         would reach the parent's through stock); a party given its first parent in this write may only clear them. A reference
         another party of ``company`` (or a shared one) carries is refused before anything is written; the model's own
-        check covers the parties the caller cannot see."""
+        check covers the parties the caller cannot see. A contact that becomes a customer of its own loses the numbers of
+        its former company, unless ``values`` give it one."""
+        vals = dict.fromkeys(HELD_COMMERCIAL_FIELDS, False) if self._liwan_becomes_customer(customer, values) else {}
         given = [key for key in DOCUMENT_KEYS if key in values]
         if not given:
-            return {}
-        vals = {
+            return vals
+        vals.update({
             field: _document_text(values[key], key, limit)
             for key, (field, limit) in DOCUMENT_TEXTS.items() if key in values
-        }
+        })
         address = self._liwan_address_values(values[ADDRESS_KEY]) if ADDRESS_KEY in values else {}
         vals.update(address)
         if LOGO_FIELD in values:
@@ -446,6 +450,14 @@ class LiwanCustomersService(models.AbstractModel):
         if 'vat' in vals or ADDRESS_COUNTRY in vals:
             self._liwan_check_vat(vals, customer)
         return vals
+
+    @api.model
+    def _liwan_becomes_customer(self, customer, values):
+        """Whether ``values`` make the contact ``customer`` a customer of its own: its parent is removed or it becomes a
+        company."""
+        if not customer or customer.commercial_partner_id == customer:
+            return False
+        return bool(values.get('is_company')) or values.get('parent_id', customer.parent_id.id) is None
 
     @api.model
     def _liwan_state_is_stale(self, customer, address):
