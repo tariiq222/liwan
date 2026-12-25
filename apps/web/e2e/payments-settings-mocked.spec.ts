@@ -10,6 +10,7 @@ test.skip(process.env.E2E_PROJECT_POPUPS !== '1', MOCK_STACK_ONLY)
 // gateway account without a payment method LiwanOS needs. The orders card reads and saves `/api/v1/payments/settings`
 // with the revision it was made from; a save made on a stale revision answers 409.
 const PATH = '/settings/apps/payments'
+const TITLE = 'التكاملات والدفع'
 const FIELDS = ['paymob_public_key', 'paymob_secret_key', 'paymob_hmac_key', 'paymob_api_key'] as const
 let errors: string[]
 
@@ -45,7 +46,8 @@ async function saveAllKeys(page: Page, secret = 'sk_test_1') {
 
 test.describe('payments settings', () => {
   test('lists the gateway off, with keys not entered, and the modes that take payments locked until every key is saved', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
+    await expect(page.getByTestId('settings-domain-tab-payments')).toHaveAttribute('aria-current', 'page')
     await expect(page.getByTestId('payments-state')).toHaveText('متوقف')
     expect(await present(page)).toEqual(Array(FIELDS.length).fill('غير مُدخل'))
     await expect(page.getByTestId('payments-mode-test')).toBeDisabled()
@@ -58,7 +60,7 @@ test.describe('payments settings', () => {
   })
 
   test('keys are password inputs, never filled back, and a save sends only the fields that were typed', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     for (const field of FIELDS) await expect(credential(page, field)).toHaveAttribute('type', 'password')
     const bodies: unknown[] = []
     page.on('request', request => { if (request.method() === 'PATCH') bodies.push(request.postDataJSON()) })
@@ -74,7 +76,7 @@ test.describe('payments settings', () => {
   })
 
   test('test mode switches at once, and live asks inline first and can be cancelled', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await saveAllKeys(page)
     await page.getByTestId('payments-mode-test').click()
     await expect(page.getByTestId('payments-state')).toHaveText('تجريبي')
@@ -95,7 +97,7 @@ test.describe('payments settings', () => {
   })
 
   test('the account country is a select of the offered countries and saves with the card', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await page.getByTestId('payments-country').click()
     await page.getByRole('option', { name: 'مصر' }).click()
     await expect(page.getByTestId('payments-country')).toContainText('مصر')
@@ -106,7 +108,7 @@ test.describe('payments settings', () => {
   })
 
   test('the connection test shows a working connection, then a gateway account missing a method as a warning', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await saveAllKeys(page)
     await page.getByTestId('payments-mode-test').click()
     await expect(page.getByTestId('payments-state')).toHaveText('تجريبي')
@@ -125,7 +127,7 @@ test.describe('payments settings', () => {
   })
 
   test('a change the gateway check refuses on a gateway that is on saves nothing and says what is missing', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await saveAllKeys(page)
     await page.getByTestId('payments-mode-test').click()
     await expect(page.getByTestId('payments-state')).toHaveText('تجريبي')
@@ -139,7 +141,7 @@ test.describe('payments settings', () => {
   })
 
   test('a gateway that refuses the keys saves nothing and keeps the typed keys for another try', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await saveAllKeys(page)
     await page.getByTestId('payments-mode-test').click()
     await expect(page.getByTestId('payments-state')).toHaveText('تجريبي')
@@ -153,7 +155,7 @@ test.describe('payments settings', () => {
   })
 
   test('a refusal that names a key is shown under that key, not as a second message on the card', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await page.route('**/api/v1/payments/providers/7', route => route.request().method() === 'PATCH'
       ? route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ code: 'invalid', message: 'invalid', field: 'credentials.paymob_hmac_key' }) })
       : route.fallback())
@@ -200,7 +202,7 @@ test.describe('payments orders settings', () => {
   const readSettings = async (page: Page) => PaymentSettingsSchema.parse(await (await page.request.get('/api/v1/payments/settings')).json())
 
   test('shows the saved expiry and the invoice-when-paid choice with their scope, and saves nothing until something changes', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await expect(page.getByTestId('payments-orders')).toBeVisible()
     await expect(expiry(page)).toHaveValue('60')
     await expect(invoiceWhenPaid(page)).toBeChecked()
@@ -213,13 +215,13 @@ test.describe('payments orders settings', () => {
   })
 
   test('is a part of the page\'s sidebar list, next to the gateways', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await expect(page.locator('#orders')).toBeVisible()
     await expect(page.locator('#providers')).toBeVisible()
   })
 
   test('saves only the expiry that changed, with the revision, and shows the answer after a reload', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     const bodies = patchBodies(page)
     await expiry(page).fill('90')
     await expiry(page).blur()
@@ -234,7 +236,7 @@ test.describe('payments orders settings', () => {
   })
 
   test('saves the tenant-wide invoice-when-paid choice alone', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     const bodies = patchBodies(page)
     await invoiceWhenPaid(page).click()
     await expect(invoiceWhenPaid(page)).not.toBeChecked()
@@ -247,7 +249,7 @@ test.describe('payments orders settings', () => {
   })
 
   test('an empty expiry is told at the input and is not sent', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await expiry(page).fill('')
     await expiry(page).blur()
     await expect(page.getByTestId('payments-orders')).toContainText('أدخل عددًا صحيحًا بين 5 و1440')
@@ -261,7 +263,7 @@ test.describe('payments orders settings', () => {
   })
 
   test('a value the server refuses is shown inside the card and keeps what was typed', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     await page.route('**/api/v1/payments/settings', route => route.request().method() === 'PATCH'
       ? route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ code: 'invalid', message: 'المهلة خارج الحدود المسموحة', field: 'unpaid_order_expiry_minutes' }) })
       : route.fallback())
@@ -277,7 +279,7 @@ test.describe('payments orders settings', () => {
   })
 
   test('a save made on a stale revision locks the card until the saved values are loaded, and saves nothing', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     // Another session saves first: the card was made from revision 0, the server is now on 1.
     expect((await page.request.patch('/api/v1/payments/settings', { data: { revision: 0, unpaid_order_expiry_minutes: 120, invoice_when_paid: false } })).status()).toBe(200)
     const withoutRefusals = trackRefusedRequests(page, '/api/v1/payments/settings')
@@ -310,7 +312,7 @@ test.describe('payments orders settings', () => {
   })
 
   test('when the saved values cannot be read after a conflict it says so and keeps the draft', async ({ page }) => {
-    await open(page, PATH, 'الدفع الإلكتروني')
+    await open(page, PATH, TITLE)
     expect((await page.request.patch('/api/v1/payments/settings', { data: { revision: 0, unpaid_order_expiry_minutes: 120 } })).status()).toBe(200)
     let reads = 0
     await page.route('**/api/v1/payments/settings', (route) => {

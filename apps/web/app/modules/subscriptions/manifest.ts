@@ -19,6 +19,7 @@ const manifest: AppManifest = {
   ],
   settings: {
     id: 'subscriptions', labelKey: 'subscriptions.title', icon: 'i-lucide-repeat', to: '/settings/apps/subscriptions',
+    domain: 'sales-customers', tint: 'blue',
     parts: [
       { id: 'defaults', labelKey: 'subscriptions.settings.defaults.title', icon: 'i-lucide-sliders-horizontal', capability: 'subscriptions.settings.manage' },
       { id: 'lifecycle', labelKey: 'subscriptions.settings.lifecycle.title', icon: 'i-lucide-timer', capability: 'subscriptions.settings.manage' },

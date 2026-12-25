@@ -236,3 +236,78 @@ html[dir="rtl"][style*="--scrollbar-width"] body { padding-right: 0 !important; 
   .liwan-settings-nav a { display: block; padding: 0.35rem 0.75rem; color: var(--ui-text-muted); font-size: var(--text-sm); text-decoration: none; border-radius: var(--radius-inner); }
   .liwan-settings-nav a:hover { color: var(--ui-text-highlighted); background: var(--ui-bg-muted); }
 }
+
+/* Soft tinted icon tiles (SharedSettingsNavRow, ShellNavRow tint mode): 8px inner radius, scaled px geometry. */
+.liwan-icon-tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-inner);
+  background: var(--liwan-tint-bg, var(--liwan-tint-ink-bg));
+  color: var(--liwan-tint-fg, var(--liwan-tint-ink-fg));
+}
+.liwan-icon-tile--sm { width: calc(26px * var(--liwan-ui-scale)); height: calc(26px * var(--liwan-ui-scale)); }
+.liwan-icon-tile--md { width: calc(36px * var(--liwan-ui-scale)); height: calc(36px * var(--liwan-ui-scale)); }
+.liwan-icon-tile[data-tint="ink"] { --liwan-tint-bg: var(--liwan-tint-ink-bg); --liwan-tint-fg: var(--liwan-tint-ink-fg); }
+.liwan-icon-tile[data-tint="indigo"] { --liwan-tint-bg: var(--liwan-tint-indigo-bg); --liwan-tint-fg: var(--liwan-tint-indigo-fg); }
+.liwan-icon-tile[data-tint="emerald"] { --liwan-tint-bg: var(--liwan-tint-emerald-bg); --liwan-tint-fg: var(--liwan-tint-emerald-fg); }
+.liwan-icon-tile[data-tint="coral"] { --liwan-tint-bg: var(--liwan-tint-coral-bg); --liwan-tint-fg: var(--liwan-tint-coral-fg); }
+.liwan-icon-tile[data-tint="blue"] { --liwan-tint-bg: var(--liwan-tint-blue-bg); --liwan-tint-fg: var(--liwan-tint-blue-fg); }
+.liwan-icon-tile[data-tint="teal"] { --liwan-tint-bg: var(--liwan-tint-teal-bg); --liwan-tint-fg: var(--liwan-tint-teal-fg); }
+.liwan-icon-tile[data-tint="violet"] { --liwan-tint-bg: var(--liwan-tint-violet-bg); --liwan-tint-fg: var(--liwan-tint-violet-fg); }
+.liwan-icon-tile[data-tint="amber"] { --liwan-tint-bg: var(--liwan-tint-amber-bg); --liwan-tint-fg: var(--liwan-tint-amber-fg); }
+.liwan-icon-tile[data-tint="sky"] { --liwan-tint-bg: var(--liwan-tint-sky-bg); --liwan-tint-fg: var(--liwan-tint-sky-fg); }
+
+/* Settings navigation list & rows (SharedSettingsNavList / SharedSettingsNavRow). */
+.liwan-settings-nav-list { min-width: 0; }
+.liwan-settings-nav-card {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg);
+  overflow: hidden;
+}
+.liwan-settings-nav-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 3.75rem;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 0.875rem var(--liwan-card-pad);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  transition: background-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease);
+}
+.liwan-settings-nav-row:not(:first-child) { border-block-start: 1px solid var(--ui-border); }
+:is(a, button).liwan-settings-nav-row { cursor: pointer; }
+button.liwan-settings-nav-row:disabled { cursor: default; }
+:is(a, button).liwan-settings-nav-row:hover:not(:disabled) { background: var(--liwan-row-hover); }
+:is(a, button).liwan-settings-nav-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.liwan-settings-nav-row[data-disabled="true"] .liwan-icon-tile { opacity: 0.65; }
+.liwan-settings-status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--ui-border-accented);
+}
+.liwan-settings-status-dot[data-status="ok"] { background: var(--status-success); }
+.liwan-settings-status-dot[data-status="warn"] { background: var(--status-warning); }
+.liwan-settings-status-dot[data-status="off"] { background: var(--ui-border-accented); }
+.liwan-settings-status-dot[data-status="info"] { background: var(--status-info); }
+@media (max-width: 640px) {
+  .liwan-settings-nav-row[data-has-control="true"] { flex-wrap: wrap; align-items: center; }
+  .liwan-settings-nav-row[data-has-control="true"] > .liwan-settings-nav-row-control { flex-basis: 100%; width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .liwan-settings-nav-row { transition: none; }
+}
+@supports (corner-shape: squircle) {
+  .liwan-icon-tile, .liwan-settings-nav-card { corner-shape: squircle; }
+}

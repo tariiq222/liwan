@@ -229,8 +229,8 @@
         "valid": "This review is valid for {minutes} minutes, then it must be repeated.",
         "willErase": "Will be erased",
         "willEraseHint": "Their personal data is wiped and cannot be recovered.",
-        "willKeep": "Kept by law",
-        "willKeepHint": "These records stay linked to the customer's record with their numbers and amounts, because accounting and regulatory rules require them.",
+        "willKeep": "Will be kept",
+        "willKeepHint": "These records stay after the erase. The reason is under each one.",
         "keptWhyFallback": "The system must keep them.",
         "notCovered": "Not changed by the erase",
         "notCoveredHint": "These places are outside the erase. Review them by hand if needed.",
@@ -310,6 +310,8 @@
         "payment_order_signatures": "Order signatures",
         "payment_transactions": "Payment transactions",
         "payment_tokens": "Saved payment cards",
+        "telephony_calls": "Phone calls",
+        "telephony_shared_calls": "Calls with a number several customers share",
         "payment_statements": "Statement links",
         "integration_events": "Stored integration events"
       },
@@ -321,7 +323,8 @@
         "inbox_conversations": "The conversation stays without its texts to prove how contact went.",
         "inbox_consent": "Proof of the customer's consent or refusal must be kept.",
         "payment_orders": "Payment orders feed tax returns and accounting documents.",
-        "payment_order_lines": "Order lines follow their order."
+        "payment_order_lines": "Order lines follow their order.",
+        "telephony_shared_calls": "More than one customer has this number, so it is not known whose calls these are."
       },
       "notCoveredKeys": {
         "chatter_history": "The history of notes and changes on records",
@@ -330,6 +333,7 @@
         "backups": "Backups",
         "accounting_name_copies": "The name copied into accounting documents",
         "inbox_provider_events": "Messaging provider events kept as received",
+        "telephony_shared_calls": "Calls with a number several customers share",
         "integration_receivers": "Copies already delivered to connected systems are not erased"
       },
       "owners": {
@@ -338,6 +342,7 @@
         "liwan_inbox": "Customer messages",
         "liwan_finance": "Finance",
         "liwan_payments_customers": "Payments",
+        "liwan_telephony": "Telephony",
         "liwan_integrations_customers": "Integrations"
       }
     }

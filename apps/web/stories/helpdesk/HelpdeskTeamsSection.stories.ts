@@ -2,8 +2,11 @@ import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import { http, HttpResponse } from 'msw'
 import HelpdeskTeamsSection from '../../app/components/helpdesk/settings/HelpdeskTeamsSection.vue'
 import { storyContext } from '../support/context'
-import { teamRows } from './helpdeskFixtures'
+import { helpdeskMe, teamRows } from './helpdeskFixtures'
 
+const manage = http.get('/api/v1/me', () => HttpResponse.json(helpdeskMe(['helpdesk.settings.manage'])))
+// Vendor support while the customer keeps the approval settings from it: the archive switches are off and one line says why.
+const support = http.get('/api/v1/me', () => HttpResponse.json({ ...helpdeskMe(['helpdesk.settings.manage']), can_change_approval_settings: false }))
 // The member picker searches `/api/v1/people`; a save answers the whole saved team, as the server does.
 const members = [{ id: 7, name: 'سارة القحطاني' }, { id: 9, name: 'محمد العتيبي' }, { id: 4, name: 'خالد الحربي' }]
 const people = http.get('/api/v1/people', () => HttpResponse.json(members.map(member => ({ ...member, user_id: member.id }))))
@@ -23,8 +26,8 @@ const meta = {
   component: HelpdeskTeamsSection,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/helpdesk/index.vue:49', 'فرق الدعم في الإعدادات: اسم كل فريق وقائده وأعضائه، وروابط إلى لوحة الإنشاء وصفحة التعديل، ومفتاح أرشفة يرفضه الخادم ما دام الفريق يحمل تذاكر مفتوحة.'),
-    msw: { handlers: { api: [people, save] } },
+    ...storyContext('apps/web/app/pages/settings/apps/helpdesk/index.vue:79', 'فرق الدعم في الإعدادات: اسم كل فريق وقائده وأعضائه، وروابط إلى لوحة الإنشاء وصفحة التعديل، ومفتاح أرشفة يرفضه الخادم ما دام الفريق يحمل تذاكر مفتوحة.'),
+    msw: { handlers: { api: [manage, people, save] } },
   },
   args: { rows: teamRows, canEdit: true },
 } satisfies Meta<typeof HelpdeskTeamsSection>
@@ -34,3 +37,4 @@ type Story = StoryObj<typeof meta>
 export const Teams: Story = { name: 'فرق' }
 export const ReadOnly: Story = { name: 'عرض فقط', args: { canEdit: false } }
 export const Empty: Story = { name: 'لا فرق', args: { rows: [] } }
+export const SupportLocked: Story = { name: 'مقفل لحساب الدعم', parameters: { msw: { handlers: { api: [support, people, save] } } } }

@@ -138,7 +138,9 @@ test.describe('Tasmim palette and shortcuts', () => {
   test('a palette navigation the draft guard blocks returns focus to the palette trigger', async ({ page }) => {
     // The branding form is a full page with the draft guard; a create panel would itself block Cmd+K.
     await hydrated(page, '/settings/company#branding')
+    await expect(page.getByTestId('settings-tab-settings')).toHaveAttribute('aria-current', 'page')
     const color = page.getByTestId('branding-color')
+    await expect(color).toBeVisible()
     const saved = await color.inputValue()
     const draft = saved === '#abcdef' ? '#123456' : '#abcdef'
     await color.fill(draft)

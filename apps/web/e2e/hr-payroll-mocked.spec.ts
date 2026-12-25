@@ -497,6 +497,28 @@ test.describe('end of service', () => {
     errors = withoutEosRefusals(errors)
   })
 
+  test('a draft another officer changed is not confirmed until the approver reloads it', async ({ page }) => {
+    await open(page, '/hr/offboarding/2', 'خالد الشمري')
+    await page.getByTestId('hr-eos-deductions').fill('300')
+    await page.getByTestId('hr-eos-save').click()
+    await expect(page.getByTestId('hr-eos-total')).toContainText('9,307.50')
+    const other = await page.request.put('/api/v1/hr/payroll/eos/2/settlement', { data: { case: 'resignation', open_deductions: 500, revision: 1 } })
+    expect(other.status(), await other.text()).toBe(200)
+    await page.getByTestId('hr-eos-confirm').click()
+    await page.getByTestId('inline-confirm-action').click()
+    await expect(page.getByTestId('hr-eos-failure')).toContainText('غيّر مستخدم آخر هذه التسوية')
+    await expect(page.getByTestId('hr-eos-state')).toHaveText('مسودة')
+    await expect(page.getByTestId('hr-eos-confirm')).toBeDisabled()
+    await page.getByTestId('hr-eos-reload').click()
+    await expect(page.getByTestId('hr-eos-failure')).toHaveCount(0)
+    await expect(page.getByTestId('hr-eos-deductions')).toHaveValue('500')
+    await expect(page.getByTestId('hr-eos-total')).toContainText('9,107.50')
+    await page.getByTestId('hr-eos-confirm').click()
+    await page.getByTestId('inline-confirm-action').click()
+    await expect(page.getByTestId('hr-eos-state')).toHaveText('معتمدة')
+    errors = withoutEosRefusals(errors)
+  })
+
   test('a reason without a case asks for one, and the own settlement cannot be confirmed', async ({ page }) => {
     await open(page, '/hr/offboarding/3', 'منى القحطاني')
     await expect(page.getByTestId('hr-eos-failure')).toContainText('سبب المغادرة غير مربوط بحالة مكافأة')

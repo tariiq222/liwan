@@ -62,6 +62,23 @@ class TestAutoLinkSetting(CustomersCase):
         shared = self.create('Shared other', phone='+966507654321')
         self.assertEqual(self.service._liwan_authenticated_single_match('966507654321', self.branch_b), shared)
 
+    def test_the_single_match_runs_as_the_caller_whatever_the_setting(self):
+        """What an application names a number with: one active party in the company's scope, and no other partner."""
+        self.assertFalse(self.settings.auto_link_single_match)
+        service = self.service.with_user(self.a_staff)
+        self.env['res.partner'].create({'name': 'No customer', 'phone': PHONE_E164})
+        self.assertFalse(service._liwan_single_match(PHONE_E164, self.branch_a))
+        self.settings.sharing = 'branch'
+        self.service.with_company(self.branch_b)._liwan_create({'name': 'Branch B', 'phone': PHONE_E164})
+        self.assertFalse(service._liwan_single_match(PHONE_E164, self.branch_a))
+        mine = self.service.with_company(self.branch_a)._liwan_create({'name': 'Branch A', 'phone': PHONE_E164})
+        self.assertEqual(service._liwan_single_match(PHONE_E164, self.branch_a), mine)
+        second = self.service.with_company(self.branch_a)._liwan_create({'name': 'Second', 'phone': PHONE_E164})
+        self.assertFalse(service._liwan_single_match(PHONE_E164, self.branch_a))
+        self.service._liwan_archive(second)
+        self.assertEqual(
+            service.with_context(active_test=False)._liwan_single_match(PHONE_E164, self.branch_a), mine)
+
     def test_a_user_cannot_run_the_automatic_match(self):
         self.settings.auto_link_single_match = True
         with self.assertRaises(AccessError):
