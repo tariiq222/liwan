@@ -13,9 +13,9 @@ const AI_LIMITS = { 'ai.messages.monthly': 500, 'ai.tokens.monthly': 2500000, 'a
   'ai.tool_calls.per_run': 8, 'ai.output_tokens.per_run': 2000 }
 
 /** Release 1 composition (owner decisions 2026-11-06 and 2026-11-14): the always-included set, which holds the
- *  Saudi integrations and the nine sold applications. */
+ *  Saudi integrations and the eleven sold applications. */
 const INCLUDED = ['tasks.enabled', 'chat.enabled', 'meetings.enabled', 'ai.enabled', 'integrations.enabled']
-const SOLD = ['crm.enabled', 'inbox.enabled', 'hr.enabled', 'finance.enabled', 'pmo.enabled', 'appointments.enabled', 'sales.enabled', 'helpdesk.enabled', 'telephony.enabled']
+const SOLD = ['crm.enabled', 'inbox.enabled', 'hr.enabled', 'finance.enabled', 'pmo.enabled', 'appointments.enabled', 'sales.enabled', 'helpdesk.enabled', 'telephony.enabled', 'inventory.enabled', 'subscriptions.enabled']
 /** Every key of one sold application (the keys of the catalog tier), used to prove a purchase opens only its own. */
 const KEYS_OF: Record<string, string[]> = {
   people: ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody'],
@@ -47,9 +47,9 @@ function features(purchased: BundleRevision[]) {
 }
 
 describe('release 1 catalog composition (platform_v5)', () => {
-  it('sells CRM, customer messages, HR, finance, projects, appointments, sales, helpdesk and telephony', () => {
+  it('sells CRM, customer messages, HR, finance, projects, appointments, sales, helpdesk, telephony, inventory and subscriptions', () => {
     const sold = releaseOf().applications.filter(app => app.sellable).map(app => app.id)
-    expect(sold).toEqual(['crm', 'inbox', 'projects', 'people', 'finance', 'appointments', 'sales', 'helpdesk', 'telephony'])
+    expect(sold).toEqual(['crm', 'inbox', 'projects', 'people', 'finance', 'appointments', 'sales', 'helpdesk', 'telephony', 'inventory', 'subscriptions'])
   })
 
   it('keeps the Saudi integrations in the always-included core tier, never sold and never an application of its own', () => {
@@ -125,7 +125,7 @@ describe('release 1 entitlement boundaries', () => {
     for (const key of INCLUDED) expect(open[key], key).toBe(true)
   })
 
-  it.each([['appointments', 'appointments.enabled'], ['sales', 'sales.enabled'], ['helpdesk', 'helpdesk.enabled'], ['telephony', 'telephony.enabled']])('opens %s alone when only it is bought', (app, key) => {
+  it.each([['appointments', 'appointments.enabled'], ['sales', 'sales.enabled'], ['helpdesk', 'helpdesk.enabled'], ['telephony', 'telephony.enabled'], ['inventory', 'inventory.enabled'], ['subscriptions', 'subscriptions.enabled']])('opens %s alone when only it is bought', (app, key) => {
     const open = features([bundle(releaseOf(), 5, app)])
     expect(open[key]).toBe(true)
     for (const other of SOLD.filter(k => k !== key)) expect(open[other], other).toBe(false)
