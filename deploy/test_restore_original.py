@@ -490,6 +490,11 @@ class TestRestore(RestoreCase):
         self.assertFalse(self.record.exists())
         self.assertEqual([path.name for path in self.state.iterdir()], [])
 
+    def test_a_docker_disk_past_its_alert_level_does_not_refuse_a_run_it_has_room_for(self):
+        self.stack.docker_disk[1:] = [1000 * 1024 ** 3, 10 * 1024 ** 3]
+        code, _stdout, stderr = self.run_main()
+        self.assertEqual(code, EXIT_OK, stderr)
+
     def test_a_docker_disk_that_filled_up_during_the_fetch_ends_the_run_before_the_database_is_created(self):
         self.stack.after['storage'] = lambda: self.stack.docker_disk.__setitem__(2, 0)
         code, _stdout, _stderr = self.run_main()

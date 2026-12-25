@@ -13,6 +13,9 @@ Three ``flock`` files per database live in one lock directory that every party o
 * ``<db>.restore``: an exclusive, non-blocking lock of whoever makes or removes the restored copy of the database
   (:func:`restore_lock`), so two runs on one tenant never overlap: the shared hold lets them both through.
 
+One more file is not of a database: ``host.prepare``, the exclusive, non-blocking lock of the one run on the host that builds a
+copy (:func:`prepare_run`).
+
 A lock lives as long as its file descriptor, so it is released on every exit path (a return, an exception, or the process
 dying, a SIGKILL included): no hold is ever stale. Runs for other databases do not wait on each other.
 """
@@ -48,6 +51,8 @@ HOLD_SUFFIX = '.hold'
 RESTORE_SUFFIX = '.restore'
 # The one database every release holds: it leaves out the retired and unbound tenants, whose copies are still removed.
 RELEASE_DATABASE = 'liwan_control'
+# One lock for the whole host, whichever tenant the run is for; no database has this name, a dot is not allowed in one.
+PREPARE_LOCK = 'host.prepare'
 # The descriptor of its own exclusive hold that a release passes to the captures it starts (see `holds_exclusively`).
 RELEASE_HOLD_FD_ENV = 'LIWAN_BACKUP_RELEASE_HOLD_FD'
 # How long a release waits for a running capture before it refuses. Unmeasured: a staging drill is to time a real dump.
@@ -196,6 +201,18 @@ def copy_run(db: str) -> Iterator[None]:
     every release holds. Captures of both go on.
     """
     with restore_lock(db), shared_hold(db), shared_hold(RELEASE_DATABASE):
+        yield
+
+
+@contextmanager
+def prepare_run(db: str) -> Iterator[None]:
+    """What a run that builds the copy of ``db`` holds: :func:`copy_run`, and the host's one place for such a run.
+
+    Two of them, for whichever tenants, would each find room on the disk and fill it together, and a full database volume stops
+    every tenant. A run that removes a copy frees room and is not kept out.
+    """
+    path = lock_directory() / PREPARE_LOCK
+    with _locked(path, fcntl.LOCK_EX, RestoreBusyError(f'another prepare is running on this host (lock {path}): one at a time')), copy_run(db):
         yield
 
 

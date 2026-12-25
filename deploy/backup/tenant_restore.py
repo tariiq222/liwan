@@ -73,6 +73,7 @@ from deploy.restore.record import (
     write_new_file,
 )
 from deploy.restore.stack import (
+    CREATE_REFUSED,
     DB_SERVICE,
     DB_SERVICES,
     SERVING_SERVICES,
@@ -118,9 +119,18 @@ def create_database_script(database: str, service: str, *, template: bool = Fals
 
     ``template`` is for the copy of a live tenant on a host that serves it. Odoo lists every database its role may connect
     to for its web hosts and its cron, except templates (``odoo-addons/liwan_shared_dbselect``), so the copy is one from its
-    first moment: a mark set by a later statement would leave it in both lists until then.
+    first moment: a mark set by a later statement would leave it in both lists until then. Its script also says
+    ``create_refused`` when the server answered the CREATE with an error, which makes no database. An exit code cannot tell
+    that from a failure of the compose client behind which the CREATE worked.
     """
-    create = shlex.quote(tenant_create_database_sql(database) + (' IS_TEMPLATE true' if template else ''))
+    if template:
+        create = shlex.quote(tenant_create_database_sql(database) + ' IS_TEMPLATE true')
+        return ('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\ncode=0\n'
+                'said=$(psql ' + _host(service) + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -d postgres -c ' + create + ' 2>&1) || code=$?\n'
+                'if [ -n "$said" ]; then printf \'%s\\n\' "$said" >&2; fi\n'
+                'if [ "$code" -eq 1 ] && printf \'%s\\n\' "$said" | grep -q \'^ERROR: \'; then echo ' + CREATE_REFUSED + ' >&2; fi\n'
+                'exit "$code"')
+    create = shlex.quote(tenant_create_database_sql(database))
     return ('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\n'
             'exec psql ' + _host(service) + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -d postgres -c ' + create)
 
@@ -365,14 +375,17 @@ def restore_pin(
     return select_pinned(store, keyring, source=tenant, scope=database)
 
 
-def require_disk_room(stack: Stack, manifest: BackupManifest, *, fetched: bool) -> None:
-    """Both disks hold the restore at its largest; asked before the fetch, and again before anything is created."""
+def require_disk_room(stack: Stack, manifest: BackupManifest, *, fetched: bool, kept: bool = False) -> None:
+    """Both disks hold the restore at its largest; asked before the fetch, and again before anything is created.
+
+    ``kept`` is for a copy that stays beside the live databases (``disk_space.require_restore_storage``).
+    """
     answer = stack.odoo_script('storage', DOCKER_DISK_SCRIPT)
     try:
         docker = Disk.from_figures(json.loads(answer))
     except ValueError:
         raise RestoreStageError('storage', 'unreadable_answer_ValueError') from None
-    require_restore_storage(Disk.of(stack.runtime.state_dir), docker, manifest, fetched=fetched)
+    require_restore_storage(Disk.of(stack.runtime.state_dir), docker, manifest, fetched=fetched, kept=kept)
 
 
 def fetch_and_check(

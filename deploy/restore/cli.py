@@ -6,7 +6,8 @@ them stops, restarts or recreates a service. A command is one entry of :data:`CO
 
 Exit codes: 0 the command did what it says; 2 refused, nothing was made; 3 it failed, and the live workspace is as it was; 4 it
 is done but its record could not be written, and the JSON on stdout is the record; 75 try again later: a release or
-``restore-original`` holds the database, or another run makes or removes this copy. The answer is JSON on stdout; a refusal
+``restore-original`` holds the database, a release is unfinished or halted (``prepare``), another run makes or removes this copy, or
+another ``prepare`` runs on the host. The answer is JSON on stdout; a refusal
 with a stable word (``errors.NamedRefusalError``) prints it as ``reason``. What a reader has to know is one line each on stderr,
 never a traceback, a secret or the output of a command.
 """
@@ -27,6 +28,7 @@ from deploy.backup.errors import (
     BackupError,
     BackupHeldError,
     NamedRefusalError,
+    ReleaseUnfinishedError,
     RestoreBusyError,
 )
 from deploy.backup.keyring import keyring_from_environment
@@ -47,6 +49,7 @@ EXIT_REFUSED = 2
 EXIT_FAILED = 3
 EXIT_RECORD_UNWRITTEN = 4
 EXIT_HELD = 75
+TRY_AGAIN_LATER = (RestoreBusyError, ReleaseUnfinishedError)
 
 
 @dataclass(frozen=True)
@@ -78,7 +81,7 @@ def main(argv: Sequence[str] | None = None, runner: Callable[..., object] = watc
     except NamedRefusalError as error:
         _answer({'status': 'refused', 'reason': error.CODE})
         _say(error)
-        return EXIT_HELD if isinstance(error, RestoreBusyError) else EXIT_REFUSED
+        return EXIT_HELD if isinstance(error, TRY_AGAIN_LATER) else EXIT_REFUSED
     except BackupHeldError as error:
         _say(error)
         return EXIT_HELD

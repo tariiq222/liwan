@@ -31,7 +31,7 @@ from deploy.backup.errors import (
     ObjectStorageUnsupportedError,
     require,
 )
-from deploy.backup.lock import copy_run, lock_directory
+from deploy.backup.lock import lock_directory, prepare_run
 from deploy.backup.manifest import as_utc, require_tenant
 from deploy.backup.recover import require_pinned
 from deploy.backup.tenant_restore import (
@@ -66,8 +66,10 @@ from deploy.restore.record import (
     require_record_apart,
     reserve_record,
 )
+from deploy.restore.release_state import require_no_unfinished_release
 from deploy.restore.report import row_report
 from deploy.restore.stack import (
+    CREATE_REFUSED,
     DB_SERVICE,
     RestoreStageError,
     RestoreTerminated,
@@ -104,8 +106,6 @@ LIWAN_MODULE_PREFIX = 'liwan_'
 STARTED, PREPARED, FAILED, DRY_RUN = 'started', 'prepared', 'failed', 'dry_run'
 # The stages of a run that are more than one container, as a failure names them.
 VERIFY, BINDING_CHECK, PUT_BACK = 'verify', 'binding-check', 'put-back'
-# What psql exits with when the server refused the statement: the CREATE of this run made no database.
-STATEMENT_REFUSED = 'exit_1'
 # Parts of a failed run that stay, as its record names them.
 BUCKET_OBJECTS, UNPROVEN_DATABASE, COPY_NOT_REMOVED = 'bucket_objects', 'database_unproven', 'copy_not_removed'
 
@@ -176,8 +176,8 @@ def prepare_copy(
 
     ``read_binding`` and ``bound_databases`` read the published registry again: the tenant's binding, and every database it
     binds. Raises :class:`BackupError` for a refusal, with nothing created or written: :class:`BackupHeldError` while a release
-    or ``restore-original`` holds the live database, :class:`RestoreBusyError` while another run makes or removes this copy,
-    another :class:`NamedRefusalError` with its own code. Also :class:`deploy.s3_client.StorageError` when a store does not
+    or ``restore-original`` holds the live database, :class:`ReleaseUnfinishedError` while a release of the host is unfinished or
+    halted, :class:`RestoreBusyError` while another run makes or removes this copy or makes any other on this host, another :class:`NamedRefusalError` with its own code. Also :class:`deploy.s3_client.StorageError` when a store does not
     answer, and :class:`RestoreTerminated` for a signal, both before anything was created. A failed copy is removed;
     ``rollback_incomplete`` names what could not be.
     """
@@ -191,7 +191,8 @@ def prepare_copy(
                       captured_at=request.captured_at)
     manifest = require_pinned(store, keyring, pin)
     stack = Stack(request.runtime, runner, container_mark=names.container_mark)
-    with copy_run(live), terminating_on_signal():
+    with prepare_run(live), terminating_on_signal():
+        require_no_unfinished_release()  # under the lock: a release that starts from here on waits before it stops anything
         run = _Prepare(request, pin, manifest, WorkspaceCopy(names, stack, tenant=request.tenant), store, keyring, read_binding, bound_databases,
                        as_utc(now), clock, hostname or socket.gethostname())
         return run.dry_run() if request.dry_run else run.run()
@@ -217,12 +218,12 @@ class _Prepare:
     def run(self) -> dict[str, object]:
         self.require_live_database()
         self.clear_earlier_run()
-        require_disk_room(self.stack, self.manifest, fetched=False)
+        require_disk_room(self.stack, self.manifest, fetched=False, kept=True)
         try:
             self.claim()
             with private_work_directory(self.copy.state_dir, self.copy.names.work_prefix) as work:
                 opened = self.open_artifact(work)
-                require_disk_room(self.stack, self.manifest, fetched=True)
+                require_disk_room(self.stack, self.manifest, fetched=True, kept=True)
                 self.copy.require_own(None)
                 self.require_still_bound()
                 reserve_record(self.request.record_path, self._record(STARTED, None))
@@ -237,7 +238,7 @@ class _Prepare:
         """Every check that needs no fetch, and what a run would find; nothing is created, written or removed."""
         self.require_live_database()
         earlier = self.copy.survey()
-        require_disk_room(self.stack, self.manifest, fetched=False)
+        require_disk_room(self.stack, self.manifest, fetched=False, kept=True)
         return {**self._record(DRY_RUN, None), 'earlier_copy': earlier, 'record_written': False}
 
     # -- refusals: nothing is created before they have all passed ----------------------------------------------------------
@@ -347,7 +348,8 @@ class _Prepare:
         try:
             self.stack.db_script('create', create_database_script(self.name, DB_SERVICE, template=True), self.name)
         except RestoreStageError as error:
-            if error.reason == STATEMENT_REFUSED:
+            # Only the server's own refusal says that this run made nothing. Any other failure may hide a CREATE that worked.
+            if error.reason == CREATE_REFUSED:
                 self.spared |= {DATABASE, FILESTORE}  # a filestore beside somebody else's database is not this run's either
             raise
         self.copy.stamp(self.state)

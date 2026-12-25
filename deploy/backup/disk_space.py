@@ -11,6 +11,7 @@ import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from deploy.alerts import DEFAULT_DISK_USAGE_PERCENT
 from deploy.backup.errors import StorageInsufficientError, require
 
 if TYPE_CHECKING:
@@ -63,21 +64,29 @@ class Disk:
         return self.device == other.device or self.total == other.total
 
 
-def require_restore_storage(work: Disk, docker: Disk, manifest: BackupManifest, *, fetched: bool = False) -> None:
+def require_restore_storage(work: Disk, docker: Disk, manifest: BackupManifest, *, fetched: bool = False, kept: bool = False) -> None:
     """Refuse a restore whose work directory and target cannot both be held, at the moment each of them is largest.
 
     The work disk holds two copies of the artifact while it is opened, then the opened artifact with the tar of its files.
     The Docker disk holds the new database, its write-ahead log and the files that tar is unpacked to. On one disk the
     second moment adds up. ``fetched`` says the opened artifact is already there, so it is no longer part of what is free.
+
+    ``kept`` says the target stays for days beside live databases that go on writing: with it, and without the artifact, the
+    Docker disk must stay below the level at which the host raises its disk alert.
     """
     files = space_for(manifest.contents_object_bytes, manifest.contents_object_count)
     artifact = space_for(manifest.plaintext_bytes, manifest.contents_object_count)
     opened = 0 if fetched else artifact
     opening = 0 if fetched else WORKING_COPIES * artifact
     target = manifest.database_bytes + WAL_BYTES + files
-    if work.shared_with(docker):
+    shared = work.shared_with(docker)
+    if shared:
         needs = ((min(work.free, docker.free), max(opening, opened + files + target)),)
     else:
         needs = ((work.free, max(opening, opened + files)), (docker.free, target))
     if any(free < needed + STORAGE_RESERVE_BYTES for free, needed in needs):
+        raise StorageInsufficientError
+    removed = artifact if shared and fetched else 0
+    used = docker.total - docker.free - removed + target
+    if kept and used * 100 >= DEFAULT_DISK_USAGE_PERCENT * docker.total:
         raise StorageInsufficientError

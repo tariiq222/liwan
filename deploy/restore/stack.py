@@ -44,10 +44,12 @@ STAGE_TIMEOUT_SECONDS = RTO_SECONDS
 # The PostgreSQL clients run inside a `db` container, so the password reaches libpq through the service environment only.
 ADMIN_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
 RUNTIME_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$ODOO_DB_PASSWORD"; exec "$@"'
+# What the CREATE of a copy says when the server refused it: no database was made (``create_database_script``).
+CREATE_REFUSED = 'create_refused'
 # The only stderr words that reach a record: what a stage says on purpose, never the text around them.
 REFUSAL_WORDS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable', 'attachment_path',
                  'attachment_missing', 'attachment_bytes', 'target_exists', 'archive_limit', 'path_invalid',
-                 'database_not_a_copy', StorageInsufficientError.CODE)
+                 'database_not_a_copy', CREATE_REFUSED, StorageInsufficientError.CODE)
 
 
 class RestoreTerminated(BaseException):

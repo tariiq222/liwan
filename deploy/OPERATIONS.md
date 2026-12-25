@@ -1144,7 +1144,11 @@ Run it as root with the variables `restore-original` needs; `status` and `discar
 - **`prepare`** restores the named backup into the database and filestore `liwan_copy_<digest>`; the digest is the first 16 digits of
   the SHA-256 of the live database's name. The database is a template from its first moment, so neither the web hosts nor the cron of
   the shared Odoo see it. Captures go on meanwhile, and no release starts on this host, whichever tenant the run is for; the same holds
-  for `discard`. A bucket object the backup names and the bucket
+  for `discard`. One `prepare` runs on a host at a time, whichever tenant it is for, so that two cannot fill the disk together. It is
+  refused (`storage_insufficient`, also with `--dry-run`) when the finished copy would bring the Docker disk to the default level of
+  the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. It is also
+  refused while a release of this host is unfinished or halted (`release.py status` shows a `run` or `halted` record): end that
+  first, with `release.py run` or `release.py rollback`. A bucket object the backup names and the bucket
   lacks is put back; none is overwritten. The record holds the capture time, the data-loss window and `report`: the rows of every
   table that has any, live and in the copy, and how many of the live ones were created since the capture (null for a relation
   table, which carries no time). A live database that cannot be read leaves its numbers null, named in `report.unavailable`, and
@@ -1177,7 +1181,7 @@ new one are refused (`copy_of_another_tenant`). Run `discard --copy` for the ten
 | 2 | Refused: nothing was made, and at most the remains of a killed run were removed; also a dry run that finds the run would be refused |
 | 3 | Failed; the live workspace is as it was. `rollback_incomplete` (`prepare`) and `not_removed` (`discard`) name what is still there |
 | 4 | Done, but the record could not be written: the JSON on stdout is the record |
-| 75 | Try again later: a release or `restore-original` holds the database, or another `prepare` or `discard` of this tenant runs (`restore_in_progress`) |
+| 75 | Try again later: a release or `restore-original` holds the database; another `prepare` or `discard` of this tenant, or a `prepare` of any tenant while this is one, runs (`restore_in_progress`); a release of this host is unfinished or halted (`release_in_progress`, `prepare` only) |
 
 Exit 6 (halted between two steps) is kept for the switch and is not used yet.
 

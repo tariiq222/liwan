@@ -83,9 +83,16 @@ class BackupBusyError(NamedRefusalError):
 
 
 class RestoreBusyError(NamedRefusalError):
-    """Another run prepares or discards a restored copy of this database now: this one changes nothing."""
+    """Another run prepares or discards the restored copy of this database, or prepares another one on this host: this one
+    changes nothing."""
 
     CODE = 'restore_in_progress'
+
+
+class ReleaseUnfinishedError(NamedRefusalError):
+    """A release of this host was started and is not over, or it halted: nothing may keep its next step waiting."""
+
+    CODE = 'release_in_progress'
 
 
 class TenantRetiredError(Exception):

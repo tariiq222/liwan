@@ -31,7 +31,8 @@ from unittest import mock
 from urllib.parse import urlsplit
 
 from deploy import s3_client, test_backup
-from deploy.backup import artifact, tenant_restore, tenant_storage
+from deploy.alerts import DEFAULT_DISK_USAGE_PERCENT
+from deploy.backup import artifact, disk_space, tenant_restore, tenant_storage
 from deploy.backup.bucket import DirectoryBucket
 from deploy.backup.capture import capture
 from deploy.backup.cli import REGISTRY_ENVIRONMENT_VARIABLE, REGISTRY_RESOLVER
@@ -60,14 +61,21 @@ from deploy.backup.lock import (
 from deploy.backup.manifest import STAMP_FORMAT
 from deploy.backup.recover import PinnedArtifact
 from deploy.backup.snapshot import CaptureSource
-from deploy.release import release
+from deploy.release import pools, release
 from deploy.release.tenant_postgres import (
     ODOO_RUNTIME_ROLE,
     tenant_bootstrap_sql,
     tenant_create_database_sql,
     tenant_isolation_statements,
 )
-from deploy.restore import cli, discard, module_versions, prepare, workspace_copy
+from deploy.restore import (
+    cli,
+    discard,
+    module_versions,
+    prepare,
+    release_state,
+    workspace_copy,
+)
 from deploy.restore import record as record_files
 from deploy.restore.module_versions import ArtifactNewerError
 from deploy.restore.stack import (
@@ -424,6 +432,7 @@ class Host:
         self.log.touch()
         self.containers_path = root / 'containers.json'
         self.save_containers([[f'{PROJECT}-{service}-1', service, state] for service, state in self.SERVICES])
+        self.docker_total = 1 << 50
         self.docker_free = [1 << 50]  # the free space of the Docker disk; the last answer repeats
         self.before: dict[str, object] = {}
         self.after: dict[str, object] = {}
@@ -501,7 +510,7 @@ class Host:
     def execute(self, argv: list[str], stage: str, kwargs) -> subprocess.CompletedProcess:
         if stage == 'storage':
             free = self.docker_free.pop(0) if len(self.docker_free) > 1 else self.docker_free[0]
-            return subprocess.CompletedProcess(argv, 0, json.dumps([0, 1, free]), '')
+            return subprocess.CompletedProcess(argv, 0, json.dumps([0, self.docker_total, free]), '')
         entrypoint = argv.index('--entrypoint')
         program, service, arguments = argv[entrypoint + 1], argv[entrypoint + 2], argv[entrypoint + 3:]
         if service == 'db':
@@ -587,13 +596,13 @@ class PrepareCase(unittest.TestCase):
         return tenant_storage.TenantStorage(LIVE, storage_credentials(), storage_credentials(**changes), {})
 
     @classmethod
-    def capture(cls, store, captured_at: datetime, kind: str = 'hourly'):
+    def capture(cls, store, captured_at: datetime, kind: str = 'hourly', *, tenant: str = TENANT, database: str = LIVE):
         storage = cls.storage()
         source = CaptureSource(
-            db_name=LIVE, bucket=storage.capture_bucket(cls.live_files) if storage else DirectoryBucket(cls.live_files),
+            db_name=database, bucket=storage.capture_bucket(cls.live_files) if storage else DirectoryBucket(cls.live_files),
             pg_dump=Path(PG_DUMP), pg_host=str(cls.cluster.socket), pg_port=cls.cluster.port, pg_user='postgres',
             attachment_storage=storage and storage.source)
-        return capture(store=store, tenant=TENANT, source=source, kind=kind, work_root=cls.fixture / 'work', keyring=cls.keyring,
+        return capture(store=store, tenant=tenant, source=source, kind=kind, work_root=cls.fixture / 'work', keyring=cls.keyring,
                        now=captured_at, runner=subprocess.run)
 
     def setUp(self) -> None:
@@ -616,9 +625,11 @@ class PrepareCase(unittest.TestCase):
         self.bound = [LIVE, OTHER]
         self.bucket = FakeS3Transport(BUCKET_NAME, {**self.external, **LIVE_BUCKET_FILE})
         self.requests = []
+        self.release_paths = release.Paths(config_root=self.root / 'liwan-release', state_root=self.root / 'release-state')
         self.worked_on = [LIVE]  # the live databases whose copies the test runs a command for
         for patcher in (mock.patch.dict(os.environ, {LOCK_DIR_ENV: str(self.root / 'locks')}), self.patched_transport(self.transport),
-                        mock.patch.object(prepare, 'expected_modules', lambda: list(RELEASE_MODULES))):
+                        mock.patch.object(prepare, 'expected_modules', lambda: list(RELEASE_MODULES)),
+                        mock.patch.object(release_state, 'Paths', lambda: self.release_paths)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(self.drop_copy, self.names.database)
@@ -820,7 +831,7 @@ class TestPrepare(PrepareCase):
 
     def test_a_dry_run_reports_and_creates_and_removes_nothing(self):
         def snapshot():
-            return sorted(str(path) for path in self.root.rglob('*') if path.name not in {'commands.log', 'locks', f'{LIVE}.hold', f'{LIVE}.restore', f'{RELEASE_DATABASE}.hold'})
+            return sorted(str(path) for path in self.root.rglob('*') if path != self.host.log and self.root / 'locks' not in (path, *path.parents))
 
         before = snapshot()
         record = self.prepare(dry_run=True)
@@ -959,6 +970,23 @@ class TestPrepare(PrepareCase):
         self.assert_refused(StorageInsufficientError)
         self.assertIn('inspect-modules', self.host.stages())
 
+    def test_a_copy_that_would_bring_the_docker_disk_to_its_alert_level_is_refused(self):
+        manifest = json.loads(self.store.get(artifact.artifact_prefix(TENANT, 'hourly', CAPTURED_AT) + artifact.MANIFEST_NAME))
+        files = disk_space.space_for(manifest['contents_object_bytes'], manifest['contents_object_count'])
+        copy = manifest['database_bytes'] + disk_space.WAL_BYTES + files
+        self.host.docker_total = 1000 * 1024 ** 3
+        level = self.host.docker_total * (100 - DEFAULT_DISK_USAGE_PERCENT) // 100 + copy
+        self.host.docker_free = [level]
+        self.assert_refused(StorageInsufficientError, dry_run=True)
+        self.assert_refused(StorageInsufficientError)
+        self.assertNotIn('inspect-modules', self.host.stages())
+        self.host.docker_free = [level + 1, level]
+        self.assert_refused(StorageInsufficientError)
+        self.assertIn('inspect-modules', self.host.stages())
+        self.host.docker_free = [level + 1]
+        self.assertEqual(self.prepare(dry_run=True)['status'], 'dry_run')
+        self.assert_ready(self.prepare())
+
     def test_a_database_or_filestore_nobody_can_prove_is_refused_and_kept(self):
         copy = self.names.database
         self.cluster.sql('postgres', f'CREATE DATABASE {copy} IS_TEMPLATE true')
@@ -1016,9 +1044,26 @@ class TestPrepare(PrepareCase):
         self.host.fail = {}
         self.host.before['create'] = lambda: self.cluster.sql('postgres', f'CREATE DATABASE {self.names.database} IS_TEMPLATE true')
         record = self.prepare()
-        self.assertEqual((record['failure'], record['rollback_incomplete']), ({'stage': 'create', 'reason': 'exit_1'}, ['database_unproven']))
+        self.assertEqual((record['failure'], record['rollback_incomplete']), ({'stage': 'create', 'reason': 'create_refused'}, ['database_unproven']))
         self.assertTrue(self.cluster.exists(self.names.database))
         self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_a_create_that_worked_behind_a_failure_of_the_client_is_removed_now_or_by_the_next_run(self):
+        self.host.fail = {'create': ('after', 1, 'error during connect: the docker daemon went away')}
+        record = self.prepare()
+        self.assert_failed(record, 'create')
+        self.assertEqual((record['failure']['reason'], record['rollback_incomplete']), ('exit_1', []))
+        self.record_path.unlink()
+        for finish in (self.prepare, self.discard):
+            with self.subTest(finish=finish.__name__):
+                self.host.fail = {'create': ('after', 1, 'error during connect'), 'drop': ('before', 1, 'error during connect')}
+                self.assertEqual(self.prepare()['rollback_incomplete'], ['database'])
+                self.assertEqual(self.copy().read_state().status, 'preparing')
+                self.record_path.unlink()
+                self.host.fail = {}
+                finish()
+                self.discard()
+                self.assert_no_copy()
 
     def test_a_filestore_somebody_else_made_meanwhile_is_kept(self):
         theirs = self.host.filestore / self.names.database
@@ -1813,6 +1858,65 @@ class TestCommands(CommandCase):
         self.assert_changes_nothing(self.run_discard, 75, message='held by a release')
         self.publish()
         self.assert_changes_nothing(self.run_prepare, 75, message='held by a release')
+
+    def test_two_tenants_are_never_prepared_at_once_and_a_discard_goes_on(self):
+        self.worked_on.append(OTHER)
+        self.cluster.sql('postgres', f'CREATE DATABASE {OTHER} TEMPLATE {LIVE}')
+        self.addCleanup(self.drop_copy, OTHER)
+        self.addCleanup(self.drop_copy, CopyNames(OTHER).database)
+        self.capture(self.store, CAPTURED_AT, tenant=OTHER_TENANT, database=OTHER)
+        second = ('--record', str(self.root / 'records' / 'second.json'))
+        seen = []
+
+        def others():
+            commands, state = len(self.host.commands()), sorted(self.state.iterdir())
+            seen.append((self.run_prepare(*second, tenant=OTHER_TENANT), len(self.host.commands()) - commands, sorted(self.state.iterdir()) == state,
+                         Path(second[1]).exists()))
+            seen.append(self.run_discard(*second, tenant=OTHER_TENANT)[1]['status'])
+
+        self.host.before['create'] = others
+        self.make_copy()
+        ((code, answer, stderr), commands, state_kept, recorded), discarded = seen
+        self.assertEqual((code, answer, commands, state_kept, recorded), (75, {'status': 'refused', 'reason': 'restore_in_progress'}, 0, True, False))
+        self.assertIn('another prepare is running on this host', stderr)
+        self.assertEqual(discarded, 'no_copy')
+        self.host.before = {}
+        self.assertEqual(self.run_prepare(*second, tenant=OTHER_TENANT)[0], 0)
+        self.assertEqual({copy['tenant'] for copy in self.run_status(None)}, {TENANT, OTHER_TENANT})
+
+    def release_records(self, **records: dict | str) -> None:
+        """The release command set up on this host, with these records in the state of its one pool."""
+        config = self.release_paths.config_root / 'staging.env'
+        config.parent.mkdir(exist_ok=True)
+        config.write_text(''.join(f'{key}=x\n' for key in release.CONFIG_KEYS), encoding='utf-8')
+        config.chmod(0o600)
+        state = pools.plan(release.load_config(self.release_paths, 'staging'), 'staging', self.release_paths.state_root).owner_paths.state
+        shutil.rmtree(state, ignore_errors=True)
+        state.mkdir(parents=True)
+        for name, record in records.items():
+            (state / f'{name}.json').write_text(record if isinstance(record, str) else json.dumps(record), encoding='utf-8')
+
+    def test_a_release_that_is_unfinished_or_halted_keeps_a_prepare_out_and_no_discard(self):
+        run = {'commit': 'c' * 40, 'ref': 'main', 'phase': 'upgrading', 'updatedAt': NOW.isoformat()}
+        halted = {'commit': 'c' * 40, 'phase': 'upgrading', 'reason': 'upgrade_failed', 'at': NOW.isoformat()}
+        served = {'commit': 'b' * 40, 'ref': 'main', 'at': NOW.isoformat()}
+        for records, said in (({'run': run}, 'staging (default: unfinished in phase upgrading)'), ({'halted': halted}, 'halted, upgrade_failed'),
+                              ({'run': run, 'halted': halted}, 'halted, upgrade_failed')):
+            with self.subTest(records=sorted(records)):
+                self.release_records(served=served, **records)
+                self.assert_changes_nothing(self.run_prepare, 75, 'release_in_progress', message=said)
+                self.assert_changes_nothing(lambda: self.run_prepare('--dry-run'), 75, 'release_in_progress')
+        self.release_records(served=served)
+        self.make_copy()
+        self.release_records(served=served, run=run)
+        self.assertEqual(self.run_discard()[0], 0)
+
+    def test_a_release_whose_state_cannot_be_read_keeps_a_prepare_out(self):
+        self.release_records(run='{')
+        self.assert_changes_nothing(self.run_prepare, 2, message='cannot be read: JSONDecodeError')
+        self.release_records()
+        (self.release_paths.config_root / 'staging.env').chmod(0o644)
+        self.assert_changes_nothing(self.run_prepare, 2, message='cannot be read: config_not_private')
 
     def test_a_status_beside_a_run_uses_containers_no_removal_matches(self):
         self.make_copy()
