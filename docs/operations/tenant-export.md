@@ -25,9 +25,10 @@ The export is built by the Odoo cron `Build the tenant data export` (every 2 min
   option must stay off (its default): with it Odoo sends no body and expects a web server that reads the filestore.
 - **Through the guards:** both send exactly this download to Odoo's evented port (8072), not through the web server or an HTTP
   worker. 2 run at once per tenant and 4 per guard process; one more gets 429 and may retry after 60 seconds. There is no total
-  time limit: a download is cut after 5 minutes without progress, and within 30 seconds of the tenant being disabled or put in
-  maintenance. A cut download can be resumed. A resume with `If-Match` or `If-Unmodified-Since` of a file that was replaced
-  answers 412: start again. The rest is in [Export download](../../deploy/shared/README.md#export-download).
+  time limit: a download is cut after 5 to 10 minutes without progress, and within 30 seconds of the tenant being disabled or
+  put in maintenance. A cut download can be resumed. A replaced or expired export answers 404: download the new one. A resume
+  whose `If-Match` or `If-Unmodified-Since` does not fit the file published under that id answers 412: start again. The rest is
+  in [Export download](../../deploy/shared/README.md#export-download).
 - **Download log:** a row in `liwan.tenant.export.log` means the download was granted, not that it arrived. A `GET` from the
   first byte always writes one. A `GET` of a later range writes one too, unless that account has a row for that export from
   the last hour: then it continues that download. A long download that resumes later than that writes one more row. `HEAD`, a
