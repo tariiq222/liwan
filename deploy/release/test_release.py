@@ -6346,9 +6346,29 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn('the kept snapshot of tenant_one could not be checked ([Errno 5]', self.last_detail())
         self.assertTrue(self.pool.grace.exists() and self.worker_running)
 
+    def test_a_kept_copy_that_gives_an_odd_answer_or_became_a_link_is_a_refusal_of_the_emergency_restore(self):
+        self.committed()
+        real = self.runner.answer
+
+        def odd(argv, stdin):
+            code, output = real(argv, stdin)
+            return code, f'NOTICE: a line of its own\n{output}' if 'pg_database WHERE datname' in stdin else output
+
+        with mock.patch.object(self.runner, 'answer', odd):
+            self.assert_refused_and_untouched('grace_snapshots_missing')
+        self.assertIn('the kept snapshot of tenant_one could not be checked (copy_not_proven_gone: ', self.last_detail())
+        self.replace_a_copy_by_a_link()
+        self.assert_refused_and_untouched('grace_snapshots_missing')
+        self.assertIn('the kept snapshot of tenant_one could not be checked (invalid_filestore)', self.last_detail())
+
     def test_a_host_whose_state_records_no_release_does_not_claim_that_nothing_is_kept(self):
-        (self.state / 'served.json').unlink()
+        self.committed()
+        self.state.rename(self.state.with_name('disk'))
+        self.state.mkdir()  # the mount point of the disk that holds the state
         self.assertEqual((self.prune_snapshots(), self.result()), (release.EXIT_OK, f'nothing to do: {self.state} records no release'))
+        self.assertEqual((self.emergency(), self.result()), (release.EXIT_REFUSED, 'refused no_grace_record'))
+        self.assertIn(f'{self.state} records no release, so whether snapshots are kept is unknown', self.last_detail())
+        self.assertEqual(self.status(), {'served': None, 'run': None, 'halted': None, 'grace': {'unknown': f'{self.state} records no release'}})
 
     def test_a_capture_folder_behind_a_dangling_link_is_not_taken_for_a_removed_one(self):
         self.seed_run_folder()
@@ -7268,7 +7288,7 @@ class ReleaseTest(unittest.TestCase):
     def test_the_emergency_restore_is_refused_when_a_tenant_is_deleted_between_the_first_comparison_and_the_backup_hold(self):
         self.two_tenants()
         self.committed()
-        fired = self.once_at(lambda _argv, stdin: stdin.startswith('SELECT oid FROM pg_database'), self.delete_tenant_two)
+        fired = self.once_at(lambda _argv, stdin: stdin.startswith('SELECT system_identifier'), self.delete_tenant_two)
         self.assert_refused_after_the_drain('tenant_deleted_since')
         self.assertTrue(fired)
         self.assert_only_the_deleted_tenant_is_named()
@@ -7661,7 +7681,13 @@ class ReleaseTest(unittest.TestCase):
         self.two_tenants()
         self.committed()
         self.once_at(lambda argv, _stdin: argv[:2] == ['systemctl', 'stop'], self.registry_file.unlink)
-        self.assert_refused_after_the_drain('tenant_deleted_since')
+        self.assert_refused_after_the_drain('tenant_registry_unavailable')
+
+    def test_the_emergency_restore_calls_no_tenant_deleted_when_the_registry_file_is_not_there(self):
+        self.committed()
+        self.registry_file.unlink()
+        self.assert_refused_and_untouched('tenant_registry_unavailable')
+        self.assertIn(f'{self.registry_file} is not there', self.last_detail())
 
     def test_no_worker_can_run_between_the_second_comparison_and_the_last_database_swap(self):
         """The second comparison is the last one, so it holds only while nothing can retire a tenant after it."""

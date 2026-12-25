@@ -3233,6 +3233,9 @@ class Releaser:
     def require_grace(self, release: str) -> dict:
         """The record the command may act on: one exists, ``release`` names its commit or tag, and its period has not ended."""
         record = self.kept_snapshots()
+        if record is None and read_json(self.file('served.json')) is None:
+            raise ReleaseError('no_grace_record', EXIT_REFUSED, f'{self.state} records no release, so whether snapshots are kept is '
+                               'unknown: no release ran here yet, or its disk is not mounted')
         if record is None:
             raise ReleaseError('no_grace_record', EXIT_REFUSED, 'no snapshots are kept for a committed release of this pool')
         tag = record['ref'].removeprefix('refs/tags/')
@@ -3249,6 +3252,8 @@ class Releaser:
         crons, while the registry no longer names it. A registry that cannot be read is a refusal too: it proves neither."""
         kept = {tenant['tenantId'] for tenant in record['tenants']}
         try:
+            if kept and not self.registry_file().exists():  # `tenants` takes it for a host that never had one
+                raise ReleaseError('tenant_registry_unavailable', detail=f'{self.registry_file()} is not there')
             present = {tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve())}
         except (ReleaseError, OSError) as error:
             reason, detail = ((error.reason, error.detail or error.reason) if isinstance(error, ReleaseError)
@@ -3268,13 +3273,12 @@ class Releaser:
         for item in self.databases(record):
             database, snapshot = item['database'], record['snapshots'].get(item['database'])
             try:
-                kept = snapshot is not None and self.database_oid(
-                    checkout, databases.snapshot_name(database), item['control']) == snapshot['oid']
+                kept = snapshot is not None and self.look_up_copy(checkout, item)[1] == snapshot['oid']
                 if kept and item['filestore']:
                     kept = databases.filestore_inode(Path(item['filestore'] + databases.FILESTORE_SNAPSHOT_SUFFIX)) == snapshot['filestoreInode']
-            except (CommandFailed, OSError) as error:
+            except (ReleaseError, CommandFailed, OSError) as error:
                 raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED,
-                                   f'the kept snapshot of {database} could not be checked ({error})') from error
+                                   f'the kept snapshot of {database} could not be checked ({cause_of(error)})') from error
             if not kept:
                 raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is not there as it was recorded')
 
@@ -3294,6 +3298,8 @@ def status_report(plan: pools.Plan, only: str | None = None) -> dict:
         else:
             entry['grace'] = grace and {'commit': grace['commit'], 'previous': grace['previous']['commit'], 'snapshots': sorted(grace['snapshots']),
                                         'committedAt': grace['committedAt'], 'expiresAt': grace['expiresAt']}
+        if not any(entry.values()):  # before the first release, or the state is not mounted: that does not say that nothing is kept
+            entry['grace'] = {'unknown': f'{pool.state} records no release'}
         report['pools'][pool.id] = entry
     return report
 

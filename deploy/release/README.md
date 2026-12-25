@@ -402,7 +402,9 @@ not found"). After any other error that copy and the record
 stay. Once the period has ended every other copy is still dropped; inside it (a new release is prepared) the drop stops there, so that
 an emergency restore stays possible while nothing was dropped. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
 `emergency-restore` refuses it (`grace_snapshots_missing`) and the next drop clears it. `status` lists the record of every pool under
-`grace` (`commit`, `previous`, `snapshots`, `committedAt`, `expiresAt`), or `null`, or `{"invalid": "<why>"}` for a damaged one.
+`grace` (`commit`, `previous`, `snapshots`, `committedAt`, `expiresAt`), or `null`, or `{"invalid": "<why>"}` for a damaged one. A pool
+whose state records nothing at all shows `{"unknown": "<pool state> records no release"}`: no release ran there yet, or the disk of the state
+is not mounted, so nothing says whether snapshots are kept.
 
 ### The hourly prune
 
@@ -546,7 +548,7 @@ wait. What to do depends on `ls -l /var/lib/liwan-release/worker-permit`:
 | Reason | Cause |
 | --- | --- |
 | `release_required` | no `--release` (`release_not_allowed`: the flag was given to another command) |
-| `no_grace_record` | the pool has no `grace.json`: the period is 0, the disk was short, it was dropped, or no release was applied since |
+| `no_grace_record` | the pool has no `grace.json`: the period is 0, the disk was short, it was dropped, or no release was applied since. When the log says that the pool state records no release, nothing is known about kept snapshots: mount the disk of the state and run the command again |
 | `grace_release_mismatch` | `--release` is neither the commit nor the tag of the record |
 | `grace_expired` | `expiresAt` has passed |
 | `grace_record_invalid` | `grace.json` is damaged; see "A damaged grace record" |
@@ -554,7 +556,7 @@ wait. What to do depends on `ls -l /var/lib/liwan-release/worker-permit`:
 | `halt_record_present` | `halted.json` exists; fix the cause and run `rollback` first |
 | `tenant_created_since` | the registry holds a tenant the snapshots lack; its database would be swapped away while its registry entry stayed. Found by either comparison; the log names the tenant ids |
 | `tenant_deleted_since` | the snapshots hold a tenant the registry no longer lists (deleted since the commit); the swap would bring it back, crons included, while the control database returned to before its deletion. Found by either comparison, so also for a deletion that finished while the command waited; the log names the tenant ids |
-| `tenant_registry_unavailable`, `invalid_tenant_registry` | the registry could not be read (the log says so when its listing did not answer within 10 seconds), or holds an invalid entry, at either comparison: nothing proves that no tenant was deleted since. Fix the registry, then run the command again |
+| `tenant_registry_unavailable`, `invalid_tenant_registry` | the registry file is not there although the snapshots hold a tenant (its disk is not mounted), the registry could not be read (the log says so when its listing did not answer within 10 seconds), or holds an invalid entry, at either comparison: nothing proves that no tenant was deleted since. Fix the registry, then run the command again |
 | `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain` | a capture still ran after 600 seconds, or the shared worker did not drain: both waits are made before the restore starts, so the site keeps serving, the worker gets its permit back and nothing is changed. Wait for the backup or the worker, then run the command again |
 | `lock_held` | another run holds the host or the pool lock; unlike the other commands, which answer `nothing to do`, the restore is refused (exit 2) so that it never looks done |
 | `grace_snapshots_missing` | a snapshot database or filestore copy the record names is not there as it was recorded, or could not be checked; the log says which |
@@ -959,7 +961,7 @@ an interrupted run first): its `<environment>/served.json`, `release.env`, recor
 `state/`, its `/opt/liwan/current` seeds that pool's `current`, and every move is logged by name. A second pool in the config,
 a pool state file that would be overwritten, or an unfinished legacy run blocks the migration with
 `RESULT: refused legacy_state_ambiguous`, before anything stops. `status` writes nothing, so until that first run it reports
-the unmigrated host as empty; run `run` (or `rollback` when a run is unfinished) before relying on it.
+the unmigrated host as one that records no release; run `run` (or `rollback` when a run is unfinished) before relying on it.
 
 ## The stack and the Odoo config
 
@@ -1540,7 +1542,8 @@ The script only reads state and writes that one file: it takes no lock, runs no 
 release holds the lock. It exits 0 when the file is written, 2 for a bad host id, a missing output directory or an unusable config, and 4
 when the state cannot be read or holds a value outside the contract (nothing is written then, so the last good file ages and goes stale).
 A damaged grace record is such a value (`host_report: grace_record_invalid`): the contract has no word for it, and leaving it out would say
-that nothing is kept.
+that nothing is kept. A pool state that records nothing is another (`host_report: no_release_recorded`): a host reports from its first release on, and one whose state is
+not mounted never reports that it serves and keeps nothing.
 A report older than 1800 seconds (`HOST_RELEASE_STALE_AFTER_SECONDS`), or dated more than 60 seconds ahead, is shown as stale. Nothing
 installs or schedules the script: a systemd timer that runs it at most every 5 minutes is the operator's later step.
 

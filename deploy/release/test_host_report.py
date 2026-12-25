@@ -83,9 +83,11 @@ class HostReportTest(unittest.TestCase):
             'grace': {'commit': OLD, 'previous': NEW, 'committedAt': '2026-12-22T08:00:00Z', 'expiresAt': '2026-12-23T08:00:00Z'},
         })
 
-    def test_a_pool_with_no_records_reports_nulls(self):
-        self.assertEqual(self.run_report(), EXIT_OK)
-        self.assertEqual(self.written()['pools']['default'], {'served': None, 'run': None, 'halted': None, 'grace': None})
+    def test_a_state_that_records_nothing_is_refused_by_name_and_never_written_as_nothing_kept(self):
+        with mock.patch('sys.stderr', new=io.StringIO()) as errors:
+            self.assertEqual(self.run_report(), EXIT_FAILED)
+        self.assertEqual(errors.getvalue(), 'host_report: no_release_recorded\n')
+        self.assertEqual(list(self.out.iterdir()), [])
 
     def test_only_allow_listed_fields_are_written_even_when_the_state_holds_extras_and_free_text(self):
         secret = 'SECRET-FREE-TEXT-/var/lib/liwan/tenant-acme'
@@ -127,6 +129,7 @@ class HostReportTest(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
 
     def test_ids_that_only_contain_a_reserved_word_are_accepted(self):
+        self.serve()
         for fine in ('drill-1', 'watch2', 'host-drill'):
             with self.subTest(host_id=fine):
                 self.assertEqual(self.run_report(fine), EXIT_OK)
