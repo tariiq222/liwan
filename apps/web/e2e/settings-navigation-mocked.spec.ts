@@ -383,7 +383,7 @@ test('branch policy selects controlled inheritance and saves exact per-branch gr
     }
     await route.fulfill({ json: policy })
   })
-  const modes = page.getByRole('combobox')
+  const modes = page.getByRole('main').getByRole('combobox')
   await expect(modes).toBeEnabled()
   await modes.click()
   await page.getByRole('option').last().click()
