@@ -243,7 +243,7 @@ class TestOpportunityMeetings(LiwanCrmCase):
         support, nobody = self.make_support(), self.env['res.users']
         for left in ('archived', 'moved'):
             with self.subTest(left=left):
-                organizer = self._user(f'crm_meet_{left}', 'Left', 'liwan_crm.role_crm_agent')
+                organizer = self.custom_user(f'crm_meet_{left}', BOTH)
                 meeting = self.held_meeting(support, organizer=organizer)
                 self.env.flush_all()
                 if left == 'archived':
@@ -253,11 +253,33 @@ class TestOpportunityMeetings(LiwanCrmCase):
                 self.env.invalidate_all()
                 self.assert_migrated_once(meeting, (organizer, nobody, self.rep2, [self.rep2.id, self.rep2.id]))
 
+    def meeting_manager(self):
+        """Assigns opportunities and opens meetings; named after ``self.manager``, who opens none."""
+        return self.custom_user('zz_crm_meet_manager', [*BOTH, 'crm.leads.assign'])
+
+    def test_the_recommendations_go_to_someone_who_can_open_the_meeting(self):
+        support, nobody = self.make_support(), self.env['res.users']
+        service = self.env['liwan.access.service']
+        self.assertFalse(service._liwan_has_capability(self.manager, 'meetings.read', company=self.company))
+        attended = self.held_meeting(support, organizer=self.manager)
+        unopened = self.held_meeting(support, organizer=self.manager, attendee_ids=[Command.set(support.ids)], resolution_ids=[
+            Command.create({'name': 'Of support', 'responsible_id': support.id, 'deadline': '2026-12-01'}),
+        ])
+        opener = self.meeting_manager()
+        with self.assertLogs('post_vendor_support_participants', 'INFO') as logs:
+            self.migrate()
+        self.assertEqual(self.people(attended), (self.manager, nobody, self.rep2, [self.rep2.id, self.rep2.id]))
+        self.assertEqual(self.people(unopened), (self.manager, nobody, opener, [opener.id]))
+        for meeting, successor in ((attended, self.rep2), (unopened, opener)):
+            line = f'user {successor.id} answers for the recommendations of vendor support in meeting {meeting.id}'
+            self.assertTrue(any(entry.endswith(line) for entry in logs.output), logs.output)
+
     def test_people_who_left_never_stop_the_migration(self):
         """An ordinary write of these meetings fails on somebody else: an archived person, one who left the company, a
         responsible person outside the meeting, a company the superuser does not belong to. With nobody left in the meeting a
         manager of the opportunities joins it and takes over; a company without one leaves support in its place."""
         support, nobody = self.make_support(), self.env['res.users']
+        manager = self.meeting_manager()
         support.company_ids = [Command.link(self.other_company.id)]
         (self.rep | self.rep2).company_ids = [Command.link(self.other_company.id)]
         schedule = {'start_datetime': '2026-11-20 09:00:00', 'end_datetime': '2026-11-20 10:00:00'}
@@ -277,13 +299,13 @@ class TestOpportunityMeetings(LiwanCrmCase):
         self.env.invalidate_all()
         self.env.registry.clear_cache()
         with self.assertLogs('post_vendor_support_participants', 'WARNING') as logs:
-            self.assert_migrated_once(meeting, (self.rep, nobody, self.rep2 | self.manager, [self.manager.id, self.rep2.id]))
-            self.assert_migrated_once(outside, (self.rep, nobody, self.manager, [self.manager.id, self.rep2.id]))
+            self.assert_migrated_once(meeting, (self.rep, nobody, self.rep2 | manager, [manager.id, self.rep2.id]))
+            self.assert_migrated_once(outside, (self.rep, nobody, manager, [manager.id, self.rep2.id]))
             self.assert_migrated_once(unmanaged, (self.rep, support, self.rep2 | support, [support.id, self.rep2.id]))
         self.assertTrue(any(f'in meeting {unmanaged.id}' in line for line in logs.output))
         event = meeting.calendar_event_id.with_context(active_test=False)
-        self.assertEqual(event.partner_ids, (self.rep | self.rep2 | self.manager).partner_id)
-        self.assertIn(self.manager.partner_id, event.attendee_ids.partner_id)
+        self.assertEqual(event.partner_ids, (self.rep | self.rep2 | manager).partner_id)
+        self.assertIn(manager.partner_id, event.attendee_ids.partner_id)
 
     def test_each_closed_feature_refuses_both_routes(self):
         for key in ('crm.enabled', 'meetings.enabled'):

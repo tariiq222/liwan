@@ -182,7 +182,6 @@ class LiwanTelephonyLine(models.Model):
         """Queue deleting ``line_id`` on ``pbx-agent`` once this transaction has committed."""
         self.env['liwan.telephony.agent']._liwan_request_after_commit('DELETE', f'/lines/{line_id}')
 
-    @api.model
     def _liwan_record_support_credentials(self, *, reset):
         """Vendor support, when it is the caller, was given the device credentials of this gateway line, new or RESET: the
         customer's access log keeps who and which line, never the credentials."""
@@ -194,6 +193,7 @@ class LiwanTelephonyLine(models.Model):
                 after={'line_id': self.id, 'line': self.name, 'reset': reset},
             )
 
+    @api.model
     def _liwan_extract_provisioning(self, answer):
         """Extract one-time gateway provisioning credentials from ``pbx-agent``'s answer, or ``None``.
 

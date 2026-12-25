@@ -6,6 +6,8 @@ from odoo import SUPERUSER_ID, Command, api
 from odoo.addons.liwan_crm.models.visibility import ASSIGN_CAPABILITY
 
 _logger = logging.getLogger(__name__)
+# Meetings opens a meeting to nobody without it, its own participants included.
+OPEN_CAPABILITY = 'meetings.read'
 
 
 def _assign(records, name, value):
@@ -22,13 +24,17 @@ def _assign(records, name, value):
 
 def _successor(meeting, support):
     """Who takes over the recommendations SUPPORT answers for in MEETING: its organizer, secretary or first attendee who still
-    works in its company, else the first person there who assigns opportunities; empty when nobody does."""
+    works in its company, else the first person there who assigns opportunities, each only if they can open the meeting;
+    empty when nobody does."""
     company = meeting.company_id
-    for user in meeting.organizer_id | meeting.secretary_id | meeting.attendee_ids:
-        if user.active and not user.share and company in user.company_ids and user not in support:
-            return user
     access = meeting.env['liwan.access.service'].with_context(active_test=True).with_company(company)
-    return access._liwan_users_with_capability(company, ASSIGN_CAPABILITY)[:1]
+
+    def opens(user):
+        return access._liwan_has_capability(user, OPEN_CAPABILITY, company=company)
+    for user in meeting.organizer_id | meeting.secretary_id | meeting.attendee_ids:
+        if user.active and not user.share and company in user.company_ids and user not in support and opens(user):
+            return user
+    return access._liwan_users_with_capability(company, ASSIGN_CAPABILITY).filtered(opens)[:1]
 
 
 def _join(meeting, user):
@@ -58,6 +64,7 @@ def _leave(meeting, support):
         if successor not in meeting._liwan_participant_users():
             _join(meeting, successor)
         _assign(held, 'responsible_id', successor)
+        _logger.info('liwan_crm_meetings: user %d answers for the recommendations of vendor support in meeting %d', successor.id, meeting.id)
     if meeting.secretary_id in support:
         _assign(meeting, 'secretary_id', False)
     if meeting.attendee_ids & support:
